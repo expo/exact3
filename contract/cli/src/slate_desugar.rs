@@ -1,26 +1,37 @@
-//! Full-stack Contract Slate v1 front-end bridge (`LLP 1229.001` D1–D5, `LLP 1229.004` Wave 4).
+//! Full-stack Contract Slate v1 front-end bridge (`LLP 1229.001` D1–D5, `LLP 1229.005` D1–D5).
 //!
-//! Parses canonical Slate v1 with `contract_slate::parse_module`, enforces Slate v1 static checks
-//! (`S001..S019`, `H010..H026`), lowers the validated `SlateModule` into `contract_syntax::File`,
-//! and remaps every `Span` via `VisitSpans` back to exact authored Slate v1 lines and byte columns.
+//! Parses canonical Slate v1 with `contract_slate::parse_module`, enforces all Slate v1 static
+//! checks via `slate_desugar_meta`, lowers the validated `SlateModule` into `contract_syntax::File`
+//! with true `O(N)` single-pass monotonic span provenance (`0 B` in release), and attaches
+//! Format-7 Slate side-table metadata (`persist_keys`, `load_settlements`, `mutation_policies`,
+//! `mount_hooks`).
 
 use crate::CompileError;
 use contract_slate::cst::*;
 use contract_slate::hir_api::ModuleId;
-use contract_slate::hir_checks::{
-    check_bounded_list_init, check_handler_optimistic_reads, check_on_signature,
-    check_redundant_send_pending_guard, check_routes, check_with_style_props,
-};
 use contract_slate::SlateDiag;
 use contract_syntax::{File, Span, VisitSpans};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Returns `true` when `m` is a pure Format-7 PIC app with no full-stack platform features
+#[path = "slate_desugar_body.rs"]
+mod body;
+#[path = "slate_desugar_expr.rs"]
+mod expr_emit;
+#[path = "slate_desugar_meta.rs"]
+mod meta;
+
+use body::*;
+use expr_emit::*;
+use meta::{
+    attach_slate_metadata, collect_pattern_binders, validate_full_stack_module, ColOrigin,
+    EmittedLineOrigins, LineIndex, OriginTable,
+};
+
+/// Returns `true` when `m` is a pure Format-7 PIC module requiring no full-stack platform features
 /// (routes, API/sources, collections, DI, tasks, theme, previews, tests, properties, asserts,
-/// `app.forma`, `strings/`, or specialized platform tags), so it compiles directly via
-/// `contract-slate`'s `CST -> HIR -> DefIr -> Format-7 Plan` pipeline (e.g., `apps/hello` -> `228 B`).
-pub(crate) fn can_compile_direct_pic(path: Option<&Path>, m: &SlateModule) -> bool {
+/// `persist`, `on`, `styles`, or specialized platform tags).
+pub(crate) fn can_compile_direct_pic_module(m: &SlateModule) -> bool {
     if !m.routes.is_empty()
         || !m.apis.is_empty()
         || !m.sources.is_empty()
@@ -31,24 +42,10 @@ pub(crate) fn can_compile_direct_pic(path: Option<&Path>, m: &SlateModule) -> bo
         || !m.tests.is_empty()
         || !m.properties.is_empty()
         || !m.tokens.is_empty()
+        || !m.styles.is_empty()
         || !m.enums.is_empty()
     {
         return false;
-    }
-    if let Some(p) = path {
-        if let Some(dir) = p.parent() {
-            if dir.join("app.forma").is_file() || dir.join("strings").is_dir() {
-                return false;
-            }
-            if let Ok(text) = std::fs::read_to_string(dir.join("app.json")) {
-                if text.contains("\"forma\"")
-                    || text.contains("\"widgets\"")
-                    || text.contains("\"activities\"")
-                {
-                    return false;
-                }
-            }
-        }
     }
     for c in &m.components {
         if !c.loads.is_empty()
@@ -60,6 +57,9 @@ pub(crate) fn can_compile_direct_pic(path: Option<&Path>, m: &SlateModule) -> bo
             || !c.tasks.is_empty()
             || !c.ons.is_empty()
             || !c.styles.is_empty()
+            || c.states
+                .iter()
+                .any(|s| s.persist || s.home != StateHome::State)
         {
             return false;
         }
@@ -81,7 +81,7 @@ fn view_needs_full_stack(nodes: &[ViewNode]) -> bool {
             } => {
                 let needs_full_attr = attrs
                     .iter()
-                    .any(|a| matches!(a.name.as_str(), "font" | "box-shadow" | "shadow"));
+                    .any(|a| matches!(a.name.as_str(), "class" | "font" | "box-shadow" | "shadow"));
                 if needs_full_attr
                     || matches!(
                         tag.as_str(),
@@ -170,48 +170,31 @@ fn view_needs_full_stack(nodes: &[ViewNode]) -> bool {
 }
 
 /// Parse canonical Slate v1 source into a validated `contract_syntax::File` with spans remapped
-/// back to exact authored Slate lines and byte columns.
+/// in a single `O(N)` pass back to exact authored Slate lines and byte columns.
 pub(crate) fn parse_slate_to_syntax_file(
     src: &str,
     source_id: u32,
     file_path: Option<&Path>,
 ) -> Result<File, Vec<CompileError>> {
+    let index = LineIndex::new(src);
     let m = contract_slate::parse_module(ModuleId(source_id), src, None).map_err(|diags| {
         diags
             .iter()
-            .map(|d| slate_diag_to_error(d, src, source_id, file_path))
+            .map(|d| slate_diag_to_error(d, src, &index, source_id, file_path))
             .collect::<Vec<_>>()
     })?;
 
     // Enforce Slate v1 strict static checks before lowering to `contract_syntax::File`.
     let mut diags = Vec::new();
-    check_routes(&m.routes, &mut diags);
-    for comp in &m.components {
-        for s in &comp.states {
-            check_bounded_list_init(s.ty.as_ref(), &s.init, s.span, &mut diags);
-        }
-        for o in &comp.ons {
-            check_on_signature(o, &mut diags);
-        }
-        for d in &comp.defs {
-            check_redundant_send_pending_guard(d, &mut diags);
-        }
-        let opt_slots: BTreeSet<String> = comp
-            .sends
-            .iter()
-            .flat_map(|s| s.optimistic.iter().map(|(k, _, _)| k.clone()))
-            .collect();
-        check_handler_optimistic_reads(comp, &opt_slots, &mut diags);
-        walk_with_style_checks(&comp.view, &mut diags);
-    }
+    validate_full_stack_module(&m, &mut diags);
     if !diags.is_empty() {
         return Err(diags
             .iter()
-            .map(|d| slate_diag_to_error(d, src, source_id, file_path))
+            .map(|d| slate_diag_to_error(d, src, &index, source_id, file_path))
             .collect());
     }
 
-    let (emitted, line_map) = desugar_module(&m, src);
+    let (emitted, origins, emitted_key_exprs) = desugar_module(&m, src, &index);
     let mut file = match contract_syntax::parse_source_partial_raw(&emitted, source_id) {
         Ok(f) => f,
         Err(partial) => {
@@ -219,7 +202,7 @@ pub(crate) fn parse_slate_to_syntax_file(
                 .errors
                 .into_iter()
                 .map(|mut e| {
-                    remap_span(&mut e.span, src, &emitted, &line_map);
+                    origins.remap_span(&mut e.span);
                     let mut ce = CompileError::from(e);
                     if let Some(p) = file_path {
                         ce.file = Some(p.into());
@@ -231,71 +214,24 @@ pub(crate) fn parse_slate_to_syntax_file(
         }
     };
 
+    attach_slate_metadata(&m, &mut file, source_id, &emitted_key_exprs);
+
     file.visit_spans(&mut |sp| {
         if sp.source_id == source_id && sp.line > 0 {
-            remap_span(sp, src, &emitted, &line_map);
+            origins.remap_span(sp);
         }
     });
     Ok(file)
 }
 
-fn walk_with_style_checks(nodes: &[ViewNode], diags: &mut Vec<SlateDiag>) {
-    for n in nodes {
-        check_with_style_props(n, diags);
-        match n {
-            ViewNode::Element { children, .. }
-            | ViewNode::ComponentUse { children, .. }
-            | ViewNode::Chrome { body: children, .. }
-            | ViewNode::WithStyle { body: children, .. } => walk_with_style_checks(children, diags),
-            ViewNode::If {
-                then_children,
-                elif_branches,
-                else_children,
-                ..
-            } => {
-                walk_with_style_checks(then_children, diags);
-                for (_, b) in elif_branches {
-                    walk_with_style_checks(b, diags);
-                }
-                walk_with_style_checks(else_children, diags);
-            }
-            ViewNode::IfLet {
-                then_children,
-                else_children,
-                ..
-            } => {
-                walk_with_style_checks(then_children, diags);
-                walk_with_style_checks(else_children, diags);
-            }
-            ViewNode::Match { arms, .. } => {
-                for (_, b) in arms {
-                    walk_with_style_checks(b, diags);
-                }
-            }
-            ViewNode::For { body, empty, .. } => {
-                walk_with_style_checks(body, diags);
-                walk_with_style_checks(empty, diags);
-            }
-            ViewNode::SlotOutlet { fallback, .. } => walk_with_style_checks(fallback, diags),
-            ViewNode::SlotFill { body, .. } => walk_with_style_checks(body, diags),
-            ViewNode::Let { .. } | ViewNode::Hole(_) => {}
-        }
-    }
-}
-
 fn slate_diag_to_error(
     d: &SlateDiag,
     src: &str,
+    index: &LineIndex,
     source_id: u32,
     file: Option<&Path>,
 ) -> CompileError {
-    let start = (d.span.start as usize).min(src.len());
-    let end = (d.span.end as usize).min(src.len()).max(start);
-    let prefix = &src[..start];
-    let line = prefix.bytes().filter(|&b| b == b'\n').count() as u32 + 1;
-    let line_start = prefix.rfind('\n').map_or(0, |i| i + 1);
-    let col = (start - line_start) as u32 + 1;
-    let end_col = (end - line_start) as u32 + 1;
+    let (line, col, end_col) = index.span_to_line_cols(d.span, src);
     CompileError {
         pass: "slate",
         id: d.code.to_string(),
@@ -306,124 +242,196 @@ fn slate_diag_to_error(
     }
 }
 
-fn remap_span(sp: &mut Span, orig_src: &str, emitted_src: &str, line_map: &[u32]) {
-    let idx = sp.line.saturating_sub(1) as usize;
-    let Some(&orig_line_num) = line_map.get(idx) else {
-        return;
-    };
-    let orig_lines: Vec<&str> = orig_src.lines().collect();
-    let emit_lines: Vec<&str> = emitted_src.lines().collect();
-    let orig_line = orig_lines
-        .get(orig_line_num.saturating_sub(1) as usize)
-        .copied()
-        .unwrap_or("");
-    let emit_line = emit_lines.get(idx).copied().unwrap_or("");
+// --- AST-to-contract_syntax emitter with true O(N) monotonic origin recording ---
 
-    let c1 = sp.col.saturating_sub(1) as usize;
-    let c2 = sp.end_col.saturating_sub(1) as usize;
-    sp.line = orig_line_num;
-    let orig_trimmed = orig_line.trim_end();
-    let emit_trimmed = emit_line.trim_end();
-    if emit_line.trim() == "}" {
-        let end = orig_trimmed.len() as u32 + 1;
-        sp.col = end;
-        sp.end_col = end;
-        return;
-    }
-    if c1 < c2
-        && c2 <= emit_line.len()
-        && emit_line.is_char_boundary(c1)
-        && emit_line.is_char_boundary(c2)
-    {
-        let token_text = &emit_line[c1..c2];
-        if c2 == emit_trimmed.len() {
-            if orig_trimmed.ends_with(token_text) {
-                let pos = orig_trimmed.len() - token_text.len();
-                sp.col = pos as u32 + 1;
-                sp.end_col = orig_trimmed.len() as u32 + 1;
-                return;
-            }
-            if token_text == "{" && orig_trimmed.ends_with(':') {
-                let pos = orig_trimmed.len() - 1;
-                sp.col = pos as u32 + 1;
-                sp.end_col = orig_trimmed.len() as u32 + 1;
-                return;
-            }
-        }
-        let emit_indent = emit_line.len() - emit_line.trim_start().len();
-        let orig_indent = orig_line.len() - orig_line.trim_start().len();
-        let expected = orig_indent + c1.saturating_sub(emit_indent);
-        if let Some((pos, _)) = orig_line
-            .match_indices(token_text)
-            .min_by_key(|(pos, _)| pos.abs_diff(expected))
-        {
-            sp.col = pos as u32 + 1;
-            sp.end_col = (pos + token_text.len()) as u32 + 1;
-            return;
-        }
-    }
-    let max_col = orig_line.len() as u32 + 1;
-    sp.col = sp.col.min(max_col).max(1);
-    sp.end_col = sp.end_col.min(max_col).max(sp.col);
+struct LineBuf<'a> {
+    text: String,
+    origins: Vec<ColOrigin>,
+    base_col: u32,
+    index: &'a LineIndex,
+    orig_src: &'a str,
 }
 
-// --- AST-to-contract_syntax emitter with exact per-line origin map ---
+impl<'a> LineBuf<'a> {
+    fn new(indent: usize, index: &'a LineIndex, orig_src: &'a str) -> Self {
+        Self {
+            text: String::new(),
+            origins: Vec::new(),
+            base_col: 1 + (indent as u32) * 2,
+            index,
+            orig_src,
+        }
+    }
+
+    fn push_str(&mut self, s: &str) {
+        self.text.push_str(s);
+    }
+
+    fn push_char(&mut self, c: char) {
+        self.text.push(c);
+    }
+
+    fn push_origin(&mut self, s: &str, sp: contract_slate::hir_api::Span) {
+        let start = self.base_col + self.text.len() as u32;
+        self.text.push_str(s);
+        let end = self.base_col + self.text.len() as u32;
+        let (orig_line, orig_col, orig_end_col) = self.index.span_to_line_cols(sp, self.orig_src);
+        self.origins.push(ColOrigin {
+            emit_col: start,
+            emit_end_col: end,
+            orig_line,
+            orig_col,
+            orig_end_col,
+        });
+    }
+
+    fn push_end_paren(&mut self, default_ln: u32) {
+        let start = self.base_col + self.text.len() as u32;
+        self.text.push(')');
+        let end = self.base_col + self.text.len() as u32;
+        let max_ln = self
+            .origins
+            .iter()
+            .map(|o| o.orig_line)
+            .fold(default_ln.max(1), u32::max);
+        let max_col = self.index.line_end_col(max_ln);
+        self.origins.push(ColOrigin {
+            emit_col: start,
+            emit_end_col: end,
+            orig_line: max_ln,
+            orig_col: max_col,
+            orig_end_col: max_col,
+        });
+    }
+
+    fn wrap_origin(&mut self, sp: contract_slate::hir_api::Span, f: impl FnOnce(&mut Self)) {
+        let start = self.base_col + self.text.len() as u32;
+        let insert_at = self.origins.len();
+        f(self);
+        let end = self.base_col + self.text.len() as u32;
+        let (orig_line, orig_col, orig_end_col) = self.index.span_to_line_cols(sp, self.orig_src);
+        self.origins.insert(
+            insert_at,
+            ColOrigin {
+                emit_col: start,
+                emit_end_col: end,
+                orig_line,
+                orig_col,
+                orig_end_col,
+            },
+        );
+    }
+}
 
 struct Emitter<'a> {
     orig_src: &'a str,
+    index: &'a LineIndex,
     out: String,
-    line_map: Vec<u32>,
+    origins: OriginTable,
     last_orig_line: u32,
     route_names: BTreeSet<String>,
     collection_names: BTreeSet<String>,
     source_ret_types: BTreeMap<String, TypeExpr>,
+    emitted_key_exprs: BTreeMap<(String, String), String>,
 }
 
 impl<'a> Emitter<'a> {
-    fn new(orig_src: &'a str) -> Self {
+    fn new(orig_src: &'a str, index: &'a LineIndex) -> Self {
         Self {
             orig_src,
+            index,
             out: String::with_capacity(orig_src.len() + 256),
-            line_map: Vec::new(),
+            origins: OriginTable::new(orig_src),
             last_orig_line: 1,
             route_names: BTreeSet::new(),
             collection_names: BTreeSet::new(),
             source_ret_types: BTreeMap::new(),
+            emitted_key_exprs: BTreeMap::new(),
         }
     }
 
-    fn line_of(&self, byte_off: u32) -> u32 {
-        let at = (byte_off as usize).min(self.orig_src.len());
-        self.orig_src[..at].bytes().filter(|&b| b == b'\n').count() as u32 + 1
+    pub(super) fn line_of(&self, byte_off: u32) -> u32 {
+        self.index.line_of(byte_off)
     }
 
-    fn push_line(&mut self, orig_line: u32, indent: usize, text: &str) {
+    pub(super) fn new_buf(&self, indent: usize) -> LineBuf<'a> {
+        LineBuf::new(indent, self.index, self.orig_src)
+    }
+
+    pub(super) fn push_buf(&mut self, orig_line: u32, indent: usize, buf: LineBuf<'_>) {
+        let ln = orig_line.max(1);
+        let max_ln = buf.origins.iter().map(|o| o.orig_line).fold(ln, u32::max);
+        for _ in 0..indent {
+            self.out.push_str("  ");
+        }
+        self.out.push_str(&buf.text);
+        self.out.push('\n');
+        self.origins.lines.push(EmittedLineOrigins {
+            default_orig_line: ln,
+            entries: buf.origins,
+        });
+        self.last_orig_line = max_ln;
+    }
+
+    pub(super) fn push_line(&mut self, orig_line: u32, indent: usize, text: &str) {
         let ln = orig_line.max(1);
         for _ in 0..indent {
             self.out.push_str("  ");
         }
         self.out.push_str(text);
         self.out.push('\n');
-        self.line_map.push(ln);
+        self.origins.lines.push(EmittedLineOrigins {
+            default_orig_line: ln,
+            entries: Vec::new(),
+        });
         self.last_orig_line = ln;
     }
 
-    fn push_close(&mut self, indent: usize) {
-        let ln = self.last_orig_line;
-        self.push_line(ln, indent, "}");
+    pub(super) fn push_cont(&mut self, indent: usize, text: &str) {
+        let ln = self.last_orig_line.max(1);
+        self.push_line(ln, indent, text);
+    }
+
+    pub(super) fn push_close(&mut self, indent: usize) {
+        let ln = self.last_orig_line.max(1);
+        let max_col = self.index.line_end_col(ln);
+        let col = 1 + (indent as u32) * 2;
+        for _ in 0..indent {
+            self.out.push_str("  ");
+        }
+        self.out.push_str("}\n");
+        self.origins.lines.push(EmittedLineOrigins {
+            default_orig_line: ln,
+            entries: vec![ColOrigin {
+                emit_col: col,
+                emit_end_col: col + 1,
+                orig_line: ln,
+                orig_col: max_col,
+                orig_end_col: max_col,
+            }],
+        });
     }
 }
 
-struct CompCtx {
-    loads: BTreeSet<String>,
-    sends: BTreeMap<String, SendDecl>,
-    nav_name: Option<String>,
-    collections: BTreeSet<String>,
-    writes: BTreeSet<String>,
+pub(super) struct LoadMeta {
+    pub(super) fallback: Option<Expr>,
+    pub(super) fallback_is_empty: bool,
 }
 
-fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
-    let mut em = Emitter::new(orig_src);
+pub(super) struct CompCtx {
+    pub(super) loads: BTreeMap<String, LoadMeta>,
+    pub(super) sends: BTreeMap<String, SendDecl>,
+    pub(super) nav_name: Option<String>,
+    pub(super) collections: BTreeSet<String>,
+    pub(super) writes: BTreeSet<String>,
+}
+
+fn desugar_module(
+    m: &SlateModule,
+    orig_src: &str,
+    index: &LineIndex,
+) -> (String, OriginTable, BTreeMap<(String, String), String>) {
+    let mut em = Emitter::new(orig_src, index);
     for r in &m.routes {
         em.route_names.insert(r.name.clone());
     }
@@ -440,6 +448,9 @@ fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
             if s.remote_profile.is_none() {
                 em.source_ret_types
                     .insert(format!("{}.{}", api.name, s.name), s.ret.clone());
+                em.source_ret_types
+                    .entry(s.name.clone())
+                    .or_insert_with(|| s.ret.clone());
             }
         }
     }
@@ -481,7 +492,10 @@ fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
         em.push_line(ln, 0, "theme");
         for (k, v, sp) in &m.theme {
             let vln = em.line_of(sp.start);
-            em.push_line(vln, 1, &format!("{k} = {}", emit_expr_plain(v, true)));
+            let mut buf = em.new_buf(1);
+            buf.push_str(&format!("{k} = "));
+            emit_expr_plain_into(&mut buf, v, true);
+            em.push_buf(vln, 1, buf);
         }
     }
 
@@ -495,7 +509,7 @@ fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
         em.push_line(ln, 0, "}");
     }
 
-    // 4. `types` and `enums`
+    // 4. `types` and `enums` (+ synthetic `__Sent_<comp>_<send>` shapes when `captures_sent`)
     for t in &m.types {
         emit_type_decl(&mut em, t);
     }
@@ -503,6 +517,7 @@ fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
         let ln = em.line_of(e.span.start);
         emit_enum_variants(&mut em, &e.name, &e.variants, ln);
     }
+    emit_sent_capture_shapes(&mut em, &m.components);
 
     // 5. `api` and `source`
     for api in &m.apis {
@@ -578,20 +593,22 @@ fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
     // 9. `assert`
     for a in &m.asserts {
         let ln = em.line_of(a.span.start);
-        let txt = match &a.expr {
+        let mut buf = em.new_buf(0);
+        buf.push_str("assert ");
+        match &a.expr {
             Expr::Binary {
                 op: BinOp::Eq,
                 left,
                 right,
                 ..
-            } => format!(
-                "assert {} === {}",
-                emit_expr_plain(left, false),
-                emit_expr_plain(right, false)
-            ),
-            other => format!("assert {}", emit_expr_plain(other, false)),
-        };
-        em.push_line(ln, 0, &txt);
+            } => {
+                emit_expr_plain_into(&mut buf, left, false);
+                buf.push_str(" === ");
+                emit_expr_plain_into(&mut buf, right, false);
+            }
+            other => emit_expr_plain_into(&mut buf, other, false),
+        }
+        em.push_buf(ln, 0, buf);
     }
 
     // 10. `component`
@@ -600,7 +617,7 @@ fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
         emit_component(&mut em, comp, nav_name.as_deref());
     }
 
-    // 11. `preview`, `test`, `properties` (preserving exact blocks cleanly)
+    // 11. `preview`, `test`, `properties`
     for p in &m.previews {
         emit_raw_block_preview(&mut em, orig_src, p.raw_span);
     }
@@ -611,7 +628,39 @@ fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
         emit_raw_test_or_prop(&mut em, orig_src, pr.raw_span);
     }
 
-    (em.out, em.line_map)
+    (em.out, em.origins, em.emitted_key_exprs)
+}
+
+fn sent_shape_name(comp_name: &str, send_name: &str) -> String {
+    format!("__Sent_{comp_name}_{send_name}")
+}
+
+fn emit_sent_capture_shapes(em: &mut Emitter<'_>, components: &[ComponentDecl]) {
+    for comp in components {
+        for sd in &comp.sends {
+            let captures_sent = comp.ons.iter().any(|o| {
+                o.target == sd.name
+                    && ((matches!(o.kind.as_str(), "ok" | "err") && o.params.len() >= 2)
+                        || (o.kind == "settled" && !o.params.is_empty()))
+            });
+            if !captures_sent {
+                continue;
+            }
+            let ln = em.line_of(sd.span.start);
+            let sname = sent_shape_name(&comp.name, &sd.name);
+            if sd.params.is_empty() {
+                em.push_line(ln, 0, &format!("shape {sname} {{"));
+                em.push_line(ln, 1, "_unit: bool");
+                em.push_line(ln, 0, "}");
+            } else {
+                em.push_line(ln, 0, &format!("shape {sname} {{"));
+                for (pn, pt) in &sd.params {
+                    em.push_line(ln, 1, &format!("{pn}: {}", emit_type(pt)));
+                }
+                em.push_line(ln, 0, "}");
+            }
+        }
+    }
 }
 
 fn emit_route_item(em: &mut Emitter<'_>, item: &RouteItem, indent: usize) {
@@ -810,11 +859,10 @@ fn emit_style_decl(em: &mut Emitter<'_>, st: &StyleDecl, indent: usize) {
     header.push_str(" {");
     em.push_line(ln, indent, &header);
     for (pk, pv, psp) in &st.props {
-        em.push_line(
-            em.line_of(psp.start),
-            indent + 1,
-            &format!("{pk}={}", emit_expr_plain(pv, true)),
-        );
+        let mut buf = em.new_buf(indent + 1);
+        buf.push_str(&format!("{pk}="));
+        emit_expr_plain_into(&mut buf, pv, true);
+        em.push_buf(em.line_of(psp.start), indent + 1, buf);
     }
     for (state_name, props) in &st.states {
         let prefix = if state_name == "placeholder" {
@@ -824,22 +872,20 @@ fn emit_style_decl(em: &mut Emitter<'_>, st: &StyleDecl, indent: usize) {
         };
         em.push_line(ln, indent + 1, &format!("{prefix}{state_name} {{"));
         for (pk, pv, psp) in props {
-            em.push_line(
-                em.line_of(psp.start),
-                indent + 2,
-                &format!("{pk}={}", emit_expr_plain(pv, true)),
-            );
+            let mut buf = em.new_buf(indent + 2);
+            buf.push_str(&format!("{pk}="));
+            emit_expr_plain_into(&mut buf, pv, true);
+            em.push_buf(em.line_of(psp.start), indent + 2, buf);
         }
         em.push_line(ln, indent + 1, "}");
     }
     for (_, props) in &st.when_blocks {
         em.push_line(ln, indent + 1, "@media (prefers-reduced-motion: reduce) {");
         for (pk, pv, psp) in props {
-            em.push_line(
-                em.line_of(psp.start),
-                indent + 2,
-                &format!("{pk}={}", emit_expr_plain(pv, true)),
-            );
+            let mut buf = em.new_buf(indent + 2);
+            buf.push_str(&format!("{pk}="));
+            emit_expr_plain_into(&mut buf, pv, true);
+            em.push_buf(em.line_of(psp.start), indent + 2, buf);
         }
         em.push_line(ln, indent + 1, "}");
     }
@@ -869,11 +915,10 @@ fn emit_pure_fn(em: &mut Emitter<'_>, f: &DefDecl) {
             name, expr, span, ..
         } = &f.body[i]
         {
-            em.push_line(
-                em.line_of(span.start),
-                1,
-                &format!("let {name} = {}", emit_expr_plain(expr, false)),
-            );
+            let mut buf = em.new_buf(1);
+            buf.push_str(&format!("let {name} = "));
+            emit_expr_plain_into(&mut buf, expr, false);
+            em.push_buf(em.line_of(span.start), 1, buf);
             i += 1;
         } else {
             break;
@@ -904,25 +949,6 @@ fn stmt_span(s: &Stmt) -> contract_slate::hir_api::Span {
         | Stmt::Return { span, .. }
         | Stmt::Abort { span }
         | Stmt::Expr { span, .. } => *span,
-    }
-}
-
-fn shadow_pattern(p: &MatchPattern, subst: &mut BTreeMap<String, String>) {
-    match p {
-        MatchPattern::Outcome { binders, .. } => {
-            for b in binders {
-                subst.remove(b);
-            }
-        }
-        MatchPattern::Variant { args, .. } => {
-            for a in args {
-                shadow_pattern(a, subst);
-            }
-        }
-        MatchPattern::Ident(n, _) => {
-            subst.remove(n);
-        }
-        _ => {}
     }
 }
 
@@ -992,7 +1018,11 @@ fn lower_pure_stmts_with_subst(stmts: &[Stmt], subst: &BTreeMap<String, String>)
                 .iter()
                 .map(|(p, b)| {
                     let mut arm_subst = subst.clone();
-                    shadow_pattern(p, &mut arm_subst);
+                    let mut binders = BTreeSet::new();
+                    collect_pattern_binders(p, &mut binders);
+                    for bn in binders {
+                        arm_subst.remove(&bn);
+                    }
                     format!(
                         "case {} => {}",
                         emit_pattern(p),
@@ -1006,6 +1036,13 @@ fn lower_pure_stmts_with_subst(stmts: &[Stmt], subst: &BTreeMap<String, String>)
     }
 }
 
+fn is_empty_call(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Call { callee, .. } if matches!(callee.as_ref(), Expr::Ident(n, _) if n == "empty")
+    )
+}
+
 fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&str>) {
     let ln = em.line_of(comp.span.start);
     let mut writes = BTreeSet::new();
@@ -1013,7 +1050,20 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         collect_write_names(&def.body, &em.collection_names, &mut writes);
     }
     let ctx = CompCtx {
-        loads: comp.loads.iter().map(|l| l.name.clone()).collect(),
+        loads: comp
+            .loads
+            .iter()
+            .map(|l| {
+                let fb_empty = l.fallback.as_ref().is_some_and(is_empty_call);
+                (
+                    l.name.clone(),
+                    LoadMeta {
+                        fallback: l.fallback.clone(),
+                        fallback_is_empty: fb_empty,
+                    },
+                )
+            })
+            .collect(),
         sends: comp
             .sends
             .iter()
@@ -1023,6 +1073,7 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         collections: em.collection_names.clone(),
         writes,
     };
+    let empty_bound = BTreeSet::new();
 
     let header = if comp.props.is_empty() {
         format!("component {} {{", comp.name)
@@ -1033,7 +1084,7 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
             .map(|p| {
                 let mut s = format!("{}: {}", p.name, emit_type(&p.ty));
                 if let Some(def) = &p.default {
-                    s.push_str(&format!(" = {}", emit_expr(def, &ctx, false)));
+                    s.push_str(&format!(" = {}", emit_expr(def, &ctx, &empty_bound, false)));
                 }
                 s
             })
@@ -1065,80 +1116,77 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
 
     for st in &comp.states {
         let sln = em.line_of(st.span.start);
-        let init_s = emit_expr(&st.init, &ctx, false);
-        let persist_s = if st.persist { " persist" } else { "" };
-        if let Some(ty) = &st.ty {
-            em.push_line(
-                sln,
-                1,
-                &format!("state {}: {} = {init_s}{persist_s}", st.name, emit_type(ty)),
-            );
+        let persist_s = if st.persist || st.home == StateHome::Persist {
+            " persist"
         } else {
-            em.push_line(sln, 1, &format!("state {} = {init_s}{persist_s}", st.name));
+            ""
+        };
+        let mut buf = em.new_buf(1);
+        if let Some(ty) = &st.ty {
+            buf.push_str(&format!("state {}: {} = ", st.name, emit_type(ty)));
+        } else {
+            buf.push_str(&format!("state {} = ", st.name));
         }
+        emit_expr_into(&mut buf, &st.init, &ctx, &empty_bound, false);
+        buf.push_str(persist_s);
+        em.push_buf(sln, 1, buf);
     }
 
     for drv in &comp.derives {
         let dln = em.line_of(drv.span.start);
-        em.push_line(
-            dln,
-            1,
-            &format!(
-                "derive {} = {}",
-                drv.name,
-                emit_expr(&drv.expr, &ctx, false)
-            ),
-        );
+        let mut buf = em.new_buf(1);
+        buf.push_str(&format!("derive {} = ", drv.name));
+        emit_expr_into(&mut buf, &drv.expr, &ctx, &empty_bound, false);
+        em.push_buf(dln, 1, buf);
     }
 
     for ld in &comp.loads {
         let lln = em.line_of(ld.span.start);
-        let args: Vec<String> = ld.args.iter().map(|a| emit_expr(a, &ctx, false)).collect();
-        let mut line = format!("resource {} = {}({})", ld.name, ld.source, args.join(", "));
+        let mut buf = em.new_buf(1);
+        buf.push_str(&format!("resource {} = {}(", ld.name, ld.source));
+        for (i, a) in ld.args.iter().enumerate() {
+            if i > 0 {
+                buf.push_str(", ");
+            }
+            emit_expr_into(&mut buf, a, &ctx, &empty_bound, false);
+        }
+        buf.push_char(')');
         if let Some((item, list)) = &ld.for_each {
-            line.push_str(&format!(" for {item} in {}", emit_expr(list, &ctx, false)));
+            buf.push_str(&format!(" for {item} in "));
+            emit_expr_into(&mut buf, list, &ctx, &empty_bound, false);
         }
         if let Some(g) = &ld.when_gate {
-            line.push_str(&format!(" when {}", emit_expr(g, &ctx, false)));
+            buf.push_str(" when ");
+            emit_expr_into(&mut buf, g, &ctx, &empty_bound, false);
         }
         if let Some(prof) = &ld.remote_profile {
-            line.push_str(&format!(" as remote {prof}"));
+            buf.push_str(&format!(" as remote {prof}"));
         } else if let Some(ty) = &ld.ty {
-            line.push_str(&format!(" as shape {}", emit_type(ty)));
+            buf.push_str(&format!(" as shape {}", emit_type(ty)));
         }
+        // Only emit legacy `else empty(...)` on `resource` when `fallback` is `empty(...)`
+        // (arbitrary `else F` expressions evaluate via `(__res_current(x) ?? F)` on bare reads).
         if let Some(fb) = &ld.fallback {
-            line.push_str(&format!(" else {}", emit_expr(fb, &ctx, false)));
+            if is_empty_call(fb) {
+                buf.push_str(" else ");
+                emit_expr_into(&mut buf, fb, &ctx, &empty_bound, false);
+            }
         }
-        if ld.keep {
-            line.push_str(" keep");
-        }
-        em.push_line(lln, 1, &line);
+        em.push_buf(lln, 1, buf);
     }
 
-    // Collect `on s.ok(reply):`, `on s.err(e):`, and `on s.settled:` blocks to wire into `then`.
-    let mut on_ok_handlers: BTreeMap<String, &OnDecl> = BTreeMap::new();
-    let mut on_err_handlers: BTreeMap<String, &OnDecl> = BTreeMap::new();
-    let mut on_settled_handlers: BTreeMap<String, &OnDecl> = BTreeMap::new();
-    for o in &comp.ons {
-        if o.target.is_empty() {
-            continue;
-        }
-        match o.kind.as_str() {
-            "ok" => {
-                on_ok_handlers.insert(o.target.clone(), o);
-            }
-            "err" => {
-                on_err_handlers.insert(o.target.clone(), o);
-            }
-            "settled" => {
-                on_settled_handlers.insert(o.target.clone(), o);
-            }
-            _ => {}
-        }
-    }
-
+    // Emit mutations WITHOUT `then` (Slate settlement runs via `mutation_policies` side table).
     for sd in &comp.sends {
         let sln = em.line_of(sd.span.start);
+        if let Some(ke) = &sd.queue_key {
+            let mut kbound = BTreeSet::new();
+            for (pn, _) in &sd.params {
+                kbound.insert(pn.clone());
+            }
+            let ke_str = emit_expr(ke, &ctx, &kbound, false);
+            em.emitted_key_exprs
+                .insert((comp.name.clone(), sd.name.clone()), ke_str);
+        }
         let mut line = format!("mutation {}", sd.name);
         let resolved_ty = sd
             .ty
@@ -1157,11 +1205,6 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         }
         if let Some(th) = &sd.then_action {
             line.push_str(&format!(" then {th}"));
-        } else if on_ok_handlers.contains_key(&sd.name)
-            || on_err_handlers.contains_key(&sd.name)
-            || on_settled_handlers.contains_key(&sd.name)
-        {
-            line.push_str(&format!(" then __on_{}_settled", sd.name));
         }
         em.push_line(sln, 1, &line);
     }
@@ -1170,11 +1213,10 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         let pln = em.line_of(comp.provides[0].2.start);
         em.push_line(pln, 1, "provide {");
         for (pk, pv, psp) in &comp.provides {
-            em.push_line(
-                em.line_of(psp.start),
-                2,
-                &format!("{pk} = {}", emit_expr(pv, &ctx, false)),
-            );
+            let mut buf = em.new_buf(2);
+            buf.push_str(&format!("{pk} = "));
+            emit_expr_into(&mut buf, pv, &ctx, &empty_bound, false);
+            em.push_buf(em.line_of(psp.start), 2, buf);
         }
         em.push_line(pln, 1, "}");
     }
@@ -1183,11 +1225,10 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         let cln = em.line_of(comp.chrome_entries[0].2.start);
         em.push_line(cln, 1, "chrome {");
         for (ck, cv, csp) in &comp.chrome_entries {
-            em.push_line(
-                em.line_of(csp.start),
-                2,
-                &format!("{ck} = {}", emit_expr(cv, &ctx, false)),
-            );
+            let mut buf = em.new_buf(2);
+            buf.push_str(&format!("{ck} = "));
+            emit_expr_into(&mut buf, cv, &ctx, &empty_bound, false);
+            em.push_buf(em.line_of(csp.start), 2, buf);
         }
         em.push_line(cln, 1, "}");
     }
@@ -1199,15 +1240,21 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
             line.push_str(" mount");
         }
         if let Some(g) = &t.when_gate {
-            line.push_str(&format!(" when {}", emit_expr(g, &ctx, false)));
+            line.push_str(&format!(
+                " when {}",
+                emit_expr(g, &ctx, &empty_bound, false)
+            ));
         }
         if let Some(k) = &t.key {
-            line.push_str(&format!(" key={}", emit_expr(k, &ctx, false)));
+            line.push_str(&format!(" key={}", emit_expr(k, &ctx, &empty_bound, false)));
         }
         line.push_str(" {");
         em.push_line(tln, 1, &line);
         for (verb, args, sp) in &t.stmts {
-            let as_: Vec<String> = args.iter().map(|a| emit_expr(a, &ctx, false)).collect();
+            let as_: Vec<String> = args
+                .iter()
+                .map(|a| emit_expr(a, &ctx, &empty_bound, false))
+                .collect();
             em.push_line(
                 em.line_of(sp.start),
                 2,
@@ -1223,10 +1270,14 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
 
     for def in &comp.defs {
         let dln = em.line_of(def.span.start);
+        let mut bound = BTreeSet::new();
         let ps: Vec<String> = def
             .params
             .iter()
-            .map(|(pn, pt)| format!("{pn}: {}", emit_type(pt)))
+            .map(|(pn, pt)| {
+                bound.insert(pn.clone());
+                format!("{pn}: {}", emit_type(pt))
+            })
             .collect();
         let hdr = if ps.is_empty() {
             format!("action {} {{", def.name)
@@ -1235,70 +1286,32 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         };
         em.push_line(dln, 1, &hdr);
         if let Some(g) = &def.when_guard {
-            em.push_line(dln, 2, &format!("if {} {{", emit_expr(g, &ctx, false)));
-            for stmt in &def.body {
-                emit_stmt(em, stmt, &ctx, 3);
-            }
-            em.push_line(dln, 2, "}");
+            let mut buf = em.new_buf(2);
+            buf.push_str("if ");
+            emit_expr_into(&mut buf, g, &ctx, &bound, false);
+            buf.push_str(" {");
+            em.push_buf(dln, 2, buf);
+            emit_stmt_list(em, &def.body, &ctx, &bound, 3);
+            em.push_close(2);
         } else {
-            for stmt in &def.body {
-                emit_stmt(em, stmt, &ctx, 2);
-            }
+            emit_stmt_list(em, &def.body, &ctx, &bound, 2);
         }
-        em.push_line(dln, 1, "}");
+        em.push_close(1);
     }
 
-    // Synthesize `then` actions for `on s.ok(reply):` / `on s.err(_):` / `on s.settled:` blocks.
-    let mut send_targets: BTreeSet<String> = BTreeSet::new();
-    send_targets.extend(on_ok_handlers.keys().cloned());
-    send_targets.extend(on_err_handlers.keys().cloned());
-    send_targets.extend(on_settled_handlers.keys().cloned());
-    for target in send_targets {
-        let ok_decl = on_ok_handlers.get(&target).copied();
-        let err_decl = on_err_handlers.get(&target).copied();
-        let settled_decl = on_settled_handlers.get(&target).copied();
-        let oln = em.line_of(ok_decl.or(err_decl).or(settled_decl).unwrap().span.start);
-        em.push_line(oln, 1, &format!("action __on_{target}_settled {{"));
-        if ok_decl.is_some() || err_decl.is_some() {
-            let ok_param = ok_decl
-                .and_then(|d| d.params.first().cloned())
-                .unwrap_or_else(|| "_".into());
-            em.push_line(oln, 2, &format!("match {target} {{"));
-            em.push_line(oln, 3, &format!("case some({ok_param}) {{"));
-            if let Some(ok_d) = ok_decl {
-                for stmt in &ok_d.body {
-                    emit_stmt(em, stmt, &ctx, 4);
-                }
-            }
-            em.push_line(oln, 3, "}");
-            em.push_line(oln, 3, "case none {");
-            if let Some(err_d) = err_decl {
-                if let Some(err_p) = err_d.params.first() {
-                    if err_p != "_" {
-                        em.push_line(oln, 4, &format!("let {err_p} = failure({target})"));
-                    }
-                }
-                for stmt in &err_d.body {
-                    emit_stmt(em, stmt, &ctx, 4);
-                }
-            }
-            em.push_line(oln, 3, "}");
-            em.push_line(oln, 2, "}");
-        }
-        if let Some(set_d) = settled_decl {
-            for stmt in &set_d.body {
-                emit_stmt(em, stmt, &ctx, 2);
-            }
-        }
-        em.push_line(oln, 1, "}");
-    }
+    // Synthesize separate settlement actions for `on <send|load>.{ok,err,settled}` and `on mount:`.
+    emit_settlement_and_mount_actions(em, comp, &ctx);
 
     for frag in &comp.fragments {
         let fln = em.line_of(frag.span.start);
+        let mut bound = BTreeSet::new();
         let ps: Vec<String> = frag
             .params
             .iter()
-            .map(|(pn, pt)| format!("{pn}: {}", emit_type(pt)))
+            .map(|(pn, pt)| {
+                bound.insert(pn.clone());
+                format!("{pn}: {}", emit_type(pt))
+            })
             .collect();
         let hdr = if ps.is_empty() {
             format!("fragment {} {{", frag.name)
@@ -1306,20 +1319,113 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
             format!("fragment {}({}) {{", frag.name, ps.join(", "))
         };
         em.push_line(fln, 1, &hdr);
-        for vn in &frag.view {
-            emit_view_node(em, vn, &ctx, 2);
-        }
-        em.push_line(fln, 1, "}");
+        emit_view_list(em, &frag.view, &ctx, &bound, 2);
+        em.push_close(1);
     }
 
     em.push_line(ln, 1, "view {");
-    for vn in &comp.view {
-        emit_view_node(em, vn, &ctx, 2);
-    }
-    em.push_line(ln, 1, "}");
-    em.push_line(ln, 0, "}");
+    emit_view_list(em, &comp.view, &ctx, &empty_bound, 2);
+    em.push_close(1);
+    em.push_close(0);
 }
 
-#[path = "slate_desugar_body.rs"]
-mod body;
-use body::*;
+fn emit_settlement_and_mount_actions(em: &mut Emitter<'_>, comp: &ComponentDecl, ctx: &CompCtx) {
+    let mut mount_idx = 0usize;
+    for o in &comp.ons {
+        let oln = em.line_of(o.span.start);
+        if o.kind == "mount" {
+            em.push_line(oln, 1, &format!("action __on_mount_{mount_idx} {{"));
+            mount_idx += 1;
+            emit_stmt_list(em, &o.body, ctx, &BTreeSet::new(), 2);
+            em.push_close(1);
+            continue;
+        }
+        if o.target.is_empty() || !matches!(o.kind.as_str(), "ok" | "err" | "settled") {
+            continue;
+        }
+        let is_send = ctx.sends.contains_key(&o.target);
+        let prefix = if is_send { "send" } else { "load" };
+        let act_name = format!("__on_{prefix}_{}_{}", o.target, o.kind);
+        let mut bound = BTreeSet::new();
+        let mut params = Vec::new();
+        let norm_param = |p: &str, idx: usize| -> String {
+            if p == "_" {
+                format!("__unused_{idx}")
+            } else {
+                p.to_string()
+            }
+        };
+        match o.kind.as_str() {
+            "ok" => {
+                if let Some(p0) = o.params.first() {
+                    let pname = norm_param(p0, 0);
+                    let pty = if let Some(sd) = ctx.sends.get(&o.target) {
+                        sd.ty
+                            .as_ref()
+                            .or_else(|| em.source_ret_types.get(&sd.source))
+                            .map(emit_type)
+                            .unwrap_or_else(|| "string".into())
+                    } else if let Some(ld) = comp.loads.iter().find(|l| l.name == o.target) {
+                        ld.ty
+                            .as_ref()
+                            .or_else(|| em.source_ret_types.get(&ld.source))
+                            .map(emit_type)
+                            .unwrap_or_else(|| "string".into())
+                    } else {
+                        "string".into()
+                    };
+                    bound.insert(pname.clone());
+                    params.push(format!("{pname}: {pty}"));
+                }
+                if is_send {
+                    if let Some(p1) = o.params.get(1) {
+                        let pname = norm_param(p1, 1);
+                        bound.insert(pname.clone());
+                        params.push(format!(
+                            "{pname}: {}",
+                            sent_shape_name(&comp.name, &o.target)
+                        ));
+                    }
+                }
+            }
+            "err" => {
+                if let Some(p0) = o.params.first() {
+                    let pname = norm_param(p0, 0);
+                    bound.insert(pname.clone());
+                    params.push(format!("{pname}: Failure"));
+                }
+                if is_send {
+                    if let Some(p1) = o.params.get(1) {
+                        let pname = norm_param(p1, 1);
+                        bound.insert(pname.clone());
+                        params.push(format!(
+                            "{pname}: {}",
+                            sent_shape_name(&comp.name, &o.target)
+                        ));
+                    }
+                }
+            }
+            "settled" => {
+                if is_send {
+                    if let Some(p0) = o.params.first() {
+                        let pname = norm_param(p0, 0);
+                        bound.insert(pname.clone());
+                        params.push(format!(
+                            "{pname}: {}",
+                            sent_shape_name(&comp.name, &o.target)
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+        let hdr = if params.is_empty() {
+            format!("action {act_name} {{")
+        } else {
+            format!("action {act_name}({}) {{", params.join(", "))
+        };
+        em.push_line(oln, 1, &hdr);
+        emit_stmt_list(em, &o.body, ctx, &bound, 2);
+        em.push_close(1);
+    }
+}

@@ -755,11 +755,16 @@ fn refine_element_handlers(
                     );
                 }
                 let event = contract_syntax::typed_event(&a.name, payload_control);
+                let evt_num = if shapes.is_slate {
+                    Ty::Float
+                } else {
+                    Ty::Number
+                };
                 let mut payload = match a.name.as_str() {
                     "navigate" if event == "framenavigate" => vec![],
                     "change" | "input" if bound_type => vec![],
                     "change" | "input" if checkbox => vec![Ty::Bool],
-                    "change" | "input" if range => vec![Ty::Number],
+                    "change" | "input" if range => vec![evt_num.clone()],
                     "change" | "input" if file => {
                         vec![Ty::List(Box::new(Ty::Record("Picked".into())))]
                     }
@@ -773,14 +778,14 @@ fn refine_element_handlers(
                     | "navigate"
                     | "error"
                     | "pictureinpictureerror" => vec![Ty::String],
-                    "timeupdate" | "durationchange" => vec![Ty::Number],
+                    "timeupdate" | "durationchange" => vec![evt_num.clone()],
                     "hover" | "fullscreenchange" => vec![Ty::Bool],
                     "select" if field => vec![Ty::Record("InputEvent".into())],
                     "select" => vec![Ty::Record("MarkdownSelection".into())],
                     "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease"
-                    | "resize" => vec![Ty::Number, Ty::Number],
-                    "transformgeometry" => vec![Ty::Number; 4],
-                    "transformrelease" => vec![Ty::Number; 6],
+                    | "resize" => vec![evt_num.clone(), evt_num.clone()],
+                    "transformgeometry" => vec![evt_num.clone(); 4],
+                    "transformrelease" => vec![evt_num; 6],
                     "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
                     _ => vec![],
                 };

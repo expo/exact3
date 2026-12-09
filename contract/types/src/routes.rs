@@ -1098,11 +1098,16 @@ pub fn expand_path(
             use contract_syntax::RouteParamKindAst;
             match declared_kind {
                 RouteParamKindAst::Text => {
-                    arg_ty.is_string() || matches!(arg_ty, Ty::Number | Ty::Id(..))
+                    arg_ty.is_string() || arg_ty.is_numeric() || matches!(arg_ty, Ty::Id(..))
                 }
                 RouteParamKindAst::SafeUint | RouteParamKindAst::SafeInt => matches!(
                     arg_ty,
-                    Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number)
+                    Ty::Number
+                        | Ty::Int
+                        | Ty::Id(
+                            _,
+                            contract_syntax::IdCarrier::Number | contract_syntax::IdCarrier::Int
+                        )
                 ),
                 RouteParamKindAst::Bool => *arg_ty == Ty::Bool,
                 RouteParamKindAst::Enum(_) => arg_ty.is_string() || matches!(arg_ty, Ty::Enum(_)),
@@ -1112,10 +1117,10 @@ pub fn expand_path(
         match arg_ty {
             ty if ty.is_string() => Ok(arg.clone()),
             Ty::Id(_, contract_syntax::IdCarrier::String) => Ok(arg.clone()),
-            Ty::Id(_, contract_syntax::IdCarrier::Number) => {
+            Ty::Id(_, contract_syntax::IdCarrier::Number | contract_syntax::IdCarrier::Int) => {
                 Ok(Expr::Call("formatId".into(), vec![arg.clone()], arg.span()))
             }
-            Ty::Number | Ty::Bool | Ty::Enum(_) => {
+            Ty::Number | Ty::Int | Ty::Float | Ty::Bool | Ty::Enum(_) => {
                 Ok(Expr::Call("toString".into(), vec![arg.clone()], arg.span()))
             }
             ty => err(
@@ -1413,15 +1418,30 @@ mod query_tests {
             if !source.contains("searchParam") {
                 continue;
             }
-            let file = contract_syntax::parse(&source).unwrap();
-            for call in query_calls(&file) {
-                let Expr::Call(_, args, _) = call else {
-                    unreachable!()
-                };
-                if matches!(args.get(1), Some(Expr::Str(..))) {
-                    literal += 1;
-                } else {
-                    computed.push(path.strip_prefix(&root).unwrap().display().to_string());
+            if let Ok(file) = contract_syntax::parse(&source) {
+                for call in query_calls(&file) {
+                    let Expr::Call(_, args, _) = call else {
+                        unreachable!()
+                    };
+                    if matches!(args.get(1), Some(Expr::Str(..))) {
+                        literal += 1;
+                    } else {
+                        computed.push(path.strip_prefix(&root).unwrap().display().to_string());
+                    }
+                }
+            } else {
+                contract_slate::parse_module(contract_slate::hir_api::ModuleId(0), &source, None)
+                    .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+                let mut rest = source.as_str();
+                while let Some(pos) = rest.find("searchParam(") {
+                    rest = &rest[pos + "searchParam(".len()..];
+                    if let Some((_, after_comma)) = rest.split_once(',') {
+                        if after_comma.trim_start().starts_with('"') {
+                            literal += 1;
+                        } else {
+                            computed.push(path.strip_prefix(&root).unwrap().display().to_string());
+                        }
+                    }
                 }
             }
         }

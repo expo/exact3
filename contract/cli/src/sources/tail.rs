@@ -25,48 +25,88 @@ pub struct GraphBase {
 }
 
 impl GraphBase {
-    /// Construct a minimal resolved [`GraphBase`] for a Contract Slate entry file
-    /// (plus any relative `use` dependencies) so `source_graph` and `exact-static-web`
-    /// resolve cleanly without invoking the legacy parser (`LLP 1228.003` D1.2).
+    /// Construct a resolved [`GraphBase`] for a Contract Slate entry file
+    /// (plus any relative `use` dependencies), keying by canonical normalized path
+    /// and propagating read/parse errors (`LLP 1228.003` D1.2, `LLP 1229.005` D5.1).
     pub(crate) fn for_slate(path: &Path, src: &str, app_root: &Path) -> Self {
-        let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let root_key = crate::slate_bridge::canonical_module_path(path);
         let mut base = vec![Source {
             path: root_key.clone(),
             origin: crate::resolve::Origin::App,
         }];
+        let mut paths = vec![root_key.clone()];
+        let mut origins = vec![crate::resolve::Origin::App];
+        let mut digests = vec![crate::map::plan_digest(src.as_bytes())];
+        let mut homes = vec![None];
+        let mut texts = vec![std::sync::Arc::<str>::from(src)];
+        let mut errors = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         seen.insert(root_key.clone());
         let mut queue = std::collections::VecDeque::new();
         queue.push_back((root_key.clone(), src.to_string()));
         while let Some((cur, text)) = queue.pop_front() {
-            if let Ok(parsed) =
-                contract_slate::parse_module(contract_slate::hir_api::ModuleId(0), &text, None)
-            {
-                let dir = cur.parent().unwrap_or(app_root);
-                for u in &parsed.uses {
-                    let target = dir.join(&u.path);
-                    let canon = target.canonicalize().unwrap_or(target);
-                    if seen.insert(canon.clone()) {
-                        if let Ok(t) = std::fs::read_to_string(&canon) {
-                            base.push(Source {
-                                path: canon.clone(),
-                                origin: crate::resolve::Origin::App,
-                            });
-                            queue.push_back((canon, t));
+            match contract_slate::parse_module(contract_slate::hir_api::ModuleId(0), &text, None) {
+                Ok(parsed) => {
+                    let dir = cur.parent().unwrap_or(app_root);
+                    for u in &parsed.uses {
+                        if u.path.starts_with("@exact/")
+                            || u.path.ends_with(".ts")
+                            || (!u.path.starts_with("./") && !u.path.starts_with("../"))
+                        {
+                            continue;
                         }
+                        let target = dir.join(&u.path);
+                        let canon = crate::slate_bridge::canonical_module_path(&target);
+                        if seen.insert(canon.clone()) {
+                            match std::fs::read_to_string(&canon) {
+                                Ok(t) => {
+                                    base.push(Source {
+                                        path: canon.clone(),
+                                        origin: crate::resolve::Origin::App,
+                                    });
+                                    paths.push(canon.clone());
+                                    origins.push(crate::resolve::Origin::App);
+                                    digests.push(crate::map::plan_digest(t.as_bytes()));
+                                    homes.push(None);
+                                    texts.push(std::sync::Arc::<str>::from(t.as_str()));
+                                    queue.push_back((canon, t));
+                                }
+                                Err(e) => {
+                                    errors.push(CompileError {
+                                        pass: "use",
+                                        id: "contract-use-unreadable".into(),
+                                        message: format!("{}: {e}", target.display()),
+                                        span: crate::slate_bridge::byte_span_to_legacy(
+                                            u.span, &text,
+                                        ),
+                                        file: Some(cur.as_path().into()),
+                                        related: Box::new([]),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(diags) => {
+                    for d in &diags {
+                        errors.push(crate::slate_bridge::diag_to_compile_error(
+                            d,
+                            &text,
+                            Some(&cur),
+                        ));
                     }
                 }
             }
         }
         let sources = Sources {
-            paths: vec![root_key.clone()],
-            origins: vec![crate::resolve::Origin::App],
+            paths,
+            origins,
             imports: Vec::new(),
             packages: Vec::new(),
             consulted: Vec::new(),
-            digests: vec![crate::map::plan_digest(src.as_bytes())],
-            homes: vec![None],
-            texts: vec![std::sync::Arc::<str>::from(src)],
+            digests,
+            homes,
+            texts,
             manifest: crate::Manifest::read(app_root).ok(),
             manifest_bytes: Vec::new(),
             package_admission: Vec::new(),
@@ -90,7 +130,7 @@ impl GraphBase {
             params: Vec::new(),
             loaded_identities: Vec::new(),
             identities: Vec::new(),
-            errors: Vec::new(),
+            errors,
             app_root: app_root.to_path_buf(),
         }
     }

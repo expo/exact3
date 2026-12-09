@@ -67,7 +67,7 @@ fn fail(id: &'static str, message: String, span: Span) -> LowerError {
 fn textual(ty: &Ty) -> bool {
     matches!(
         ty,
-        Ty::String | Ty::Number | Ty::Bool | Ty::Enum(_) | Ty::Id(..)
+        Ty::String | Ty::Number | Ty::Int | Ty::Float | Ty::Bool | Ty::Enum(_) | Ty::Id(..)
     )
 }
 

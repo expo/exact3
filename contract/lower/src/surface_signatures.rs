@@ -45,7 +45,12 @@ enum Position {
 impl SurfaceType {
     fn checked(ty: &Ty, shapes: &Shapes, position: Position) -> Self {
         match ty {
-            Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number) => Self::Number,
+            Ty::Number
+            | Ty::Int
+            | Ty::Float
+            | Ty::Id(_, contract_syntax::IdCarrier::Number | contract_syntax::IdCarrier::Int) => {
+                Self::Number
+            }
             Ty::String | Ty::Id(_, contract_syntax::IdCarrier::String) => Self::String,
             Ty::Enum(words) => Self::Enum(words.clone()),
             Ty::TaggedEnum(_) if matches!(position, Position::Field) => Self::NestedRecord,

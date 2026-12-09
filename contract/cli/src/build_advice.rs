@@ -64,6 +64,42 @@ fn compile(
     publication: Option<Option<&str>>,
 ) -> Result<Advised, Vec<PreflightDiagnostic>> {
     let mut refused = sources::Refused::default();
+    let entry_text_for_slate = match publication {
+        Some(_) => app_root(path)
+            .ok()
+            .and_then(|root| sources::read_entry_source(&ctx.overlays, &root, path).ok())
+            .map(|s| s.text),
+        None => crate::read_source_in(&ctx.overlays, path).ok(),
+    };
+    if let Some(ref src_text) = entry_text_for_slate {
+        match crate::slate_bridge::dispatch_path(path, src_text, &ctx.overlays) {
+            Ok(crate::slate_bridge::SlateDispatch::DirectPic(dag)) => {
+                let compiled = crate::slate_bridge::compile_loaded_dag(&dag, mapped.into())
+                    .map(crate::lowered::ordinary);
+                let surfaces = match &compiled {
+                    Ok(_) => Ok(SurfaceFindings {
+                        findings: Vec::new(),
+                        newer: None,
+                    }),
+                    Err(e) => Err(e.clone()),
+                };
+                return Ok(Advised {
+                    compiled: (compiled, Vec::new()),
+                    surfaces,
+                    clocks: Vec::new(),
+                });
+            }
+            Err(errors) => {
+                return Ok(Advised {
+                    surfaces: Err(errors.clone()),
+                    clocks: Vec::new(),
+                    compiled: (Err(errors), Vec::new()),
+                });
+            }
+            Ok(crate::slate_bridge::SlateDispatch::FullStack)
+            | Ok(crate::slate_bridge::SlateDispatch::Legacy) => {}
+        }
+    }
     let loaded = match app_root(path) {
         Ok(root) => {
             let loaded = match publication {

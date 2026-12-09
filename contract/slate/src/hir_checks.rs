@@ -55,8 +55,11 @@ pub(crate) fn topo_modules(
         marks.insert(path.to_string(), Mark::Visiting);
         if let Some(m) = modules.get(path) {
             for u in &m.uses {
+                let resolved = resolve_module_use_path(path, &u.path);
                 let norm = u.path.trim_start_matches("./");
-                let target = if modules.contains_key(&u.path) {
+                let target = if modules.contains_key(&resolved) {
+                    Some(resolved.as_str())
+                } else if modules.contains_key(&u.path) {
                     Some(u.path.as_str())
                 } else if modules.contains_key(norm) {
                     Some(norm)
@@ -80,6 +83,35 @@ pub(crate) fn topo_modules(
 
     dfs(entry_path, modules, &mut marks, &mut order, diags);
     order
+}
+
+fn resolve_module_use_path(importer: &str, spec: &str) -> String {
+    if !spec.starts_with("./") && !spec.starts_with("../") {
+        return spec.to_string();
+    }
+    let mut parts: Vec<&str> = match importer.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir.split('/').filter(|s| !s.is_empty()).collect(),
+        _ => Vec::new(),
+    };
+    let leading_slash = importer.starts_with('/');
+    for seg in spec.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if !parts.is_empty() && *parts.last().unwrap() != ".." {
+                    parts.pop();
+                } else if !leading_slash {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    if leading_slash {
+        format!("/{}", parts.join("/"))
+    } else {
+        parts.join("/")
+    }
 }
 
 /// Topological ordering of components within a module (callees before callers).

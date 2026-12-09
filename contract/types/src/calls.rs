@@ -25,6 +25,9 @@ pub(super) fn infer_call(
         }
         return Ok(Ty::String);
     }
+    if let Some(res) = crate::slate::infer_intrinsic(name, args, span, scope, shapes) {
+        return res;
+    }
     if name == "formatId" && !shapes.fns.contains_key(name) {
         return ids::infer_format_id(args, span, scope, shapes);
     }
@@ -77,6 +80,9 @@ pub(super) fn infer_call(
     } else if let Some(f) = Stdlib::from_name(name).filter(|f| lists::is_list_op(*f)) {
         lists::infer_call(f, args, span, scope, shapes)
     } else if let Some(f) = Stdlib::from_name(name) {
+        if let Some(res) = crate::slate::infer_numeric_stdlib(f, args, span, scope, shapes) {
+            return res;
+        }
         routes::not_the_router(f, args, scope, shapes, span)?;
         routes::require_table(f, shapes, span)?;
         geometry::check_call(f, args, scope, span)?;
@@ -102,9 +108,13 @@ pub(super) fn infer_call(
             // String literals that end in a digit range (`formatNumber`'s
             // code or fraction digits) take a number literal in it.
             let range = spec.rsplit(" | ").next().and_then(|r| r.split_once("..="));
-            if let (true, Some(range), Expr::Number(..)) = (spec.starts_with('"'), range, arg) {
+            if let (true, Some(range), true) = (
+                spec.starts_with('"'),
+                range,
+                literals::literal_number(arg).is_some(),
+            ) {
                 literals::digits_argument(name, i, range, arg)?;
-                given.push(Ty::Number);
+                given.push(if shapes.is_slate { Ty::Int } else { Ty::Number });
                 continue;
             }
             if spec.starts_with('"') {

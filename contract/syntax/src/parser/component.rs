@@ -87,6 +87,7 @@ impl Parser<'_> {
             params: Default::default(),
             anatomy: Default::default(),
             members: Default::default(),
+            mount_hooks: Vec::new(),
             span,
         };
         if !braced {
@@ -428,6 +429,7 @@ impl Parser<'_> {
                 if let Some(span) = persist {
                     c.persist.push(Persist {
                         name: name.clone(),
+                        key: None,
                         span,
                     });
                 }

@@ -14,6 +14,8 @@ use contract_syntax::{Expr, IdCarrier, Span};
 pub(crate) fn fmt_ty(ty: &Ty, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match ty {
         Ty::Number => write!(f, "number"),
+        Ty::Int => write!(f, "int"),
+        Ty::Float => write!(f, "float"),
         Ty::String => write!(f, "string"),
         Ty::Enum(values) => write!(
             f,
@@ -45,16 +47,10 @@ pub(crate) fn fmt_ty(ty: &Ty, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Resu
     }
 }
 
-/// Unify two closed types (symmetric, with `Id<T, number>` + `Id<T, string>` -> `Id<T, string>`).
+/// Unify two closed types (strict `(brand, carrier)` for `Id<T, carrier>`, `LLP 1229.005` D1.2).
 pub(crate) fn unify_ty(a: &Ty, b: &Ty) -> Option<Ty> {
     match (a, b) {
         (Ty::String, Ty::Enum(_)) | (Ty::Enum(_), Ty::String) => Some(Ty::String),
-        (Ty::Id(x, IdCarrier::Number), Ty::Id(y, IdCarrier::String))
-        | (Ty::Id(x, IdCarrier::String), Ty::Id(y, IdCarrier::Number))
-            if x == y =>
-        {
-            Some(Ty::Id(x.clone(), IdCarrier::String))
-        }
         (Ty::Enum(a), Ty::Enum(b)) => {
             let mut values = a.clone();
             for value in b {
@@ -87,16 +83,19 @@ pub(crate) fn unify_ty(a: &Ty, b: &Ty) -> Option<Ty> {
 /// Whether `ty` fits a stdlib roster parameter spelling.
 pub(crate) fn matches_roster_ty(ty: &Ty, spec: &str) -> bool {
     match spec {
-        "number" => *ty == Ty::Number,
-        "number | string" => matches!(ty, Ty::Number | Ty::String | Ty::Enum(_)),
+        "number" => ty.is_numeric(),
+        "number | string" => ty.is_numeric() || matches!(ty, Ty::String | Ty::Enum(_)),
         "string" => matches!(ty, Ty::String | Ty::Enum(_)),
         "bool" => *ty == Ty::Bool,
-        "any" => matches!(
-            ty,
-            Ty::Number | Ty::String | Ty::Enum(_) | Ty::Bool | Ty::List(_) | Ty::BoundedList(_, _)
-        ),
+        "any" => {
+            ty.is_numeric()
+                || matches!(
+                    ty,
+                    Ty::String | Ty::Enum(_) | Ty::Bool | Ty::List(_) | Ty::BoundedList(_, _)
+                )
+        }
         "list<number>" => {
-            matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::Number | Ty::Unknown))
+            matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if t.is_numeric() || **t == Ty::Unknown)
         }
         _ => *ty == from_roster_ty(spec) && *ty != Ty::Unknown,
     }
@@ -143,6 +142,7 @@ pub(crate) fn infer_parse_id(
     let ok = match carrier {
         IdCarrier::String => have.is_string(),
         IdCarrier::Number => have == Ty::Number,
+        IdCarrier::Int => have == Ty::Int,
     };
     if !ok {
         return err(
@@ -186,6 +186,7 @@ pub(crate) fn infer_format_id(
 
 impl Shapes {
     /// Record that the expression at `span` widens `Id<T, number>` to string.
+    #[allow(dead_code)]
     pub(crate) fn mark_id_print(&self, span: Span) {
         if let Ok(mut guard) = self.id_prints.lock() {
             guard.insert(span);
@@ -202,20 +203,20 @@ impl Shapes {
 pub(crate) fn check_eq(
     ta: &Ty,
     tb: &Ty,
-    a_span: Span,
-    b_span: Span,
+    _a_span: Span,
+    _b_span: Span,
     span: Span,
-    shapes: &Shapes,
+    _shapes: &Shapes,
 ) -> Result<(), TypeError> {
     match (ta, tb) {
-        (Ty::Id(a, ca), Ty::Id(b, cb)) if a == b => {
-            if *ca == IdCarrier::Number && *cb == IdCarrier::String {
-                shapes.mark_id_print(a_span);
-            } else if *ca == IdCarrier::String && *cb == IdCarrier::Number {
-                shapes.mark_id_print(b_span);
-            }
-            Ok(())
-        }
+        (Ty::Id(a, ca), Ty::Id(b, cb)) if a == b && ca == cb => Ok(()),
+        (Ty::Id(a, ca), Ty::Id(b, cb)) if a == b => err(
+            "type-id-carrier",
+            format!(
+                "cannot compare `{ta}` with `{tb}`: `Id<{a}>` carriers `{ca}` and `{cb}` do not match (unify the carrier or convert explicitly with `formatId(...)`)"
+            ),
+            span,
+        ),
         (Ty::Id(a, _), Ty::Id(b, _)) => err(
             "type-id-mismatch",
             format!(

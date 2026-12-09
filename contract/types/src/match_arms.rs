@@ -743,10 +743,10 @@ pub(crate) fn check_view_each(
     let mut inner = scope.clone();
     inner.push_each(var, index, item);
     match infer(key, &inner, shapes) {
-        Ok(Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool) => {}
+        Ok(Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Int | Ty::Bool) => {}
         Ok(kt) => sink.push(TypeError {
             id: "type-each-key",
-            message: format!("a key must be a string, number, or bool, not `{kt}`"),
+            message: format!("a key must be a string, int, number, or bool, not `{kt}`"),
             span: key.span(),
         }),
         Err(e) => sink.push(e),

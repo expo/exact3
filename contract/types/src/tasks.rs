@@ -21,7 +21,7 @@ pub(crate) fn child_owns(root: &str, child: &Component) -> String {
 pub(crate) fn check_tasks(c: &Component, scope: &Scope, shapes: &Shapes, sink: &mut Sink) {
     for t in &c.tasks {
         match infer(&t.timer.0, scope, shapes) {
-            Ok(Ty::Number) => {}
+            Ok(t) if t.is_numeric() => {}
             Ok(_) => sink.push(TypeError {
                 id: "type-timer",
                 message: "a task needs a number of milliseconds".into(),
@@ -56,7 +56,15 @@ pub(crate) fn check_gate(
     }
     if let Some(key) = key {
         match infer(key, scope, shapes) {
-            Ok(Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool | Ty::Unknown) => {}
+            Ok(
+                Ty::String
+                | Ty::Enum(_)
+                | Ty::Id(..)
+                | Ty::Number
+                | Ty::Int
+                | Ty::Bool
+                | Ty::Unknown,
+            ) => {}
             Ok(ty) => sink.push(TypeError {
                 id: "type-task-key",
                 message: format!(

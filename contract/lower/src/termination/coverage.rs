@@ -42,6 +42,7 @@ body_kinds! {
     SurfaceArgument => "surface arguments": surface_args [expr],
     RouteGuard => "route guards": route_guards [predicate],
     EventGuard => "event guards": component_event_bindings [guard_expr],
+    MutationPolicyKey => "mutation policy keys": mutation_policies [key],
     State => "state initializers": slots [init],
     Resource => "resources": resources [],
 }

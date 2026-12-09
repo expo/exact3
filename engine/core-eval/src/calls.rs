@@ -33,6 +33,13 @@ impl Args<'_> {
     fn number(&self, i: usize) -> Result<f64, Trap> {
         self.values[i].as_number().ok_or_else(|| self.mismatch())
     }
+    fn index_num(&self, i: usize) -> Result<f64, Trap> {
+        match self.values[i] {
+            Value::Number(n) | Value::Float(n) => Ok(n),
+            Value::Int(n) => Ok(n as f64),
+            _ => Err(self.mismatch()),
+        }
+    }
     fn items(&self, i: usize) -> Result<&[Value], Trap> {
         if let Value::List(items) = &self.values[i] {
             Ok(items)
@@ -282,7 +289,8 @@ impl Args<'_> {
             ("short", "") => false,
             _ => return Err(self.mismatch()),
         };
-        let text = exact_stdlib::time::format_time(self.number(0)?, self.number(1)?, two_digit);
+        let text =
+            exact_stdlib::time::format_time(self.index_num(0)?, self.index_num(1)?, two_digit);
         Ok(Value::str(&text))
     }
     fn calendar_diff(&self) -> Result<Value, Trap> {
@@ -350,16 +358,19 @@ impl Args<'_> {
         Ok(Value::Number(n as f64))
     }
     fn range(&mut self) -> Result<Value, Trap> {
-        let n = exact_stdlib::number::range_count(self.number(0)?).map_err(|non_finite| {
+        let is_int = matches!(self.values[0], Value::Int(_));
+        let n = exact_stdlib::number::range_count(self.index_num(0)?).map_err(|non_finite| {
             Trap::RangeCount {
                 pc: self.pc,
                 non_finite,
             }
         })?;
         self.step(n)?;
-        Ok(Value::list(
-            (0..n).map(|i| Value::Number(i as f64)).collect(),
-        ))
+        Ok(Value::list(if is_int {
+            (0..n).map(|i| Value::Int(i as i64)).collect()
+        } else {
+            (0..n).map(|i| Value::Number(i as f64)).collect()
+        }))
     }
     fn encode_route_segment(&mut self) -> Result<Value, Trap> {
         let out = exact_route::encode_route_segment(self.text(0)?)
@@ -382,7 +393,7 @@ impl Args<'_> {
         Ok(Value::str(&out))
     }
     fn slice(&mut self) -> Result<Value, Trap> {
-        let (start, end) = (self.number(1)?, self.number(2)?);
+        let (start, end) = (self.index_num(1)?, self.index_num(2)?);
         if let Value::List(xs) = &self.values[0] {
             let kept = lists::slice(xs, start, end);
             self.step(kept.len())?;
@@ -410,7 +421,7 @@ impl Args<'_> {
     }
     fn at(&mut self) -> Result<Value, Trap> {
         let xs = self.items(0)?;
-        let at = exact_stdlib::number::at_index(xs.len(), self.number(1)?);
+        let at = exact_stdlib::number::at_index(xs.len(), self.index_num(1)?);
         Ok(at.map_or(Value::NONE, |i| Value::some(xs[i].clone())))
     }
     fn first(&mut self) -> Result<Value, Trap> {
@@ -421,8 +432,20 @@ impl Args<'_> {
             .map_or(Value::NONE, Value::some))
     }
     fn max(&mut self) -> Result<Value, Trap> {
-        let n = exact_stdlib::number::js_max(self.number(0)?, self.number(1)?);
-        Ok(Value::Number(n))
+        match (&self.values[0], &self.values[1]) {
+            (Value::Int(a), Value::Int(b)) => Ok(Value::Int((*a).max(*b))),
+            (Value::Float(a), Value::Float(b))
+            | (Value::Float(a), Value::Number(b))
+            | (Value::Number(a), Value::Float(b)) => {
+                let c = exact_plan::numeric::canonical_f64(exact_stdlib::number::js_max(*a, *b))
+                    .ok_or(Trap::NumericFault { pc: self.pc })?;
+                Ok(Value::Float(c))
+            }
+            _ => {
+                let n = exact_stdlib::number::js_max(self.number(0)?, self.number(1)?);
+                Ok(Value::Number(n))
+            }
+        }
     }
     fn trim(&mut self) -> Result<Value, Trap> {
         let text = self.text(0)?;
@@ -434,8 +457,20 @@ impl Args<'_> {
         })
     }
     fn min(&mut self) -> Result<Value, Trap> {
-        let n = exact_stdlib::number::js_min(self.number(0)?, self.number(1)?);
-        Ok(Value::Number(n))
+        match (&self.values[0], &self.values[1]) {
+            (Value::Int(a), Value::Int(b)) => Ok(Value::Int((*a).min(*b))),
+            (Value::Float(a), Value::Float(b))
+            | (Value::Float(a), Value::Number(b))
+            | (Value::Number(a), Value::Float(b)) => {
+                let c = exact_plan::numeric::canonical_f64(exact_stdlib::number::js_min(*a, *b))
+                    .ok_or(Trap::NumericFault { pc: self.pc })?;
+                Ok(Value::Float(c))
+            }
+            _ => {
+                let n = exact_stdlib::number::js_min(self.number(0)?, self.number(1)?);
+                Ok(Value::Number(n))
+            }
+        }
     }
     fn floor(&mut self) -> Result<Value, Trap> {
         match self.values[0] {

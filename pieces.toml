@@ -391,6 +391,7 @@ grow = [
   [916, "Delete duplicate core-eval frame_ops.rs (-812 lines), unify PIC execution onto single core-eval kernel with i53/Float/Emit/SessionSlot/stdlib, fix FrameArena with per-OpId optimistic layers, frame-local refreshes, lossless HiddenPaused L1+L2, no_std CollectionPort, and FrameLinks erasure, and add W1 single-engine tests (LLP 1229.001 D3, 1229.002 D3-D5, 1229.003 D3-D4)."],
   [941, "Add 5-step transport-faithful async settlement, keyed-queue replacement, entity fencing, nested on-mount journal, validate-before-submit_edit commit gate, post-commit persist, P14 ReconcileCapability barrier, and legacy core-data race fixes (LLP 1229.002 D1-D5)."],
   [101, "Add Slate resource/mutation phase and Unicode scalar string comparison opcodes in core-eval, core-plan, core-engine, style, and interim (LLP 1229.005 D1.3/D2.4)."],
+  [50, "Add Float/Number arithmetic/comparison interop and Int index/range handling in core-eval and core-data (LLP 1229.005 Slice C)."],
 ]
 
 [[piece]]
@@ -1100,6 +1101,7 @@ grow = [
   [350, "Extend Slate v1 parser, AST, and presentation props table for full-stack apps conversion (LLP 1229.001, LLP 1229.004 Wave 4)."],
   [282, "Fix direct-PIC method lowering, direct StoreSlot fast path, Each/When frame binding, fixed tag props/styles, GraphQL source parsing, and ternary formatter spacing (LLP 1229.001, LLP 1229.004 Wave 4b)."],
   [2481, "Add token-aware interpolation parser, safe-i53 literal and cap checks, sound HIR load/send/record/branch/color/start/capability checking, multi-arm match and WithContext direct-PIC lowering, and token-equivalence formatter oracle (LLP 1229.005 Slice B)."],
+  [31, "Resolve relative ./ and ../ module import paths against importer directory in hir_checks::topo_modules (LLP 1229.005 Slice C)."],
 ]
 
 [[piece]]

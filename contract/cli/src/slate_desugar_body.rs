@@ -1,29 +1,53 @@
-//! Statement, view, type, and expression desugaring for Contract Slate v1.
+//! Statement, view, type, and expression desugaring for Contract Slate v1
+//! (`LLP 1229.005` D1–D5): full lexical binder shadowing, nearest-ancestor `with style`,
+//! checked `int`/`float`, typed `light-dark(...)`, 6-phase `load` & 2-axis `send` status
+//! intrinsics, and `O(N)` per-token span origin recording.
+
 use super::*;
 
-pub(super) fn emit_stmt(em: &mut Emitter<'_>, stmt: &Stmt, ctx: &CompCtx, indent: usize) {
+pub(super) fn emit_stmt_list(
+    em: &mut Emitter<'_>,
+    stmts: &[Stmt],
+    ctx: &CompCtx,
+    bound: &BTreeSet<String>,
+    indent: usize,
+) {
+    let mut local_bound = bound.clone();
+    for stmt in stmts {
+        emit_stmt(em, stmt, ctx, &local_bound, indent);
+        if let Stmt::Let { name, .. } = stmt {
+            local_bound.insert(name.clone());
+        }
+    }
+}
+
+pub(super) fn emit_stmt(
+    em: &mut Emitter<'_>,
+    stmt: &Stmt,
+    ctx: &CompCtx,
+    bound: &BTreeSet<String>,
+    indent: usize,
+) {
     match stmt {
         Stmt::Let {
             name, expr, span, ..
         } => {
             let ln = em.line_of(span.start);
-            let kw = if is_collection_write(expr, &ctx.collections) {
+            let kw = if is_collection_write(expr, &ctx.collections, bound) {
                 "write"
             } else {
                 "let"
             };
-            em.push_line(
-                ln,
-                indent,
-                &format!("{kw} {name} = {}", emit_expr(expr, ctx, false)),
-            );
+            let mut buf = em.new_buf(indent);
+            buf.push_str(&format!("{kw} {name} = "));
+            emit_expr_into(&mut buf, expr, ctx, bound, false);
+            em.push_buf(ln, indent, buf);
         }
         Stmt::Assign { target, expr, span } => {
-            em.push_line(
-                em.line_of(span.start),
-                indent,
-                &format!("{target} = {}", emit_expr(expr, ctx, false)),
-            );
+            let mut buf = em.new_buf(indent);
+            buf.push_str(&format!("{target} = "));
+            emit_expr_into(&mut buf, expr, ctx, bound, false);
+            em.push_buf(em.line_of(span.start), indent, buf);
         }
         Stmt::If {
             cond,
@@ -33,31 +57,25 @@ pub(super) fn emit_stmt(em: &mut Emitter<'_>, stmt: &Stmt, ctx: &CompCtx, indent
             span,
         } => {
             let ln = em.line_of(span.start);
-            em.push_line(
-                ln,
-                indent,
-                &format!("if {} {{", emit_expr(cond, ctx, false)),
-            );
-            for s in then_body {
-                emit_stmt(em, s, ctx, indent + 1);
-            }
+            let mut buf = em.new_buf(indent);
+            buf.push_str("if ");
+            emit_expr_into(&mut buf, cond, ctx, bound, false);
+            buf.push_str(" {");
+            em.push_buf(ln, indent, buf);
+            emit_stmt_list(em, then_body, ctx, bound, indent + 1);
             for (ec, eb) in elif_branches {
-                em.push_line(
-                    em.line_of(ec.span().start),
-                    indent,
-                    &format!("}} else if {} {{", emit_expr(ec, ctx, false)),
-                );
-                for s in eb {
-                    emit_stmt(em, s, ctx, indent + 1);
-                }
+                let mut ebuf = em.new_buf(indent);
+                ebuf.push_str("} else if ");
+                emit_expr_into(&mut ebuf, ec, ctx, bound, false);
+                ebuf.push_str(" {");
+                em.push_buf(em.line_of(ec.span().start), indent, ebuf);
+                emit_stmt_list(em, eb, ctx, bound, indent + 1);
             }
             if !else_body.is_empty() {
-                em.push_line(ln, indent, "} else {");
-                for s in else_body {
-                    emit_stmt(em, s, ctx, indent + 1);
-                }
+                em.push_cont(indent, "} else {");
+                emit_stmt_list(em, else_body, ctx, bound, indent + 1);
             }
-            em.push_line(ln, indent, "}");
+            em.push_close(indent);
         }
         Stmt::IfLet {
             name,
@@ -67,22 +85,20 @@ pub(super) fn emit_stmt(em: &mut Emitter<'_>, stmt: &Stmt, ctx: &CompCtx, indent
             span,
         } => {
             let ln = em.line_of(span.start);
-            em.push_line(
-                ln,
-                indent,
-                &format!("match {} {{", emit_expr(expr, ctx, false)),
-            );
-            em.push_line(ln, indent + 1, &format!("case some({name}) {{"));
-            for s in then_body {
-                emit_stmt(em, s, ctx, indent + 2);
-            }
-            em.push_line(ln, indent + 1, "}");
-            em.push_line(ln, indent + 1, "case none {");
-            for s in else_body {
-                emit_stmt(em, s, ctx, indent + 2);
-            }
-            em.push_line(ln, indent + 1, "}");
-            em.push_line(ln, indent, "}");
+            let mut buf = em.new_buf(indent);
+            buf.push_str("match ");
+            emit_expr_into(&mut buf, expr, ctx, bound, false);
+            buf.push_str(" {");
+            em.push_buf(ln, indent, buf);
+            em.push_cont(indent + 1, &format!("case some({name}) {{"));
+            let mut inner = bound.clone();
+            inner.insert(name.clone());
+            emit_stmt_list(em, then_body, ctx, &inner, indent + 2);
+            em.push_close(indent + 1);
+            em.push_cont(indent + 1, "case none {");
+            emit_stmt_list(em, else_body, ctx, bound, indent + 2);
+            em.push_close(indent + 1);
+            em.push_close(indent);
         }
         Stmt::Match {
             subject,
@@ -90,19 +106,23 @@ pub(super) fn emit_stmt(em: &mut Emitter<'_>, stmt: &Stmt, ctx: &CompCtx, indent
             span,
         } => {
             let ln = em.line_of(span.start);
-            em.push_line(
-                ln,
-                indent,
-                &format!("match {} {{", emit_expr(subject, ctx, false)),
-            );
-            for (pat, body) in arms {
-                em.push_line(ln, indent + 1, &format!("case {} {{", emit_pattern(pat)));
-                for s in body {
-                    emit_stmt(em, s, ctx, indent + 2);
-                }
-                em.push_line(ln, indent + 1, "}");
+            if let Some(handle) = match_handle_kind(subject, ctx, bound) {
+                emit_handle_match_stmt(em, handle, arms, ctx, bound, ln, indent);
+                return;
             }
-            em.push_line(ln, indent, "}");
+            let mut buf = em.new_buf(indent);
+            buf.push_str("match ");
+            emit_expr_into(&mut buf, subject, ctx, bound, false);
+            buf.push_str(" {");
+            em.push_buf(ln, indent, buf);
+            for (pat, body) in arms {
+                em.push_cont(indent + 1, &format!("case {} {{", emit_pattern(pat)));
+                let mut inner = bound.clone();
+                collect_pattern_binders(pat, &mut inner);
+                emit_stmt_list(em, body, ctx, &inner, indent + 2);
+                em.push_close(indent + 1);
+            }
+            em.push_close(indent);
         }
         Stmt::Send {
             slot,
@@ -112,23 +132,29 @@ pub(super) fn emit_stmt(em: &mut Emitter<'_>, stmt: &Stmt, ctx: &CompCtx, indent
         } => {
             let ln = em.line_of(span.start);
             if let Some(src_name) = source {
-                let a_str: Vec<String> = args.iter().map(|a| emit_expr(a, ctx, false)).collect();
-                em.push_line(
-                    ln,
-                    indent,
-                    &format!("send {slot} = {src_name}({})", a_str.join(", ")),
-                );
+                let mut buf = em.new_buf(indent);
+                buf.push_str(&format!("send {slot} = {src_name}("));
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        buf.push_str(", ");
+                    }
+                    emit_expr_into(&mut buf, a, ctx, bound, false);
+                }
+                buf.push_char(')');
+                em.push_buf(ln, indent, buf);
             } else if let Some(sd) = ctx.sends.get(slot) {
                 let mut subst = BTreeMap::new();
                 for ((pname, _), arg) in sd.params.iter().zip(args.iter()) {
-                    subst.insert(pname.clone(), emit_expr(arg, ctx, false));
+                    subst.insert(pname.clone(), emit_expr(arg, ctx, bound, false));
                 }
                 let call_args: Vec<String> = if sd.args.is_empty() && !args.is_empty() {
-                    args.iter().map(|a| emit_expr(a, ctx, false)).collect()
+                    args.iter()
+                        .map(|a| emit_expr(a, ctx, bound, false))
+                        .collect()
                 } else {
                     sd.args
                         .iter()
-                        .map(|a| emit_expr_with_subst(a, ctx, false, &subst))
+                        .map(|a| emit_expr_with_subst(a, ctx, bound, false, &subst))
                         .collect()
                 };
                 em.push_line(
@@ -139,12 +165,16 @@ pub(super) fn emit_stmt(em: &mut Emitter<'_>, stmt: &Stmt, ctx: &CompCtx, indent
             }
         }
         Stmt::Emit { event, args, span } => {
-            let a_str: Vec<String> = args.iter().map(|a| emit_expr(a, ctx, false)).collect();
-            em.push_line(
-                em.line_of(span.start),
-                indent,
-                &format!("{event}({})", a_str.join(", ")),
-            );
+            let mut buf = em.new_buf(indent);
+            buf.push_str(&format!("{event}("));
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 {
+                    buf.push_str(", ");
+                }
+                emit_expr_into(&mut buf, a, ctx, bound, false);
+            }
+            buf.push_char(')');
+            em.push_buf(em.line_of(span.start), indent, buf);
         }
         Stmt::Go {
             target,
@@ -171,8 +201,10 @@ pub(super) fn emit_stmt(em: &mut Emitter<'_>, stmt: &Stmt, ctx: &CompCtx, indent
             let mut path_args = vec![format!("\"{}\"", escape_str(&route_name))];
             for a in args {
                 match a {
-                    Expr::NamedArg { value, .. } => path_args.push(emit_expr(value, ctx, false)),
-                    other => path_args.push(emit_expr(other, ctx, false)),
+                    Expr::NamedArg { value, .. } => {
+                        path_args.push(emit_expr(value, ctx, bound, false))
+                    }
+                    other => path_args.push(emit_expr(other, ctx, bound, false)),
                 }
             }
             em.push_line(
@@ -202,17 +234,276 @@ pub(super) fn emit_stmt(em: &mut Emitter<'_>, stmt: &Stmt, ctx: &CompCtx, indent
                 &format!("focus(\"{}\")", escape_str(anchor)),
             );
         }
-        Stmt::Return { .. } | Stmt::Abort { .. } => {}
+        Stmt::Return { span, .. } => {
+            em.push_line(em.line_of(span.start), indent, "__slate_return()");
+        }
+        Stmt::Abort { span } => {
+            em.push_line(em.line_of(span.start), indent, "__slate_abort()");
+        }
         Stmt::Expr { expr, span } => {
             let ln = em.line_of(span.start);
-            let s = emit_expr(expr, ctx, false);
-            if is_collection_write(expr, &ctx.collections) {
-                em.push_line(ln, indent, &format!("write _ = {s}"));
-            } else {
-                em.push_line(ln, indent, &s);
+            let mut buf = em.new_buf(indent);
+            if is_collection_write(expr, &ctx.collections, bound) {
+                buf.push_str("write _ = ");
             }
+            emit_expr_into(&mut buf, expr, ctx, bound, false);
+            em.push_buf(ln, indent, buf);
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum HandleKind<'a> {
+    Load(&'a str),
+    Send(&'a str),
+}
+
+pub(super) fn match_handle_kind<'a>(
+    subject: &'a Expr,
+    ctx: &CompCtx,
+    bound: &BTreeSet<String>,
+) -> Option<HandleKind<'a>> {
+    let Expr::Ident(n, _) = subject else {
+        return None;
+    };
+    if bound.contains(n) {
+        return None;
+    }
+    if ctx.loads.contains_key(n) {
+        Some(HandleKind::Load(n))
+    } else if ctx.sends.contains_key(n) {
+        Some(HandleKind::Send(n))
+    } else {
+        None
+    }
+}
+
+pub(super) fn handle_arm_condition(handle: HandleKind<'_>, pat: &MatchPattern) -> Option<String> {
+    match (handle, pat) {
+        (_, MatchPattern::Wildcard(_)) => None,
+        (HandleKind::Load(n), MatchPattern::Outcome { tag, .. }) => match tag.as_str() {
+            "idle" => Some(format!("__res_phase({n}, __i53(0))")),
+            "pending" => Some(format!("__res_phase({n}, __i53(1))")),
+            "refreshing" => Some(format!("__res_phase({n}, __i53(2))")),
+            "fresh" => Some(format!("__res_phase({n}, __i53(3))")),
+            "failed" | "err" => Some(format!("__res_phase({n}, __i53(4))")),
+            "stale" => Some(format!("__res_phase({n}, __i53(5))")),
+            "ok" => Some(format!(
+                "(__res_phase({n}, __i53(3)) || __res_phase({n}, __i53(2)) || __res_phase({n}, __i53(5)))"
+            )),
+            _ => None,
+        },
+        (HandleKind::Send(n), MatchPattern::Outcome { tag, .. }) => match tag.as_str() {
+            "idle" => Some(format!("__mut_phase({n}, __i53(0))")),
+            "pending" => Some(format!("__mut_phase({n}, __i53(1))")),
+            "ok" => Some(format!("__mut_phase({n}, __i53(2))")),
+            "failed" | "err" => Some(format!("__mut_phase({n}, __i53(3))")),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn emit_handle_match_stmt(
+    em: &mut Emitter<'_>,
+    handle: HandleKind<'_>,
+    arms: &[(MatchPattern, Vec<Stmt>)],
+    ctx: &CompCtx,
+    bound: &BTreeSet<String>,
+    ln: u32,
+    indent: usize,
+) {
+    let mut opened = false;
+    for (idx, (pat, body)) in arms.iter().enumerate() {
+        let cond = handle_arm_condition(handle, pat);
+        let is_last = idx + 1 == arms.len();
+        if let Some(c) = &cond {
+            if !opened {
+                em.push_line(ln, indent, &format!("if {c} {{"));
+                opened = true;
+            } else {
+                em.push_cont(indent, &format!("}} else if {c} {{"));
+            }
+        } else if opened {
+            em.push_cont(indent, "} else {");
+        }
+        let inner_indent = if opened { indent + 1 } else { indent };
+        let mut inner = bound.clone();
+        collect_pattern_binders(pat, &mut inner);
+        emit_handle_arm_stmt_body(em, handle, pat, body, ctx, &inner, ln, inner_indent);
+        if is_last && opened {
+            em.push_close(indent);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_handle_arm_stmt_body(
+    em: &mut Emitter<'_>,
+    handle: HandleKind<'_>,
+    pat: &MatchPattern,
+    body: &[Stmt],
+    ctx: &CompCtx,
+    bound: &BTreeSet<String>,
+    _ln: u32,
+    indent: usize,
+) {
+    if let MatchPattern::Outcome { tag, binders, .. } = pat {
+        let wants_val = matches!(tag.as_str(), "ok" | "fresh" | "refreshing" | "stale")
+            && binders.first().is_some_and(|b| b != "_");
+        let err_binder = if tag == "stale" {
+            binders.get(1).filter(|b| b.as_str() != "_")
+        } else if matches!(tag.as_str(), "err" | "failed") {
+            binders.first().filter(|b| b.as_str() != "_")
+        } else {
+            None
+        };
+        let handle_name = match handle {
+            HandleKind::Load(n) | HandleKind::Send(n) => n,
+        };
+        if let Some(eb) = err_binder {
+            em.push_cont(indent, &format!("match failure({handle_name}) {{"));
+            em.push_cont(indent + 1, &format!("case some({eb}) {{"));
+            if wants_val {
+                let vb = &binders[0];
+                let opt_expr = match handle {
+                    HandleKind::Load(n) => format!("__res_current({n})"),
+                    HandleKind::Send(n) => n.to_string(),
+                };
+                em.push_cont(indent + 2, &format!("match {opt_expr} {{"));
+                em.push_cont(indent + 3, &format!("case some({vb}) {{"));
+                emit_stmt_list(em, body, ctx, bound, indent + 4);
+                em.push_close(indent + 3);
+                em.push_cont(indent + 3, "case none {");
+                em.push_close(indent + 3);
+                em.push_close(indent + 2);
+            } else {
+                emit_stmt_list(em, body, ctx, bound, indent + 2);
+            }
+            em.push_close(indent + 1);
+            em.push_cont(indent + 1, "case none {");
+            em.push_close(indent + 1);
+            em.push_close(indent);
+            return;
+        }
+        if wants_val {
+            let vb = &binders[0];
+            let opt_expr = match handle {
+                HandleKind::Load(n) => format!("__res_current({n})"),
+                HandleKind::Send(n) => n.to_string(),
+            };
+            em.push_cont(indent, &format!("match {opt_expr} {{"));
+            em.push_cont(indent + 1, &format!("case some({vb}) {{"));
+            emit_stmt_list(em, body, ctx, bound, indent + 2);
+            em.push_close(indent + 1);
+            em.push_cont(indent + 1, "case none {");
+            em.push_close(indent + 1);
+            em.push_close(indent);
+            return;
+        }
+    }
+    emit_stmt_list(em, body, ctx, bound, indent);
+}
+
+fn emit_handle_match_view(
+    em: &mut Emitter<'_>,
+    handle: HandleKind<'_>,
+    arms: &[(MatchPattern, Vec<ViewNode>)],
+    ctx: &CompCtx,
+    bound: &BTreeSet<String>,
+    ln: u32,
+    indent: usize,
+) {
+    let mut opened = false;
+    for (idx, (pat, body)) in arms.iter().enumerate() {
+        let cond = handle_arm_condition(handle, pat);
+        let is_last = idx + 1 == arms.len();
+        if let Some(c) = &cond {
+            if !opened {
+                em.push_line(ln, indent, &format!("if {c} {{"));
+                opened = true;
+            } else {
+                em.push_cont(indent, &format!("}} else if {c} {{"));
+            }
+        } else if opened {
+            em.push_cont(indent, "} else {");
+        }
+        let inner_indent = if opened { indent + 1 } else { indent };
+        let mut inner = bound.clone();
+        collect_pattern_binders(pat, &mut inner);
+        emit_handle_arm_view_body(em, handle, pat, body, ctx, &inner, ln, inner_indent);
+        if is_last && opened {
+            em.push_close(indent);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_handle_arm_view_body(
+    em: &mut Emitter<'_>,
+    handle: HandleKind<'_>,
+    pat: &MatchPattern,
+    body: &[ViewNode],
+    ctx: &CompCtx,
+    bound: &BTreeSet<String>,
+    _ln: u32,
+    indent: usize,
+) {
+    if let MatchPattern::Outcome { tag, binders, .. } = pat {
+        let wants_val = matches!(tag.as_str(), "ok" | "fresh" | "refreshing" | "stale")
+            && binders.first().is_some_and(|b| b != "_");
+        let err_binder = if tag == "stale" {
+            binders.get(1).filter(|b| b.as_str() != "_")
+        } else if matches!(tag.as_str(), "err" | "failed") {
+            binders.first().filter(|b| b.as_str() != "_")
+        } else {
+            None
+        };
+        let handle_name = match handle {
+            HandleKind::Load(n) | HandleKind::Send(n) => n,
+        };
+        if let Some(eb) = err_binder {
+            em.push_cont(indent, &format!("match failure({handle_name}) {{"));
+            em.push_cont(indent + 1, &format!("case some({eb}) {{"));
+            if wants_val {
+                let vb = &binders[0];
+                let opt_expr = match handle {
+                    HandleKind::Load(n) => format!("__res_current({n})"),
+                    HandleKind::Send(n) => n.to_string(),
+                };
+                em.push_cont(indent + 2, &format!("match {opt_expr} {{"));
+                em.push_cont(indent + 3, &format!("case some({vb}) {{"));
+                emit_view_list(em, body, ctx, bound, indent + 4);
+                em.push_close(indent + 3);
+                em.push_cont(indent + 3, "case none {");
+                em.push_close(indent + 3);
+                em.push_close(indent + 2);
+            } else {
+                emit_view_list(em, body, ctx, bound, indent + 2);
+            }
+            em.push_close(indent + 1);
+            em.push_cont(indent + 1, "case none {");
+            em.push_close(indent + 1);
+            em.push_close(indent);
+            return;
+        }
+        if wants_val {
+            let vb = &binders[0];
+            let opt_expr = match handle {
+                HandleKind::Load(n) => format!("__res_current({n})"),
+                HandleKind::Send(n) => n.to_string(),
+            };
+            em.push_cont(indent, &format!("match {opt_expr} {{"));
+            em.push_cont(indent + 1, &format!("case some({vb}) {{"));
+            emit_view_list(em, body, ctx, bound, indent + 2);
+            em.push_close(indent + 1);
+            em.push_cont(indent + 1, "case none {");
+            em.push_close(indent + 1);
+            em.push_close(indent);
+            return;
+        }
+    }
+    emit_view_list(em, body, ctx, bound, indent);
 }
 
 pub(super) fn collect_write_names(
@@ -220,9 +511,10 @@ pub(super) fn collect_write_names(
     collections: &BTreeSet<String>,
     out: &mut BTreeSet<String>,
 ) {
+    let empty = BTreeSet::new();
     for s in stmts {
         match s {
-            Stmt::Let { name, expr, .. } if is_collection_write(expr, collections) => {
+            Stmt::Let { name, expr, .. } if is_collection_write(expr, collections, &empty) => {
                 out.insert(name.clone());
             }
             Stmt::If {
@@ -255,11 +547,16 @@ pub(super) fn collect_write_names(
     }
 }
 
-fn is_collection_write(expr: &Expr, collections: &BTreeSet<String>) -> bool {
+fn is_collection_write(
+    expr: &Expr,
+    collections: &BTreeSet<String>,
+    bound: &BTreeSet<String>,
+) -> bool {
     if let Expr::Call { callee, .. } = expr {
         if let Expr::Field { base, field, .. } = callee.as_ref() {
             if let Expr::Ident(cname, _) = base.as_ref() {
-                return collections.contains(cname)
+                return !bound.contains(cname)
+                    && collections.contains(cname)
                     && matches!(field.as_str(), "add" | "put" | "set" | "remove" | "delete");
             }
         }
@@ -267,15 +564,36 @@ fn is_collection_write(expr: &Expr, collections: &BTreeSet<String>) -> bool {
     false
 }
 
-pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCtx, indent: usize) {
+pub(super) fn emit_view_list(
+    em: &mut Emitter<'_>,
+    nodes: &[ViewNode],
+    ctx: &CompCtx,
+    bound: &BTreeSet<String>,
+    indent: usize,
+) {
+    let mut local_bound = bound.clone();
+    for node in nodes {
+        emit_view_node(em, node, ctx, &local_bound, indent);
+        if let ViewNode::Let { name, .. } = node {
+            local_bound.insert(name.clone());
+        }
+    }
+}
+
+pub(super) fn emit_view_node(
+    em: &mut Emitter<'_>,
+    node: &ViewNode,
+    ctx: &CompCtx,
+    bound: &BTreeSet<String>,
+    indent: usize,
+) {
     match node {
         ViewNode::Hole(span) => em.push_line(em.line_of(span.start), indent, "?"),
         ViewNode::Let { name, expr, span } => {
-            em.push_line(
-                em.line_of(span.start),
-                indent,
-                &format!("let {name} = {}", emit_expr(expr, ctx, false)),
-            );
+            let mut buf = em.new_buf(indent);
+            buf.push_str(&format!("let {name} = "));
+            emit_expr_into(&mut buf, expr, ctx, bound, false);
+            em.push_buf(em.line_of(span.start), indent, buf);
         }
         ViewNode::Element {
             tag,
@@ -286,29 +604,55 @@ pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCt
             span,
         } => {
             let ln = em.line_of(span.start);
-            let mut arg_parts = Vec::new();
-            if let Some(content) = inline_content {
-                arg_parts.push(emit_expr(content, ctx, false));
-            }
-            if let Some(id) = anchor {
-                arg_parts.push(format!("id=\"{}\"", escape_str(id)));
-            }
-            for a in attrs {
-                let is_style = contract_slate::props_table::is_style_prop(&a.name);
-                arg_parts.push(format!("{}={}", a.name, emit_expr(&a.value, ctx, is_style)));
-            }
-            let head = if arg_parts.is_empty() {
-                tag.clone()
-            } else {
-                format!("{tag}({})", arg_parts.join(", "))
-            };
-            if children.is_empty() {
-                em.push_line(ln, indent, &head);
-            } else {
-                em.push_line(ln, indent, &format!("{head} {{"));
-                for ch in children {
-                    emit_view_node(em, ch, ctx, indent + 1);
+            let mut buf = em.new_buf(indent);
+            buf.push_origin(
+                tag,
+                contract_slate::hir_api::Span {
+                    module: span.module,
+                    start: span.start,
+                    end: span.start.saturating_add(tag.len() as u32),
+                },
+            );
+            let has_args = inline_content.is_some() || anchor.is_some() || !attrs.is_empty();
+            if has_args {
+                buf.push_char('(');
+                let mut first = true;
+                if let Some(content) = inline_content {
+                    emit_expr_into(&mut buf, content, ctx, bound, false);
+                    first = false;
                 }
+                if let Some(id) = anchor {
+                    if !first {
+                        buf.push_str(", ");
+                    }
+                    buf.push_str(&format!("id=\"{}\"", escape_str(id)));
+                    first = false;
+                }
+                for a in attrs {
+                    if !first {
+                        buf.push_str(", ");
+                    }
+                    let is_style = contract_slate::props_table::is_style_prop(&a.name);
+                    buf.push_origin(
+                        &a.name,
+                        contract_slate::hir_api::Span {
+                            module: a.span.module,
+                            start: a.span.start,
+                            end: a.span.start.saturating_add(a.name.len() as u32),
+                        },
+                    );
+                    buf.push_char('=');
+                    emit_expr_into(&mut buf, &a.value, ctx, bound, is_style);
+                    first = false;
+                }
+                buf.push_end_paren(ln);
+            }
+            if children.is_empty() {
+                em.push_buf(ln, indent, buf);
+            } else {
+                buf.push_str(" {");
+                em.push_buf(ln, indent, buf);
+                emit_view_list(em, children, ctx, bound, indent + 1);
                 em.push_close(indent);
             }
         }
@@ -320,21 +664,44 @@ pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCt
             span,
         } => {
             let ln = em.line_of(span.start);
-            let mut arg_parts = Vec::new();
+            let mut buf = em.new_buf(indent);
+            buf.push_origin(
+                name,
+                contract_slate::hir_api::Span {
+                    module: span.module,
+                    start: span.start,
+                    end: span.start.saturating_add(name.len() as u32),
+                },
+            );
+            buf.push_char('(');
+            let mut first = true;
             if let Some(id) = anchor {
-                arg_parts.push(format!("id=\"{}\"", escape_str(id)));
+                buf.push_str(&format!("id=\"{}\"", escape_str(id)));
+                first = false;
             }
             for a in attrs {
-                arg_parts.push(format!("{}={}", a.name, emit_expr(&a.value, ctx, false)));
-            }
-            let head = format!("{name}({})", arg_parts.join(", "));
-            if children.is_empty() {
-                em.push_line(ln, indent, &head);
-            } else {
-                em.push_line(ln, indent, &format!("{head} {{"));
-                for ch in children {
-                    emit_view_node(em, ch, ctx, indent + 1);
+                if !first {
+                    buf.push_str(", ");
                 }
+                buf.push_origin(
+                    &a.name,
+                    contract_slate::hir_api::Span {
+                        module: a.span.module,
+                        start: a.span.start,
+                        end: a.span.start.saturating_add(a.name.len() as u32),
+                    },
+                );
+                buf.push_char('=');
+                emit_expr_into(&mut buf, &a.value, ctx, bound, false);
+                first = false;
+            }
+            buf.push_end_paren(ln);
+            if children.is_empty() {
+                em.push_buf(ln, indent, buf);
+            } else {
+                buf.push_str(" {");
+                em.push_buf(ln, indent, buf);
+                emit_view_list(em, children, ctx, bound, indent + 1);
                 em.push_close(indent);
             }
         }
@@ -346,31 +713,25 @@ pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCt
             span,
         } => {
             let ln = em.line_of(span.start);
-            em.push_line(
-                ln,
-                indent,
-                &format!("if {} {{", emit_expr(cond, ctx, false)),
-            );
-            for ch in then_children {
-                emit_view_node(em, ch, ctx, indent + 1);
-            }
+            let mut buf = em.new_buf(indent);
+            buf.push_str("if ");
+            emit_expr_into(&mut buf, cond, ctx, bound, false);
+            buf.push_str(" {");
+            em.push_buf(ln, indent, buf);
+            emit_view_list(em, then_children, ctx, bound, indent + 1);
             for (ec, eb) in elif_branches {
-                em.push_line(
-                    em.line_of(ec.span().start),
-                    indent,
-                    &format!("}} else if {} {{", emit_expr(ec, ctx, false)),
-                );
-                for ch in eb {
-                    emit_view_node(em, ch, ctx, indent + 1);
-                }
+                let mut ebuf = em.new_buf(indent);
+                ebuf.push_str("} else if ");
+                emit_expr_into(&mut ebuf, ec, ctx, bound, false);
+                ebuf.push_str(" {");
+                em.push_buf(em.line_of(ec.span().start), indent, ebuf);
+                emit_view_list(em, eb, ctx, bound, indent + 1);
             }
             if !else_children.is_empty() {
-                em.push_line(ln, indent, "} else {");
-                for ch in else_children {
-                    emit_view_node(em, ch, ctx, indent + 1);
-                }
+                em.push_cont(indent, "} else {");
+                emit_view_list(em, else_children, ctx, bound, indent + 1);
             }
-            em.push_line(ln, indent, "}");
+            em.push_close(indent);
         }
         ViewNode::IfLet {
             name,
@@ -380,22 +741,20 @@ pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCt
             span,
         } => {
             let ln = em.line_of(span.start);
-            em.push_line(
-                ln,
-                indent,
-                &format!("match {} {{", emit_expr(expr, ctx, false)),
-            );
-            em.push_line(ln, indent + 1, &format!("case some({name}) {{"));
-            for ch in then_children {
-                emit_view_node(em, ch, ctx, indent + 2);
-            }
-            em.push_line(ln, indent + 1, "}");
-            em.push_line(ln, indent + 1, "case none {");
-            for ch in else_children {
-                emit_view_node(em, ch, ctx, indent + 2);
-            }
-            em.push_line(ln, indent + 1, "}");
-            em.push_line(ln, indent, "}");
+            let mut buf = em.new_buf(indent);
+            buf.push_str("match ");
+            emit_expr_into(&mut buf, expr, ctx, bound, false);
+            buf.push_str(" {");
+            em.push_buf(ln, indent, buf);
+            em.push_cont(indent + 1, &format!("case some({name}) {{"));
+            let mut inner = bound.clone();
+            inner.insert(name.clone());
+            emit_view_list(em, then_children, ctx, &inner, indent + 2);
+            em.push_close(indent + 1);
+            em.push_cont(indent + 1, "case none {");
+            emit_view_list(em, else_children, ctx, bound, indent + 2);
+            em.push_close(indent + 1);
+            em.push_close(indent);
         }
         ViewNode::Match {
             subject,
@@ -403,19 +762,23 @@ pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCt
             span,
         } => {
             let ln = em.line_of(span.start);
-            em.push_line(
-                ln,
-                indent,
-                &format!("match {} {{", emit_expr(subject, ctx, false)),
-            );
-            for (pat, body) in arms {
-                em.push_line(ln, indent + 1, &format!("case {} {{", emit_pattern(pat)));
-                for ch in body {
-                    emit_view_node(em, ch, ctx, indent + 2);
-                }
-                em.push_line(ln, indent + 1, "}");
+            if let Some(handle) = match_handle_kind(subject, ctx, bound) {
+                emit_handle_match_view(em, handle, arms, ctx, bound, ln, indent);
+                return;
             }
-            em.push_line(ln, indent, "}");
+            let mut buf = em.new_buf(indent);
+            buf.push_str("match ");
+            emit_expr_into(&mut buf, subject, ctx, bound, false);
+            buf.push_str(" {");
+            em.push_buf(ln, indent, buf);
+            for (pat, body) in arms {
+                em.push_cont(indent + 1, &format!("case {} {{", emit_pattern(pat)));
+                let mut inner = bound.clone();
+                collect_pattern_binders(pat, &mut inner);
+                emit_view_list(em, body, ctx, &inner, indent + 2);
+                em.push_close(indent + 1);
+            }
+            em.push_close(indent);
         }
         ViewNode::For {
             item,
@@ -431,28 +794,26 @@ pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCt
                 Some(idx) => format!("{item}, {idx}"),
                 None => item.clone(),
             };
-            let key_part = match key {
-                Some(k) => format!(" key={}", emit_expr(k, ctx, false)),
-                None => String::new(),
-            };
-            em.push_line(
-                ln,
-                indent,
-                &format!(
-                    "for {binder} in {}{key_part} {{",
-                    emit_expr(list, ctx, false)
-                ),
-            );
-            for ch in body {
-                emit_view_node(em, ch, ctx, indent + 1);
+            let mut inner = bound.clone();
+            inner.insert(item.clone());
+            if let Some(idx) = index {
+                inner.insert(idx.clone());
             }
-            em.push_line(ln, indent, "}");
+            let mut buf = em.new_buf(indent);
+            buf.push_str(&format!("for {binder} in "));
+            emit_expr_into(&mut buf, list, ctx, bound, false);
+            if let Some(k) = key {
+                buf.push_str(" key=");
+                emit_expr_into(&mut buf, k, ctx, &inner, false);
+            }
+            buf.push_str(" {");
+            em.push_buf(ln, indent, buf);
+            emit_view_list(em, body, ctx, &inner, indent + 1);
+            em.push_close(indent);
             if !empty.is_empty() {
-                em.push_line(ln, indent, "empty {");
-                for ch in empty {
-                    emit_view_node(em, ch, ctx, indent + 1);
-                }
-                em.push_line(ln, indent, "}");
+                em.push_cont(indent, "empty {");
+                emit_view_list(em, empty, ctx, bound, indent + 1);
+                em.push_close(indent);
             }
         }
         ViewNode::SlotOutlet {
@@ -474,14 +835,13 @@ pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCt
                 em.push_line(ln, indent, &head);
             } else {
                 em.push_line(ln, indent, &format!("{head} {{"));
-                for ch in fallback {
-                    emit_view_node(em, ch, ctx, indent + 1);
-                }
-                em.push_line(ln, indent, "}");
+                emit_view_list(em, fallback, ctx, bound, indent + 1);
+                em.push_close(indent);
             }
         }
         ViewNode::SlotFill {
             name,
+            binders,
             inline_expr,
             body,
             span,
@@ -489,483 +849,51 @@ pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCt
         } => {
             let ln = em.line_of(span.start);
             let slot_name = name.as_deref().unwrap_or("default");
+            let mut inner = bound.clone();
+            for b in binders {
+                inner.insert(b.clone());
+            }
             em.push_line(ln, indent, &format!("@{slot_name} {{"));
             if let Some(e) = inline_expr {
-                em.push_line(
-                    ln,
-                    indent + 1,
-                    &format!("text({})", emit_expr(e, ctx, false)),
-                );
+                let mut buf = em.new_buf(indent + 1);
+                buf.push_str("text(");
+                emit_expr_into(&mut buf, e, ctx, &inner, false);
+                buf.push_end_paren(ln);
+                em.push_buf(ln, indent + 1, buf);
             }
-            for ch in body {
-                emit_view_node(em, ch, ctx, indent + 1);
-            }
-            em.push_line(ln, indent, "}");
+            emit_view_list(em, body, ctx, &inner, indent + 1);
+            em.push_close(indent);
         }
         ViewNode::Chrome { name, body, span } => {
             let ln = em.line_of(span.start);
             em.push_line(ln, indent, &format!("chrome {name} {{"));
-            for ch in body {
-                emit_view_node(em, ch, ctx, indent + 1);
-            }
-            em.push_line(ln, indent, "}");
+            emit_view_list(em, body, ctx, bound, indent + 1);
+            em.push_close(indent);
         }
         ViewNode::WithStyle { attrs, body, span } => {
+            // Emit real `with style(...)` (`Node::WithStyle`, zero wrapper nodes, `LLP 1229.005` D4.2).
             let ln = em.line_of(span.start);
-            let parts: Vec<String> = attrs
-                .iter()
-                .map(|a| format!("{}={}", a.name, emit_expr(&a.value, ctx, true)))
-                .collect();
-            em.push_line(ln, indent, &format!("view({}) {{", parts.join(", ")));
-            for ch in body {
-                emit_view_node(em, ch, ctx, indent + 1);
+            let mut buf = em.new_buf(indent);
+            buf.push_str("with style(");
+            for (i, a) in attrs.iter().enumerate() {
+                if i > 0 {
+                    buf.push_str(", ");
+                }
+                buf.push_origin(
+                    &a.name,
+                    contract_slate::hir_api::Span {
+                        module: a.span.module,
+                        start: a.span.start,
+                        end: a.span.start.saturating_add(a.name.len() as u32),
+                    },
+                );
+                buf.push_char('=');
+                emit_expr_into(&mut buf, &a.value, ctx, bound, true);
             }
-            em.push_line(ln, indent, "}");
+            buf.push_str(") {");
+            em.push_buf(ln, indent, buf);
+            emit_view_list(em, body, ctx, bound, indent + 1);
+            em.push_close(indent);
         }
     }
-}
-
-pub(super) fn emit_type(ty: &TypeExpr) -> String {
-    match ty {
-        TypeExpr::Name(n) => match n.as_str() {
-            "int" | "float" => "number".into(),
-            "Color" => "string".into(),
-            other => other.to_string(),
-        },
-        TypeExpr::Option(inner) => format!("option<{}>", emit_type(inner)),
-        TypeExpr::List(inner) => format!("{}[]", emit_type(inner)),
-        TypeExpr::BoundedList(inner, n) => format!("{}[{n}]", emit_type(inner)),
-        TypeExpr::Id(brand) => format!("Id<{brand}, string>"),
-        TypeExpr::IdCarrier(brand, carrier) => {
-            let c = if carrier == "int" {
-                "number"
-            } else {
-                carrier.as_str()
-            };
-            format!("Id<{brand}, {c}>")
-        }
-        TypeExpr::Event(params) => {
-            if params.is_empty() {
-                "action()".into()
-            } else {
-                let ps: Vec<String> = params.iter().map(emit_type).collect();
-                format!("action({})", ps.join(", "))
-            }
-        }
-        TypeExpr::Sum(variants) => {
-            let lits: Vec<String> = variants
-                .iter()
-                .filter_map(|v| match v {
-                    SumVariant::StringLit(s) => Some(format!("\"{}\"", escape_str(s))),
-                    _ => None,
-                })
-                .collect();
-            format!("enum<{}>", lits.join(", "))
-        }
-        TypeExpr::Refined(inner, pred) => {
-            let p = match pred {
-                RefinementPred::Range(lo, hi) => format!("{lo}..{hi}"),
-                RefinementPred::NotEmpty => "!isEmpty".into(),
-                RefinementPred::MaxLength(n) => format!("length <= {n}"),
-            };
-            format!("{} where {p}", emit_type(inner))
-        }
-        TypeExpr::Record(fields) => {
-            let fs: Vec<String> = fields
-                .iter()
-                .map(|(k, v)| format!("{k}: {}", emit_type(v)))
-                .collect();
-            format!("{{ {} }}", fs.join(", "))
-        }
-    }
-}
-
-pub(super) fn emit_pattern(pat: &MatchPattern) -> String {
-    match pat {
-        MatchPattern::Wildcard(_) => "_".into(),
-        MatchPattern::Str(s, _) => format!("\"{}\"", escape_str(s)),
-        MatchPattern::StrOr(lits, _) => lits
-            .iter()
-            .map(|s| format!("\"{}\"", escape_str(s)))
-            .collect::<Vec<_>>()
-            .join(" | "),
-        MatchPattern::Int(n, _) => n.to_string(),
-        MatchPattern::Bool(b, _) => b.to_string(),
-        MatchPattern::Null(_) => "none".into(),
-        MatchPattern::Ident(s, _) => s.clone(),
-        MatchPattern::Outcome { tag, binders, .. } => {
-            let mapped = match tag.as_str() {
-                "ok" => "Ok",
-                "err" => "Failed",
-                "pending" => "Pending",
-                "idle" => "Idle",
-                other => other,
-            };
-            if binders.is_empty() {
-                mapped.to_string()
-            } else {
-                format!("{mapped}({})", binders.join(", "))
-            }
-        }
-        MatchPattern::Variant {
-            qualifier,
-            name,
-            args,
-            ..
-        } => {
-            let head = match qualifier {
-                Some(q) => format!("{q}.{name}"),
-                None => name.clone(),
-            };
-            if args.is_empty() {
-                head
-            } else {
-                let ps: Vec<String> = args.iter().map(emit_pattern).collect();
-                format!("{head}({})", ps.join(", "))
-            }
-        }
-    }
-}
-
-pub(super) fn emit_expr_plain(expr: &Expr, style_val: bool) -> String {
-    emit_expr_plain_subst(expr, style_val, &BTreeMap::new())
-}
-
-pub(super) fn emit_expr_plain_subst(
-    expr: &Expr,
-    style_val: bool,
-    subst: &BTreeMap<String, String>,
-) -> String {
-    let empty = CompCtx {
-        loads: BTreeSet::new(),
-        sends: BTreeMap::new(),
-        nav_name: None,
-        collections: BTreeSet::new(),
-        writes: BTreeSet::new(),
-    };
-    emit_expr_with_subst(expr, &empty, style_val, subst)
-}
-
-pub(super) fn emit_expr(expr: &Expr, ctx: &CompCtx, style_val: bool) -> String {
-    emit_expr_with_subst(expr, ctx, style_val, &BTreeMap::new())
-}
-
-fn emit_expr_with_subst(
-    expr: &Expr,
-    ctx: &CompCtx,
-    style_val: bool,
-    subst: &BTreeMap<String, String>,
-) -> String {
-    match expr {
-        Expr::Int(n, _) => n.to_string(),
-        Expr::Float(f, _) => {
-            let s = f.to_string();
-            s
-        }
-        Expr::UnitLit(u, _) => format!("\"{}\"", escape_str(u)),
-        Expr::Bool(b, _) => b.to_string(),
-        Expr::Null(_) => "none".into(),
-        Expr::Hole(_) => "?".into(),
-        Expr::Str(s, _) => format!("\"{}\"", escape_str(s)),
-        Expr::HexColor(h, _) => format!("\"{}\"", escape_str(h)),
-        Expr::Anchor(a, _) => format!("\"{}\"", escape_str(a)),
-        Expr::Interpolated(parts, _) => {
-            let mut out = String::from("`");
-            for p in parts {
-                match p {
-                    Expr::Str(s, _) => {
-                        out.push_str(
-                            &s.replace('\\', "\\\\")
-                                .replace('`', "\\`")
-                                .replace("${", "\\${"),
-                        );
-                    }
-                    other => {
-                        out.push_str("${");
-                        out.push_str(&emit_expr_with_subst(other, ctx, false, subst));
-                        out.push('}');
-                    }
-                }
-            }
-            out.push('`');
-            out
-        }
-        Expr::Ident(n, _) => {
-            if let Some(rep) = subst.get(n) {
-                return rep.clone();
-            }
-            if n == "none" {
-                return "none".into();
-            }
-            n.clone()
-        }
-        Expr::Unary { op, expr, .. } => {
-            let inner = emit_expr_with_subst(expr, ctx, false, subst);
-            match op {
-                UnOp::Neg => format!("(-{inner})"),
-                UnOp::Not => format!("(!{inner})"),
-            }
-        }
-        Expr::Binary {
-            op, left, right, ..
-        } => {
-            let l = emit_expr_with_subst(left, ctx, false, subst);
-            let r = emit_expr_with_subst(right, ctx, false, subst);
-            let sym = match op {
-                BinOp::Add => "+",
-                BinOp::Sub => "-",
-                BinOp::Mul => "*",
-                BinOp::Div => "/",
-                BinOp::Rem => "%",
-                BinOp::Eq => "==",
-                BinOp::Ne => "!=",
-                BinOp::Lt => "<",
-                BinOp::Le => "<=",
-                BinOp::Gt => ">",
-                BinOp::Ge => ">=",
-                BinOp::And => "&&",
-                BinOp::Or => "||",
-            };
-            format!("({l} {sym} {r})")
-        }
-        Expr::Coalesce { left, right, .. } => {
-            let l = emit_expr_with_subst(left, ctx, false, subst);
-            let r = emit_expr_with_subst(right, ctx, false, subst);
-            format!("({l} ?? {r})")
-        }
-        Expr::Ternary { cond, yes, no, .. } => {
-            let c = emit_expr_with_subst(cond, ctx, false, subst);
-            let y = emit_expr_with_subst(yes, ctx, style_val, subst);
-            let n = emit_expr_with_subst(no, ctx, style_val, subst);
-            format!("({c} ? {y} : {n})")
-        }
-        Expr::Field {
-            base,
-            field,
-            optional,
-            ..
-        } => {
-            if !optional {
-                if let Expr::Ident(bname, _) = base.as_ref() {
-                    if ctx.nav_name.as_deref() == Some(bname.as_str()) && field == "current" {
-                        return format!("top({bname})");
-                    }
-                    if ctx.loads.contains(bname) {
-                        return match field.as_str() {
-                            "ok" => format!("({bname} is Ok)"),
-                            "settled" => format!("(!pending({bname}))"),
-                            "current" => format!("current({bname})"),
-                            "pending" => format!("pending({bname})"),
-                            "failed" => format!("failed({bname})"),
-                            "err" => format!("failure({bname})"),
-                            "value" => bname.clone(),
-                            _ => format!("{bname}.{field}"),
-                        };
-                    }
-                    if ctx.sends.contains_key(bname) {
-                        return match field.as_str() {
-                            "ok" => format!("({bname} is Ok)"),
-                            "settled" => format!("(!pending({bname}))"),
-                            "pending" => format!("pending({bname})"),
-                            "failed" => format!("failed({bname})"),
-                            "err" => format!("failure({bname})"),
-                            "value" => bname.clone(),
-                            _ => format!("{bname}.{field}"),
-                        };
-                    }
-                    if ctx.collections.contains(bname) {
-                        return match field.as_str() {
-                            "current" => format!("current({bname})"),
-                            "pending" => format!("pending({bname})"),
-                            "failed" => format!("failed({bname})"),
-                            "err" => format!("failure({bname})"),
-                            _ => format!("{bname}.{field}"),
-                        };
-                    }
-                    if ctx.writes.contains(bname) {
-                        return match field.as_str() {
-                            "pending" => format!("pending({bname})"),
-                            "failed" => format!("failed({bname})"),
-                            "err" => format!("failure({bname})"),
-                            _ => format!("{bname}.{field}"),
-                        };
-                    }
-                }
-                match field.as_str() {
-                    "scalars" => {
-                        return format!(
-                            "scalars({})",
-                            emit_expr_with_subst(base, ctx, false, subst)
-                        );
-                    }
-                    "utf16Length" => {
-                        return format!(
-                            "utf16Length({})",
-                            emit_expr_with_subst(base, ctx, false, subst)
-                        );
-                    }
-                    "utf8Bytes" => {
-                        return format!(
-                            "utf8Bytes({})",
-                            emit_expr_with_subst(base, ctx, false, subst)
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            let b = emit_expr_with_subst(base, ctx, false, subst);
-            if *optional {
-                format!("{b}?.{field}")
-            } else {
-                format!("{b}.{field}")
-            }
-        }
-        Expr::Index { base, index, .. } => {
-            let b = emit_expr_with_subst(base, ctx, false, subst);
-            let i = emit_expr_with_subst(index, ctx, false, subst);
-            format!("at({b}, {i})")
-        }
-        Expr::Call { callee, args, .. } => {
-            if let Expr::Ident(cname, _) = callee.as_ref() {
-                if cname == "IntToFloat" && args.len() == 1 {
-                    return format!("({})", emit_expr_with_subst(&args[0], ctx, false, subst));
-                }
-                if cname == "Color" && args.len() == 1 {
-                    return emit_expr_with_subst(&args[0], ctx, true, subst);
-                }
-                if let Some(rest) = cname.strip_prefix("parseId<") {
-                    let inner = rest.trim_end_matches('>');
-                    let mut sp = inner.split(',');
-                    let brand = sp.next().unwrap_or("");
-                    let carrier = match sp.next().unwrap_or("string") {
-                        "int" => "number",
-                        other => other,
-                    };
-                    let a: Vec<String> = args
-                        .iter()
-                        .map(|x| emit_expr_with_subst(x, ctx, false, subst))
-                        .collect();
-                    return format!("parseId<{brand}, {carrier}>({})", a.join(", "));
-                }
-            }
-            let c = emit_expr_with_subst(callee, ctx, false, subst);
-            let a: Vec<String> = args
-                .iter()
-                .map(|x| emit_expr_with_subst(x, ctx, false, subst))
-                .collect();
-            format!("{c}({})", a.join(", "))
-        }
-        Expr::NamedArg { name, value, .. } => {
-            format!("{name}={}", emit_expr_with_subst(value, ctx, false, subst))
-        }
-        Expr::With { base, fields, .. } => {
-            let b = emit_expr_with_subst(base, ctx, false, subst);
-            let fs: Vec<String> = fields
-                .iter()
-                .map(|(k, v)| format!("{k}={}", emit_expr_with_subst(v, ctx, false, subst)))
-                .collect();
-            format!("with({b}, {})", fs.join(", "))
-        }
-        Expr::Match { subject, arms, .. } => {
-            let s = emit_expr_with_subst(subject, ctx, false, subst);
-            let ps: Vec<String> = arms
-                .iter()
-                .map(|(p, e)| {
-                    format!(
-                        "case {} => {}",
-                        emit_pattern(p),
-                        emit_expr_with_subst(e, ctx, style_val, subst)
-                    )
-                })
-                .collect();
-            format!("match {s} {{ {} }}", ps.join(", "))
-        }
-        Expr::Lambda { params, body, .. } => {
-            let b = if subst.is_empty() {
-                emit_expr_with_subst(body, ctx, false, subst)
-            } else {
-                let mut inner = subst.clone();
-                for p in params {
-                    inner.remove(p);
-                }
-                emit_expr_with_subst(body, ctx, false, &inner)
-            };
-            if params.len() == 1 {
-                format!("{} => {b}", params[0])
-            } else {
-                format!("({}) => {b}", params.join(", "))
-            }
-        }
-        Expr::Record { fields, .. } => {
-            let fs: Vec<String> = fields
-                .iter()
-                .map(|(k, v)| format!("{k}: {}", emit_expr_with_subst(v, ctx, false, subst)))
-                .collect();
-            format!("{{ {} }}", fs.join(", "))
-        }
-        Expr::List { items, .. } => {
-            let is_: Vec<String> = items
-                .iter()
-                .map(|x| emit_expr_with_subst(x, ctx, false, subst))
-                .collect();
-            format!("[{}]", is_.join(", "))
-        }
-    }
-}
-
-pub(super) fn emit_raw_block_preview(
-    em: &mut Emitter<'_>,
-    orig_src: &str,
-    raw_span: contract_slate::hir_api::Span,
-) {
-    let start = (raw_span.start as usize).min(orig_src.len());
-    let end = (raw_span.end as usize).min(orig_src.len()).max(start);
-    let base_line = em.line_of(raw_span.start);
-    for (idx, line) in orig_src[start..end].lines().enumerate() {
-        let trimmed = line.trim_end();
-        let rewritten = if trimmed.ends_with(':') {
-            trimmed.strip_suffix(':').unwrap_or(trimmed).to_string()
-        } else {
-            trimmed.to_string()
-        };
-        if !rewritten.trim().is_empty() {
-            em.push_line(base_line + idx as u32, 0, &rewritten);
-        }
-    }
-}
-
-pub(super) fn emit_raw_test_or_prop(
-    em: &mut Emitter<'_>,
-    orig_src: &str,
-    raw_span: contract_slate::hir_api::Span,
-) {
-    let start = (raw_span.start as usize).min(orig_src.len());
-    let end = (raw_span.end as usize).min(orig_src.len()).max(start);
-    let base_line = em.line_of(raw_span.start);
-    for (idx, line) in orig_src[start..end].lines().enumerate() {
-        let trimmed = line.trim_end();
-        let rewritten = if idx == 0 && trimmed.ends_with(':') {
-            trimmed.strip_suffix(':').unwrap_or(trimmed)
-        } else {
-            trimmed
-        };
-        if !rewritten.trim().is_empty() {
-            em.push_line(base_line + idx as u32, 0, rewritten);
-        }
-    }
-}
-
-pub(super) fn escape_str(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
-        }
-    }
-    out
 }

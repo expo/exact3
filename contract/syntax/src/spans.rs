@@ -78,6 +78,7 @@ leaves!(
     String,
     bool,
     f64,
+    u8,
     u16,
     [u16; 2],
     u32,
@@ -189,7 +190,7 @@ structs! {
     CollectionFieldPath { field, field_span, pointer, pointer_span }
     ServedFrom { source, span, arguments }
     CollectionWrite { action, target, target_span, op, op_span, result }
-    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, modules, tests, properties, launch, components, members, deferred }
+    File { names, routes, uses, fonts, sounds, shapes, enums, styles, decorations, decoration_scopes, atoms, atom_scopes, keyframes, timelines, color_profiles, theme, design, package_designs, library, library_packages, fns, sources, modules, tests, properties, launch, components, members, deferred, is_slate }
     KeyframesDecl { name, frames, span }
     TimelineDecl { name, span }
     ColorProfileDecl { name, attrs, span }
@@ -225,7 +226,7 @@ structs! {
     StmtMatchArm { pattern, body, span }
     Field { name, ty, span }
     Component { name, props, injects, provides, slot, states, persist, derives, resources,
-        mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, span }
+        mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, mount_hooks, span }
     RequiresClause { expr, span }
     Tool { name, consequence, additive, idempotent, closed, description, action, returns, fails,
         available, span }
@@ -240,12 +241,14 @@ structs! {
     ComponentParam { name, kind, default, default_span, attrs, span }
     ParamAttr { name, value, span }
     Sequence { name, gate, key, tracks, options, ended, span }
-    Persist { name, span }
+    Persist { name, key, span }
     Binding { name, expr, span }
-    ResourceDecl { name, source, args, identity, shape, placeholder, each, transient, keep, gate, span }
+    ResourceDecl { name, source, args, identity, shape, placeholder, each, transient, keep, gate, slate_settlement, span }
+    SlateLoadSettlement { keep, on_ok, on_err, on_settled }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
-    MutationDecl { name, shape, mode, refreshes, then, span }
+    MutationDecl { name, shape, mode, refreshes, then, slate_policy, span }
+    SlateMutationPolicy { policy, cap, key_expr, key_params, on_ok, on_err, on_settled, captures_sent }
     Param { name, ty, span }
     Action { name, params, requires, body, span }
     Task { name, kind, gate, key, timer, options, span }

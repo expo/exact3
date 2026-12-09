@@ -1066,7 +1066,9 @@ pub fn same_type(plan: &Plan, a: TypesId, b: TypesId) -> bool {
 fn zero(plan: &Plan, ty: TypesId) -> Option<Value> {
     let row = plan.type_(ty);
     Some(match row.kind {
-        TypeKind::Number | TypeKind::Int | TypeKind::Float => Value::Number(0.),
+        TypeKind::Number => Value::Number(0.),
+        TypeKind::Int => Value::Int(0),
+        TypeKind::Float => Value::Float(0.),
         TypeKind::String => Value::str(
             row.fields
                 .iter()

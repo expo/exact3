@@ -137,7 +137,7 @@ fn agrees(decl: &str, ty: &Ty, flow: Flow) -> bool {
         (Ty::Enum(values), Flow::Received) => {
             cases(decl).is_some_and(|cases| cases.iter().all(|c| values.iter().any(|v| v == c)))
         }
-        (Ty::Number, _) => decl == "number",
+        (Ty::Number | Ty::Int | Ty::Float, _) => decl == "number",
         (Ty::Bool, _) => decl == "bool",
         (Ty::Record(name), _) => decl == name,
         _ => false,
@@ -151,7 +151,9 @@ impl Lowerer<'_> {
             return None;
         }
         Some(match ty {
-            Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool => json!(0),
+            Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Int | Ty::Float | Ty::Bool => {
+                json!(0)
+            }
             Ty::Option(t) => json!({ "o": self.prop_schema(t, depth + 1)? }),
             Ty::List(t) | Ty::BoundedList(t, _) => json!({ "l": self.prop_schema(t, depth + 1)? }),
             Ty::Record(name) => {

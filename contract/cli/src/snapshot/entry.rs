@@ -909,6 +909,7 @@ pub(super) fn compile_file(
             transient: false,
             keep: false,
             gate: None,
+            slate_settlement: None,
             span: at,
         });
         wrapper.provides.push(Binding {
@@ -1082,6 +1083,11 @@ fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, 
                 contract_syntax::IdCarrier::Number => {
                     Expr::Number(v.as_f64().ok_or_else(bad)?, span)
                 }
+                contract_syntax::IdCarrier::Int => Expr::Call(
+                    "__i53".into(),
+                    vec![Expr::Number(v.as_i64().ok_or_else(bad)? as f64, span)],
+                    span,
+                ),
                 contract_syntax::IdCarrier::String => {
                     Expr::Str(v.as_str().ok_or_else(bad)?.into(), span)
                 }

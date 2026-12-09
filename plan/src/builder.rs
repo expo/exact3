@@ -288,7 +288,12 @@ impl PlanBuilder {
     pub fn primitive(&mut self, kind: TypeKind) -> TypesId {
         assert!(matches!(
             kind,
-            TypeKind::Number | TypeKind::Bool | TypeKind::String | TypeKind::Unit
+            TypeKind::Number
+                | TypeKind::Int
+                | TypeKind::Float
+                | TypeKind::Bool
+                | TypeKind::String
+                | TypeKind::Unit
         ));
         let name = self.str(kind.name());
         self.push_type(TypesRow {

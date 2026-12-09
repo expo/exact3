@@ -19,3 +19,6 @@ exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-stdlib = { path = "../../engine/stdlib" }
+
+[dev-dependencies]
+contract-slate = { path = "../slate" }

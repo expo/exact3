@@ -114,6 +114,7 @@ impl Parser<'_> {
             mode,
             refreshes,
             then,
+            slate_policy: None,
             span,
         })
     }
@@ -261,6 +262,7 @@ impl Parser<'_> {
             transient,
             keep,
             gate,
+            slate_settlement: None,
             span,
         })
     }

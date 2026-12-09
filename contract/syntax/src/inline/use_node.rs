@@ -549,6 +549,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                     placeholder: None,
                     transient: r.transient,
                     keep: false,
+                    slate_settlement: None,
                     span: r.span,
                 });
                 let fallback = super::routes::zero_expr_for_type(
@@ -699,6 +700,11 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
             },
             instance,
         ));
+    }
+    let hook_owner = ctx.arms.last().copied().unwrap_or(Owner::Root);
+    for (act, at) in &c.mount_hooks {
+        let lifted_act = names.get(act).cloned().unwrap_or_else(|| act.clone());
+        ctx.extra_mount_hooks.push((lifted_act, hook_owner, *at));
     }
     if !children.is_empty() && !c.slot {
         ctx.refuse(

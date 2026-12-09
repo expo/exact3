@@ -307,7 +307,7 @@ impl Value {
         match (row.kind, self) {
             (TypeKind::Number, Value::Number(n)) => !finite || n.is_finite(),
             (TypeKind::Int, Value::Int(i)) => crate::numeric::is_i53(*i),
-            (TypeKind::Float, Value::Float(f)) => {
+            (TypeKind::Float, Value::Float(f)) | (TypeKind::Float, Value::Number(f)) => {
                 f.is_finite() && (!f.is_sign_negative() || *f != 0.0)
             }
             (TypeKind::Bool, Value::Bool(_)) => true,

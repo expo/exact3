@@ -203,6 +203,8 @@ pub struct File {
     pub members: Option<Component>,
     /// Refusals left to the loader (LLP 1091.002).
     pub deferred: Vec<crate::members::Deferred>,
+    /// True when this AST originated from Contract Slate v1 (`LLP 1229.005` D1).
+    pub is_slate: bool,
 }
 impl File {
     /// Describe an unknown component and the merged declarations in source order.
@@ -411,19 +413,22 @@ pub struct VariantDecl {
     /// Where it was declared.
     pub span: Span,
 }
-/// Wire carrier for an opaque [`TypeExpr::Id`] (LLP 1196 D2a).
+/// Wire carrier for an opaque [`TypeExpr::Id`] (LLP 1196 D2a, LLP 1229.005 D1.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IdCarrier {
     /// String-carried identifier (`Id<T>` / `Id<T, string>`).
     String,
-    /// Number-carried identifier (`Id<T, number>`).
+    /// Legacy number-carried identifier (`Id<T, number>`).
     Number,
+    /// Slate checked 53-bit integer-carried identifier (`Id<T, int>`).
+    Int,
 }
 impl std::fmt::Display for IdCarrier {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             IdCarrier::String => write!(f, "string"),
             IdCarrier::Number => write!(f, "number"),
+            IdCarrier::Int => write!(f, "int"),
         }
     }
 }
@@ -531,6 +536,8 @@ pub struct Component {
     pub anatomy: crate::anatomy::Anatomy,
     /// Its `members` lines (LLP 1091.002).
     pub members: crate::members::Members,
+    /// Slate `on mount:` lifecycle hook action names (`LLP 1229.005` D3.3).
+    pub mount_hooks: Vec<(String, Span)>,
     /// Where.
     pub span: Span,
 }
@@ -548,12 +555,14 @@ impl Component {
         format!("`{}` needs {missing}", self.name)
     }
 }
-/// `state name = expr persist` (LLP 1116 D5): a root state the host keeps
-/// across launches; the state's name, and where `persist` is written.
+/// `state name = expr persist` (LLP 1116 D5, LLP 1229.005 D3.3): a root state the host keeps
+/// across launches; the state's name, optional explicit Slate persistence key, and span.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Persist {
     /// The state's name.
     pub name: String,
+    /// Optional explicit Slate `key="..."` persistence key (`exact.state.<key>`).
+    pub key: Option<String>,
     /// Where `persist` is written.
     pub span: Span,
 }
@@ -602,8 +611,22 @@ pub struct ResourceDecl {
     pub keep: bool,
     /// `when cond` (LLP 1161.002): asked only while `cond` holds.
     pub gate: Option<Expr>,
+    /// Optional Slate v1 load settlement metadata (`LLP 1229.005` D2.4).
+    pub slate_settlement: Option<SlateLoadSettlement>,
     /// Where.
     pub span: Span,
+}
+/// Slate v1 load settlement metadata emitted into Format-7 `load_settlements` (`LLP 1229.005` D2.4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlateLoadSettlement {
+    /// Separate-cache `keep` across gate-off / same-key reopen (`LLP 1229.002` D1.3).
+    pub keep: bool,
+    /// Optional `on x.ok(...)` settlement action name.
+    pub on_ok: Option<String>,
+    /// Optional `on x.err(...)` settlement action name.
+    pub on_err: Option<String>,
+    /// Optional `on x.settled:` settlement action name.
+    pub on_settled: Option<String>,
 }
 /// A resource's `for x in list [key=k]`: the element's name, the list, and
 /// the key that identifies an element's request, the element itself when
@@ -647,8 +670,30 @@ pub struct MutationDecl {
     pub refreshes: Vec<(String, Span)>,
     /// `then action`: run after each answer lands (LLP 1016.001), and where.
     pub then: Option<(String, Span)>,
+    /// Optional Slate v1 mutation policy & settlement metadata (`LLP 1229.005` D2.4).
+    pub slate_policy: Option<SlateMutationPolicy>,
     /// Where.
     pub span: Span,
+}
+/// Slate v1 mutation policy & settlement metadata emitted into Format-7 `mutation_policies`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlateMutationPolicy {
+    /// Policy tag: `0=exclusive`, `1=queue`, `2=latest`, `3=parallel`.
+    pub policy: u8,
+    /// Bounded cap (`0` exclusive/latest, `1..=16` queue, `1..=64` parallel).
+    pub cap: u8,
+    /// Optional admission-time key expression (with `key_params` in scope).
+    pub key_expr: Option<Expr>,
+    /// Send admission parameters `(name, type)` in scope when evaluating `key_expr`.
+    pub key_params: Vec<(String, TypeExpr)>,
+    /// Optional `on s.ok(...)` settlement action name.
+    pub on_ok: Option<String>,
+    /// Optional `on s.err(...)` settlement action name.
+    pub on_err: Option<String>,
+    /// Optional `on s.settled:` settlement action name.
+    pub on_settled: Option<String>,
+    /// True when `on_ok`/`on_err` accepts a `sent` admission-capture argument.
+    pub captures_sent: bool,
 }
 /// How a mutation's sends overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
