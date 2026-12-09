@@ -108,6 +108,13 @@ with `--write-ledger`.
   is the test's resolution error, at its first module request; a fixture the
   resolver cannot serve is refused.
 
+- `test262-ibex3-es2024`: the same `ibex3` VM (`src/ibex3.rs`) configured to
+  measure strict ES2024 language and built-in conformance (`lockdown` off,
+  `eval` and `Function` still refused, `test/intl402/`, `test/annexB/`,
+  strictly post-ES2024/Stage-3 proposals, `FinalizationRegistry`/`WeakRef`,
+  and mobile-excluded Unicode property escape tables counted unsupported),
+  compared against `ledger/ibex3-es2024.txt`.
+
 ## Another engine
 
 An engine's crate implements `Engine` and adds a binary whose `main` calls

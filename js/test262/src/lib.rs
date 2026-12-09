@@ -78,6 +78,9 @@ pub struct Profile {
     pub can_block: bool,
     /// `features` entries the engine declares unsupported.
     pub unsupported: &'static [&'static str],
+    /// Suite path prefixes (below the suite root, e.g. `test/intl402/`) the
+    /// engine declares outside its profile.
+    pub unsupported_prefixes: &'static [&'static str],
     /// Global functions the realm refuses to call (a capability-safe realm
     /// refuses `eval` and `Function`), which no `features` entry names: a
     /// test whose own text calls one is counted unsupported, unless it is

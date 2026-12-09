@@ -164,6 +164,13 @@ pub fn execute<E: Engine>(engine: &E, files: &dyn Files, path: &str, source: &st
         Err(e) => return Err(State::Failed(format!("metadata: {e}"))),
     };
     let profile = engine.profile();
+    if let Some(prefix) = profile
+        .unsupported_prefixes
+        .iter()
+        .find(|p| path.starts_with(**p))
+    {
+        return Err(State::Unsupported((*prefix).into()));
+    }
     if let Some(f) = meta
         .features
         .iter()

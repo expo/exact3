@@ -39,6 +39,11 @@ use std::time::Instant;
 
 pub struct Ibex3;
 
+/// The same `ibex3` VM configured to measure strict ES2024 conformance
+/// without intrinsic lockdown, `intl402/`, `annexB/`, post-ES2024 proposals,
+/// or mobile-excluded Unicode property tables / GC-observable weak hooks.
+pub struct Ibex3Es2024;
+
 /// The mark that opens the text of a thrown value: `\u{1}Name\u{1}message`.
 const MARK: char = '\u{1}';
 
@@ -80,7 +85,7 @@ pub type Compiler = fn(&Program<'_>, &mut dyn ModuleResolver) -> Result<Vec<u8>,
 fn source_type(kind: Kind) -> SourceType {
     match kind {
         Kind::Module => SourceType::mjs(),
-        Kind::Script { .. } => SourceType::cjs(),
+        Kind::Script { .. } => SourceType::script(),
     }
 }
 
@@ -243,6 +248,14 @@ fn options(filename: &str) -> CompileOptions {
     }
 }
 
+fn script_options(filename: &str) -> CompileOptions {
+    CompileOptions {
+        filename: filename.into(),
+        is_script: true,
+        ..CompileOptions::default()
+    }
+}
+
 /// A compiler refusal on one line: its text with each run of white space
 /// made one space, at most 240 characters.
 fn one_line(message: &str) -> String {
@@ -263,7 +276,7 @@ fn unsupported(code: &str, message: &str) -> Refused {
 fn ibex_compile(program: &Program<'_>, graph: &mut dyn ModuleResolver) -> Result<Vec<u8>, String> {
     let compiled = match program.kind {
         Kind::Module => compile_with_resolver(program.path, graph, &options(program.path)),
-        Kind::Script { .. } => compile_source(program.text, &options("test.js")),
+        Kind::Script { .. } => compile_source(program.text, &script_options("test.js")),
     };
     compiled.map_err(|e| e.message)
 }
@@ -284,14 +297,14 @@ pub fn compile_with(program: &Program<'_>, compiler: Compiler) -> Result<Unit, R
         Kind::Script { .. } => ("", program.text),
     };
     let base = program.text.len() - own.len();
-    let host = compile_source(TEST_HOST, &options("host.js"))
+    let host = compile_source(TEST_HOST, &script_options("host.js"))
         .map_err(|e| unsupported("ibex3.host", &e.message))?;
     // A module test's harness is a script run before the module graph,
     // so it has loaded before any module of the graph evaluates.
     let harness = match harness.is_empty() {
         true => None,
         false => Some(
-            compile_source(harness, &options("harness.js"))
+            compile_source(harness, &script_options("harness.js"))
                 .map_err(|e| unsupported("ibex3.harness", &e.message))?,
         ),
     };
@@ -353,6 +366,7 @@ impl Engine for Ibex3 {
                 "host-gc-required",
                 "Temporal",
             ],
+            unsupported_prefixes: &[],
             refused_calls: &["eval", "Function"],
         }
     }
@@ -376,6 +390,90 @@ impl Engine for Ibex3 {
             Some((name, message)) => ((!name.is_empty()).then(|| name.into()), message.into()),
             None => (None, thrown.text.clone()),
         }
+    }
+}
+
+/// Strictly non-ES2024 / post-ES2024 proposals, single-threaded static-bundle
+/// profile exclusions, GC-observable weak hooks, and mobile-excluded Unicode
+/// property escape tables (`Script_Extensions`) for [`Ibex3Es2024`].
+const ES2024_UNSUPPORTED: &[&str] = &[
+    // Host / multi-thread / strict-mode / static-bundle exclusions
+    "Atomics",
+    "Atomics.pause",
+    "Atomics.waitAsync",
+    "SharedArrayBuffer",
+    "cross-realm",
+    "IsHTMLDDA",
+    "host-gc-required",
+    "caller",
+    "legacy-regexp",
+    "tail-call-optimization",
+    "dynamic-import",
+    // Post-ES2024 (ES2025 / ES2026 / Stage 3) proposals in test262 4db99ac
+    "Temporal",
+    "Array.fromAsync",
+    "await-dictionary",
+    "Error.isError",
+    "Float16Array",
+    "Iterator.prototype.join",
+    "Math.sumPrecise",
+    "RegExp.escape",
+    "ShadowRealm",
+    "decorators",
+    "error-stack-accessor",
+    "explicit-resource-management",
+    "immutable-arraybuffer",
+    "import-bytes",
+    "import-defer",
+    "import-text",
+    "iterator-chunking",
+    "iterator-helpers",
+    "iterator-includes",
+    "iterator-sequencing",
+    "joint-iteration",
+    "json-parse-with-source",
+    "promise-try",
+    "regexp-duplicate-named-groups",
+    "regexp-modifiers",
+    "set-methods",
+    "source-phase-imports",
+    "source-phase-imports-module-source",
+    "uint8array-base64",
+    "upsert",
+    // Intentionally excluded to avoid mobile binary bloat / GC observability
+    "FinalizationRegistry",
+    "WeakRef",
+    "regexp-unicode-property-escapes",
+];
+
+impl Engine for Ibex3Es2024 {
+    type Realm = Realm;
+    type Unit = Unit;
+    fn name(&self) -> &'static str {
+        "ibex3-es2024"
+    }
+    fn profile(&self) -> Profile {
+        Profile {
+            sloppy: false,
+            can_block: false,
+            unsupported: ES2024_UNSUPPORTED,
+            unsupported_prefixes: &["test/intl402/", "test/annexB/"],
+            refused_calls: &["eval", "Function"],
+        }
+    }
+    fn compile(&self, program: &Program<'_>) -> Result<Unit, Refused> {
+        let mut unit = compile_with(program, ibex_compile)?;
+        unit.lockdown = false;
+        Ok(unit)
+    }
+    fn instantiate(&self, unit: Unit, limits: Limits) -> Result<Realm, Failure> {
+        Ibex3.instantiate(unit, limits)
+    }
+    fn called(&self, realm: &Realm) -> Option<Called> {
+        Ibex3.called(realm)
+    }
+    fn thrown(&self, thrown: &Thrown, realm: Option<&mut Realm>) -> (Option<String>, String) {
+        Ibex3.thrown(thrown, realm)
     }
 }
 
