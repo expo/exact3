@@ -606,7 +606,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         if slot.armed {
                             slot.next_ms = timers::beat_after(
                                 nominal,
-                                row.interval_ms as f64,
+                                timers::row_interval(row),
                                 done.max(cutoff),
                             );
                         }
