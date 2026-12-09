@@ -264,6 +264,7 @@ grow = [
   [65, "Add cached AsciiGlyphTable zero-allocation fast-path for non-kerning tabular-nums ASCII text measurement in TextMeasureTypography.swift."],
   [159, "Direct solid-background layer paint, geometryFrames pruning, scroll-child view promotion, and O(N log N) LIS mount reordering in Apple Swift applier."],
   [291, "Extract apple/tool/src/build/swift_link.rs (bringing build.rs from 1,472 to 1,143 lines), admit vectors+tier2 core products and TIER2_VECTORS_HEADERS across all 32 Tier-2 header combinations, and fix toml 1.x section span slicing in ratchets/recording.rs."],
+  [12, "Clamp measured text baseline to [0, height] across Apple UILabel, CoreText, and Typography measurement paths."],
 ]
 
 [[piece]]

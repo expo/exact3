@@ -98,9 +98,10 @@ final class TextMeasurementResources {
         {
           let base =
             font.ascender + (height.map { ($0 - font.ascender + font.descender) / 2 } ?? 0)
+          let h = Float(ceil(height ?? s.height))
           return ExactSceneMetrics(
-            width: Float(ceil(s.width)), height: Float(ceil(height ?? s.height)),
-            baseline: Float(base))
+            width: Float(ceil(s.width)), height: h,
+            baseline: clampBaseline(base, height: h))
         }
       }
     }
@@ -138,9 +139,11 @@ final class TextMeasurementResources {
         with: box, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
       ).size
       let h =
-        height.flatMap { m.height > 0 ? $0 * max(1, (m.height / $0).rounded()) : nil } ?? m.height
+        height.flatMap { $0 > 0 && m.height > 0 ? $0 * max(1, (m.height / $0).rounded()) : nil }
+        ?? m.height
+      let mh = Float(ceil(h))
       return ExactSceneMetrics(
-        width: Float(ceil(m.width)), height: Float(ceil(h)), baseline: Float(baseline))
+        width: Float(ceil(m.width)), height: mh, baseline: clampBaseline(baseline, height: mh))
     }
     let label = configured ?? TypographyLabel()
     let measuring = projection ?? makeSizingLabel()
@@ -151,9 +154,10 @@ final class TextMeasurementResources {
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude), projection: measuring)
     measuring.attributedText = nil
     label.attributedText = nil
+    let mh = Float(ceil(measured.height))
     return ExactSceneMetrics(
-      width: Float(ceil(measured.width)), height: Float(ceil(measured.height)),
-      baseline: Float(baseline))
+      width: Float(ceil(measured.width)), height: mh,
+      baseline: clampBaseline(baseline, height: mh))
   }
 }
 func resolveMeasurementFont(_ base: UIFont, _ slant: UInt32, _ numeric: UInt32, _: CGFloat)

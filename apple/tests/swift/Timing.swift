@@ -4,7 +4,8 @@ private func fixtureMeasure(_ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size
     let label=UILabel();label.numberOfLines=0;label.font=UIFont.preferredFont(forTextStyle:.body).withSize(CGFloat(size))
     label.text=String(decoding:UnsafeBufferPointer(start:bytes,count:count),as:UTF8.self)
     let measured=label.sizeThatFits(CGSize(width:CGFloat(width),height:.greatestFiniteMagnitude))
-    out?.pointee=ExactSceneMetrics(width:Float(ceil(measured.width)),height:Float(ceil(measured.height)),baseline:Float(label.font.ascender))
+    let height=Float(ceil(measured.height))
+    out?.pointee=ExactSceneMetrics(width:Float(ceil(measured.width)),height:height,baseline:clampBaseline(label.font.ascender,height:height))
 }
 func timingFixture(_ fixture:[String:Any], in parent:SessionView, completion:@escaping([String:Any])->Void) {
     let view=SessionView(frame:parent.frame,holding:Snapshot()), expected=Snapshot()
