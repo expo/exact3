@@ -855,6 +855,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-layout",
  "exact-loader",
  "exact-motion",
  "exact-plan",
@@ -862,6 +863,7 @@ dependencies = [
  "exact-scene",
  "exact-schema",
  "exact-svg-parse",
+ "exact-text-android",
  "serde_json",
 ]
 

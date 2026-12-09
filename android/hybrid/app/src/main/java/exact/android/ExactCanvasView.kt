@@ -46,6 +46,8 @@ class ExactCanvasView(
 ) : View(context) {
     private val density = resources.displayMetrics.density
     private val symbols = ExactSymbolRenderer()
+    private val glyphRenderer = GlyphTextRenderer()
+    internal fun clearGlyphCaches() = glyphRenderer.clearCaches()
     internal fun gestureTransform(id: Int): GestureController.TransformState? = gestures.transformFor(id)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
@@ -486,8 +488,12 @@ class ExactCanvasView(
             }
         }
 
-        if (node.kind == KIND_TEXT && node.text.isNotEmpty() && wPx > 0f) {
-            drawTextFast(canvas, node, wPx)
+        if (node.kind == KIND_TEXT && wPx > 0f) {
+            if (node.glyphLinesWire.isNotEmpty()) {
+                glyphRenderer.draw(canvas, node, scene.glyphFaces, density, isDarkMode)
+            } else if (node.text.isNotEmpty()) {
+                drawTextFast(canvas, node, wPx)
+            }
         }
 
         if (node.isScrollable) {

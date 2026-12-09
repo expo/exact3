@@ -1091,3 +1091,32 @@ final class Tier2StressLabView: UIView, UIScrollViewDelegate {
     }
   }
 }
+
+extension SessionView {
+  func bringTier2StressLabToFront() {
+    if let lab = subviews.first(where: { $0 is Tier2StressLabView }) {
+      bringSubviewToFront(lab)
+    }
+  }
+
+  func runTier2BenchIfRequested(_ raw: UnsafeMutableRawPointer) {
+    if CommandLine.arguments.contains("--tier2-bench") {
+      let json = stringBytes { exact_session_tier2_benchmark(raw, $0) }
+      let line = "exact-tier2-bench \(json)\n"
+      fputs(line, stdout)
+      fflush(stdout)
+      NSLog("%@", "exact-tier2-bench \(json)")
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      if self.subviews.contains(where: { $0 is Tier2StressLabView }) { return }
+      let lab = Tier2StressLabView(host: self)
+      lab.frame = self.bounds
+      lab.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      lab.layer.zPosition = 1000
+      self.addSubview(lab)
+      self.bringSubviewToFront(lab)
+    }
+  }
+}

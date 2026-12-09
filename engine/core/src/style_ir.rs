@@ -223,17 +223,19 @@ impl StylePropId {
             | Self::RIGHT
             | Self::BOTTOM
             | Self::LEFT
-            | Self::FLEX_BASIS
             | Self::MARGIN_TOP
             | Self::MARGIN_RIGHT
             | Self::MARGIN_BOTTOM
             | Self::MARGIN_LEFT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_) | Math(1..)),
-            Self::WIDTH
-            | Self::HEIGHT
-            | Self::MIN_WIDTH
-            | Self::MIN_HEIGHT
-            | Self::MAX_WIDTH
-            | Self::MAX_HEIGHT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_) | Math(1..)),
+            Self::WIDTH | Self::HEIGHT | Self::FLEX_BASIS => {
+                matches!(
+                    v,
+                    Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Keyword(0..=2)
+                )
+            }
+            Self::MIN_WIDTH | Self::MIN_HEIGHT | Self::MAX_WIDTH | Self::MAX_HEIGHT => {
+                matches!(v, Length(_) | Percent(_) | Auto | Calc(_) | Math(1..))
+            }
             Self::FONT_SIZE if matches!(v, NamedFont(id) if named::valid(id)) => true,
             Self::GAP
             | Self::ROW_GAP

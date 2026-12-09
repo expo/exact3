@@ -575,7 +575,7 @@ pub(super) fn container_is_simple(tree: &dyn LayoutTree, node: NodeKey, s: &BoxS
         && s.writing == Writing::default()
         && matches!(s.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
         && matches!(s.flex_direction, FlexDirection::Row | FlexDirection::Column)
-        && s.aspect_ratio.is_none()
+        && (s.aspect_ratio.is_none() || block_has_only_abs_children(tree, tree.children(node)))
         && non_scrolling_overflow(s)
         && s.columns.is_none()
         && tree.text(node).is_empty()
@@ -665,9 +665,17 @@ pub(super) fn child_is_simple_inner(
         return SubtreeCheck::No;
     }
     if has_kids {
+        let abs_ratio_ok = a == 1
+            && cs.display == Display::Flex
+            && cs.size[0] != LengthValue::Auto
+            && cs.size[1] == LengthValue::Auto
+            && cs.flex_basis == LengthValue::Auto
+            && cs.min_size[1] == LengthValue::Auto
+            && cs.max_size[1] == LengthValue::Auto
+            && block_has_only_abs_children(tree, cinfo.children);
         if nested_child_unsolvable(tree, a, cs, cinfo.children)
             || cinfo.has_leaf
-            || cs.aspect_ratio.is_some()
+            || (cs.aspect_ratio.is_some() && !abs_ratio_ok)
             || !non_scrolling_overflow(cs)
             || (cs.flex_basis == LengthValue::Auto
                 && cs.size[a] == LengthValue::Auto

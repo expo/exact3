@@ -3,7 +3,7 @@ use super::*;
 use alloc::rc::Rc;
 
 /// One styled run inside a multi-run Tier-1 `TextRequest` (LLP 1186.005 D1).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextRunSpan<'a> {
     pub text: &'a str,
     pub size: f32,
@@ -11,10 +11,14 @@ pub struct TextRunSpan<'a> {
     pub face: crate::style_ir::TextFace,
     pub leading: Option<f32>,
     pub letter_spacing: f32,
+    /// Optional packed `0xRRGGBBAA` ink color (`0` = inherit paragraph ink).
+    pub color_rgba: u32,
+    /// Optional decoration bitmask (`1` = underline, `2` = line-through).
+    pub decorations: u8,
 }
 
 /// Owned styled run stored on a multi-run Tier-1 measured leaf (LLP 1186.005 D1).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct OwnedTextRun {
     pub text: alloc::string::String,
     pub size: f32,
@@ -22,6 +26,10 @@ pub struct OwnedTextRun {
     pub face: crate::style_ir::TextFace,
     pub leading: Option<f32>,
     pub letter_spacing: f32,
+    /// Optional packed `0xRRGGBBAA` ink color (`0` = inherit paragraph ink).
+    pub color_rgba: u32,
+    /// Optional decoration bitmask (`1` = underline, `2` = line-through).
+    pub decorations: u8,
 }
 
 /// What a point-space host measures: the text, its resolved style and the offered width,
@@ -98,6 +106,8 @@ impl PlatformText {
                     face: r.face,
                     leading: r.leading,
                     letter_spacing: r.letter_spacing,
+                    color_rgba: r.color_rgba,
+                    decorations: r.decorations,
                 })
                 .collect(),
             _ => alloc::vec::Vec::new(),

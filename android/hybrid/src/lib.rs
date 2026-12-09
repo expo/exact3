@@ -35,6 +35,8 @@ pub mod gestures;
 mod jni;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
+#[cfg(all(feature = "tier2-text", exact_tier2_text))]
+pub mod tier2_text;
 pub mod window;
 
 /// Maximum accepted HTTP response body size (16 MiB).
@@ -343,18 +345,76 @@ impl Session {
         insets: SafeAreaInsets,
         measure: M,
     ) -> Result<Self, String> {
+        let engine = core_engine::boot(
+            plan,
+            session_id,
+            Box::new(CachedMeasure::new(measure)),
+            viewport,
+        )?;
+        Self::finish_boot(engine, viewport, insets)
+    }
+
+    /// Boot a compiled plan with an explicit Tier-2 Android shaper bridge (`LLP 1186` Q6).
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    pub fn boot_tier2_with_bridge<
+        M: AndroidMeasure,
+        B: exact_text_android::AndroidShaperBridge + 'static,
+    >(
+        plan: &[u8],
+        session_id: u64,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        bridge: B,
+    ) -> Result<Self, String> {
         let mut engine = core_engine::boot(
             plan,
             session_id,
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
+        tier2_text::install_with_bridge(&mut engine, bridge);
+        Self::finish_boot(engine, viewport, insets)
+    }
+
+    /// Boot a compiled plan installing the live JNI `Tier2Shaper` bridge on Android.
+    #[cfg(all(target_os = "android", feature = "tier2-text", exact_tier2_text))]
+    pub(crate) unsafe fn boot_tier2_jni<M: AndroidMeasure>(
+        plan: &[u8],
+        session_id: u64,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        vm: *const *const *const std::ffi::c_void,
+        env: *const *const *const std::ffi::c_void,
+    ) -> Result<Self, String> {
+        let mut engine = core_engine::boot(
+            plan,
+            session_id,
+            Box::new(CachedMeasure::new(measure)),
+            viewport,
+        )?;
+        let _ = tier2_text::install_jni(&mut engine, vm, env);
+        Self::finish_boot(engine, viewport, insets)
+    }
+
+    /// Invalidate Tier-2 Android shaping caches and bump `EnvRevision`.
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    pub fn invalidate_tier2_env(&mut self) -> u64 {
+        tier2_text::invalidate_env(&mut self.engine)
+    }
+
+    fn finish_boot(
+        mut engine: core_engine::CoreEngine,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+    ) -> Result<Self, String> {
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
             let _ = engine.resize_with_insets(viewport, insets);
         }
         #[cfg(not(exact_native))]
-        let _ = insets;
+        let _ = (viewport, insets);
         engine
             .open("/")
             .map_err(|error| format!("open /: {error:?}"))?;
@@ -709,6 +769,7 @@ impl Session {
             revision,
             generation,
             true,
+            None,
             &[],
             &[],
             &node_ids,
@@ -1014,6 +1075,7 @@ impl Session {
             rev.header.revision,
             rev.header.generation,
             whole,
+            Some(rev),
             &removed,
             renewed,
             &node_entries,
@@ -1028,6 +1090,7 @@ impl Session {
         revision: u64,
         generation: u32,
         whole: bool,
+        _rev: Option<&Revision>,
         removed: &[u32],
         renewed: &[u32],
         node_entries: &[(u32, u8)],
@@ -1300,6 +1363,15 @@ impl Session {
         let col_rects = self.column_rects();
         let entry_rows = crate::entries_delta::extract_entries(&self.snapshot, &col_rects);
         crate::entries_delta::encode_entries_tail(&mut buf, &entry_rows);
+        #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+        crate::tier2_text::encode_glyph_lines_tail(
+            &mut buf,
+            whole,
+            _rev,
+            &self.snapshot,
+            &self.engine,
+            &node_entries,
+        );
 
         self.delta_buf = buf;
     }

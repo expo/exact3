@@ -43,6 +43,7 @@ impl Own {
 pub(super) struct Selected {
     own: Option<Own>,
     observed: bool,
+    stress_lab: bool,
     images: bool,
     worlds: bool,
     links: Option<String>,
@@ -142,6 +143,7 @@ impl Selected {
         Self {
             own,
             observed,
+            stress_lab: own == Some(Own::Tier2),
             images: false,
             worlds: false,
             links: None,
@@ -156,6 +158,21 @@ impl Selected {
     /// Whether the product selects the Tier-2 inline text stack (`LLP 1186.003` D4).
     pub(super) fn is_tier2(&self) -> bool {
         self.own == Some(Own::Tier2)
+    }
+
+    /// Auto-promotes an ordinary or core product to Tier-2 inline text (`LLP 1186.003` D1)
+    /// without attaching the demo Stress Lab overlay.
+    pub(super) fn promote_tier2(&mut self) -> bool {
+        if matches!(self.own, None | Some(Own::Core)) {
+            self.own = Some(Own::Tier2);
+            return true;
+        }
+        false
+    }
+
+    /// Whether to link the interactive benchmark & Stress Lab overlay (`apps/tier2-text`).
+    pub(super) fn has_tier2_stress_lab(&self) -> bool {
+        self.is_tier2() && self.stress_lab
     }
 
     /// Selects `exact_apple_world` on a core product when the app declares `worlds`.
@@ -179,7 +196,9 @@ impl Selected {
         }
         if self.is_tier2() {
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
-            sources.push(root().join("apple/swift/Tier2StressLab.swift"));
+            if self.has_tier2_stress_lab() {
+                sources.push(root().join("apple/swift/Tier2StressLab.swift"));
+            }
         }
     }
 
@@ -694,6 +713,7 @@ mod tests {
             let mut selected = Selected {
                 own,
                 observed: false,
+                stress_lab: false,
                 images: false,
                 worlds: false,
                 links: None,

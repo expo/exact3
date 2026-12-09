@@ -235,6 +235,17 @@ pub trait LayoutDriver: core::any::Any {
         None
     }
 
+    /// Encoded Tier-2 glyph lines with the slot's settled `text-decoration-line`
+    /// bitmask (`1` = underline, `2` = line-through), which does not trigger layout
+    /// invalidation and may therefore live only on `CoreSession`.
+    fn glyph_lines_styled(
+        &self,
+        id: SlotId,
+        _default_decorations: u8,
+    ) -> Option<alloc::string::String> {
+        self.glyph_lines(id)
+    }
+
     /// Update the host font/typography environment revision so cached Tier-2
     /// `PreparedCore` and layout fragments re-measure on Dynamic Type / Bold Text
     /// / locale / font changes (`LLP 1186.004` D3).

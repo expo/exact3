@@ -327,7 +327,14 @@ pub unsafe extern "C" fn Java_exact_android_Native_create(
         bottom: inset_bottom,
         left: inset_left,
     };
-    match Session::boot(&plan, 1, viewport, insets, measure) {
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    let booted = {
+        let vm = measure.vm;
+        Session::boot_tier2_jni(&plan, 1, viewport, insets, measure, vm, env)
+    };
+    #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]
+    let booted = Session::boot(&plan, 1, viewport, insets, measure);
+    match booted {
         Ok(session) => Box::into_raw(Box::new(session)) as JLong,
         Err(refusal) => {
             throw_refusal(env, &format!("the session refused the plan: {refusal}"));
@@ -1449,4 +1456,18 @@ pub unsafe extern "C" fn Java_exact_android_Native_setFoldGeometry(
         hinge_x_dp.max(0) as u32,
         hinge_w_dp.max(0) as u32,
     );
+}
+
+#[cfg(all(feature = "tier2-text", exact_tier2_text))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_invalidateTier2Env(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JLong {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    session.invalidate_tier2_env() as JLong
 }

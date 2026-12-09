@@ -614,6 +614,7 @@ mod tests {
                 face: TextFace::default(),
                 leading: None,
                 letter_spacing: 1.5,
+                ..Default::default()
             },
             OwnedTextRun {
                 text: "plain".into(),
@@ -622,6 +623,7 @@ mod tests {
                 face: TextFace::default(),
                 leading: Some(18.0),
                 letter_spacing: 0.0,
+                ..Default::default()
             },
         ];
         let spans: Vec<TextRunSpan<'_>> = owned
@@ -633,6 +635,8 @@ mod tests {
                 face: r.face,
                 leading: r.leading,
                 letter_spacing: r.letter_spacing,
+                color_rgba: r.color_rgba,
+                decorations: r.decorations,
             })
             .collect();
         let multi = TextRequest {

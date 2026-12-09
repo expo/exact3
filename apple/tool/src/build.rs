@@ -261,10 +261,18 @@ fn build_at(
                 "this Canvas 2D catalogue has no Svg companion; separate those compositions".into(),
             );
         }
-        let styles: Vec<_> = crate::selection::style_refusals(&compiled.0)
-            .into_iter()
-            .filter(|(_, name)| !(own.is_tier2() && *name == "text_wrap_style"))
-            .collect();
+        let tier2_promotions = if resident.is_none() && !reference {
+            crate::selection::tier2_text_promotions(&compiled.0)
+        } else {
+            Vec::new()
+        };
+        if !tier2_promotions.is_empty() && !own.is_tier2() && own.promote_tier2() {
+            eprintln!(
+                "exact-apple-tool: {}",
+                crate::selection::format_tier2_promotion_diagnostic(&tier2_promotions)
+            );
+        }
+        let styles = crate::selection::style_refusals_for_tier(&compiled.0, own.is_tier2());
         if !styles.is_empty() {
             let names: Vec<_> = styles
                 .iter()
@@ -285,7 +293,9 @@ fn build_at(
         Some((compiled, bytes, vector_data))
     };
     let prepared = match action {
-        BuildAction::PrepareAndLink(prebuild) if !reference && standalone_drawers.is_empty() => {
+        BuildAction::PrepareAndLink(prebuild)
+            if !reference && standalone_drawers.is_empty() && !own.is_tier2() =>
+        {
             Some(prebuild(simulator)?)
         }
         _ => None,
@@ -293,6 +303,7 @@ fn build_at(
     let app = if reference { "reference" } else { app };
     let observed = simulator || own.observed();
     let archive_root = if unpublished
+        || own.is_tier2()
         || origin.is_some()
         || resident.is_some()
         || !standalone_drawers.is_empty()
@@ -915,6 +926,7 @@ fn build_at(
             gestures,
             gesture_commits,
             tier2_text: own.is_tier2(),
+            tier2_stress_lab: own.has_tier2_stress_lab(),
             delivery: delivery::hooks(&delivery_json, &origin, probe),
             auth: auth.as_deref().map(auth::hooks),
             ..Default::default()

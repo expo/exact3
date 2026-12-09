@@ -103,9 +103,36 @@ impl CoreLayoutDriver {
             },
             _ => LeafSizing::Intrinsic,
         };
+        let mut flex_item_keywords = FlexItemKeywords::default();
+        let intrinsic_kw = |v: StyleValue| match v {
+            StyleValue::Keyword(0) => Some(IntrinsicSizeKeyword::MinContent),
+            StyleValue::Keyword(1) => Some(IntrinsicSizeKeyword::MaxContent),
+            StyleValue::Keyword(2) => Some(IntrinsicSizeKeyword::FitContent),
+            _ => None,
+        };
+        let width_kw = intrinsic_kw(style.width);
+        let height_kw = intrinsic_kw(style.height);
+        let basis_kw = intrinsic_kw(style.flex_basis);
+        if width_kw.is_some() {
+            flex_item_keywords.set_preferred(0, width_kw);
+        }
+        if height_kw.is_some() {
+            flex_item_keywords.set_preferred(1, height_kw);
+        }
+        if basis_kw.is_some() {
+            flex_item_keywords.set_basis(basis_kw);
+        }
         let mut size = [
-            self.box_length(style.width, false, LengthValue::Auto)?,
-            self.box_length(style.height, false, LengthValue::Auto)?,
+            if width_kw.is_some() {
+                LengthValue::Auto
+            } else {
+                self.box_length(style.width, false, LengthValue::Auto)?
+            },
+            if height_kw.is_some() {
+                LengthValue::Auto
+            } else {
+                self.box_length(style.height, false, LengthValue::Auto)?
+            },
         ];
         if kind == LayoutKind::Canvas {
             let auto_w = matches!(size[0], LengthValue::Auto);
@@ -174,7 +201,12 @@ impl CoreLayoutDriver {
             },
             flex_grow: style.grow(),
             flex_shrink: style.shrink(),
-            flex_basis: self.box_length(style.flex_basis, false, LengthValue::Auto)?,
+            flex_basis: if basis_kw.is_some() {
+                LengthValue::Auto
+            } else {
+                self.box_length(style.flex_basis, false, LengthValue::Auto)?
+            },
+            flex_item_keywords,
             gap: [
                 self.box_length(style.gap[1], false, LengthValue::Px(0.))?,
                 self.box_length(style.gap[0], false, LengthValue::Px(0.))?,

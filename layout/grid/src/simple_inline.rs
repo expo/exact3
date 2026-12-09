@@ -1,6 +1,8 @@
 //! Synchronous cold inline fast path for horizontal sparse-row CSS Grids with
 //! definite inline size and fixed/flexible explicit columns (no auto-repeat, no
 //! `fr` rows, no baselines, no out-of-flow children).
+mod patch;
+mod patch_env;
 pub(crate) mod support;
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -72,7 +74,6 @@ fn try_answer_cold_grid_inner(
         || s.grid_container.auto_repeat[0].is_some()
         || s.grid_container.auto_repeat[1].is_some()
         || s.grid_container.auto_flow.axis != GridFlowAxis::Row
-        || s.grid_container.auto_flow.packing != GridPacking::Sparse
         || s.grid.columns.is_empty()
         || s.grid.columns.len() > MAX_SIMPLE_COLS
     {
@@ -80,6 +81,14 @@ fn try_answer_cold_grid_inner(
     }
     let kids = info.children;
     if kids.is_empty() || kids.len() > MAX_SIMPLE_ITEMS {
+        return None;
+    }
+    if cold.prev.is_some() && kids.len() >= 4 {
+        if let Some(res) = patch::try_patch_prev_grid(kind, ctx, cold, budget) {
+            return Some(res);
+        }
+    }
+    if s.grid_container.auto_flow.packing != GridPacking::Sparse {
         return None;
     }
     let needed = (kids.len() as u32).saturating_mul(3).saturating_add(4);

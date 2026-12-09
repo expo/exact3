@@ -151,6 +151,24 @@ pub fn driver_all_with_inline(shaper: Rc<RefCell<dyn Shaper>>) -> Box<dyn Layout
     Box::new(driver)
 }
 
+/// Map a core `TextFace` (`family`, `slant`) onto a portable `FontId`:
+/// default sans upright stays `FontId(0)` so existing callers pay zero overhead,
+/// while serif/monospace/rounded/italic map onto `FontId::generic(...)`.
+fn face_font_id(face: exact_core::style_ir::TextFace, size: f32) -> FontId {
+    let family = match face.family {
+        3 | 4 => 1u8, // ui-serif / serif
+        5 | 6 => 2u8, // ui-monospace / monospace
+        7 => 3u8,     // ui-rounded
+        _ => 0u8,     // system-ui / sans-serif
+    };
+    let italic = face.slant != 0;
+    if family == 0 && !italic {
+        FontId(0).at_size(size)
+    } else {
+        FontId::generic(family, italic).at_size(size)
+    }
+}
+
 /// Convert a core `ComputedStyle` into a Tier-2 `exact_layout::TextStyle`.
 pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
     let size = font_size(kind, style).points();
@@ -202,7 +220,7 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
     };
     TextStyle {
         font: FontStyle {
-            font: FontId(0).at_size(size),
+            font: face_font_id(style.text.face, size),
             size,
             weight,
             features: FeatureSetId(0),
@@ -225,6 +243,11 @@ fn run_text_style(base: &TextStyle, run: &OwnedTextRun) -> TextStyle {
     } else {
         base.font.weight
     };
+    let font = if run.face.family != 0 || run.face.slant != 0 {
+        face_font_id(run.face, size)
+    } else {
+        base.font.font.at_size(size)
+    };
     let letter_spacing = if run.letter_spacing.is_finite() && run.letter_spacing != 0.0 {
         LayoutUnit::saturating_from_f64(f64::from(run.letter_spacing), Rounding::NearestAway)
             .unwrap_or(base.letter_spacing)
@@ -238,7 +261,7 @@ fn run_text_style(base: &TextStyle, run: &OwnedTextRun) -> TextStyle {
         .or(base.line_height);
     TextStyle {
         font: FontStyle {
-            font: FontId(0).at_size(size),
+            font,
             size,
             weight,
             features: base.font.features,
@@ -249,41 +272,58 @@ fn run_text_style(base: &TextStyle, run: &OwnedTextRun) -> TextStyle {
     }
 }
 
-/// Encode settled `LineRecord`s into a UTF-8 Base64 `EXGL` v2 glyph-line payload
+/// Per-span rich presentation override carried into `EXGL` v3 run headers.
+#[derive(Clone, Debug)]
+pub(crate) struct RunPresentation {
+    pub range: Range<usize>,
+    pub size: f32,
+    pub color_rgba: u32,
+    pub decorations: u8,
+}
+
+/// Encode settled `LineRecord`s into a UTF-8 Base64 `EXGL` v3 glyph-line payload
 /// carrying per-glyph advances, UTF-8 source byte ranges, per-run font sizes,
-/// and the paragraph source text for hit-testing, selection, and accessibility.
+/// optional per-run `0xRRGGBBAA` foreground colors, text-decoration masks, and
+/// the paragraph source text for hit-testing, selection, and accessibility.
 ///
 /// Binary layout (little-endian):
-/// - Header (`16 B + text_len`): magic `"EXGL"`, `version: u16 = 2`,
+/// - Header (`16 B + text_len`): magic `"EXGL"`, `version: u16 = 3`,
 ///   `flags: u16` (`bit 0 = rtl`), `line_count: u32`, `text_len: u32`, UTF-8 bytes
 /// - Per line (`24 B` + runs): `origin_x: f32`, `origin_y: f32`, `baseline: f32`,
 ///   `used: f32`, `height: f32`, `run_count: u32`
-/// - Per contiguous same-(face, size) run (`12 B` + glyphs): `face_index: u32`,
-///   `size_bits: u32`, `glyph_count: u32`
+/// - Per contiguous same-`(face, size, color, decorations)` run (`17 B` + glyphs):
+///   `face_index: u32`, `size_bits: u32`, `color_rgba: u32` (`0` = inherit),
+///   `decorations: u8` (`1` = underline, `2` = line-through), `glyph_count: u32`
 /// - Per glyph (`22 B`): `gid: u16`, `x: f32`, `y: f32`, `advance: f32`,
 ///   `source_start: u32`, `source_end: u32`.
 pub(crate) fn encode_glyph_lines(
     records: &[LineRecord],
     font_size_px: f32,
+    default_decorations: u8,
     source_text: &str,
     rtl: bool,
-    run_sizes: &[(Range<usize>, f32)],
+    runs: &[RunPresentation],
 ) -> String {
     let default_size_bits = font_size_px.to_bits();
-    let size_for = |source_start: usize| -> u32 {
-        for (range, sz) in run_sizes {
-            if source_start >= range.start && source_start < range.end {
-                return sz.to_bits();
+    let style_for = |source_start: usize| -> (u32, u32, u8) {
+        for r in runs {
+            if source_start >= r.range.start && source_start < r.range.end {
+                let deco = if r.decorations != 0 {
+                    r.decorations
+                } else {
+                    default_decorations
+                };
+                return (r.size.to_bits(), r.color_rgba, deco);
             }
         }
-        default_size_bits
+        (default_size_bits, 0, default_decorations)
     };
     let text_bytes = source_text.as_bytes();
     let total_glyphs: usize = records.iter().map(|r| r.glyphs.len()).sum();
     let mut bytes =
-        Vec::with_capacity(16 + text_bytes.len() + records.len() * 36 + total_glyphs * 22);
+        Vec::with_capacity(16 + text_bytes.len() + records.len() * 41 + total_glyphs * 22);
     bytes.extend_from_slice(b"EXGL");
-    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&3u16.to_le_bytes());
     let flags: u16 = u16::from(rtl);
     bytes.extend_from_slice(&flags.to_le_bytes());
     bytes.extend_from_slice(&(records.len() as u32).to_le_bytes());
@@ -306,16 +346,18 @@ pub(crate) fn encode_glyph_lines(
         let mut i = 0;
         while i < line.glyphs.len() {
             let face = line.glyphs[i].face;
-            let sz_bits = size_for(line.glyphs[i].source.start);
+            let (sz_bits, color_rgba, decorations) = style_for(line.glyphs[i].source.start);
             let mut end = i + 1;
             while end < line.glyphs.len()
                 && line.glyphs[end].face == face
-                && size_for(line.glyphs[end].source.start) == sz_bits
+                && style_for(line.glyphs[end].source.start) == (sz_bits, color_rgba, decorations)
             {
                 end += 1;
             }
             bytes.extend_from_slice(&face.to_le_bytes());
             bytes.extend_from_slice(&sz_bits.to_le_bytes());
+            bytes.extend_from_slice(&color_rgba.to_le_bytes());
+            bytes.push(decorations);
             bytes.extend_from_slice(&((end - i) as u32).to_le_bytes());
             for g in &line.glyphs[i..end] {
                 let gid = u16::try_from(g.glyph.id).unwrap_or(0);
@@ -576,7 +618,11 @@ impl CoreLayoutDriver {
         (inline.tight_width)(&mut *shaper, &meta.text, &style, direction, max_w, prec)
     }
 
-    pub(crate) fn encode_slot_glyph_lines(&self, id: SlotId) -> Option<String> {
+    pub(crate) fn encode_slot_glyph_lines(
+        &self,
+        id: SlotId,
+        extra_decorations: u8,
+    ) -> Option<String> {
         let inline = self.inline.as_ref()?;
         let lines_id = *inline.lines.get(&id)?;
         let meta = self.nodes.find(&slot_key(id))?;
@@ -584,22 +630,35 @@ impl CoreLayoutDriver {
             return None;
         }
         let size = font_size(meta.kind, &meta.style).points();
+        let default_decorations = meta.style.text_decoration_line() | extra_decorations;
         let rtl = meta.style.direction == exact_core::style_ir::Direction::Rtl;
         let mut owned_source = String::new();
-        let mut run_sizes: Vec<(Range<usize>, f32)> = Vec::new();
+        let mut run_styles: Vec<RunPresentation> = Vec::new();
         let source_text: &str =
             if let Some(runs) = self.text_runs.get(&id).filter(|r| !r.is_empty()) {
                 for run in runs.iter() {
                     let start = owned_source.len();
                     owned_source.push_str(&run.text);
-                    run_sizes.push((start..owned_source.len(), run.size));
+                    run_styles.push(RunPresentation {
+                        range: start..owned_source.len(),
+                        size: run.size,
+                        color_rgba: run.color_rgba,
+                        decorations: run.decorations,
+                    });
                 }
                 &owned_source
             } else {
                 &meta.text
             };
         Some(self.job.with_lines(lines_id, |records| {
-            encode_glyph_lines(records, size, source_text, rtl, &run_sizes)
+            encode_glyph_lines(
+                records,
+                size,
+                default_decorations,
+                source_text,
+                rtl,
+                &run_styles,
+            )
         }))
     }
 }
@@ -689,7 +748,7 @@ mod tests {
         let raw_narrow = decode_b64(&wire_narrow);
         assert_eq!(&raw_narrow[0..4], b"EXGL");
         let ver = u16::from_le_bytes(raw_narrow[4..6].try_into().unwrap());
-        assert_eq!(ver, 2, "Tier-2 text emits EXGL v2");
+        assert_eq!(ver, 3, "Tier-2 text emits EXGL v3");
         let lines_narrow = u32::from_le_bytes(raw_narrow[8..12].try_into().unwrap());
         let text_len = u32::from_le_bytes(raw_narrow[12..16].try_into().unwrap()) as usize;
         assert_eq!(
@@ -739,12 +798,12 @@ mod tests {
         assert!(tier1.tight_text_width(text, 200 * 64, 64).is_none());
     }
 
-    /// Parses line `used` widths (in points) from a Base64 EXGL v2 payload.
-    fn exgl_v2_line_widths(b64: &str) -> (String, Vec<f32>, Vec<(u32, f32, u32)>) {
+    /// Parses line `used` widths (in points) and run headers from a Base64 EXGL v3 payload.
+    fn exgl_v2_line_widths(b64: &str) -> (String, Vec<f32>, Vec<(u32, f32, u32, u8, u32)>) {
         let raw = decode_b64(b64);
         assert_eq!(&raw[0..4], b"EXGL");
         let ver = u16::from_le_bytes(raw[4..6].try_into().unwrap());
-        assert_eq!(ver, 2);
+        assert_eq!(ver, 3);
         let line_count = u32::from_le_bytes(raw[8..12].try_into().unwrap()) as usize;
         let text_len = u32::from_le_bytes(raw[12..16].try_into().unwrap()) as usize;
         let text = String::from_utf8(raw[16..16 + text_len].to_vec()).unwrap();
@@ -759,9 +818,11 @@ mod tests {
             for _ in 0..run_count {
                 let face = u32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
                 let size = f32::from_le_bytes(raw[at + 4..at + 8].try_into().unwrap());
-                let gcount = u32::from_le_bytes(raw[at + 8..at + 12].try_into().unwrap());
-                at += 12 + (gcount as usize) * 22;
-                runs_meta.push((face, size, gcount));
+                let color = u32::from_le_bytes(raw[at + 8..at + 12].try_into().unwrap());
+                let deco = raw[at + 12];
+                let gcount = u32::from_le_bytes(raw[at + 13..at + 17].try_into().unwrap());
+                at += 17 + (gcount as usize) * 22;
+                runs_meta.push((face, size, color, deco, gcount));
             }
         }
         assert_eq!(at, raw.len());
@@ -976,7 +1037,7 @@ mod tests {
             "bumping env_revision must invalidate PreparedCore cache and re-shape"
         );
 
-        // Multi-run styled spans emit distinct font sizes in EXGL v2 and roll back cleanly.
+        // Multi-run styled spans emit distinct sizes, colors, and decorations in EXGL v3 and roll back cleanly.
         let before_wire = driver.glyph_lines(text).unwrap();
         driver.begin();
         driver
@@ -987,17 +1048,29 @@ mod tests {
                         text: String::from("Bold "),
                         size: 22.0,
                         weight: 700,
-                        face: Default::default(),
+                        face: exact_core::style_ir::TextFace {
+                            family: 3, // ui-serif
+                            slant: 1,  // italic
+                            numeric: 0,
+                        },
                         leading: None,
                         letter_spacing: 0.0,
+                        color_rgba: 0x007A_FFFF,
+                        decorations: 1, // underline
                     },
                     OwnedTextRun {
                         text: String::from("regular"),
                         size: 14.0,
                         weight: 400,
-                        face: Default::default(),
+                        face: exact_core::style_ir::TextFace {
+                            family: 5, // ui-monospace
+                            slant: 0,
+                            numeric: 0,
+                        },
                         leading: None,
                         letter_spacing: 0.0,
+                        color_rgba: 0xFF3B_30FF,
+                        decorations: 2, // line-through
                     },
                 ])),
             )
@@ -1008,14 +1081,156 @@ mod tests {
         let (src, _, runs) = exgl_v2_line_widths(&driver.glyph_lines(text).unwrap());
         assert_eq!(src, "Bold regular");
         assert!(
-            runs.iter().any(|r| (r.1 - 22.0).abs() < 1e-3)
-                && runs.iter().any(|r| (r.1 - 14.0).abs() < 1e-3),
-            "EXGL v2 must preserve distinct multi-run sizes, got {runs:?}"
+            runs.iter()
+                .any(|r| (r.1 - 22.0).abs() < 1e-3 && r.2 == 0x007A_FFFF && r.3 == 1)
+                && runs
+                    .iter()
+                    .any(|r| (r.1 - 14.0).abs() < 1e-3 && r.2 == 0xFF3B_30FF && r.3 == 2),
+            "EXGL v3 must preserve distinct multi-run sizes, colors, and decorations, got {runs:?}"
         );
         while driver.rollback().is_none() {}
         assert_eq!(
             driver.glyph_lines(text).as_deref(),
             Some(before_wire.as_str())
         );
+    }
+
+    #[test]
+    fn flex_item_intrinsic_size_keywords_shrink_wrap_to_content() {
+        use exact_core::style_ir::{
+            literal::{value, Literal},
+            Display as CoreDisplay, FlexDirection as CoreFlexDir, StylePropId, StyleValue,
+        };
+        assert_eq!(
+            value(StylePropId::WIDTH, Literal::Str("min-content")),
+            Some(StyleValue::Keyword(0))
+        );
+        assert_eq!(
+            value(StylePropId::WIDTH, Literal::Str("max-content")),
+            Some(StyleValue::Keyword(1))
+        );
+        assert_eq!(
+            value(StylePropId::WIDTH, Literal::Str("fit-content")),
+            Some(StyleValue::Keyword(2))
+        );
+
+        let shaper_rc = Rc::new(RefCell::new(DeterministicShaper::default()));
+        let mut driver = driver_all_with_inline(shaper_rc);
+        let mut flex_col = ComputedStyle::default();
+        flex_col.display = CoreDisplay::Flex;
+        flex_col.flex_direction = CoreFlexDir::Column;
+        let make_child = |kw: StyleValue| {
+            let mut st = ComputedStyle::default();
+            st.width = kw;
+            st
+        };
+        let min_style = make_child(StyleValue::Keyword(0));
+        let max_style = make_child(StyleValue::Keyword(1));
+        let fit_style = make_child(StyleValue::Keyword(2));
+
+        driver.begin();
+        let root = SlotId::initial(1);
+        let min_box = SlotId::initial(2);
+        let max_box = SlotId::initial(3);
+        let fit_box = SlotId::initial(4);
+        assert!(driver
+            .mount(
+                root,
+                None,
+                LayoutKind::Container,
+                &flex_col,
+                "",
+                Some(Constraints {
+                    width: 300 * 64,
+                    height: 600 * 64,
+                }),
+            )
+            .unwrap());
+        for (slot, st) in [
+            (min_box, &min_style),
+            (max_box, &max_style),
+            (fit_box, &fit_style),
+        ] {
+            assert!(driver
+                .mount(
+                    slot,
+                    Some(root),
+                    LayoutKind::Text,
+                    st,
+                    "Alpha beta gamma",
+                    None
+                )
+                .unwrap());
+        }
+        let mut frames = BTreeMap::new();
+        driver
+            .flush_sync(&TextSource::default(), &mut |d| {
+                frames.insert(d.id, d.rect.width);
+                Ok(())
+            })
+            .unwrap();
+        while !driver.commit() {}
+        let w_min = frames[&min_box];
+        let w_max = frames[&max_box];
+        let w_fit = frames[&fit_box];
+        assert!(
+            w_min > 0 && w_min < w_max && w_fit == w_max && w_max < 300 * 64,
+            "expected 0 < min-content ({w_min}) < max-content ({w_max}) == fit-content ({w_fit}) < 300pt"
+        );
+    }
+
+    #[test]
+    fn session_glyph_lines_preserves_paint_only_text_decoration() {
+        use exact_core::layout_seam::Constraints;
+        use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleSite, StyleValue};
+        use exact_core::CoreSession;
+
+        let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
+        let mut session = CoreSession::new(1);
+        session.set_layout_driver(Some(driver_all_with_inline(shaper)));
+        let empty = StyleSite::new(StyleIr::compile(&[]).unwrap());
+        let (under, strike) = session
+            .turn(|turn| {
+                let root = turn.layout_node(
+                    "",
+                    None,
+                    LayoutKind::Container,
+                    Constraints::new(240 * 64, 200 * 64),
+                    empty.clone(),
+                )?;
+                let u = turn.layout_node(
+                    "Underlined link",
+                    Some(root),
+                    LayoutKind::Text,
+                    Constraints::default(),
+                    empty.clone(),
+                )?;
+                let s = turn.layout_node(
+                    "Deprecated text",
+                    Some(root),
+                    LayoutKind::Text,
+                    Constraints::default(),
+                    empty.clone(),
+                )?;
+                // Paint-only TEXT_DECORATION leaves `layout_equal == true` so
+                // `driver.set_style` is skipped; `CoreSession::glyph_lines` must
+                // still forward the settled decoration bitmask to EXGL v3.
+                turn.set_style_value(
+                    u,
+                    StylePropId::TEXT_DECORATION,
+                    Some(StyleOperand::Value(StyleValue::Keyword(1))),
+                )?;
+                turn.set_style_value(
+                    s,
+                    StylePropId::TEXT_DECORATION,
+                    Some(StyleOperand::Value(StyleValue::Keyword(2))),
+                )?;
+                Ok((u, s))
+            })
+            .unwrap();
+        let (_, _, under_runs) = exgl_v2_line_widths(&session.glyph_lines(under).unwrap());
+        let (_, _, strike_runs) = exgl_v2_line_widths(&session.glyph_lines(strike).unwrap());
+        assert_eq!(under_runs[0].3, 1, "underline bit must reach EXGL v3");
+        assert_eq!(strike_runs[0].3, 2, "line-through bit must reach EXGL v3");
     }
 }

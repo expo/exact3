@@ -238,3 +238,98 @@ fn plant_life_contract_hud_surface_record_and_post_message_round_trip() {
     assert_eq!(msg, ("world".to_string(), "overview".to_string()));
     assert!(session.take_surface_message().is_none());
 }
+
+#[cfg(all(feature = "tier2-text", exact_tier2_text))]
+#[test]
+fn tier2_android_session_emits_exgl_v3_tail_and_invalidates_env() {
+    use exact_text_android::{AndroidShaperBridge, HostGlyph, HostShapeRequest, HostShapedRun};
+
+    struct MockBridge;
+    impl AndroidShaperBridge for MockBridge {
+        fn shape_run(&mut self, req: &HostShapeRequest<'_>) -> HostShapedRun {
+            let utf16: Vec<u16> = req.context.encode_utf16().collect();
+            let end = (req.target_utf16_start + req.target_utf16_len).min(utf16.len());
+            let mut glyphs = Vec::with_capacity(end.saturating_sub(req.target_utf16_start));
+            let mut total = 0.0f32;
+            let scale = if req.weight >= 600 { 0.62 } else { 0.55 };
+            for (i, &u) in utf16[req.target_utf16_start..end].iter().enumerate() {
+                let adv = if u == b' ' as u16 {
+                    req.size * 0.3
+                } else {
+                    req.size * scale
+                };
+                glyphs.push(HostGlyph {
+                    id: u32::from(u),
+                    face_key: req.face_key.to_owned(),
+                    advance: adv,
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    utf16_index: (req.target_utf16_start + i) as u32,
+                });
+                total += adv;
+            }
+            HostShapedRun {
+                total_advance: total,
+                glyphs,
+            }
+        }
+        fn font_metrics(
+            &mut self,
+            _face_key: &str,
+            size: f32,
+            _weight: u16,
+        ) -> exact_layout::FontMetrics {
+            exact_layout::FontMetrics {
+                ascent: size * 0.82,
+                descent: size * 0.22,
+                line_gap: 0.0,
+                x_height: size * 0.5,
+                alphabetic_baseline: 0.0,
+                ideographic_baseline: -(size * 0.22),
+                hanging_baseline: size * 0.82,
+            }
+        }
+        fn word_boundaries(&mut self, _text: &str, _lang_tag: &str) -> Option<Vec<usize>> {
+            None
+        }
+        fn provider_version(&self) -> String {
+            "mock-android-test".to_owned()
+        }
+    }
+
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/tier2-text/app.contract");
+    let plan = contract::compile_path(&path)
+        .expect("compile tier2-text")
+        .encode();
+    let mut session = Session::boot_tier2_with_bridge(
+        &plan,
+        1,
+        Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        MockBridge,
+    )
+    .expect("boot tier2 android session");
+    let delta = session.take_delta().expect("initial tier2 delta").to_vec();
+    let magic = crate::tier2_text::GLYPH_TAIL_MAGIC.to_le_bytes();
+    let pos = delta
+        .windows(4)
+        .rposition(|w| w == magic)
+        .expect("delta must carry EXGL glyph-lines tail");
+    let face_count = u32::from_le_bytes(delta[pos + 4..pos + 8].try_into().unwrap());
+    assert!(
+        face_count >= 2,
+        "expected system + bold/serif/mono faces, got {face_count}"
+    );
+    assert!(
+        delta[pos..].windows(4).any(|w| w == b"RVhH"),
+        "expected base64 EXGL payload in Android Tier-2 delta tail"
+    );
+    assert_eq!(session.invalidate_tier2_env(), 1);
+    assert_eq!(session.invalidate_tier2_env(), 2);
+}

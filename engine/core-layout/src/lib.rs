@@ -1283,7 +1283,11 @@ impl LayoutDriver for CoreLayoutDriver {
     }
 
     fn glyph_lines(&self, id: SlotId) -> Option<String> {
-        self.encode_slot_glyph_lines(id)
+        self.encode_slot_glyph_lines(id, 0)
+    }
+
+    fn glyph_lines_styled(&self, id: SlotId, default_decorations: u8) -> Option<String> {
+        self.encode_slot_glyph_lines(id, default_decorations)
     }
 
     fn set_env_revision(&mut self, rev: u64) {

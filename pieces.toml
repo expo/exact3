@@ -152,6 +152,7 @@ grow = [
   [10, "Feature-gate exact-kernel out of exact-scene behind optional kernel feature (P9)."],
   [38, "Add opt-in GlyphLines side table and TIER2_HEADERS gated by exact_tier2_text (P9, P15, LLP 1186.003 D4)."],
   [1, "Reconcile scene line ceiling after rebasing GlyphLines onto feature-gated kernel (LLP 1186.003 D4)."],
+  [15, "Account for scene/src/walk_stub.rs added in e6c702892 while decoupling scene/images."],
 ]
 
 [[piece]]
@@ -251,6 +252,7 @@ grow = [
   [1166, "Add opt-in on-device Tier-2 Stress Lab, head-to-head benchmark UI, and finalize_bundle split under exact_tier2_text (P9, P12, LLP 1186.003 D4)."],
   [240, "Upgrade GlyphTextView to EXGL v2 hit-testing, BiDi selection, edit menu, VoiceOver, and session-scoped Tier2EnvironmentObserver invalidation (P9, P12, LLP 1186.003)."],
   [7, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Apple release binaries in apple/tool/src/build/world_audit.rs."],
+  [205, "Implement per-feature Tier-2 build promotion predicate (LLP 1186.003 D1) and EXGL v3 per-run color and text-decoration painting in GlyphTextView.swift."],
 ]
 
 [[piece]]
@@ -396,6 +398,7 @@ grow = [
   [50, "Restore invalid reply refusal cause, textarea non-secure check, test-id field fallback, native-only masking, and keyed row design-plan updates across core-engine and core-plan."],
   [10, "Attach write sources in replay_single_clock_step so replayed ClockFired turns match live write provenance."],
   [839, "Add terminal plan reload state carry, live ticket drain, and queued-work keydown detection across core-data, core-plan, and core-engine (LLP 1211.003)."],
+  [126, "Extend EXGL v3 with per-run color and paint-only text-decoration forwarding, map portable generic font families and italic, and wire flex intrinsic size keywords in engine/core and engine/core-layout (LLP 1186.003)."],
 ]
 
 [[piece]]
@@ -975,6 +978,7 @@ grow = [
   [3040, "Add CSS Grid Level 3 Grid Lanes solver with persistent chunked O(1) tail-append and checkpointed smooth resize, self-only style edits, relative inset support in inline flex and grid, column-flex height and margin patching, and parity tests."],
   [310, "Add P9 InlineCacheSlot on JobState and bounded 8 MiB plain single-style Rc<PreparedCore> LRU cache in layout/block with default-deny eligibility and rollback tests (LLP 1186.004 S3)."],
   [56, "Wire synchronous FrameStep::Shape resolution, LayoutJob::set_shaper, txn_set_text_style, and arena with_lines accessor for Tier-2 inline layout (LLP 1186.003 D4)."],
+  [2002, "Add chunk-shared incremental CSS Grid patching (Sparse row-height shifts and Dense in-place edits), TX Grid boundary cold-patch, FontInstance::generic, and abs-only aspect-ratio flex cards."],
 ]
 
 [[piece]]
@@ -994,6 +998,7 @@ grow = [
   [833, "Add kCFStringTokenizerUnitLineBreak, coalesced OpenType fallback shaping, hyphen/kana/base-barrier certification in certify/tables.rs, and synchronous exact-text preparation fast paths (LLP 1186.003)."],
   [1496, "Generalize fast line paint to multi-run LTR and pure-RTL, accelerate glyphless walk and LineJob scanning, add bounded single-scalar and certified word shaping caches with script-wide cmap coalescing, and add W1 differential checks (LLP 1186.003)."],
   [930, "Add exact-text-android shaper crate and raw JNI bridge, weighted CoreText emphasized faces and reset_session_caches, and no_std exact-text-balance support (P12, W1, LLP 1186.003)."],
+  [89, "Resolve portable generic font families and italic faces (including direct metrics lookups) in text/coretext and text/android without adding unsafe blocks (LLP 1186.003)."],
 ]
 
 [[piece]]
@@ -1131,6 +1136,7 @@ grow = [
   [83, "Account for Android HWUI symbol renderer Kotlin source lines added in 3d19efe09 (LLP 1224.000 D2)."],
   [118, "Carry request headers and bodies to the Android transport, preload only bare GETs, lay out non-cover plans in the safe area, fail closed on JNI exceptions and oversized frames, and raise a refused boot with its reason (LLP 1207 D5, Q2)."],
   [22, "Name a refused window URL by its scheme alone (after leading C0 controls and spaces, at most 64 characters), never its path, query or the engine refusal's detail."],
+  [223, "Wire opt-in tier2-text Android shaper, EXGL v3 delta tail, GlyphTextRenderer Canvas.drawGlyphs rendering, and session env invalidation (P9, P12, LLP 1186.003)."],
 ]
 
 [[piece]]

@@ -8,7 +8,12 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
+
 [dependencies]
+exact-text-android = { path = "../../text/android", optional = true }
+exact-layout = { path = "../../layout/api", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-eval = { path = "../../engine/core-eval" }
@@ -39,4 +44,5 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_canvas_measure)',
   'cfg(exact_canvas_images)',
   'cfg(exact_core_product)',
+  'cfg(exact_tier2_text)',
 ] }

@@ -15,6 +15,8 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   struct GlyphRun {
     let faceIndex: UInt32
     let sizeBits: UInt32
+    let colorRgba: UInt32
+    let decorations: UInt8
     let glyphs: [CGGlyph]
     let positions: [CGPoint]
     let advances: [CGFloat]
@@ -456,12 +458,49 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
           continue
         }
         let ctFont = Unmanaged<CTFont>.fromOpaque(rawFont).takeUnretainedValue()
+        let runInk: CGColor
+        if run.colorRgba != 0 {
+          let c = run.colorRgba
+          runInk =
+            UIColor(
+              red: CGFloat((c >> 24) & 255) / 255.0,
+              green: CGFloat((c >> 16) & 255) / 255.0,
+              blue: CGFloat((c >> 8) & 255) / 255.0,
+              alpha: CGFloat(c & 255) / 255.0
+            ).cgColor
+        } else {
+          runInk = ink
+        }
+        ctx.setFillColor(runInk)
         flipped.removeAll(keepingCapacity: true)
         flipped.reserveCapacity(run.positions.count)
         for p in run.positions {
           flipped.append(CGPoint(x: originX + p.x, y: canvasHeight - (originY + p.y)))
         }
         CTFontDrawGlyphs(ctFont, run.glyphs, flipped, run.glyphs.count, ctx)
+        if run.decorations != 0 && !flipped.isEmpty {
+          var minX = CGFloat.greatestFiniteMagnitude
+          var maxX = -CGFloat.greatestFiniteMagnitude
+          for i in 0..<run.positions.count {
+            let x0 = originX + run.positions[i].x
+            let adv = i < run.advances.count ? run.advances[i] : 0
+            minX = min(minX, min(x0, x0 + adv))
+            maxX = max(maxX, max(x0, x0 + adv))
+          }
+          if maxX > minX {
+            let fontSize = CGFloat(Float(bitPattern: run.sizeBits))
+            let thickness = max(1.0, (fontSize / 16.0).rounded(.toNearestOrAwayFromZero))
+            let baseY = canvasHeight - (originY + line.originY + line.baseline)
+            if (run.decorations & 1) != 0 {
+              let uy = baseY - max(1.8, fontSize * 0.12) - thickness * 0.5
+              ctx.fill(CGRect(x: minX, y: uy, width: maxX - minX, height: thickness))
+            }
+            if (run.decorations & 2) != 0 {
+              let sy = baseY + fontSize * 0.30 - thickness * 0.5
+              ctx.fill(CGRect(x: minX, y: sy, width: maxX - minX, height: thickness))
+            }
+          }
+        }
       }
     }
     ctx.restoreGState()
@@ -505,13 +544,14 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
 
     guard
       let version = readU16(),
-      version == 1 || version == 2,
+      version == 1 || version == 2 || version == 3,
       let flags = readU16(),
       let lineCount = readU32()
     else { return empty }
     let isRTL = (flags & 1) != 0
+    let hasRichGlyphs = version >= 2
     var sourceText = ""
-    if version == 2 {
+    if hasRichGlyphs {
       guard let textLen = readU32() else { return empty }
       let n = Int(textLen)
       guard at + n <= endLimit else { return empty }
@@ -538,9 +578,20 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       for _ in 0..<runCount {
         guard
           let faceIndex = readU32(),
-          let sizeBits = readU32(),
-          let glyphCount = readU32()
+          let sizeBits = readU32()
         else { break }
+        let colorRgba: UInt32
+        let decorations: UInt8
+        if version >= 3 {
+          guard let c = readU32(), at < endLimit else { break }
+          colorRgba = c
+          decorations = buf[at]
+          at += 1
+        } else {
+          colorRgba = 0
+          decorations = 0
+        }
+        guard let glyphCount = readU32() else { break }
         let count = Int(glyphCount)
         var glyphs: [CGGlyph] = []
         var positions: [CGPoint] = []
@@ -549,7 +600,7 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
         var sourceEnds: [Int] = []
         glyphs.reserveCapacity(count)
         positions.reserveCapacity(count)
-        if version == 2 {
+        if hasRichGlyphs {
           advances.reserveCapacity(count)
           sourceStarts.reserveCapacity(count)
           sourceEnds.reserveCapacity(count)
@@ -558,7 +609,7 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
           guard let gid = readU16(), let x = readF32(), let y = readF32() else { break }
           glyphs.append(CGGlyph(gid))
           positions.append(CGPoint(x: x, y: y))
-          if version == 2 {
+          if hasRichGlyphs {
             guard let adv = readF32(), let s0 = readU32(), let s1 = readU32() else { break }
             advances.append(adv)
             sourceStarts.append(Int(s0))
@@ -569,6 +620,8 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
           GlyphRun(
             faceIndex: faceIndex,
             sizeBits: sizeBits,
+            colorRgba: colorRgba,
+            decorations: decorations,
             glyphs: glyphs,
             positions: positions,
             advances: advances,
@@ -678,29 +731,6 @@ extension SessionView {
       }
       cur = ancestor.superview
     }
-    if let lab = subviews.first(where: { $0 is Tier2StressLabView }) {
-      bringSubviewToFront(lab)
-    }
-  }
-
-  func runTier2BenchIfRequested(_ raw: UnsafeMutableRawPointer) {
-    if CommandLine.arguments.contains("--tier2-bench") {
-      let json = stringBytes { exact_session_tier2_benchmark(raw, $0) }
-      let line = "exact-tier2-bench \(json)\n"
-      fputs(line, stdout)
-      fflush(stdout)
-      NSLog("%@", "exact-tier2-bench \(json)")
-      return
-    }
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      if self.subviews.contains(where: { $0 is Tier2StressLabView }) { return }
-      let lab = Tier2StressLabView(host: self)
-      lab.frame = self.bounds
-      lab.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      lab.layer.zPosition = 1000
-      self.addSubview(lab)
-      self.bringSubviewToFront(lab)
-    }
+    bringTier2OverlayToFront()
   }
 }

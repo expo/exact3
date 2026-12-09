@@ -26,6 +26,27 @@ impl Default for FontInstance {
     }
 }
 impl FontInstance {
+    /// Sentinel face-index base for portable generic CSS font requests resolved
+    /// lazily by `Shaper::fallback` (`family`: `0` = sans/system-ui, `1` = serif,
+    /// `2` = monospace, `3` = rounded; bit `0x08` = italic).
+    pub const GENERIC_BASE: u32 = 0xFFFF_FF00;
+
+    /// Construct a portable generic CSS font request at the initial CSS size.
+    pub const fn generic(family: u8, italic: bool) -> Self {
+        let bits = ((family as u32) & 0x07) | if italic { 0x08 } else { 0 };
+        FontId(Self::GENERIC_BASE | bits)
+    }
+
+    /// Extract `(family, italic)` if this `FontId` is a portable generic request.
+    pub const fn generic_spec(self) -> Option<(u8, bool)> {
+        if self.0 >= Self::GENERIC_BASE {
+            let bits = self.0 - Self::GENERIC_BASE;
+            Some(((bits & 0x07) as u8, (bits & 0x08) != 0))
+        } else {
+            None
+        }
+    }
+
     pub fn at_size(self, px: f32) -> Self {
         Self(self.0, px.to_bits())
     }

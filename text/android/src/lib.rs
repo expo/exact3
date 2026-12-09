@@ -166,7 +166,23 @@ impl AndroidFonts {
     }
 
     pub fn resolve_font(&mut self, base: FontId, size: f32, weight: u16) -> FontId {
-        if base.0 == 0 && weight >= 600 {
+        let bold = weight >= 600;
+        if let Some((family, italic)) = base.generic_spec() {
+            let base_name = match family {
+                1 => "serif",
+                2 => "monospace",
+                _ => "sans-serif",
+            };
+            let key = match (bold, italic) {
+                (false, false) => base_name.to_owned(),
+                (true, false) => format!("{base_name}:bold"),
+                (false, true) => format!("{base_name}:italic"),
+                (true, true) => format!("{base_name}:bold:italic"),
+            };
+            let idx = self.intern(&key, if bold { 700 } else { 400 });
+            return FontId(idx).at_size(size);
+        }
+        if base.0 == 0 && bold {
             let idx = if let Some(b) = self.bold_face {
                 b
             } else {
@@ -370,7 +386,12 @@ impl<B: AndroidShaperBridge> Shaper for AndroidShaper<B> {
         self.utf16.fill(context);
         let u_start = self.utf16.unit(req.target.start - req.context.start);
         let u_end = self.utf16.unit(req.target.end - req.context.start);
-        let (face_key, weight) = self.fonts.face_key(req.font);
+        let req_font = if req.font.generic_spec().is_some() {
+            self.fonts.resolve_font(req.font, req.font.size(), 400)
+        } else {
+            req.font
+        };
+        let (face_key, weight) = self.fonts.face_key(req_font);
         let face_key = face_key.to_owned();
         let lang_tag = self.fonts.lang_tag(req.lang).to_owned();
         let host_req = HostShapeRequest {
@@ -448,6 +469,11 @@ impl<B: AndroidShaperBridge> Shaper for AndroidShaper<B> {
     }
 
     fn metrics(&mut self, font: FontId) -> FontMetrics {
+        let font = if font.generic_spec().is_some() {
+            self.fonts.resolve_font(font, font.size(), 400)
+        } else {
+            font
+        };
         if let Some(&cached) = self.fonts.metrics_cache.get(&font) {
             return cached;
         }

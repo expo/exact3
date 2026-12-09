@@ -824,6 +824,7 @@ mod tests {
                 face: TextFace::default(),
                 leading: None,
                 letter_spacing: 0.,
+                ..Default::default()
             },
             OwnedTextRun {
                 text: "bold ".into(),
@@ -832,6 +833,7 @@ mod tests {
                 face: TextFace::default(),
                 leading: None,
                 letter_spacing: 1.5,
+                ..Default::default()
             },
             OwnedTextRun {
                 text: "link".into(),
@@ -840,6 +842,7 @@ mod tests {
                 face: TextFace::default(),
                 leading: None,
                 letter_spacing: 0.,
+                ..Default::default()
             },
         ];
         session
@@ -862,6 +865,7 @@ mod tests {
             face: TextFace::default(),
             leading: None,
             letter_spacing: 0.,
+            ..Default::default()
         }];
         let err = session.turn(|turn| {
             turn.set_text_runs(text_id, None)?;

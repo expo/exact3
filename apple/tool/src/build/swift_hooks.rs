@@ -287,6 +287,7 @@ pub(super) struct SwiftHooks {
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub window_split_acceptance: bool,
     pub tier2_text: bool,
+    pub tier2_stress_lab: bool,
 }
 
 /// The Swift function a host calls to create its session. A session keeps its turn
@@ -468,13 +469,22 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel || view is GlyphTextView }\n");
             out.push_str("  func glyphTextFace(_ id: UInt32) { syncGlyphTextFace(id) }\n");
             out.push_str("  func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) { touched.formUnion(revision.glyph_lines.map(\\.node)) }\n");
-            out.push_str("  func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) { runTier2BenchIfRequested(raw) }\n");
+            if self.tier2_stress_lab {
+                out.push_str("  func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) { runTier2BenchIfRequested(raw) }\n");
+                out.push_str(
+                    "  func bringTier2OverlayToFront() { bringTier2StressLabToFront() }\n",
+                );
+            } else {
+                out.push_str("  @inline(__always) func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) {}\n");
+                out.push_str("  @inline(__always) func bringTier2OverlayToFront() {}\n");
+            }
         } else {
             out.push_str("  @inline(__always) func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }\n");
             out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }\n");
             out.push_str("  @inline(__always) func glyphTextFace(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) {}\n");
             out.push_str("  @inline(__always) func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) {}\n");
+            out.push_str("  @inline(__always) func bringTier2OverlayToFront() {}\n");
         }
         if !self.heading {
             out.push_str("  @inline(__always) func headingFont(_ id: UInt32) -> UIFont? { nil }\n");

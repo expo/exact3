@@ -947,7 +947,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         let save_root_cold = budget.is_none()
             && work.stack.is_empty()
             && self.registry.is_default()
-            && !work.record_observations
+            && self.tx_root_cold_ok(work, &q, input)
             && Work::pool_slot(q.solver).is_some();
         if self.registry.is_default() {
             if let Some(budget) = budget.filter(|b| {

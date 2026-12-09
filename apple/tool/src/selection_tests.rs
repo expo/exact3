@@ -1479,3 +1479,5 @@ mod image_hit;
 mod registry;
 #[path = "suspension_selection_tests.rs"]
 mod suspension;
+#[path = "tier2_selection_tests.rs"]
+mod tier2;

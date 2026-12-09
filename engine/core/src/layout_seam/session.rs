@@ -235,7 +235,22 @@ impl CoreSession {
     }
     /// Encoded Tier-2 glyph lines from the installed layout driver, when present.
     pub fn glyph_lines(&self, id: SlotId) -> Option<alloc::string::String> {
-        self.layout_links.driver.as_deref()?.glyph_lines(id)
+        let driver = self.layout_links.driver.as_deref()?;
+        let deco = self
+            .layout
+            .style(id)
+            .map(|s| {
+                #[cfg(exact_typography)]
+                {
+                    s.effective_decoration()
+                }
+                #[cfg(not(exact_typography))]
+                {
+                    s.text_decoration_line()
+                }
+            })
+            .unwrap_or(0);
+        driver.glyph_lines_styled(id, deco)
     }
     /// Advance the layout driver's host environment revision (Dynamic Type / Bold
     /// Text / locale / registered fonts) so cached paragraphs re-shape on next flush.

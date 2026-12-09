@@ -920,4 +920,41 @@ fn weighted_system_font_and_env_cache_reset() {
     });
     compare_runs(&run_after.glyphs, &run_fresh.glyphs)
         .expect("post-reset bold run must match fresh CoreTextShaper");
+
+    // Direct `metrics` on an unresolved `FontId::generic(...)` handle (as used for
+    // paragraph strut metrics before `fallback`) resolves cleanly without panicking.
+    let direct_serif_italic = shaper.metrics(FontId::generic(1, true).at_size(16.));
+    assert!(direct_serif_italic.ascent > 0.);
+    // Portable generic families & italic resolve to distinct built-in Apple faces.
+    let serif_fb = shaper.fallback(
+        "Serif italic",
+        &FontStyle {
+            font: FontId::generic(1, true),
+            size: 16.,
+            weight: 400,
+            ..Default::default()
+        },
+        Lang(0),
+    );
+    let mono_fb = shaper.fallback(
+        "const x = 1;",
+        &FontStyle {
+            font: FontId::generic(2, false),
+            size: 14.,
+            weight: 400,
+            ..Default::default()
+        },
+        Lang(0),
+    );
+    let serif_ps = shaper.fonts.font(serif_fb[0].1).postscript_name();
+    let mono_ps = shaper.fonts.font(mono_fb[0].1).postscript_name();
+    assert_ne!(serif_ps, mono_ps);
+    assert!(
+        serif_ps.contains("Georgia") || serif_ps.contains("Times"),
+        "expected serif face, got {serif_ps}"
+    );
+    assert!(
+        mono_ps.contains("Menlo") || mono_ps.contains("Courier"),
+        "expected monospace face, got {mono_ps}"
+    );
 }

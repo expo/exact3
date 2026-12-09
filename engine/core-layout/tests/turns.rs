@@ -606,6 +606,7 @@ fn set_text_runs_rolls_back_and_commits_whole() {
         face: TextFace::default(),
         leading: None,
         letter_spacing: 0.,
+        ..Default::default()
     }]
     .into_boxed_slice();
     driver.begin();
@@ -621,6 +622,7 @@ fn set_text_runs_rolls_back_and_commits_whole() {
                     face: TextFace::default(),
                     leading: None,
                     letter_spacing: 0.,
+                    ..Default::default()
                 }]
                 .into_boxed_slice()
             )

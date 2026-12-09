@@ -173,6 +173,10 @@ where
             last: None,
             entries: Default::default(),
             covered: Default::default(),
+            #[cfg(exact_tier2_text)]
+            layout_driver_override: None,
+            #[cfg(exact_tier2_text)]
+            tier2_host_handle: None,
             #[cfg(exact_native)]
             covered_headers: Default::default(),
             publication: Default::default(),

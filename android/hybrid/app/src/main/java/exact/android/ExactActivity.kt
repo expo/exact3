@@ -599,6 +599,19 @@ class ExactActivity : Activity() {
                 }
             }
         }
+        canvasView.clearGlyphCaches()
+        owner.execute {
+            val h = sessionHandle
+            if (h != 0L) {
+                try {
+                    if (Native.invalidateTier2Env(h) != 0L) {
+                        resizeSession(h)
+                    }
+                } catch (_: UnsatisfiedLinkError) {
+                    // Tier-1 builds omit Tier-2 JNI symbols (P9).
+                }
+            }
+        }
     }
 
     @Deprecated("Back fallback for API < 33")

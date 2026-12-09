@@ -23,11 +23,23 @@ object Tier2Shaper {
     private fun makePaint(faceKey: String, sizePx: Float, weight: Int, langTag: String): Paint {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.textSize = sizePx
-        val isBold = weight >= 600 || faceKey.endsWith(":bold")
+        val isBold = weight >= 600 || faceKey.contains(":bold")
+        val isItalic = faceKey.contains(":italic")
+        val baseFamily = when {
+            faceKey.startsWith("serif") -> Typeface.SERIF
+            faceKey.startsWith("monospace") -> Typeface.MONOSPACE
+            else -> Typeface.SANS_SERIF
+        }
         paint.typeface = if (Build.VERSION.SDK_INT >= 28) {
-            Typeface.create(Typeface.SANS_SERIF, weight.coerceIn(100, 900), false)
+            Typeface.create(baseFamily, weight.coerceIn(100, 900), isItalic)
         } else {
-            Typeface.create(Typeface.SANS_SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
+            val style = when {
+                isBold && isItalic -> Typeface.BOLD_ITALIC
+                isBold -> Typeface.BOLD
+                isItalic -> Typeface.ITALIC
+                else -> Typeface.NORMAL
+            }
+            Typeface.create(baseFamily, style)
         }
         if (langTag.isNotEmpty()) {
             paint.textLocale = Locale.forLanguageTag(langTag)

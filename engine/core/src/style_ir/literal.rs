@@ -189,6 +189,9 @@ pub fn value_in(
             | P::FLEX_BASIS,
             Literal::Str("auto"),
         ) => Some(V::Auto),
+        (P::WIDTH | P::HEIGHT | P::FLEX_BASIS, Literal::Str("min-content")) => Some(V::Keyword(0)),
+        (P::WIDTH | P::HEIGHT | P::FLEX_BASIS, Literal::Str("max-content")) => Some(V::Keyword(1)),
+        (P::WIDTH | P::HEIGHT | P::FLEX_BASIS, Literal::Str("fit-content")) => Some(V::Keyword(2)),
         (
             P::WIDTH
             | P::HEIGHT
@@ -343,6 +346,22 @@ pub fn value_in(
             .iter()
             .position(|&word| word == s)
             .map(|i| V::Keyword(i as u16)),
+        (P::FONT_STYLE, Literal::Str(s)) => match s {
+            "normal" => Some(V::Keyword(0)),
+            "italic" | "oblique" => Some(V::Keyword(1)),
+            _ => None,
+        },
+        (P::FONT_FAMILY, Literal::Str(s)) => match s.trim() {
+            "system-ui" => Some(V::Keyword(0)),
+            "ui-sans-serif" => Some(V::Keyword(1)),
+            "sans-serif" => Some(V::Keyword(2)),
+            "ui-serif" => Some(V::Keyword(3)),
+            "serif" => Some(V::Keyword(4)),
+            "ui-monospace" => Some(V::Keyword(5)),
+            "monospace" => Some(V::Keyword(6)),
+            "ui-rounded" => Some(V::Keyword(7)),
+            _ => None,
+        },
         _ => None,
     }
 }

@@ -792,6 +792,19 @@ impl<T: LayoutTree> LayoutJob<T> {
         }
     }
 
+    #[inline]
+    pub(crate) fn tx_root_cold_ok(&self, work: &Work, q: &Question, input: CacheInput) -> bool {
+        !work.record_observations
+            || (q.solver == Solver::Grid
+                && matches!(
+                    input,
+                    CacheInput::Box(CacheKind::Layout | CacheKind::Measure, ..)
+                )
+                && !self.state.patched_live.contains_key(&q.node)
+                && (self.state.bookmarks.get(&q.node).is_none()
+                    || self.tree.style(q.node).display.is_grid_lanes()))
+    }
+
     #[inline(never)]
     pub(crate) fn try_root_cold(
         &mut self,
@@ -799,11 +812,23 @@ impl<T: LayoutTree> LayoutJob<T> {
         kind: QuestionKind,
         budget: &mut Budget,
     ) -> Option<Result<(), LayoutRefusal>> {
-        if w.record_observations || !self.registry.is_default() || budget.remaining <= 1 {
+        if !self.registry.is_default() || budget.remaining <= 1 {
             return None;
         }
         let top = w.stack.pop()?;
-        if top.provisional.is_some() || !top.solver.allows_cold_inline_dispatch() {
+        let is_tx_grid_box = w.record_observations
+            && top.solver_id == Solver::Grid
+            && matches!(
+                top.input,
+                CacheInput::Box(CacheKind::Layout | CacheKind::Measure, ..)
+            )
+            && !self.state.patched_live.contains_key(&top.node);
+        let record_tx_cold =
+            is_tx_grid_box && matches!(top.input, CacheInput::Box(CacheKind::Layout, ..));
+        if (w.record_observations && !is_tx_grid_box)
+            || top.provisional.is_some()
+            || !top.solver.allows_cold_inline_dispatch()
+        {
             w.stack.push(top);
             return None;
         }
@@ -811,13 +836,24 @@ impl<T: LayoutTree> LayoutJob<T> {
             CacheInput::Box(_, s, e) => Some((s, e)),
             _ => None,
         };
-        let prev_root = if !self.state.txn.active && !self.state.any_patched_descendant {
+        let prev_root = if is_tx_grid_box {
+            self.state
+                .caches
+                .observation(&top.node)
+                .and_then(|o| o.accepted)
+        } else if !self.state.txn.active && !self.state.any_patched_descendant {
             self.state
                 .accepted
                 .filter(|&p| self.state.arena.with(p, |f| f.node == top.node))
         } else {
             None
         };
+        if record_tx_cold {
+            w.cold_obs.reset(self.state.pass_serial);
+        } else {
+            w.cold_obs.clear();
+        }
+        let any_patched = self.state.any_patched_descendant || !self.state.patched_live.is_empty();
         let ctx = StepContext {
             prior: None,
             tree: &self.tree,
@@ -838,10 +874,10 @@ impl<T: LayoutTree> LayoutJob<T> {
             &mut w.builtin_solvers,
             &self.registry,
             (!self.state.caches.is_empty()).then_some(&self.state.caches),
-            None,
-            false,
-            None,
-            None,
+            is_tx_grid_box.then_some(&self.state.patched_live),
+            is_tx_grid_box && any_patched,
+            (is_tx_grid_box && !self.state.bookmarks.is_empty()).then_some(&self.state.bookmarks),
+            record_tx_cold.then_some(&mut w.cold_obs),
         );
         let res = top
             .solver
@@ -861,24 +897,28 @@ impl<T: LayoutTree> LayoutJob<T> {
                 Some(Ok(()))
             }
             Some(Err(e)) => {
+                w.cold_obs.clear();
                 if let CacheInput::Box(_, id, _) = top.input {
                     self.state.arena.release_space(id);
                 }
                 Some(Err(e))
             }
             None => {
+                w.cold_obs.clear();
                 if budget.remaining > 1 {
                     w.cold_declined.insert(top.node);
                 }
-                if let Some(prev) = prev_root {
-                    let (prev_space, prev_epoch) =
-                        self.state.arena.with(prev, |f| (f.key.0, f.key.1));
-                    if key.is_some_and(|(s, e)| s == prev_space && e != prev_epoch) {
-                        w.warm_same_space = true;
-                        let seed_caches = self.state.last_layout_used_cold;
-                        self.seed_caches_along_dirty_path(prev, seed_caches, &mut w.dirty_prev);
-                        if seed_caches {
-                            self.state.last_layout_used_cold = false;
+                if !is_tx_grid_box {
+                    if let Some(prev) = prev_root {
+                        let (prev_space, prev_epoch) =
+                            self.state.arena.with(prev, |f| (f.key.0, f.key.1));
+                        if key.is_some_and(|(s, e)| s == prev_space && e != prev_epoch) {
+                            w.warm_same_space = true;
+                            let seed_caches = self.state.last_layout_used_cold;
+                            self.seed_caches_along_dirty_path(prev, seed_caches, &mut w.dirty_prev);
+                            if seed_caches {
+                                self.state.last_layout_used_cold = false;
+                            }
                         }
                     }
                 }
