@@ -7,6 +7,7 @@ use crate::style_ir::{ComputedStyle, StyleOperand, StylePropId as P, StyleRule, 
 pub struct BoxStyle {
     style: ComputedStyle,
     pub text: bool,
+    plain_text: bool,
     pub button: bool,
     leaf: bool,
     literal_colour: Option<bool>,
@@ -58,6 +59,7 @@ impl BoxStyle {
             // A Head carries metadata, not boxes: nothing is laid out or painted under it.
             leaf: kind.text || kind.image || kind.metadata,
             text: kind.text,
+            plain_text: kind.text && !kind.field,
             button: kind.button,
             captioned: kind.button || kind.button_box,
             ..Self::default()
@@ -311,9 +313,9 @@ pub fn tree_gaps(
             gap("regions.container");
         }
     }
-    for (node, _) in boxes.iter().enumerate() {
+    for (node, b) in boxes.iter().enumerate() {
         if let Some(i) = parent(node) {
-            if boxes[i].leaf {
+            if boxes[i].leaf && !(boxes[i].plain_text && b.plain_text) {
                 gap("nodes.parent.non-container");
             }
         }

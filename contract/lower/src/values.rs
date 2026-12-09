@@ -694,6 +694,14 @@ fn style_value(
                             span,
                         );
                     }
+                    if matches!(*row, StyleId::Width | StyleId::Height)
+                        && matches!(&v, StyleValue::Text(t) if matches!(
+                            t.trim().to_ascii_lowercase().as_str(),
+                            "min-content" | "max-content" | "fit-content"
+                        ))
+                    {
+                        continue;
+                    }
                     if let Err(e) = probe.set_dynamic(*row, &v) {
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {

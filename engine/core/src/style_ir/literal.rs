@@ -189,9 +189,21 @@ pub fn value_in(
             | P::FLEX_BASIS,
             Literal::Str("auto"),
         ) => Some(V::Auto),
-        (P::WIDTH | P::HEIGHT | P::FLEX_BASIS, Literal::Str("min-content")) => Some(V::Keyword(0)),
-        (P::WIDTH | P::HEIGHT | P::FLEX_BASIS, Literal::Str("max-content")) => Some(V::Keyword(1)),
-        (P::WIDTH | P::HEIGHT | P::FLEX_BASIS, Literal::Str("fit-content")) => Some(V::Keyword(2)),
+        (P::WIDTH | P::HEIGHT | P::FLEX_BASIS, Literal::Str(s))
+            if s.trim().eq_ignore_ascii_case("min-content") =>
+        {
+            Some(V::Keyword(0))
+        }
+        (P::WIDTH | P::HEIGHT | P::FLEX_BASIS, Literal::Str(s))
+            if s.trim().eq_ignore_ascii_case("max-content") =>
+        {
+            Some(V::Keyword(1))
+        }
+        (P::WIDTH | P::HEIGHT | P::FLEX_BASIS, Literal::Str(s))
+            if s.trim().eq_ignore_ascii_case("fit-content") =>
+        {
+            Some(V::Keyword(2))
+        }
         (
             P::WIDTH
             | P::HEIGHT

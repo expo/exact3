@@ -194,7 +194,7 @@ impl CoreLeaf {
                 m.ratio = Some(f64::from(w) / f64::from(h));
                 return m.measure(known);
             }
-            LayoutKind::AbsentText => {
+            LayoutKind::AbsentText if runs.is_none() => {
                 let measurer = self.measurer.borrow();
                 if measurer.point_geometry() {
                     let mut m = LeafMetrics::fixed([

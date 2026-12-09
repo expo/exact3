@@ -330,6 +330,128 @@ fn tier2_android_session_emits_exgl_v3_tail_and_invalidates_env() {
         delta[pos..].windows(4).any(|w| w == b"RVhH"),
         "expected base64 EXGL payload in Android Tier-2 delta tail"
     );
+    // Decode every EXGL v3 payload from the tail and verify the multi-run paragraph.
+    let mut at = pos + 8;
+    for _ in 0..face_count {
+        at += 4;
+        let len = u32::from_le_bytes(delta[at..at + 4].try_into().unwrap()) as usize;
+        at += 4 + len;
+    }
+    let glyph_count = u32::from_le_bytes(delta[at..at + 4].try_into().unwrap());
+    at += 4;
+    let mut found_multirun = None;
+    let decode_b64 = |input: &[u8]| -> Vec<u8> {
+        let val = |b: u8| -> u8 {
+            match b {
+                b'A'..=b'Z' => b - b'A',
+                b'a'..=b'z' => b - b'a' + 26,
+                b'0'..=b'9' => b - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => 0,
+            }
+        };
+        let mut out = Vec::new();
+        for c in input.chunks(4) {
+            let a = val(c[0]);
+            let b = val(c[1]);
+            out.push((a << 2) | (b >> 4));
+            if c.len() > 2 && c[2] != b'=' {
+                let d = val(c[2]);
+                out.push((b << 4) | (d >> 2));
+                if c.len() > 3 && c[3] != b'=' {
+                    let e = val(c[3]);
+                    out.push((d << 6) | e);
+                }
+            }
+        }
+        out
+    };
+    for _ in 0..glyph_count {
+        let _node = u32::from_le_bytes(delta[at..at + 4].try_into().unwrap());
+        let len = u32::from_le_bytes(delta[at + 4..at + 8].try_into().unwrap()) as usize;
+        at += 8;
+        let raw = decode_b64(&delta[at..at + len]);
+        at += len;
+        if raw.len() >= 16 && &raw[0..4] == b"EXGL" {
+            let tlen = u32::from_le_bytes(raw[12..16].try_into().unwrap()) as usize;
+            let src = std::str::from_utf8(&raw[16..16 + tlen]).unwrap_or("");
+            if src.contains("Inline runs:") {
+                let mut cur = 16 + tlen;
+                let lcount = u32::from_le_bytes(raw[8..12].try_into().unwrap());
+                let mut runs_info = Vec::new();
+                for li in 0..lcount {
+                    cur += 20;
+                    let rcount = u32::from_le_bytes(raw[cur..cur + 4].try_into().unwrap());
+                    cur += 4;
+                    for _ in 0..rcount {
+                        let face = u32::from_le_bytes(raw[cur..cur + 4].try_into().unwrap());
+                        let color = u32::from_le_bytes(raw[cur + 8..cur + 12].try_into().unwrap());
+                        let deco = raw[cur + 12];
+                        let gc = u32::from_le_bytes(raw[cur + 13..cur + 17].try_into().unwrap());
+                        cur += 17;
+                        let mut first_src = u32::MAX;
+                        let mut last_src = 0u32;
+                        for _ in 0..gc {
+                            let s0 =
+                                u32::from_le_bytes(raw[cur + 14..cur + 18].try_into().unwrap());
+                            let s1 =
+                                u32::from_le_bytes(raw[cur + 18..cur + 22].try_into().unwrap());
+                            first_src = first_src.min(s0);
+                            last_src = last_src.max(s1);
+                            cur += 22;
+                        }
+                        let snippet = src
+                            .get(first_src as usize..last_src as usize)
+                            .unwrap_or("?");
+                        runs_info.push((li, face, color, deco, gc, snippet.to_owned()));
+                    }
+                }
+                found_multirun = Some((src.to_owned(), lcount, runs_info));
+            }
+        }
+    }
+    let (src, _lcount, runs_info) = found_multirun.expect("multi-run paragraph EXGL must exist");
+    assert_eq!(
+        src,
+        "Inline runs: bold, serif italic, monospace, underlined, and struck in one paragraph."
+    );
+    assert!(
+        runs_info
+            .iter()
+            .any(|(_, face, _, _, _, s)| *face != 0 && s == "bold"),
+        "expected distinct bold face on strong 'bold' run, got {runs_info:?}"
+    );
+    assert!(
+        runs_info
+            .iter()
+            .any(|(_, face, _, _, _, s)| *face != 0 && s == "serif italic"),
+        "expected serif-italic face on em 'serif italic' run, got {runs_info:?}"
+    );
+    assert!(
+        runs_info
+            .iter()
+            .any(|(_, face, color, _, _, s)| *face != 0 && *color != 0 && s == "monospace"),
+        "expected monospace face + color on 'monospace' run, got {runs_info:?}"
+    );
+    assert!(
+        runs_info
+            .iter()
+            .any(|(_, _, color, deco, _, s)| *color != 0 && *deco == 1 && s == "underlined"),
+        "expected blue underline on 'underlined' run, got {runs_info:?}"
+    );
+    assert!(
+        runs_info
+            .iter()
+            .any(|(_, _, color, deco, _, s)| *color != 0 && *deco == 2 && s == "struck"),
+        "expected gray line-through on 'struck' run, got {runs_info:?}"
+    );
+    assert!(
+        runs_info
+            .iter()
+            .any(|(_, _, _, _, _, s)| s.contains("paragraph")),
+        "expected trailing 'in one paragraph.' glyphs, got {runs_info:?}"
+    );
     assert_eq!(session.invalidate_tier2_env(), 1);
     assert_eq!(session.invalidate_tier2_env(), 2);
 }

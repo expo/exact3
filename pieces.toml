@@ -253,6 +253,7 @@ grow = [
   [240, "Upgrade GlyphTextView to EXGL v2 hit-testing, BiDi selection, edit menu, VoiceOver, and session-scoped Tier2EnvironmentObserver invalidation (P9, P12, LLP 1186.003)."],
   [7, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Apple release binaries in apple/tool/src/build/world_audit.rs."],
   [205, "Implement per-feature Tier-2 build promotion predicate (LLP 1186.003 D1) and EXGL v3 per-run color and text-decoration painting in GlyphTextView.swift."],
+  [-88, "Delegate Apple Tier-2 promotion predicate to shared exact_core_link::tier2 single source of truth (P11, LLP 1186.003 D1)."],
 ]
 
 [[piece]]
@@ -399,6 +400,7 @@ grow = [
   [10, "Attach write sources in replay_single_clock_step so replayed ClockFired turns match live write provenance."],
   [839, "Add terminal plan reload state carry, live ticket drain, and queued-work keydown detection across core-data, core-plan, and core-engine (LLP 1211.003)."],
   [126, "Extend EXGL v3 with per-run color and paint-only text-decoration forwarding, map portable generic font families and italic, and wire flex intrinsic size keywords in engine/core and engine/core-layout (LLP 1186.003)."],
+  [262, "Share Tier-2 promotion predicate in engine/core-link (P11), wire Contract multi-run inline paragraphs and intrinsic sizing keywords through CoreSession/CoreLayoutDriver/CoreEngine, and fix implied start.weight resolution (LLP 1186.003, LLP 1186.005)."],
 ]
 
 [[piece]]

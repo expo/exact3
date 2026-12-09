@@ -2,14 +2,14 @@
 set -eu
 
 # Build a release ARM64 Android APK for any Exact Contract app using the hybrid HWUI host.
-# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--allow-cleartext] [--origin <from>=<to>]
+# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--allow-cleartext] [--origin <from>=<to>]
 # `--origin` sends requests whose URL starts with <from> to <to> instead (a local replay server
 # reached through `adb reverse`). It is local-dev only: it needs `--allow-cleartext`, and the
 # verifier refuses the rewrite in a release APK. Without it the APK carries no rewrite.
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ $# -lt 1 ]; then
-    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--allow-cleartext] [--origin <from>=<to>]" >&2
+    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--allow-cleartext] [--origin <from>=<to>]" >&2
     exit 2
 fi
 
@@ -20,6 +20,7 @@ pkg=""
 app_name=""
 profile="web"
 use_core="0"
+force_tier2="0"
 allow_cleartext="0"
 origin=""
 origin_set="0"
@@ -31,6 +32,7 @@ while [ $# -gt 0 ]; do
         --name) app_name="$2"; shift 2 ;;
         --profile) profile="$2"; shift 2 ;;
         --core) use_core="1"; shift ;;
+        --tier2) force_tier2="1"; shift ;;
         --allow-cleartext) allow_cleartext="1"; shift ;;
         --origin) origin="${2-}"; origin_set="1"; shift 2 ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
@@ -213,12 +215,21 @@ fi
 has_images=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-images "$stage/assets/app.plan")
+has_tier2=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --tier2-text "$stage/assets/app.plan")
+if [ "$force_tier2" = "1" ]; then
+    has_tier2="1"
+fi
 rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,--version-script=$root/target/android/jni.map -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
 fi
+if [ "$has_tier2" = "1" ]; then
+    rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
+fi
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images)..."
+    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2)..."
     link_images_flag=""
     if [ "$has_images" = "1" ]; then
         link_images_flag="--images"
@@ -231,8 +242,11 @@ if [ "$use_core" = "1" ]; then
     if [ "$has_images" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
     fi
+    if [ "$has_tier2" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
+    fi
     # shellcheck disable=SC2086
-    CARGO_TARGET_DIR="$root/target/android/core-link-$has_images" RUSTFLAGS="$link_cfg" \
+    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}" RUSTFLAGS="$link_cfg" \
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
         "$stage/assets/app.plan" "$stage/core-links.rs" $link_images_flag
@@ -242,23 +256,53 @@ fi
 sysroot=$(rustc --print sysroot 2>/dev/null || true)
 android_lock="$root/target/android/android-target-$pkg.lock"
 if [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
-    RUSTC_BOOTSTRAP=1 \
-    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-    CC_aarch64_linux_android="$clang" \
-    RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort" \
-    run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
-        cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-        --config "profile.${profile}.strip=false" -p exact-android \
-        --target aarch64-linux-android --message-format=json-render-diagnostics \
-        -Z build-std=std,panic_abort
+    if [ "$has_tier2" = "1" ]; then
+        (
+            export RUSTC_BOOTSTRAP=1
+            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
+            export CC_aarch64_linux_android="$clang"
+            export RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort"
+            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+                --config "profile.${profile}.strip=false" -p exact-android --features tier2-text \
+                --target aarch64-linux-android --message-format=json-render-diagnostics \
+                -Z build-std=std,panic_abort
+        )
+    else
+        (
+            export RUSTC_BOOTSTRAP=1
+            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
+            export CC_aarch64_linux_android="$clang"
+            export RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort"
+            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+                --config "profile.${profile}.strip=false" -p exact-android \
+                --target aarch64-linux-android --message-format=json-render-diagnostics \
+                -Z build-std=std,panic_abort
+        )
+    fi
 else
-    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-    CC_aarch64_linux_android="$clang" \
-    RUSTFLAGS="$rustflags" \
-    run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
-        cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-        --config "profile.${profile}.strip=false" -p exact-android \
-        --target aarch64-linux-android --message-format=json-render-diagnostics
+    if [ "$has_tier2" = "1" ]; then
+        (
+            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
+            export CC_aarch64_linux_android="$clang"
+            export RUSTFLAGS="$rustflags"
+            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+                --config "profile.${profile}.strip=false" -p exact-android --features tier2-text \
+                --target aarch64-linux-android --message-format=json-render-diagnostics
+        )
+    else
+        (
+            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
+            export CC_aarch64_linux_android="$clang"
+            export RUSTFLAGS="$rustflags"
+            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+                --config "profile.${profile}.strip=false" -p exact-android \
+                --target aarch64-linux-android --message-format=json-render-diagnostics
+        )
+    fi
 fi
 if [ -x "$strip_bin" ]; then
     "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$stage/unstripped/libexact_android.so"
@@ -303,17 +347,19 @@ if [ -n "$world_game" ]; then
     export EXACT_VULKAN_BUNDLE_SHA256="$bundle_sha"
     export EXACT_VULKAN_MANIFEST_SHA256="$manifest_sha"
     world_lock="$root/target/android/world-target-$pkg.lock"
-    CARGO_TARGET_DIR="$root/target/android/world-target-$pkg" \
-    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-    CC_aarch64_linux_android="$clang" \
-    RUSTFLAGS="--cfg exact_baked_shaders -C link-arg=-Wl,-z,max-page-size=16384" \
-    run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" \
-        cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
-        --release --target aarch64-linux-android \
-        --message-format=json-render-diagnostics \
-        --config "$root/toolchain/device/release.toml" \
-        --config 'profile.release.overflow-checks=true' \
-        --config 'profile.release.panic="unwind"'
+    (
+        export CARGO_TARGET_DIR="$root/target/android/world-target-$pkg"
+        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
+        export CC_aarch64_linux_android="$clang"
+        export RUSTFLAGS="--cfg exact_baked_shaders -C link-arg=-Wl,-z,max-page-size=16384"
+        run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" \
+            cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
+            --release --target aarch64-linux-android \
+            --message-format=json-render-diagnostics \
+            --config "$root/toolchain/device/release.toml" \
+            --config 'profile.release.overflow-checks=true' \
+            --config 'profile.release.panic="unwind"'
+    )
     if [ -x "$strip_bin" ]; then
         "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_surface.so" "$stage/unstripped/libexact_surface.so"
     else

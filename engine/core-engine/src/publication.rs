@@ -559,6 +559,32 @@ impl<const SELECT: u32> Sites<SELECT> {
         core.table_work()
             .count(|c| c.bytes_copied += extent(&last.tables).1);
         let reader = core.reader();
+        #[cfg(exact_tier2_text)]
+        let updates = {
+            let mut updates = updates;
+            let mut extras = Vec::new();
+            for row in &updates {
+                let mut cur = row.layout.and_then(|l| l.parent);
+                while let Some(pid) = cur {
+                    if self.site(core, pid).is_some_and(|(k, _)| k == Kind::Text) {
+                        if !updates.iter().any(|u| u.id == pid)
+                            && !extras
+                                .iter()
+                                .any(|u: &exact_core::scene_delta::TextNode| u.id == pid)
+                        {
+                            if let Some(prow) = reader.get(pid) {
+                                extras.push(prow);
+                            }
+                        }
+                        cur = reader.get(pid).and_then(|r| r.layout?.parent);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            updates.extend(extras);
+            updates
+        };
         let changes = next.rows.changes(&reader, updates, frame);
         for (at, row) in changes.map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;

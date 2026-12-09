@@ -7,6 +7,7 @@ pub mod eligibility;
 mod points;
 use points::{points, GridLines};
 pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest, TextRunSpan};
+mod runs;
 mod session;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutRefusalKey,
@@ -363,13 +364,20 @@ impl LayoutKind {
                 | Self::TableCell
         )
     }
-    /// Whether boxes of this kind cannot hold layout children.
+    /// Whether boxes of this kind cannot hold general layout children.
     pub fn is_leaf(self) -> bool {
         self.is_text()
             || matches!(
                 self,
                 Self::Progress | Self::ProgressBar | Self::Image | Self::WebView
             )
+    }
+    /// Whether `self` can hold `child` in the layout tree: any non-leaf container, or
+    /// a `Text`/`AbsentText` paragraph holding nested inline `Text`/`AbsentText` runs.
+    pub fn accepts_child(self, child: Self) -> bool {
+        !self.is_leaf()
+            || (matches!(self, Self::Text | Self::AbsentText)
+                && matches!(child, Self::Text | Self::AbsentText))
     }
     pub(crate) fn wire(n: u32) -> Option<Self> {
         Self::ALL.get(n as usize).copied()
@@ -899,7 +907,7 @@ impl LayoutSeam {
         let (mut state, mut prev) = (SelectorState::default(), None);
         if let Some(p) = parent {
             let parent = self.row(p)?;
-            if parent.kind.is_leaf() {
+            if !parent.kind.accepts_child(kind) {
                 return Err(CoreFault::TypeMismatch);
             }
             prev = parent.last;
@@ -1003,6 +1011,7 @@ impl LayoutSeam {
         };
         self.rows.insert(id, row)?;
         self.subscribe(id, 0, inherits, j)?;
+        self.sync_paragraph_runs(id, parent, driver)?;
         self.needs_flush = true;
         Ok(())
     }
@@ -1081,6 +1090,7 @@ impl LayoutSeam {
             }
             d.place_before(id, parent, next)?;
         }
+        self.sync_paragraph_runs(id, Some(parent), driver)?;
         self.needs_flush = true;
         Ok(())
     }
@@ -1139,6 +1149,7 @@ impl LayoutSeam {
         }
         self.log(id, j)?;
         self.rows.remove(id);
+        self.sync_paragraph_runs(id, parent, driver)?;
         self.needs_flush = true;
         Ok(())
     }
@@ -1205,6 +1216,7 @@ impl LayoutSeam {
         }
         self.log(id, j)?;
         self.rows.remove(id);
+        self.sync_paragraph_runs(id, parent, driver)?;
         self.needs_flush = true;
         Ok(())
     }
@@ -1227,6 +1239,7 @@ impl LayoutSeam {
                     Ok::<_, CoreFault>(())
                 })?;
             }
+            self.sync_paragraph_runs(id, None, driver)?;
             self.needs_flush = true;
         }
         Ok(())
@@ -1382,6 +1395,7 @@ impl LayoutSeam {
                 }
                 self.needs_flush = true;
             }
+            self.sync_paragraph_runs(id, None, driver)?;
         }
         Ok(())
     }

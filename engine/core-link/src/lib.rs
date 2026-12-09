@@ -14,6 +14,12 @@ use std::{collections::BTreeSet, fmt::Write};
 use exact_core_plan::{grid_literal, grid_literals, paint, style_operand, THEME};
 mod grid;
 mod style;
+pub mod tier2;
+
+pub use tier2::{
+    format_tier2_promotion_diagnostic, plan_needs_tier2_text, plan_tier2_text_promotions,
+    Tier2Promotion,
+};
 
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.

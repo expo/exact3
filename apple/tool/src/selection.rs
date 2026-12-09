@@ -999,98 +999,16 @@ pub fn text_styles(plan: &exact_plan::Plan) -> bool {
         })
     })
 }
-/// One authored plan site that promotes an Apple build from Tier 1 (`0 B` `exact-text`)
-/// to Tier 2 (`exact-text` + `CoreTextShaper` + `GlyphTextView`; `LLP 1186.003` D1).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Tier2Promotion {
-    pub node: u32,
-    pub property: &'static str,
-    pub reason: &'static str,
-}
-
-fn is_inline_box_edge_style(id: u32) -> Option<&'static str> {
-    use exact_schema::StyleId as S;
-    Some(match id {
-        x if x == S::PaddingTop as u32 => "padding_top",
-        x if x == S::PaddingRight as u32 => "padding_right",
-        x if x == S::PaddingBottom as u32 => "padding_bottom",
-        x if x == S::PaddingLeft as u32 => "padding_left",
-        x if x == S::MarginTop as u32 => "margin_top",
-        x if x == S::MarginRight as u32 => "margin_right",
-        x if x == S::MarginBottom as u32 => "margin_bottom",
-        x if x == S::MarginLeft as u32 => "margin_left",
-        x if x == S::BorderWidthTop as u32 => "border_width_top",
-        x if x == S::BorderWidthRight as u32 => "border_width_right",
-        x if x == S::BorderWidthBottom as u32 => "border_width_bottom",
-        x if x == S::BorderWidthLeft as u32 => "border_width_left",
-        _ => return None,
-    })
-}
+/// One authored plan site that promotes a build from Tier 1 (`0 B` `exact-text`)
+/// to Tier 2 (`exact-text` + native shaper + glyph-line renderer; `LLP 1186.003` D1).
+pub use exact_core_link::{format_tier2_promotion_diagnostic, Tier2Promotion};
 
 /// Build-time per-feature predicate (`P18`, `LLP 1186.003` D1) naming every authored
 /// plan node and property that promotes a build from Tier 1 (`0 B` `exact-text`) to
 /// Tier 2 (`exact-text` + `CoreTextShaper` + `GlyphTextView`).
 pub fn tier2_text_promotions(plan: &exact_plan::Plan) -> Vec<Tier2Promotion> {
-    use exact_schema::StyleId as S;
     let vectors = vector_sites(plan);
-    let mut out = Vec::new();
-    for (i, n) in plan.nodes.iter().enumerate() {
-        let node = i as u32;
-        if vectors.contains(&node) {
-            continue;
-        }
-        let is_inline = n.bindings.iter().map(|id| plan.binding(id)).any(|b| {
-            b.kind == exact_plan::BindingKind::Style
-                && u32::from(b.id) == S::Display as u32
-                && pushes_str(plan, b.expr, "inline")
-        });
-        for b in n.bindings.iter().map(|id| plan.binding(id)) {
-            if b.kind != exact_plan::BindingKind::Style {
-                continue;
-            }
-            let id = u32::from(b.id);
-            if id == S::TextWrapStyle as u32 && literal_string(plan, b.expr) != Some("auto") {
-                out.push(Tier2Promotion {
-                    node,
-                    property: "text_wrap_style",
-                    reason: "CSS text-wrap: balance",
-                });
-            } else if id == S::WrapFlow as u32 {
-                out.push(Tier2Promotion {
-                    node,
-                    property: "wrap_flow",
-                    reason: "CSS exclusions wrap-flow",
-                });
-            } else if id == S::ShapeOutside as u32 {
-                out.push(Tier2Promotion {
-                    node,
-                    property: "shape_outside",
-                    reason: "CSS shapes shape-outside",
-                });
-            } else if id == S::ShapeMargin as u32 {
-                out.push(Tier2Promotion {
-                    node,
-                    property: "shape_margin",
-                    reason: "CSS shapes shape-margin",
-                });
-            } else if id == S::TextAlign as u32 && pushes_str(plan, b.expr, "justify") {
-                out.push(Tier2Promotion {
-                    node,
-                    property: "text_align",
-                    reason: "CSS text-align: justify",
-                });
-            } else if is_inline {
-                if let Some(edge) = is_inline_box_edge_style(id) {
-                    out.push(Tier2Promotion {
-                        node,
-                        property: edge,
-                        reason: "non-atomic inline box edges",
-                    });
-                }
-            }
-        }
-    }
-    out
+    exact_core_link::tier2::promotions_skipping(plan, Some(&vectors))
 }
 
 /// Whether the authored plan promotes to Tier-2 inline text (`LLP 1186.003` D1).
@@ -1107,15 +1025,6 @@ pub fn tier2_carried_style(id: u32) -> bool {
         || id == S::WrapFlow as u32
         || id == S::ShapeOutside as u32
         || id == S::ShapeMargin as u32
-}
-
-/// Formats a build diagnostic naming every plan node and property that promoted to Tier 2.
-pub fn format_tier2_promotion_diagnostic(promotions: &[Tier2Promotion]) -> String {
-    let sites: Vec<String> = promotions
-        .iter()
-        .map(|p| format!("{} on plan node {} ({})", p.property, p.node, p.reason))
-        .collect();
-    format!("Tier-2 inline text promoted by {}", sites.join(", "))
 }
 
 /// Every unsupported authored style is refused before a platform revision is applied.

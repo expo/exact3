@@ -119,7 +119,7 @@ pub fn compile_layout_plan(
     for (i, node) in nodes.iter().enumerate() {
         if node
             .parent
-            .is_some_and(|p| p as usize >= i || nodes[p as usize].kind.is_leaf())
+            .is_some_and(|p| p as usize >= i || !nodes[p as usize].kind.accepts_child(node.kind))
         {
             return Err(CoreFault::InvalidPlan);
         }
@@ -218,7 +218,9 @@ pub(super) fn load(input: &[u8], count: usize) -> Result<Vec<NodeLayout>, CoreFa
     nodes.try_reserve_exact(count)?;
     for i in 0..count {
         let n = record(&mut input, i, desc)?;
-        if n.parent.is_some_and(|p| nodes[p as usize].kind.is_leaf()) {
+        if n.parent
+            .is_some_and(|p| !nodes[p as usize].kind.accepts_child(n.kind))
+        {
             return Err(CoreFault::InvalidPlan);
         }
         nodes.push(NodeLayout {

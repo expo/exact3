@@ -87,6 +87,19 @@ pub(super) fn in_column(
 fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
     use exact_kernel::{style::relative::Unit, ColorValue, RowValue, StyleId as K, StyleProps};
     let id = K::from_bit(u32::from(binding.id))?;
+    if matches!(id, K::Width | K::Height) {
+        if let Some(word) = value.as_str().map(str::trim) {
+            if word.eq_ignore_ascii_case("min-content") {
+                return Some(Declaration::Set(StyleValue::Keyword(0)));
+            }
+            if word.eq_ignore_ascii_case("max-content") {
+                return Some(Declaration::Set(StyleValue::Keyword(1)));
+            }
+            if word.eq_ignore_ascii_case("fit-content") {
+                return Some(Declaration::Set(StyleValue::Keyword(2)));
+            }
+        }
+    }
     if id == K::GridTemplateColumns {
         let (offset, word) = super::grid_literal(plan, binding)?;
         if value.as_str()? != word {
