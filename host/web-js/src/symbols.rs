@@ -51,7 +51,7 @@ pub(crate) fn table(plan: &Plan, bound: bool) -> String {
     for i in &plan.icons {
         // The row through its one reader, which strips an even-odd icon's
         // marker into its rule; a row it can't read is no entry.
-        let Some(icon) = exact_runner::icon_of(plan, i) else {
+        let Some(icon) = exact_plan_kernel_helpers::bridge::icon_of(plan, i) else {
             continue;
         };
         let (path, file) = match icon.path {

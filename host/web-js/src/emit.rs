@@ -183,7 +183,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     // And every overridden role its sheet's property.
     let _live = exact_kernel::style::roles::live_properties(dev_reload);
     // @ref LLP 1095 D4 — the roles the theme replaces, as the runner sets them.
-    let _roles = exact_runner::bridge::set_role_overrides(plan);
+    let _roles = exact_plan_kernel_helpers::bridge::set_role_overrides(plan);
     let fonts = crate::faces::fonts(plan)?;
     let sites = Sites::new(plan)?;
     let mut warnings = Vec::new();
@@ -839,7 +839,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (em.symbols.0, "import{symbols as $symbols}from\"./symbols.js\";"),
             (modes.is_some(), "import{modes as $modes,Sx}from\"./modes.js\";"),
             (plan.slots.iter().any(|s| s.persist), "import{stored as $stored,keep as $keep}from\"./persist.js\";"),
-            (exact_runner::uses::chooses_locale(plan), "import{localeSlot as $localeSlot,setLocale as $setLocale}from\"./chosen.js\";"),
+            (exact_plan_kernel_helpers::uses::chooses_locale(plan), "import{localeSlot as $localeSlot,setLocale as $setLocale}from\"./chosen.js\";"),
             (plan.format.is_some(), "import{formats as $formats,formatSlot as $formatSlot}from\"./format-locale.js\";"),
         ]
         .iter()
@@ -1001,7 +1001,7 @@ impl Em<'_> {
         }
         let (mut attrs, content, extra) = rows::attributes(element, &parts.props);
         crate::symbols::path_in_source(&mut attrs);
-        if element == "img" && exact_runner::rows::repeated(plan, exact_plan::NodesId(i)) {
+        if element == "img" && exact_plan_analysis::rows::repeated(plan, exact_plan::NodesId(i)) {
             attrs.push(("loading".into(), "lazy".into()));
         }
         let mut css = parts.css.clone();
@@ -1207,7 +1207,7 @@ impl Em<'_> {
                 }
                 // Refused SVG literals still run their binding to journal the refusal.
                 if b.kind != BindingKind::Prop
-                    || !exact_runner::bridge::prop_value(b.id, &v)
+                    || !exact_plan_kernel_helpers::bridge::prop_value(b.id, &v)
                         .is_err_and(|e| crate::svg_lengths::refused(&e))
                 {
                     continue;

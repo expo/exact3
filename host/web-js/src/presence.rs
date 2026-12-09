@@ -40,7 +40,7 @@ pub fn layout_transition_map(parser: &str, view: &str, say: &str) -> String {
 }
 
 pub fn exit_animations(plan: &Plan, code: &[u8], press: bool) -> PresenceValues {
-    let keyframes = exact_runner::bridge::keyframes(plan);
+    let keyframes = exact_plan_kernel_helpers::bridge::keyframes(plan);
     named_values(plan, code, StyleId::ExitAnimation, |value| {
         let mut style = exact_kernel::StyleProps::default();
         style

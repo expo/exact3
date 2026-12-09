@@ -75,7 +75,7 @@ pub(super) fn timers(em: &mut Em<'_>, body: &mut String) -> Result<(), String> {
 pub(super) fn midi(em: &mut Em<'_>, body: &mut String) -> Result<bool, String> {
     use exact_runner::midi::{FIELDS, PORT_FIELDS, SENT_FIELDS, SOURCE};
     let plan = em.plan;
-    if !exact_runner::uses::keeps_midi(plan) {
+    if !exact_plan_kernel_helpers::uses::keeps_midi(plan) {
         return Ok(false);
     }
     let name = |s: &str| serde_json::to_string(s).unwrap();
@@ -120,7 +120,7 @@ pub(super) fn midi(em: &mut Em<'_>, body: &mut String) -> Result<bool, String> {
             ports.join(",")
         ));
     }
-    let uses = exact_runner::uses::uses_midi(plan);
+    let uses = exact_plan_kernel_helpers::uses::uses_midi(plan);
     let _ = write!(body, "$midi({{{}}},{});", readers.join(","), uses as u8);
     Ok(true)
 }

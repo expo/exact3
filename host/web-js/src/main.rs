@@ -146,11 +146,11 @@ fn design_serve(input: &std::path::Path) -> ExitCode {
             held = None;
             match contract::compile_path_all_inline(input, false) {
                 Ok((plan, _)) => {
-                    let tokens = exact_runner::design::tokens(&plan);
+                    let tokens = exact_plan_kernel_helpers::design::tokens(&plan);
                     let digest = format!(
                         "{} {}",
-                        exact_runner::design::shape(&plan),
-                        exact_runner::design::digest(&tokens)
+                        exact_plan_kernel_helpers::design::shape(&plan),
+                        exact_plan_kernel_helpers::design::digest(&tokens)
                     );
                     let declared = modes::Declared::of(&plan);
                     held = Some((digest, plan, declared));
@@ -176,10 +176,10 @@ fn design_serve(input: &std::path::Path) -> ExitCode {
                     |next| {
                         // The runner's theme-table cache knows a plan by its
                         // buffers, which a patched copy may reuse: started over.
-                        let _ = exact_runner::bridge::role_overrides(&next);
-                        let tokens = exact_runner::design::tokens(&next);
+                        let _ = exact_plan_kernel_helpers::bridge::role_overrides(&next);
+                        let tokens = exact_plan_kernel_helpers::design::tokens(&next);
                         let structure = modes::structure_of(plan, &next);
-                        serde_json::json!({"id": id, "digest": exact_runner::design::digest(&tokens), "structure": structure, "tokens": modes::rows(&next, declared, Some(&names))})
+                        serde_json::json!({"id": id, "digest": exact_plan_kernel_helpers::design::digest(&tokens), "structure": structure, "tokens": modes::rows(&next, declared, Some(&names))})
                     },
                 )
             }
@@ -247,14 +247,15 @@ fn main() -> ExitCode {
             return match std::fs::read_to_string(file) {
                 Ok(spec) => {
                     // The web build uses the runner's grant admission policy.
-                    match exact_runner::auth::session_grant_refusal(&spec) {
+                    match exact_data_seam::auth::session_grant_refusal(&spec) {
                         Some(refusal) => println!("{}", serde_json::json!({ "error": refusal })),
                         None => {
-                            let mut set: serde_json::Value =
-                                serde_json::from_str(&exact_runner::grants::normalized_json(&spec))
-                                    .expect("normalized grants JSON");
+                            let mut set: serde_json::Value = serde_json::from_str(
+                                &exact_data_seam::grants::normalized_json(&spec),
+                            )
+                            .expect("normalized grants JSON");
                             set["keepsNoAnswers"] =
-                                exact_runner::device::keeps_no_answers(&spec).into();
+                                exact_plan_analysis::device::keeps_no_answers(&spec).into();
                             println!("{set}");
                         }
                     }

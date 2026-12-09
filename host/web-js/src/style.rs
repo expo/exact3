@@ -13,7 +13,7 @@ use exact_kernel::{
 };
 use exact_plan::bytecode::instructions;
 use exact_plan::{BindingKind, Opcode, Plan};
-use exact_runner::bridge;
+use exact_plan_kernel_helpers::bridge;
 use exact_web::host::template::{self, Parts};
 
 /// A canvas's explicit bitmap size (LLP 1056 D6 r3) and getContext settings
@@ -545,7 +545,8 @@ fn theme_map(plan: &Plan) -> Option<String> {
     if plan.theme.is_empty() {
         return None;
     }
-    let _theme = exact_kernel::style::theme::bind(&exact_runner::bridge::theme_table(plan));
+    let _theme =
+        exact_kernel::style::theme::bind(&exact_plan_kernel_helpers::bridge::theme_table(plan));
     let _profiles = exact_kernel::style::profiled::declarations(
         plan.profiles
             .iter()

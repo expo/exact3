@@ -40,7 +40,7 @@ pub fn reserved(plan: &Plan, body: &mut String) -> Result<String, String> {
             }
             let entry = if matches!(source, "exactSurface" | "exactCanvasPerformance") {
                 if source == "exactCanvasPerformance" {
-                    exact_runner::canvas_performance::validate(plan, r.ty)?;
+                    exact_plan_analysis::canvas_performance::validate(plan, r.ty)?;
                 }
                 let surface = surface_record::surface_name(plan, r).ok_or_else(|| {
                     format!("resource {resource}: `{source}` takes one string-literal surface name")
@@ -170,7 +170,7 @@ fn fetches(plan: &Plan, body: &mut String) -> String {
                 json(plan.str(row.pointer)),
                 types.join(","),
                 crate::emit::type_json(plan, signature.ty),
-                exact_runner::grants::normalized_json(&grant),
+                exact_data_seam::grants::normalized_json(&grant),
             )
         })
         .collect();
@@ -293,8 +293,8 @@ fn modules(plan: &Plan, body: &mut String) -> String {
 /// or that reads it in a way no media query tells (`activation`'s `kept`).
 pub fn viewport_media(plan: &Plan) -> String {
     use exact_plan::Opcode;
-    use exact_runner::viewport_reads::Constant;
-    let Some(media) = exact_runner::activation::wake(plan) else {
+    use exact_plan_analysis::viewport_reads::Constant;
+    let Some(media) = exact_plan_kernel_helpers::activation::wake(plan) else {
         return "[]".into();
     };
     let rows: Vec<String> = media
@@ -326,14 +326,14 @@ pub fn viewport_media(plan: &Plan) -> String {
 /// What an undeclared route's inferred activation asks of a render (LLP
 /// 1048.007 D1, `exact_runner::activation`), for `render.mjs`.
 pub fn activation(plan: &Plan) -> String {
-    use exact_runner::activation::{runtime_kept, REPLAYED, WOKEN};
+    use exact_plan_kernel_helpers::activation::{runtime_kept, REPLAYED, WOKEN};
     let waits: Vec<&str> = REPLAYED.iter().chain(&WOKEN).map(|k| k.name()).collect();
     format!(
         "{{waits:{},kept:{},viewport:{},tools:{}}}",
         serde_json::to_string(&waits).unwrap(),
-        runtime_kept(plan) || exact_runner::activation::wake(plan).is_none(),
-        exact_runner::viewport_reads::Reads::of(plan).any(),
-        exact_runner::activation::offers_tools(plan)
+        runtime_kept(plan) || exact_plan_kernel_helpers::activation::wake(plan).is_none(),
+        exact_plan_analysis::viewport_reads::Reads::of(plan).any(),
+        exact_plan_kernel_helpers::activation::offers_tools(plan)
     )
 }
 

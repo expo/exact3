@@ -1,6 +1,6 @@
 use crate::{emit::Output, modes, symbols};
 use exact_plan::Plan;
-use exact_runner::uses::{uses, Capability};
+use exact_plan_kernel_helpers::uses::{uses, Capability};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -19,7 +19,7 @@ pub(crate) fn install(
     let files = [Capability::Picker, Capability::Documents, Capability::Share]
         .into_iter()
         .any(|capability| capabilities.has(capability));
-    let sounds = exact_runner::uses::runs_sounds(plan).then(|| {
+    let sounds = exact_plan_kernel_helpers::uses::runs_sounds(plan).then(|| {
         let table: Vec<_> = plan
             .sounds
             .iter()

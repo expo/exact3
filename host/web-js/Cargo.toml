@@ -16,9 +16,12 @@ path = "src/main.rs"
 
 [dependencies]
 contract = { path = "../../contract/cli" }
+exact-data-seam = { path = "../../data/seam" }
 exact-kernel = { path = "../../kernel" }
 exact-motion = { path = "../../motion" }
 exact-plan = { path = "../../plan" }
+exact-plan-analysis = { path = "../../plan/analysis" }
+exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }
 exact-runner = { path = "../../runner" }
 exact-web = { path = "../web" }
 exact-web-capabilities = { path = "../web-capabilities" }
