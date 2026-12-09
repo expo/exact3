@@ -230,13 +230,7 @@ fn run(mode: &str) -> std::process::Output {
     let me = std::env::current_exe().unwrap();
     let name = "store_of_500_run_files_under_a_limit_of_64";
     std::process::Command::new(me)
-        .args([
-            "--exact",
-            name,
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
         .env("EXACT_DESCRIPTOR_LIMIT", mode)
         .output()
         .unwrap()
@@ -364,7 +358,6 @@ fn creates(seed: DescriptorSeed) {
 }
 
 #[test]
-#[ignore = "run by a_store_of_500_run_files_fills_reads_and_reopens_under_a_limit_of_64"]
 fn store_of_500_run_files_under_a_limit_of_64() {
     let Ok(mode) = std::env::var("EXACT_DESCRIPTOR_LIMIT") else {
         return;

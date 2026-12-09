@@ -173,9 +173,16 @@ fn duo_lab() -> PathBuf {
 
 fn census_directory() -> PathBuf {
     let executable = std::env::current_exe().expect("locate the Duo Lab test executable");
-    executable
-        .ancestors()
-        .nth(2)
+    let dir = executable
+        .parent()
+        .expect("locate the Duo Lab test directory");
+    let profile =
+        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
+            dir.ancestors().nth(4)
+        } else {
+            dir.parent()
+        };
+    profile
         .expect("locate the Cargo profile directory")
         .join("duo-lab-census")
 }

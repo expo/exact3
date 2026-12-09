@@ -132,6 +132,13 @@ fn preflight_checks_workspace_pin_and_every_executable_through_metadata() {
     fs::remove_file(&libstd).unwrap();
     refusal(preflight(), "aarch64-linux-android", "rustup target add");
     fs::write(libstd, "").unwrap();
+    fs::remove_file(sdk.join("platforms/android-36/android.jar")).unwrap();
+    refusal(
+        preflight(),
+        "Android SDK platform 36 is missing",
+        "sdkmanager 'platforms;android-36'",
+    );
+    fs::write(sdk.join("platforms/android-36/android.jar"), "").unwrap();
     fs::remove_dir_all(&rust_src).unwrap();
     refusal(preflight(), "rust-src is missing", &fix);
     let output = root.join("hello-output");

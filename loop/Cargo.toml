@@ -21,4 +21,4 @@ sha2 = "0.10"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 rustix = { version = "1", features = ["fs"] }
-signal-hook = "0.3"
+signal-hook = "0.4"

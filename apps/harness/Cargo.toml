@@ -12,7 +12,7 @@ path = "src/main.rs"
 exact-markdown = { path = "../../markdown" }
 exact-plan = { path = "../../plan" }
 exact-terminal = { path = "../../host/terminal", features = ["markdown", "png-images"] }
-png = "0.17"
+png = "0.18"
 
 [build-dependencies]
 contract = { path = "../../contract/cli" }

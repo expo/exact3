@@ -18,6 +18,8 @@ paths = [
   "contract/lower/src/routes.rs",
   "contract/cli/src/sources/static_data.rs",
   "contract/cli/src/route_pages.rs",
+  "contract/cli/src/symbols.rs",
+  "contract/cli/src/symbols/partial.rs",
   "contract/cli/src/workspace_policy.rs",
   "contract/cli/src/vnext.rs",
   "contract/cli/tests/it/static_data_pages.rs",

@@ -105,7 +105,8 @@ impl Checker {
         use std::io::BufRead;
         use std::process::Stdio;
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "drawn::serve", "--nocapture"])
+            .args(["--exact", "drawn::serve", "--nocapture"])
+            .env("DRAWN_SERVE", "1")
             .env_remove("DRAWN_SEEDS")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

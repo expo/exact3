@@ -144,7 +144,7 @@ fn ink(path: &Path, tree: &Value, regions: &[[f64; 4]]) -> Check<(Vec<usize>, us
     ));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-    let mut buffer = vec![0; reader.output_buffer_size()];
+    let mut buffer = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut buffer).map_err(|e| e.to_string())?;
     let channels = match info.color_type {
         png::ColorType::Rgb => 3,

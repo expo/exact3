@@ -1,4 +1,8 @@
-check = "bun test game/tools/gpu-census/fixtures && cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census -- --include-ignored --skip game_shader_bakes --skip game_shader_bundles --skip game_shader_parity --skip game_shader_metal --skip game_shader_keys --skip game_shader_keyed_bundles --skip game_text_in_products"
+check = """
+set -e
+bun test game/tools/gpu-census/fixtures
+cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census -- --include-ignored --skip game_shader_bakes --skip game_shader_bundles --skip game_shader_parity --skip game_shader_metal --skip game_shader_keys --skip game_shader_keyed_bundles --skip game_text_in_products
+"""
 builds = "Bun checks the place table and compiles nothing; Cargo builds the census integration test in the development profile of the standalone GPU workspace target, and its capture builds the fixture games' libraries, the asset bake, two description examples and the scene checker in the game workspace's development profile and compiles one guest per fixture into a temporary directory."
 gate = false
 exclusive = ["build-directory"]

@@ -37,7 +37,7 @@ exact-partition-writer = { path = "../engine/partition-writer" }
 exact-origin-start = { path = "../engine/origin-start" }
 exact-store-api = { path = "../store/api" }
 exact-store-file-host = { path = "../store/file-host" }
-getrandom = "0.3"
+getrandom = "0.4"
 rustix = { version = "1", features = ["fs"] }
 serde_json = "1"
 tempfile = "3"

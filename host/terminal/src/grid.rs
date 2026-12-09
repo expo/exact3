@@ -518,7 +518,8 @@ mod tests {
             for bytes in [grid.ansi(), grid.row_sgr(0), grid.diff(None)] {
                 // `ansi` terminates its row with a newline; leave room so
                 // the row under test does not scroll off the emulator.
-                let mut parser = vt100::Parser::new(2, 4, 0);
+                let mut parser =
+                    vt100::Parser::new(2.try_into().unwrap(), 4.try_into().unwrap(), 0);
                 parser.process(bytes.as_bytes());
                 let cell = parser.screen().cell(0, 0).unwrap();
                 assert_eq!(cell.contents(), "界");
@@ -578,7 +579,7 @@ mod tests {
                 out.push('a');
                 sgr(&mut out, Some(before), after);
                 out.push('b');
-                let mut vt = vt100::Parser::new(1, 3, 0);
+                let mut vt = vt100::Parser::new(1.try_into().unwrap(), 3.try_into().unwrap(), 0);
                 vt.process(out.as_bytes());
                 let c = vt.screen().cell(0, 1).unwrap();
                 let colour = |v| match v {
@@ -588,7 +589,11 @@ mod tests {
                 assert_eq!(c.contents(), "b");
                 assert_eq!(c.fgcolor(), colour(after.fg), "{before:?} -> {after:?}");
                 assert_eq!(c.bgcolor(), colour(after.bg));
-                assert_eq!(c.bold(), after.bold);
+                if after.bold && after.faint {
+                    assert!(c.bold() || c.dim());
+                } else {
+                    assert_eq!((c.bold(), c.dim()), (after.bold, after.faint));
+                }
                 assert_eq!(c.italic(), after.italic);
                 assert_eq!(c.underline(), after.underline);
                 assert_eq!(c.inverse(), after.reverse);

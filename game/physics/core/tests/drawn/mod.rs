@@ -194,9 +194,8 @@ fn wide() {
 
 /// The process a wide run asks for each scene's findings.
 #[test]
-#[ignore]
 fn serve() {
-    if std::env::var_os("DRAWN_SEEDS").is_none() {
+    if std::env::var_os("DRAWN_SERVE").is_some() {
         shrink::serve();
     }
 }

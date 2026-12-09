@@ -126,7 +126,7 @@ pub fn admit(grants: &GrantSet, operation: &Operation) -> Result<(), FsError> {
 
 fn operation_capability(operation: &Operation) -> &'static str {
     match operation {
-        Operation::Fetch { .. } => "net.fetch",
+        Operation::Fetch { .. } | Operation::FetchMethod { .. } => "net.fetch",
         Operation::WebSocket { .. } => "net.websocket",
         Operation::FsRead { .. } => "fs.read",
         Operation::FsWrite { .. } => "fs.write",
@@ -134,6 +134,7 @@ fn operation_capability(operation: &Operation) -> &'static str {
         Operation::SqliteOpen { .. } => "sqlite.open",
         Operation::SecretKeep { .. } => "secret.keep",
         Operation::StorageKv { .. } => "storage.kv",
+        Operation::NativeModule { .. } => "native.module",
     }
 }
 

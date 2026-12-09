@@ -120,7 +120,7 @@ fn decode_png_bytes(png: Vec<u8>) -> Option<Decoded> {
     if !within_pixels(header.width, header.height) {
         return None;
     }
-    let out_len = reader.output_buffer_size();
+    let out_len = reader.output_buffer_size()?;
     if out_len > MAX_DECODED_BYTES {
         return None;
     }

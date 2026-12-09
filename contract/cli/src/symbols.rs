@@ -433,7 +433,7 @@ fn symbols(path: &Path, name: Option<&str>, editor: bool) -> Result<String, Part
     for import in &sources.imports {
         let kinds: &[&str] = match import.kind {
             Kind::Component => &["component"],
-            Kind::Call => &["shape", "fn"],
+            Kind::Call => &["shape", "fn", "data"],
             Kind::Style => &["style"],
             Kind::Decoration => &["decoration"],
             Kind::Atom => &["atom"],
@@ -533,6 +533,16 @@ impl<'a> Resolver<'a> {
                 .define("fn", &f.name, names.name(f.span), None, None);
             if !self.left_out.contains(&f.span) {
                 self.graph.definitions[at].ty = self.fn_typescript(&f.name, &f.params);
+            }
+        }
+        for d in self.file.data_decls() {
+            let at = self
+                .graph
+                .define("data", &d.name, names.name(d.span), None, None);
+            if !self.left_out.contains(&d.span) {
+                if let Some((ty, _)) = self.types.shapes.static_data.get(&d.name) {
+                    self.graph.definitions[at].ty = self.typescript(ty, None);
+                }
             }
         }
         for (ci, c) in self.file.components.iter().enumerate() {
@@ -656,7 +666,20 @@ impl<'a> Resolver<'a> {
             self.graph.refer(span, *to);
             return;
         }
-        self.target(&MEMBERS, name, span);
+        if let Some(c) = self.component {
+            if let Some(to) = self.graph.unique(&MEMBERS, name, Some(&c.name), None) {
+                self.graph.refer(span, to);
+                return;
+            }
+        }
+        if let Some(to) = self
+            .graph
+            .unique(&["shape", "fn", "data"], name, None, None)
+        {
+            if self.graph.definitions[to].kind == "data" {
+                self.graph.refer(span, to);
+            }
+        }
     }
     /// The member of `kinds` named `name`, when no other member of the
     /// component has the name.
@@ -669,9 +692,11 @@ impl<'a> Resolver<'a> {
             }
         }
     }
-    /// A call's `kind` of callee, when no other shape or `fn` has the name.
+    /// A call's `kind` of callee, when no other shape, `fn`, or `data` has the name.
     fn callee(&mut self, kind: &str, name: &str, span: Span) -> bool {
-        let to = self.graph.unique(&["shape", "fn"], name, None, None);
+        let to = self
+            .graph
+            .unique(&["shape", "fn", "data"], name, None, None);
         let found = to.filter(|&to| self.graph.definitions[to].kind == kind);
         if let Some(to) = found {
             self.graph.refer(span, to);
@@ -732,6 +757,9 @@ impl<'a> Resolver<'a> {
                 self.ty(&field.ty);
             }
         }
+        for d in self.file.data_decls() {
+            self.ty(&d.ty);
+        }
         for f in &self.file.fns {
             self.owner = Some(f.name.clone());
             for p in &f.params {
@@ -749,6 +777,25 @@ impl<'a> Resolver<'a> {
                 self.pop_local();
             }
             self.owner = None;
+        }
+        if let Some(routes) = &self.file.routes {
+            for row in &routes.rows {
+                for field in row.fields.iter().filter(|f| f.name == "pages") {
+                    if contract_types::routes::is_external_pages_call(
+                        &field.value,
+                        &self.types.shapes,
+                    ) {
+                        if let Expr::Call(source, args, span) = &field.value {
+                            self.graph.source(source, *span);
+                            for arg in args {
+                                self.expr(arg);
+                            }
+                        }
+                    } else {
+                        self.expr(&field.value);
+                    }
+                }
+            }
         }
         for (ci, c) in self.file.components.iter().enumerate() {
             self.component = Some(c);
@@ -872,6 +919,7 @@ impl<'a> Resolver<'a> {
             self.nodes(&c.view);
         }
         self.component = None;
+        self.scope = Scope::default();
     }
     fn stmts(&mut self, stmts: &[Stmt]) {
         let mut lets = 0;

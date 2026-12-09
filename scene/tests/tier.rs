@@ -148,3 +148,95 @@ fn seeded_a_scope_without_the_paint_removal_is_refused() {
         "{failures:?}"
     );
 }
+
+#[test]
+fn a_paint_order_row_raises_transparent_box_to_uikit_view_and_tracks_removal() {
+    let make = |row: Option<PaintOrder>| {
+        let node = Node {
+            node: 1,
+            generation: 1,
+            kind: Kind::Box as u32,
+            flags: 0,
+            width: 300.,
+            height: 200.,
+            ..Default::default()
+        };
+        let mut sides = Sides::default();
+        if let Some(p) = row {
+            sides.stacking.insert(1, (p, String::new()));
+        }
+        Tables { roots: vec![1], items: vec![Item { node, children: vec![] }], sides }
+    };
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut snap = Snapshot::default();
+    let cases = [
+        (None, Tier::Nothing, None),
+        // Non-isolating level-0 positioned wrapper (rank == 1, isolated == 0) stays viewless.
+        (
+            Some(PaintOrder { node: 1, rank: 1, isolated: 0, policy: 0 }),
+            Tier::Nothing,
+            Some(vec![1]),
+        ),
+        // Explicit z-index (rank == 4) raises to View on UIKit, stays Nothing on Painted.
+        (Some(PaintOrder { node: 1, rank: 4, isolated: 0, policy: 0 }), Tier::View, Some(vec![1])),
+        // Isolating container at level-0 (rank == 1, isolated == 1) stays View on UIKit.
+        (Some(PaintOrder { node: 1, rank: 1, isolated: 1, policy: 0 }), Tier::View, Some(vec![1])),
+        // Removing PaintOrder drops back to Nothing and names node 1 in raising().
+        (None, Tier::Nothing, Some(vec![1])),
+    ];
+    for (row, expected_uikit, expected_raising) in cases {
+        let rev = producer.next(make(row)).unwrap().unwrap();
+        snap.apply(&rev).unwrap();
+        producer.acknowledge(&Acknowledgement::new(1, rev.header.revision, 1)).unwrap();
+        assert_eq!(snap.tier(1, Host::Uikit), Some(expected_uikit));
+        assert_eq!(snap.tier(1, Host::Painted), Some(Tier::Nothing));
+        if let Some(expected_scope) = expected_raising {
+            assert_eq!(rev.raising(), expected_scope);
+        }
+    }
+    let raising_decl = SWIFT
+        .split_once("var raising: [UInt32]")
+        .expect("generated Swift must define SceneRevision.raising")
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    assert!(
+        raising_decl.contains("stacking.map { $0.node }")
+            && raising_decl.contains("SceneTable.paintorder.rawValue"),
+        "SceneRevision.raising must include stacking upserts and removals: {raising_decl}"
+    );
+    assert!(
+        SWIFT.contains("if has(.paintorder) && t.rawValue < SceneTier.view.rawValue"),
+        "generated Swift tier must raise PaintOrder nodes to View"
+    );
+}
+
+#[test]
+fn seeded_a_tier_that_ignores_paint_order_leaves_z_index_box_viewless() {
+    let node = Node {
+        node: 1,
+        generation: 1,
+        kind: Kind::Box as u32,
+        flags: 0,
+        width: 300.,
+        height: 200.,
+        ..Default::default()
+    };
+    let mut sides = Sides::default();
+    sides
+        .stacking
+        .insert(1, (PaintOrder { node: 1, rank: 4, isolated: 0, policy: 0 }, String::new()));
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut snap = Snapshot::default();
+    snap.apply(
+        &producer
+            .next(Tables { roots: vec![1], items: vec![Item { node, children: vec![] }], sides })
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(snap.tier(1, Host::Uikit), Some(Tier::View));
+    // Seed: reading only Kind::tier ignores PaintOrder and returns Tier::Nothing.
+    assert_eq!(Kind::Box.tier(Host::Uikit, 0), Tier::Nothing);
+}

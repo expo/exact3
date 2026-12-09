@@ -9,11 +9,15 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 fn binary() -> PathBuf {
-    std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .with_file_name("exact")
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap();
+    let profile =
+        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
+            dir.ancestors().nth(4).unwrap()
+        } else {
+            dir.parent().unwrap()
+        };
+    profile.join("exact")
 }
 fn exact(app: &Path, words: &[&str]) -> Result<Value, String> {
     let output = Command::new(binary())

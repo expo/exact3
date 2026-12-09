@@ -10,14 +10,14 @@ vulkan = ["naga/spv-out", "dep:spirv"]
 [dependencies]
 exact-gpu-device = { path = "../device" }
 exact-gpu-manifest = { path = "../manifest" }
-naga = { version = "=30.0.2", features = ["wgsl-in", "msl-out", "hlsl-out-if-target-windows"] }
+naga = { version = "=31.0.1", features = ["wgsl-in", "msl-out", "hlsl-out-if-target-windows"] }
 spirv = { version = "0.4", optional = true }
-naga-types = "=30.0.2"
+naga-types = "=31.0.1"
 
 [dev-dependencies]
 exact-gpu-web-fixture = { path = "../web/fixture" }
 exact-gpu-wgpu = { path = "../wgpu" }
-pollster = "0.4"
+pollster = "1"
 
 [[example]]
 name = "bake_vulkan_reading"

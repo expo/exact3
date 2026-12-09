@@ -268,11 +268,28 @@ fn catalogue_keeps_an_unkeyed_compiler_environment_read_private() {
             compiled += 1;
             let output = compile_archive(&root(), args, &inputs::compiler_loader(), None, &[])?;
             let archive = archive_path(&root(), args)?;
-            let records = archive.parent().unwrap().join("deps").read_dir().unwrap();
+            let profile = archive.parent().unwrap();
+            let mut dep_files = Vec::new();
+            if let Ok(entries) = profile.join("deps").read_dir() {
+                dep_files.extend(entries.map(|entry| entry.unwrap().path()));
+            }
+            if let Ok(pkgs) = profile.join("build").read_dir() {
+                for pkg in pkgs.flatten() {
+                    for unit in fs::read_dir(pkg.path()).into_iter().flatten().flatten() {
+                        for entry in fs::read_dir(unit.path().join("out"))
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                        {
+                            dep_files.push(entry.path());
+                        }
+                    }
+                }
+            }
             assert!(
-                records
+                dep_files
+                    .into_iter()
                     .filter_map(|record| {
-                        let record = record.unwrap().path();
                         (record.extension() == Some(std::ffi::OsStr::new("d")))
                             .then(|| fs::read_to_string(record).unwrap())
                     })

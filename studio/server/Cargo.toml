@@ -10,7 +10,7 @@ publish = false
 exact-session-host-interim = { path = "../../session/host/interim" }
 exact-session-web = { path = "../../session/web" }
 exact-studio = { path = ".." }
-getrandom = "0.3"
+getrandom = "0.4"
 rustix = { version = "1", features = ["fs"] }
 serde_json = "1"
 

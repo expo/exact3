@@ -425,6 +425,78 @@ fn grant_json(grant: &exact_grants::Grant, out: &mut String) {
             quote(name, out);
             out.push(']');
         }
+        Grant::FetchMethods { target, methods } => {
+            out.push('[');
+            quote("fetch-methods", out);
+            out.push(',');
+            match target {
+                exact_grants::FetchTarget::Origin(origin) => {
+                    out.push('[');
+                    quote("origin", out);
+                    out.push(',');
+                    quote(&origin.scheme, out);
+                    out.push(',');
+                    quote(&origin.host, out);
+                    out.push(',');
+                    out.push_str(&origin.port.to_string());
+                    out.push(']');
+                }
+                exact_grants::FetchTarget::Subdomains(origin) => {
+                    out.push('[');
+                    quote("subdomains", out);
+                    out.push(',');
+                    quote(&origin.scheme, out);
+                    out.push(',');
+                    quote(&origin.host, out);
+                    out.push(',');
+                    out.push_str(&origin.port.to_string());
+                    out.push(']');
+                }
+                exact_grants::FetchTarget::Scheme(scheme) => {
+                    out.push('[');
+                    quote("scheme", out);
+                    out.push(',');
+                    quote(scheme, out);
+                    out.push(']');
+                }
+                exact_grants::FetchTarget::LocalNetwork { loopback } => {
+                    out.push('[');
+                    quote("local-network", out);
+                    if *loopback {
+                        out.push(',');
+                        quote(exact_grants::DEVELOPMENT, out);
+                    }
+                    out.push(']');
+                }
+            }
+            out.push(',');
+            out.push('[');
+            for (idx, method) in methods.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                quote(method.as_str(), out);
+            }
+            out.push_str("]]");
+        }
+        Grant::NativeModule { module, ops } => {
+            out.push('[');
+            quote("native-module", out);
+            out.push(',');
+            quote(module, out);
+            if let Some(ops) = ops {
+                out.push(',');
+                out.push('[');
+                for (idx, op) in ops.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(',');
+                    }
+                    quote(op, out);
+                }
+                out.push(']');
+            }
+            out.push(']');
+        }
     }
 }
 

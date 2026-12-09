@@ -12,7 +12,8 @@ const tests = join(packageDir, 'tests');
 const manifest = Bun.TOML.parse(readFileSync('Cargo.toml', 'utf8'));
 const suite = process.argv[2];
 const deps = dirname(suite);
-const fingerprints = join(deps, '..', '.fingerprint');
+const fine = basename(deps) === 'out';
+const fingerprints = fine ? dirname(dirname(deps)) : join(deps, '..', '.fingerprint');
 const library = manifest.package.name.replaceAll('-', '_');
 
 function listing(exe) {
@@ -32,20 +33,26 @@ const prefix = manifest.package.name + '-';
 const extension = extname(suite);
 const suiteHash = basename(suite, extension).split('-').at(-1);
 const stamp = path => JSON.parse(readFileSync(path, 'utf8'));
-const build = stamp(join(fingerprints, prefix + suiteHash, 'test-integration-test-suite.json'));
-const candidates = readdirSync(fingerprints).filter(name => name.startsWith(prefix));
+const build = stamp(fine
+  ? join(fingerprints, suiteHash, 'fingerprint', 'test-integration-test-suite.json')
+  : join(fingerprints, prefix + suiteHash, 'test-integration-test-suite.json'));
+const candidates = fine ? readdirSync(fingerprints) : readdirSync(fingerprints).filter(name => name.startsWith(prefix));
 function siblings(name, lib = false) {
   const kind = lib ? 'lib' : 'integration-test';
   const programs = [];
   for (const dir of candidates) {
-    const path = join(fingerprints, dir, `test-${kind}-${name}.json`);
+    const path = fine
+      ? join(fingerprints, dir, 'fingerprint', `test-${kind}-${name}.json`)
+      : join(fingerprints, dir, `test-${kind}-${name}.json`);
     if (!existsSync(path)) continue;
     const other = stamp(path);
     const fields = ['rustc', 'profile', 'features', 'rustflags', 'config', 'compile_kind'];
     if (!fields.every(key => JSON.stringify(other[key]) === JSON.stringify(build[key]))) continue;
     const dependencies = build.deps.filter(dep => !lib || dep[1] !== library);
     if (JSON.stringify(dependencies) !== JSON.stringify(other.deps)) continue;
-    const exe = join(deps, name + '-' + dir.slice(prefix.length) + extension);
+    const exe = fine
+      ? join(fingerprints, dir, 'out', name + '-' + dir + extension)
+      : join(deps, name + '-' + dir.slice(prefix.length) + extension);
     if (existsSync(exe)) programs.push(exe);
   }
   assert.equal(programs.length, 1, `build the development programs together with cargo test -p ${manifest.package.name} --tests to list ${name}`);

@@ -16,7 +16,7 @@ exact-core-route = { path = "../engine/core-route" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-kernel = { path = "../kernel" }
 exact-plan = { path = "../plan" }
-png = "0.17"
+png = "0.18"
 serde_json = "1"
 tempfile = "3"
 # exact2's CPU painter is tiny-skia at this version; the pixel check compares its images exactly.

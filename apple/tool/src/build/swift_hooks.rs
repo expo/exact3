@@ -95,6 +95,7 @@ impl SwiftHooks {
         self.in_app_styled = styled;
         self.route_split = !plan.route_splits.is_empty();
         self.route_splits = window_hooks::route_split_specs(plan);
+        self.route_detents = window_hooks::route_detent_specs(plan);
         self.window_split_acceptance = navigation && development && self.route_split;
     }
 }
@@ -275,6 +276,7 @@ pub(super) struct SwiftHooks {
     pub in_app_styled: bool,
     pub route_split: bool,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
+    pub route_detents: Vec<(u32, Vec<String>)>,
     pub window_split_acceptance: bool,
     pub tier2_text: bool,
     pub tier2_stress_lab: bool,
@@ -616,6 +618,7 @@ impl SwiftHooks {
             self.resident,
             self.route_split,
             &self.route_splits,
+            &self.route_detents,
         );
         self.emit_row_recycle_hooks(out);
         if !(self.scroll && self.viewport) {
