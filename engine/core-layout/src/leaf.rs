@@ -514,10 +514,9 @@ impl super::CoreLayoutDriver {
                 self.save_meta(id);
                 let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
                 self.job.txn_set_leaf(key, Some(leaf));
-                self.nodes
-                    .find_mut(&super::slot_key(id))
-                    .unwrap()
-                    .first_line = Some(cell);
+                let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
+                meta.first_line = Some(cell);
+                meta.leaf_stale = false;
                 self.releafed.push(id);
             }
         }
@@ -579,10 +578,9 @@ impl super::CoreLayoutDriver {
                 self.save_meta(id);
                 let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
                 self.job.txn_set_leaf(key, Some(leaf));
-                self.nodes
-                    .find_mut(&super::slot_key(id))
-                    .unwrap()
-                    .first_line = Some(cell);
+                let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
+                meta.first_line = Some(cell);
+                meta.leaf_stale = false;
                 self.releafed.push(id);
             }
         }
@@ -633,10 +631,9 @@ impl super::CoreLayoutDriver {
                 self.save_meta(id);
                 let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
                 self.job.txn_set_leaf(key, Some(leaf));
-                self.nodes
-                    .find_mut(&super::slot_key(id))
-                    .unwrap()
-                    .first_line = Some(cell);
+                let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
+                meta.first_line = Some(cell);
+                meta.leaf_stale = false;
                 self.releafed.push(id);
             }
         }
@@ -651,6 +648,90 @@ pub(crate) fn enable_typography(driver: &mut super::CoreLayoutDriver) {
         Some(typography) => Rc::new(TypographicLeaf { base, typography }),
         None => Rc::new(base),
     });
+}
+
+impl super::CoreLayoutDriver {
+    fn is_fixed_text(&self, meta: &super::NodeMeta, changed: &DriverText, had_runs: bool) -> bool {
+        let definite = |v: exact_core::style_ir::StyleValue| {
+            matches!(
+                v,
+                exact_core::style_ir::StyleValue::Length(_)
+                    | exact_core::style_ir::StyleValue::Points(_)
+            )
+        };
+        // shortcut: checks direct parent baseline alignment; multi-level/contents/table baseline
+        // inheritance still uses the initial leaf's baseline, which only differs on fallback fonts.
+        let parent_baseline = meta
+            .parent
+            .and_then(|p| self.nodes.find(&super::slot_key(p)))
+            .is_some_and(|pm| pm.style.align == exact_core::style_ir::Align::Baseline);
+        !had_runs
+            && meta.kind == LayoutKind::Text
+            && !meta.is_caption
+            && definite(meta.style.width)
+            && definite(meta.style.height)
+            && meta.style.shrink() == 0.0
+            && meta.style.flex_basis == exact_core::style_ir::StyleValue::Auto
+            && meta.style.align_self == 0
+            && !parent_baseline
+            && meta.first_line.is_some()
+            && !meta.text.is_empty()
+            && !changed.is_empty()
+            && !meta.text.contains('\n')
+            && !changed.contains('\n')
+    }
+
+    pub(crate) fn apply_text_leaf(
+        &mut self,
+        id: SlotId,
+        changed: DriverText,
+        had_runs: bool,
+    ) -> Result<(), CoreFault> {
+        let meta = self.nodes.find(&super::slot_key(id)).unwrap();
+        let fixed_text = self.is_fixed_text(meta, &changed, had_runs);
+        let leaf = if !meta.is_caption && self.uses_measured_leaf(meta.kind) && !fixed_text {
+            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
+            Some((key, self.make_leaf(id, meta.kind, &meta.style, &changed)))
+        } else {
+            None
+        };
+        self.save_meta(id);
+        let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
+        meta.text = changed;
+        if let Some((key, (leaf, cell))) = leaf {
+            self.job.txn_set_leaf(key, Some(leaf));
+            meta.first_line = Some(cell);
+            meta.leaf_stale = false;
+            self.releafed.push(id);
+        } else if fixed_text {
+            meta.leaf_stale = true;
+        } else {
+            self.sync_slot_inline_text(id)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn releaf_stale_children(&mut self, parent_key: NodeKey) {
+        for child in self.job.tree().children(parent_key).to_vec() {
+            let Some(&slot) = self.key_to_slot.find(&child) else {
+                continue;
+            };
+            let Some(meta) = self.nodes.find(&super::slot_key(slot)) else {
+                continue;
+            };
+            if !meta.leaf_stale || meta.is_caption || !self.uses_measured_leaf(meta.kind) {
+                continue;
+            }
+            let (kind, style, text) = (meta.kind, meta.style.clone(), meta.text.clone());
+            self.save_meta(slot);
+            let (leaf, cell) = self.make_leaf(slot, kind, &style, &text);
+            self.job.txn_set_leaf(child, Some(leaf));
+            let meta = self.nodes.find_mut(&super::slot_key(slot)).unwrap();
+            meta.first_line = Some(cell);
+            meta.leaf_stale = false;
+            self.releafed.push(slot);
+        }
+    }
 }
 
 /// Select the extended measurement payload for a product with typography declarations.
@@ -888,5 +969,202 @@ mod tests {
             .turn(|turn| turn.set_text_runs(text_id, None))
             .unwrap();
         assert_eq!(session.layout_output(text_id).unwrap(), plain_out);
+    }
+
+    #[test]
+    fn fixed_text_skips_measurement_and_invalidates_on_change() {
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let captured = seen.clone();
+        let measure = Rc::new(move |r: &TextRequest<'_>| {
+            captured.borrow_mut().push(r.text.to_string());
+            let lines = r.text.split('\n').count().max(1) as f32;
+            let max_chars = r.text.split('\n').map(str::len).max().unwrap_or(0) as f32;
+            [max_chars * 10., 16. * lines, 14.]
+        });
+        let mut session = SessionInputs {
+            measure: Some(measure),
+            ..SessionInputs::from(1)
+        }
+        .session();
+        session.set_layout_driver(Some(crate::driver_flex_without_inline()));
+
+        let mut parent_id = SlotId::initial(0);
+        let mut text_id = SlotId::initial(0);
+        session
+            .turn(|turn| {
+                parent_id = turn.layout_node(
+                    "parent",
+                    None,
+                    LayoutKind::Container,
+                    Constraints::new(200 * 64, 100 * 64),
+                    Default::default(),
+                )?;
+                turn.set_style_value(
+                    parent_id,
+                    StylePropId::DISPLAY,
+                    Some(StyleOperand::Value(StyleValue::Display(
+                        exact_core::style_ir::Display::Flex,
+                    ))),
+                )?;
+                turn.set_style_value(
+                    parent_id,
+                    StylePropId::WIDTH,
+                    Some(StyleOperand::Value(StyleValue::Points(200.0f32.to_bits()))),
+                )?;
+                turn.set_style_value(
+                    parent_id,
+                    StylePropId::HEIGHT,
+                    Some(StyleOperand::Value(StyleValue::Points(100.0f32.to_bits()))),
+                )?;
+                text_id = turn.layout_node(
+                    "text",
+                    Some(parent_id),
+                    LayoutKind::Text,
+                    Constraints::default(),
+                    Default::default(),
+                )?;
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::WIDTH,
+                    Some(StyleOperand::Value(StyleValue::Points(80.0f32.to_bits()))),
+                )?;
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::HEIGHT,
+                    Some(StyleOperand::Value(StyleValue::Points(20.0f32.to_bits()))),
+                )?;
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::SHRINK,
+                    Some(StyleOperand::Value(StyleValue::Factor(0.0f32.to_bits()))),
+                )?;
+                turn.set_text(text_id, "100")?;
+                Ok(())
+            })
+            .unwrap();
+        let initial_out = session.layout_output(text_id).unwrap();
+        assert_eq!(initial_out.rect.width, 80 * 64);
+        assert_eq!(initial_out.rect.height, 20 * 64);
+        let calls_after_mount = seen.borrow().len();
+
+        // Single-line non-empty text update on fixed-size text skips measurement.
+        session.turn(|turn| turn.set_text(text_id, "200")).unwrap();
+        assert_eq!(
+            seen.borrow().len(),
+            calls_after_mount,
+            "fixed-size single-line text update must not re-measure"
+        );
+        assert_eq!(session.layout_output(text_id).unwrap(), initial_out);
+
+        // Changing style to auto width after a skipped leaf update invalidates and measures
+        // the latest text ("200"), not the stale initial text ("100").
+        session
+            .turn(|turn| turn.set_style_value(text_id, StylePropId::WIDTH, None))
+            .unwrap();
+        assert!(seen.borrow().len() > calls_after_mount);
+        assert_eq!(seen.borrow().last().map(String::as_str), Some("200"));
+
+        // Restoring fixed width and updating to multiline invalidates and measures.
+        session
+            .turn(|turn| {
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::WIDTH,
+                    Some(StyleOperand::Value(StyleValue::Points(80.0f32.to_bits()))),
+                )
+            })
+            .unwrap();
+        let before_multiline = seen.borrow().len();
+        session
+            .turn(|turn| turn.set_text(text_id, "line1\nline2"))
+            .unwrap();
+        assert!(seen.borrow().len() > before_multiline);
+        assert_eq!(
+            seen.borrow().last().map(String::as_str),
+            Some("line1\nline2")
+        );
+
+        // Updating back to single-line, then empty invalidates and measures.
+        session.turn(|turn| turn.set_text(text_id, "300")).unwrap();
+        let before_empty = seen.borrow().len();
+        session.turn(|turn| turn.set_text(text_id, "")).unwrap();
+        assert!(seen.borrow().len() > before_empty);
+        assert_eq!(seen.borrow().last().map(String::as_str), Some(""));
+
+        // Parent switching to baseline alignment invalidates a stale fixed-text child.
+        session.turn(|turn| turn.set_text(text_id, "400")).unwrap();
+        let before_fixed = seen.borrow().len();
+        session.turn(|turn| turn.set_text(text_id, "500")).unwrap();
+        assert_eq!(seen.borrow().len(), before_fixed);
+        session
+            .turn(|turn| {
+                turn.set_style_value(
+                    parent_id,
+                    StylePropId::ALIGN,
+                    Some(StyleOperand::Value(StyleValue::Align(
+                        exact_core::style_ir::Align::Baseline,
+                    ))),
+                )
+            })
+            .unwrap();
+        assert!(seen.borrow().len() > before_fixed);
+        assert_eq!(seen.borrow().last().map(String::as_str), Some("500"));
+
+        // Non-fixed cases must NOT skip measurement: percent width, shrinkable flex item,
+        // and non-auto flex-basis.
+        session
+            .turn(|turn| {
+                turn.set_style_value(parent_id, StylePropId::ALIGN, None)?;
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::WIDTH,
+                    Some(StyleOperand::Value(StyleValue::Percent(5000))),
+                )
+            })
+            .unwrap();
+        let before_pct = seen.borrow().len();
+        session.turn(|turn| turn.set_text(text_id, "600")).unwrap();
+        assert!(seen.borrow().len() > before_pct);
+
+        session
+            .turn(|turn| {
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::WIDTH,
+                    Some(StyleOperand::Value(StyleValue::Points(80.0f32.to_bits()))),
+                )?;
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::SHRINK,
+                    Some(StyleOperand::Value(StyleValue::Factor(1.0f32.to_bits()))),
+                )?;
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::FLEX_GROW,
+                    Some(StyleOperand::Value(StyleValue::Factor(1.0f32.to_bits()))),
+                )
+            })
+            .unwrap();
+        let before_shrink = seen.borrow().len();
+        session.turn(|turn| turn.set_text(text_id, "700")).unwrap();
+        assert!(seen.borrow().len() > before_shrink);
+
+        session
+            .turn(|turn| {
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::SHRINK,
+                    Some(StyleOperand::Value(StyleValue::Factor(0.0f32.to_bits()))),
+                )?;
+                turn.set_style_value(
+                    text_id,
+                    StylePropId::FLEX_BASIS,
+                    Some(StyleOperand::Value(StyleValue::Points(0.0f32.to_bits()))),
+                )
+            })
+            .unwrap();
+        let before_basis = seen.borrow().len();
+        session.turn(|turn| turn.set_text(text_id, "800")).unwrap();
+        assert!(seen.borrow().len() > before_basis);
     }
 }

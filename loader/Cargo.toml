@@ -17,7 +17,7 @@ exact-route = { path = "../route" }
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }
 
 [dev-dependencies]
-toml = "0.8"
+toml = "1"
 exact-engine-slice = { path = "../engine/slice" }
 exact-core-engine = { path = "../engine/core-engine" }
 exact-core-eval = { path = "../engine/core-eval" }

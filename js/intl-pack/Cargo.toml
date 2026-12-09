@@ -18,8 +18,8 @@ icu_datetime = { version = "2.3", features = ["datagen", "compiled_data"] }
 icu_datetime_data = "2.3"
 icu_decimal = { version = "2.3", features = ["datagen", "compiled_data"] }
 icu_decimal_data = "2.3"
-icu_experimental = { version = "0.6", features = ["datagen", "compiled_data"] }
-icu_experimental_data = "0.6"
+icu_experimental = { version = "0.7", features = ["datagen", "compiled_data"] }
+icu_experimental_data = "0.7"
 icu_list = { version = "2.3", features = ["datagen", "compiled_data"] }
 icu_list_data = "2.3"
 icu_locale_core = { version = "2.3", features = ["alloc", "serde"] }

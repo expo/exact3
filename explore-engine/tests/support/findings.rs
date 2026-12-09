@@ -258,7 +258,7 @@ pub fn comparisons() -> Vec<Finding> {
 }
 
 fn rows(key: &str) -> impl Iterator<Item = Finding> {
-    let table: toml::Value = include_str!("../../findings.toml").parse().unwrap();
+    let table: toml::Value = toml::from_str(include_str!("../../findings.toml")).unwrap();
     table
         .get(key)
         .and_then(toml::Value::as_array)

@@ -56,6 +56,8 @@ final class SessionView: UIView {
     var installedColourScopes = Set<UInt32>()
   #endif
   var failure: UILabel?
+  var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
+  var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
   #if CANVAS
     let canvasBudget = CanvasBackingBudget()
   #endif

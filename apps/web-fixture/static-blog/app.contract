@@ -1,0 +1,68 @@
+shape Article {
+  slug: string
+  title: string
+  summary: string
+  body: string
+}
+
+data articles: Article[] from "./articles.json"
+
+routes nav {
+  home "/" render=build HomePage
+  article "/articles/:slug" render=build pages=articles.map(a => a.slug) ArticlePage
+  notfound render=build NotFoundPage
+}
+
+component App {
+  view {
+    column {
+      outlet
+    }
+  }
+}
+
+component HomePage {
+  view {
+    main {
+      head(title="Static Blog Fixture", description="Prerendered static articles with zero JavaScript.")
+      h1("Static Blog Fixture")
+      for a in articles key=a.slug {
+        link(href=path("article", a.slug)) {
+          text(a.title)
+        }
+      }
+    }
+  }
+}
+
+component ArticlePage(slug: string) {
+  derive article = articles.find(a => a.slug == slug)
+  view {
+    match article {
+      case some(a) {
+        article {
+          head(title=a.title, description=a.summary)
+          h1(a.title)
+          text(a.body, markup="markdown")
+          link(href=path("home")) {
+            text("Back home")
+          }
+        }
+      }
+      case none {
+        main {
+          h1("Not found")
+        }
+      }
+    }
+  }
+}
+
+component NotFoundPage {
+  view {
+    main {
+      head(title="Missing")
+      h1("Page missing")
+    }
+  }
+}

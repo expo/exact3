@@ -20,4 +20,4 @@ url = "2"
 [dev-dependencies]
 tempfile = "3"
 exact-auth-test-idp = { path = "../../auth/test-idp" }
-ureq = { version = "=3.4.0", default-features = false }
+ureq = { version = "=3.5.2", default-features = false }

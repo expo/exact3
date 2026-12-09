@@ -240,6 +240,8 @@ admission! {
         ("routes.render.client", Metadata),
         ("routes.render.build", Metadata),
         ("routes.render.request", Metadata),
+        ("routes.pages", Metadata),
+        ("routes.pages_args", Metadata),
         ("routes.presentation.push", Metadata),
         ("routes.presentation.sheet", Metadata),
         ("routes.presentation.full-screen", Metadata),

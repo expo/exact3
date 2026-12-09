@@ -42,7 +42,7 @@ exact-js-value = { path = "../../js/value", optional = true }
 exact-markdown = { path = "../../markdown", optional = true }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
-base64 = { version = "0.22", optional = true }
+base64 = { version = "0.23", optional = true }
 png = { version = "0.17", optional = true }
 smol_str = "0.2.2"
 unicode-segmentation = "1.13"

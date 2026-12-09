@@ -1726,3 +1726,75 @@ agent's `state` shows the page's as `language {"lang":"ur","dir":"rtl"}`.
 phone number in Arabic text.
 
 More: docs/contract-for-agents.md (`t`, `setLocale`)
+
+## data: typed build-time static data from `.json`, `.md`, or `.txt`
+names: static-data, from, fixture-data
+
+Top-level `data <name>: <Type> from "./path"` reads a relative `.json`, `.md`, or `.txt` file
+inside the app or package root at compile time (<= 16 MiB), validates JSON strictly against
+Contract `shape`, `enum`, `T?`, `T[]`/`T[N]`, and `where` refinements (refusing unknown and
+duplicate keys with exact JSON Pointer diagnostics), and lowers with zero new opcodes and no
+JavaScript runtime (`LLP 1234`).
+
+- Import across `.contract` files with `use items from "./catalog.contract"`.
+- Combine with `render=build pages=items.map(i => i.slug)` to prerender 0-JS static web pages (`contract vocab pages`).
+- `.md` and `.txt` bind `string` (or `where !isEmpty` string); on `!live` static pages, `text(a.body, markup="markdown")` settles at build time with 0 B JS.
+
+More: docs/recipes/shipped-data.md (`web/AUTHORING.md`)
+
+## pages: data-driven static route prerendering (`render=build pages=…`)
+names: prerender, static-pages, ssg, static-routes
+
+On a single-parameter `render=build` route, `pages=<expr>` accepts a pure compile-time `string[]`
+expression (over literals, `fn`, and `data` bindings), evaluated once at compile time (`LLP 1235`).
+`exact --static-web build` emits `<prefix>/<slug>/index.html` for every enumerated slug, supports
+`"web_host": "exact-path"`, settles per-page Markdown with 0 B JS on stateless pages, and enforces
+closed-domain routing so unenumerated slugs fall through to `notfound` / `404.html` identically
+across Rust and Web.
+
+```contract
+routes nav {
+  home "/" render=build HomePage
+  article "/articles/:slug" render=build pages=["intro", "guide"] ArticlePage
+  notfound render=build NotFoundPage
+}
+
+component App {
+  view {
+    column {
+      outlet
+    }
+  }
+}
+
+component HomePage {
+  view {
+    main {
+      link(href=path("article", "intro")) { text("Intro") }
+    }
+  }
+}
+
+component ArticlePage(slug: string) {
+  view {
+    article {
+      h1(slug)
+    }
+  }
+}
+
+component NotFoundPage {
+  view {
+    main {
+      h1("Missing")
+    }
+  }
+}
+```
+
+- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates,
+  collisions with literal routes or redirects, and values exceeding 4,096 per route / 16,384 per app.
+- Recorded builds with `--previous` enforce URL continuity (`web.url-continuity`): add a `redirect`
+  before removing a previously published slug.
+
+More: web/AUTHORING.md (`docs/recipes/website.md`)

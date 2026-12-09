@@ -48,6 +48,15 @@ impl BlobBuilder {
         Self::default()
     }
 
+    pub fn register_marker(&mut self, marker: DataMarkerInfo) {
+        let hash = marker.id.hashed().to_bytes();
+        self.markers.entry(hash).or_insert_with(|| MarkerAccum {
+            checksum: None,
+            is_singleton: marker.is_singleton,
+            entries: BTreeMap::new(),
+        });
+    }
+
     pub fn insert_entry(
         &mut self,
         marker: DataMarkerInfo,

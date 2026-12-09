@@ -126,6 +126,46 @@ func measurementCorpus(_ measure: TextMeasurement, rightToLeft: Bool = false) ->
       differences.append("tracking transition \(index): \(actual) vs \(expected)")
     }
   }
+  #if TYPOGRAPHY
+    let tabularTexts = [
+      "$1,234.56", "+12.5%", "-0.00", "99:59", "0123456789.,+-:%$", "AV", "To", "1. 2",
+    ]
+    for size: Float in [13, 24] {
+      for lineHeight: Float? in [nil, size * 1.4] {
+        for text in tabularTexts {
+          var style = ExactSceneResolvedStyle()
+          style.size = size
+          style.weight = 400
+          style.numeric = SceneKernelFontVariantNumeric.tabularnums.rawValue
+          let bytes = Array(text.utf8)
+          var run = ExactSceneMeasureRun(
+            style: style, text_offset: 0, text_count: UInt32(bytes.count))
+          var p = ExactSceneMeasureParagraph()
+          p.strut = style
+          if let lineHeight {
+            p.strut.line_height_set = 1
+            p.strut.line_height = lineHeight
+          }
+          var natural = ExactSceneMetrics()
+          referenceStyledText(&run, 1, &p, bytes, bytes.count, .infinity, &natural)
+          for width in [
+            Float.infinity, max(0, natural.width - 1), natural.width, natural.width + 8,
+          ] {
+            var actual = ExactSceneMetrics()
+            var expected = ExactSceneMetrics()
+            measure(&run, 1, &p, bytes, bytes.count, width, &actual)
+            referenceStyledText(&run, 1, &p, bytes, bytes.count, width, &expected)
+            cases += 1
+            if !equalMetrics(actual, expected) {
+              differences.append(
+                "tabular \(size) lh \(String(describing: lineHeight)) \"\(text)\" w \(width): \(actual) vs \(expected)"
+              )
+            }
+          }
+        }
+      }
+    }
+  #endif
   return ["cases": cases, "differences": differences]
 }
 

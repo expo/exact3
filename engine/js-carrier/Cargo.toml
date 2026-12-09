@@ -30,5 +30,5 @@ exact-engine-origin = { path = "../origin" }
 exact-origin-start = { path = "../origin-start" }
 exact-partition-writer = { path = "../partition-writer" }
 exact-store-file-host = { path = "../../store/file-host" }
-ureq = { version = "=3.4.0", default-features = false }
+ureq = { version = "=3.5.2", default-features = false }
 url = "2"

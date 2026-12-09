@@ -21,7 +21,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(
 [dev-dependencies]
 exact-session = { path = "../../session" }
 tempfile = "3"
-toml = "0.8"
+toml = "1"
 serde_json = "1"
 exact-core-engine = { path = "../core-engine", features = ["development", "canvas-draw"] }
 exact-core-plan = { path = "../core-plan" }

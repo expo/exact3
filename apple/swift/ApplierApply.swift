@@ -246,8 +246,10 @@ extension SessionView {
       defer { departingLayers.removeAll() }
     #endif
     #if APPEARANCE
-      for id in revision.raising
+      var tierChanged: [UInt32] = []
+      for id in revision.raising + movedChildren
       where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view) {
+        tierChanged.append(id)
         replaced.append(id)
         geometry.append(id)
       }
@@ -269,6 +271,9 @@ extension SessionView {
       if let session { snapshot.publishNativeInputs(session) }
     #endif
     var touched = Set(revision.nodes.map(\.node))
+    #if APPEARANCE
+      touched.formUnion(tierChanged)
+    #endif
     touched.formUnion(revision.presented)
     addVectorTouched(&touched, revision, snapshot)
     addGlyphTextTouched(&touched, revision)
@@ -341,7 +346,8 @@ extension SessionView {
     #else
       let entryScope: [UInt32] = []
     #endif
-    let frames = whole ? snapshot.all : snapshot.subtree(geometry)
+    let replacedSet = Set(replaced)
+    let frames = whole ? snapshot.all : geometryFrames(geometry, replaced: replacedSet, snapshot)
     if !whole {
       containers.formUnion(
         (replaced + reordered + entryScope).compactMap { placement($0)?.0 }.map {
@@ -407,6 +413,8 @@ extension SessionView {
       }
     }
     let (frameSet, orderSet, tailSet) = (Set(frames), Set(ordered), Set(tailOrdered))
+    orderIndex = [:]
+    orderKeeps.removeAll(keepingCapacity: true)
     var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
     for id in mountOrder(ordered + tailOrdered + frames)
     where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
@@ -420,6 +428,7 @@ extension SessionView {
         {
           worked("ordered", id)
           parent.bringSubviewToFront(outlet)
+          self.reordered(parent)
         }
       #endif
       let mountedTarget = mount(
@@ -438,6 +447,8 @@ extension SessionView {
         }
       #endif
     }
+    orderIndex = nil
+    orderKeeps.removeAll(keepingCapacity: true)
     #if SCROLL || NOTES
       for id in scrolls { (views[id] as? UIScrollView).map(refresh) }
     #endif
@@ -588,6 +599,22 @@ extension SessionView {
     guard let snapshot = snapshot else { return }
     let size = snapshot.scrollExtent(UInt32(scroll.tag))
     if scroll.contentSize != size { scroll.contentSize = size }
+  }
+  private func geometryFrames(
+    _ roots: [UInt32], replaced: Set<UInt32>, _ snapshot: Snapshot
+  ) -> [UInt32] {
+    var out: [UInt32] = []
+    var seen = Set<UInt32>()
+    var stack = Array(roots.reversed())
+    while let id = stack.popLast() {
+      if !seen.insert(id).inserted { continue }
+      out.append(id)
+      // Moving an existing UIView's frame moves its subviews; recurse only into viewless or replaced nodes.
+      if views[id] == nil || replaced.contains(id) {
+        stack.append(contentsOf: snapshot.children(id).reversed())
+      }
+    }
+    return out
   }
   func remove(_ id: UInt32) {
     #if IMAGES
@@ -823,6 +850,72 @@ extension SessionView {
     else { return }
     parent.insertSublayer(layer, below: upper)
   }
+  private func position(
+    _ item: AnyObject, in container: AnyObject, _ children: @autoclosure () -> [AnyObject]
+  ) -> Int? {
+    guard orderIndex != nil else { return children().firstIndex { $0 === item } }
+    let key = ObjectIdentifier(container)
+    if orderIndex?[key] == nil {
+      var index = [ObjectIdentifier: Int]()
+      for (i, child) in children().enumerated() { index[ObjectIdentifier(child)] = i }
+      orderIndex?[key] = index
+    }
+    return orderIndex?[key]?[ObjectIdentifier(item)]
+  }
+  private func keeping(_ target: UIView) -> Set<ObjectIdentifier> {
+    let key = ObjectIdentifier(target)
+    if let held = orderKeeps[key] { return held }
+    let roots = target === self ? mountedRoots : (snapshot?.children(UInt32(target.tag)) ?? [])
+    #if APPEARANCE
+      if !paintOrderNodes.isEmpty && roots.contains(where: paintOrderNodes.contains) {
+        orderKeeps[key] = []
+        return []
+      }
+    #endif
+    var at = [ObjectIdentifier: Int]()
+    for (i, l) in (target.layer.sublayers ?? []).enumerated() { at[ObjectIdentifier(l)] = i }
+    var placed: [(ObjectIdentifier, Int)] = []
+    var pending = Array(roots.reversed())
+    while let id = pending.popLast() {
+      var layer = views[id]?.layer
+      if layer == nil {
+        #if APPEARANCE
+          layer = layers[id]
+        #endif
+        pending.append(contentsOf: (snapshot?.children(id) ?? []).reversed())
+      }
+      if let layer, let i = at[ObjectIdentifier(layer)] {
+        placed.append((ObjectIdentifier(layer), i))
+      }
+    }
+    var (tails, ends, before) = ([Int](), [Int](), [Int](repeating: -1, count: placed.count))
+    for (k, (_, p)) in placed.enumerated() {
+      var (lo, hi) = (0, tails.count)
+      while lo < hi {
+        let mid = (lo + hi) / 2
+        if tails[mid] < p { lo = mid + 1 } else { hi = mid }
+      }
+      if lo > 0 { before[k] = ends[lo - 1] }
+      if lo == tails.count {
+        tails.append(p)
+        ends.append(k)
+      } else {
+        (tails[lo], ends[lo]) = (p, k)
+      }
+    }
+    var keep = Set<ObjectIdentifier>()
+    var k = ends.last ?? -1
+    while k >= 0 {
+      keep.insert(placed[k].0)
+      k = before[k]
+    }
+    orderKeeps[key] = keep
+    return keep
+  }
+  private func reordered(_ view: UIView) {
+    orderIndex?[ObjectIdentifier(view)] = nil
+    orderIndex?[ObjectIdentifier(view.layer)] = nil
+  }
   func mount(_ id: UInt32, ordering: Bool = true, framing: Bool = true) {
     var (lv, ll) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
     _ = mount(
@@ -835,10 +928,14 @@ extension SessionView {
   ) -> UIView? {
     guard let (target, frame) = placement(id) else { return nil }
     let key = ObjectIdentifier(target)
-    func behind<T: AnyObject>(_ item: T, _ prev: T?, _ list: [T]) -> Bool {
-      guard let prev else { return list.first !== item }
-      guard let i = list.firstIndex(where: { $0 === item }),
-        let p = list.firstIndex(where: { $0 === prev })
+    var moved = false
+    func behind(
+      _ item: AnyObject, _ prev: AnyObject?, in container: AnyObject,
+      _ list: @autoclosure () -> [AnyObject]
+    ) -> Bool {
+      guard let prev else { return position(item, in: container, list()) != 0 }
+      guard let i = position(item, in: container, list()),
+        let p = position(prev, in: container, list())
       else { return true }
       return i <= p
     }
@@ -849,10 +946,16 @@ extension SessionView {
       if tail && !skipOrder {
         worked("parented", id)
         target.addSubview(object)
+        reordered(target)
+        moved = true
       } else if ordering && !skipOrder {
         let (prev, prevL) = (lastView[key], lastLayer[key])
-        if object.superview !== target || behind(object, prev, target.subviews)
-          || (prevL != nil && behind(object.layer, prevL, target.layer.sublayers ?? []))
+        let keeps = object.superview === target && orderIndex != nil ? keeping(target) : []
+        if !keeps.contains(ObjectIdentifier(object.layer))
+          && (!keeps.isEmpty || object.superview !== target
+            || behind(object, prev, in: target, target.subviews)
+            || (prevL != nil
+              && behind(object.layer, prevL, in: target.layer, target.layer.sublayers ?? [])))
         {
           worked("parented", id)
           if let prev {
@@ -863,11 +966,15 @@ extension SessionView {
           if let prevL, prevL !== prev?.layer, prevL.superlayer === target.layer {
             target.layer.insertSublayer(object.layer, above: prevL)
           }
+          reordered(target)
+          moved = true
         }
         (lastView[key], lastLayer[key]) = (object, object.layer)
       } else if object.superview !== target {
         worked("parented", id)
         target.addSubview(object)
+        reordered(target)
+        moved = true
       }
       if framing {
         worked("framed", id)
@@ -878,22 +985,31 @@ extension SessionView {
     #if APPEARANCE
       if let layer = layers[id] {
         if let view = views[id] {
-          placeLayer(layer, below: view.layer, in: target.layer)
+          if moved || layer.superlayer !== target.layer {
+            placeLayer(layer, below: view.layer, in: target.layer)
+            reordered(target)
+          }
         } else if tail && !skipOrder {
           target.layer.addSublayer(layer)
+          reordered(target)
         } else if ordering {
           let prevL = lastLayer[key]
-          if layer.superlayer !== target.layer || behind(layer, prevL, target.layer.sublayers ?? [])
+          let keeps = layer.superlayer === target.layer && orderIndex != nil ? keeping(target) : []
+          if !keeps.contains(ObjectIdentifier(layer))
+            && (!keeps.isEmpty || layer.superlayer !== target.layer
+              || behind(layer, prevL, in: target.layer, target.layer.sublayers ?? []))
           {
             if let prevL, prevL.superlayer === target.layer {
               target.layer.insertSublayer(layer, above: prevL)
             } else {
               target.layer.insertSublayer(layer, at: 0)
             }
+            reordered(target)
           }
           lastLayer[key] = layer
         } else if layer.superlayer !== target.layer {
           target.layer.addSublayer(layer)
+          reordered(target)
         }
         frameLayer(layer, frame)
       }

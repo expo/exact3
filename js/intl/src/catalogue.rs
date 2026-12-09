@@ -471,8 +471,8 @@ impl IntlCatalogue {
             let locale = parse_locale(locale_tag)?;
             let mut opts = RelativeTimeFormatterOptions::default();
             opts.numeric = match numeric {
-                RelativeNumeric::Always => RtNumeric::Always,
-                RelativeNumeric::Auto => RtNumeric::Auto,
+                RelativeNumeric::Always => Some(RtNumeric::Always),
+                RelativeNumeric::Auto => Some(RtNumeric::Auto),
             };
             let rtf = build_relative_formatter(&self.provider, &locale, unit, width, opts)?;
             self.relatives.insert(key.clone(), rtf);
