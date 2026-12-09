@@ -487,29 +487,32 @@ fn compare_cases(dir: &std::path::Path, labels: &[impl AsRef<str>]) {
 fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
     std::fs::create_dir_all(dir).unwrap();
     let emitted = crate::emit::emit(plan, false, false).unwrap();
-    let (mut host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
-    let tree = host.runner_mut().document_tree().unwrap();
-    let (document, _) =
-        exact_web::document::project_tree(&tree, host.runner(), Default::default()).unwrap();
-    assert_eq!(document.root, host.document().unwrap().root);
+    let mut runner = exact_runner::Runner::boot(
+        plan.clone(),
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
     for (name, value) in [
         ("app.js", emitted.js),
         ("paint.js", emitted.paint),
         ("app.css", emitted.css),
         ("names.js", emitted.names),
-        ("rust.html", document.root),
+        ("rust.html", String::new()),
     ] {
         std::fs::write(dir.join(name), value).unwrap();
     }
     let mut snapshots = Vec::new();
     for action in steps {
-        let kernel = host.runner().kernel();
+        let kernel = runner.kernel();
         let id = kernel
             .node_by_key(kernel.find_by_test_id(action)[0])
             .unwrap()
             .id;
-        host.dispatch(id, exact_runner::Event::Press);
-        let kernel = host.runner().kernel();
+        runner.dispatch(id, exact_runner::Event::Press).unwrap();
+        let kernel = runner.kernel();
         let isolation: BTreeMap<_, _> = kernel
             .paint_order()
             .into_iter()

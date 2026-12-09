@@ -23,7 +23,3 @@ exact-runner = { path = "../../runner" }
 exact-web = { path = "../web" }
 exact-web-capabilities = { path = "../web-capabilities" }
 serde_json = "1.0"
-
-[dev-dependencies]
-# Two emitter tests compare the emitted page with the native reference host.
-exact-web = { path = "../web", features = ["reference-host"] }

@@ -53,7 +53,15 @@ pub fn atom_faces(json: &str) -> String {
         for key in ["color", "backgroundColor"] {
             if let Some(Value::String(text)) = face.get_mut(key) {
                 let mut css = String::new();
-                if let Some(color) = exact_runner::decorations::face_color(text) {
+                let trimmed = text.trim();
+                let color = (!trimmed.is_empty())
+                    .then(|| {
+                        exact_kernel::ColorValue::parse_light_dark(trimmed).or_else(|| {
+                            exact_kernel::Color::parse(trimmed).map(exact_kernel::ColorValue::Fixed)
+                        })
+                    })
+                    .flatten();
+                if let Some(color) = color {
                     exact_kernel::gradient::color_css(&mut css, color);
                 }
                 *text = css;

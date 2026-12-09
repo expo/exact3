@@ -1,12 +1,9 @@
 //! Build-time DOM and CSS rules, without the native reference host.
 
-use exact_plan::Plan;
-use exact_runner::{DataSource, Runner};
-
 #[path = "host/fonts.rs"]
 pub mod fonts;
 use fonts::font_names;
-#[path = "document.rs"]
+#[path = "document_url.rs"]
 pub mod document;
 #[path = "element.rs"]
 mod element;

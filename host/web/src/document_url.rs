@@ -219,3 +219,13 @@ fn percent_decoded(host: &str) -> String {
     }
     String::from_utf8(out).unwrap_or_default()
 }
+
+/// Read a `dataset` JSON object row (`{"key":"val",...}`) into `(word, value)` pairs.
+pub fn dataset(json: &str) -> Vec<(String, String)> {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    map.into_iter()
+        .filter_map(|(k, v)| Some((k, v.as_str()?.to_owned())))
+        .collect()
+}

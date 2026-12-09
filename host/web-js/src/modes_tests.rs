@@ -623,15 +623,22 @@ fn a_mode_boundarys_implied_colour_is_not_authored() {
     .unwrap();
     let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    let (mut host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
-    let said = |host: &exact_web::Host<()>, id: &str| {
-        let kernel = host.runner().kernel();
+    let mut runner = exact_runner::Runner::boot(
+        plan,
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let said = |runner: &exact_runner::Runner<()>, id: &str| {
+        let kernel = runner.kernel();
         let key = kernel.find_by_test_id(id)[0];
         kernel.node_by_key(key).unwrap().symbol_color_said()
     };
-    assert!(said(&host, "beside"));
+    assert!(said(&runner, "beside"));
     assert!(
-        !said(&host, "under"),
+        !said(&runner, "under"),
         "the boundary's implied row is no author's"
     );
     // A boundary whose own bound colour clears, or takes a value the row
@@ -649,16 +656,16 @@ fn a_mode_boundarys_implied_colour_is_not_authored() {
         "unset",
     ];
     assert!(
-        !said(&host, "bound-under"),
+        !said(&runner, "bound-under"),
         "inherit at boot: its implied row"
     );
     for v in steps {
         let button = {
-            let kernel = host.runner().kernel();
+            let kernel = runner.kernel();
             kernel.node_by_key(kernel.find_by_test_id(v)[0]).unwrap().id
         };
-        host.dispatch(button, exact_runner::Event::Press);
-        assert_eq!(said(&host, "bound-under"), written(v), "after {v}");
+        runner.dispatch(button, exact_runner::Event::Press).unwrap();
+        assert_eq!(said(&runner, "bound-under"), written(v), "after {v}");
     }
 }
 

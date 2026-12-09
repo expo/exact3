@@ -12,12 +12,6 @@ line_pattern = 'state to = '
 reason = "Invented recipient addresses exercise list construction."
 
 [[exemption]]
-path = "host/web/src/document.rs"
-category = "email"
-line_pattern = 'mailto:'
-reason = "A synthetic mail link exercises URL handling."
-
-[[exemption]]
 path = "markdown/tests/commands/mod.rs"
 category = "email"
 line_pattern = 'mailto:'

@@ -550,27 +550,6 @@ pub fn keyframes_css(a: &exact_motion::animation::Animation, press: bool) -> Str
     out
 }
 
-/// Send each `@keyframes` rule `style`'s animations name, and its exit's,
-/// that the page lacks (`sent`), once, by name (LLP 1055 D7).
-#[cfg(any(test, feature = "reference-host"))]
-pub(crate) fn send_keyframes(
-    sent: &mut exact_kernel::SortedSet<String>,
-    style: &StyleProps,
-    batch: &mut crate::batch::Batch,
-) {
-    let Some(link) = crate::link::linked().animations else {
-        return;
-    };
-    let press = press_composes(style);
-    for a in style.animation.0.iter().chain(&style.rare.exit_animation.0) {
-        let name = (link.name)(a, press);
-        if !sent.contains(&name) {
-            batch.keyframes(&name, &(link.body)(a, press));
-            sent.insert(name);
-        }
-    }
-}
-
 /// An `animation` list as CSS, naming [`keyframes_name`]'s rules.
 pub fn animations_css(a: &exact_motion::animation::Animations, press: bool) -> String {
     a.css_named(&|a| std::borrow::Cow::Owned(keyframes_name(a, press)))
@@ -797,14 +776,6 @@ fn dashed(out: &mut String, name: &str) {
         }
         out.push_str(word);
     }
-}
-
-/// Colour `c` as CSS, as a colour row writes it.
-#[cfg(any(test, feature = "reference-host"))]
-pub(crate) fn colour(c: exact_kernel::ColorValue) -> String {
-    let mut out = String::new();
-    declared(&mut out, StyleId::TextColor, &RowValue::ColorValue(c));
-    out
 }
 
 fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {

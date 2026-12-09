@@ -99,10 +99,7 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
                 "/",
             )
             .unwrap();
-            let doc = exact_web::document::project_for_js(&runner).unwrap();
             if value == "[1]" || value == "stack(nav)" {
-                assert!(doc.hero_image.is_some(), "{source}: {}", doc.root);
-                assert!(!doc.root.contains("loading=\"lazy\""), "{}", doc.root);
                 assert!(
                     !generated.js.contains("\"loading\",\"lazy\""),
                     "{}",
@@ -114,8 +111,6 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
                 prepared,
                 classifications,
                 generated.css,
-                doc.root,
-                doc.hero_image,
                 exact_runner::uses(runner.plan()),
             ));
         }
