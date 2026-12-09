@@ -677,4 +677,161 @@ fn seeded_fast_path_hazards_are_refused() {
             }
         }
     }
+
+    // 5. Certified word shaping cache (full hit, partial hit with unseen words,
+    //    intra-word GSUB `12:30` calt colon / `office` / `AV` / hyphenated words,
+    //    and multi-script BiDi/JA/KO/AR/HE/HI samples) must match uncached Core
+    //    Text bit-for-bit, including identical `unsafe_to_break` safety bits.
+    let word_samples: &[(Direction, &str)] = &[
+        (
+            Direction::Ltr,
+            "Exact shapes every paragraph once through Core Text and reflows across widths in pure Rust with deterministic CSS line breaking and zero per-frame Core Text calls.",
+        ),
+        (
+            Direction::Ltr,
+            "When you drag the width slider at 12:30 in the office or sweep AV width-independent layouts at 60 to 120 Hz, Core Text shapes every unseen word cleanly.",
+        ),
+        (
+            Direction::Ltr,
+            "Exact shapes every paragraph at 12:30 in the office with AV width-independent layouts and zero per-frame Core Text calls.",
+        ),
+        (
+            Direction::Ltr,
+            "Mixed bidirectional prose: Hello مرحبا שלום 世界 12345 — Emoji 🚀🎨📱 measured at 15pt across live widths without re-shaping.",
+        ),
+        (
+            Direction::Ltr,
+            "日本語の段落も禁則処理と約物の詰めを含めて、幅が変わるたびに再シェイプせず高速に折り返されます。長い文書でもスムーズに再配置できます。",
+        ),
+        (
+            Direction::Ltr,
+            "한국어 문단도 음절 경계와 단어 간격을 유지하면서 다양한 화면 너비에 맞춰 즉시 재배치됩니다. 긴 문서에서도 일정한 성능을 유지합니다.",
+        ),
+        (
+            Direction::Rtl,
+            "يدعم المحرك تشكيل النصوص العربية من اليمين إلى اليسار مع الحركات والروابط بدقة كاملة عند تغيير العرض دون إعادة التشكيل.",
+        ),
+        (
+            Direction::Rtl,
+            "טקסט בעברית מוצג מימין לשמאל עם סידור דו-כיווני מדויק גם כאשר משלבים מספרים ומילים באנגלית 2026 בכל רוחב עמודה.",
+        ),
+        (
+            Direction::Ltr,
+            "देवनागरी लिपि में संयुक्त अक्षर और मात्राएँ सही स्थान पर बैठती हैं और चौड़ाई बदलने पर तुरंत पुनः व्यवस्थित होती हैं।",
+        ),
+    ];
+    let mut cached_shaper = CoreTextShaper::default();
+    // Run 2 rounds so round 1 populates & partial-hits caches and round 2 hits 100%.
+    for round in 0..2 {
+        for &(dir, text) in word_samples {
+            let mut fresh = CoreTextShaper::default();
+            let styles = [TextStyle {
+                font: FontStyle {
+                    size: 16.,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }];
+            let settings = Settings {
+                width: LayoutUnit::from_f64(260., Rounding::Trunc).unwrap(),
+                direction: dir,
+                ..Default::default()
+            };
+            let items = Items::plain(text);
+            let p_cached =
+                Prepared::new(&items, &styles, settings.clone(), &mut cached_shaper).unwrap();
+            let p_fresh = Prepared::new(&items, &styles, settings, &mut fresh).unwrap();
+            assert_eq!(
+                p_cached.runs.len(),
+                p_fresh.runs.len(),
+                "round {round} run count mismatch on {text:?}"
+            );
+            for (cc, cf) in p_cached.runs.iter().zip(p_fresh.runs.iter()) {
+                compare_runs(&cc.glyphs, &cf.glyphs).unwrap_or_else(|why| {
+                    panic!(
+                        "round {round} word_cache diverged on {:?}: {why}",
+                        &p_cached.flow.text[cc.run.bytes.clone()]
+                    )
+                });
+                // Verify safety boundaries match fresh certification identically.
+                for byte in cc.run.bytes.clone() {
+                    if p_cached.flow.text.is_char_boundary(byte) {
+                        assert_eq!(
+                            cc.safe_at(byte),
+                            cf.safe_at(byte),
+                            "round {round} safe_at({byte}) diverged on {:?}",
+                            &p_cached.flow.text[cc.run.bytes.clone()]
+                        );
+                    }
+                }
+            }
+            let l_cached = p_cached.layout(&mut cached_shaper, None);
+            let l_fresh = p_fresh.layout(&mut fresh, None);
+            assert_eq!(
+                l_cached.len(),
+                l_fresh.len(),
+                "round {round} line count diverged on {text:?}"
+            );
+            for (lc, lf) in l_cached.iter().zip(l_fresh.iter()) {
+                assert_eq!(lc.bytes, lf.bytes);
+                assert_eq!(lc.source, lf.source);
+                assert_eq!(lc.used, lf.used);
+                assert_eq!(lc.height, lf.height);
+                assert_eq!(lc.baseline, lf.baseline);
+                assert_eq!(lc.glyphs.len(), lf.glyphs.len());
+                for (gc, gf) in lc.glyphs.iter().zip(lf.glyphs.iter()) {
+                    assert_eq!(gc.inline, gf.inline);
+                    assert_eq!(gc.baseline, gf.baseline);
+                    assert_eq!(gc.source, gf.source);
+                    assert_eq!(
+                        cached_shaper.fonts.font(gc.font).postscript_name(),
+                        fresh.fonts.font(gf.font).postscript_name()
+                    );
+                    compare_runs(
+                        std::slice::from_ref(&gc.glyph),
+                        std::slice::from_ref(&gf.glyph),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    // Seed a mutant that replaces the `calt`-substituted colon in `"12:30"` with
+    // the default colon glyph ID; our oracle must refuse it.
+    let calt_text = "Time 12:30 now";
+    let calt_run = cached_shaper.shape(&ShapeRequest {
+        paragraph: calt_text,
+        shared: None,
+        context: 0..calt_text.len(),
+        target: 0..calt_text.len(),
+        font: FontId(0).at_size(16.),
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: Lang(0),
+    });
+    let colon_run = cached_shaper.shape(&ShapeRequest {
+        paragraph: ":",
+        shared: None,
+        context: 0..1,
+        target: 0..1,
+        font: FontId(0).at_size(16.),
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: Lang(0),
+    });
+    let mut seeded_calt = calt_run.glyphs.to_vec();
+    let colon_pos = calt_text.find(':').unwrap() as u32;
+    let colon_g = seeded_calt
+        .iter_mut()
+        .find(|g| g.cluster == colon_pos)
+        .unwrap();
+    if colon_g.id != colon_run.glyphs[0].id {
+        colon_g.id = colon_run.glyphs[0].id;
+        assert!(
+            compare_runs(&seeded_calt, &calt_run.glyphs).is_err(),
+            "oracle must refuse un-substituted calt colon in 12:30"
+        );
+    }
 }

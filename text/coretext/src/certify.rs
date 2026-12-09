@@ -372,7 +372,7 @@ pub(crate) fn analyze_raw_tables_with_hyphen(
 
 /// Looks up the glyph ID of Unicode scalar `cp` from a font's `cmap` table
 /// (Unicode BMP format 4 or full-repertoire format 12).
-fn cmap_gid(data: &[u8], cp: u32) -> Option<CGGlyph> {
+pub(crate) fn cmap_gid(data: &[u8], cp: u32) -> Option<CGGlyph> {
     let num_tables = u16_be(data, 2)? as usize;
     for i in 0..num_tables {
         let rec = 4 + i * 8;

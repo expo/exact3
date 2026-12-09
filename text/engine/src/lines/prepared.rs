@@ -110,9 +110,17 @@ pub struct PreparedCore {
     pub joining: Joining,
     pub shaper_caps: ShaperCapabilities,
     /// True iff every break boundary in this paragraph satisfies the proven
-    /// Wave 9 simple-LTR invariants and `LineSource::Cached` under `shaper_caps`
-    /// (`LLP 1186.004` D1/D2).
+    /// plain cached LTR/pure-RTL invariants under `shaper_caps` (`LLP 1186.004` D1/D2).
     pub all_breaks_prefix_exact: bool,
+    /// True iff every non-emergency break boundary (`Soft | Forced | End`) and
+    /// paragraph start satisfies the proven plain cached LTR/pure-RTL invariants.
+    pub(crate) soft_breaks_prefix_exact: bool,
+    /// True iff paragraph-level invariants hold for per-line O(1) prefix walking
+    /// (single style, plain text without boxes/tabs/edges/shy/justify, uniform
+    /// base level `0` or pure-RTL `1`).
+    pub(crate) plain_prefix_header: bool,
+    /// True iff at least one run belongs to a cursive joining script (`Arabic`, etc.).
+    pub(crate) has_joining_runs: bool,
     pub(crate) estimated_heap_bytes: u32,
     pub tab_size: f64,
     pub(super) prefix: Vec<f64>,
@@ -224,8 +232,9 @@ impl PreparedCore {
             && (!separated || !settings.applies(PlaceRule::OverflowingWord))
     }
 
+    #[inline(always)]
     pub(super) fn allowed_with(&self, b: &BreakPoint, joining: Joining) -> bool {
-        if joining != Joining::WholeRun {
+        if joining != Joining::WholeRun || !self.has_joining_runs {
             return true;
         }
         let byte = b.byte();

@@ -65,26 +65,66 @@ pub struct TightWidthNeedsShaper;
 
 struct ScanSummary {
     last_idx: usize,
+    last_end: usize,
     last_used: f64,
     choice_count: usize,
     has_earlier: bool,
     wrap_newline: bool,
 }
 
+#[inline(always)]
+pub(super) fn advance_cell(flow: &Flow, cursor: &mut usize, byte: usize) -> usize {
+    let cells = &flow.cells;
+    if flow.text.len() == cells.len() {
+        let idx = byte.min(cells.len());
+        *cursor = idx;
+        return idx;
+    }
+    let mut i = *cursor;
+    while i < cells.len() && cells[i].byte() < byte {
+        i += 1;
+    }
+    *cursor = i;
+    i
+}
+
 /// Zero-alloc single-pass candidate scan sharing `Measure::through` and
 /// `classify_candidate` with `LineJob::candidate` (`P11`).
-fn scan_summary(p: PreparedRef<'_>, start: usize, origin: f64, width: f64) -> ScanSummary {
+fn scan_summary_from(
+    p: PreparedRef<'_>,
+    start: usize,
+    break_hint: usize,
+    origin: f64,
+    width: f64,
+) -> ScanSummary {
     let byte = p.flow.byte(start);
-    let mut next = p.next_filtered_break(p.breaks.partition_point(|b| b.byte() <= byte), p.filter);
+    let mut next = if break_hint < p.breaks.len()
+        && p.breaks[break_hint].byte() > byte
+        && (break_hint == 0 || p.breaks[break_hint - 1].byte() <= byte)
+    {
+        p.next_filtered_break(break_hint, p.filter)
+    } else {
+        p.next_filtered_break(p.breaks.partition_point(|b| b.byte() <= byte), p.filter)
+    };
     let leading = p.leading(start);
+    let mut cell_cursor = start;
     let mut measure = Measure::new(p, start, origin);
     let mut budget = Budget::new(u32::MAX);
+    let plain_measure = p.tabs().is_empty()
+        && p.edge_prefix().is_empty()
+        && p.spaced_hyphens().is_empty()
+        && !p.flow.has_place
+        && p.itemization.boxes.is_empty();
+    let measure_start = measure.start;
+    let prefix_start = p.prefix[measure_start];
     let mut first_reg = None;
     let mut last_reg = None;
+    let mut last_reg_end = start;
     let mut reg_count = 0usize;
     let mut last_reg_used = 0.0f64;
     let mut first_emg = None;
     let mut last_emg = None;
+    let mut last_emg_end = start;
     let mut emg_count = 0usize;
     let mut last_emg_used = 0.0f64;
     let wrap_newline = loop {
@@ -93,7 +133,7 @@ fn scan_summary(p: PreparedRef<'_>, start: usize, origin: f64, width: f64) -> Sc
             next += 1;
             continue;
         };
-        let end = p.flow.index(b.byte());
+        let end = advance_cell(&p.flow, &mut cell_cursor, b.byte());
         let i = next;
         if (end <= leading && matches!(b.kind, BreakKind::Emergency | BreakKind::Soft))
             || !p.allowed_with(&b, p.settings.joining)
@@ -102,12 +142,17 @@ fn scan_summary(p: PreparedRef<'_>, start: usize, origin: f64, width: f64) -> Sc
             continue;
         }
         let soft = matches!(b.kind, BreakKind::Soft | BreakKind::Emergency);
-        let used = measure
-            .through(p, end, soft, &mut budget)
-            .expect("unlimited budget");
+        let used = if plain_measure {
+            let fit_end = p.trim_end_at(end).max(measure_start).min(end);
+            (origin + (p.prefix[fit_end] - prefix_start)) - origin
+        } else {
+            measure
+                .through(p, end, soft, &mut budget)
+                .expect("unlimited budget")
+        };
         next += 1;
         let mut fits_line = fits(used, width);
-        if fits_line && soft {
+        if fits_line && soft && !plain_measure {
             fits_line = !closing_edge_overflows_before_atomic(p, end, used, width + FIT_ALLOWANCE);
         }
         let has_any = reg_count > 0 || emg_count > 0;
@@ -122,11 +167,13 @@ fn scan_summary(p: PreparedRef<'_>, start: usize, origin: f64, width: f64) -> Sc
                 if emergency {
                     first_emg.get_or_insert(i);
                     last_emg = Some(i);
+                    last_emg_end = end;
                     emg_count += 1;
                     last_emg_used = used;
                 } else {
                     first_reg.get_or_insert(i);
                     last_reg = Some(i);
+                    last_reg_end = end;
                     reg_count += 1;
                     last_reg_used = used;
                 }
@@ -140,6 +187,7 @@ fn scan_summary(p: PreparedRef<'_>, start: usize, origin: f64, width: f64) -> Sc
         let has_earlier = first_emg.is_some_and(|e| e < first_reg.unwrap());
         ScanSummary {
             last_idx,
+            last_end: last_reg_end,
             last_used: last_reg_used,
             choice_count: reg_count,
             has_earlier,
@@ -148,12 +196,18 @@ fn scan_summary(p: PreparedRef<'_>, start: usize, origin: f64, width: f64) -> Sc
     } else {
         ScanSummary {
             last_idx: last_emg.expect("at least one break candidate"),
+            last_end: last_emg_end,
             last_used: last_emg_used,
             choice_count: emg_count,
             has_earlier: false,
             wrap_newline,
         }
     }
+}
+
+#[inline]
+fn scan_summary(p: PreparedRef<'_>, start: usize, origin: f64, width: f64) -> ScanSummary {
+    scan_summary_from(p, start, usize::MAX, origin, width)
 }
 
 fn line_to_range(flow: &Flow, line: &Line) -> LineRange {
@@ -329,16 +383,180 @@ impl PreparedCore {
         let mut cursor = LineCursor::default();
         let mut metrics = TextBlockMetrics::default();
         let mut all_exact = true;
-        loop {
-            let next = match shaper.as_mut() {
-                Some(sh) => self
-                    .next_line_exact(&mut cursor, offer, &mut **sh)
-                    .map(WalkOutcome::Exact),
-                None => self.next_line_fast(&mut cursor, offer),
+        if self.flow.cells.is_empty() {
+            return WalkOutcome::Exact(metrics);
+        }
+        let settings = self.query_settings(offer);
+        let p = PreparedRef {
+            core: self,
+            settings: &settings,
+            filter: offer.filter,
+        };
+        let style0 = &self.styles[0];
+        let root_ext = paint::extents(self.strut, style0);
+        let uniform_height_baseline = if self.metrics.is_empty() {
+            Some((
+                unit(root_ext.above + root_ext.below, Rounding::Ceil),
+                unit(root_ext.above, Rounding::Trunc),
+            ))
+        } else if self.runs.len() == 1 {
+            let ext = paint::extents(self.run_metrics(0), style0);
+            let a = root_ext.above.max(ext.above);
+            let d = root_ext.below.max(ext.below);
+            Some((unit(a + d, Rounding::Ceil), unit(a, Rounding::Trunc)))
+        } else {
+            None
+        };
+        let can_use_prefix_exact = self.plain_prefix_header
+            && offer.filter == BreakFilter::Layout
+            && shaper
+                .as_ref()
+                .is_none_or(|sh| sh.capabilities() == self.shaper_caps);
+        let mut break_cursor = 0usize;
+        let mut run_cursor = 0usize;
+        let mut prev_was_emergency = false;
+        while cursor.cell < self.flow.cells.len() {
+            let start = cursor.cell;
+            let indent = if start == 0 {
+                offer.indent.to_f64()
+            } else {
+                0.
             };
-            let Some(outcome) = next else {
-                break;
+            let width = offer.width.to_f64() - indent;
+            let summary = scan_summary_from(p, start, break_cursor, indent, width);
+            let mut b = self
+                .filter_break(self.breaks[summary.last_idx], offer.filter)
+                .unwrap();
+            let end = if summary.wrap_newline {
+                let prev_end = summary.last_end - 1;
+                b = BreakPoint::new(self.flow.byte(prev_end), BreakKind::Soft);
+                prev_end
+            } else {
+                break_cursor = summary.last_idx + 1;
+                summary.last_end
             };
+
+            let line_edge_safe = |first_byte: usize, last_byte: usize, rc: &mut usize| -> bool {
+                if self.soft_breaks_prefix_exact
+                    && !prev_was_emergency
+                    && b.kind != BreakKind::Emergency
+                {
+                    return true;
+                }
+                while *rc < self.runs.len() && self.runs[*rc].run.bytes.end <= first_byte {
+                    *rc += 1;
+                }
+                let start_ok = match self.runs.get(*rc) {
+                    Some(c) if shaping::joining_run(&c.run) => {
+                        first_byte == c.run.bytes.start || first_byte == c.run.bytes.end
+                    }
+                    Some(c) => c.safe_at(first_byte),
+                    None => false,
+                };
+                if !start_ok {
+                    return false;
+                }
+                let mut er = *rc;
+                while er < self.runs.len() && self.runs[er].run.bytes.end < last_byte {
+                    er += 1;
+                }
+                match self.runs.get(er) {
+                    Some(c) if shaping::joining_run(&c.run) => {
+                        last_byte == c.run.bytes.start || last_byte == c.run.bytes.end
+                    }
+                    Some(c) => c.safe_at(last_byte),
+                    None => false,
+                }
+            };
+
+            let mut used_prefix_fast = false;
+            let outcome = if can_use_prefix_exact && !summary.wrap_newline {
+                let first = self.trim_start_at(start).min(end);
+                let fit_end = self.trim_end_at(end).max(first);
+                let used = summary.last_used;
+                let scaled = used * 64.0;
+                #[cfg(not(exact_core_no_std))]
+                let rounded = scaled.round();
+                #[cfg(exact_core_no_std)]
+                let rounded = libm::round(scaled);
+                let first_byte = self.flow.byte(first);
+                let last_byte = self.flow.byte(fit_end);
+                let ulp_safe = first < fit_end
+                    && (scaled - rounded).abs() > 1e-7
+                    && (used - width).abs() > 1e-7
+                    && (fits(used, width) || (summary.choice_count == 1 && !summary.has_earlier))
+                    && line_edge_safe(first_byte, last_byte, &mut run_cursor);
+                if ulp_safe {
+                    let (height, baseline) = if let Some(hb) = uniform_height_baseline {
+                        hb
+                    } else {
+                        while run_cursor < self.runs.len()
+                            && self.runs[run_cursor].run.bytes.end <= first_byte
+                        {
+                            run_cursor += 1;
+                        }
+                        let mut ascent = root_ext.above;
+                        let mut descent = root_ext.below;
+                        let mut r = run_cursor;
+                        while self
+                            .runs
+                            .get(r)
+                            .is_some_and(|c| c.run.bytes.start < last_byte)
+                        {
+                            let ext = paint::extents(self.run_metrics(r), style0);
+                            ascent = ascent.max(ext.above);
+                            descent = descent.max(ext.below);
+                            r += 1;
+                        }
+                        (
+                            unit(ascent + descent, Rounding::Ceil),
+                            unit(ascent, Rounding::Trunc),
+                        )
+                    };
+                    let mut typed = unit(used, Rounding::Ceil);
+                    if fits(used, width) {
+                        typed = typed.min(unit(width.max(0.), Rounding::Trunc));
+                    }
+                    let range = LineRange {
+                        cells: (start, end),
+                        bytes: (self.flow.byte(start), b.byte()),
+                        source: (self.flow.source_start(start), self.flow.source_end(end - 1)),
+                        used: typed,
+                        height,
+                        baseline,
+                        forced: b.kind == BreakKind::Forced,
+                        next: LineCursor { cell: end },
+                    };
+                    cursor = range.next;
+                    used_prefix_fast = true;
+                    WalkOutcome::Exact(range)
+                } else {
+                    self.resolve_line_after_scan(
+                        p,
+                        &mut cursor,
+                        start,
+                        end,
+                        b,
+                        indent,
+                        width,
+                        &summary,
+                        &mut shaper,
+                    )
+                }
+            } else {
+                self.resolve_line_after_scan(
+                    p,
+                    &mut cursor,
+                    start,
+                    end,
+                    b,
+                    indent,
+                    width,
+                    &summary,
+                    &mut shaper,
+                )
+            };
+            prev_was_emergency = !used_prefix_fast || b.kind == BreakKind::Emergency;
             let range = match outcome {
                 WalkOutcome::Exact(r) => r,
                 WalkOutcome::Estimated(r) => {
@@ -356,6 +574,67 @@ impl PreparedCore {
         } else {
             WalkOutcome::Estimated(metrics)
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_line_after_scan(
+        &self,
+        p: PreparedRef<'_>,
+        cursor: &mut LineCursor,
+        start: usize,
+        end: usize,
+        b: BreakPoint,
+        indent: f64,
+        width: f64,
+        summary: &ScanSummary,
+        shaper: &mut Option<&mut (dyn Shaper + '_)>,
+    ) -> WalkOutcome<LineRange> {
+        let caps = shaper
+            .as_ref()
+            .map_or(self.shaper_caps, |sh| sh.capabilities());
+        if let Some((range, used)) =
+            paint::fast::simple_ltr_line_range(p, start, b, indent, width, caps)
+        {
+            if fits(used, width) || (summary.choice_count == 1 && !summary.has_earlier) {
+                *cursor = range.next;
+                return WalkOutcome::Exact(range);
+            }
+        }
+        if let Some(sh) = shaper.as_deref_mut() {
+            let mut job = LineJob {
+                start,
+                continuation: start > 0,
+                synchronous: true,
+                ..LineJob::default()
+            };
+            let line = loop {
+                match job.next_ref(p, sh, None, &mut Budget::new(u32::MAX)) {
+                    Poll::Ready(Some(line)) => break line,
+                    Poll::Ready(None) => unreachable!("non-empty line"),
+                    Poll::Pending => continue,
+                }
+            };
+            let range = line_to_range(&self.flow, &line);
+            *cursor = range.next;
+            return WalkOutcome::Exact(range);
+        }
+        let mut typed = unit(summary.last_used, Rounding::Ceil);
+        if fits(summary.last_used, width) {
+            typed = typed.min(unit(width.max(0.), Rounding::Trunc));
+        }
+        let root = paint::extents(self.strut, &self.styles[0]);
+        let range = LineRange {
+            cells: (start, end),
+            bytes: (self.flow.byte(start), b.byte()),
+            source: (self.flow.source_start(start), self.flow.source_end(end - 1)),
+            used: typed,
+            height: unit(root.above + root.below, Rounding::Ceil),
+            baseline: unit(root.above, Rounding::Trunc),
+            forced: b.kind == BreakKind::Forced,
+            next: LineCursor { cell: end },
+        };
+        *cursor = range.next;
+        WalkOutcome::Estimated(range)
     }
 
     /// Measures total line count, block height, and widest line width at `offer`.
