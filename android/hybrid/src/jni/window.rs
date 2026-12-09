@@ -1,0 +1,354 @@
+//! Multi-window `ExactApp`, `NavSnapshot`, `WindowIntent`, auth-fence, and foldable
+//! hinge JNI exports (`LLP 1212.003` D3). Gated on `exact_core_product` so unrouted
+//! products strip them via `--gc-sections`.
+
+#![cfg(exact_core_product)]
+
+use super::raw::{new_byte_array, read_byte_array, throw_refusal};
+use super::{
+    call_void_method_a, delete_global_ref, delete_local_ref, env_fn, get_method_id,
+    get_object_class, new_global_ref, new_string_array, read_jstring, try_read_jstring, vm_fn,
+    JBoolean, JByteArray, JClass, JFloat, JInt, JLong, JMethodId, JNIEnv, JObject, JObjectArray,
+    JString, JavaVM, JniMeasure, FN_GET_JAVA_VM, JNI_OK, JNI_VERSION_1_6, VM_ATTACH_CURRENT_THREAD,
+    VM_GET_ENV,
+};
+use crate::Session;
+use exact_engine_api::{SafeAreaInsets, Viewport};
+use std::ffi::c_void;
+use std::ptr;
+
+struct JniWakeBox {
+    vm: JavaVM,
+    global_ref: JObject,
+    method: JMethodId,
+}
+
+unsafe impl Send for JniWakeBox {}
+unsafe impl Sync for JniWakeBox {}
+
+impl JniWakeBox {
+    unsafe fn new(env: JNIEnv, wake_obj: JObject) -> Option<Self> {
+        if wake_obj.is_null() {
+            return None;
+        }
+        let mut vm: JavaVM = ptr::null();
+        let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
+            std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
+        if get_vm(env, &mut vm) != JNI_OK || vm.is_null() {
+            return None;
+        }
+        let cls = get_object_class(env, wake_obj);
+        let method = get_method_id(env, cls, b"onAuthFenceWake\0", b"()V\0");
+        delete_local_ref(env, cls);
+        if method.is_null() {
+            return None;
+        }
+        let global_ref = new_global_ref(env, wake_obj);
+        if global_ref.is_null() {
+            return None;
+        }
+        Some(Self {
+            vm,
+            global_ref,
+            method,
+        })
+    }
+
+    fn wake(&self) {
+        unsafe {
+            let mut env: JNIEnv = ptr::null();
+            let get_env: extern "C" fn(JavaVM, *mut JNIEnv, JInt) -> JInt =
+                std::mem::transmute(vm_fn(self.vm, VM_GET_ENV));
+            if get_env(self.vm, &mut env, JNI_VERSION_1_6) != JNI_OK || env.is_null() {
+                let attach: extern "C" fn(JavaVM, *mut JNIEnv, *mut c_void) -> JInt =
+                    std::mem::transmute(vm_fn(self.vm, VM_ATTACH_CURRENT_THREAD));
+                if attach(self.vm, &mut env, ptr::null_mut()) != JNI_OK || env.is_null() {
+                    return;
+                }
+            }
+            call_void_method_a(env, self.global_ref, self.method, ptr::null());
+        }
+    }
+}
+
+impl Drop for JniWakeBox {
+    fn drop(&mut self) {
+        unsafe {
+            let mut env: JNIEnv = ptr::null();
+            let get_env: extern "C" fn(JavaVM, *mut JNIEnv, JInt) -> JInt =
+                std::mem::transmute(vm_fn(self.vm, VM_GET_ENV));
+            if get_env(self.vm, &mut env, JNI_VERSION_1_6) == JNI_OK && !env.is_null() {
+                delete_global_ref(env, self.global_ref);
+            }
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_appCreate(
+    env: JNIEnv,
+    _class: JClass,
+    plan_bytes: JByteArray,
+) -> JLong {
+    let Some(bytes) = read_byte_array(env, plan_bytes) else {
+        return 0;
+    };
+    match crate::window::AndroidApp::from_bytes(&bytes) {
+        Ok(app) => Box::into_raw(Box::new(app)) as JLong,
+        Err(refusal) => {
+            throw_refusal(env, &format!("the app refused the plan: {refusal}"));
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_appDestroy(
+    _env: JNIEnv,
+    _class: JClass,
+    app_handle: JLong,
+) {
+    if app_handle != 0 {
+        drop(Box::from_raw(app_handle as *mut crate::window::AndroidApp));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_appFindWindowByTarget(
+    env: JNIEnv,
+    _class: JClass,
+    app_handle: JLong,
+    target: JString,
+) -> JLong {
+    if app_handle == 0 || target.is_null() {
+        return 0;
+    }
+    let app = &*(app_handle as *const crate::window::AndroidApp);
+    let key = read_jstring(env, target);
+    app.find_window_by_target(&key).unwrap_or(0) as JLong
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_appAuthEpoch(
+    _env: JNIEnv,
+    _class: JClass,
+    app_handle: JLong,
+) -> JLong {
+    if app_handle == 0 {
+        return 0;
+    }
+    let app = &*(app_handle as *const crate::window::AndroidApp);
+    app.auth_epoch() as JLong
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
+    env: JNIEnv,
+    _class: JClass,
+    app_handle: JLong,
+    session_id: JLong,
+    is_primary: JBoolean,
+    rooted: JBoolean,
+    initial_url: JString,
+    saved_nav: JByteArray,
+    width: JFloat,
+    height: JFloat,
+    font: JFloat,
+    inset_top: JFloat,
+    inset_right: JFloat,
+    inset_bottom: JFloat,
+    inset_left: JFloat,
+    measurer: JObject,
+    wake_obj: JObject,
+) -> JLong {
+    if app_handle == 0 {
+        return 0;
+    }
+    let app = &*(app_handle as *const crate::window::AndroidApp);
+    let Some(url) = try_read_jstring(env, initial_url) else {
+        return 0;
+    };
+    let Some(nav) = read_byte_array(env, saved_nav) else {
+        return 0;
+    };
+    let Some(measure) = JniMeasure::new(env, measurer) else {
+        return 0;
+    };
+    let wake_box = JniWakeBox::new(env, wake_obj);
+    let viewport = Viewport {
+        width,
+        height,
+        font,
+    };
+    let insets = SafeAreaInsets {
+        top: inset_top,
+        right: inset_right,
+        bottom: inset_bottom,
+        left: inset_left,
+    };
+    let wake_fn = move || {
+        if let Some(ref w) = wake_box {
+            w.wake();
+        }
+    };
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    let booted = {
+        let vm = measure.vm;
+        Session::new_in_app_tier2_jni(
+            app,
+            session_id as u64,
+            is_primary != 0,
+            rooted != 0,
+            &url,
+            (!nav.is_empty()).then_some(nav.as_slice()),
+            viewport,
+            insets,
+            measure,
+            wake_fn,
+            vm,
+            env,
+        )
+    };
+    #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]
+    let booted = Session::new_in_app(
+        app,
+        session_id as u64,
+        is_primary != 0,
+        rooted != 0,
+        &url,
+        (!nav.is_empty()).then_some(nav.as_slice()),
+        viewport,
+        insets,
+        measure,
+        wake_fn,
+    );
+    match booted {
+        Ok(session) => Box::into_raw(Box::new(session)) as JLong,
+        Err(refusal) => {
+            throw_refusal(env, &refusal.to_string());
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_open(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    url: JString,
+    _now_ms: JLong,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    let u = read_jstring(env, url);
+    u8::from(session.open_url(&u))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_exportNav(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JByteArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &*(handle as *const Session);
+    let Some(bytes) = session.export_nav_snapshot() else {
+        return ptr::null_mut();
+    };
+    new_byte_array(env, &bytes)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_restoreNav(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    bytes: JByteArray,
+) -> JBoolean {
+    if handle == 0 || bytes.is_null() {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    let Some(raw) = read_byte_array(env, bytes) else {
+        return 0;
+    };
+    u8::from(session.restore_nav_snapshot(&raw))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_syncAuthFence(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    u8::from(session.sync_auth_fence())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_takeWindowIntents(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JObjectArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &mut *(handle as *mut Session);
+    let intents = session.take_window_intents();
+    if intents.is_empty() {
+        return ptr::null_mut();
+    }
+    let mut flat = Vec::with_capacity(intents.len() * 4);
+    for intent in intents {
+        match intent {
+            exact_engine_api::WindowIntent::Open {
+                url,
+                target_id,
+                reuse,
+                ..
+            } => {
+                flat.push("open".into());
+                flat.push(url);
+                flat.push(target_id.unwrap_or_default());
+                flat.push(if reuse { "1" } else { "0" }.into());
+            }
+            exact_engine_api::WindowIntent::Close { force, .. } => {
+                flat.push("close".into());
+                flat.push(String::new());
+                flat.push(String::new());
+                flat.push(if force { "1" } else { "0" }.into());
+            }
+        }
+    }
+    new_string_array(env, &flat)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_setFoldGeometry(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    dual_screen: JBoolean,
+    hinge_x_dp: JInt,
+    hinge_w_dp: JInt,
+) {
+    if handle == 0 {
+        return;
+    }
+    let session = &mut *(handle as *mut Session);
+    session.set_fold_geometry(
+        dual_screen != 0,
+        hinge_x_dp.max(0) as u32,
+        hinge_w_dp.max(0) as u32,
+    );
+}

@@ -864,11 +864,11 @@ impl Rows {
                             stay(keyed, index, &mut staying);
                         }
                     }
-                } else if width != 1 || self.positions {
+                } else if width != 1 {
                     return Ok(None);
                 } else {
                     // Each occurrence copied into the new order, and each whose item is compared,
-                    // is read again.
+                    // is read again. Where a body reads the index, one that moved renders again.
                     let items = self.every(items, &kept);
                     (first, order_edits) = self.structure(turn, &items, &mut patch);
                     for (index, keyed) in items.into_iter().enumerate() {
@@ -876,6 +876,8 @@ impl Rows {
                             None => true,
                             Some(old) => {
                                 dirty.contains(keyed.identity.as_str())
+                                    || (self.positions
+                                        && self.at.get(&keyed.identity) != Some(&index))
                                     || !equivalent(compared(&kept, old), &keyed.item)
                             }
                         };

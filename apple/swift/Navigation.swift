@@ -521,7 +521,8 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
               ancestors.insert(id)
               at = navigationParent(snapshot, id)
               guard at >= 0, backing == nil,
-                let view = views[UInt32(at)], layers[UInt32(at)] != nil,
+                let view = views[UInt32(at)],
+                layers[UInt32(at)] != nil || view.layer.backgroundColor != nil,
                 !view.isDescendant(of: nav.view),
                 view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),
                 target.isDescendant(of: view) || view.isDescendant(of: target)
@@ -533,7 +534,10 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
             }
             navigationAncestors[outlet] = ancestors
           }
-          let clear = backing.flatMap { layers[UInt32($0.tag)]?.backgroundColor?.alpha } == 1
+          let clear =
+            backing.flatMap {
+              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha
+            } == 1
           let backingEntry = destination
           for entry in nav.viewControllers {
             #if BACK_GUARDS

@@ -17,30 +17,23 @@ pub(crate) mod no_std_prelude {
 
 #[doc(hidden)]
 pub mod no_std_collections {
-    #[cfg(exact_core_no_std)]
     pub use hashbrown::{HashMap, HashSet};
-    #[cfg(not(exact_core_no_std))]
-    pub use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 
-    #[cfg(exact_core_no_std)]
     #[derive(Clone, Debug)]
     pub struct DefaultHasher(u64);
 
-    #[cfg(exact_core_no_std)]
     impl DefaultHasher {
         pub fn new() -> Self {
             Self(0xcbf29ce484222325)
         }
     }
 
-    #[cfg(exact_core_no_std)]
     impl Default for DefaultHasher {
         fn default() -> Self {
             Self::new()
         }
     }
 
-    #[cfg(exact_core_no_std)]
     impl core::hash::Hasher for DefaultHasher {
         fn finish(&self) -> u64 {
             self.0

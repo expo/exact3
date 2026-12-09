@@ -174,7 +174,15 @@ extension SessionView {
         if label.textColor != color { label.textColor = color }
       }
     }
+    let clearDirectBackground = {
+      if let view = self.views[id], view is SceneBox || view is UILabel,
+        view.layer.backgroundColor != nil
+      {
+        view.layer.backgroundColor = nil
+      }
+    }
     guard let p: ExactScenePaint = snapshot.row(id, .paint) else {
+      clearDirectBackground()
       if let layer = layers.removeValue(forKey: id) {
         paintCache.removeValue(forKey: ObjectIdentifier(layer))
         poolRemovedLayer(layer)
@@ -184,6 +192,28 @@ extension SessionView {
       #endif
       return
     }
+    let solidDirect: Bool
+    #if COLOUR_SCOPES
+      solidDirect = p.background_light == p.background_dark
+    #else
+      solidDirect = true
+    #endif
+    if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
+      view.layer.mask == nil,
+      p.top == 0 && p.right == 0 && p.bottom == 0 && p.left == 0
+        && p.top_left_x == 0 && p.top_left_y == 0 && p.top_right_x == 0 && p.top_right_y == 0
+        && p.bottom_right_x == 0 && p.bottom_right_y == 0 && p.bottom_left_x == 0
+        && p.bottom_left_y == 0
+    {
+      if let layer = layers.removeValue(forKey: id) {
+        paintCache.removeValue(forKey: ObjectIdentifier(layer))
+        poolRemovedLayer(layer)
+      }
+      let bg = packedColour(p.background_light, p.background_dark).cgColor
+      if view.layer.backgroundColor != bg { view.layer.backgroundColor = bg }
+      return
+    }
+    clearDirectBackground()
     #if COLOUR_SCOPES
       let layer =
         (layers[id] as? ScopedPaintLayer) ?? (takePooledLayer() as? ScopedPaintLayer)

@@ -220,6 +220,7 @@ struct NodeMeta {
     /// That baseline as of the last layout of this box a flush read: a measurement of
     /// a turn that is rolled back moves the cell and not this.
     first_baseline: i32,
+    leaf_stale: bool,
     last_delta: Option<LayoutDelta>,
 }
 
@@ -903,6 +904,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 participates: false,
                 first_line: None,
                 first_baseline: 0,
+                leaf_stale: false,
                 last_delta: None,
             };
             self.nodes.insert(slot_key(id), Box::new(meta));
@@ -958,6 +960,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 participates: false,
                 first_line,
                 first_baseline: 0,
+                leaf_stale: false,
                 last_delta: None,
             }),
         );
@@ -1049,8 +1052,10 @@ impl LayoutDriver for CoreLayoutDriver {
         }
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
         let kind = meta.kind;
+        let was_baseline = meta.style.align == exact_core::style_ir::Align::Baseline;
         let font_changed = self.uses_measured_leaf(kind)
-            && (font_size(kind, &meta.style) != font_size(kind, style)
+            && (meta.leaf_stale
+                || font_size(kind, &meta.style) != font_size(kind, style)
                 || (self.typography.is_some()
                     && meta.style.measurement_typography() != style.measurement_typography()));
         let text_copy = if font_changed {
@@ -1065,6 +1070,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let display = self.job.tree().style(key).display;
         let redisplayed = display != box_style.display;
         self.job.txn_set_shared_style(key, box_style);
+        if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
+            self.releaf_stale_children(key);
+        }
         if redisplayed && self.buttons.is_some() {
             // A button box is sized by a rule its parent's display selects.
             for child in self.job.tree().children(key).to_vec() {
@@ -1080,7 +1088,9 @@ impl LayoutDriver for CoreLayoutDriver {
         if let Some(text) = text_copy {
             let (leaf, cell) = self.make_leaf(id, kind, style, &text);
             self.job.txn_set_leaf(key, Some(leaf));
-            self.nodes.find_mut(&slot_key(id)).unwrap().first_line = Some(cell);
+            let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
+            meta.first_line = Some(cell);
+            meta.leaf_stale = false;
             self.releafed.push(id);
         } else {
             self.sync_inline_style(key, kind, style);
@@ -1108,24 +1118,9 @@ impl LayoutDriver for CoreLayoutDriver {
             core::task::Poll::Ready(None) => return Ok(true),
             core::task::Poll::Ready(Some(text)) => text,
         };
+        let had_runs = self.text_runs.contains_key(&id);
         self.clear_text_runs(id);
-        let meta = self.nodes.find(&slot_key(id)).unwrap();
-        let leaf = if !meta.is_caption && self.uses_measured_leaf(meta.kind) {
-            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
-            Some((key, self.make_leaf(id, meta.kind, &meta.style, &changed)))
-        } else {
-            None
-        };
-        self.save_meta(id);
-        let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
-        meta.text = changed;
-        if let Some((key, (leaf, cell))) = leaf {
-            self.job.txn_set_leaf(key, Some(leaf));
-            meta.first_line = Some(cell);
-            self.releafed.push(id);
-        } else {
-            self.sync_slot_inline_text(id)?;
-        }
+        self.apply_text_leaf(id, changed, had_runs)?;
         Ok(true)
     }
 
@@ -1163,7 +1158,9 @@ impl LayoutDriver for CoreLayoutDriver {
             self.sync_inline_text(key, kind, &style, &text);
             None
         };
-        self.nodes.find_mut(&slot_key(id)).unwrap().first_line = first_line;
+        let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
+        meta.first_line = first_line;
+        meta.leaf_stale = false;
         self.releafed.push(id);
         self.table_on_kind(id, old_kind, kind);
         Ok(())
