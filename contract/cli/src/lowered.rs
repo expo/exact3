@@ -491,26 +491,19 @@ pub(crate) fn compile_file_lowered<'a>(
             crate::assert_scenarios::eval_scenarios(&checked)?;
             let evaluated_pages = crate::route_pages::eval_route_pages(&checked)?;
             let cloned_file;
-            let lower_checked = if let Some(map) = evaluated_pages {
+            let lower_checked;
+            let lower_ref = if let Some(map) = evaluated_pages {
                 let mut cloned = file.clone();
                 cloned.names.vnext_mut().route_static_pages = map;
                 cloned_file = cloned;
-                contract_types::Checked {
+                lower_checked = contract_types::Checked {
                     file: &cloned_file,
                     types: checked.types.clone(),
                     expanded: checked.expanded.clone(),
-                }
-            } else {
-                contract_types::Checked {
-                    file: checked.file,
-                    types: checked.types.clone(),
-                    expanded: checked.expanded.clone(),
-                }
-            };
-            let lower_ref = if lower_checked.file as *const File == checked.file as *const File {
-                &checked
-            } else {
+                };
                 &lower_checked
+            } else {
+                &checked
             };
             match (asset_root.zip(manifest), port, inline, finalize_account) {
                 (Some(assets), _, _, finalize) => contract_lower::lower_admitted(

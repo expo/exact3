@@ -6,7 +6,7 @@ use contract_syntax::{
 };
 use contract_types::{Scope, Ty};
 use exact_plan::{asm::Asm, ArmsId, DerivesId, NodesId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 // Keep sixteen of the executors' 64 call frames free. Sharing is optional;
 // an unusually deep dependency stays substituted instead of spending them.
@@ -14,7 +14,7 @@ pub(crate) const MAX_SHARED_DEPTH: usize = 48;
 
 pub(super) struct Sharing<'a> {
     thunks: &'a [Thunk],
-    by_span: BTreeMap<Span, Vec<usize>>,
+    by_inst_span: HashMap<(u32, Span), Vec<usize>>,
     rows: Vec<Option<(DerivesId, Ty, usize)>>,
     active: BTreeSet<usize>,
     body_depths: Vec<usize>,
@@ -25,28 +25,35 @@ pub(super) struct Sharing<'a> {
     parents: Vec<Option<u32>>,
     svg_arm_owners: BTreeSet<u32>,
     pub(super) svg_fold: SvgFold,
+    #[cfg(test)]
+    pub(super) probes: usize,
+    #[cfg(test)]
+    pub(super) visits: usize,
+    #[cfg(test)]
+    pub(super) global_bucket_seed: bool,
 }
 
 impl<'a> Sharing<'a> {
     pub fn new(ex: &'a contract_syntax::Expanded) -> Self {
         let thunks = &ex.thunks;
-        let mut by_span = BTreeMap::<_, Vec<usize>>::new();
+        let mut by_inst_span = HashMap::<(u32, Span), Vec<usize>>::new();
         for (i, thunk) in thunks.iter().enumerate() {
-            let candidates = by_span.entry(thunk.expr.span()).or_default();
+            let candidates = by_inst_span
+                .entry((thunk.instance, thunk.expr.span()))
+                .or_default();
             // Equivalent declarations in one instance are one body. Registering
             // each alias would let an active body call an equivalent sibling.
-            if !candidates.iter().any(|&j| {
-                thunks[j].instance == thunk.instance
-                    && thunks[j].owner == thunk.owner
-                    && thunks[j].expr == thunk.expr
-            }) {
+            if !candidates
+                .iter()
+                .any(|&j| thunks[j].owner == thunk.owner && thunks[j].expr == thunk.expr)
+            {
                 candidates.push(i);
             }
         }
         Self {
             svg_fold: SvgFold::default(),
             thunks,
-            by_span,
+            by_inst_span,
             rows: vec![None; thunks.len()],
             active: BTreeSet::new(),
             body_depths: Vec::new(),
@@ -64,6 +71,12 @@ impl<'a> Sharing<'a> {
                     Owner::Root | Owner::Instance => None,
                 })
                 .collect(),
+            #[cfg(test)]
+            probes: 0,
+            #[cfg(test)]
+            visits: 0,
+            #[cfg(test)]
+            global_bucket_seed: false,
         }
     }
 }
@@ -308,47 +321,68 @@ impl Lowerer<'_> {
         e: &Expr,
         scope: &Scope,
     ) -> Result<Option<(DerivesId, Ty)>, LowerError> {
-        if self.sharing.active.len() >= MAX_SHARED_DEPTH {
+        if self.sharing.active.len() >= MAX_SHARED_DEPTH || self.sharing.by_inst_span.is_empty() {
             return Ok(None);
         }
-        let Some(candidates) = self.sharing.by_span.get(&e.span()) else {
-            return Ok(None);
-        };
-        let mut chain = vec![self.sharing.instance];
-        while let Some(Some(parent)) = self.sharing.parents.get(*chain.last().unwrap() as usize) {
-            chain.push(*parent);
-        }
-        let mut candidates = candidates.clone();
-        candidates.sort_by_key(|i| {
-            chain
-                .iter()
-                .position(|n| *n == self.sharing.thunks[*i].instance)
-                .unwrap_or(usize::MAX)
-        });
-        let found = candidates.into_iter().find_map(|i| {
-            if !chain.contains(&self.sharing.thunks[i].instance) {
-                return None;
-            }
-            if self.sharing.active.contains(&i) || self.sharing.thunks[i].expr != *e {
-                return None;
-            }
-            let (owner, own_scope) = match self.sharing.thunks[i].owner {
-                Owner::Root | Owner::Instance => (None, self.sharing.root_scope.clone()),
-                Owner::Arm { tag, arm } => {
-                    let (id, scope) = self.arm_scopes.get(&(tag, arm))?;
-                    (Some(*id), scope.clone())
+        let span = e.span();
+        #[cfg(test)]
+        if self.sharing.global_bucket_seed {
+            for ((_, s), bucket) in &self.sharing.by_inst_span {
+                if *s == span {
+                    self.sharing.visits += bucket.len();
                 }
-            };
-            self.b.plan().frame_cut(self.sharing.arm, owner)?;
-            // A callback or expression-local binder can shadow a prop's
-            // argument name. Share only where every free name resolves as
-            // it does in the instance frame.
-            let cut = scope.region_depth().checked_sub(own_scope.region_depth())?;
-            if !same_reads(e, scope, &own_scope, cut, &mut Vec::new()) {
-                return None;
             }
-            Some((i, owner, own_scope))
-        });
+        }
+        // Walk from the current instance outward to the root, probing only
+        // `(ancestor, span)` buckets in nearest-ancestor, insertion order
+        // (matching the prior stable sort by chain position without O(U log U) work).
+        let mut cur = Some(self.sharing.instance);
+        let mut found = None;
+        while let Some(inst) = cur {
+            #[cfg(test)]
+            {
+                self.sharing.probes += 1;
+            }
+            if let Some(bucket) = self.sharing.by_inst_span.get(&(inst, span)) {
+                for &i in bucket {
+                    #[cfg(test)]
+                    {
+                        self.sharing.visits += 1;
+                    }
+                    if self.sharing.active.contains(&i) || self.sharing.thunks[i].expr != *e {
+                        continue;
+                    }
+                    let Some((owner, own_scope)) = (match self.sharing.thunks[i].owner {
+                        Owner::Root | Owner::Instance => Some((None, self.sharing.root_scope.clone())),
+                        Owner::Arm { tag, arm } => self
+                            .arm_scopes
+                            .get(&(tag, arm))
+                            .map(|(id, s)| (Some(*id), s.clone())),
+                    }) else {
+                        continue;
+                    };
+                    if self.b.plan().frame_cut(self.sharing.arm, owner).is_none() {
+                        continue;
+                    }
+                    // A callback or expression-local binder can shadow a prop's
+                    // argument name. Share only where every free name resolves as
+                    // it does in the instance frame.
+                    let Some(cut) = scope.region_depth().checked_sub(own_scope.region_depth())
+                    else {
+                        continue;
+                    };
+                    if !same_reads(e, scope, &own_scope, cut, &mut Vec::new()) {
+                        continue;
+                    }
+                    found = Some((i, owner, own_scope));
+                    break;
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
+            cur = self.sharing.parents.get(inst as usize).copied().flatten();
+        }
         let Some((i, owner, own_scope)) = found else {
             return Ok(None);
         };
