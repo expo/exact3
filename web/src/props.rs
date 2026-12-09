@@ -310,6 +310,7 @@ const DATA_MARKERS: &[&str] = &[
     "control-press",
     "exact-app",
     "exact-inst",
+    "exact-world",
     "gesture-slot",
     "head",
     "k",

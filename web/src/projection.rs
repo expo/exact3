@@ -289,6 +289,7 @@ pub(crate) fn project_plan<'p>(
     census.observe_routes(&mut plan);
     plan.facts.development = census.development;
     plan.facts.drawings = census.drawings.clone();
+    plan.facts.worlds = census.worlds.clone();
     plan.facts
         .authored_tab_keys
         .clone_from(&census.authored_tab_keys);
@@ -809,7 +810,8 @@ fn emit_checked(
         return Ok(());
     }
     let drawing = plan.facts.drawings.admits(plan, &plan.node(site));
-    let kind = if drawing {
+    let world = plan.facts.worlds.admits(plan, &plan.node(site));
+    let kind = if drawing || world {
         NodeType::View
     } else {
         node.node_type
@@ -1262,6 +1264,14 @@ fn emit_checked(
     page.html.push('>');
     if let Some(href) = region_link.filter(|_| collect_links) {
         record_region_link(&mut page.region_links, &href);
+    }
+    if world {
+        page.html.push_str(&crate::world::cold_canvas_html(
+            plan,
+            &plan.node(site),
+            site.0 as usize,
+            *live,
+        ));
     }
     if tag == "select" {
         page.html.push_str(&format!(

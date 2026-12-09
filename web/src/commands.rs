@@ -32,6 +32,7 @@ pub(crate) struct Selection {
     pub(crate) scheme: bool,
     pub window: bool,
     pub(crate) open_window: bool,
+    pub(crate) post_message: bool,
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -103,6 +104,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
                 "openWindow" => seen.open_window = true,
+                "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
                 _ => {
                     seen.browser = true;
                     seen.dialog |= name == "showModal";
@@ -210,6 +212,12 @@ pub(crate) fn lower(
             [url, reuse] => Ok(format!("routeOpenWindow({url},{reuse});")),
             _ => Err("openWindow needs a url and optional reuse flag".into()),
         };
+    }
+    if name == "postMessage" && plan.facts.worlds.enabled() {
+        let [text, target] = args else {
+            return Err("postMessage needs a command string and a surface target".into());
+        };
+        return Ok(format!("worldPost({text},{target});"));
     }
     match (name, args) {
         ("focus", [id]) => {

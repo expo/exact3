@@ -89,18 +89,34 @@ export function parseBuildArgs(argv, { root = DEFAULT_ROOT } = {}) {
   };
 }
 
+/** Resolves the `exact` CLI binary, preferring an existing built binary over `cargo run`. */
+export function resolveExactCommand(root = DEFAULT_ROOT) {
+  for (const rel of ['target/release/exact', 'target/debug/exact']) {
+    const candidate = join(root, rel);
+    if (existsSync(candidate)) return [candidate];
+  }
+  return ['cargo', 'run', '--quiet', '-p', 'exact-cli', '--bin', 'exact', '--'];
+}
+
 /** Builds the exact child-process plan for UI + WASM staging (release by default). */
 export function buildPlan(
   config,
-  { root = DEFAULT_ROOT, stageDir, worldStageDir, bun = process.execPath } = {},
+  {
+    root = DEFAULT_ROOT,
+    stageDir,
+    worldStageDir,
+    bun = process.execPath,
+    exactCommand = resolveExactCommand(root),
+  } = {},
 ) {
   const uiCommand = [
-    bun,
-    'host/web-js/build.mjs',
+    ...exactCommand,
+    '--static-web',
+    'build',
     'apps/plant-life',
     '--out',
     stageDir,
-    ...(config.development ? [] : ['--production']),
+    ...(config.development ? ['--dev'] : []),
   ];
   const wasmCommand = config.skipWasm
     ? null
@@ -178,16 +194,19 @@ export function verifyWorldDist(worldDir, { development = false } = {}) {
 
 /** Verifies the combined staged Web distribution before atomic publication. */
 export function verifyCombinedDist(stageDir, { development = false, expectWorld = true } = {}) {
-  for (const file of ['index.html', 'app.js', 'world-bridge.mjs', 'world-boot.mjs']) {
+  for (const file of ['index.html', 'world-bridge.mjs', 'world-boot.mjs']) {
     if (!existsSync(join(stageDir, file))) {
       throw new Error(`combined build missing "${file}" in ${stageDir}`);
     }
   }
   const html = readFileSync(join(stageDir, 'index.html'), 'utf8');
   const bootMatch = /<script\s+type="module"\s+src="\.\/world-boot\.mjs"><\/script>/i.exec(html);
-  const appMatch = /<script\s+type="module"\s+src="[^"]*app\.js"/i.exec(html);
-  if (!bootMatch || !appMatch || bootMatch.index > appMatch.index) {
-    throw new Error('index.html must load ./world-boot.mjs before app.js');
+  const bodyEnd = /<\/body>/i.exec(html);
+  if (!bootMatch || (bodyEnd && bootMatch.index > bodyEnd.index)) {
+    throw new Error('index.html must load ./world-boot.mjs inside <body>');
+  }
+  if (!html.includes('data-exact-world="world"')) {
+    throw new Error('index.html must render the embedded world canvas surface');
   }
   const boot = readFileSync(join(stageDir, 'world-boot.mjs'), 'utf8');
   if (boot.includes('parseContractCommand') || boot.includes('./world/host.mjs')) {
@@ -430,7 +449,6 @@ export function buildWebApp(
   const stageRoot = mkdtempSync(join(parent, '.plant-life-web-stage-'));
   const stageDir = join(stageRoot, 'app');
   const worldStageDir = join(stageRoot, 'world-src');
-  mkdirSync(stageDir, { recursive: true });
 
   const plan = buildPlan(config, { root, stageDir, worldStageDir });
   let published = false;
@@ -469,16 +487,16 @@ export function buildWebApp(
     copyFileSync(join(here, 'world-bridge.mjs'), join(stageDir, 'world-bridge.mjs'));
     writeFileSync(join(stageDir, 'world-boot.mjs'), renderWorldBoot());
 
-    // 4. Inject `<script type="module" src="./world-boot.mjs"></script>` before `app.js`.
+    // 4. Inject `<script type="module" src="./world-boot.mjs"></script>` before `</body>`.
     const indexPath = join(stageDir, 'index.html');
     const html = readFileSync(indexPath, 'utf8');
     if (!html.includes('world-boot.mjs')) {
       const injected = html.replace(
-        /<script\s+type="module"\s+src="([^"]*app\.js)"/i,
-        '<script type="module" src="./world-boot.mjs"></script><script type="module" src="$1"',
+        /<\/body>/i,
+        '<script type="module" src="./world-boot.mjs"></script></body>',
       );
       if (injected === html) {
-        throw new Error('failed to inject ./world-boot.mjs before app.js in index.html');
+        throw new Error('failed to inject ./world-boot.mjs before </body> in index.html');
       }
       writeFileSync(indexPath, injected);
     }

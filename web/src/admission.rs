@@ -226,7 +226,8 @@ pub(crate) fn admit(
     }
     let unsupported_surface = plan.view_nodes().find_map(|(id, n)| {
         (n.surface.is_some()
-            && ((snapshot || census.fragment.is_some()) || !plan.facts.drawings.admits(plan, &n)))
+            && ((snapshot || census.fragment.is_some())
+                || (!plan.facts.drawings.admits(plan, &n) && !plan.facts.worlds.admits(plan, &n))))
         .then_some(id)
     });
     let requirements = [
@@ -239,6 +240,7 @@ pub(crate) fn admit(
         (
             live && plan.resources.iter().any(|r| {
                 !crate::resource::sources::platform(plan, r)
+                    && !crate::world::resource(plan, r)
                     && !plan.fetches.iter().any(|f| {
                         plan.str(plan.sources[f.source.0 as usize].name) == plan.str(r.source)
                     })

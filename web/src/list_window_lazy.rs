@@ -54,6 +54,7 @@ pub(super) fn classify(
                 .any(|h| !matches!(plan.handler(h).event, EventKind::Press))
             || crate::active::events::form(plan, node)
             || plan.facts.drawings.admits(plan, node)
+            || plan.facts.worlds.admits(plan, node)
             || node.bindings.iter().any(|b| {
                 let b = plan.binding(b);
                 b.kind == BindingKind::Prop

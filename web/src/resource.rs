@@ -45,7 +45,7 @@ fn independent_turns(plan: &Plan) -> bool {
                     || !plan.mutations.is_empty())
                     && !crate::active::admits_text_plan(plan))
         || crate::commands::enabled(plan)
-        || plan.facts.drawings.enabled()
+        || crate::drawing::Drawings::any_surface(plan)
         || crate::active::events::hover(plan)
         || crate::admission::clock::enabled(plan)
         || !plan.mutations.is_empty()
@@ -1274,7 +1274,7 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         || plan
             .resources
             .iter()
-            .any(|row| !sources::platform(plan, row));
+            .any(|row| !sources::platform(plan, row) && !crate::world::resource(plan, row));
     let admission = if requests {
         "if(!r.isConnected)return 'OwnerGone';"
     } else {

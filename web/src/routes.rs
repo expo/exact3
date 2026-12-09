@@ -688,6 +688,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
         || crate::admission::clock::enabled(plan)
         || joined(plan)
         || plan.facts.drawings.enabled()
+        || plan.facts.worlds.enabled()
         || crate::window_mode::enabled(plan)
         || (!plan.handlers.is_empty()
             && plan.resources.len() == 1
@@ -794,6 +795,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         }
         selected.facts.development = census.development;
         selected.facts.drawings = plan.facts.drawings.clone();
+        selected.facts.worlds = plan.facts.worlds.clone();
         selected.facts.live_shadow = plan.facts.live_shadow;
         selected.facts.viewport_bake = plan.facts.viewport_bake.clone();
         selected.facts.route_arms = plan.facts.route_arms.clone();
