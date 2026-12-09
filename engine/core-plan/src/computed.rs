@@ -304,7 +304,8 @@ impl Alternatives {
     fn get(&self, value: &Value) -> Result<&Declaration, CoreFault> {
         match value {
             Value::Option(None) => self.none.as_ref(),
-            Value::Number(n) => self.numbers.get(&n.to_bits()),
+            Value::Number(n) | Value::Float(n) => self.numbers.get(&n.to_bits()),
+            Value::Int(i) => self.numbers.get(&(*i as f64).to_bits()),
             v => v.as_str().and_then(|s| self.strings.get(s)),
         }
         .ok_or(CoreFault::InvalidPlan)

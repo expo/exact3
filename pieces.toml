@@ -120,6 +120,7 @@ grow = [
   [1353, "Close all 7 SCNF expr_cfg soundness bugs, unify Web expression/action lowering on cfg_fold, add canonical PIC factory CSS/HTML/DFS hydration/W10 checks, and add LLP 1229.004 tests (LLP 1229.004 D1/S0a/S1)."],
   [-1119, "Delete legacy Web lowerer (lowering_legacy.rs), flat decompiler (expr.rs), reused(), and dead legacy helpers after 0-fallback SCNF census (LLP 1229.004 S0b)."],
   [248, "Add checked Web PIC i53/f2i/ucmp ops, pre-JSON.parse int schema scanner, and Slate async/comparison opcodes (LLP 1229.005 D1.3/D2.4)."],
+  [495, "Implement Slate v1 Web async settlement runtime (slate_settlement.rs), load/send phase predicates, persist_keys, mount_hooks, Int/Float lowering, and W1 bun end-to-end tests (LLP 1229.005 Slice D)."],
 ]
 
 [[piece]]
@@ -392,6 +393,7 @@ grow = [
   [941, "Add 5-step transport-faithful async settlement, keyed-queue replacement, entity fencing, nested on-mount journal, validate-before-submit_edit commit gate, post-commit persist, P14 ReconcileCapability barrier, and legacy core-data race fixes (LLP 1229.002 D1-D5)."],
   [101, "Add Slate resource/mutation phase and Unicode scalar string comparison opcodes in core-eval, core-plan, core-engine, style, and interim (LLP 1229.005 D1.3/D2.4)."],
   [50, "Add Float/Number arithmetic/comparison interop and Int index/range handling in core-eval and core-data (LLP 1229.005 Slice C)."],
+  [1682, "Implement Slate v1 Core runtime settlement (slate_runtime.rs), keyed/queue/latest/parallel mutation admission, HiddenPaused/ReconcileBarrier held continuations, Int/Float fetch/origin/core-plan support, and W1 CoreEngine tests (LLP 1229.005 Slice D)."],
 ]
 
 [[piece]]
@@ -1102,6 +1104,7 @@ grow = [
   [282, "Fix direct-PIC method lowering, direct StoreSlot fast path, Each/When frame binding, fixed tag props/styles, GraphQL source parsing, and ternary formatter spacing (LLP 1229.001, LLP 1229.004 Wave 4b)."],
   [2481, "Add token-aware interpolation parser, safe-i53 literal and cap checks, sound HIR load/send/record/branch/color/start/capability checking, multi-arm match and WithContext direct-PIC lowering, and token-equivalence formatter oracle (LLP 1229.005 Slice B)."],
   [31, "Resolve relative ./ and ../ module import paths against importer directory in hir_checks::topo_modules (LLP 1229.005 Slice C)."],
+  [8, "Add fresh/failed match outcome patterns, fix roundToInt/floorToInt/indexOf/length direct-PIC SSA lowering, and emit numeric AccessibilityHeadingLevel props (LLP 1229.005 Slice D)."],
 ]
 
 [[piece]]

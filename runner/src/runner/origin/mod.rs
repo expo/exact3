@@ -77,7 +77,15 @@ pub fn notebook_write_stamps(opened: &exact_plan::collection::CollectionPlan) ->
         && declaration.name == "notes"
         && declaration.authority == ORIGIN
         && plan.str(field.name) == "updatedAt"
-        && row_field(plan, field.ty, false) == Some((exact_plan::TypeKind::Number, false))
+        && matches!(
+            row_field(plan, field.ty, false),
+            Some((
+                exact_plan::TypeKind::Number
+                    | exact_plan::TypeKind::Int
+                    | exact_plan::TypeKind::Float,
+                false
+            ))
+        )
         && !declaration.sites.is_empty()
         && declaration
             .sites
@@ -169,6 +177,8 @@ pub struct Op {
 pub enum Field {
     Text(String),
     Number(f64),
+    Int(i64),
+    Float(f64),
     Bool(bool),
 }
 
@@ -179,6 +189,8 @@ impl Field {
         match self {
             Field::Text(s) => Value::str(s),
             Field::Number(n) => Value::Number(*n),
+            Field::Int(n) => Value::Int(*n),
+            Field::Float(n) => Value::Float(*n),
             Field::Bool(b) => Value::Bool(*b),
         }
     }
@@ -562,6 +574,8 @@ impl<'v> RowKey<'v> {
     fn from_value(value: &'v Value) -> Option<Self> {
         match value {
             Value::Number(n) => Some(Self::Number(*n)),
+            Value::Int(n) => Some(Self::Number(*n as f64)),
+            Value::Float(n) => Some(Self::Number(*n)),
             value => value.as_str().map(Self::Text),
         }
     }

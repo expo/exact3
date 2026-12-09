@@ -113,7 +113,10 @@ fn text(f: Stdlib, args: &[Value]) -> Result<Option<Value>, CallError> {
     };
     let n = |i: usize| {
         args.get(i)
-            .and_then(Value::as_number)
+            .and_then(|v| match v {
+                Value::Int(k) => Some(*k as f64),
+                other => other.as_number(),
+            })
             .ok_or(CallError::TypeMismatch)
     };
     Ok(Some(match f {
@@ -151,7 +154,12 @@ fn call_value(
     format: crate::runner::FormatLink,
     geometry: Option<&crate::geometry::GeometryEnv<'_>>,
 ) -> Option<Value> {
-    let num = |i: usize| args.get(i).and_then(Value::as_number);
+    let num = |i: usize| {
+        args.get(i).and_then(|v| match v {
+            Value::Int(k) => Some(*k as f64),
+            other => other.as_number(),
+        })
+    };
     Some(match f {
         // @ref LLP 1051.000 D1/D2 — an action's reads, through the linked
         // geometry. The compiler admits them nowhere else, and a host refuses
@@ -242,6 +250,8 @@ fn call_value(
         }),
         Stdlib::ToString => match args.first()? {
             Value::Number(n) => assembled(|s| push_number(*n, s)),
+            Value::Int(i) => Value::str(&i.to_string()),
+            Value::Float(n) => assembled(|s| push_number(if *n == 0.0 { 0.0 } else { *n }, s)),
             Value::Bool(b) => Value::str(if *b { "true" } else { "false" }),
             v if v.is_str() => v.clone(),
             _ => return None,
@@ -259,6 +269,12 @@ fn call_value(
         Stdlib::At => match (args.first()?, args.get(1)?) {
             (Value::List(items), Value::Number(i)) => {
                 match exact_stdlib::number::at_index(items.len(), *i) {
+                    Some(at) => Value::some(items[at].clone()),
+                    None => Value::Option(None),
+                }
+            }
+            (Value::List(items), Value::Int(i)) => {
+                match exact_stdlib::number::at_index(items.len(), *i as f64) {
                     Some(at) => Value::some(items[at].clone()),
                     None => Value::Option(None),
                 }
@@ -299,8 +315,22 @@ fn call_value(
                     Value::some(Value::Number(n as f64))
                 })
         }
-        Stdlib::Max => Value::Number(js_max(num(0)?, num(1)?)),
-        Stdlib::Min => Value::Number(js_min(num(0)?, num(1)?)),
+        Stdlib::Max => match (args.first()?, args.get(1)?) {
+            (Value::Int(a), Value::Int(b)) => Value::Int((*a).max(*b)),
+            (Value::Float(a), Value::Float(b)) => {
+                let r = js_max(*a, *b);
+                Value::Float(if r == 0.0 { 0.0 } else { r })
+            }
+            _ => Value::Number(js_max(num(0)?, num(1)?)),
+        },
+        Stdlib::Min => match (args.first()?, args.get(1)?) {
+            (Value::Int(a), Value::Int(b)) => Value::Int((*a).min(*b)),
+            (Value::Float(a), Value::Float(b)) => {
+                let r = js_min(*a, *b);
+                Value::Float(if r == 0.0 { 0.0 } else { r })
+            }
+            _ => Value::Number(js_min(num(0)?, num(1)?)),
+        },
         Stdlib::T => unreachable!("interpolation is bounded by call"),
         Stdlib::Slice | Stdlib::ReplaceAll | Stdlib::ToLowerCase | Stdlib::ToUpperCase => {
             unreachable!("strings are bounded by call")
@@ -432,6 +462,8 @@ pub fn native_props(pairs: &[Value]) -> Option<String> {
             }
             (v, None) if v.is_str() => v.as_str().unwrap_or_default().to_string(),
             (Value::Number(n), None) => format_number(*n),
+            (Value::Int(i), None) => i.to_string(),
+            (Value::Float(n), None) => format_number(if *n == 0.0 { 0.0 } else { *n }),
             (Value::Bool(b), None) => b.to_string(),
             _ => return None,
         };
@@ -489,7 +521,9 @@ fn typed_json(
         }
         v if v.is_str() => quote(v.as_str()?, out),
         Value::Number(n) if n.is_finite() => push_number(*n, out),
-        Value::Number(_) => out.push_str("null"),
+        Value::Int(i) => out.push_str(&i.to_string()),
+        Value::Float(n) if n.is_finite() => push_number(if *n == 0.0 { 0.0 } else { *n }, out),
+        Value::Number(_) | Value::Float(_) => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         _ => return None,
     }

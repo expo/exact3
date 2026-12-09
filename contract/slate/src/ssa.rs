@@ -230,7 +230,7 @@ pub fn emit_pure_expr<S: CodeSymbols>(
             emit_pure_expr(base, syms, locals, dirty_slots, asm);
             match field.as_str() {
                 "length" => {
-                    asm.call(exact_plan::Stdlib::Length);
+                    asm.call(exact_plan::Stdlib::ListLength);
                 }
                 "scalars" => {
                     asm.call(exact_plan::Stdlib::Scalars);
@@ -257,15 +257,18 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                 "truncToInt" => {
                     asm.float_to_int(0);
                 }
-                "roundToInt" => {
+                "floorToInt" => {
                     asm.float_to_int(1);
                 }
-                "floorToInt" => {
+                "roundToInt" => {
                     asm.float_to_int(2);
                 }
                 other => {
                     if let Some(f) = exact_plan::Stdlib::from_name(other) {
                         asm.call(f);
+                        if f == exact_plan::Stdlib::IndexOf {
+                            asm.float_to_int(0);
+                        }
                     } else if args.is_empty() {
                         asm.simple(Opcode::Unit);
                     }

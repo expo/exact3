@@ -947,8 +947,12 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
             for &(pid, val) in fixed_props {
                 if !authored_props.contains(&(pid as u16)) {
                     let mut a = Asm::new();
-                    let sid = em.ref_str(val);
-                    a.str(sid);
+                    if pid == PropId::AccessibilityHeadingLevel {
+                        a.number(val.parse::<f64>().unwrap_or(1.0));
+                    } else {
+                        let sid = em.ref_str(val);
+                        a.str(sid);
+                    }
                     let expr = em.push_asm(a);
                     em.art.bindings.push(BindingsRow {
                         kind: BindingKind::Prop,

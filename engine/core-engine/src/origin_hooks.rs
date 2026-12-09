@@ -353,6 +353,82 @@ where
             Err(verdict)
         }
     }
+
+    /// Pause Slate L1/Step 3/L2 settlement continuations (`HiddenPaused`, `LLP 1229.002` D4).
+    pub fn pause_slate_session(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            session.pause_slate_session();
+        }
+    }
+
+    /// Resume Slate settlement continuations and drain held `(L1, Step 3, L2)` entries FIFO
+    /// when no `ReconcileBarrier` is active (`LLP 1229.002` D4/D5.3).
+    pub fn resume_slate_session(&mut self) -> Verdict {
+        let Some(session) = self.session.as_mut() else {
+            return Verdict::Ended;
+        };
+        match session.resume_slate_session() {
+            Ok(writes) => {
+                let routed = ROUTES && self.plan.router.is_some_and(|slot| writes.contains(&slot));
+                if routed {
+                    routing::reproject::<DATA, ROUTES, SELECT>(
+                        &self.plan,
+                        session,
+                        self.viewport,
+                        self.dual_screen,
+                        self.hinge,
+                        &mut self.url,
+                        &mut self.entries,
+                        &self.covered,
+                    );
+                }
+                self.publication.changed(routed);
+                Verdict::Accepted
+            }
+            Err(_) => Verdict::CommitRefused,
+        }
+    }
+
+    /// Retire this Slate session/frame, dropping held continuations and unsent waiting sends.
+    pub fn retire_slate_session(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            session.retire_slate_session();
+        }
+    }
+
+    /// Number of Slate `(L1, Step 3, L2)` continuations currently held behind `HiddenPaused`
+    /// or `ReconcileBarrier`.
+    pub fn slate_held_count(&self) -> usize {
+        self.session.as_ref().map_or(0, Session::slate_held_count)
+    }
+
+    /// Read a Slate load phase (`0=idle, 1=pending, 2=refreshing, 3=fresh, 4=failed, 5=stale, 6=loading, 7=faulted`).
+    pub fn slate_load_phase(&self, index: usize, kind: u8) -> Option<bool> {
+        self.session
+            .as_ref()
+            .and_then(|s| s.slate_load_phase(index, kind))
+    }
+
+    /// Read a Slate load's `.current` (`Option<Value>`, never populated from `else F`).
+    pub fn slate_load_current(&self, index: usize) -> Option<exact_plan::Value> {
+        self.session
+            .as_ref()
+            .and_then(|s| s.slate_load_current(index))
+    }
+
+    /// Read a Slate send phase (`0=idle, 1=pending, 2=ok, 3=failed, 4=faulted, 5=at_capacity`).
+    pub fn slate_send_phase(&self, index: usize, kind: u8) -> Option<bool> {
+        self.session
+            .as_ref()
+            .and_then(|s| s.slate_send_phase(index, kind))
+    }
+
+    /// Read a keyed Slate send predicate (`0=pending(k), 1=ok(k), 2=at_capacity(k)`).
+    pub fn slate_send_phase_keyed(&self, index: usize, kind: u8, key: &str) -> Option<bool> {
+        self.session
+            .as_ref()
+            .and_then(|s| s.slate_send_phase_keyed(index, kind, key))
+    }
 }
 
 #[cfg(test)]

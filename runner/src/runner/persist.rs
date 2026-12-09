@@ -23,6 +23,15 @@ pub(crate) fn state_name(name: &str) -> String {
     key
 }
 
+/// The store's name for persisted slot `slot_idx`: uses `persist_keys` when declared
+/// (`LLP 1229.005` D3.3), falling back to `exact.state.<name>` for legacy plans.
+pub(crate) fn slot_state_name(plan: &Plan, slot_idx: usize) -> String {
+    let key = plan
+        .persist_key_for(exact_plan::SlotsId(slot_idx as u32))
+        .unwrap_or_else(|| plan.str(plan.slots[slot_idx].name));
+    state_name(key)
+}
+
 impl<D: DataSource> Runner<D> {
     /// Slot `i`'s boot value: the store's, when slot `i` is persisted and the
     /// stored text decodes to its type; else `v`, the initializer's.
@@ -32,7 +41,8 @@ impl<D: DataSource> Runner<D> {
             return v;
         }
         let name = self.plan.str(row.name);
-        let Some(text) = self.store.kept(&state_name(name)) else {
+        let storage_key = slot_state_name(&self.plan, i);
+        let Some(text) = self.store.kept(&storage_key) else {
             return v;
         };
         let stored = (text.len() <= PERSIST_LIMIT)
@@ -76,7 +86,7 @@ impl<D: DataSource> Runner<D> {
                 continue;
             }
             self.persist_oversized.remove(&i);
-            let key = state_name(name);
+            let key = slot_state_name(&self.plan, i);
             if self.store.kept(&key) == Some(text.as_bytes()) {
                 continue;
             }
@@ -94,12 +104,17 @@ impl<D: DataSource> Runner<D> {
     /// What the store keeps for persisted state `name`, decoded: `None` when
     /// `name` is not a persisted root slot, or nothing decodable is kept.
     pub fn persisted(&self, name: &str) -> Option<Value> {
-        let row = self
+        let (idx, row) = self
             .plan
             .slots
             .iter()
-            .find(|s| s.persist && self.plan.str(s.name) == name)?;
-        decode(&self.plan, row.ty, self.store.kept(&state_name(name))?)
+            .enumerate()
+            .find(|(_, s)| s.persist && self.plan.str(s.name) == name)?;
+        decode(
+            &self.plan,
+            row.ty,
+            self.store.kept(&slot_state_name(&self.plan, idx))?,
+        )
     }
 }
 
@@ -161,6 +176,8 @@ fn type_name(plan: &Plan, ty: TypesId) -> String {
     let elem = || t.elem.map(|e| type_name(plan, e)).unwrap_or_default();
     match t.kind {
         TypeKind::Number => "number".into(),
+        TypeKind::Int => "int".into(),
+        TypeKind::Float => "float".into(),
         TypeKind::String if t.fields.is_empty() => "string".into(),
         // An enum's members are its string type's fields.
         TypeKind::String => {
@@ -214,6 +231,23 @@ impl Reader<'_> {
                 },
                 None => self.number().map(Value::Number),
             },
+            TypeKind::Int => {
+                let n = self.number()?;
+                if n.is_finite()
+                    && n.fract() == 0.0
+                    && n >= exact_plan::numeric::I53_MIN as f64
+                    && n <= exact_plan::numeric::I53_MAX as f64
+                {
+                    Some(Value::Int(n as i64))
+                } else {
+                    None
+                }
+            }
+            TypeKind::Float => {
+                let n = self.number()?;
+                n.is_finite()
+                    .then_some(Value::Float(if n == 0.0 { 0.0 } else { n }))
+            }
             #[cfg(feature = "observe")]
             TypeKind::String | TypeKind::Record if self.observes() => self.special(plan, ty, depth),
             TypeKind::String => self.string().map(|s| Value::str(&s)),

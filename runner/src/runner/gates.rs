@@ -100,9 +100,21 @@ impl<D: DataSource> Runner<D> {
     pub fn has_timers(&self) -> bool {
         !self.plan.timers.is_empty()
             || !self.plan.sequences.is_empty()
-            || self.plan.mutations.iter().any(|m| {
-                m.then.is_some() || matches!(m.mode, MutationMode::Queue | MutationMode::Newest)
+            || self.plan.mutations.iter().enumerate().any(|(i, m)| {
+                m.then.is_some() || m.mode == MutationMode::Queue || self.is_slate_latest(i)
             })
+    }
+
+    pub(super) fn is_slate_latest(&self, m: usize) -> bool {
+        self.plan
+            .mutation_policy_for(0, exact_plan::MutationsId(m as u32))
+            .is_some_and(|p| p.policy == exact_plan::slate_tables::POLICY_LATEST)
+    }
+
+    pub(super) fn keep_sleep_for(&self, r: usize) -> bool {
+        self.plan
+            .load_settlement_for(0, exact_plan::ResourcesId(r as u32))
+            .map_or(true, |s| s.keep)
     }
 
     /// Whether the plan has a frame task (LLP 1073 D4): a host keeps its

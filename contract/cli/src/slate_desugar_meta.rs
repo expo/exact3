@@ -1324,7 +1324,7 @@ pub(super) fn attach_slate_metadata(
 
 fn parse_single_expr(expr_src: &str, source_id: u32) -> Option<contract_syntax::Expr> {
     let wrapped =
-        format!("component __K {{\n  derive __k = {expr_src}\n  view {{ text \"\" }}\n}}\n");
+        format!("component K {{\n  derive k = {expr_src}\n  view {{\n    text(\"\")\n  }}\n}}\n");
     let f = contract_syntax::parse_source_partial_raw(&wrapped, source_id).ok()?;
     f.components
         .into_iter()

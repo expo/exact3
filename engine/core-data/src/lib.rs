@@ -38,7 +38,7 @@ pub mod terminal_surface;
 pub mod viewport;
 pub use book::{Book, MutationEffects};
 use mutations::MutationChanges;
-pub use mutations::{Due, Send};
+pub use mutations::{Due, LandedSlateMutation, Send};
 
 /// The failure value visible to Contract, with fields in declaration order.
 #[derive(Clone, Debug)]
@@ -60,6 +60,10 @@ impl Failure {
 
     pub fn option(cause: Option<&Self>) -> Value {
         cause.map_or(Value::NONE, |why| Value::some(why.0.clone()))
+    }
+
+    pub fn value(&self) -> &Value {
+        &self.0
     }
 }
 
@@ -315,7 +319,7 @@ fn arguments(args: &[Value], pc: Option<usize>) -> Result<(), Trap> {
 /// Every executor must be able to carry an argument.
 pub fn finite(value: &Value) -> bool {
     match value {
-        Value::Number(n) => n.is_finite(),
+        Value::Number(n) | Value::Float(n) => n.is_finite(),
         Value::Option(Some(value)) => finite(value),
         Value::List(items) | Value::Record(items) => items.iter().all(finite),
         _ => true,

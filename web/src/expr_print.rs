@@ -32,13 +32,18 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
 
 pub(crate) fn primitive_arity(op: Opcode) -> Option<usize> {
     match op {
-        Opcode::Neg | Opcode::Not => Some(1),
+        Opcode::Neg | Opcode::Not | Opcode::I53Neg | Opcode::IntToFloat => Some(1),
         Opcode::Add
         | Opcode::Concat
         | Opcode::Sub
         | Opcode::Mul
         | Opcode::Div
         | Opcode::Rem
+        | Opcode::I53Add
+        | Opcode::I53Sub
+        | Opcode::I53Mul
+        | Opcode::I53Div
+        | Opcode::I53Rem
         | Opcode::Eq
         | Opcode::Ne
         | Opcode::Lt
@@ -57,6 +62,26 @@ pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> S
             (Opcode::Ne, true) => format!("({a}!=={b})"),
             (Opcode::Eq, false) => format!("(equal({a},{b}))"),
             _ => format!("(!equal({a},{b}))"),
+        }
+    } else if matches!(
+        op,
+        Opcode::I53Add
+            | Opcode::I53Sub
+            | Opcode::I53Mul
+            | Opcode::I53Div
+            | Opcode::I53Rem
+            | Opcode::I53Neg
+            | Opcode::IntToFloat
+    ) {
+        match op {
+            Opcode::I53Add => format!("$i53Add({},{})", args[0].as_ref(), args[1].as_ref()),
+            Opcode::I53Sub => format!("$i53Sub({},{})", args[0].as_ref(), args[1].as_ref()),
+            Opcode::I53Mul => format!("$i53Mul({},{})", args[0].as_ref(), args[1].as_ref()),
+            Opcode::I53Div => format!("$i53Div({},{})", args[0].as_ref(), args[1].as_ref()),
+            Opcode::I53Rem => format!("$i53Rem({},{})", args[0].as_ref(), args[1].as_ref()),
+            Opcode::I53Neg => format!("$i53Neg({})", args[0].as_ref()),
+            Opcode::IntToFloat => format!("({})", args[0].as_ref()),
+            _ => unreachable!(),
         }
     } else {
         let Disposition::Lowered(form) = opcode(op) else {

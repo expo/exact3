@@ -686,6 +686,7 @@ pub(crate) fn script(
     } else {
         runtime
     };
+    let runtime = crate::slate_settlement::wire(plan, runtime, &reached, census, delivery)?;
     js.push_str(&runtime);
     if plan.facts.cold_region.is_none() || plan.facts.view_each.get() {
         let each = crate::resource::RUNTIME
@@ -1173,6 +1174,7 @@ pub(crate) fn script(
         }
         js.push_str("adopt(r,view());");
         controls.boot_turn(&mut js, development, platform, page.cold.actions());
+        crate::slate_settlement::append_boot(plan, &mut js, census)?;
         js.push_str("})();</script>");
     }
     let tail_length = js.len();

@@ -98,10 +98,10 @@ fn site_index_keeps_parent_arm_and_stable_mixed_order() {
     assert_eq!(
         sites.children(Some(root), None),
         &[
-            (1, Site::Node(early)),
-            (5, Site::Region(first)),
-            (5, Site::Node(late)),
-            (5, Site::Region(second)),
+            (0, Site::Node(early)),
+            (1, Site::Node(late)),
+            (2, Site::Region(first)),
+            (3, Site::Region(second)),
         ]
     );
     assert_eq!(

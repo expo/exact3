@@ -43,6 +43,8 @@ pub fn shape_id(plan: &CollectionPlan) -> Result<u32, String> {
         }
         let scalar = match field_kind.kind {
             TypeKind::Number => "number",
+            TypeKind::Int => "int",
+            TypeKind::Float => "float",
             TypeKind::Bool => "bool",
             _ => "string",
         };
@@ -148,7 +150,8 @@ impl Parts {
                     TypeKind::Number if is_key(place) && declaration.served.is_some() => {
                         Scalar::Signed
                     }
-                    TypeKind::Number => Scalar::Number,
+                    TypeKind::Int => Scalar::Signed,
+                    TypeKind::Number | TypeKind::Float => Scalar::Number,
                     TypeKind::Bool => Scalar::Boolean,
                     _ => Scalar::Text,
                 },

@@ -66,7 +66,9 @@ impl Scan {
             match i.op {
                 Opcode::Bool => value = Some(Value::Bool(i.operand != 0)),
                 Opcode::Str => value = i.string.map(Value::Str),
-                Opcode::Number => value = Some(Value::Number(f64::from_bits(i.operand))),
+                Opcode::Number | Opcode::Int => {
+                    value = Some(Value::Number(f64::from_bits(i.operand)))
+                }
                 Opcode::Return => {}
                 op => error = ExpressionError::Opcode(op),
             }
@@ -94,6 +96,8 @@ pub(super) fn derive_order<const DATA: bool>(
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::FailureResource
+                | Opcode::ResourcePhase
+                | Opcode::LoadResourceCurrent
                     if DATA =>
                 {
                     n + s.operand as usize
@@ -135,7 +139,7 @@ mod domain {
     use exact_plan::{BindingsRow, Opcode, Plan, SlotsId, Value};
     fn literal(p: &Plan, op: Opcode, arg: u64) -> Option<Value> {
         match op {
-            Opcode::Number => Some(Value::Number(f64::from_bits(arg))),
+            Opcode::Number | Opcode::Int => Some(Value::Number(f64::from_bits(arg))),
             Opcode::None => Some(Value::Option(None)),
             Opcode::Str => Some(Value::str(p.str(exact_plan::StrId(arg as u32)))),
             _ => None,
@@ -169,7 +173,7 @@ mod domain {
             [(_, op, arg)] => Some(literal(p, *op, *arg)?),
             // An authored negative number in a branch lowers to a negated literal; the
             // negation flips the sign bit, so a negated zero stays distinct from zero.
-            [(_, Opcode::Number, bits), (_, Opcode::Neg, _)] => {
+            [(_, Opcode::Number | Opcode::Int, bits), (_, Opcode::Neg | Opcode::I53Neg, _)] => {
                 Some(Value::Number(-f64::from_bits(*bits)))
             }
             _ => None,
@@ -239,6 +243,15 @@ mod domain {
                         | Opcode::Field
                         | Opcode::Str
                         | Opcode::Number
+                        | Opcode::Int
+                        | Opcode::I53Add
+                        | Opcode::I53Sub
+                        | Opcode::I53Mul
+                        | Opcode::I53Div
+                        | Opcode::I53Rem
+                        | Opcode::I53Neg
+                        | Opcode::IntToFloat
+                        | Opcode::FloatToInt
                         | Opcode::Bool
                         | Opcode::Eq
                         | Opcode::Ne

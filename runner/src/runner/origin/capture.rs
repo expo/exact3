@@ -53,6 +53,8 @@ fn step(point: &Point) -> Step {
                 .map(|field| match field {
                     Field::Text(s) => Value::str(s),
                     Field::Number(n) => Value::Number(*n),
+                    Field::Int(n) => Value::Int(*n),
+                    Field::Float(n) => Value::Float(*n),
                     Field::Bool(b) => Value::Bool(*b),
                 })
                 .collect(),
@@ -98,6 +100,14 @@ fn field(value: &Value, kind: TypeKind, fix: &'static str) -> Result<Field, &'st
         (Value::Number(n), TypeKind::Number) if n.is_finite() => Ok(Field::Number(*n)),
         (Value::Number(_), TypeKind::Number) => {
             Err("a finite number in each number field of a written row")
+        }
+        (Value::Int(n), TypeKind::Int) if exact_plan::numeric::is_i53(*n) => Ok(Field::Int(*n)),
+        (Value::Int(_), TypeKind::Int) => Err("an i53 integer in each int field of a written row"),
+        (Value::Float(n), TypeKind::Float) if n.is_finite() => {
+            Ok(Field::Float(if *n == 0.0 { 0.0 } else { *n }))
+        }
+        (Value::Float(_), TypeKind::Float) => {
+            Err("a finite number in each float field of a written row")
         }
         (Value::Bool(b), TypeKind::Bool) => Ok(Field::Bool(*b)),
         (value, TypeKind::String) => (value.as_str())
@@ -672,8 +682,10 @@ impl OriginState {
             Some(Point::Add(fields) | Point::Put(fields)) => {
                 #[cfg(debug_assertions)]
                 self.count(|c| c.stamp_floor_reads += 1);
-                let Field::Number(value) = fields[field] else {
-                    unreachable!("the selected order field is numeric");
+                let value = match fields[field] {
+                    Field::Number(v) | Field::Float(v) => v,
+                    Field::Int(v) => v as f64,
+                    _ => unreachable!("the selected order field is numeric"),
                 };
                 (value, &[][..])
             }
@@ -713,8 +725,10 @@ impl OriginState {
             let Value::Record(fields) = row else {
                 unreachable!("the ordered window holds rows");
             };
-            let Value::Number(value) = fields[field] else {
-                unreachable!("the selected order field is numeric");
+            let value = match fields[field] {
+                Value::Number(v) | Value::Float(v) => v,
+                Value::Int(v) => v as f64,
+                _ => unreachable!("the selected order field is numeric"),
             };
             floor = floor.max(value);
         }
@@ -724,14 +738,29 @@ impl OriginState {
             let (Point::Add(fields) | Point::Put(fields)) = point else {
                 unreachable!("the selected writes add or put rows");
             };
-            let Field::Number(value) = &mut fields[field] else {
-                unreachable!("the selected order field is numeric");
-            };
-            *value = value.max(floor.next_up());
-            if !value.is_finite() {
-                return Err("a collection with room above its highest write stamp");
+            match &mut fields[field] {
+                Field::Number(value) | Field::Float(value) => {
+                    *value = value.max(floor.next_up());
+                    if !value.is_finite() {
+                        return Err("a collection with room above its highest write stamp");
+                    }
+                    floor = *value;
+                }
+                Field::Int(value) => {
+                    let next = if floor.is_finite() {
+                        (floor as i64).saturating_add(1)
+                    } else {
+                        exact_plan::numeric::I53_MIN
+                    };
+                    let bumped = (*value).max(next);
+                    if !exact_plan::numeric::is_i53(bumped) {
+                        return Err("a collection with room above its highest write stamp");
+                    }
+                    *value = bumped;
+                    floor = bumped as f64;
+                }
+                _ => unreachable!("the selected order field is numeric"),
             }
-            floor = *value;
         }
         Ok(())
     }

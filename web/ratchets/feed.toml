@@ -8,7 +8,8 @@
 # A decoded record is checked to be a plain object with its own fields: document and script
 # +207 raw, +70 / +50 Brotli. The page has no control and links no control writer.
 # LLP 1229.002 D1/D2: request-key reset, .current, and placeholder re-init on gated/re-keyed resources (+146 raw / +99 brotli doc, +146 raw / +90 brotli script).
-raw = 8529
-brotli = 2544
-script = 7371
-script_brotli = 2280
+# LLP 1229.005 D2.4: 6-way Slate load phase predicates (.pending/.failed distinct from .refreshing/.stale) (+440 raw / +79 brotli doc, +440 raw / +84 brotli script).
+raw = 8969
+brotli = 2623
+script = 7811
+script_brotli = 2364

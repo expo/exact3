@@ -592,7 +592,10 @@ pub(super) fn identical(a: &Value, b: &Value) -> bool {
         (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => {
             exact_plan::Items::ptr_eq(a, b)
         }
-        (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
+        (Value::Number(a), Value::Number(b)) | (Value::Float(a), Value::Float(b)) => {
+            a.to_bits() == b.to_bits()
+        }
+        (Value::Int(a), Value::Int(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Unit, Value::Unit) | (Value::Option(None), Value::Option(None)) => true,
         (Value::Option(Some(a)), Value::Option(Some(b))) => alloc::rc::Rc::ptr_eq(a, b),

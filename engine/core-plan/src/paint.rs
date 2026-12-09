@@ -418,7 +418,10 @@ impl DynamicPaint {
     ) -> Option<u32> {
         let key = match value {
             exact_plan::Value::Option(None) => DynamicKey::None,
-            exact_plan::Value::Number(n) => DynamicKey::Number(n.to_bits()),
+            exact_plan::Value::Number(n) | exact_plan::Value::Float(n) => {
+                DynamicKey::Number(n.to_bits())
+            }
+            exact_plan::Value::Int(i) => DynamicKey::Number((*i as f64).to_bits()),
             v => DynamicKey::Str(v.as_str()?.to_owned()),
         };
         if let Some(&idx) = self
@@ -493,7 +496,10 @@ impl PaintRows {
         {
             return match value {
                 exact_plan::Value::Option(None) => map.none,
-                exact_plan::Value::Number(n) => map.numbers.get(&n.to_bits()).copied(),
+                exact_plan::Value::Number(n) | exact_plan::Value::Float(n) => {
+                    map.numbers.get(&n.to_bits()).copied()
+                }
+                exact_plan::Value::Int(i) => map.numbers.get(&(*i as f64).to_bits()).copied(),
                 s => s.as_str().and_then(|s| map.strings.get(s).copied()),
             };
         }
@@ -686,7 +692,10 @@ impl crate::BoundStyle for Choices {
         };
         let index = match value {
             exact_plan::Value::Option(None) => self.none.as_ref(),
-            exact_plan::Value::Number(n) => self.numbers.get(&n.to_bits()),
+            exact_plan::Value::Number(n) | exact_plan::Value::Float(n) => {
+                self.numbers.get(&n.to_bits())
+            }
+            exact_plan::Value::Int(i) => self.numbers.get(&(*i as f64).to_bits()),
             s => s.as_str().and_then(|s| self.strings.get(s)),
         }
         .ok_or(exact_core::CoreFault::InvalidPlan)?;
@@ -746,8 +755,11 @@ fn choices<const ROWS: u32>(
         let i = u32::try_from(i).ok()?;
         match v {
             exact_plan::Value::Option(None) => keys.none = Some(i),
-            exact_plan::Value::Number(n) => {
+            exact_plan::Value::Number(n) | exact_plan::Value::Float(n) => {
                 keys.numbers.insert(n.to_bits(), i);
+            }
+            exact_plan::Value::Int(n) => {
+                keys.numbers.insert((n as f64).to_bits(), i);
             }
             s => {
                 keys.strings.insert(s.as_str()?.to_owned(), i);

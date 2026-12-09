@@ -408,6 +408,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 port.borrow_mut().apply_post_commit_persist(&persist_writes);
                             }
                         }
+                        let mut changed = changed;
+                        if let Ok(drained) = self.drain_held_slate_continuations() {
+                            changed.extend(drained);
+                            changed.sort_unstable();
+                            changed.dedup();
+                        }
                         Ok(changed)
                     }
                     Err(_) => {
@@ -426,7 +432,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             }
                             port.borrow_mut().commit_concluded(false);
                         }
-                        Ok(fallback_writes.into_iter().map(|(s, _)| s).collect())
+                        let mut changed: Vec<SlotsId> =
+                            fallback_writes.into_iter().map(|(s, _)| s).collect();
+                        if let Ok(drained) = self.drain_held_slate_continuations() {
+                            changed.extend(drained);
+                            changed.sort_unstable();
+                            changed.dedup();
+                        }
+                        Ok(changed)
                     }
                 }
             }
@@ -436,6 +449,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     p.rollback_draws(pending.turn_id);
                     p.commit_concluded(true);
                 }
+                let _ = self.drain_held_slate_continuations();
                 Err(ActionError::Trap(Trap::CollectionRefused { reason }))
             }
         }

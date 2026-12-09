@@ -212,7 +212,13 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
     let _ = std::fs::remove_dir_all(&temp);
     std::fs::create_dir_all(&temp).unwrap();
     let hello = repository().join("apps/hello/app.json");
-    std::fs::write(temp.join("app.json"), std::fs::read_to_string(hello).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
+    std::fs::write(
+        temp.join("app.json"),
+        std::fs::read_to_string(hello)
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .unwrap();
     let mut outcomes: Vec<Option<Outcome>> = cases.iter().map(|_| None).collect();
     let page = loop {
         let mut source = String::from("component Styles\n  view\n    column\n");
@@ -652,7 +658,12 @@ fn guide_examples_publish_logical_insets_and_a_script_free_grid() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let app = tempfile::tempdir().unwrap();
     fs::create_dir(app.path().join("assets")).unwrap();
-    fs::write(app.path().join("app.json"), fs::read_to_string(root.join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    fs::write(
+        app.path().join("app.json"),
+        fs::read_to_string(root.join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .unwrap();
     fs::copy(
         root.join("apps/apple-images/assets/sample.png"),

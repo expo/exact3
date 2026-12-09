@@ -928,7 +928,8 @@ impl Parser<'_> {
                     "true" => MatchPattern::Bool(true, tok.span),
                     "false" => MatchPattern::Bool(false, tok.span),
                     "null" => MatchPattern::Null(tok.span),
-                    "ok" | "err" | "pending" | "refreshing" | "stale" | "idle" => {
+                    "ok" | "err" | "fresh" | "failed" | "pending" | "refreshing" | "stale"
+                    | "idle" => {
                         let mut binders = Vec::new();
                         if self.peek().kind == TokenKind::Ident {
                             binders.push(self.bump().text);

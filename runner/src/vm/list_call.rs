@@ -39,14 +39,20 @@ pub(super) fn list_call(
     // @ref LLP 1017.003 §Refused — `range(n)`: `n` a whole
     // number at least 0, or the arguments do not fit.
     if f == Stdlib::Range {
-        let Some(Value::Number(n)) = args.first() else {
-            return Err(mismatch);
+        let (n, is_int) = match args.first() {
+            Some(Value::Number(n)) => (*n, false),
+            Some(Value::Int(n)) => (*n as f64, true),
+            _ => return Err(mismatch),
         };
-        let n = exact_stdlib::number::range_count(*n)
+        let n = exact_stdlib::number::range_count(n)
             .map_err(|non_finite| Trap::RangeCount { pc, non_finite })?;
         // A count past the bound traps here.
         step(steps, n, pc)?;
-        let built: Vec<Value> = (0..n).map(|i| Value::Number(i as f64)).collect();
+        let built: Vec<Value> = if is_int {
+            (0..n).map(|i| Value::Int(i as i64)).collect()
+        } else {
+            (0..n).map(|i| Value::Number(i as f64)).collect()
+        };
         let e = extents.built(&built, pc)?;
         let v = Value::list(built);
         extents.remember(&v, e);
@@ -88,8 +94,16 @@ pub(super) fn list_call(
             step(steps, items.len().saturating_add(inner), pc)?;
             crate::lists::flat(items)
         }
-        (Stdlib::Slice, Some(Value::Number(a)), Some(Value::Number(b))) => {
-            let kept = crate::lists::slice(items, *a, *b);
+        (Stdlib::Slice, Some(a), Some(b))
+            if matches!(a, Value::Number(_) | Value::Int(_))
+                && matches!(b, Value::Number(_) | Value::Int(_)) =>
+        {
+            let to_f64 = |v: &Value| match v {
+                Value::Int(i) => *i as f64,
+                Value::Number(n) => *n,
+                _ => 0.0,
+            };
+            let kept = crate::lists::slice(items, to_f64(a), to_f64(b));
             step(steps, kept.len(), pc)?;
             // Measured where they are and copied once, into the list.
             let e = extents.built(kept, pc)?;
@@ -104,6 +118,26 @@ pub(super) fn list_call(
         }
         (Stdlib::Sum, _, _) => {
             step(steps, items.len(), pc)?;
+            if items.first().is_some_and(|v| matches!(v, Value::Int(_))) {
+                let mut acc = 0i64;
+                for x in items.iter() {
+                    let Value::Int(i) = x else {
+                        return Err(mismatch);
+                    };
+                    acc = exact_plan::numeric::i53_add(acc, *i).ok_or(Trap::Malformed { pc })?;
+                }
+                return Ok(Some(Value::Int(acc)));
+            }
+            if items.first().is_some_and(|v| matches!(v, Value::Float(_))) {
+                let mut acc = 0.0f64;
+                for x in items.iter() {
+                    let Value::Float(f) = x else {
+                        return Err(mismatch);
+                    };
+                    acc += *f;
+                }
+                return Ok(Some(Value::Float(if acc == 0.0 { 0.0 } else { acc })));
+            }
             return crate::lists::sum(items)
                 .map(|n| Some(Value::Number(n)))
                 .ok_or(mismatch);

@@ -304,6 +304,7 @@ impl OriginState {
                 Value::Number(n) if n.fract() == 0.0 && n.abs() < (1u64 << 53) as f64 => {
                     Some(KeyPart::Number(*n as i64))
                 }
+                Value::Int(n) if exact_plan::numeric::is_i53(*n) => Some(KeyPart::Number(*n)),
                 field => field.as_str().map(KeyPart::Text),
             };
             let second = match second {

@@ -832,6 +832,8 @@ pub(crate) fn row_value(
                     (records::Value::Number(n), TypeKind::Number) => Value::Number(*n),
                     // A served number key, stored exactly; the view reads the number it was.
                     (records::Value::Signed(n), TypeKind::Number) => Value::Number(*n as f64),
+                    (records::Value::Signed(n), TypeKind::Int) => Value::Int(*n),
+                    (records::Value::Number(n), TypeKind::Float) => Value::Float(*n),
                     (records::Value::Boolean(b), TypeKind::Bool) => Value::Bool(*b),
                     (records::Value::Text(s), TypeKind::String) => Value::str(s),
                     _ => return Err(bad()),
@@ -895,6 +897,8 @@ fn port_value(field: &Field) -> records::Value {
     match field {
         Field::Text(s) => records::Value::Text(s.clone()),
         Field::Number(n) => records::Value::Number(*n),
+        Field::Int(n) => records::Value::Signed(*n),
+        Field::Float(n) => records::Value::Number(*n),
         Field::Bool(b) => records::Value::Boolean(*b),
     }
 }

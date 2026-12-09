@@ -184,6 +184,31 @@ pub trait Val: Clone {
     fn concat(a: &Self, b: &Self) -> Option<Self>;
     /// `op` (a comparison) over two strings by UTF-16 code units (LLP 1088 D1).
     fn str_cmp(op: Num, a: &Self, b: &Self) -> bool;
+    /// Exact safe `i53` integer (`LLP 1229.001` D3).
+    fn int(n: i64) -> Self {
+        Self::number(n as f64)
+    }
+    /// Canonical finite `float` (`LLP 1229.001` D3).
+    fn float(n: f64) -> Self {
+        Self::number(if n == 0.0 { 0.0 } else { n })
+    }
+    /// Extract an exact `i53` integer when `self` holds one.
+    fn as_int(&self) -> Option<i64> {
+        match self.kind() {
+            Kind::Number(n) if n.is_finite() && n.fract() == 0.0 => Some(n as i64),
+            _ => None,
+        }
+    }
+    /// Compare two strings by Unicode scalar value (`0=lt, 1=le, 2=gt, 3=ge`, `LLP 1229.005` D1.3).
+    fn str_scalar_cmp(kind: u8, a: &Self, b: &Self) -> bool {
+        let op = match kind {
+            0 => Num::Lt,
+            1 => Num::Le,
+            2 => Num::Gt,
+            _ => Num::Ge,
+        };
+        Self::str_cmp(op, a, b)
+    }
 }
 
 /// The language's structural equality; `None` when the kinds differ before
@@ -256,6 +281,26 @@ pub trait Host<V> {
     fn mutation_failed(&self, i: u64) -> bool;
     /// Whether mutation `i` has a request in flight.
     fn pending_mutation(&self, i: u64) -> bool;
+    /// Slate 6-way load phase/loading/faulted predicate (`LLP 1229.005` D2.4).
+    fn resource_phase(&self, i: u64, kind: u8, pc: usize) -> Result<bool, Trap> {
+        let _ = (i, kind);
+        Err(Trap::Malformed { pc })
+    }
+    /// Slate load `.current` value (`option<T>`, `LLP 1229.005` D2.4).
+    fn load_resource_current(&mut self, i: u64, pc: usize) -> Result<V, Trap> {
+        let _ = i;
+        Err(Trap::Malformed { pc })
+    }
+    /// Slate 2-axis send phase predicate (`LLP 1229.005` D2.5).
+    fn mutation_phase(&self, i: u64, kind: u8, pc: usize) -> Result<bool, Trap> {
+        let _ = (i, kind);
+        Err(Trap::Malformed { pc })
+    }
+    /// Slate keyed send phase predicate (`LLP 1229.005` D2.5).
+    fn mutation_phase_keyed(&self, i: u64, kind: u8, key: &V, pc: usize) -> Result<bool, Trap> {
+        let _ = (i, kind, key);
+        Err(Trap::Malformed { pc })
+    }
     /// `some(v)`.
     fn some(&mut self, v: V, pc: usize) -> Result<V, Trap>;
     /// A list of `items`.
@@ -817,26 +862,88 @@ pub fn exec<V: Val, H: Host<V>>(
                 None => V::unit(),
             }));
         }
+        Opcode::Int => {
+            let n = ins.number;
+            if !n.is_finite()
+                || n.fract() != 0.0
+                || n < exact_plan::numeric::I53_MIN as f64
+                || n > exact_plan::numeric::I53_MAX as f64
+            {
+                return Err(Trap::Malformed { pc });
+            }
+            m.stack.push(V::int(n as i64));
+        }
+        Opcode::I53Add | Opcode::I53Sub | Opcode::I53Mul | Opcode::I53Div | Opcode::I53Rem => {
+            let b = pop(&mut m.stack, pc)?
+                .as_int()
+                .ok_or(Trap::TypeMismatch { pc, op })?;
+            let a = pop(&mut m.stack, pc)?
+                .as_int()
+                .ok_or(Trap::TypeMismatch { pc, op })?;
+            let res = match op {
+                Opcode::I53Add => exact_plan::numeric::i53_add(a, b),
+                Opcode::I53Sub => exact_plan::numeric::i53_sub(a, b),
+                Opcode::I53Mul => exact_plan::numeric::i53_mul(a, b),
+                Opcode::I53Div => exact_plan::numeric::i53_div(a, b),
+                _ => exact_plan::numeric::i53_rem(a, b),
+            }
+            .ok_or(Trap::Malformed { pc })?;
+            m.stack.push(V::int(res));
+        }
+        Opcode::I53Neg => {
+            let a = pop(&mut m.stack, pc)?
+                .as_int()
+                .ok_or(Trap::TypeMismatch { pc, op })?;
+            let res = exact_plan::numeric::i53_neg(a).ok_or(Trap::Malformed { pc })?;
+            m.stack.push(V::int(res));
+        }
+        Opcode::IntToFloat => {
+            let a = pop(&mut m.stack, pc)?
+                .as_int()
+                .ok_or(Trap::TypeMismatch { pc, op })?;
+            m.stack.push(V::float(a as f64));
+        }
+        Opcode::FloatToInt => {
+            let v = pop(&mut m.stack, pc)?;
+            let Kind::Number(f) = v.kind() else {
+                return Err(Trap::TypeMismatch { pc, op });
+            };
+            let res =
+                exact_plan::numeric::float_to_int(f, a0 as u8).ok_or(Trap::Malformed { pc })?;
+            m.stack.push(V::int(res));
+        }
+        Opcode::StringScalarCompare => {
+            let b = pop(&mut m.stack, pc)?;
+            let a = pop(&mut m.stack, pc)?;
+            if !matches!((a.kind(), b.kind()), (Kind::Str, Kind::Str)) {
+                return Err(Trap::TypeMismatch { pc, op });
+            }
+            m.stack
+                .push(V::boolean(V::str_scalar_cmp(a0 as u8, &a, &b)));
+        }
+        Opcode::ResourcePhase => {
+            let flag = host.resource_phase(a0, ins.args[1] as u8, pc)?;
+            m.stack.push(V::boolean(flag));
+        }
+        Opcode::LoadResourceCurrent => {
+            let v = host.load_resource_current(a0, pc)?;
+            m.stack.push(v);
+        }
+        Opcode::MutationPhase => {
+            let flag = host.mutation_phase(a0, ins.args[1] as u8, pc)?;
+            m.stack.push(V::boolean(flag));
+        }
+        Opcode::MutationPhaseKeyed => {
+            let key = pop(&mut m.stack, pc)?;
+            let flag = host.mutation_phase_keyed(a0, ins.args[1] as u8, &key, pc)?;
+            m.stack.push(V::boolean(flag));
+        }
         Opcode::CollectionWrite
         | Opcode::CollectionStatus
         | Opcode::LoadEnv
         | Opcode::Emit
-        | Opcode::I53Add
-        | Opcode::I53Sub
-        | Opcode::I53Mul
-        | Opcode::I53Div
-        | Opcode::I53Rem
-        | Opcode::I53Neg
-        | Opcode::IntToFloat
-        | Opcode::FloatToInt
         | Opcode::LoadSessionSlot
-        | Opcode::StoreSessionSlot
-        | Opcode::Int
-        | Opcode::ResourcePhase
-        | Opcode::LoadResourceCurrent
-        | Opcode::MutationPhase
-        | Opcode::MutationPhaseKeyed
-        | Opcode::StringScalarCompare => {
+        | Opcode::StoreSessionSlot => {
             return Err(Trap::Malformed { pc });
         }
         Opcode::StoreLocal => {

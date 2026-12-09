@@ -327,10 +327,19 @@ impl Collections {
             } = node
             {
                 let attr = |name| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
+                let is_num_lit = |e: Option<&Expr>| {
+                    matches!(e, Some(Expr::Number(..)))
+                        || matches!(
+                            e,
+                            Some(Expr::Call(n, args, _))
+                                if (n == "__i53" || n == "__f64")
+                                    && matches!(args.as_slice(), [Expr::Number(..)])
+                        )
+                };
                 if tag == "list"
                     && matches!(attr("virtualized"), Some(Expr::Bool(true, _)))
-                    && matches!(attr("height"), Some(Expr::Number(..)))
-                    && matches!(attr("estimated-item-height"), Some(Expr::Number(..)))
+                    && is_num_lit(attr("height"))
+                    && is_num_lit(attr("estimated-item-height"))
                 {
                     direct.extend(children.iter().map(Node::span));
                 }

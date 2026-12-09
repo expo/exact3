@@ -111,6 +111,8 @@ impl Reason {
                     ReadSite::Region(_) => "region.trap",
                     ReadSite::Binding(_) => "binding.trap",
                 },
+                ActionError::Trap(Trap::TurnAborted { .. }) => "action.aborted",
+                ActionError::Trap(Trap::QueueFull { .. }) => "action.queue-full",
                 ActionError::Trap(_) => "action.trap",
                 ActionError::SlotType { .. } => "action.slot-type",
                 ActionError::NonFiniteValue { .. } => "action.non-finite-value",

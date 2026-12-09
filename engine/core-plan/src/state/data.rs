@@ -454,7 +454,10 @@ impl<const SELECT: u32> Session<true, SELECT> {
         value: exact_core_data::Answer,
         now: Option<f64>,
     ) -> Result<Delivered, ActionError> {
-        if SELECT & crate::SCHEDULED != 0 && self.state.as_ref().is_some_and(|s| s.schedule) {
+        if SELECT & crate::SCHEDULED != 0
+            && self.state.as_ref().is_some_and(|s| s.schedule)
+            && !self.is_slate_work(cap)
+        {
             return scheduled::deliver(self, cap, value, now);
         }
         self.sampled(now, ActionError::MissingRouter, |s| {

@@ -64,7 +64,8 @@ fn publish(
     use exact_plan::Value;
     let operand = value.map(|value| match value {
         Value::Bool(on) => Operand::Bool(*on),
-        Value::Number(n) => Operand::Number(*n),
+        Value::Number(n) | Value::Float(n) => Operand::Number(*n),
+        Value::Int(n) => Operand::Number(*n as f64),
         other => other.as_str().map_or(Operand::Other, Operand::Text),
     });
     let ok = turn.set_column(store, id, column, kind, operand)?;
@@ -82,8 +83,18 @@ fn publish(
         let is_row = column == crate::vocab::PropId::RowSpan as u16;
         let span = if ok {
             value.and_then(|v| match v {
-                Value::Number(n) if n.is_finite() => {
+                Value::Number(n) | Value::Float(n) if n.is_finite() => {
                     let n = *n as i64;
+                    Some(if n < 0 {
+                        1
+                    } else if is_row {
+                        n.clamp(0, 65534) as u32
+                    } else {
+                        n.clamp(1, 1000) as u32
+                    })
+                }
+                Value::Int(n) => {
+                    let n = *n;
                     Some(if n < 0 {
                         1
                     } else if is_row {

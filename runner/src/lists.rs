@@ -35,6 +35,8 @@ pub fn join_into(
         match item {
             v if v.is_str() => out.push_str(v.as_str().unwrap_or_default()),
             Value::Number(n) => exact_num::push_js(*n, out),
+            Value::Int(i) => out.push_str(&i.to_string()),
+            Value::Float(n) => exact_num::push_js(if *n == 0.0 { 0.0 } else { *n }, out),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             _ => return Err(JoinError::Type),
         }
@@ -67,7 +69,10 @@ pub fn slice(xs: &[Value], start: f64, end: f64) -> &[Value] {
 /// bools.
 pub fn position(xs: &[Value], x: &Value) -> Option<usize> {
     xs.iter().position(|item| match (item, x) {
-        (Value::Number(a), Value::Number(b)) => a == b || (a.is_nan() && b.is_nan()),
+        (Value::Number(a), Value::Number(b)) | (Value::Float(a), Value::Float(b)) => {
+            a == b || (a.is_nan() && b.is_nan())
+        }
+        (Value::Int(a), Value::Int(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         _ => item.as_str().is_some_and(|a| x.as_str() == Some(a)),
     })
@@ -77,7 +82,8 @@ pub fn position(xs: &[Value], x: &Value) -> Option<usize> {
 /// as [`position`], but NaN is never found (`-0` is still `0`).
 pub fn index_of(xs: &[Value], x: &Value) -> Option<usize> {
     xs.iter().position(|item| match (item, x) {
-        (Value::Number(a), Value::Number(b)) => a == b,
+        (Value::Number(a), Value::Number(b)) | (Value::Float(a), Value::Float(b)) => a == b,
+        (Value::Int(a), Value::Int(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         _ => item.as_str().is_some_and(|a| x.as_str() == Some(a)),
     })
@@ -146,7 +152,10 @@ pub fn sort_by(xs: &[Value], keys: &[Value], descending: bool) -> Option<Vec<Val
     let keyed: Vec<Key<'_>> = keys
         .iter()
         .map(|k| match k {
-            Value::Number(n) => Some(Key::Number(if n.is_nan() { 0.0 } else { *n })),
+            Value::Number(n) | Value::Float(n) => {
+                Some(Key::Number(if n.is_nan() { 0.0 } else { *n }))
+            }
+            Value::Int(i) => Some(Key::Number(*i as f64)),
             _ => k.as_str().map(Key::Text),
         })
         .collect::<Option<_>>()?;

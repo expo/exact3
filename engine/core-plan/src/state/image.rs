@@ -21,6 +21,7 @@ pub(super) struct Image<'a, const DATA: bool> {
     pub(super) collection_writes: Vec<exact_core_eval::CollectionWriteIntent>,
     pub(super) collection_turn_id: u64,
     pub(super) collection_draw_order: u16,
+    pub(super) slate_candidate: Option<&'a slate_runtime::SlateCandidate>,
 }
 
 impl<'a, const DATA: bool> Image<'a, DATA> {
@@ -43,6 +44,7 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
             collection_writes: Vec::new(),
             collection_turn_id: 0,
             collection_draw_order: 0,
+            slate_candidate: None,
         }
     }
 }
@@ -117,11 +119,31 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         {
             return Err(Trap::Malformed { pc });
         }
+        let key = if let Some((plan, _)) = self.allowed {
+            if let Some(key_steps) = self
+                .state
+                .slate
+                .as_deref()
+                .and_then(|s| s.sends.get(index))
+                .and_then(|s| s.key_steps.as_deref())
+            {
+                let mut key_scope = Image::<DATA>::new(self.state, self.changes);
+                key_scope.context = self.context.clone();
+                key_scope.params = &args;
+                let key_val = eval(self.state.run, key_steps, plan, &mut key_scope)?;
+                Some(slate_runtime::canonical_key_str(&key_val))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         self.sends.push(exact_core_data::Send {
             pc,
             index,
             source,
             args,
+            key,
         });
         Ok(())
     }
@@ -266,5 +288,125 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             }
         }
         Ok(value)
+    }
+
+    fn resource_phase(&mut self, i: u32, kind: u8, pc: usize) -> Result<Value, Trap> {
+        if !DATA {
+            return Err(Trap::Malformed { pc });
+        }
+        let slate = self.state.slate.as_deref().ok_or(Trap::Malformed { pc })?;
+        let load = self
+            .slate_candidate
+            .and_then(|c| c.load(slate, i as usize))
+            .or_else(|| slate.loads.get(i as usize))
+            .ok_or(Trap::Malformed { pc })?;
+        let _ = self
+            .state
+            .graph
+            .read(load.state_cell, self.changes, &mut self.reads);
+        load.phase(kind)
+            .map(Value::Bool)
+            .ok_or(Trap::Malformed { pc })
+    }
+
+    fn load_resource_current(&mut self, i: u32, pc: usize) -> Result<Value, Trap> {
+        if !DATA {
+            return Err(Trap::Malformed { pc });
+        }
+        let slate = self.state.slate.as_deref().ok_or(Trap::Malformed { pc })?;
+        let load = self
+            .slate_candidate
+            .and_then(|c| c.load(slate, i as usize))
+            .or_else(|| slate.loads.get(i as usize))
+            .ok_or(Trap::Malformed { pc })?;
+        let _ = self
+            .state
+            .graph
+            .read(load.state_cell, self.changes, &mut self.reads);
+        Ok(match &load.payload {
+            Some(v) => Value::some(v.clone()),
+            None => Value::NONE,
+        })
+    }
+
+    fn mutation_phase(&mut self, i: u32, kind: u8, pc: usize) -> Result<Value, Trap> {
+        if !DATA {
+            return Err(Trap::Malformed { pc });
+        }
+        let index = i as usize;
+        let slate = self.state.slate.as_deref().ok_or(Trap::Malformed { pc })?;
+        let send = self
+            .slate_candidate
+            .and_then(|c| c.send(slate, index))
+            .or_else(|| slate.sends.get(index))
+            .ok_or(Trap::Malformed { pc })?;
+        let _ = self
+            .state
+            .graph
+            .read(send.state_cell, self.changes, &mut self.reads);
+        let (active_keys, waiting_keys) = self
+            .slate_candidate
+            .and_then(|c| c.send_queues.get(&index))
+            .cloned()
+            .unwrap_or_else(|| {
+                self.state
+                    .data
+                    .as_ref()
+                    .map_or((Vec::new(), Vec::new()), |d| {
+                        let (_, a, w) = d.mutation_queue_state(index);
+                        (a, w)
+                    })
+            });
+        let held_keys = match self.slate_candidate {
+            Some(c) => c.held_send_keys(slate, index),
+            None => slate.held_send_keys(index),
+        };
+        send.phase(kind, &active_keys, &waiting_keys, &held_keys)
+            .map(Value::Bool)
+            .ok_or(Trap::Malformed { pc })
+    }
+
+    fn mutation_phase_keyed(
+        &mut self,
+        i: u32,
+        kind: u8,
+        key: Value,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        if !DATA {
+            return Err(Trap::Malformed { pc });
+        }
+        let index = i as usize;
+        let slate = self.state.slate.as_deref().ok_or(Trap::Malformed { pc })?;
+        let send = self
+            .slate_candidate
+            .and_then(|c| c.send(slate, index))
+            .or_else(|| slate.sends.get(index))
+            .ok_or(Trap::Malformed { pc })?;
+        let _ = self
+            .state
+            .graph
+            .read(send.state_cell, self.changes, &mut self.reads);
+        let (active_keys, waiting_keys) = self
+            .slate_candidate
+            .and_then(|c| c.send_queues.get(&index))
+            .cloned()
+            .unwrap_or_else(|| {
+                self.state
+                    .data
+                    .as_ref()
+                    .map_or((Vec::new(), Vec::new()), |d| {
+                        let (_, a, w) = d.mutation_queue_state(index);
+                        (a, w)
+                    })
+            });
+        let held_keys = match self.slate_candidate {
+            Some(c) => c.held_send_keys(slate, index),
+            None => slate.held_send_keys(index),
+        };
+        let key_str = slate_runtime::canonical_key_str(&key);
+        send.phase_keyed(kind, &key_str, &active_keys, &waiting_keys, &held_keys)
+            .map(Value::Bool)
+            .ok_or(Trap::Malformed { pc })
     }
 }

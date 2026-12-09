@@ -631,7 +631,10 @@ impl<D: DataSource> Runner<D> {
                             );
                         }
                         awaiting[i] = false;
-                        let state = match states[i].take().filter(|_| !unmounted && row.keep) {
+                        let state = match states[i]
+                            .take()
+                            .filter(|_| !unmounted && self.keep_sleep_for(i))
+                        {
                             Some(mut s) => {
                                 s.asleep = true;
                                 s.slept = true;

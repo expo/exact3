@@ -898,7 +898,7 @@ impl Emitter<'_, '_, '_, '_> {
                 option: true,
                 ..entry(
                     format!(
-                        "(resources[{}].hasCurrent?resources[{}].payload:null)",
+                        "(resources[{}].current?resources[{}].value:null)",
                         id.0, id.0
                     ),
                     false,
@@ -906,14 +906,26 @@ impl Emitter<'_, '_, '_, '_> {
             }),
             CfgExprKind::ResourcePhase(id, kind) => {
                 let i = id.0;
+                let ungated = self.plan.resources[i as usize].gate.is_empty();
+                let en = if ungated {
+                    String::new()
+                } else {
+                    format!("!!resources[{i}].enabled&&")
+                };
                 let js = match *kind {
-                    0 => format!("(!resources[{i}].enabled)"),
-                    1 => format!("(resources[{i}].enabled&&resources[{i}].pending&&!resources[{i}].hasCurrent)"),
-                    2 => format!("(resources[{i}].enabled&&resources[{i}].pending&&!!resources[{i}].hasCurrent)"),
-                    3 => format!("(resources[{i}].enabled&&!resources[{i}].pending&&!resources[{i}].failed&&!!resources[{i}].hasCurrent)"),
-                    4 => format!("(resources[{i}].enabled&&!resources[{i}].pending&&resources[{i}].failed&&!resources[{i}].hasCurrent)"),
-                    5 => format!("(resources[{i}].enabled&&!resources[{i}].pending&&resources[{i}].failed&&!!resources[{i}].hasCurrent)"),
-                    6 => format!("(resources[{i}].enabled&&resources[{i}].pending)"),
+                    0 => {
+                        if ungated {
+                            "false".into()
+                        } else {
+                            format!("(!resources[{i}].enabled)")
+                        }
+                    }
+                    1 => format!("({en}resources[{i}].pending&&!resources[{i}].current)"),
+                    2 => format!("({en}resources[{i}].pending&&!!resources[{i}].current)"),
+                    3 => format!("({en}!resources[{i}].pending&&!resources[{i}].failed&&!!resources[{i}].current)"),
+                    4 => format!("({en}!resources[{i}].pending&&resources[{i}].failed&&!resources[{i}].current)"),
+                    5 => format!("({en}!resources[{i}].pending&&resources[{i}].failed&&!!resources[{i}].current)"),
+                    6 => format!("({en}resources[{i}].pending)"),
                     _ => format!("(!!resources[{i}].faulted)"),
                 };
                 Ok(entry(js, true))

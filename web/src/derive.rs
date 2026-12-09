@@ -62,14 +62,27 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     continue;
                 }
                 Opcode::LoadResource => format!("resources[{id}].value"),
-                Opcode::LoadResourceCurrent => format!("resources[{id}].payload"),
-                Opcode::PendingResource | Opcode::ResourcePhase => {
-                    format!("resources[{id}].pending")
+                Opcode::LoadResourceCurrent | Opcode::ResourcePhase => {
+                    if crate::slate_settlement::needs_transactional(plan) {
+                        format!("resources[{id}].sgen")
+                    } else {
+                        inputs.insert(format!("resources[{id}].pending"));
+                        inputs.insert(format!("resources[{id}].failed"));
+                        inputs.insert(format!("resources[{id}].current"));
+                        inputs.insert(format!("resources[{id}].enabled"));
+                        if i.op == Opcode::LoadResourceCurrent {
+                            format!("resources[{id}].value")
+                        } else {
+                            continue;
+                        }
+                    }
                 }
+                Opcode::PendingResource => format!("resources[{id}].pending"),
                 Opcode::FailedResource => format!("resources[{id}].failed"),
                 Opcode::FailureResource => format!("resources[{id}].failure"),
-                Opcode::PendingMutation | Opcode::MutationPhase | Opcode::MutationPhaseKeyed => {
-                    format!("mutations[{id}].pending")
+                Opcode::PendingMutation => format!("mutations[{id}].pending"),
+                Opcode::MutationPhase | Opcode::MutationPhaseKeyed => {
+                    format!("mutations[{id}].sgen")
                 }
                 Opcode::FailedMutation | Opcode::FailureMutation => {
                     format!("mutations[{id}].failure")
