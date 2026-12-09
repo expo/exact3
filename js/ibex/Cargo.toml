@@ -13,6 +13,7 @@ intl = ["dep:exact-js-intl-catalogue"]
 [dependencies]
 exact-data-crypto = { path = "../../data/crypto" }
 exact-engine-api = { path = "../../engine/api" }
+exact-grants = { path = "../../grants" }
 exact-js-api = { path = "../api" }
 exact-js-intl-catalogue = { path = "../intl", optional = true }
 exact-js-value = { path = "../value" }

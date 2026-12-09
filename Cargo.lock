@@ -2019,6 +2019,7 @@ version = "0.1.0"
 dependencies = [
  "exact-data-crypto",
  "exact-engine-api",
+ "exact-grants",
  "exact-js-api",
  "exact-js-ibex-compile",
  "exact-js-intl-catalogue",
