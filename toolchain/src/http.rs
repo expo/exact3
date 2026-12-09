@@ -53,8 +53,9 @@ fn read_ca_bundle(
             "it is larger than {CA_BUNDLE_LIMIT} bytes"
         )));
     }
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
     let mut certs = Vec::new();
-    for item in rustls_pemfile::certs(&mut bytes.as_slice()) {
+    for item in CertificateDer::pem_slice_iter(&bytes) {
         let der =
             item.map_err(|e| refused(format!("it holds an invalid PEM certificate ({e})")))?;
         certs.push(ureq::tls::Certificate::from_der(der.as_ref()).to_owned());

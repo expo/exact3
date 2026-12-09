@@ -148,9 +148,7 @@ impl Instance {
         store.limiter(|limits| limits);
         store.set_fuel(FUEL).map_err(execution)?;
         let instance = Linker::new(&module.engine)
-            .instantiate(&mut store, &module.wasm)
-            .map_err(execution)?
-            .ensure_no_start(&mut store)
+            .instantiate_and_start(&mut store, &module.wasm)
             .map_err(execution)?;
         let memory = instance
             .get_memory(&store, "memory")
