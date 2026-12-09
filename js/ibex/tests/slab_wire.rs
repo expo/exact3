@@ -44,7 +44,7 @@ fn native_reader_opens_default_rust_and_web_writers() {
     let web = Command::new("bun")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .args(["--eval", r#"
-          import {compileSlabLayout, encodeSlabObjects} from './host/web-js/typed-slab.js';
+          import {compileSlabLayout, encodeSlabObjects} from './store/collection-host/typed-slab.js';
           const layout = compileSlabLayout({number: 'n', str: ['?', 's'], bool: 'b'});
           const rows = [{number: 7.5, str: 'café 🚀', bool: true}, {number: -2, str: null, bool: false}];
           process.stdout.write(new Uint8Array(encodeSlabObjects(rows, layout)));

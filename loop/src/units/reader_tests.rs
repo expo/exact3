@@ -52,7 +52,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "diag/fixtures/lower-termination-bound",
             "forma/tests/fmt/bluesky-clone.forma",
             "forma/tests/import/shadcn-neutral.css",
-            "host/web-js/conformance/list-items.contract",
             "kernel/tables/schema.json",
             "route/tests/corpus.json",
             "runner/src/runner/activities.rs",

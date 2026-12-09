@@ -174,7 +174,7 @@ beforeAll(async () => {
   server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
     const { pathname, searchParams } = new URL(req.url);
     if (pathname === '/window-fixture-font.ttf') {
-      return new Response(Bun.file(join(root,'host/web-js/testdata/InterVariable.ttf')));
+      return new Response(Bun.file(join(root,'web/tests/fixtures/InterVariable.ttf')));
     }
     const fixture = searchParams.get('case') ?? req.headers.get('cookie')?.match(/(?:^|; )fixture=([^;]+)/)?.[1];
     const html = documents.get(fixture)?.[pathname === '/again' ? 2 : Number(pathname === '/detail')];

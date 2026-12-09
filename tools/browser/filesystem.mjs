@@ -413,7 +413,7 @@ function createReader() {
  * its holder's descriptor closes, so a slow install keeps it and a killed one gives it up. */
 export function withInstallLock(lock, body) {
   // Required when used: the tests' fixtures copy this file without host/.
-  const { takeLock } = import.meta.require('../../host/web/build-lock.mjs');
+  const { takeLock } = import.meta.require('../../web/serve/build-lock.mjs');
   const release = takeLock(lock, { waitMs: Infinity });
   try { return body(); } finally { release(); }
 }

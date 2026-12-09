@@ -274,5 +274,5 @@
   {"id": "web-route-model", "check": "bun web/tests/routes/model/check.mjs --blocking"},
   {"id": "web-route-model-emitted", "check": "cargo test -p exact-web-routes-check --release publish_model::route_model_emitted -- --ignored --exact --nocapture"},
   {"id": "web-route-model-orders", "check": "cargo test -p exact-web-routes-check --release publish_model::route_model_delivery_orders_sample -- --ignored --exact --nocapture"},
-  {"id": "web-typed-slab", "check": "bun test ./host/web-js/typed-slab.test.mjs --timeout 15000"}
+  {"id": "web-typed-slab", "check": "bun test ./store/collection-host/typed-slab.test.mjs --timeout 15000"}
 ]

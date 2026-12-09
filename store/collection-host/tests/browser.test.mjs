@@ -23,7 +23,7 @@ const frame = 'store/collection-host/view-frame.mjs';
 const fixture = 'store/collection-host/tests/worker-fixture.mjs';
 const selector = 'store/collection-host/projected-view.mjs';
 const adapter = 'store/collection-host/viewport-slab.mjs';
-const codec = 'host/web-js/typed-slab.js';
+const codec = 'store/collection-host/typed-slab.js';
 const shared = [worker, frame];
 let release;
 
@@ -84,7 +84,7 @@ async function releaseMutant(script) {
 }
 
 async function measuredCodec() {
-  let script = await Bun.file(join(root, 'host/web-js/typed-slab.js')).text();
+  let script = await Bun.file(join(root, codec)).text();
   for (const [anchor, work] of [
     ['  for (let index = 0; index < count; index++) {', 'captured'],
     ['  const data = rows.map((row, index) => {', 'validated'],
@@ -174,9 +174,9 @@ function server({cacheCodec = false, observeReceipt = false, growStore = false, 
         const script = await mutant(seed);
         return send(dev ? script : await releaseMutant(script), 'text/javascript');
       }
-      case '/host/web-js/typed-slab.js':
+      case '/store/collection-host/typed-slab.js':
         codecFetches++;
-        if (codecFailure === 'pageCodec') return pageFailure('pageCodec', 'host/web-js/typed-slab.js');
+        if (codecFailure === 'pageCodec') return pageFailure('pageCodec', codec);
         return codecResponse(dev ? await measuredCodec() : Bun.file(join(root, codec)), 'codecDependency');
       case '/store/collection-host/viewport-slab.mjs':
         if (codecFailure === 'pageAdapter') return pageFailure('pageAdapter', 'store/collection-host/viewport-slab.mjs');

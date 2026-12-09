@@ -11,6 +11,6 @@ exclusive = ["browser", "build-directory", "bun-install"]
 gate = false
 platform = "linux"
 
-paths = ["web/src", "web/tests/route-loading", "tools/browser/launch.mjs", "package.json", "bun.lock"]
+paths = ["web/src", "web/serve", "web/tests/route-loading", "tools/browser/launch.mjs", "package.json", "bun.lock"]
 
 reason = "Chromium and Firefox exercise route loading under strict publication policies, including module integrity, failed loads and retry. WebKit requires Linux runtime libraries absent on the hourly host."

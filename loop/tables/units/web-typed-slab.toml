@@ -1,4 +1,4 @@
-check = "bun test ./host/web-js/typed-slab.test.mjs --timeout 15000"
+check = "bun test ./store/collection-host/typed-slab.test.mjs --timeout 15000"
 measured_ms = 36
 budget_ms = 100
 readings_ms = [34, 33, 35, 35, 36]
@@ -8,6 +8,6 @@ gate = true
 builds = "Bun executes the Web TypedSlab unit suite directly without compiling a Cargo product."
 exclusive = ["build-directory"]
 
-paths = ["host/web-js/typed-slab.js", "host/web-js/typed-slab.test.mjs", "js/value/tests/it/typed-slab-v1.json", "package.json", "bun.lock"]
+paths = ["store/collection-host/typed-slab.js", "store/collection-host/typed-slab.test.mjs", "js/value/tests/it/typed-slab-v1.json", "package.json", "bun.lock"]
 
 reason = "Verifies native IBSL v1 wire parity, UTF-8/UTF-16 batched string decoding, and seeded corruption refusal."

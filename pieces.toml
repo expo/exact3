@@ -109,6 +109,7 @@ grow = [
   [58, "Stage and pre-validate finite X3RS streams atomically at Frame::Done in mountRemoteSurface before mutating DOM or pushEpoch (LLP 1222.001)."],
   [53, "Retire an unmounted component instance on the web target on the one-key and keyed runtimes and conditionally through the account gate wrappers only when a mount entry exists, with CoreEngine parity checks for `if` and `match` arms and byte pins of unauthenticated, keyed, and authenticated pages without a mount entry (LLP 1191 S4b)."],
   [95, "Keep Web delivery release blobs in the origin's CacheStorage, written and swept under the state lock, so a release larger than the 5 MiB localStorage quota stages; keep them inline when the cache refuses to open; check every signed expiry after the cache writes and just before the commit; remove uncommitted blobs when a write fails before it and leave a failed sweep after it to the next save; deselect without quarantine a release whose cached blobs are gone, and fetch it again at page boot when the embedded build cannot read the state it migrated (LLP 1172.014)."],
+  [925, "Relocate static publication server (`web/serve/`) out of `host/web/` and `host/web-js/` onto `web/` (LLP 1234 D1)."],
 ]
 
 [[piece]]

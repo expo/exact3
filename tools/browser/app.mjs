@@ -1,7 +1,3 @@
-import { webHostFiles } from "../../host/web-js/glue.mjs";
-
-export { webHostFiles } from '../../host/web-js/glue.mjs';
-
 import { spawnSync } from "node:child_process";
 
 import { createHash } from "node:crypto";

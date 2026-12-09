@@ -403,17 +403,17 @@ fn a_lists_projection_is_its_list_style() {
 const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "press",
-        include_str!("../../../host/web-js/conformance/press.contract"),
+        include_str!("fixtures/press.contract"),
         "9da07308e7d5ff308fd5986a71afb9fe6f40d0c0250b0868ff290be52b04a25c",
     ),
     (
         "press-paint",
-        include_str!("../../../host/web-js/conformance/press-paint.contract"),
+        include_str!("fixtures/press-paint.contract"),
         "b5ae2223354cef6e3444f1933b37a7e2676f642deb63a53b4d34b10f5c9fb1a8",
     ),
     (
         "rowsmore",
-        include_str!("../../../host/web-js/conformance/rowsmore.contract"),
+        include_str!("fixtures/rowsmore.contract"),
         "9a27b9487beda8cde0379c3a760500fae056ebf742dffd25d06d3b84c4853a7b",
     ),
     (

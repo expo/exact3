@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { extname } from "node:path";
 
-import { canonical, matchPattern } from "../../host/web-js/route-pattern.js";
+import { canonical, matchPattern } from "../../web/serve/route-pattern.js";
 
 /** SHA-256, lowercase hex — the digest every card and blob name carries (LLP 1023 D2). */
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');

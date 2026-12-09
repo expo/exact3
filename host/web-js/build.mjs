@@ -724,7 +724,7 @@ const literalModuleURLs = code => [...code.matchAll(/new\s+URL\(\s*['"]([^'":/#]
 const moduleImports = code => new Bun.Transpiler({ loader: 'js' }).scanImports(code).map(entry => entry.path).filter(path => path.startsWith('.'));
 const publicDependency = (from, specifier) => posix.resolve('/', posix.dirname(from), specifier).slice(1);
 async function copyLazyModules(roots) {
-  const { webHostFiles } = await import('../../tools/browser/app.mjs');
+  const { webHostFiles } = await import('./glue.mjs');
   // These modules were built for this JS runtime and have already passed its
   // production gate. The wasm inventory belongs to a different build.
   const inventory = { ...webHostFiles(),

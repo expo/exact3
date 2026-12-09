@@ -29,15 +29,14 @@ import { types as utilTypes } from "node:util";
 
 import { settingInputs, settingLines } from "../../tools/browser/settings.mjs";
 
-import { besidePattern } from "../../host/web/beside.mjs";
-
 import { shaderWatchRoots } from "./app.mjs";
 
 import { HOST_CRATES } from "./cargo-check.mjs";
 
-import { webSourceRoots } from "../../host/web/build.mjs";
-
 import { CONFIG_JSON, DECLARATIONS, MODULE_FILE, moduleGraph } from "./module-graph.mjs";
+
+const besidePattern = (base = 'dist') => `${base.replaceAll('.', '\\.')}\\.(?:gen|gen\\.reaped|leases|lock|previous|stage-[^/]+)`;
+const loadWebSourceRoots = (app, js) => import.meta.require('../../host/web/source-roots.mjs').webSourceRoots(app, js);
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
@@ -736,7 +735,7 @@ export function otherHosts(app, kept = []) {
 
 /** What a web build of `app` reads, modified after `since` (every file by default):
  * the app's own files and the build's Cargo dependency roots, as shown paths. */
-export function webInputs(app, js, since = -Infinity, roots = webSourceRoots(app, js)) {
+export function webInputs(app, js, since = -Infinity, roots = loadWebSourceRoots(app, js)) {
   // Each package is a root of its own; an enclosing package does not consume its other nested crates.
   const dependencies = () => newerThan(since, roots, path => existsSync(resolve(path, 'Cargo.toml')));
   const ignored = notBuildInput(app.dir, shaderWatchRoots(app));
@@ -780,7 +779,7 @@ export function webChanges(dist, app) {
   const since = typeof built.inputsAt === 'number' ? built.inputsAt - 2000 : statSync(marker).mtimeMs;
   let inputRoots = built.inputRoots;
   // A root query that fails (Cargo's lock, a manifest) leaves the build unverified: the build says why.
-  if (!inputRoots) try { inputRoots = webSourceRoots(app, built.target === 'js'); } catch { return { app: [], shared: [shown(marker)], all: [shown(marker)] }; }
+  if (!inputRoots) try { inputRoots = loadWebSourceRoots(app, built.target === 'js'); } catch { return { app: [], shared: [shown(marker)], all: [shown(marker)] }; }
   const { app: own, shared: roots } = webInputs(app, built.target === 'js', since, inputRoots);
   const appChanges = own.filter(changed), shared = roots.filter(changed);
   // A file the build read that is gone since (a source deleted) is a change too: absence is an input.

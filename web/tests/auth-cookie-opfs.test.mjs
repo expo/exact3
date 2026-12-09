@@ -12,7 +12,7 @@ import {createHash} from 'node:crypto';
 import {mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {policyOf} from './route-loading/publication-host.mjs';
-import {staticPublication} from '../../host/web/static-publication.mjs';
+import {staticPublication} from '../serve/static-publication.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..');

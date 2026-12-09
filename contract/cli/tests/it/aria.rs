@@ -453,9 +453,7 @@ fn abstract_roles_need_a_concrete_fallback() {
 
 #[test]
 fn role_fallbacks_and_computed_roles_compile() {
-    boot(include_str!(
-        "../../../../host/web-js/conformance/list-items.contract"
-    ));
+    boot(include_str!("../fixtures/list-items.contract"));
     boot("component App\n  state dynamic = \"future-role\"\n  view\n    column\n      box role=dynamic\n      box role=(dynamic == \"future-role\" ? \"status\" : \"alert\")\n      box role=\"future\tLIST\"\n");
     let error = contract::compile("component App\n  state done = false\n  view\n    box role=(done ? \"status\" : \"tabpanle\")\n")
         .unwrap_err().to_string();

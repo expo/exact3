@@ -4,7 +4,8 @@ import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import {createServer} from 'node:http';
 import {join, resolve} from 'node:path';
 import {checkHexRegion} from './route-loading/hex-region.mjs';
-import {serveBuildTree, serveStatic} from '../../host/web/serve.mjs';
+import {serveStatic} from '../serve/serve.mjs';
+import {serveBuildTree} from '../../host/web/serve.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {codeRequestsFail, routeCodeRequests} from './bar-driver.mjs';
 import {assertControlPublication, doorGuard, literalDoorGuard, publicationBytes} from './route-loading/publication-bytes.mjs';

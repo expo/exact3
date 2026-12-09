@@ -2229,7 +2229,6 @@ dependencies = [
  "exact-layout-columns",
  "exact-layout-flex",
  "exact-layout-grid",
- "exact-web",
  "quote",
  "serde",
  "serde_json",

@@ -15,18 +15,19 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from '
 import { fileURLToPath } from 'node:url';
 import { filesystem, filesystemRead, filesystemTree } from '../../tools/browser/filesystem.mjs';
 import { discardBuild } from './beside.mjs';
-import { withLock } from './build-lock.mjs';
+import { withLock } from '../../web/serve/build-lock.mjs';
 import { canonicalBytes, readAssetIndex } from '../../tools/browser/artifact-record.mjs';
-import { resolveApp, webDist, webHostFiles } from '../../tools/browser/app.mjs';
+import { resolveApp, webDist } from '../../tools/browser/app.mjs';
+import { webHostFiles } from '../web-js/glue.mjs';
 import { settingChanges } from '../../tools/browser/settings.mjs';
 import { acceptsHTML, appDocumentPath, prefersMarkdown, webRequestURL, parseWebRoot, sha256, webReleasePath, webRootPath } from '../../tools/browser/origin.mjs';
-import { canonical, filePathOf, matchPattern } from '../web-js/route-pattern.js';
+import { canonical, filePathOf, matchPattern } from '../../web/serve/route-pattern.js';
 import { guardFlags } from '../../tools/browser/help.mjs';
 import { slashRelative, within } from '../../tools/browser/paths.mjs';
 
 const INSTALL_FILES = [], INSTALL_PUBLIC = [];
 const installRoute = path => path;
-import { COMPRESSIBLE, acceptedEncodings, bodyDigest, compressionCache, matchesETag } from './compression.mjs';
+import { COMPRESSIBLE, acceptedEncodings, bodyDigest, compressionCache, matchesETag } from '../../web/serve/compression.mjs';
 import { foreignBeside, generationPath, keepGeneration, reapGenerations, servedFile } from './generations.mjs';
 
 const PUBLIC_FILES = new Set([
@@ -1211,7 +1212,7 @@ export async function serve(args = process.argv.slice(2), { js = null, sitePages
   let publication = null;
   try {
     if (published) {
-      const {staticPublication} = await import('./static-publication.mjs');
+      const {staticPublication} = await import('../../web/serve/static-publication.mjs');
       publication = staticPublication(dist);
     }
   } catch (error) {
