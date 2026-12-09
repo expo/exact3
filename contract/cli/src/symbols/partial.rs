@@ -86,16 +86,16 @@ pub(super) fn shadows(file: &File, hidden: &[(u32, Hidden)]) -> Vec<Shadow> {
     all
 }
 
-/// The shapes and functions that check: one a refusal is in is left out and
-/// the check run again, so a reference to it has no edge and the rest keep
-/// theirs. A refusal in none of them is the route table's, and the rest are
-/// checked without it. A `t(…)` is checked against `strings`, the app's tables.
-/// With them, where each one left out is declared: a declaration of its name
-/// that checks is another's, so it has no type of its own.
+/// The shapes, functions, and static `data` declarations that check: one a refusal is in is left
+/// out and the check run again, so a reference to it has no edge and the rest keep theirs. A
+/// refusal in none of them is the route table's, and the rest are checked without it. A `t(…)` is
+/// checked against `strings`, the app's tables. With them, where each one left out is declared: a
+/// declaration of its name that checks is another's, so it has no type of its own.
 pub(super) fn declared(file: &File, strings: &Option<Arc<Strings>>) -> (Shapes, Vec<Span>) {
     enum Out {
         Shape(usize, ShapeDecl),
         Fn(usize, FnDecl),
+        Data(usize, contract_syntax::ast::vnext::DataDecl),
     }
     let mut file = Cow::Borrowed(file);
     let mut left_out = Vec::new();
@@ -104,24 +104,31 @@ pub(super) fn declared(file: &File, strings: &Option<Arc<Strings>>) -> (Shapes, 
             Ok(shapes) => return (shapes, left_out),
             Err(error) => error,
         };
-        // The last shape or function declared before the refusal.
+        // The last shape, function, or `data` declared before the refusal.
         let (at, source) = ((error.span.line, error.span.col), error.span.source_id);
         let before = |span: Span| {
             (span.source_id == source && (span.line, span.col) <= at)
                 .then_some((span.line, span.col))
         };
-        let shape =
-            (file.shapes.iter().enumerate()).filter_map(|(i, s)| Some((before(s.span)?, i)));
-        let shape = shape.max();
-        let function =
-            (file.fns.iter().enumerate()).filter_map(|(i, f)| Some((before(f.span)?, i)));
-        let function = function.max();
-        let out = match (shape, function) {
-            (Some(s), Some(f)) if f.0 > s.0 => Some(Out::Fn(f.1, file.to_mut().fns.remove(f.1))),
-            (None, Some(f)) => Some(Out::Fn(f.1, file.to_mut().fns.remove(f.1))),
-            (Some(s), _) => Some(Out::Shape(s.1, file.to_mut().shapes.remove(s.1))),
-            (None, None) => None,
-        };
+        let shape = (file.shapes.iter().enumerate())
+            .filter_map(|(i, s)| Some((before(s.span)?, 0u8, i)))
+            .max();
+        let function = (file.fns.iter().enumerate())
+            .filter_map(|(i, f)| Some((before(f.span)?, 1u8, i)))
+            .max();
+        let data = (file.data_decls().iter().enumerate())
+            .filter_map(|(i, d)| Some((before(d.span)?, 2u8, i)))
+            .max();
+        let out =
+            [shape, function, data]
+                .into_iter()
+                .flatten()
+                .max()
+                .map(|(_, kind, i)| match kind {
+                    0 => Out::Shape(i, file.to_mut().shapes.remove(i)),
+                    1 => Out::Fn(i, file.to_mut().fns.remove(i)),
+                    _ => Out::Data(i, file.to_mut().names.vnext_mut().data_decls.remove(i)),
+                });
         if let Some(out) = out {
             let again = contract_types::check_declarations(&file, strings.clone()).err();
             let same = again.is_some_and(|e| {
@@ -131,6 +138,7 @@ pub(super) fn declared(file: &File, strings: &Option<Arc<Strings>>) -> (Shapes, 
                 left_out.push(match &out {
                     Out::Shape(_, shape) => shape.span,
                     Out::Fn(_, function) => function.span,
+                    Out::Data(_, data) => data.span,
                 });
                 continue;
             }
@@ -138,6 +146,7 @@ pub(super) fn declared(file: &File, strings: &Option<Arc<Strings>>) -> (Shapes, 
             match out {
                 Out::Shape(i, shape) => file.to_mut().shapes.insert(i, shape),
                 Out::Fn(i, function) => file.to_mut().fns.insert(i, function),
+                Out::Data(i, data) => file.to_mut().names.vnext_mut().data_decls.insert(i, data),
             }
         }
         if file.routes.is_none() {
