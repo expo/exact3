@@ -895,7 +895,7 @@ fn compared(a: &Value, b: &Value, op: exact_plan::Opcode) -> Plan {
 /// row it derives resolves at each item exactly when the machine's comparison of the two
 /// there gives the gate true. `mutate` stands in for the derivation's gate.
 fn matrix(mutate: fn(&mut LaunchRow)) -> Result<(), String> {
-    use exact_runner::compare::equal;
+    use exact_core_eval::equal;
     let forms = [
         Value::Bool(true),
         Value::Number(7.0),

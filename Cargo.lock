@@ -2316,6 +2316,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-eval",
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
@@ -2326,7 +2327,6 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "toml 0.8.23",
 ]
 

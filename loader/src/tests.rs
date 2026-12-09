@@ -950,44 +950,16 @@ fn seeded_storage_waits_for_delivery() {
 
 fn typed_failures(seed: bool) {
     use exact_core_engine::{CoreEngine, HostInputs};
-    use exact_kernel::Kernel;
-    use exact_runner::{DataError, DataSource, FailureKind as RawKind, Outcome, Runner, Value};
-    struct Declared;
-    impl DataSource for Declared {
-        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-            Err(DataError::UnknownSource(name.into()))
-        }
-    }
     let source = "shape Item\n  value: string\nsource read() as shape Item\n  url \"https://notes.example/item\"\ncomponent App\n  resource item = read() as shape Item else empty()\n  derive error = match failure(item) { case some(f) => f.code, case none => \"\" }\n  view\n    text error testId=\"error\"\n";
     let plan = contract::compile(source).unwrap();
     let rows = [
-        (
-            exact_engine_api::FailureKind::Network,
-            RawKind::Network,
-            "offline",
-        ),
-        (
-            exact_engine_api::FailureKind::Timeout,
-            RawKind::Timeout,
-            "timeout",
-        ),
-        (
-            exact_engine_api::FailureKind::Refused,
-            RawKind::Refused,
-            "refused",
-        ),
-        (
-            exact_engine_api::FailureKind::Status,
-            RawKind::Unsupported,
-            "error",
-        ),
-        (
-            exact_engine_api::FailureKind::Decode,
-            RawKind::Unsupported,
-            "error",
-        ),
+        (exact_engine_api::FailureKind::Network, "offline"),
+        (exact_engine_api::FailureKind::Timeout, "timeout"),
+        (exact_engine_api::FailureKind::Refused, "refused"),
+        (exact_engine_api::FailureKind::Status, "error"),
+        (exact_engine_api::FailureKind::Decode, "error"),
     ];
-    for (kind, raw, code) in rows {
+    for (kind, code) in rows {
         let reply = Reply::Failed {
             kind,
             message: "fixture fault".into(),
@@ -1032,35 +1004,6 @@ fn typed_failures(seed: bool) {
         };
         assert_eq!(l.complete(x, got, 0), Verdict::Queued);
         assert_eq!(l.pump(&mut e, &mut faults, 0)[0].1, Verdict::Accepted);
-        let mut oracle = Runner::boot(
-            plan.clone(),
-            Declared,
-            Kernel::with_monospace(),
-            exact_runner::Viewport::default(),
-            "/",
-        )
-        .unwrap();
-        let request = oracle.take_requests().remove(0);
-        let fault = match kind {
-            FailureKind::Status => Outcome::Response(exact_runner::Response {
-                status: 503,
-                headers: vec![],
-                body: vec![],
-            }),
-            FailureKind::Decode => Outcome::Response(exact_runner::Response {
-                status: 200,
-                headers: vec![],
-                body: b"not JSON".to_vec(),
-            }),
-            _ => Outcome::Failed {
-                kind: raw,
-                message: "fixture fault".into(),
-            },
-        };
-        oracle.fulfill(request.ticket, fault).unwrap();
-        oracle.land_then();
-        let expected = oracle.derive("error").unwrap();
-        assert_eq!(expected, &exact_runner::Value::str(code));
         let Answered::Node(Some(node)) = e
             .sync(Question::Find {
                 test_id: "error".into(),
