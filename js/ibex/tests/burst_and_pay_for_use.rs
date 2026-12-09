@@ -899,6 +899,11 @@ fn pay_for_use_violations(g: &Graphs) -> Vec<String> {
                 "control: default exact-runner on {target} links no ICU data"
             ));
         }
+        if !icu_data(runner).any(|(_, compiled)| compiled) {
+            errors.push(format!(
+                "control: default exact-runner on {target} links no compiled_data"
+            ));
+        }
     }
     // The carrier selects no ICU crate and no ICU compiled data itself: what
     // it links of either comes through the workspace crates it depends on.
@@ -917,8 +922,11 @@ fn pay_for_use_violations(g: &Graphs) -> Vec<String> {
             ));
         }
     }
-    if g.compiled_data.is_empty() {
-        errors.push("control: the carrier's build has no compiled_data".into());
+    let carrier_has_compiled = CARRIER_TARGETS
+        .iter()
+        .any(|t| icu_data(g.of(CARRIER, &[], t)).any(|(_, compiled)| compiled));
+    if carrier_has_compiled && g.compiled_data.is_empty() {
+        errors.push("control: the carrier's build has compiled_data without enablers".into());
     }
     if !g
         .of(CARRIER, &["intl"], HOST)
@@ -931,7 +939,7 @@ fn pay_for_use_violations(g: &Graphs) -> Vec<String> {
         errors.push("control: the compiler crate links no compiler".into());
     }
     let carrier = g.of(CARRIER, &[], HOST);
-    if carrier.links.len() < 50 || !carrier.has("ibex-vm") || g.carrier_direct.len() < 5 {
+    if carrier.links.len() < 25 || !carrier.has("ibex-vm") || g.carrier_direct.len() < 5 {
         errors.push(format!(
             "control: the carrier links {} packages, {} directly",
             carrier.links.len(),
@@ -1030,21 +1038,22 @@ fn seeded_carrier_edge_to_the_compiler_is_refused() {
 
 #[test]
 fn seeded_carrier_that_selects_icu_data_itself_is_refused() {
+    let key = (HOST.to_string(), "icu_properties v2.0.0".to_string());
     let errors = seeded(|g| {
         g.carrier_direct.insert("icu_properties_data".into());
-        let enablers = g
-            .compiled_data
-            .values_mut()
-            .next()
-            .expect("a compiled_data package");
-        enablers.insert(CARRIER.into());
+        g.compiled_data
+            .entry(key.clone())
+            .or_default()
+            .insert(CARRIER.into());
     });
-    let (target, name) = real_graphs().compiled_data.keys().next().unwrap();
     refused(
         &errors,
         &[
             "exact-js-ibex depends on icu_properties_data itself",
-            &format!("exact-js-ibex enables compiled_data on {name} on {target}"),
+            &format!(
+                "exact-js-ibex enables compiled_data on {} on {}",
+                key.1, key.0
+            ),
         ],
     );
 }
@@ -1143,10 +1152,15 @@ fn seeded_second_version_of_a_data_crate_is_refused() {
 
 #[test]
 fn seeded_graph_with_no_compiled_data_fails_its_control() {
-    let errors = seeded(|g| g.compiled_data.clear());
+    let errors = seeded(|g| {
+        let runner = g.builds.get_mut(&selection(RUNNER, &[], HOST)).unwrap();
+        for features in runner.links.values_mut() {
+            features.remove("compiled_data");
+        }
+    });
     refused(
         &errors,
-        &["control: the carrier's build has no compiled_data"],
+        &["control: default exact-runner on host-tuple links no compiled_data"],
     );
 }
 

@@ -3683,7 +3683,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f#3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f"
+source = "git+https://github.com/expo/ibex3?rev=84731040bbac56eac715c5e366b5ca2acb3912d1#84731040bbac56eac715c5e366b5ca2acb3912d1"
 dependencies = [
  "ibex-value",
 ]
@@ -3691,7 +3691,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f#3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f"
+source = "git+https://github.com/expo/ibex3?rev=84731040bbac56eac715c5e366b5ca2acb3912d1#84731040bbac56eac715c5e366b5ca2acb3912d1"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -3706,7 +3706,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f#3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f"
+source = "git+https://github.com/expo/ibex3?rev=84731040bbac56eac715c5e366b5ca2acb3912d1#84731040bbac56eac715c5e366b5ca2acb3912d1"
 dependencies = [
  "ibex-value",
  "libc",
@@ -3715,7 +3715,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f#3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f"
+source = "git+https://github.com/expo/ibex3?rev=84731040bbac56eac715c5e366b5ca2acb3912d1#84731040bbac56eac715c5e366b5ca2acb3912d1"
 dependencies = [
  "ibex-heap",
  "ibex-value",
@@ -3725,12 +3725,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f#3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f"
+source = "git+https://github.com/expo/ibex3?rev=84731040bbac56eac715c5e366b5ca2acb3912d1#84731040bbac56eac715c5e366b5ca2acb3912d1"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f#3f1f7ca3aca12a136c7b9cd73ab17848c85e4e3f"
+source = "git+https://github.com/expo/ibex3?rev=84731040bbac56eac715c5e366b5ca2acb3912d1#84731040bbac56eac715c5e366b5ca2acb3912d1"
 dependencies = [
  "cc",
  "ibex-bc",
