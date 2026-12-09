@@ -117,6 +117,7 @@ paths = [
     "engine/carrier/tests/fixtures/rectangle/Cargo.toml",
     "engine/core-cost/Cargo.toml",
     "engine/core-difftest/Cargo.toml",
+    "engine/core-products/Cargo.toml",
     "engine/cost/Cargo.toml",
     "engine/js-carrier/Cargo.toml",
     "engine/origin-start/Cargo.toml",

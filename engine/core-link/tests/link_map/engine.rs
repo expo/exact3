@@ -34,7 +34,7 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
         ("adapter_route", Some(false), true, false),
         ("adapter_named", None, false, true),
     ] {
-        let map = product_in("exact-core-engine", name, &[]);
+        let map = product_in("exact-core-products", name, &[]);
         let failed = styled.map_or(vec![], |styled| mismatches(&map, styled));
         assert!(failed.is_empty(), "{name}: {failed:?}");
         assert_eq!(
@@ -51,7 +51,7 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
             assert!(lacks.is_empty(), "{name} lacks {lacks:?}");
         }
     }
-    let seed = product_in("exact-core-engine", "seed_adapter_hello_styles", &[]);
+    let seed = product_in("exact-core-products", "seed_adapter_hello_styles", &[]);
     let failed = mismatches(&seed, false);
     assert_eq!(failed.len(), style_fields.len() + 1, "Hello: {failed:?}");
     assert_ne!(named_styles(&seed), 0, "Hello: the named text styles");
@@ -169,7 +169,11 @@ fn list_code_is_absent_from_hello_and_the_styled_product() {
         ("seed_adapter_hello_list", true),
         ("adapter_list", true),
     ] {
-        check(name, &product_in("exact-core-engine", name, &[]), selected);
+        check(
+            name,
+            &product_in("exact-core-products", name, &[]),
+            selected,
+        );
     }
     for p in PRODUCTS
         .iter()

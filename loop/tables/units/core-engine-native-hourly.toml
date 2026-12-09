@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-engine --lib --test selection"
+check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-engine -p exact-core-products --lib --test selection"
 gate = false
 platform = "linux"
 package = "exact-core-engine"
@@ -20,6 +20,7 @@ paths = [
     "engine/core-layout",
     "engine/core-link",
     "engine/core-plan",
+    "engine/core-products",
     "engine/core-regions",
     "engine/core-route",
     "engine/cost/fixtures/rows.contract",

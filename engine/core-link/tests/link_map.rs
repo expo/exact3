@@ -1141,10 +1141,10 @@ fn native_opacity_links_its_effect_but_no_carried_column_readers() {
             .iter()
             .any(|section| section.names_item("TypographicLeaf")));
     };
-    let hello = product_in("exact-core-engine", "adapter_hello", &[]);
+    let hello = product_in("exact-core-products", "adapter_hello", &[]);
     check(&hello);
     assert_eq!(hello.family(&effect), 0);
-    let opacity = product_in("exact-core-engine", "adapter_opacity", &[]);
+    let opacity = product_in("exact-core-products", "adapter_opacity", &[]);
     check(&opacity);
     assert!(opacity.family(&effect) > 0);
 }
@@ -1177,7 +1177,7 @@ fn the_source_and_router_free_engine_product_links_neither_family() {
             .map(|f| format!("{} {} B", f.join("::"), map.family(f)))
             .collect::<Vec<_>>()
     };
-    let hello = product_in("exact-core-engine", "adapter_hello", &[]);
+    let hello = product_in("exact-core-products", "adapter_hello", &[]);
     report("engine hello", &hello);
     // A product names no opcode: the evaluator's table of names is not in it.
     assert_eq!(
@@ -1264,7 +1264,7 @@ fn the_source_and_router_free_engine_product_links_neither_family() {
         println!("seeded {name} {bytes} B");
         assert!(bytes > 0, "the seed lacks {name}");
     }
-    let seeded = product_in("exact-core-engine", "seed_adapter_hello_data", &[]);
+    let seeded = product_in("exact-core-products", "seed_adapter_hello_data", &[]);
     report("seeded engine hello", &seeded);
     let refused = held(&seeded);
     println!("seed refused: {refused:?}");

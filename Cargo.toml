@@ -59,6 +59,7 @@ members = [
     "engine/core-fetch",
     "engine/core-plan",
     "engine/core-engine",
+    "engine/core-products",
     "engine/core-difftest",
     "engine/core-eval",
     "engine/core-link",

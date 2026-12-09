@@ -73,7 +73,7 @@ fn sample(width: f32) -> Viewport {
 }
 
 fn hello() -> Plan {
-    Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/hello.plan"))).unwrap()
+    contract::compile(include_str!("../../../apps/hello/app.contract")).unwrap()
 }
 
 fn received(engine: &mut impl Engine, scene: &mut Snapshot) -> Acknowledgement {

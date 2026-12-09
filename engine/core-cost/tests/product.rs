@@ -358,7 +358,7 @@ fn hello_and_text_free_products_on_both_engines() {
         ("exact-core-link", "product_state", None),
         ("exact-core-link", "product_calls", None),
         ("exact-core-cost", "notes_core", None),
-        ("exact-core-engine", "adapter_hello", None),
+        ("exact-core-products", "adapter_hello", None),
     ] {
         let (map, exe) = linked(package, example, &dir);
         let map = std::fs::read(map).unwrap();

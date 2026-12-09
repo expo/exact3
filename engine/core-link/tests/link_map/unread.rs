@@ -11,7 +11,7 @@ const ROWS: &[&str] = &["exact_core_plan", "support", "unread"];
 #[test]
 #[ignore = "links release products and reads their maps"]
 fn a_row_with_no_unit_is_held_only_where_it_is_selected() {
-    let hello = product_in("exact-core-engine", "adapter_hello", &[]);
+    let hello = product_in("exact-core-products", "adapter_hello", &[]);
     assert_eq!(
         hello.family(ROWS),
         0,

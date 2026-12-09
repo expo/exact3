@@ -1378,6 +1378,7 @@ dependencies = [
  "exact-model",
  "exact-plan",
  "exact-scene",
+ "exact-schema",
  "serde",
  "serde_json",
  "tempfile",
@@ -1560,6 +1561,26 @@ dependencies = [
  "exact-schema",
  "libm",
  "serde_json",
+]
+
+[[package]]
+name = "exact-core-products"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core",
+ "exact-core-engine",
+ "exact-core-eval",
+ "exact-core-fetch",
+ "exact-core-layout",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-core-regions",
+ "exact-engine-api",
+ "exact-kernel",
+ "exact-num",
+ "exact-plan",
+ "exact-scene",
 ]
 
 [[package]]

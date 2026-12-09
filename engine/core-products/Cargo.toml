@@ -1,0 +1,27 @@
+[package]
+name = "exact-core-products"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Compiled Core product fixtures, link-selection tests, and link-map examples."
+
+[dev-dependencies]
+exact-core = { path = "../core" }
+exact-core-engine = { path = "../core-engine" }
+exact-core-eval = { path = "../core-eval" }
+exact-core-fetch = { path = "../core-fetch" }
+exact-core-layout = { path = "../core-layout" }
+exact-core-plan = { path = "../core-plan" }
+exact-core-regions = { path = "../core-regions" }
+exact-engine-api = { path = "../api", features = ["kernel"] }
+exact-kernel = { path = "../../kernel" }
+exact-num = { path = "../../num" }
+exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene", features = ["kernel"] }
+
+[build-dependencies]
+contract = { path = "../../contract/cli" }
+exact-core-link = { path = "../core-link" }
+exact-kernel = { path = "../../kernel" }
+exact-plan = { path = "../../plan" }

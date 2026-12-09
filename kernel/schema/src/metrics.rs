@@ -118,6 +118,18 @@ pub fn ramp(sizes: &[f32], root: f32) -> f32 {
     sizes[i - 1] + (sizes[i] - sizes[i - 1]) * t
 }
 
+/// UIKit's medium button default size (`64 × 34`, LLP 1069.011 §2): frame one
+/// until a host reports its own button control size.
+pub const BUTTON_DEFAULT_SIZE: (f32, f32) = (64.0, 34.0);
+
+/// Packed RGBA (`#eeeeeeff`) used when an `inset` or `outset` border side has
+/// `currentcolor` (Blink's `colorIncludingFallback` base).
+pub const INSET_CURRENT_RGBA: u32 = 0xee_ee_ee_ff;
+
+/// Packed RGBA (`#9a9a9aff`) of the shadowed top/left `inset` border side
+/// shaded from [`INSET_CURRENT_RGBA`].
+pub const INSET_DEFAULT_SHADOWED_RGBA: u32 = 0x9a_9a_9a_ff;
+
 #[cfg(test)]
 mod tests {
     use super::*;

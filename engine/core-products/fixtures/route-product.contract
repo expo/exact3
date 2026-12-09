@@ -1,0 +1,9 @@
+routes nav
+  tab home "/" render=build
+    post "/p/1" render=build
+
+component App
+  action home
+    nav = go(nav, "/")
+  view
+    text top(nav).url

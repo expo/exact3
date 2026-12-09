@@ -10,7 +10,7 @@ const BLOCK: &[&str] = &["exact_core_plan", "code", "guard_call"];
 #[test]
 #[ignore = "links release products and reads their maps"]
 fn the_guards_block_is_held_only_where_it_is_selected() {
-    let hello = product_in("exact-core-engine", "adapter_hello", &[]);
+    let hello = product_in("exact-core-products", "adapter_hello", &[]);
     assert_eq!(
         hello.family(BLOCK),
         0,

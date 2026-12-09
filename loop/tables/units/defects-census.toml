@@ -90,6 +90,7 @@ paths = [
     "engine/core-layout/tests",
     "engine/core-link/tests",
     "engine/core-plan/tests",
+    "engine/core-products/tests",
     "engine/core/src/lib.rs",
     "engine/core/tests",
     "engine/host/tests",

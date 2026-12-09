@@ -70,7 +70,7 @@ impl StyleProps {
 /// What Chrome draws an `inset` or `outset` side in when its colour is
 /// `currentcolor` (WebKit's `colorIncludingFallback`, which Blink keeps: the
 /// shading below starts from this, not from `color`).
-const INSET_CURRENT: Color = Color::rgba(0xee, 0xee, 0xee, 0xff);
+const INSET_CURRENT: Color = Color(exact_schema::metrics::INSET_CURRENT_RGBA);
 
 /// The painted inset shade of one appearance, including the UA base for currentColor.
 pub fn inset_color(color: Option<Color>, shadowed: bool) -> Color {

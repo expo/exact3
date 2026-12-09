@@ -104,7 +104,7 @@ impl ControlKind {
             ControlKind::DateTimeLocal => (247.0, 36.0),
             // UIKit's medium button, rounded (LLP 1069.011 §2: 63.33 × 34.33
             // for a short title): frame one until the host reports.
-            ControlKind::Button => (64.0, 34.0),
+            ControlKind::Button => exact_schema::metrics::BUTTON_DEFAULT_SIZE,
             // UIKit's medium activity indicator, 20 × 20, on every host: it
             // is the size, not a host's report (LLP 1069.001, amended
             // 2026-10-07).
