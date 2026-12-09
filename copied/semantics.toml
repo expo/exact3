@@ -43,7 +43,7 @@ rust = [
   "packages/**", "package.json", "bun.lock", "apps/caltrain/**",
 ]
 extraction = [
-  "semantics/vm-extract/**", "runner/src/machine.rs", "plan/**", "num/**",
+  "semantics/vm-extract/**", "plan/**", "num/**",
   "Cargo.toml", "rust-toolchain.toml", "semantics/Contract/**/*.lean",
 ]
 js = [

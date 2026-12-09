@@ -115,6 +115,7 @@ paths = [
     "apps/hello/app.contract",
     "engine/core-plan/src/lists/index/geometry.rs",
     "engine/core-plan/src/lists/margin.rs",
+    "semantics/vm-extract/src/machine.rs",
     "contract/corpus/origin-collection-set.contract",
     "contract/tests/fixtures/account/dependent.contract",
     "grants/tests/fixtures/grants.json",
@@ -158,7 +159,7 @@ qualification_record = "copied/semantics.toml: extraction entry for runner/src/m
 warm_wall_seconds = 0.014
 warm_exit_status = 77
 warm_result = "Unavailable: Charon executable not available (exit 77)"
-paths = ["semantics/vm-extract", "runner/src/machine.rs"]
+paths = ["semantics/vm-extract", "semantics/vm-extract/src/machine.rs"]
 
 [[copy.verification]]
 name = "difftest"
