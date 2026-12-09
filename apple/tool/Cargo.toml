@@ -14,7 +14,7 @@ exact-vector = { path = "../../vector" }
 exact-canvas = { path = "../../canvas" }
 exact-schema = { path = "../../kernel/schema" }
 libc = "0.2"
-exact-scene-images = { path = "../../scene/images" }
+exact-scene-images = { path = "../../scene/images", default-features = false }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-carrier = { path = "../../engine/carrier" }
 exact-core-plan = { path = "../../engine/core-plan" }

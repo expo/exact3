@@ -130,6 +130,11 @@ pub const INSET_CURRENT_RGBA: u32 = 0xee_ee_ee_ff;
 /// shaded from [`INSET_CURRENT_RGBA`].
 pub const INSET_DEFAULT_SHADOWED_RGBA: u32 = 0x9a_9a_9a_ff;
 
+/// A color role by id; `None` past the generated [`crate::COLOR_ROLES`] table.
+pub fn role_of(id: u8) -> Option<&'static crate::ColorRole> {
+    crate::COLOR_ROLES.get(usize::from(id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

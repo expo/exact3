@@ -6,14 +6,10 @@
 use crate::no_std_prelude::*;
 use exact_core::style_ir::{BorderPaint, ComputedStyle};
 use exact_core_plan::paint::PaintInputs;
-#[cfg(not(exact_core_no_std))]
-use exact_kernel::{style::inset_color, Color};
 
-#[cfg(exact_core_no_std)]
 #[derive(Clone, Copy)]
 struct Color(u32);
 
-#[cfg(exact_core_no_std)]
 impl Color {
     const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self(((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | (a as u32))
@@ -32,15 +28,22 @@ impl Color {
     }
 }
 
-#[cfg(exact_core_no_std)]
 fn inset_color(color: Option<Color>, shadowed: bool) -> Color {
-    let c = color.unwrap_or(Color::rgba(0xee, 0xee, 0xee, 0xff));
+    let c = color.unwrap_or(Color(exact_schema::metrics::INSET_CURRENT_RGBA));
     let linear = |v: u8| {
         let v = v as f32 / 255.0;
         if v <= 0.040_45 {
             v / 12.92
         } else {
-            libm::powf((v + 0.055) / 1.055, 2.4)
+            let base = (v + 0.055) / 1.055;
+            #[cfg(exact_core_no_std)]
+            {
+                libm::powf(base, 2.4)
+            }
+            #[cfg(not(exact_core_no_std))]
+            {
+                base.powf(2.4)
+            }
         }
     };
     let lum = 0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b());
@@ -204,7 +207,7 @@ pub(super) fn resolve_vector_paint(
 ) -> Result<VectorPaintData, String> {
     use exact_core_plan::paint::VectorColor;
     let is_label = |id: u8| {
-        exact_kernel::style::roles::role_of(id)
+        exact_schema::metrics::role_of(id)
             .is_some_and(|role| matches!(role.name, "CanvasText" | "label"))
     };
     let current = match row.layout {

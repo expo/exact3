@@ -7,8 +7,6 @@ use exact_core::scene_names::{HostRow, NodeNumbers};
 use exact_core::SlotId;
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::Site;
-#[cfg(not(exact_core_no_std))]
-use exact_kernel::{ControlKind, PropList};
 use exact_scene::{ClipRect, Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
 mod structure;
@@ -84,28 +82,7 @@ pub(super) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: 
 }
 
 /// The kind of a control whose plan sets no property word, as the kernel answers it.
-#[cfg(not(exact_core_no_std))]
-pub(super) const UNNAMED_CONTROL: ControlKind = ControlKind::Checkbox;
-
-#[cfg(not(exact_core_no_std))]
-pub(super) fn properties(
-    control: Option<&str>,
-    row: Option<&TextNode>,
-    fields: &[(PropId, StringProperty)],
-) -> Result<PropList, exact_core::CoreFault> {
-    let mut props = PropList::new();
-    if let Some(control) = control {
-        props.set(PropId::Type, control.into());
-    }
-    if let Some(row) = row {
-        for &(id, field) in fields {
-            if let Some(value) = row.properties.owned(field)? {
-                props.set(id, value.into());
-            }
-        }
-    }
-    Ok(props)
-}
+pub(super) const UNNAMED_CONTROL: exact_schema::ControlKind = exact_schema::ControlKind::Checkbox;
 
 impl<const SELECT: u32> Sites<SELECT> {
     pub fn new(
@@ -206,26 +183,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         // links no table of control kinds. Admission refuses a bare `Control` on
         // `layout.control-metrics`; the native button it admits requires a `type` binding,
         // which is a property word.
-        #[cfg(not(exact_core_no_std))]
-        let kind = {
-            let control = if SELECT & exact_core_plan::PROPERTY_WORDS != 0 {
-                let props = properties(
-                    s.control(plan),
-                    row.filter(|_| ty == NodeType::Control),
-                    &[
-                        (PropId::AccessibilityRole, RoleTokens),
-                        (PropId::Value, Value),
-                    ],
-                )?;
-                ControlKind::of(ty, &props)
-            } else {
-                (ty == NodeType::Control).then_some(UNNAMED_CONTROL)
-            };
-            exact_scene::kind_of(ty, control)
-                .or_else(|| matches!(ty, NodeType::Image | NodeType::Head).then_some(Kind::Box))
-                .ok_or(missing)?
-        };
-        #[cfg(exact_core_no_std)]
         let kind = {
             let control = if ty != NodeType::Control {
                 None
@@ -239,24 +196,18 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .transpose()?
                     .flatten()
                     .is_some();
-                Some(match s.control(plan) {
-                    Some("button") => "Button",
-                    Some("progress") if has_value => "ProgressBar",
-                    Some("progress") => "Progress",
-                    Some("file") => "File",
-                    Some("select") => "Select",
-                    Some("range") => "Range",
-                    Some("date") => "Date",
-                    Some("time") => "Time",
-                    Some("datetime-local") => "DateTimeLocal",
-                    Some("radio") => "Radio",
-                    _ if role.as_deref() == Some("switch") => "Switch",
-                    _ => "Checkbox",
-                })
+                exact_schema::ControlKind::from_parts(
+                    ty,
+                    s.control(plan),
+                    role.as_deref(),
+                    has_value,
+                )
             } else {
-                Some("Checkbox")
+                Some(UNNAMED_CONTROL)
             };
-            exact_scene::kind_of_name(ty.name(), control).ok_or(missing)?
+            exact_scene::kind_of_schema(ty, control)
+                .or_else(|| matches!(ty, NodeType::Image | NodeType::Head).then_some(Kind::Box))
+                .ok_or(missing)?
         };
         Ok((kind, s))
     }
@@ -995,7 +946,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let resolve: fn(&str) -> &str = if self.portable_symbols {
                 |s| s
             } else {
-                exact_kernel::apple_symbol_name
+                exact_schema::apple_symbol_name
             };
             if let Some(image) = row.image(resolve).map_err(fault)? {
                 insert(
@@ -1088,7 +1039,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 #[cfg(exact_typography)]
                 let style = {
                     let typography = extended.map_or_else(Default::default, |row| row.typography);
-                    let whitespace = exact_kernel::WhiteSpace::from_wire(typography.whitespace)
+                    let whitespace = exact_schema::WhiteSpace::from_wire(typography.whitespace)
                         .ok_or("publish a valid white-space operand")?;
                     TextStyle {
                         direction: text.direction,

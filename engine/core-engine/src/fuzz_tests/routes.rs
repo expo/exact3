@@ -180,7 +180,7 @@ pub(super) fn differs(
     if e.url != top {
         return Some(format!("url {}, the stack's {top}", e.url));
     }
-    match exact_engine_host::canonical_url(&e.plan, Some(&e.url)) {
+    match exact_core_route::canonical_url(&e.plan, Some(&e.url)) {
         Ok(again) if again == e.url => None,
         again => Some(format!("url {} reopens as {again:?}", e.url)),
     }

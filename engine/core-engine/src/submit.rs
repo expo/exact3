@@ -1,11 +1,11 @@
 //! Captured Return and shown inputs address the published field and its live mount.
 use super::*;
 #[cfg(exact_native)]
-use exact_kernel::{NodeType, PropId};
-#[cfg(exact_native)]
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Operand};
 #[cfg(exact_native)]
 use exact_scene::flag;
+#[cfg(exact_native)]
+use exact_schema::{NodeType, PropId};
 
 pub(super) struct Receiver {
     pub(super) epoch: reply_authority::ReplyEpoch,

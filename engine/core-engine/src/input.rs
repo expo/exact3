@@ -1330,7 +1330,7 @@ where
         if !shown || self.publication.recovering() {
             return Verdict::Dropped;
         }
-        let Ok(text) = exact_engine_host::observation_text(record, value) else {
+        let Ok(text) = exact_engine_api::observation_text(record, value) else {
             return Verdict::Dropped;
         };
         match (Observed::of(record.kind), Phase::of(record.phase)) {

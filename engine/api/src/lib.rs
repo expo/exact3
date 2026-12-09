@@ -25,6 +25,16 @@ pub use exact_model::{
 pub use exact_scene::text::{Measurement, StyledPlatform};
 pub use exact_scene::{Acknowledgement, Metrics, Observation, Revision};
 use serde::{Deserialize, Serialize};
+
+/// Slice and validate the UTF-8 text payload addressed by a scene [`Observation`].
+#[inline(always)]
+pub fn observation_text(record: Observation, value: &[u8]) -> Result<&str, Verdict> {
+    value
+        .get(record.value_offset as usize..)
+        .and_then(|v| v.get(..record.value_count as usize))
+        .and_then(|v| core::str::from_utf8(v).ok())
+        .ok_or(Verdict::Dropped)
+}
 /// Viewport and body font size, in points.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Viewport {

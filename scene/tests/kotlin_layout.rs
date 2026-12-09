@@ -21,6 +21,7 @@ fn runtime() -> generator::Runtime {
         typography: cfg!(exact_typography),
         images: cfg!(exact_canvas_images),
         vectors: cfg!(exact_vectors),
+        tier2_text: cfg!(exact_tier2_text),
     }
 }
 

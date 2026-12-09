@@ -10,11 +10,13 @@ scene_headers!(C_HEADER, SWIFT, "-images");
 pub const ACCESSIBILITY_SWIFT: &str =
     include_str!(concat!(env!("OUT_DIR"), "/SceneAccessibility-images.swift"));
 use std::collections::BTreeMap;
+#[cfg(feature = "kernel")]
 #[path = "access.rs"]
 pub mod access;
-#[cfg(any(not(exact_vectors), exact_vector_images))]
+#[cfg(all(feature = "kernel", any(not(exact_vectors), exact_vector_images)))]
 #[path = "image.rs"]
 mod image;
+#[cfg(feature = "kernel")]
 mod native_paint {
     include!(concat!(env!("OUT_DIR"), "/paint-images.rs"));
 }
@@ -27,22 +29,33 @@ mod entry_index;
 mod producer;
 #[path = "read.rs"]
 mod read;
+#[cfg(feature = "kernel")]
 #[path = "receipts.rs"]
 mod receipts;
 #[path = "sides.rs"]
 mod sides;
 #[path = "snapshot.rs"]
 mod snapshot;
+#[cfg(feature = "kernel")]
 #[path = "walk.rs"]
 mod walk;
 pub use producer::Producer;
 pub use snapshot::Snapshot;
-#[cfg(exact_native)]
+#[cfg(all(feature = "kernel", exact_native))]
 pub use walk::{read_dialog_popover, InputFlags};
+#[cfg(feature = "kernel")]
 pub use walk::{walk, Access, Facts};
+#[cfg(feature = "kernel")]
 use walk::{walk_into, Sink};
+#[cfg(not(feature = "kernel"))]
+#[path = "walk_stub.rs"]
+pub(crate) mod walk;
+#[cfg(not(feature = "kernel"))]
+pub use walk::Facts;
+#[cfg(not(feature = "kernel"))]
+use walk::Sink;
 include!(concat!(env!("OUT_DIR"), "/body-images.rs"));
-#[cfg(not(exact_scene_colours))]
+#[cfg(all(feature = "kernel", not(exact_scene_colours)))]
 mod paint {
     pub(crate) use super::native_paint::order;
     pub(crate) fn record<S: super::Sink>(
@@ -80,11 +93,11 @@ mod presented_stack;
 #[cfg(exact_native)]
 pub use presented_stack::PresentedStack;
 
-#[cfg(exact_scene_colours)]
+#[cfg(all(feature = "kernel", exact_scene_colours))]
 #[path = "role_paint.rs"]
 mod paint;
 
-#[cfg(any(exact_apple_canvas, test))]
+#[cfg(all(feature = "kernel", any(exact_apple_canvas, test)))]
 pub mod canvas_colour;
 
 #[cfg(test)]

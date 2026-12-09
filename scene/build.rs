@@ -183,11 +183,14 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
          if flags & flag::FOCUSABLE != 0 && (floor as u32) > (t as u32) {{ floor }} else {{ t }}\n}}\n\
          /// Whether `host` presents a node of this kind; one that does not refuses it by name.\n\
          pub fn presented(self, host: Host) -> bool {{ match (self, host) {{\n{presented}}} }}\n}}\n\
+         /// The kind a node presents as, given its schema node type and control kind.\n\
+         pub fn kind_of_schema(node_type: exact_schema::NodeType, control: Option<exact_schema::ControlKind>) -> Option<Kind> {{\n\
+         use exact_schema::{{ControlKind, NodeType}};\nmatch (node_type, control) {{\n{from}_ => None,\n}}\n}}\n\
          /// The kind a kernel node presents as, given the control kind the kernel reads from its\n\
          /// props (`ControlKind::of`), or none when the table has no row for it.\n\
          #[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\n\
          pub fn kind_of(node_type: exact_kernel::NodeType, control: Option<exact_kernel::ControlKind>) -> Option<Kind> {{\n\
-         use exact_kernel::{{ControlKind, NodeType}};\nmatch (node_type, control) {{\n{from}_ => None,\n}}\n}}\n\
+         kind_of_schema(node_type, control.map(Into::into))\n}}\n\
          /// The kind a node presents as by node type and control kind names.\n\
          #[cfg(exact_core_no_std)]\n\
          pub fn kind_of_name(node_type: &str, control: Option<&str>) -> Option<Kind> {{\n\

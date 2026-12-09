@@ -44,30 +44,54 @@ pub enum ControlKind {
     ProgressBar,
 }
 
+impl From<ControlKind> for exact_schema::ControlKind {
+    fn from(kind: ControlKind) -> Self {
+        match kind {
+            ControlKind::Checkbox => Self::Checkbox,
+            ControlKind::Switch => Self::Switch,
+            ControlKind::Radio => Self::Radio,
+            ControlKind::File => Self::File,
+            ControlKind::Select => Self::Select,
+            ControlKind::Range => Self::Range,
+            ControlKind::Date => Self::Date,
+            ControlKind::Time => Self::Time,
+            ControlKind::DateTimeLocal => Self::DateTimeLocal,
+            ControlKind::Button => Self::Button,
+            ControlKind::Progress => Self::Progress,
+            ControlKind::ProgressBar => Self::ProgressBar,
+        }
+    }
+}
+
+impl From<exact_schema::ControlKind> for ControlKind {
+    fn from(kind: exact_schema::ControlKind) -> Self {
+        match kind {
+            exact_schema::ControlKind::Checkbox => Self::Checkbox,
+            exact_schema::ControlKind::Switch => Self::Switch,
+            exact_schema::ControlKind::Radio => Self::Radio,
+            exact_schema::ControlKind::File => Self::File,
+            exact_schema::ControlKind::Select => Self::Select,
+            exact_schema::ControlKind::Range => Self::Range,
+            exact_schema::ControlKind::Date => Self::Date,
+            exact_schema::ControlKind::Time => Self::Time,
+            exact_schema::ControlKind::DateTimeLocal => Self::DateTimeLocal,
+            exact_schema::ControlKind::Button => Self::Button,
+            exact_schema::ControlKind::Progress => Self::Progress,
+            exact_schema::ControlKind::ProgressBar => Self::ProgressBar,
+        }
+    }
+}
+
 impl ControlKind {
     /// The kind of a node, or `None` when it is not a `Control`.
     pub fn of(node_type: NodeType, props: &PropList) -> Option<ControlKind> {
-        if node_type != NodeType::Control {
-            return None;
-        }
-        Some(match props.str(PropId::Type) {
-            Some("button") => ControlKind::Button,
-            Some("progress")
-                if props.get(PropId::Value).is_some() || props.get(PropId::Start).is_some() =>
-            {
-                ControlKind::ProgressBar
-            }
-            Some("progress") => ControlKind::Progress,
-            Some("file") => ControlKind::File,
-            Some("select") => ControlKind::Select,
-            Some("range") => ControlKind::Range,
-            Some("date") => ControlKind::Date,
-            Some("time") => ControlKind::Time,
-            Some("datetime-local") => ControlKind::DateTimeLocal,
-            Some("radio") => ControlKind::Radio,
-            _ if props.str(PropId::AccessibilityRole) == Some("switch") => ControlKind::Switch,
-            _ => ControlKind::Checkbox,
-        })
+        exact_schema::ControlKind::from_parts(
+            node_type,
+            props.str(PropId::Type),
+            props.str(PropId::AccessibilityRole),
+            props.get(PropId::Value).is_some() || props.get(PropId::Start).is_some(),
+        )
+        .map(Into::into)
     }
 
     /// The content size a host that reports none shows (LLP 1069.001 D3),

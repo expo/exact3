@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-location = { path = "../../location" }
 exact-route = { path = "../../route" }
 exact-plan = { path = "../../plan" }
 

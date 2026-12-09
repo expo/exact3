@@ -373,7 +373,7 @@ where
         // The location table refuses a routes table it cannot open, as the current engine's
         // constructor does; a product without a router links neither.
         if links.routes.is_some() && plan.router.is_some() {
-            exact_engine_host::canonical_url(plan, None).map_err(|e| e.to_string())?;
+            exact_core_route::canonical_url(plan, None).map_err(|e| e.to_string())?;
         }
         // Each construction has its own document generation, so no receipt, observation or
         // wrapped input another construction issued is admitted here.
@@ -964,7 +964,7 @@ where
         // product opens no route and links no route code.
         let routed = ROUTES && self.plan.router.is_some();
         let canonical = match (routed, url) {
-            (true, _) => exact_engine_host::canonical_url(&self.plan, Some(url))?,
+            (true, _) => exact_core_route::canonical_url(&self.plan, Some(url))?,
             (false, "/") => url.into(),
             _ => {
                 return Err(Refusal {

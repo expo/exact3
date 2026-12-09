@@ -63,16 +63,7 @@ pub(super) fn button_policy(properties: &exact_core::scene_delta::Properties) ->
         return false;
     };
     let disabled = matches!(set.get(PropId::Disabled as u16), Some(Value::Bool(true)));
-    style.with_str(|word| {
-        #[cfg(not(exact_core_no_std))]
-        {
-            exact_kernel::paint_order::button_policy(word, disabled)
-        }
-        #[cfg(exact_core_no_std)]
-        {
-            word.ends_with("glass") || disabled && !matches!(word, "bordered" | "gray")
-        }
-    })
+    style.with_str(|word| exact_schema::paint_order::button_policy(word, disabled))
 }
 
 /// Carried `PropId::Target` string on a link node (`LLP 1212.002` D3).

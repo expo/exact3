@@ -11,7 +11,7 @@ fn the_written_initial_values_are_the_kernels() {
     );
     assert_eq!(
         Some(super::publication::UNNAMED_CONTROL),
-        ControlKind::of(NodeType::Control, &PropList::new())
+        ControlKind::of(NodeType::Control, &PropList::new()).map(Into::into)
     );
 }
 

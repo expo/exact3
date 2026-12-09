@@ -14,10 +14,11 @@ canvas-draw = ["dep:exact-canvas"]
 
 [dependencies]
 exact-core = { path = "../core" }
+exact-core-route = { path = "../core-route" }
+exact-schema = { path = "../../kernel/schema" }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core-plan = { path = "../core-plan" }
-exact-engine-host = { path = "../host" }
 exact-route = { path = "../../route" }
 exact-location = { path = "../../location" }
 exact-plan = { path = "../../plan" }

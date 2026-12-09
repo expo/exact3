@@ -3,17 +3,17 @@ use alloc::collections::BTreeMap;
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::style_ir::Display;
 use exact_core_plan::{paint::Reader, Site};
-use exact_kernel::{
+use exact_scene::{PaintOrder, Side, Tables};
+use exact_schema::{
     paint_order::{contribution, decide, rank, Child, Own, Potentials, Z_MAX},
     NodeType,
 };
-use exact_scene::{PaintOrder, Side, Tables};
 
 /// A value-only edit preserves stacking if its declaration cannot change a paint fact
 /// or the display that makes its children flex or grid items.
 pub(super) fn can_change(plan: &exact_plan::Plan, site: Site) -> bool {
-    use exact_kernel::{PropId as P, StyleId as S};
     use exact_plan::{BindingKind, NodesId};
+    use exact_schema::{PropId as P, StyleId as S};
     if site.declaration == exact_core_plan::lists::VIEW {
         return false;
     }
@@ -100,7 +100,7 @@ impl Inputs {
             || row
                 .properties
                 .carried()
-                .is_some_and(|c| c.get(exact_kernel::PropId::Popover as u16).is_some());
+                .is_some_and(|c| c.get(exact_schema::PropId::Popover as u16).is_some());
         let own = if outside {
             Own {
                 outside: true,

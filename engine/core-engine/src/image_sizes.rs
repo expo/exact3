@@ -34,7 +34,7 @@ fn resolved_image_source(
     let resolve: fn(&str) -> &str = if portable_symbols {
         |s| s
     } else {
-        exact_kernel::apple_symbol_name
+        exact_schema::apple_symbol_name
     };
     row.image(resolve)
         .map(|opt| opt.map(|f| (f.kind, f.source, f.tint)))

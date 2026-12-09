@@ -104,7 +104,7 @@ where
         let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), links)?;
         let used = admitted.used();
         if links.routes.is_some() && plan_ref.router.is_some() {
-            exact_engine_host::canonical_url(plan_ref, None).map_err(|e| e.to_string())?;
+            exact_core_route::canonical_url(plan_ref, None).map_err(|e| e.to_string())?;
         }
         let mut epoch = reply_authority::ReplyEpoch::default();
         let generation = epoch.construction(id).stamp.scene_generation()?;
@@ -216,7 +216,7 @@ where
     ) -> Result<(Vec<Option<Value>>, CarryReport), String> {
         let routed = ROUTES && self.plan.router.is_some();
         let canonical = match (routed, url) {
-            (true, _) => exact_engine_host::canonical_url(&self.plan, Some(url))
+            (true, _) => exact_core_route::canonical_url(&self.plan, Some(url))
                 .map_err(|r| format!("{r:?}"))?,
             (false, "/") => url.into(),
             _ => return Err(format!("open / for a plan without routes (got {url})")),

@@ -133,6 +133,7 @@ fn catalogue_mismatches(
         typography,
         images,
         vectors: false,
+        tier2_text: false,
     };
     for (name, reader, other) in [
         ("core-native", config(false, false, false), config(true, false, false)),

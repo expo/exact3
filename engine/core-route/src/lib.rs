@@ -29,6 +29,110 @@ pub use exact_route::{
 #[allow(unused_imports)]
 use no_std_prelude::*;
 
+/// Canonicalize a route URL against the plan's declared router table.
+/// `None` validates the plan's table at construction; `Some` opens a URL.
+pub fn canonical_url(plan: &Plan, raw: Option<&str>) -> Result<String, exact_location::Refusal> {
+    use exact_location::{canonical_resolved, undeclared, Declared, DeclaredParam, Kind, Redirect};
+    let mut ty = plan.slot(plan.router.ok_or_else(undeclared)?).ty;
+    for name in ["tabs", "stack", "params"] {
+        let fields = plan.type_(ty).fields;
+        let field = fields
+            .iter()
+            .map(|id| plan.field(id))
+            .find(|f| plan.str(f.name) == name);
+        ty = field.ok_or_else(undeclared)?.ty;
+        if name != "params" {
+            ty = plan.type_(ty).elem.ok_or_else(undeclared)?;
+        }
+    }
+    let declared = plan.type_(ty).fields;
+    let params: Vec<_> = declared
+        .iter()
+        .map(|f| plan.str(plan.field(f).name))
+        .collect();
+    let queries: Vec<_> = plan.query_params.iter().map(|q| plan.str(q.name)).collect();
+    let rows: Vec<_> = plan
+        .routes
+        .iter()
+        .map(|r| Declared {
+            name: plan.str(r.name),
+            pattern: plan.str(r.pattern),
+            parent: r.parent.map(|p| p.0 as usize),
+            tab: r.tab,
+            notfound: r.notfound,
+        })
+        .collect();
+    let enum_lists: Vec<Vec<&str>> = plan
+        .route_params
+        .iter()
+        .map(|p| {
+            let raw = plan.str(p.enum_values);
+            if raw.is_empty() {
+                Vec::new()
+            } else {
+                raw.split(',').collect()
+            }
+        })
+        .collect();
+    let typed_params: Vec<DeclaredParam<'_>> = plan
+        .route_params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let kind = match p.kind {
+                exact_plan::RouteParamKind::Text => Kind::Text,
+                exact_plan::RouteParamKind::SafeUint => Kind::SafeUint,
+                exact_plan::RouteParamKind::SafeInt => Kind::SafeInt,
+                exact_plan::RouteParamKind::Bool => Kind::Bool,
+                exact_plan::RouteParamKind::Enum => Kind::Enum(enum_lists[i].as_slice()),
+            };
+            let raw_default = plan.str(p.default_value);
+            DeclaredParam {
+                route_index: p.route.0 as usize,
+                name: plan.str(p.name),
+                kind,
+                required: p.required,
+                identity: p.identity,
+                default_value: (!raw_default.is_empty()).then_some(raw_default),
+            }
+        })
+        .collect();
+    let redirect_maps: Vec<Vec<(&str, &str)>> = plan
+        .redirects
+        .iter()
+        .map(|rd| {
+            plan.str(rd.param_map)
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .filter_map(|pair| pair.split_once('='))
+                .collect()
+        })
+        .collect();
+    let redirects: Vec<Redirect<'_>> = plan
+        .redirects
+        .iter()
+        .enumerate()
+        .filter_map(|(i, rd)| {
+            let target = plan.routes.get(rd.to_route.0 as usize)?;
+            Some(Redirect {
+                from_pattern: plan.str(rd.from_pattern),
+                to_route: plan.str(target.name),
+                param_map: &redirect_maps[i],
+                status: rd.status as u16,
+            })
+        })
+        .collect();
+    canonical_resolved(
+        &rows,
+        &params,
+        &queries,
+        &typed_params,
+        &redirects,
+        true,
+        raw,
+    )
+}
+
 #[derive(Clone, Debug)]
 struct StoredRedirect {
     from_pattern: String,

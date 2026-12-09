@@ -6,11 +6,11 @@ use exact_core::{
     style_ir::Display,
 };
 use exact_core_plan::Site;
-use exact_kernel::{
-    bars::{fact, header_bar, Bar, Tree},
-    NodeFacts, NodeType, PropId, StyleProps,
-};
 use exact_scene::{FieldHints, Kind, Sides};
+use exact_schema::{
+    bars::{fact, header_bar, Bar, Tree},
+    NodeType, PropId,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Default)]
@@ -71,63 +71,52 @@ impl Navigation {
         children: Option<Vec<u32>>,
     ) -> Result<NavUpdate, String> {
         let props_read = &host.row.properties;
-        let mut props = super::publication::properties(
-            Some(control),
-            Some(&host.row),
-            &[
-                (PropId::Href, StringProperty::Href),
-                (PropId::SemanticTag, StringProperty::SemanticTag),
-                (PropId::NavigationBar, StringProperty::NavigationBar),
-                (PropId::AccessibilityRole, StringProperty::RoleTokens),
-            ],
-        )
-        .map_err(|e| format!("{e:?}"))?;
-        if let Some(level) = props_read.heading_level() {
-            props.set(PropId::AccessibilityHeadingLevel, i64::from(level).into());
-        }
-        let mut style = StyleProps::default();
-        if host.row.layout.is_some_and(|l| l.display == Display::None) {
-            style.display = exact_kernel::Display::None;
-        }
-        if host.row.layout.is_some_and(|l| l.appearance & 0x0b == 10) {
-            style.appearance = exact_kernel::Appearance::None;
-            style.written.set(exact_kernel::StyleId::Appearance);
-        }
-        let node = NodeFacts {
-            id: host.node,
-            node_type: NodeType::from_wire(site.node_type).expect("admitted node kind"),
-            style: &style,
-            props: &props,
-            has_looks: false,
-            is_root: false,
-            inline_run: false,
-            symbol_color: false,
-        };
-        let facts = fact::of(&node, site.press, false, None);
+        let role = props_read
+            .owned(StringProperty::RoleTokens)
+            .map_err(|e| format!("{e:?}"))?;
+        let semantic_tag = props_read
+            .owned(StringProperty::SemanticTag)
+            .map_err(|e| format!("{e:?}"))?;
+        let has_href = props_read.string(StringProperty::Href).is_some();
+        let bar = props_read
+            .owned(StringProperty::NavigationBar)
+            .map_err(|e| format!("{e:?}"))?;
+        let node_type = NodeType::from_wire(site.node_type).expect("admitted node kind");
+        let facts = fact::from_attrs(fact::BarAttrs {
+            node_type: Some(node_type),
+            role: role.as_deref(),
+            heading_level: props_read.heading_level().map(i64::from),
+            control_type: Some(control),
+            semantic_tag: semantic_tag.as_deref(),
+            has_href,
+            has_popover: false,
+            id: None,
+            navigation_bar: bar.as_deref(),
+            display_none: host.row.layout.is_some_and(|l| l.display == Display::None),
+            authored_appearance_none: host.row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
+            disabled: false,
+            press: site.press,
+            opens: false,
+            back: None,
+        });
         let name = props_read
             .owned(StringProperty::Id)
             .map_err(|e| format!("{e:?}"))?;
         let key = props_read
             .owned(StringProperty::NavigationKey)
             .map_err(|e| format!("{e:?}"))?;
-        let bar = props_read
-            .owned(StringProperty::NavigationBar)
-            .map_err(|e| format!("{e:?}"))?;
         let scroll_selector = props_read
             .owned(StringProperty::NavigationScroll)
             .map_err(|e| format!("{e:?}"))?;
         let route = if key.is_some() || bar.is_some() || scroll_selector.is_some() {
-            let mode =
-                Properties::navigation_mode(bar.as_deref().unwrap_or("auto")).map_err(|e| {
-                    match props.str(PropId::NavigationBar) {
-                        Some(mode) if Properties::navigation_mode(mode).is_err() => {
-                            format!(
-                                "navigationBar `{mode}` is unknown; use auto, none or transparent"
-                            )
-                        }
-                        _ => format!("{e:?}"),
+            let mode = Properties::navigation_mode(bar.as_deref().unwrap_or("auto")).map_err(
+                |e| match bar.as_deref() {
+                    Some(mode) if Properties::navigation_mode(mode).is_err() => {
+                        format!("navigationBar `{mode}` is unknown; use auto, none or transparent")
                     }
-                })?;
+                    _ => format!("{e:?}"),
+                },
+            )?;
             let back = props_read
                 .owned(StringProperty::NavigationBack)
                 .map_err(|e| format!("{e:?}"))?;
@@ -145,7 +134,7 @@ impl Navigation {
             facts,
             children,
             name,
-            scrolls: matches!(node.node_type, NodeType::ScrollView | NodeType::List),
+            scrolls: matches!(node_type, NodeType::ScrollView | NodeType::List),
             route,
         })
     }
@@ -572,7 +561,7 @@ impl Dialogs {
                 }
                 stack.extend(item.children.iter().copied().rev());
             }
-            let (title, _) = exact_kernel::confirmation::alert_text(root.label.as_deref(), &lines);
+            let (title, _) = exact_schema::confirmation::alert_text(root.label.as_deref(), &lines);
             insert(
                 &mut tables.sides,
                 Dialog::new(node, root.kind, u32::from(root.commanded), root.closes),

@@ -33,7 +33,7 @@ fn spelled(plan: &Plan, router: &exact_route::Router) -> Option<String> {
         }
     }
     let top = exact_route::top(router)?;
-    exact_engine_host::canonical_url(plan, Some(&top.location())).ok()
+    exact_core_route::canonical_url(plan, Some(&top.location())).ok()
 }
 
 pub(super) fn viewport_geometry(
@@ -301,7 +301,7 @@ fn set_router_refusal(plan: &Plan, router: Option<exact_route::Router>) {
     let reason = router.and_then(|router| {
         let top = exact_route::top(&router)?;
         let url = top.location();
-        let err = exact_engine_host::canonical_url(plan, Some(&url)).err()?;
+        let err = exact_core_route::canonical_url(plan, Some(&url)).err()?;
         Some(format!(
             "the location table refuses `{url}` (route `{}`): {err}",
             top.name

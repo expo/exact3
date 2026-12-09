@@ -1445,9 +1445,9 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-core-regions",
+ "exact-core-route",
  "exact-engine-api",
  "exact-engine-cost",
- "exact-engine-host",
  "exact-image-api",
  "exact-js-api",
  "exact-js-ibex",
@@ -1459,6 +1459,7 @@ dependencies = [
  "exact-route",
  "exact-runner",
  "exact-scene",
+ "exact-schema",
  "exact-textflow",
  "flate2",
  "libm",
@@ -1597,6 +1598,7 @@ dependencies = [
 name = "exact-core-route"
 version = "0.1.0"
 dependencies = [
+ "exact-location",
  "exact-plan",
  "exact-route",
 ]
@@ -1729,6 +1731,7 @@ dependencies = [
  "contract",
  "exact-core-engine",
  "exact-core-link",
+ "exact-core-route",
  "exact-diag",
  "exact-engine-api",
  "exact-kernel",
