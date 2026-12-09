@@ -67,6 +67,164 @@ fn core_product_closure() {
     .unwrap();
 }
 
+fn normal_tree(
+    root: &Path,
+    package: &str,
+    extra_args: &[&str],
+    rustflags: Option<&str>,
+) -> Vec<String> {
+    let mut cargo = Command::new(env!("CARGO"));
+    cargo.current_dir(root).args([
+        "tree",
+        "--offline",
+        "--locked",
+        "--edges",
+        "normal",
+        "--prefix",
+        "none",
+        "--format",
+        "{p}",
+        "-p",
+        package,
+    ]);
+    cargo.args(extra_args);
+    if let Some(flags) = rustflags {
+        cargo.env("RUSTFLAGS", flags);
+    }
+    successful(cargo.output().unwrap())
+        .lines()
+        .filter_map(|line| line.split_whitespace().next().map(str::to_owned))
+        .collect()
+}
+
+fn assert_denied(root: &Path, package: &str, denied: &[&str], rustflags: Option<&str>) {
+    let deps = normal_tree(root, package, &[], rustflags);
+    for forbidden in denied {
+        assert!(
+            !deps.iter().any(|dep| dep == forbidden),
+            "{package} normal dependency tree unexpectedly includes `{forbidden}` (rustflags={rustflags:?})"
+        );
+    }
+}
+
+/// Wave 1 guardrail (LLP 1230 D1): the shipping `#![no_std]` core and native host
+/// product graphs never pull `exact-runner` (or forbidden `std`/analysis crates)
+/// on normal Cargo edges, and `exact-core-eval`/`exact-core-plan` carry zero raw
+/// `#[path]`/`include!` references into `runner/src/`.
+#[test]
+fn llp1230_shipping_product_graphs_are_runner_free() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws = root.parent().unwrap().parent().unwrap();
+
+    // Unconditional normal-edge denials across pure `#![no_std]` core crates.
+    let core_denied = [
+        "exact-runner",
+        "sha2",
+        "serde_json",
+        "exact-data-seam",
+        "exact-plan-analysis",
+    ];
+    for pkg in ["exact-plan", "exact-core-eval"] {
+        assert_denied(root, pkg, &core_denied, None);
+    }
+    // `exact-core-plan` pulls `exact-scene` (and thus `serde_json`) only under `not(exact_core_no_std)`.
+    assert_denied(
+        root,
+        "exact-core-plan",
+        &[
+            "exact-runner",
+            "sha2",
+            "exact-data-seam",
+            "exact-plan-analysis",
+        ],
+        None,
+    );
+
+    // Unconditional `exact-runner` normal-edge denial across shipping native hosts & link.
+    for pkg in [
+        "exact-core-link",
+        "exact-engine-host",
+        "exact-core-engine",
+        "exact-apple-session",
+        "exact-android",
+        "exact-terminal",
+    ] {
+        assert_denied(root, pkg, &["exact-runner"], None);
+    }
+
+    // Under `--cfg exact_core_no_std`, deny `exact-kernel` and `serde_json` too.
+    let no_std_denied = [
+        "exact-runner",
+        "sha2",
+        "serde_json",
+        "exact-kernel",
+        "exact-data-seam",
+        "exact-plan-analysis",
+    ];
+    for pkg in [
+        "exact-plan",
+        "exact-core-eval",
+        "exact-core-plan",
+        "exact-engine-host",
+        "exact-core-engine",
+    ] {
+        assert_denied(root, pkg, &no_std_denied, Some("--cfg exact_core_no_std"));
+    }
+
+    // Verify no raw `#[path]` / `include!` bridge into `runner/src/` remains in core crates.
+    for rel in [
+        "engine/core-eval/src/lib.rs",
+        "engine/core-plan/src/lists.rs",
+    ] {
+        let src = fs::read_to_string(ws.join(rel)).unwrap();
+        assert!(
+            !src.contains("runner/src/"),
+            "{rel} still contains a raw path into runner/src/"
+        );
+    }
+}
+
+fn host_triple() -> String {
+    let info = successful(rustc().arg("-vV").output().unwrap());
+    info.lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .expect("rustc -vV reports host triple")
+        .trim()
+        .to_owned()
+}
+
+/// Wave 1 `#![no_std]` Cargo check for the shipping core crate graph (LLP 1230 D1).
+#[test]
+fn llp1230_core_graph_checks_under_exact_core_no_std() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ws = root.parent().unwrap().parent().unwrap();
+    let target = host_triple();
+    let scratch = tempfile::tempdir().unwrap();
+    let mut cargo = Command::new(env!("CARGO"));
+    cargo
+        .current_dir(ws)
+        .env("RUSTFLAGS", "--cfg exact_core_no_std")
+        .env("CARGO_TARGET_DIR", scratch.path())
+        .args([
+            "check",
+            "--offline",
+            "--locked",
+            "--target",
+            &target,
+            "-p",
+            "exact-plan",
+            "-p",
+            "exact-core-eval",
+            "-p",
+            "exact-core-plan",
+            "-p",
+            "exact-engine-host",
+            "-p",
+            "exact-core-engine",
+        ]);
+    successful(cargo.output().unwrap());
+}
+
 /// The closure check refuses a product whose normal tree gains a dependency. It is the
 /// check's own seed, so it runs with the full suite and not in the blocking row.
 #[test]

@@ -113,6 +113,8 @@ reason = "The complete integration suite moves hourly: 16.5 to 18.4 s in edit sa
 package = "exact-runner"
 paths = [
     "apps/hello/app.contract",
+    "engine/core-plan/src/lists/index/geometry.rs",
+    "engine/core-plan/src/lists/margin.rs",
     "contract/corpus/origin-collection-set.contract",
     "contract/tests/fixtures/account/dependent.contract",
     "grants/tests/fixtures/grants.json",

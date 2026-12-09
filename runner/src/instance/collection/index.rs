@@ -15,7 +15,7 @@
 
 #![forbid(unsafe_code)]
 
-include!("index/geometry.rs");
+include!("../../../../engine/core-plan/src/lists/index/geometry.rs");
 mod gaps;
 
 #[cfg(test)]

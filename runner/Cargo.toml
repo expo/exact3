@@ -27,6 +27,7 @@ exact-data-seam = { path = "../data/seam" }
 exact-grants = { path = "../grants" }
 exact-js-value = { path = "../js/value" }
 exact-canvas = { path = "../canvas" }
+exact-forma = { path = "../forma" }
 exact-kernel = { path = "../kernel" }
 exact-model = { path = "../model" }
 exact-motion = { path = "../motion" }
@@ -34,6 +35,7 @@ exact-num = { path = "../num" }
 exact-origin-state = { path = "../engine/origin-state" }
 exact-stdlib = { path = "../engine/stdlib" }
 exact-plan = { path = "../plan" }
+exact-plan-observe = { path = "../plan/observe" }
 exact-route = { path = "../route" }
 sha2 = "0.10"
 serde_json = "1.0"

@@ -138,6 +138,7 @@ members = [
     "motion",
     "num",
     "plan",
+  "plan/observe",
     "painted",
     "route",
     "runner",

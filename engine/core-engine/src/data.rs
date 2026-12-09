@@ -1105,7 +1105,28 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Update or clear one `exactSurface(name)` JSON record.
+    ///
+    /// Security invariants (LLP 1183.011 / LLP 1230 D8):
+    /// - Refuses payloads over `MAX_SURFACE_BYTES` (16 MiB) before copying `json`.
+    /// - When the active plan does not declare `exactSurface(name)`, ignores the update
+    ///   with zero allocation / copy (unread records are not stored).
+    /// - Validates JSON syntax, duplicate-key refusal, and schema conformance before storing,
+    ///   preserving the previously committed record on refusal.
     pub fn set_surface_record(&mut self, name: &str, json: Option<&str>) -> Verdict {
+        if let Some(text) = json {
+            if text.len() > exact_core_plan::host_facts::MAX_SURFACE_BYTES {
+                return Verdict::AppRefused;
+            }
+        }
+        if !exact_core_plan::host_facts::plan_reads_surface(self.plan.as_ref(), name) {
+            return Verdict::Accepted;
+        }
+        if let Some(text) = json {
+            if !exact_core_plan::host_facts::validate_surface_record(self.plan.as_ref(), name, text)
+            {
+                return Verdict::AppRefused;
+            }
+        }
         self.update_host_facts(|facts| match json {
             Some(text) => {
                 facts.surfaces.insert(name.into(), text.into());

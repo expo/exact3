@@ -403,6 +403,7 @@ grow = [
   [126, "Extend EXGL v3 with per-run color and paint-only text-decoration forwarding, map portable generic font families and italic, and wire flex intrinsic size keywords in engine/core and engine/core-layout (LLP 1186.003)."],
   [262, "Share Tier-2 promotion predicate in engine/core-link (P11), wire Contract multi-run inline paragraphs and intrinsic sizing keywords through CoreSession/CoreLayoutDriver/CoreEngine, and fix implied start.weight resolution (LLP 1186.003, LLP 1186.005)."],
   [13, "Relocate pure no_std Value::same helper from runner/src/compare.rs into engine/core-eval and re-export Draws in engine/origin (LLP 1230 D1, D3)."],
+  [3130, "Relocate format/, lists.rs, strings.rs, format_number, and collection list geometry out of runner/src/ into engine/core-eval and engine/core-plan, expand dep_gate.rs, and harden CoreEngine::set_surface_record and host_facts JSON duplicate-key refusal (LLP 1230 Wave 1 & D8)."],
 ]
 
 [[piece]]
@@ -564,6 +565,13 @@ reason = "Changed in place against its oracle (copied/kernel.toml)."
 path = "plan"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/runner.toml)."
+
+[[piece]]
+path = "plan/observe"
+check = "cargo test -p exact-plan-observe --lib"
+seeded = "cargo test -p exact-plan-observe --lib seeded_oversize_observed_input_is_refused"
+interface = "plan/observe/src/lib.rs"
+ceiling = 400
 
 [[piece]]
 path = "route"

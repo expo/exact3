@@ -1,0 +1,7 @@
+check = "cargo test -p exact-plan-observe --lib"
+measured_ms = 120
+budget_ms = 500
+gate = true
+package = "exact-plan-observe"
+paths = ["plan/observe"]
+reason = "Plan state observation: persisted-value encoding, state-schema digests, and observed-value decoding (LLP 1230 Wave 2)."

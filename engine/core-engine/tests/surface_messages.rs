@@ -206,3 +206,29 @@ fn seeded_dropped_or_reordered_surface_messages_are_refused() {
     assert!(check_fifo_order(&drained, &[("world", "aim_left"), ("world", "fire")]).is_err());
     assert!(check_fifo_order(&drained[..1], &[("world", "aim_left"), ("world", "fire")]).is_err());
 }
+
+#[test]
+fn surface_record_enforces_size_limit_unread_ignore_and_duplicate_key_refusal() {
+    let mut engine = boot_contract("../../apps/chronobounce/app.contract");
+
+    // Oversized (>16 MiB) surface payload must be refused before copying.
+    let huge = "x".repeat(exact_core_plan::host_facts::MAX_SURFACE_BYTES + 1);
+    assert_eq!(
+        engine.set_surface_record("world", Some(&huge)),
+        Verdict::AppRefused
+    );
+
+    // Unread surface name is accepted without storing/copying or triggering a revision.
+    assert_eq!(
+        engine.set_surface_record("unread_surface", Some(r#"{"x":1}"#)),
+        Verdict::Accepted
+    );
+    assert!(engine.take_revision().unwrap().is_none());
+
+    // Duplicate JSON keys in a declared surface record must be refused rather than silently overwritten.
+    assert_eq!(
+        engine.set_surface_record("world", Some(r#"{"score": 1, "score": 2}"#)),
+        Verdict::AppRefused
+    );
+    assert!(engine.take_revision().unwrap().is_none());
+}

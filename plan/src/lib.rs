@@ -44,6 +44,7 @@ pub mod pool;
 pub mod units;
 mod unsettled;
 pub use entry::entry_identifier;
+pub use units::Units;
 pub use unsettled::is_literal;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
 pub const ACTIVITY_PLACEMENTS: [&str; 8] = [

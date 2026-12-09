@@ -2724,6 +2724,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-plan-observe"
+version = "0.1.0"
+dependencies = [
+ "exact-num",
+ "exact-plan",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "exact-raw-sqlite"
 version = "0.1.0"
 dependencies = [
@@ -2756,6 +2765,7 @@ dependencies = [
  "exact-core-eval",
  "exact-data-seam",
  "exact-engine-cost",
+ "exact-forma",
  "exact-grants",
  "exact-js-value",
  "exact-kernel",
@@ -2764,6 +2774,7 @@ dependencies = [
  "exact-num",
  "exact-origin-state",
  "exact-plan",
+ "exact-plan-observe",
  "exact-route",
  "exact-stdlib",
  "serde_json",

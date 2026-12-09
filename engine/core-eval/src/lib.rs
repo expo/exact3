@@ -24,15 +24,20 @@ mod expressions;
 mod native_props;
 mod record;
 pub use record::untyped;
-/// The `en-US` formatters, one source with the current engine's linked `format` module.
+/// The `en-US` and localized formatters, owned by `exact-core-eval`.
 #[allow(dead_code)]
-#[path = "../../../runner/src/format/mod.rs"]
-mod format;
-#[path = "../../../runner/src/lists.rs"]
-mod lists;
+pub mod format;
+pub use format::formatting;
+pub mod lists;
 pub use exact_core_route as routes;
-#[path = "../../../runner/src/strings.rs"]
-mod strings;
+pub mod strings;
+
+/// Format a number as JavaScript's `String(n)` (ECMA-262 §6.1.6.1.20).
+pub fn format_number(n: f64) -> String {
+    let mut s = String::new();
+    exact_num::push_js(n, &mut s);
+    s
+}
 use exact_plan::{bytes::Reader, Opcode, Operand, Plan, SlotsId, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

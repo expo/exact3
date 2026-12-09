@@ -54,7 +54,6 @@ exact-core-eval = { path = "../core-eval" }
 contract = { path = "../../contract/cli" }
 contract-difftest = { path = "../../semantics/difftest" }
 exact-apple-session = { path = "../../apple" }
-exact-runner = { path = "../../runner" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 serde = "1"
 tempfile = "3"
