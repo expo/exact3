@@ -318,7 +318,7 @@ pub fn agent_manifest(plan: &Plan) -> Result<AgentManifest, String> {
 
         let returns_ty = row.returns.map(|d| plan.derives[d.0 as usize].ty);
         let output_schema = tool_output_schema(plan, returns_ty);
-        let sends = exact_runner::tools::sends(plan, i);
+        let sends = exact_plan_analysis::tools::sends(plan, i);
         let annotations = ToolAnnotations {
             read_only_hint: consequence == "reads" && !sends,
             consequential_hint: consequence == "destroys"

@@ -1,7 +1,7 @@
 use super::Manifest;
 use crate::CompileError;
 use contract_syntax::{File, Span};
-use exact_runner::grants;
+use exact_data_seam::grants;
 use std::path::Path;
 
 /// OAuth configuration selected by the app manifest. Values here identify

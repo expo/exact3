@@ -503,9 +503,9 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
             "prefersReducedMotion" | "prefersReducedTransparency" | "accessibilityTextSize" => {
                 "bool"
             }
-            other if exact_runner::viewport::FIELDS.contains(&other) => "string",
+            other if exact_plan_analysis::viewport::FIELDS.contains(&other) => "string",
             _ => {
-                return Err(fail(format!("`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}", super::VIEWPORT_SLOT, field.name, exact_runner::viewport::FIELDS.join(", "))));
+                return Err(fail(format!("`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}", super::VIEWPORT_SLOT, field.name, exact_plan_analysis::viewport::FIELDS.join(", "))));
             }
         };
         let written = match &field.ty {
@@ -900,7 +900,7 @@ pub(super) fn compile_file(
         viewport_shape(&shape, &file, at)?;
         wrapper.resources.push(contract_syntax::ResourceDecl {
             name: super::VIEWPORT_SLOT.into(),
-            source: exact_runner::viewport::SOURCE.into(),
+            source: exact_plan_analysis::viewport::SOURCE.into(),
             args: vec![],
             identity: None,
             shape,

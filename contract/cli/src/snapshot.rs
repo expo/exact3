@@ -136,7 +136,7 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
         for r in &c.resources {
             // The family's size is the one fact a render reads (LLP 1126 D3):
             // the entry's wrapper declares it and the component injects it.
-            if r.source == exact_runner::viewport::SOURCE {
+            if r.source == exact_plan_analysis::viewport::SOURCE {
                 errors.push(refusal("snapshot-request", format!("`{}`: a snapshot declares no resource; write `inject` with `{}: <shape>` and read the family's width and height from it", r.name, VIEWPORT_SLOT), r.span));
                 continue;
             }
