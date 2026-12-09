@@ -18,6 +18,9 @@ mod alternatives;
 mod analysis;
 #[path = "expr_calls.rs"]
 mod calls;
+#[path = "expr_finite.rs"]
+mod finite_eval;
+pub(crate) use finite_eval::DeriveFacts;
 #[path = "expr_print.rs"]
 mod printer;
 #[path = "expr_script.rs"]
@@ -168,6 +171,7 @@ pub(crate) struct Scope {
     pub(crate) instances: bool,
     pub(crate) qualified_keys: bool,
     pub alternatives: bool,
+    pub(crate) lazy_conditions: bool,
     pub(crate) dimension_strings: bool,
     pub(crate) finite_items: bool,
     credential_alternatives: Option<fn(&str) -> bool>,
@@ -353,6 +357,7 @@ struct Entry {
     forwards: bool,
     data_key: Option<(usize, usize)>,
     data_words: Vec<dataset::Word>,
+    lazy_derive: Option<(u32, Option<exact_plan::ArmsId>)>,
 }
 
 #[derive(Clone)]
@@ -553,62 +558,7 @@ pub(crate) fn finite(
     scope: &Scope,
     map: &mut impl FnMut(&Value) -> Checked<String>,
 ) -> Checked<(String, bool)> {
-    if scope.dimension_strings {
-        if let Some(value) = crate::bindings::fixed_value(plan, code) {
-            return Ok((map(&value)?, false));
-        }
-    }
-    fn visit<'a>(
-        value: &'a Entry,
-        dimension: bool,
-        path: &mut BTreeMap<&'a str, bool>,
-        map: &mut impl FnMut(&Value) -> Checked<String>,
-    ) -> Checked<String> {
-        if let Some((condition, yes, no)) = value.choice.as_deref() {
-            if let Some(taken) = condition.taken {
-                let chosen = visit(if taken { yes } else { no }, dimension, path, map)?;
-                return Ok(format!("({},{chosen})", condition.js));
-            }
-            if dimension {
-                if let Some(&test) = path.get(condition.key()) {
-                    return visit(if test { yes } else { no }, dimension, path, map);
-                }
-                path.insert(condition.key(), true);
-            }
-            let yes = visit(yes, dimension, path, map)?;
-            if dimension {
-                path.insert(condition.key(), false);
-            }
-            let no = visit(no, dimension, path, map)?;
-            path.remove(condition.key());
-            Ok(format!("({}?{yes}:{no})", condition.js))
-        } else if let Some(value) = &value.value {
-            map(value)
-        } else {
-            Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
-        }
-    }
-    let mut scope = scope.clone();
-    scope.alternatives = true;
-    let mut traps = false;
-    let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
-    if scope.dimension_strings {
-        let mut checked = BTreeMap::<String, String>::new();
-        let js = visit(&value, true, &mut BTreeMap::new(), &mut |value| {
-            let Some(text) = value.as_str() else {
-                return map(value);
-            };
-            if let Some(css) = checked.get(text) {
-                return Ok(css.clone());
-            }
-            let css = map(value)?;
-            checked.insert(text.into(), css.clone());
-            Ok(css)
-        })?;
-        Ok((js, traps))
-    } else {
-        Ok((visit(&value, false, &mut BTreeMap::new(), map)?, traps))
-    }
+    finite_eval::finite_lower(plan, code, scope, map)
 }
 
 pub(crate) use alternatives::matches as any_finite_alternative;
@@ -870,6 +820,13 @@ fn lower_checked(
                 }
                 Opcode::Unwrap => {
                     let mut value = pop(&mut stack)?;
+                    if scope.dimension_strings && value.lazy_derive.is_some() {
+                        if let Some(unfolded) =
+                            finite_eval::unfold_lazy_entry(plan, &value, scope, traps)?
+                        {
+                            value = unfolded;
+                        }
+                    }
                     value.option = false;
                     value.option_tag = None;
                     value.value = match (scope.dimension_strings, value.value) {
@@ -964,6 +921,12 @@ fn lower_checked(
                     })
                 }
                 Opcode::LoadDerive => {
+                    let option = typed(Some(plan.derives[id as usize].ty));
+                    if let Some(lazy) =
+                        finite_eval::lazy_derive_entry(plan, id, scope, traps, option)?
+                    {
+                        return Ok(Some(lazy));
+                    }
                     let d = &plan.derives[id as usize];
                     let mut value = lower_checked(
                         plan,
@@ -1163,6 +1126,17 @@ fn lower_checked(
                     let n = primitive_arity(i.op).expect("a primitive expression");
                     let mut args = stack.split_off(stack.len().checked_sub(n).ok_or("operands")?);
                     let dimension = scope.dimension_strings && i.op == Opcode::Concat;
+                    if dimension {
+                        for arg in &mut args {
+                            if arg.lazy_derive.is_some() {
+                                if let Some(unfolded) =
+                                    finite_eval::unfold_lazy_entry(plan, arg, scope, traps)?
+                                {
+                                    *arg = unfolded;
+                                }
+                            }
+                        }
+                    }
                     let mut value = if dimension {
                         concat_dimension(&args[0], &args[1])
                             .unwrap_or_else(|| entry(primitive(i.op, &args, true), true))

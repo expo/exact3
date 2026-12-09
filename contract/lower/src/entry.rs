@@ -180,7 +180,7 @@ fn lower_for_port(
     }
     let needs_chrome = crate::chrome::needs_pass(checked.file);
     let needs_a11y = crate::a11y_merge::needs_pass(&checked.expanded.root.view);
-    let transformed_checked: Option<Checked<'_>> = if needs_chrome || needs_a11y {
+    let transformed_ex: Option<contract_syntax::Expanded> = if needs_chrome || needs_a11y {
         let mut ex = checked.expanded.clone();
         if needs_chrome {
             crate::chrome::lower_chrome(&mut ex.root.view, checked.file)?;
@@ -188,21 +188,17 @@ fn lower_for_port(
         if needs_a11y {
             crate::a11y_merge::lower_a11y_merge(&mut ex.root.view)?;
         }
-        Some(Checked {
-            file: checked.file,
-            types: checked.types.clone(),
-            expanded: ex,
-        })
+        Some(ex)
     } else {
         None
     };
-    let checked = transformed_checked.as_ref().unwrap_or(checked);
+    let full_ex = transformed_ex.as_ref().unwrap_or(&checked.expanded);
     let targets = crate::icons::targets(asset_root, manifest);
-    let (mut asset_errors, asset_warnings) = asset_root
+    let (asset_errors, asset_warnings) = asset_root
         .filter(|_| !theme::retained::stops_at_retention())
         .map(|root| {
             bundled::check(
-                &checked.expanded.root.view,
+                &full_ex.root.view,
                 root,
                 targets.iter().any(|target| target.name != "web"),
             )
@@ -210,8 +206,10 @@ fn lower_for_port(
         .unwrap_or_default();
     let mut text_styles = warnings::TextStyles::new();
     let mut selective = if compile_components && origin.is_none() {
-        crate::components::prepare(
-            checked,
+        crate::components::prepare_with_expanded(
+            checked.file,
+            &checked.types,
+            full_ex,
             capture != CaptureSites::Verification,
             #[cfg(test)]
             &mut crate::components::AdmissionWork::default(),
@@ -228,7 +226,9 @@ fn lower_for_port(
         }
     }
     let result = lower_with_sites(
-        checked,
+        checked.file,
+        &checked.types,
+        full_ex,
         (asset_root, targets),
         capture,
         profile,
@@ -237,17 +237,35 @@ fn lower_for_port(
         selective.as_ref(),
         #[cfg(test)]
         None,
+        #[cfg(test)]
+        None,
     );
     if let Some(out) = warned {
+        let warn_checked = transformed_ex.map(|ex| Checked {
+            file: checked.file,
+            types: checked.types.clone(),
+            expanded: ex,
+        });
+        let warn_ref = warn_checked.as_ref().unwrap_or(checked);
         out.extend(warnings::with_text_styles(
-            checked,
+            warn_ref,
             &text_styles,
             asset_warnings,
         ));
-        termination::append_warnings(&result, checked, out);
+        termination::append_warnings(&result, warn_ref, out);
+        let unnamed = warnings::refusals_view(&warn_ref.expanded.root.view);
+        return finish_lower_result(result, asset_errors, unnamed);
     }
     // A control with no name (LLP 1172.024 V11) follows lowering's own refusals.
-    let unnamed = warnings::refusals(checked);
+    let unnamed = warnings::refusals_view(&full_ex.root.view);
+    finish_lower_result(result, asset_errors, unnamed)
+}
+
+fn finish_lower_result(
+    result: Result<(Plan, Option<Sites>), Vec<LowerError>>,
+    mut asset_errors: Vec<LowerError>,
+    unnamed: Vec<LowerError>,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let result = match result {
         Ok(built) if asset_errors.is_empty() && unnamed.is_empty() => Ok(built),
         Ok(_) => Err(Vec::new()),

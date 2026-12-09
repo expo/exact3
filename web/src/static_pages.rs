@@ -71,14 +71,19 @@ pub(crate) fn live_route_arms(
     live_page: bool,
     development: bool,
 ) -> Option<std::collections::BTreeMap<u32, usize>> {
-    (live_page
+    if !(live_page
         && !development
         && !plan
             .handlers
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Navigate)
         && plan.routes.iter().any(|r| is_static_pages_route(plan, r)))
-    .then(|| crate::regions::selection(plan, runner))
+    {
+        return None;
+    }
+    // `regions::selection` evaluates strictly route-name guards (`name_guards`),
+    // so per-article data conditions never vary across concrete documents of one route.
+    Some(crate::regions::selection(plan, runner))
 }
 
 /// Resolve Markdown content for a node during static/live projection (`LLP 1235` D4):
@@ -180,8 +185,10 @@ pub(crate) fn push_static_documents(
     documents: &mut Vec<(String, String)>,
     mut rows: Option<&mut Vec<serde_json::Value>>,
 ) -> Result<(), Box<Diagnostic>> {
+    let mut seen: std::collections::HashSet<String> =
+        documents.iter().map(|(_, f)| f.clone()).collect();
     for (concrete_url, file) in expand_route_documents(plan, route)? {
-        if documents.iter().any(|(_, f)| *f == file) {
+        if !seen.insert(file.clone()) {
             return Err(refusal(
                 INPUT,
                 format!("Route {concrete_url} repeats an output"),

@@ -67,22 +67,21 @@ pub(super) fn scan(
     root: &Component,
     design: &exact_forma::Design,
     declared: &Arc<rows::Declared>,
-    typing: &rows::Typing,
+    typing: impl FnOnce() -> rows::Typing,
 ) -> Said {
     let keep = SCANNING.with(|s| s.borrow().keep);
     if !keep {
-        let mut read = Read::of(file, root, declared, typing);
-        rows::note(std::mem::take(&mut read.rows));
-        rows::note_left(read.left.clone());
+        let read = Read::of_lite(file, root);
         return read.bind(design);
     }
+    let typing = typing();
     // The expansion is scanned independently of the design. Fonts are read anew:
     // a changed font file can change a row's font checks without moving
     // the program whose types the driver validated.
     let views = crate::native_typed::declarations();
     let offered = take_design_scan().filter(|s| s.declared == *declared && s.views == views);
     let scan = offered.unwrap_or_else(|| {
-        let mut read = Read::of(file, root, declared, typing);
+        let mut read = Read::of(file, root, declared, &typing);
         let rows = rows::grouped(std::mem::take(&mut read.rows));
         DesignScan {
             declared: declared.clone(),

@@ -21,6 +21,7 @@ mod refused;
 mod static_data;
 pub(crate) use static_data::check_text_data_decls;
 mod tail;
+pub(crate) use tail::graph_base_from_compiled;
 mod uses;
 pub use tail::GraphBase;
 pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, UseLine};
@@ -329,17 +330,15 @@ impl Loader<'_> {
             .iter()
             .flat_map(|u| contract_lower::params::identities(&u.file))
             .collect();
-        self.motion = contract_lower::motion::tokens(
+        let (motion, vars) = contract_lower::motion::tokens_and_var_tokens(
             design.as_ref().map(|d| d.text.as_str()),
             &package_designs,
             &params,
             &identities,
-        );
-        self.vars = Some(contract_lower::var_tokens::Tokens::of(
-            design.as_ref().map(|d| d.text.as_str()),
-            &package_designs,
             self.units.first().and_then(|u| u.file.theme.as_ref()),
-        ));
+        );
+        self.motion = motion;
+        self.vars = Some(vars);
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {
             Ok((mut file, mut scopes)) => {
@@ -1243,8 +1242,13 @@ impl Loader<'_> {
     /// `{name}__{file stem}`, numbered until unique. One file's two
     /// declarations of a name keep it, so the passes that refuse that refuse it.
     fn unique_names(&self) -> Vec<HashMap<(Kind, String), String>> {
+        let summaries: Vec<contract_syntax::scope::FileRefSummary> = self
+            .units
+            .iter()
+            .map(|unit| contract_syntax::scope::summary(&unit.file))
+            .collect();
         let mut taken: HashSet<(Kind, String)> = self
-            .data_sources()
+            .data_sources_from(&summaries)
             .into_iter()
             .map(|name| (Kind::Call, name))
             .collect();
@@ -1252,23 +1256,19 @@ impl Loader<'_> {
         // these names is renamed, or the binding's calls would reach it. A
         // members block's are its listing file's (LLP 1091.002 D4).
         let listed = self.listed_by();
-        let (bound, in_blocks) = self.bindings_by_file();
+        let (bound, in_blocks) = self.bindings_by_file_from(&summaries);
         // Collision checks need only the files that bind this spelling.
-        let by_name = |files: &[HashSet<String>]| {
+        let by_name = |files: &[&HashSet<String>]| {
             let mut by: HashMap<String, Vec<usize>> = HashMap::new();
             for (file, names) in files.iter().enumerate() {
-                for name in names {
+                for name in *names {
                     by.entry(name.clone()).or_default().push(file);
                 }
             }
             by
         };
         let (bound_by, in_blocks_by) = (by_name(&bound), by_name(&in_blocks));
-        let called: Vec<HashSet<String>> = self
-            .units
-            .iter()
-            .map(|unit| contract_syntax::scope::calls(&mut unit.file.clone()))
-            .collect();
+        let called: Vec<&HashSet<String>> = summaries.iter().map(|s| &s.called).collect();
         self.units
             .iter()
             .enumerate()

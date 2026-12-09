@@ -1050,6 +1050,77 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
     })
 }
 
+/// Infer `e`, recording every nested `Expr::Ternary`'s own inferred type into `memo`
+/// in a single O(|e|) pass (`LLP 1239.000` D2.7). Lowering calls this once on the
+/// outermost ternary so nested ternaries read their exact own type without O(k^2)
+/// re-inference or altering mixed-carrier `Id<T>` `ToString` placement.
+pub fn infer_recording_ternaries(
+    e: &Expr,
+    scope: &Scope,
+    shapes: &Shapes,
+    memo: &mut std::collections::HashMap<*const Expr, Option<Ty>>,
+) -> Result<Ty, TypeError> {
+    match e {
+        Expr::Ternary(c, a, b, _) => {
+            let tc = infer(c, scope, shapes)?;
+            if tc != Ty::Bool {
+                memo.insert(e as *const Expr, None);
+                return err(
+                    "type-condition",
+                    format!("a condition must be a bool, given `{tc}`"),
+                    c.span(),
+                );
+            }
+            let ta = infer_recording_ternaries(a, scope, shapes, memo)?;
+            let tb = infer_recording_ternaries(b, scope, shapes, memo)?;
+            match ta.unify(&tb) {
+                Some(ty) => {
+                    memo.insert(e as *const Expr, Some(ty.clone()));
+                    Ok(ty)
+                }
+                None => {
+                    memo.insert(e as *const Expr, None);
+                    Err(disagree(e, &ta, &tb))
+                }
+            }
+        }
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } => {
+            let ts = infer(subject, scope, shapes)?;
+            let Ty::Option(inner) = ts else {
+                return err(
+                    "type-match-subject",
+                    format!("`match` needs an option, given `{ts}`"),
+                    subject.span(),
+                );
+            };
+            let mut inner_scope = scope.clone();
+            inner_scope.push(vec![(var.clone(), Ref::Local(0), (*inner).clone())]);
+            let ta = infer_recording_ternaries(some, &inner_scope, shapes, memo)?;
+            let tb = infer_recording_ternaries(none, scope, shapes, memo)?;
+            ta.unify(&tb).ok_or_else(|| disagree(e, &ta, &tb))
+        }
+        Expr::Let {
+            name, value, body, ..
+        } => {
+            let t = infer_recording_ternaries(value, scope, shapes, memo)?;
+            let mut inner = scope.clone();
+            inner.push(vec![(name.clone(), Ref::Local(0), t)]);
+            infer_recording_ternaries(body, &inner, shapes, memo)
+        }
+        Expr::Typed(value, ty, span) => {
+            let t = infer_recording_ternaries(value, scope, shapes, memo)?;
+            ascribe(&t, value, ty, shapes, *span, scope)
+        }
+        _ => infer(e, scope, shapes),
+    }
+}
+
 /// The two arms of a ternary or a `match`, each typed by `leaf` once the
 /// condition is a bool or the subject an option.
 pub(crate) fn arms(

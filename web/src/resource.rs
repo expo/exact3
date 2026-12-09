@@ -163,11 +163,9 @@ pub(crate) fn view(
 pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     fn visits(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<bool> {
         let mut found = false;
-        for node in plan
-            .nodes
-            .iter()
-            .filter(|n| n.parent == parent && n.arm == arm)
-        {
+        let (child_nodes, child_regions) = plan.children(parent, arm);
+        for &ni in child_nodes {
+            let node = plan.node(NodesId(ni as u32));
             if !node.bindings.iter().any(|b| {
                 plan.binding(b).kind == BindingKind::Prop
                     && plan.binding(b).id == PropId::NavigationKey as u16
@@ -176,13 +174,9 @@ pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
             }
             found = true;
         }
-        for (id, region) in plan
-            .regions
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.parent == parent && r.arm == arm)
-        {
-            let selected = plan.route_arm(id as u32);
+        for &ri in child_regions {
+            let region = &plan.regions[ri];
+            let selected = plan.route_arm(ri as u32);
             for (n, arm) in region.arms.iter().enumerate() {
                 if plan.baked_arm(arm) && selected.is_none_or(|selected| selected == n) {
                     found |= visits(plan, None, Some(arm))?;

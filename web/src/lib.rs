@@ -1,6 +1,7 @@
 //! The static web tier: settled Contract trees become documents (LLP 1172.011 E1, E14).
 #![forbid(unsafe_code)]
 
+mod activation_cache;
 pub(crate) mod active;
 pub(crate) use active::events;
 mod address_check;
@@ -48,6 +49,8 @@ pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
 pub(crate) mod output;
+mod output_measure;
+pub use output_measure::Measure;
 mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
@@ -129,6 +132,28 @@ pub fn build(options: &Build) -> Envelope {
     build_recorded(options, None)
 }
 
+/// Build without measuring Brotli-11 sizes (`Measure::RawOnly`), for `exact dev`
+/// and human-readable `--dev` CLI runs (`LLP 1239.001` D1).
+pub fn build_unmeasured(options: &Build) -> Envelope {
+    build_recorded_with_measure(options, None, Measure::RawOnly)
+}
+
+/// Build a recorded publication with explicit measurement policy (`LLP 1239.001` D1).
+pub fn build_recorded_with_measure(
+    options: &Build,
+    recording: Option<&build_record::Recording<'_>>,
+    measure: Measure,
+) -> Envelope {
+    build_for(
+        options,
+        recording,
+        ColdEntries::Automatic,
+        drawing::Transport::Worker,
+        measure,
+        &mut Default::default(),
+    )
+}
+
 /// Publication choices for comparing the deferred and full session paths.
 #[derive(Clone, Copy)]
 pub enum ColdEntries {
@@ -144,6 +169,7 @@ pub fn build_with_cold_entries(options: &Build, cold_entries: ColdEntries) -> En
         None,
         cold_entries,
         drawing::Transport::Worker,
+        Measure::ExactBrotli,
         &mut Default::default(),
     )
 }
@@ -157,6 +183,7 @@ pub fn build_recorded(
         recording,
         ColdEntries::Automatic,
         drawing::Transport::Worker,
+        Measure::ExactBrotli,
         &mut Default::default(),
     )
 }
@@ -169,6 +196,7 @@ pub fn build_with_page_drawer_for_lab(options: &Build) -> Envelope {
         None,
         ColdEntries::Automatic,
         drawing::Transport::PageTrial,
+        Measure::ExactBrotli,
         &mut Default::default(),
     )
 }
@@ -178,6 +206,7 @@ fn build_for(
     recording: Option<&build_record::Recording<'_>>,
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
+    measure: Measure,
     census: &mut census::Census,
 ) -> Envelope {
     let start = Instant::now();
@@ -196,6 +225,7 @@ fn build_for(
                 prepared.files,
                 prepared.receipt,
                 &mut prepared.assets,
+                measure,
             ) {
                 Ok(mut outcome) => {
                     if census.paint.is_some() && !prepared.assets.is_empty() {
@@ -535,18 +565,9 @@ fn prepare_inner(
     grouped::neutral(&mut compiled);
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
-    // The graph also finds package manifests, strings and icons. Resolve it over
-    // the same Contract texts so the import loader does not open them again.
-    let graph = contract::with_contract_texts(
-        compiled_text
-            .iter()
-            .map(|(&path, &text)| (path.into(), text.into()))
-            .collect(),
-        || match contract::source_graph_base(&entry) {
-            Ok(base) => base.tail_with_design(map.compiled_design()),
-            Err(graph) => graph,
-        },
-    );
+    // Reuse the SourceMap's already-loaded sources and design directly instead of
+    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1239.001` D3).
+    let graph = map.source_graph();
     if !graph.errors.is_empty() {
         return Err(refusal(
             INPUT,
@@ -961,6 +982,8 @@ fn prepare_inner(
     let mut region_links = BTreeMap::new();
     let mut region_scripts = BTreeMap::new();
     let mut data_activations = BTreeMap::new();
+    census.activation_cache =
+        Some(std::rc::Rc::new(std::cell::RefCell::new(Default::default())));
     for (url, file) in &routes {
         census.mode_css.clear();
         let pattern_shell = shells.contains(file) || file == "404.html";
@@ -1011,7 +1034,7 @@ fn prepare_inner(
                     && snapshot.is_none()
                     && !window_mode::enabled(&plan)
                     && !route_draws)
-                    .then(|| native_route::prove(&plan, map, &app, url));
+                    .then(|| native_route::prove(&plan, map, &app, url, Some(&runner)));
                 let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
                 census.native = native && !options.development;
                 census.mixed |= census.native;
@@ -1286,7 +1309,7 @@ fn prepare_inner(
         if !page.region_links.is_empty() {
             region_links.insert(file.clone(), page.region_links);
         }
-        if page.activation_module {
+        if page.activation_module && !page.activation.is_empty() {
             data_activations.insert(file.clone(), html.len() - page.activation.len()..html.len());
         }
         if census.split_regions {
@@ -1451,11 +1474,7 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
-    let lowering_witness = Some(witness::build_witness(
-        &compiled,
-        &witness::canonical_artifact_bytes(&files),
-        &hash,
-    ));
+    let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
     Ok(Prepared {
         regions: census.regions.clone(),
         statuses: document_statuses,

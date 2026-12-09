@@ -41,11 +41,11 @@ pub(crate) struct Fingerprint {
 struct Emitted {
     path: PathBuf,
     stamp: Stamp,
-    brotli: usize,
+    brotli: Option<usize>,
 }
 
 impl Fingerprint {
-    pub fn reuse(&self, to: &Path) -> std::io::Result<(u64, usize)> {
+    pub fn reuse(&self, to: &Path) -> std::io::Result<(u64, Option<usize>)> {
         let emitted = self
             .emitted
             .as_ref()
@@ -61,7 +61,7 @@ impl Fingerprint {
         &mut self,
         staged: &Path,
         published: PathBuf,
-        brotli: usize,
+        brotli: Option<usize>,
     ) -> std::io::Result<()> {
         self.emitted = Some(Emitted {
             path: published,

@@ -1,7 +1,9 @@
 //! A plan with the facts projection reads from all of it. Each expression
 //! lowered reads them, so each is computed once per plan, not once per read.
 
-use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot};
+use exact_core_engine::{
+    project_static_snapshot_indexed, DevStyleSnapshot, PlanIndex,
+};
 use exact_core_route::Routes;
 use exact_plan::{HandlersId, HandlersRow, TimersRow};
 use std::{
@@ -9,6 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Deref,
     rc::Rc,
+    sync::Arc,
 };
 
 pub(crate) struct Plan<'p> {
@@ -107,6 +110,10 @@ pub(crate) struct Facts {
     pub(crate) authored_tab_keys: BTreeSet<u32>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
+    pub(crate) derive_facts: OnceCell<crate::expr::DeriveFacts>,
+    pub(crate) snapshot_index: OnceCell<Rc<PlanIndex>>,
+    #[cfg(test)]
+    pub(crate) inline_finite_conditions_seed: Cell<bool>,
     pub(crate) shapes: OnceCell<crate::shapes::Shapes>,
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
@@ -241,6 +248,8 @@ impl<'p> Plan<'p> {
         }
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn copy_program(&self) -> exact_plan::Plan {
         #[cfg(test)]
         {
@@ -263,7 +272,6 @@ impl<'p> Plan<'p> {
                     work.metadata.fetch_add(1, Relaxed);
                     work.table_checks.fetch_add(1, Relaxed);
                 }
-                let _ = self.copy_program();
                 Routes::new(self.plan).map(|r| Some(Rc::new(r)))
             })
             .clone()
@@ -307,7 +315,11 @@ impl<'p> Plan<'p> {
             work.launch_visits
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        project_static_snapshot_at(self.plan, url, routes, &[]).map_err(unsupported)
+        let index = self
+            .facts
+            .snapshot_index
+            .get_or_init(|| Rc::new(PlanIndex::new(Arc::new(self.plan.clone()))));
+        project_static_snapshot_indexed(index, url, routes, &[]).map_err(unsupported)
     }
 
     pub(crate) fn route_table(&self) -> &exact_route::Table {

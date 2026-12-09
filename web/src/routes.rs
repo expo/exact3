@@ -766,14 +766,20 @@ pub(crate) fn lowered_inputs(plan: &Plan, development: bool) -> BTreeSet<usize> 
                 .collect::<BTreeSet<_>>()
         });
         let ordinary = crate::control::admission::outside(plan);
+        let mut excluded = std::collections::HashSet::new();
+        for n in plan.nodes.iter() {
+            if n.handlers.len > 1
+                || !ordinary && n.node_type == exact_kernel::NodeType::Control as u8
+            {
+                for h in n.handlers.iter() {
+                    excluded.insert(h.0 as usize);
+                }
+            }
+        }
         for (i, h) in plan.handlers.iter().enumerate() {
             if h.event == exact_plan::EventKind::Input
                 && cold_handlers.as_ref().is_none_or(|ids| ids.contains(&i))
-                && !plan.nodes.iter().any(|n| {
-                    (n.handlers.len > 1
-                        || !ordinary && n.node_type == exact_kernel::NodeType::Control as u8)
-                        && n.handlers.iter().any(|h| h.0 as usize == i)
-                })
+                && !excluded.contains(&i)
             {
                 route_inputs.insert(i);
             }

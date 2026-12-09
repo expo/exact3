@@ -6,6 +6,7 @@
 
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
+#[cfg(test)]
 use contract_types::Checked;
 use exact_plan::{ArgsRange, ArmsId, ComponentDefsId, ComponentUsesRow, DerivesId, DerivesRange};
 use exact_plan::{NodesId, RegionKind, Value};
@@ -406,7 +407,9 @@ fn bundled_family(
 }
 
 fn expanded_style_refusals<'a>(
-    checked: &'a Checked<'_>,
+    file: &'a contract_syntax::File,
+    types: &contract_types::Types,
+    expanded: &contract_syntax::Expanded,
     candidates: &StyleRows<'a>,
     folding: impl FnOnce() -> Option<&'a exact_forma::Folding>,
     #[cfg(test)] work: &mut AdmissionWork,
@@ -421,7 +424,6 @@ fn expanded_style_refusals<'a>(
     }
     // Lowering declares these with the design, after admission: bind this file's own
     // profiles, axes and tokens, never what an earlier compile on this thread left.
-    let file = checked.file;
     let _profiles = exact_kernel_style::style::profiled::declarations(
         file.color_profiles.iter().filter_map(|p| {
             let descriptor = |name: &str| {
@@ -438,8 +440,7 @@ fn expanded_style_refusals<'a>(
     );
     crate::theme::bind_axes(file);
     let (_theme, _) = crate::theme::lint_scope_folded(file, folding());
-    let root = &checked.expanded.root;
-    let types = &checked.types;
+    let root = &expanded.root;
     let scope = types.component_scope(root, &types.components[0]);
     for node in Node::walk(&root.view) {
         #[cfg(test)]
@@ -550,12 +551,22 @@ pub(crate) type Prepared = (
 /// Select pure display components with two or more uses reachable from the entry,
 /// every use under a plain container in one popover context, and expand the rest of the
 /// file inline. `None` keeps the whole file on inline expansion.
+#[cfg(test)]
 pub(crate) fn prepare(
     checked: &Checked<'_>,
     capture_callers: bool,
+    work: &mut AdmissionWork,
+) -> Option<Prepared> {
+    prepare_with_expanded(checked.file, &checked.types, &checked.expanded, capture_callers, work)
+}
+
+pub(crate) fn prepare_with_expanded(
+    file: &contract_syntax::File,
+    types: &contract_types::Types,
+    expanded: &contract_syntax::Expanded,
+    capture_callers: bool,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
-    let file = checked.file;
     let anchored = |c: &Component| {
         Node::walk(&c.view).any(|n| {
             matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "contextTarget"))
@@ -565,7 +576,7 @@ pub(crate) fn prepare(
         return None;
     }
     let mut use_counts = BTreeMap::<&str, usize>::new();
-    for instance in checked.expanded.instances.iter().skip(1) {
+    for instance in expanded.instances.iter().skip(1) {
         *use_counts.entry(&instance.component).or_default() += 1;
     }
     let classes = !file.styles.iter().any(|s| s.attrs.iter().any(placed));
@@ -602,7 +613,7 @@ pub(crate) fn prepare(
         if use_counts.get(c.name.as_str()).copied().unwrap_or(0) < 2 {
             continue;
         }
-        let Some(ct) = checked.types.components.get(ci) else {
+        let Some(ct) = types.components.get(ci) else {
             continue;
         };
         let own = c.states.is_empty()
@@ -631,7 +642,9 @@ pub(crate) fn prepare(
         }
     }
     for refused in expanded_style_refusals(
-        checked,
+        file,
+        types,
+        expanded,
         &candidates,
         folding,
         #[cfg(test)]
@@ -663,7 +676,7 @@ pub(crate) fn prepare(
             common.is_some()
         });
         if keep.len() == before {
-            let full = &checked.expanded.root;
+            let full = &expanded.root;
             let same = errors.is_empty()
                 && ex.root.states.len() == full.states.len()
                 && ex.root.actions.len() == full.actions.len();

@@ -11,7 +11,9 @@
 
 use super::{home, packages, Sources};
 use crate::resolve::{package_design, package_entry, package_subpath, Origin};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What [`read`] finds.
 #[derive(Default)]
@@ -31,6 +33,7 @@ pub(super) fn read(sources: &Sources, app_root: &Path) -> Library {
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let roots: Vec<PathBuf> = all.iter().map(|p| real(&p.root)).collect();
     let mut out = Library::default();
+    let mut parsed: HashMap<PathBuf, Option<Arc<contract_syntax::File>>> = HashMap::new();
     for p in &all {
         let Some(json) = std::fs::read_to_string(&p.manifest)
             .ok()
@@ -63,7 +66,9 @@ pub(super) fn read(sources: &Sources, app_root: &Path) -> Library {
             manifest: &json,
         };
         out.read.push(entry.clone());
-        let Some(file) = parse(&entry) else { continue };
+        let Some(file) = parse_cached(&entry, &mut parsed) else {
+            continue;
+        };
         let mut found: Vec<(PathBuf, String)> = file
             .components
             .iter()
@@ -73,7 +78,9 @@ pub(super) fn read(sources: &Sources, app_root: &Path) -> Library {
             for n in &u.names {
                 let mut seen = vec![entry.clone()];
                 let mut read = Vec::new();
-                if let Some(at) = package.declared(&entry, &u.path, &n.name, &mut seen, &mut read) {
+                if let Some(at) =
+                    package.declared(&entry, &u.path, &n.name, &mut seen, &mut read, &mut parsed)
+                {
                     found.push(at);
                 }
                 out.read.extend(seen);
@@ -94,8 +101,19 @@ pub(super) fn read(sources: &Sources, app_root: &Path) -> Library {
     out
 }
 
-fn parse(path: &Path) -> Option<contract_syntax::File> {
-    contract_syntax::parse(&std::fs::read_to_string(path).ok()?).ok()
+fn parse_cached(
+    path: &Path,
+    cache: &mut HashMap<PathBuf, Option<Arc<contract_syntax::File>>>,
+) -> Option<Arc<contract_syntax::File>> {
+    if let Some(entry) = cache.get(path) {
+        return entry.clone();
+    }
+    let parsed = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|src| contract_syntax::parse(&src).ok())
+        .map(Arc::new);
+    cache.insert(path.to_path_buf(), parsed.clone());
+    parsed
 }
 
 /// A library package, as its re-exports are followed.
@@ -139,6 +157,7 @@ impl Package<'_> {
         name: &str,
         seen: &mut Vec<PathBuf>,
         read: &mut Vec<PathBuf>,
+        cache: &mut HashMap<PathBuf, Option<Arc<contract_syntax::File>>>,
     ) -> Option<(PathBuf, String)> {
         let (written, target) = self.target(from, used)?;
         // Both: a link retargeted is a changed input.
@@ -152,7 +171,7 @@ impl Package<'_> {
             return None;
         }
         seen.push(target.clone());
-        let file = parse(&target)?;
+        let file = parse_cached(&target, cache)?;
         if file.components.iter().any(|c| c.name == name) {
             return Some((target, name.to_string()));
         }
@@ -160,7 +179,7 @@ impl Package<'_> {
             u.names
                 .iter()
                 .find(|n| n.alias.as_deref().unwrap_or(&n.name) == name)
-                .and_then(|n| self.declared(&target, &u.path, &n.name, seen, read))
+                .and_then(|n| self.declared(&target, &u.path, &n.name, seen, read, cache))
         })
     }
 }

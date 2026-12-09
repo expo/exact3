@@ -34,6 +34,7 @@ pub struct SourceMap {
     sites: std::sync::Arc<Sites>,
     sources: std::sync::Arc<Sources>,
     snapshot_input: Option<std::sync::Arc<(std::path::PathBuf, contract_syntax::File)>>,
+    graph_base: std::sync::Arc<crate::sources::GraphBase>,
     wrote_notfound: bool,
 }
 
@@ -115,12 +116,20 @@ impl SourceMap {
                     .is_some_and(|rows| rows.as_array().is_none_or(|rows| !rows.is_empty()))
             })
         });
+        let graph_base = crate::sources::graph_base_from_compiled(&sources, root, &file);
         Self {
             sites: sites.into(),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
+            graph_base: std::sync::Arc::new(graph_base),
             snapshot_input: has_entries.then(|| std::sync::Arc::new((root.to_path_buf(), file))),
         }
+    }
+
+    /// Resolve the source graph from this compilation's already-loaded sources and design
+    /// without re-lexing or re-parsing Contract files (`LLP 1239.001` D3).
+    pub fn source_graph(&self) -> crate::SourceGraph {
+        self.graph_base.tail_with_design(self.compiled_design())
     }
 
     /// TypeScript declarations over the exact app, widget and design sources

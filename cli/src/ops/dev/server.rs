@@ -119,7 +119,7 @@ impl DevServer {
         let gen = self.generation;
         let revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let envelope = exact_static_web::build(&exact_static_web::Build {
+        let envelope = exact_static_web::build_unmeasured(&exact_static_web::Build {
             app: self.app.clone(),
             out: out.clone(),
             development: true,

@@ -4,6 +4,15 @@
 
 use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types};
 use contract_syntax::{Component, Expr, File, Node, Span};
+use std::collections::HashMap;
+
+fn component_index(file: &File) -> HashMap<&str, usize> {
+    let mut index = HashMap::with_capacity(file.components.len());
+    for (idx, c) in file.components.iter().enumerate() {
+        index.entry(c.name.as_str()).or_insert(idx);
+    }
+    index
+}
 
 /// Every use names only the used component's props (before expansion, which
 /// would otherwise report the prop a misspelling left missing).
@@ -13,6 +22,7 @@ pub(crate) fn check_prop_names(
     sink: &mut Sink,
     explained: &mut Vec<contract_syntax::Span>,
 ) {
+    let index = component_index(file);
     for n in Node::walk(nodes) {
         let Node::Use {
             name, args, span, ..
@@ -20,9 +30,10 @@ pub(crate) fn check_prop_names(
         else {
             continue;
         };
-        let Some(target) = file.components.iter().find(|c| &c.name == name) else {
+        let Some(&ci) = index.get(name.as_str()) else {
             continue;
         };
+        let target = &file.components[ci];
         if let Some(a) = args
             .iter()
             .find(|a| !target.props.iter().any(|p| p.name == a.name))
@@ -127,8 +138,9 @@ pub(crate) fn check_root_uses(
     sink: &mut Sink,
 ) {
     let scope = provisional_scope(expanded, types, file.routes.is_some());
+    let index = component_index(file);
     let mut found = Sink::default();
-    walk_uses(&root.view, &scope, types, file, false, &mut found);
+    walk_uses(&root.view, &scope, types, file, &index, false, &mut found);
     for e in found.errors {
         if !e.message.contains("`?`") {
             sink.push(e);
@@ -143,7 +155,8 @@ pub(crate) fn check_uses(
     file: &File,
     sink: &mut Sink,
 ) {
-    walk_uses(nodes, scope, types, file, true, sink)
+    let index = component_index(file);
+    walk_uses(nodes, scope, types, file, &index, true, sink)
 }
 
 /// `actions: false` checks only data arguments. Action bindings are checked
@@ -153,21 +166,24 @@ fn walk_uses(
     scope: &Scope,
     types: &Types,
     file: &File,
+    index: &HashMap<&str, usize>,
     actions: bool,
     sink: &mut Sink,
 ) {
     for n in nodes {
-        let checked = walk_use(n, scope, types, file, actions, sink);
+        let checked = walk_use(n, scope, types, file, index, actions, sink);
         sink.keep_unit(checked);
     }
 }
 
 /// One node's uses; a refusal ends only this node's walk.
+#[allow(clippy::too_many_arguments)]
 fn walk_use(
     n: &Node,
     scope: &Scope,
     types: &Types,
     file: &File,
+    index: &HashMap<&str, usize>,
     actions: bool,
     sink: &mut Sink,
 ) -> Result<(), TypeError> {
@@ -179,8 +195,8 @@ fn walk_use(
                 children,
                 span,
             } => {
-                walk_uses(children, scope, types, file, actions, sink);
-                let Some(target) = file.components.iter().position(|c| &c.name == name) else {
+                walk_uses(children, scope, types, file, index, actions, sink);
+                let Some(&target) = index.get(name.as_str()) else {
                     return err(
                         "type-unknown-component",
                         file.unknown_component_message(name),
@@ -244,18 +260,18 @@ fn walk_use(
                 }
             }
             Node::Element { children, .. } => {
-                walk_uses(children, scope, types, file, actions, sink)
+                walk_uses(children, scope, types, file, index, actions, sink)
             }
             Node::Children { .. } => {}
             Node::When {
                 then, otherwise, ..
             } => {
-                walk_uses(then, scope, types, file, actions, sink);
-                walk_uses(otherwise, scope, types, file, actions, sink);
+                walk_uses(then, scope, types, file, index, actions, sink);
+                walk_uses(otherwise, scope, types, file, index, actions, sink);
             }
             Node::Each {
                 var,
-                index,
+                index: each_idx,
                 list,
                 body,
                 ..
@@ -269,8 +285,8 @@ fn walk_use(
                     );
                 };
                 let mut inner = scope.clone();
-                inner.push_each(var, index.as_deref(), *item);
-                walk_uses(body, &inner, types, file, actions, sink);
+                inner.push_each(var, each_idx.as_deref(), *item);
+                walk_uses(body, &inner, types, file, index, actions, sink);
             }
             Node::Match {
                 subject,
@@ -288,10 +304,10 @@ fn walk_use(
                 };
                 let mut inner = scope.clone();
                 inner.push_region(Some((some.0.clone(), Ref::Bound(0), *item)));
-                walk_uses(&some.1, &inner, types, file, actions, sink);
+                walk_uses(&some.1, &inner, types, file, index, actions, sink);
                 let mut none_scope = scope.clone();
                 none_scope.push_region(None);
-                walk_uses(none, &none_scope, types, file, actions, sink);
+                walk_uses(none, &none_scope, types, file, index, actions, sink);
             }
             Node::MatchArms {
                 subject,
@@ -305,14 +321,15 @@ fn walk_use(
                 scope,
                 types,
                 file,
+                index,
                 actions,
                 sink,
             )?,
             Node::Let {
                 name, value, body, ..
-            } => walk_uses_let(name, value, body, scope, types, file, actions, sink),
+            } => walk_uses_let(name, value, body, scope, types, file, index, actions, sink),
             Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-                walk_uses(body, scope, types, file, actions, sink);
+                walk_uses(body, scope, types, file, index, actions, sink);
             }
             Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
@@ -329,6 +346,7 @@ fn walk_uses_match_arms(
     scope: &Scope,
     types: &Types,
     file: &File,
+    index: &HashMap<&str, usize>,
     actions: bool,
     sink: &mut Sink,
 ) -> Result<(), TypeError> {
@@ -346,7 +364,7 @@ fn walk_uses_match_arms(
                     .collect(),
             );
         }
-        walk_uses(&arm.body, &inner, types, file, actions, sink);
+        walk_uses(&arm.body, &inner, types, file, index, actions, sink);
     }
     Ok(())
 }
@@ -360,13 +378,14 @@ fn walk_uses_let(
     scope: &Scope,
     types: &Types,
     file: &File,
+    index: &HashMap<&str, usize>,
     actions: bool,
     sink: &mut Sink,
 ) {
     let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
     let mut inner = scope.clone();
     inner.push(vec![(name.to_owned(), Ref::Local(0), ty)]);
-    walk_uses(body, &inner, types, file, actions, sink);
+    walk_uses(body, &inner, types, file, index, actions, sink);
 }
 
 /// Props and injects substitute the supplied expression into a handler.

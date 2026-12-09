@@ -262,6 +262,7 @@ fn build(census: &mut Census, app: &Path, out: &Path, development: bool) -> Resu
         None,
         ColdEntries::Automatic,
         crate::drawing::Transport::Worker,
+        crate::Measure::ExactBrotli,
         census,
     );
     if result.exit_code != 0 {

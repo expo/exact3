@@ -21,14 +21,19 @@ use std::path::{Path, PathBuf};
 
 impl Loader<'_> {
     /// Reserve data calls before implicit module declarations take their names.
-    pub(super) fn data_sources(&self) -> BTreeSet<String> {
-        self.units
+    pub(super) fn data_sources_from(
+        &self,
+        summaries: &[contract_syntax::scope::FileRefSummary],
+    ) -> BTreeSet<String> {
+        summaries
             .iter()
             .enumerate()
-            .flat_map(|(index, unit)| {
-                contract_syntax::scope::sources(&mut unit.file.clone())
-                    .into_iter()
+            .flat_map(|(index, summary)| {
+                summary
+                    .sources
+                    .iter()
                     .filter(move |name| !self.names_module(index, name))
+                    .cloned()
             })
             .collect()
     }

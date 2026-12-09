@@ -165,6 +165,7 @@ pub(crate) struct FnBudget {
     depth: u32,
     expansions: u32,
     steps: u32,
+    ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
 const MAX_FN_DEPTH: u32 = 32;
@@ -799,21 +800,56 @@ fn compile_ternary(
     LocalScope { scope, locals }: LocalScope<'_>,
 ) -> Result<Ty, LowerError> {
     compile(l, asm, c, scope, locals)?;
-    let want = contract_types::infer(e, scope, &l.types.shapes).ok();
+    let key = e as *const Expr;
+    let is_outer = !l.fn_budget.ternary_types.contains_key(&key);
+    let want = if is_outer {
+        let inferred = contract_types::infer_recording_ternaries(
+            e,
+            scope,
+            &l.types.shapes,
+            &mut l.fn_budget.ternary_types,
+        )
+        .ok();
+        l.fn_budget.ternary_types.insert(key, inferred.clone());
+        inferred
+    } else {
+        l.fn_budget.ternary_types.get(&key).cloned().flatten()
+    };
     let otherwise = asm.label();
     let end = asm.label();
     asm.jump_if_false(otherwise);
-    let ta = compile(l, asm, a, scope, locals)?;
+    let ta_res = compile(l, asm, a, scope, locals);
+    let ta = match ta_res {
+        Ok(ta) => ta,
+        Err(err) => {
+            if is_outer {
+                l.fn_budget.ternary_types.clear();
+            }
+            return Err(err);
+        }
+    };
     if let Some(w) = &want {
         crate::tagged_enums::coerce_id(asm, &ta, w);
     }
     asm.jump(end);
     asm.place(otherwise);
-    let tb = compile(l, asm, b, scope, locals)?;
+    let tb_res = compile(l, asm, b, scope, locals);
+    let tb = match tb_res {
+        Ok(tb) => tb,
+        Err(err) => {
+            if is_outer {
+                l.fn_budget.ternary_types.clear();
+            }
+            return Err(err);
+        }
+    };
     if let Some(w) = &want {
         crate::tagged_enums::coerce_id(asm, &tb, w);
     }
     asm.place(end);
+    if is_outer {
+        l.fn_budget.ternary_types.clear();
+    }
     Ok(want.unwrap_or_else(|| ta.unify(&tb).unwrap_or(Ty::Unknown)))
 }
 

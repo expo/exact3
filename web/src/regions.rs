@@ -72,6 +72,7 @@ impl Draft {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Edit {
     range: std::ops::Range<usize>,
     source: String,

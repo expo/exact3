@@ -3,6 +3,58 @@
 use super::{err, infer, Ref, Scope, Ty, TypeError, Types};
 use crate::checks::can_unify;
 use contract_syntax::{Binding, File, Node};
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
+
+struct InjectCache<'a> {
+    component_index: HashMap<&'a str, usize>,
+    scopes: HashMap<usize, Scope>,
+    /// For non-`slot` components, the minimum `(depth, site_depth)` that has already
+    /// succeeded under a given `(component_index, providers_signature)`. A subsequent
+    /// visit with the same signature and `depth <= min_depth && site_depth <= min_site_depth`
+    /// is guaranteed to stay within both depth bounds and check identical injects.
+    checked: HashMap<(usize, u64), (u32, usize)>,
+}
+
+impl<'a> InjectCache<'a> {
+    fn new(file: &'a File) -> Self {
+        let mut component_index = HashMap::with_capacity(file.components.len());
+        for (idx, c) in file.components.iter().enumerate() {
+            component_index.entry(c.name.as_str()).or_insert(idx);
+        }
+        Self {
+            component_index,
+            scopes: HashMap::new(),
+            checked: HashMap::new(),
+        }
+    }
+
+    fn scope(&mut self, target: usize, types: &Types, file: &File) -> Scope {
+        self.scopes
+            .entry(target)
+            .or_insert_with(|| types.component_scope(&file.components[target], &types.components[target]))
+            .clone()
+    }
+}
+
+fn provides_signature(provides: &[Provider<'_>]) -> u64 {
+    let mut visible: BTreeMap<&str, (&Ty, bool, contract_syntax::Span)> = BTreeMap::new();
+    for p in provides {
+        visible.insert(
+            p.binding.name.as_str(),
+            (&p.ty, p.computed_action, p.binding.span),
+        );
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    visible.len().hash(&mut hasher);
+    for (name, (ty, computed_action, span)) in visible {
+        name.hash(&mut hasher);
+        format!("{ty:?}").hash(&mut hasher);
+        computed_action.hash(&mut hasher);
+        span.hash(&mut hasher);
+    }
+    hasher.finish()
+}
 
 #[derive(Clone)]
 struct Provider<'a> {
@@ -50,7 +102,18 @@ pub(super) fn check_injects<'a>(
     for b in provides {
         provided.push(Provider::new(b, scope, types, file)?);
     }
-    check_inject_nodes(nodes, scope, types, file, &mut provided, None, 0, 0)
+    let mut cache = InjectCache::new(file);
+    check_inject_nodes(
+        nodes,
+        scope,
+        types,
+        file,
+        &mut provided,
+        None,
+        0,
+        0,
+        &mut cache,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -63,6 +126,7 @@ fn check_inject_nodes<'a>(
     fill: Option<&Fill<'a>>,
     depth: u32,
     site_depth: usize,
+    cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
     for node in nodes {
         let is_site = !matches!(node, Node::Use { .. } | Node::Children { .. });
@@ -85,6 +149,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::Use {
@@ -94,11 +159,7 @@ fn check_inject_nodes<'a>(
                 ..
             } => {
                 // A use of an unknown component was refused and never expanded.
-                let Some(target) = file
-                    .components
-                    .iter()
-                    .position(|component| &component.name == name)
-                else {
+                let Some(&target) = cache.component_index.get(name.as_str()) else {
                     continue;
                 };
                 let target_c = &file.components[target];
@@ -144,7 +205,19 @@ fn check_inject_nodes<'a>(
                         *span,
                     );
                 }
-                let target_scope = types.component_scope(target_c, target_t);
+                // Only memoize components that do not declare a `slot`: a `slot`
+                // component's view renders the caller's particular `fill` in its
+                // captured caller context, so a valid first use must never suppress
+                // a refusal inside a later use's fill (`LLP 1239.000` D2.8).
+                let memo_key = (!target_c.slot).then(|| (target, provides_signature(provides)));
+                if let Some(key) = memo_key {
+                    if let Some(&(ok_depth, ok_site_depth)) = cache.checked.get(&key) {
+                        if depth <= ok_depth && next_site_depth <= ok_site_depth {
+                            continue;
+                        }
+                    }
+                }
+                let target_scope = cache.scope(target, types, file);
                 let child_fill = target_c.slot.then(|| Fill {
                     nodes: children,
                     scope: scope.clone(),
@@ -164,9 +237,15 @@ fn check_inject_nodes<'a>(
                     child_fill.as_ref(),
                     depth + 1,
                     next_site_depth,
+                    cache,
                 );
                 provides.truncate(outer);
                 checked?;
+                if let Some(key) = memo_key {
+                    let entry = cache.checked.entry(key).or_insert((depth, next_site_depth));
+                    entry.0 = entry.0.max(depth);
+                    entry.1 = entry.1.max(next_site_depth);
+                }
             }
             Node::Children { .. } => {
                 if let Some(fill) = fill {
@@ -179,6 +258,7 @@ fn check_inject_nodes<'a>(
                         fill.outer.as_deref(),
                         depth,
                         next_site_depth,
+                        cache,
                     )?;
                 }
             }
@@ -194,6 +274,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
                 check_inject_nodes(
                     otherwise,
@@ -204,6 +285,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::Each {
@@ -232,6 +314,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::Match {
@@ -259,6 +342,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
                 let mut none_scope = scope.clone();
                 none_scope.push_region(None);
@@ -271,6 +355,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::MatchArms {
@@ -289,6 +374,7 @@ fn check_inject_nodes<'a>(
                 fill,
                 depth,
                 next_site_depth,
+                cache,
             )?,
             Node::Let {
                 name, value, body, ..
@@ -303,6 +389,7 @@ fn check_inject_nodes<'a>(
                 fill,
                 depth,
                 next_site_depth,
+                cache,
             )?,
             Node::WithStyle { body, .. } | Node::Section { body, .. } => {
                 check_inject_nodes(
@@ -314,6 +401,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
@@ -335,6 +423,7 @@ fn check_inject_match_arms<'a>(
     fill: Option<&Fill<'a>>,
     depth: u32,
     next_site_depth: usize,
+    cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
     let kind = crate::match_arms::classify(subject, outcome, scope, &types.shapes)?;
     for arm in arms {
@@ -359,6 +448,7 @@ fn check_inject_match_arms<'a>(
             fill,
             depth,
             next_site_depth,
+            cache,
         )?;
     }
     Ok(())
@@ -377,6 +467,7 @@ fn check_inject_let<'a>(
     fill: Option<&Fill<'a>>,
     depth: u32,
     next_site_depth: usize,
+    cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
     let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
     let mut inner = scope.clone();
@@ -390,5 +481,6 @@ fn check_inject_let<'a>(
         fill,
         depth,
         next_site_depth,
+        cache,
     )
 }

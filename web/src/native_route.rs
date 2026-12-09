@@ -310,7 +310,13 @@ impl Scope for NavigateProbe<'_> {
     }
 }
 
-pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &str) -> Proof {
+pub(crate) fn prove(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    app: &Path,
+    url: &str,
+    booted: Option<&DevStyleSnapshot>,
+) -> Proof {
     if plan.router.is_none() {
         return Proof::NotCandidate;
     }
@@ -338,8 +344,16 @@ pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &st
     if !is_candidate(plan, url) {
         return Proof::NotCandidate;
     }
-    let Ok(runner) = plan.boot(url) else {
-        return Proof::Refused(Reason::BootFailed);
+    let owned_runner;
+    let runner = match booted {
+        Some(existing) => existing,
+        None => match plan.boot(url) {
+            Ok(r) => {
+                owned_runner = r;
+                &owned_runner
+            }
+            Err(_) => return Proof::Refused(Reason::BootFailed),
+        },
     };
     if let Some(task) = active_timer_task(plan, &runner) {
         return Proof::Refused(Reason::Timer { task });
@@ -499,7 +513,7 @@ pub(crate) fn settle_reasons(
                 if let Some(why) = record.skip_why {
                     Reason::Unproved { why }
                 } else {
-                    match prove(plan, map, app, &record.url) {
+                    match prove(plan, map, app, &record.url, None) {
                         Proof::Refused(reason) => reason,
                         Proof::Static => Reason::Unproved {
                             why: "scalar publisher kept script",
@@ -537,8 +551,11 @@ mod tests {
             slot: "prefs".into(),
             why: SlotReason::Persist,
         });
-        assert_eq!(prove(&plan, &map, dir.path(), "/items/1"), expected_persist);
-        assert_eq!(prove(&plan, &map, dir.path(), "/"), expected_persist);
+        assert_eq!(
+            prove(&plan, &map, dir.path(), "/items/1", None),
+            expected_persist
+        );
+        assert_eq!(prove(&plan, &map, dir.path(), "/", None), expected_persist);
         assert!(!is_candidate(&plan, "/items/1"));
         assert!(is_candidate(&plan, "/"));
 
@@ -548,7 +565,7 @@ mod tests {
         }
         let plain = Plan::new(&raw);
         assert_eq!(
-            prove(&plain, &map, dir.path(), "/items/1"),
+            prove(&plain, &map, dir.path(), "/items/1", None),
             Proof::NotCandidate
         );
     }
@@ -565,13 +582,13 @@ mod tests {
         let (raw, map) = contract::compile_path_mapped(&entry).unwrap();
         let plan = Plan::new(&raw);
         assert_eq!(
-            prove(&plan, &map, dir.path(), "/"),
+            prove(&plan, &map, dir.path(), "/", None),
             Proof::Refused(Reason::Resource {
                 resource: "item".into(),
             })
         );
         assert_eq!(
-            prove(&plan, &map, dir.path(), "/unmatched"),
+            prove(&plan, &map, dir.path(), "/unmatched", None),
             Proof::Refused(Reason::Resource {
                 resource: "item".into(),
             })

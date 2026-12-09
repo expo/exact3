@@ -20,7 +20,7 @@ use crate::ast::{
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::SyntaxError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 pub mod calls;
@@ -450,8 +450,14 @@ fn expand_prepared(
     let mut counter = 0u32;
     let records = record_constructors(file);
     let discarded_slots = use_node::discarded_slots(file);
+    let mut component_index: HashMap<&str, usize> = HashMap::with_capacity(file.components.len());
+    for (idx, c) in file.components.iter().enumerate() {
+        component_index.entry(c.name.as_str()).or_insert(idx);
+    }
     let mut ctx = Ctx {
         file,
+        component_index,
+        resolved_derives_cache: HashMap::new(),
         records: &records,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
@@ -553,6 +559,10 @@ fn expand_prepared(
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
     file: &'a File,
+    /// First-declared component index by name for O(1) lookups during inlining.
+    component_index: HashMap<&'a str, usize>,
+    /// Per-component cached resolved derives so repeated uses don't re-resolve them.
+    resolved_derives_cache: HashMap<&'a str, Rc<Vec<(&'a Binding, Expr)>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
     /// Slot components whose views cannot reach their supplied fill.
