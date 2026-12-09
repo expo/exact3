@@ -5,4 +5,4 @@ edition = "2021"
 publish = false
 
 [dependencies]
-exact-runner = { path = "../../../../../runner" }
+exact-data-seam = { path = "../../../../../data/seam" }

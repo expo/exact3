@@ -9,7 +9,7 @@ use exact_runner::{Outcome, Runner, RunnerLinks};
 
 fn boot_at(source: &str, url: &str, image: Vec<(String, Vec<u8>)>) -> Runner<Module> {
     Runner::boot_fresh_with_delivery_linked(
-        RunnerLinks::ALL,
+        Module::selection(),
         contract::compile(source).unwrap(),
         Module::holding(image),
         Kernel::with_monospace(),

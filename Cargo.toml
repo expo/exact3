@@ -50,6 +50,7 @@ members = [
     "data",
     "data/actor-api",
     "data/crypto",
+    "data/seam",
     "delivery",
     "diag",
     "engine/api",

@@ -66,6 +66,13 @@ impl<const KEPT: u8> DataSource for Module<KEPT> {
     fn answer(&mut self, _: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
         Err(DataError::UnknownSource(source.into()))
     }
+}
+
+impl<const KEPT: u8> Module<KEPT> {
+    pub(super) fn selection() -> exact_runner::RunnerSelection<Self> {
+        exact_runner::RunnerSelection::from(RunnerLinks::ALL).with_kept_entry(Self::kept_entry())
+    }
+
     fn kept_entry() -> Option<KeptEntry<Self>> {
         let image = |m: &mut Self| std::mem::take(&mut m.image);
         let no_store = |m: &mut Self, _| m.no_store.take();
@@ -90,7 +97,7 @@ fn boot(image: Vec<(String, Vec<u8>)>) -> Runner<Module> {
 
 fn boot_with<const KEPT: u8>(module: Module<KEPT>) -> Runner<Module<KEPT>> {
     Runner::boot_fresh_with_delivery_linked(
-        RunnerLinks::ALL,
+        Module::<KEPT>::selection(),
         plan(),
         module,
         Kernel::with_monospace(),
@@ -301,7 +308,7 @@ fn another_launch_state_shows_the_placeholder() {
     );
     let boot_at = |url: &str, image| {
         Runner::boot_fresh_with_delivery_linked(
-            RunnerLinks::ALL,
+            Module::<1>::selection(),
             contract::compile(&source).unwrap(),
             Module::<1>::holding(image),
             Kernel::with_monospace(),
@@ -337,7 +344,7 @@ fn without_the_kept_link_or_without_keep_nothing_is_kept() {
     assert_eq!(entry(&r, "list"), None);
     let source = SOURCE.replace(" keep\n", "\n");
     let mut r = Runner::boot_fresh_with_delivery_linked(
-        RunnerLinks::ALL,
+        Module::<1>::selection(),
         contract::compile(&source).unwrap(),
         Module::<1>::holding(kept_launch()),
         Kernel::with_monospace(),

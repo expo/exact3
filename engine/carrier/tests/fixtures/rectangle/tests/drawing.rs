@@ -1,6 +1,6 @@
 use exact_canvas_fixture::Rectangle;
-use exact_runner::exact_canvas::{list, Context2d, DrawError, Frame};
-use exact_runner::{DataSource, Value};
+use exact_data_seam::exact_canvas::{list, Context2d, DrawError, Frame};
+use exact_data_seam::{DataSource, Value};
 use std::thread;
 
 #[test]

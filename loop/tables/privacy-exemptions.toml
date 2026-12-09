@@ -86,8 +86,14 @@ reason = "Local animation clocks are method calls."
 [[exemption]]
 path = "runner"
 category = "internal-host"
-line_pattern = '(?:play[.]local|purpose[.]lan|10[.]0[.]0[.]1|192[.]168[.]1[.]40|wled-a1b2c3[.]local)'
-reason = "Animation clocks and purpose tokens are identifiers; network fixtures exercise grant boundaries."
+line_pattern = '(?:play[.]local|purpose[.]lan)'
+reason = "Animation clocks and purpose tokens are identifiers."
+
+[[exemption]]
+path = "data/seam"
+category = "internal-host"
+line_pattern = '(?:10[.]0[.]0[.]1|192[.]168[.]1[.]40|wled-a1b2c3[.]local)'
+reason = "Synthetic private network fixtures exercise grant and local-network boundaries."
 
 [[exemption]]
 path = "loop/src/checks/tests.rs"

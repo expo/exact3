@@ -615,6 +615,8 @@ pub struct Runner<D: DataSource> {
     reply: Option<reply::ReplyDriver<D>>,
     request_entry: Option<request_links::RequestEntry<D>>,
     list_feedback: Option<collection::ListEntries<D>>,
+    origin_hooks: Option<OriginHooks<D>>,
+    kept_entry: Option<crate::KeptEntry<D>>,
     router: Option<Box<dyn router::Routing>>,
     /// What happened, one line each, for the agent API's `logs`: the last
     /// [`JOURNAL_RING`] lines, and how many were dropped before them.
@@ -757,6 +759,8 @@ impl<D: DataSource> Runner<D> {
             request_entry,
             list_feedback,
             tree_check,
+            origin_hooks,
+            kept_entry,
         }: RunnerSelection<D>,
         plan: impl Into<crate::Program>,
         mut data: D,
@@ -772,7 +776,7 @@ impl<D: DataSource> Runner<D> {
         let plan = &*program;
         // An origin source checks its data links through its hooks;
         // an ordinary source's check is the one it always was.
-        links::checked!(D, links, &program).map_err(|message| RunnerError::Data {
+        links::checked!(origin_hooks, links, &program).map_err(|message| RunnerError::Data {
             resource: "plan".into(),
             error: DataError::Unavailable(message),
         })?;
@@ -1014,6 +1018,8 @@ impl<D: DataSource> Runner<D> {
             reply,
             request_entry,
             list_feedback,
+            origin_hooks,
+            kept_entry,
             router,
             full: false,
             row_writes: Default::default(),

@@ -1110,55 +1110,9 @@ fn delivery<D: DataSource>(runner: &Runner<D>, s: &mut String) {
     s.push_str("]}");
 }
 
-/// Standard base64 (with padding) — a request or reply body in a batch.
-pub fn base64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = ((chunk[0] as u32) << 16)
-            | ((chunk.get(1).copied().unwrap_or(0) as u32) << 8)
-            | chunk.get(2).copied().unwrap_or(0) as u32;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 {
-            T[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            T[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
-/// The inverse of [`base64`]; `None` for anything that is not base64.
-pub fn unbase64(text: &str) -> Option<Vec<u8>> {
-    let text = text.trim_end_matches('=');
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let mut acc = 0u32;
-    let mut bits = 0;
-    for b in text.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32;
-        acc = (acc << 6) | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
-}
+pub use exact_data_seam::encoding::{
+    after_key, base64, field_bool, field_num, field_str, num, quote, unbase64, untyped_json, Num,
+};
 
 /// The journal from `since`: `{"next":N,"from":M,"lines":[…]}`. `next` is
 /// what to pass to read only what is new; `from` is the index of the first
@@ -1233,41 +1187,6 @@ pub fn typed_json(plan: &Plan, ty: TypesId, v: &Value, out: &mut String) {
     }
 }
 
-/// A plan value as JSON with no type to hand: records positional.
-pub fn untyped_json(v: &Value, out: &mut String) {
-    exact_plan::value::untyped_json(v, out);
-}
-
-/// Format a finite number as JSON, or `null`, without a temporary string.
-pub fn num(n: f64) -> Num {
-    Num(n)
-}
-
-/// [`num`]'s number: a piece of `exact_num::text!` for the journal's lines,
-/// which skip `core::fmt`, and `Display` (the same text) for the agent's
-/// replies.
-pub struct Num(f64);
-
-impl std::fmt::Display for Num {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use exact_num::Piece;
-        let mut text = String::new();
-        self.push_to(&mut text);
-        f.write_str(&text)
-    }
-}
-
-impl exact_num::Piece for Num {
-    fn push_to(&self, out: &mut String) {
-        exact_plan::value::push_json_number(self.0, out);
-    }
-}
-
-/// A JSON string.
-pub fn quote(s: &str, out: &mut String) {
-    exact_plan::value::quote_json(s, out);
-}
-
 fn ids(ids: &[u32], out: &mut String) {
     out.push('[');
     for (i, id) in ids.iter().enumerate() {
@@ -1304,115 +1223,6 @@ fn faults<D: DataSource>(runner: &Runner<D>, request: &str) -> String {
         }
     }
     format!("{{\"faults\":{}}}", table.json())
-}
-
-/// The string value of a top-level `"key":"…"` field in a JSON object, with
-/// JSON's escapes decoded (surrogate pairs included). `None` when the key is
-/// absent at the top level, the value is not a string, or the string never
-/// ends.
-pub fn field_str(json: &str, key: &str) -> Option<String> {
-    let rest = after_key(json, key)?;
-    let rest = rest.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
-                'r' => out.push('\r'),
-                'b' => out.push('\u{8}'),
-                'f' => out.push('\u{c}'),
-                'u' => {
-                    let mut unit = hex4(&mut chars)?;
-                    if (0xD800..0xDC00).contains(&unit) {
-                        // A high surrogate: the low one must follow as `\uXXXX`.
-                        if chars.next()? != '\\' || chars.next()? != 'u' {
-                            return None;
-                        }
-                        let low = hex4(&mut chars)?;
-                        if !(0xDC00..0xE000).contains(&low) {
-                            return None;
-                        }
-                        unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
-                    }
-                    out.push(char::from_u32(unit)?);
-                }
-                other => out.push(other),
-            },
-            c => out.push(c),
-        }
-    }
-    None
-}
-
-fn hex4(chars: &mut std::str::Chars<'_>) -> Option<u32> {
-    let hex: String = chars.by_ref().take(4).collect();
-    if hex.len() != 4 {
-        return None;
-    }
-    u32::from_str_radix(&hex, 16).ok()
-}
-
-/// The numeric value of a top-level `"key":N` field.
-pub fn field_num(json: &str, key: &str) -> Option<f64> {
-    let rest = after_key(json, key)?;
-    let end = rest
-        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')))
-        .unwrap_or(rest.len());
-    exact_num::parse_f64(&rest[..end]).ok()
-}
-
-/// Whether a top-level `"key":true` field is set.
-pub fn field_bool(json: &str, key: &str) -> bool {
-    after_key(json, key).is_some_and(|rest| rest.starts_with("true"))
-}
-
-/// What follows `"key":` at the top level of a JSON object — a one-pass scan
-/// that steps over string tokens and nested objects and arrays, so a key
-/// inside a string value or a nested object never matches. The whole
-/// parser: requests are flat.
-fn after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let b = json.as_bytes();
-    let mut i = 0;
-    let mut depth = 0i32;
-    while i < b.len() {
-        match b[i] {
-            b'"' => {
-                let start = i + 1;
-                let mut j = start;
-                loop {
-                    let c = *b.get(j)?;
-                    if c == b'\\' {
-                        j += 2;
-                    } else if c == b'"' {
-                        break;
-                    } else {
-                        j += 1;
-                    }
-                }
-                let token = &json[start..j.min(b.len())];
-                i = j + 1;
-                if depth == 1 && token == key {
-                    let rest = json.get(i..)?.trim_start();
-                    if let Some(rest) = rest.strip_prefix(':') {
-                        return Some(rest.trim_start());
-                    }
-                }
-            }
-            b'{' | b'[' => {
-                depth += 1;
-                i += 1;
-            }
-            b'}' | b']' => {
-                depth -= 1;
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    None
 }
 
 #[cfg(test)]

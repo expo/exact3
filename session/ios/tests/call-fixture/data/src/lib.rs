@@ -1,4 +1,4 @@
-use exact_runner::{DataError, DataSource, Value};
+use exact_data_seam::{DataError, DataSource, Value};
 
 pub struct App;
 

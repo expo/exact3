@@ -14,4 +14,4 @@ name = "caltrain_data"
 crate-type = ["rlib"]
 
 [dependencies]
-exact-runner = { path = "../../../runner" }
+exact-data-seam = { path = "../../../data/seam" }

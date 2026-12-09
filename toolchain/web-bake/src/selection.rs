@@ -239,7 +239,7 @@ fn project(
         }
         if let Item::Use(import) = item {
             if let UseTree::Path(root) = &import.tree {
-                if root.ident == "exact_runner" {
+                if root.ident == "exact_runner" || root.ident == "exact_data_seam" {
                     runner_import = import.attrs.is_empty()
                         && matches!(&*root.tree, UseTree::Group(group)
                             if group.items.len() == 3 && group.items.iter().filter_map(|item| {

@@ -18,8 +18,8 @@
 //! transparent: the card under it is the canvas node's `background-color`,
 //! a role, so it follows the scheme as the names over it do.
 
-use exact_runner::exact_canvas::{Context2d, DrawError, Frame};
-use exact_runner::Value;
+use exact_data_seam::exact_canvas::{Context2d, DrawError, Frame};
+use exact_data_seam::Value;
 
 fn fields(v: &Value) -> Option<&[Value]> {
     match v {
@@ -88,7 +88,7 @@ pub fn draw(args: &[Value], ctx: &Context2d, frame: &Frame) -> Result<bool, Draw
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_runner::exact_canvas::list;
+    use exact_data_seam::exact_canvas::list;
 
     fn departure(id: &str, at: f64) -> Value {
         Value::record(vec![

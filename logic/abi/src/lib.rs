@@ -1,14 +1,14 @@
 //! Versioned, bounded data-only module seam. No Rust allocation or layout crosses it.
 //! @ref LLP 1029.000 — Rust logic replacement after first pixel.
 
-use exact_plan::{
-    bytes::{Reader, Writer},
-    Plan, Value,
-};
-use exact_runner::{
+use exact_data_seam::{
     Answer, CacheMode, DataError, DataSource, FailureKind, HttpScheduling, LongPoll, Outcome,
     Overlaid, Redirect, Request, Response, Socket, SocketCall, SocketOp, Store, SurfaceOutcome,
     SurfaceRequest, Target, Write,
+};
+use exact_plan::{
+    bytes::{Reader, Writer},
+    Plan, Value,
 };
 
 pub mod draw;
@@ -16,7 +16,7 @@ pub mod draw;
 /// Seam version, independent of the plan format version.
 pub const ABI: u32 = 12;
 /// Maximum request or response bytes, enforced on both sides.
-pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
+pub const MAX_MESSAGE: usize = exact_data_seam::MAX_HOST_WORK_BYTES;
 
 fn error(e: impl std::fmt::Debug) -> String {
     format!("logic ABI: {e:?}")
@@ -404,7 +404,7 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<Outcome, String> {
             8 => (r.string().map_err(error)?, None),
             _ => (String::new(), Some(read_bytes(r)?.to_vec())),
         };
-        return Ok(Outcome::Message(exact_runner::Message {
+        return Ok(Outcome::Message(exact_data_seam::Message {
             event,
             id,
             data,
@@ -573,7 +573,7 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                     encoding,
                     ..
                 } => {
-                    let png = *encoding == exact_runner::canvas_capture::Encoding::default();
+                    let png = *encoding == exact_data_seam::canvas_capture::Encoding::default();
                     w.u8(if png { 16 } else { 17 });
                     w.string(name);
                     w.string(path);
@@ -1070,7 +1070,7 @@ impl<D: DataSource> Session<D> {
                 // An answer that read a locked presence name with `get` fails,
                 // as it does in process (LLP 1133.010 D5).
                 let result = match store.take_locked_read() {
-                    Some(name) => Err(exact_runner::StoreError::Locked(name).into()),
+                    Some(name) => Err(exact_data_seam::StoreError::Locked(name).into()),
                     None => result,
                 };
                 // A read beyond its draws: each draw counts a read, and the

@@ -20,7 +20,7 @@
 pub mod map;
 mod widget;
 
-use exact_runner::{DataError, DataSource, Value};
+use exact_data_seam::{DataError, DataSource, Value};
 
 /// One station on the corridor.
 #[derive(Debug, Clone, PartialEq)]
@@ -258,9 +258,9 @@ impl DataSource for Caltrain {
         &mut self,
         surface: &str,
         args: &[Value],
-        ctx: &exact_runner::exact_canvas::Context2d,
-        frame: &exact_runner::exact_canvas::Frame,
-    ) -> Result<bool, exact_runner::exact_canvas::DrawError> {
+        ctx: &exact_data_seam::exact_canvas::Context2d,
+        frame: &exact_data_seam::exact_canvas::Frame,
+    ) -> Result<bool, exact_data_seam::exact_canvas::DrawError> {
         match surface {
             "map" => map::draw(args, ctx, frame),
             other => Err(format!("no 2D surface `{other}`").into()),

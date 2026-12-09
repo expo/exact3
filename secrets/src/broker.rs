@@ -6,7 +6,7 @@
 //! one session never refuses or starves a sibling session.
 
 use exact_data::secrets::{Backend, Namespace};
-use exact_runner::{SecretLease, SecretWait, SharedSecrets};
+use exact_data_seam::{SecretLease, SecretWait, SharedSecrets};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 

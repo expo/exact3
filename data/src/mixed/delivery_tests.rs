@@ -25,7 +25,7 @@ enum Yield {
 
 /// A worker child that keeps `shared` and delivers kept replies as scripted.
 struct Deliverer {
-    identity: exact_runner::ModuleIdentity,
+    identity: exact_data_seam::ModuleIdentity,
     next: u64,
     yields: VecDeque<Yield>,
     /// Continuations the child no longer holds: their dispatch is missing.
@@ -74,7 +74,7 @@ impl DataSource for Deliverer {
     fn placement(&self) -> Placement {
         self.placement
     }
-    fn module_identity(&self, _: &str) -> Option<exact_runner::ModuleIdentity> {
+    fn module_identity(&self, _: &str) -> Option<exact_data_seam::ModuleIdentity> {
         Some(self.identity.clone())
     }
     fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -525,7 +525,7 @@ fn a_missing_child_continuation_ends_its_delivery() {
         assert!(mixed.delivery_routes.is_empty(), "the route is gone");
         assert!(mixed.release(&store).is_empty(), "the held turn waits");
         let refused = Outcome::Failed {
-            kind: exact_runner::FailureKind::Unsupported,
+            kind: exact_data_seam::FailureKind::Unsupported,
             message: "missing or consumed browser continuation".into(),
         };
         assert!(

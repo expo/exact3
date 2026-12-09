@@ -38,6 +38,7 @@ exact-apple-inputs = { path = "../../apple/inputs" }
 exact-apple-session = { path = "../../apple" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-data-actor-api = { path = "../../data/actor-api" }
+exact-data-seam = { path = "../../data/seam" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-static-web = { path = "../../web" }
 caltrain-data = { path = "../../apps/caltrain/data" }

@@ -82,6 +82,14 @@ pub struct OriginHooks<D: DataSource> {
     pub(super) router_requirements: fn(&Plan) -> super::links::Required,
 }
 
+impl<D: DataSource> Clone for OriginHooks<D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D: DataSource> Copy for OriginHooks<D> {}
+
 impl<D: DataSource> OriginHooks<D> {
     /// The runner's entries over the source's collection state, once installed, and the
     /// capture `action` reads from the source.
@@ -1188,7 +1196,7 @@ impl<D: DataSource> Runner<D> {
     where
         E: FnOnce(&[u8], &Env<'_>, &[u32]) -> Result<Outcome, Trap>,
     {
-        match D::origin_hooks() {
+        match self.origin_hooks {
             Some(hooks) => {
                 ((hooks.action)(&self.data).0)(self, action, self.plan.code(body), env, allowed)
             }
@@ -1204,10 +1212,11 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn action_units<'a>(
         plan: &'a Plan,
         data: &'a D,
+        origin_hooks: Option<OriginHooks<D>>,
         action: ActionsId,
         body: exact_plan::Code,
     ) -> impl Iterator<Item = &'a [u8]> + 'a {
-        let marked = D::origin_hooks()
+        let marked = origin_hooks
             .and_then(|hooks| (hooks.state)(data))
             .and_then(|state| Some((state, &state.markers.get(&action.0)?.1)));
         let arguments = marked.into_iter().flat_map(move |(state, sites)| {
@@ -1227,10 +1236,10 @@ impl<D: DataSource> Runner<D> {
         action: ActionsId,
         body: exact_plan::Code,
     ) -> crate::geometry::Measured {
-        match D::origin_hooks() {
-            Some(_) => links.ahead_units(
+        match self.origin_hooks {
+            Some(hooks) => links.ahead_units(
                 &self.plan,
-                Self::action_units(&self.plan, &self.data, action, body),
+                Self::action_units(&self.plan, &self.data, Some(hooks), action, body),
                 &mut self.kernel,
                 &self.scrolled,
             ),
@@ -1244,11 +1253,13 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn origin(&self) -> Option<&OriginState> {
-        D::origin_hooks().and_then(|hooks| (hooks.state)(&self.data))
+        self.origin_hooks
+            .and_then(|hooks| (hooks.state)(&self.data))
     }
 
     fn origin_mut(&mut self) -> Option<&mut OriginState> {
-        D::origin_hooks().and_then(|hooks| (hooks.state_mut)(&mut self.data))
+        self.origin_hooks
+            .and_then(|hooks| (hooks.state_mut)(&mut self.data))
     }
 
     /// Status fields a refused collection projection waits on.
@@ -1269,7 +1280,9 @@ impl<D: DataSource> Runner<D> {
     /// never admitted leave the screen at once.
     #[doc(hidden)]
     pub fn origin_turn_ended(&mut self, accepted: bool, wrote: bool) -> bool {
-        let Some(state) = D::origin_hooks().and_then(|hooks| (hooks.state_mut)(&mut self.data))
+        let Some(state) = self
+            .origin_hooks
+            .and_then(|hooks| (hooks.state_mut)(&mut self.data))
         else {
             return false;
         };

@@ -2,7 +2,7 @@
 //! it stages on the store as a TypeScript handle does, with D7's checks, in
 //! the calls the runner names before it makes them.
 use super::Store;
-use crate::runner::DataError;
+use crate::source::DataError;
 use crate::SocketOp;
 
 /// D7's bounds on one call's operations: their count and payload, and a

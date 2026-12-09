@@ -53,7 +53,7 @@ pub(super) fn timeline(now: f64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_runner::DataSource;
+    use exact_data_seam::DataSource;
 
     #[test]
     fn refresh_returns_dated_props_and_removes_departed_trains() {

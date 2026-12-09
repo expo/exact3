@@ -1,6 +1,6 @@
 //! Shared-secret leases and fences for native persistence queues.
 
-use exact_runner::{SecretLease, SecretWait, SharedSecrets};
+use exact_data_seam::{SecretLease, SecretWait, SharedSecrets};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};

@@ -48,7 +48,7 @@ fn entry_name(name: &str) -> String {
 /// backend, or one that did not reconcile), and dropped. Whether any name
 /// is locked or pending.
 pub(super) fn settle_entries(
-    values: &mut exact_kernel::SortedMap<String, Vec<u8>>,
+    values: &mut std::collections::BTreeMap<String, Vec<u8>>,
     presence: &[(String, Presence)],
 ) -> bool {
     let mut locked = false;
@@ -268,7 +268,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::DataError;
+    use crate::source::DataError;
 
     const LINES: &str = "secret.keep token user-presence optional\nsecret.keep key user-presence\nsecret.keep plain";
 

@@ -1,6 +1,8 @@
 use crate::Mixed;
+use exact_data_seam::{
+    Answer, DataError, DataSource, FailureKind, InFlight, Outcome, Request, Store,
+};
 use exact_plan::{Plan, Value};
-use exact_runner::{Answer, DataError, DataSource, FailureKind, InFlight, Outcome, Request, Store};
 use serde_json::{json, Value as Json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{cell::RefCell, rc::Rc};
@@ -436,7 +438,7 @@ fn secret_scope_restores_after_error_unwind_and_cannot_broaden_parent() {
 // --- LLP 1027.002 D3: the ordered set ------------------------------------------
 
 use crate::{envelope, Placed};
-use exact_runner::{Dispatch, Placement, Reply, Work};
+use exact_data_seam::{Dispatch, Placement, Reply, Work};
 use std::sync::{Arc, Mutex};
 
 mod keep_sent;

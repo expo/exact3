@@ -215,7 +215,7 @@ dependencies = [
 name = "caltrain-data"
 version = "0.1.0"
 dependencies = [
- "exact-runner",
+ "exact-data-seam",
 ]
 
 [[package]]
@@ -742,8 +742,8 @@ dependencies = [
 name = "duo-lab-data"
 version = "0.1.0"
 dependencies = [
+ "exact-data-seam",
  "exact-logic-abi",
- "exact-runner",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -1260,7 +1260,7 @@ dependencies = [
 name = "exact-canvas-fixture"
 version = "0.1.0"
 dependencies = [
- "exact-runner",
+ "exact-data-seam",
 ]
 
 [[package]]
@@ -1610,6 +1610,7 @@ name = "exact-data"
 version = "0.1.0"
 dependencies = [
  "exact-data-crypto",
+ "exact-data-seam",
  "exact-fs",
  "exact-grants",
  "exact-kernel",
@@ -1636,6 +1637,18 @@ name = "exact-data-crypto"
 version = "0.1.0"
 dependencies = [
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-data-seam"
+version = "0.1.0"
+dependencies = [
+ "exact-canvas",
+ "exact-grants",
+ "exact-js-value",
+ "exact-num",
+ "exact-plan",
+ "serde_json",
 ]
 
 [[package]]
@@ -1703,9 +1716,9 @@ name = "exact-engine-carrier"
 version = "0.1.0"
 dependencies = [
  "exact-canvas-fixture",
+ "exact-data-seam",
  "exact-engine-api",
  "exact-logic-abi",
- "exact-runner",
  "serde",
  "serde_json",
 ]
@@ -2319,8 +2332,8 @@ dependencies = [
 name = "exact-logic-abi"
 version = "0.1.0"
 dependencies = [
+ "exact-data-seam",
  "exact-plan",
- "exact-runner",
 ]
 
 [[package]]
@@ -2730,6 +2743,7 @@ dependencies = [
  "contract-syntax",
  "contract-types",
  "exact-canvas",
+ "exact-data-seam",
  "exact-engine-cost",
  "exact-grants",
  "exact-js-value",
@@ -2843,8 +2857,8 @@ name = "exact-secrets"
 version = "0.1.0"
 dependencies = [
  "exact-data",
+ "exact-data-seam",
  "exact-grants",
- "exact-runner",
  "libc",
  "rustix",
  "serde",
@@ -2983,6 +2997,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-data-actor-api",
+ "exact-data-seam",
  "exact-diag",
  "exact-engine-api",
  "exact-engine-carrier",
@@ -3804,8 +3819,8 @@ dependencies = [
 name = "hello-data"
 version = "0.1.0"
 dependencies = [
+ "exact-data-seam",
  "exact-plan",
- "exact-runner",
 ]
 
 [[package]]

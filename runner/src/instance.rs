@@ -372,29 +372,7 @@ impl Ids {
     }
 }
 
-/// A value as the JSON a surface's arguments cross in: numbers shortest,
-/// records and lists as arrays, `none` as `null`.
-pub fn value_json(value: &Value, out: &mut String) {
-    match value {
-        Value::Number(n) if n.is_finite() => {
-            exact_num::push_text!(out, "{}", exact_num::Shortest(*n))
-        }
-        Value::Number(_) | Value::Unit | Value::Option(None) => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        v @ exact_plan::str_value!() => crate::agent::quote(v.text(), out),
-        Value::Option(Some(v)) => value_json(v, out),
-        Value::List(items) | Value::Record(items) => {
-            out.push('[');
-            for (i, value) in items.iter().enumerate() {
-                if i != 0 {
-                    out.push(',');
-                }
-                value_json(value, out);
-            }
-            out.push(']');
-        }
-    }
-}
+pub use exact_data_seam::encoding::value_json;
 
 /// A canvas node's surface inputs, evaluated against state: the runner's
 /// side-output for the host's GPU module (LLP 1009 D2). Published only

@@ -1,9 +1,9 @@
 #![cfg(exact_canvas_draw)]
 
 use exact_canvas_fixture::Rectangle;
+use exact_data_seam::{exact_canvas::list, Value};
 use exact_engine_api::*;
 use exact_engine_carrier::{DrawCarrier, DrawWork};
-use exact_runner::{exact_canvas::list, Value};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -86,8 +86,8 @@ fn the_carrier_posts_typed_draw_results_from_the_abi() {
 
 #[test]
 fn the_abi_recorder_uses_current_color_direction_and_color_space() {
-    use exact_runner::exact_canvas::{ColorSpace, Context2d, DrawError, Frame};
-    use exact_runner::{DataError, DataSource};
+    use exact_data_seam::exact_canvas::{ColorSpace, Context2d, DrawError, Frame};
+    use exact_data_seam::{DataError, DataSource};
 
     struct Styled;
     impl DataSource for Styled {
@@ -138,8 +138,8 @@ fn the_abi_recorder_uses_current_color_direction_and_color_space() {
 #[cfg(panic = "unwind")]
 #[test]
 fn an_unwinding_executor_settles_the_current_and_queued_capabilities() {
-    use exact_runner::exact_canvas::{Context2d, DrawError, Frame};
-    use exact_runner::{DataError, DataSource};
+    use exact_data_seam::exact_canvas::{Context2d, DrawError, Frame};
+    use exact_data_seam::{DataError, DataSource};
 
     struct Panics(mpsc::Receiver<()>);
     impl DataSource for Panics {

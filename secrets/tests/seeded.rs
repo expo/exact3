@@ -3,7 +3,7 @@
 #[cfg(feature = "broker")]
 use exact_data::secrets::{Backend, Namespace};
 #[cfg(feature = "broker")]
-use exact_runner::SharedSecrets;
+use exact_data_seam::SharedSecrets;
 use exact_secrets::{
     verify_android_backup_exclusion, LoggedFileBackend, MemoryBackend, SecretError, TypedBackend,
 };
@@ -19,7 +19,7 @@ use std::time::Duration;
 fn acquire_sync(
     broker: &SessionSecretBroker,
     name: &str,
-) -> Result<Arc<dyn exact_runner::SecretLease>, String> {
+) -> Result<Arc<dyn exact_data_seam::SecretLease>, String> {
     let signal = Arc::new((Mutex::new(false), Condvar::new()));
     let sig_c = Arc::clone(&signal);
     let mut wait = broker.acquire(

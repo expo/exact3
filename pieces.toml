@@ -1050,6 +1050,13 @@ interface = "data/actor-api/src/lib.rs"
 ceiling = 900
 
 [[piece]]
+path = "data/seam"
+check = "cargo test -p exact-data-seam"
+seeded = "cargo test -p exact-data-seam seeded_"
+interface = "data/seam/src/lib.rs"
+ceiling = 6600
+
+[[piece]]
 path = "issues"
 exception = "record"
 reason = "Filesystem issue records track verified defects and their resolutions."

@@ -2,9 +2,9 @@
 //! `EXACT_CARRIER_PROBE` set, its test `carrier` serves a probe data source on standard
 //! input and output, as a built carrier's `main` serves the app's; with it set to `glued`,
 //! the seed: a serve loop that writes each answer straight after whatever the app printed.
+use exact_data_seam::{DataError, DataSource, Value};
 use exact_engine_api::{CallFailureKind, Reply};
 use exact_engine_carrier::{serve, Adapter, Answered, Asked, Carrier, Heard, MARK};
-use exact_runner::{DataError, DataSource, Value};
 use std::io::Write;
 use std::process::Command;
 use std::sync::mpsc;

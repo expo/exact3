@@ -60,6 +60,8 @@ pub struct RunnerSelection<D: DataSource> {
     pub(super) list_feedback: Option<ListEntries<D>>,
     /// The host's check of each commit's tree, the boot's first included.
     pub(super) tree_check: Option<super::TreeCheck>,
+    pub(super) origin_hooks: Option<super::OriginHooks<D>>,
+    pub(super) kept_entry: Option<crate::KeptEntry<D>>,
 }
 
 impl<D: DataSource> Copy for RunnerSelection<D> {}
@@ -136,7 +138,26 @@ impl<D: DataSource> RunnerSelection<D> {
             request_entry,
             list_feedback,
             tree_check: None,
+            origin_hooks: None,
+            kept_entry: None,
         }
+    }
+
+    /// Attach origin collection hooks for a test or origin-backed runner.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn with_origin_hooks(self, origin_hooks: Option<super::OriginHooks<D>>) -> Self {
+        Self {
+            origin_hooks,
+            ..self
+        }
+    }
+
+    /// Attach a declared kept-entry hook for a kept-image runner.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn with_kept_entry(self, kept_entry: Option<crate::KeptEntry<D>>) -> Self {
+        Self { kept_entry, ..self }
     }
 
     /// The selection with `check` asked of every commit's tree, from the boot's first, so a
@@ -159,7 +180,7 @@ impl<D: DataSource> RunnerSelection<D> {
         self.links.router = router;
         // Construction boots next, and the boot refuses a plan its request
         // link cannot classify.
-        let required = self::origin_or_ordinary!(D, plan);
+        let required = self::origin_or_ordinary!(self.origin_hooks, plan);
         if let Some(source) = required.account.filter(|_| !D::answers_accounts()) {
             let name = plan.str(source);
             return Err(format!(
@@ -862,8 +883,8 @@ mod classification_tests;
 /// through its hooks ([`check_origin`]). An expression, not a function, so the
 /// runner over an ordinary source instantiates nothing it did not before.
 macro_rules! checked {
-    ($D:ty, $links:expr, $program:expr) => {
-        match <$D as $crate::DataSource>::origin_hooks() {
+    ($origin_hooks:expr, $links:expr, $program:expr) => {
+        match $origin_hooks {
             Some(hooks) => (hooks.check_boot)($links, $program),
             None => $links.check_data($program),
         }
@@ -871,11 +892,11 @@ macro_rules! checked {
 }
 pub(super) use checked;
 
-/// `requirements($plan, true)` for an ordinary source `$D`, and `origin_requirements($plan, true)`
+/// `requirements($plan, true)` for an ordinary source, and `origin_requirements($plan, true)`
 /// through its hooks ([`origin_router_requirements`]) for an origin source.
 macro_rules! origin_or_ordinary {
-    ($D:ty, $plan:expr) => {
-        match <$D as $crate::DataSource>::origin_hooks() {
+    ($origin_hooks:expr, $plan:expr) => {
+        match $origin_hooks {
             Some(hooks) => (hooks.router_requirements)($plan),
             None => requirements($plan, true),
         }

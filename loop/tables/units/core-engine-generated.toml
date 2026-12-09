@@ -111,6 +111,7 @@ paths = [
     "data/Cargo.toml",
     "data/actor-api/Cargo.toml",
     "data/crypto/Cargo.toml",
+    "data/seam/Cargo.toml",
     "delivery/Cargo.toml",
     "diag/Cargo.toml",
     "engine/carrier/Cargo.toml",

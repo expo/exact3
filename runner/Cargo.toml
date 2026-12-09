@@ -22,6 +22,7 @@ state-schema = []
 dev-authority = []
 
 [dependencies]
+exact-data-seam = { path = "../data/seam" }
 exact-grants = { path = "../grants" }
 exact-js-value = { path = "../js/value" }
 exact-canvas = { path = "../canvas" }

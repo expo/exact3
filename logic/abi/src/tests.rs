@@ -783,9 +783,9 @@ impl DataSource for Painter {
         &mut self,
         surface: &str,
         args: &[Value],
-        ctx: &exact_runner::exact_canvas::Context2d,
-        frame: &exact_runner::exact_canvas::Frame,
-    ) -> Result<bool, exact_runner::exact_canvas::DrawError> {
+        ctx: &exact_data_seam::exact_canvas::Context2d,
+        frame: &exact_data_seam::exact_canvas::Frame,
+    ) -> Result<bool, exact_data_seam::exact_canvas::DrawError> {
         if surface != "dot" {
             return Err("no such surface".into());
         }
@@ -798,8 +798,8 @@ impl DataSource for Painter {
 
 #[test]
 fn a_draw_crosses_the_seam_and_its_recorder_lives_for_its_generation() {
-    use exact_runner::exact_canvas::{list, Causes, Frame};
-    use exact_runner::{DrawReply, DrawRequest};
+    use exact_data_seam::exact_canvas::{list, Causes, Frame};
+    use exact_data_seam::{DrawReply, DrawRequest};
     let mut session = Session::new(Painter);
     let mut recorders = draw::Recorders::default();
     let args = [Value::Number(1.0), Value::str("a")];
@@ -1128,7 +1128,7 @@ fn socket_protocols_and_selection_cross_the_module_seam() {
         read_result(&mut Reader::new(&encoded.into_vec())).unwrap(),
         Ok(answer)
     );
-    let message = Outcome::Message(exact_runner::Message {
+    let message = Outcome::Message(exact_data_seam::Message {
         event: "open".into(),
         protocol: "chat.v1".into(),
         ..Default::default()
