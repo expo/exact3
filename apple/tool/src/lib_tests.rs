@@ -151,7 +151,7 @@ fn build_request_checks_the_plan_before_prebuilding() {
     let unsupported = staging.join("app.contract");
     fs::write(
         &unsupported,
-        "component Hello\n  view\n    text \"Hello\" font-family=\"monospace\"\n",
+        "component Hello:\n  view:\n    text(\"Hello\", font-family=\"monospace\")\n",
     )
     .unwrap();
     let invalid = build_request_from(&request, &unsupported, prebuild_probe);

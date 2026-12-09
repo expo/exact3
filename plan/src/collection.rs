@@ -800,7 +800,8 @@ impl Declaration {
                 }
                 ESTIMATED_ITEM_HEIGHT_PROP => {
                     matching_pitch = matches!(code, [op, bytes @ .., ret]
-                        if *op == Opcode::Number as u8 && *ret == Opcode::Return as u8
+                        if (*op == Opcode::Number as u8 || *op == Opcode::Int as u8)
+                            && *ret == Opcode::Return as u8
                             && bytes == self.pitch.to_le_bytes());
                 }
                 _ => {}
@@ -1145,7 +1146,7 @@ fn read_unit(reader: &mut Reader<'_>, visits: &mut u32) -> Option<(usize, bool)>
         if op == Opcode::Return && pc >= furthest_target {
             let constant = matches!(
                 last,
-                Some(Opcode::Number | Opcode::Bool | Opcode::Str | Opcode::Unit)
+                Some(Opcode::Number | Opcode::Int | Opcode::Bool | Opcode::Str | Opcode::Unit)
             );
             let scalar = constant && !returned && furthest_target < pc;
             return Some((reader.position() - start, scalar));
@@ -1161,7 +1162,11 @@ fn read_unit(reader: &mut Reader<'_>, visits: &mut u32) -> Option<(usize, bool)>
 pub fn row_field(plan: &Plan, ty: TypesId, served: bool) -> Option<(TypeKind, bool)> {
     let scalar = |ty: TypesId| {
         let kind = plan.types.get(ty.0 as usize)?.kind;
-        matches!(kind, TypeKind::String | TypeKind::Number | TypeKind::Bool).then_some(kind)
+        matches!(
+            kind,
+            TypeKind::String | TypeKind::Number | TypeKind::Int | TypeKind::Float | TypeKind::Bool
+        )
+        .then_some(kind)
     };
     if let Some(kind) = scalar(ty) {
         return Some((kind, false));
@@ -1243,7 +1248,10 @@ pub fn notebook_write_stamps(opened: &CollectionPlan) -> bool {
         && declaration.name == "notes"
         && declaration.authority == ORIGIN
         && plan.str(field.name) == "updatedAt"
-        && row_field(plan, field.ty, false) == Some((TypeKind::Number, false))
+        && matches!(
+            row_field(plan, field.ty, false),
+            Some((TypeKind::Number | TypeKind::Int | TypeKind::Float, false))
+        )
         && !declaration.sites.is_empty()
         && declaration
             .sites

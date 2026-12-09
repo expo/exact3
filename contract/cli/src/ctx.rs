@@ -457,7 +457,22 @@ pub(crate) fn source_graph_base_with_overlays(
         .unwrap_or_else(|| Path::new("."));
     match source_root.canonicalize() {
         Ok(app_root) => {
-            if crate::slate_bridge::is_slate_file(path, &src) {
+            let is_slate = match crate::slate_bridge::is_slate_file_checked(path, &src) {
+                Ok(v) => v,
+                Err(e) => {
+                    return Err(SourceGraph {
+                        sources: vec![crate::Source {
+                            path: path.to_path_buf(),
+                            origin: crate::resolve::Origin::App,
+                        }],
+                        packages: Vec::new(),
+                        consulted: Vec::new(),
+                        errors: vec![e],
+                        owners: Vec::new(),
+                    });
+                }
+            };
+            if is_slate {
                 return Ok(GraphBase::for_slate(path, &src, &app_root));
             }
             Ok(crate::sources::graph_base_in(

@@ -510,6 +510,7 @@ fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewD
         params: Default::default(),
         anatomy: Default::default(),
         members: Default::default(),
+        mount_hooks: Vec::new(),
         span: p.span,
     };
     synth.components.insert(0, root);

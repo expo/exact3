@@ -72,6 +72,7 @@ pub(crate) mod routes;
 pub mod sanitize;
 pub mod sdui;
 mod shapes;
+pub(crate) mod slate_settlement;
 pub(crate) mod snapshot;
 mod tab_keys;
 pub(crate) mod tokens;

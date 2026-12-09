@@ -123,6 +123,7 @@ grow = [
   [53, "Retire an unmounted component instance on the web target on the one-key and keyed runtimes and conditionally through the account gate wrappers only when a mount entry exists, with CoreEngine parity checks for `if` and `match` arms and byte pins of unauthenticated, keyed, and authenticated pages without a mount entry (LLP 1191 S4b)."],
   [95, "Keep Web delivery release blobs in the origin's CacheStorage, written and swept under the state lock, so a release larger than the 5 MiB localStorage quota stages; keep them inline when the cache refuses to open; check every signed expiry after the cache writes and just before the commit; remove uncommitted blobs when a write fails before it and leave a failed sweep after it to the next save; deselect without quarantine a release whose cached blobs are gone, and fetch it again at page boot when the embedded build cannot read the state it migrated (LLP 1172.014)."],
   [10, "Gate mount-owned resource value reset in web/src/sources.rs, resource.rs, and mutation.rs so mount-entry unmount isolation (LLP 1191 S4b) coexists with LLP 1229.002 gated resets at zero P9 cost when unused."],
+  [495, "Implement Slate v1 Web async settlement runtime (slate_settlement.rs), load/send phase predicates, persist_keys, mount_hooks, Int/Float lowering, and W1 bun end-to-end tests (LLP 1229.005 Slice D)."],
 ]
 
 [[piece]]
@@ -425,6 +426,8 @@ grow = [
   [50, "Restore invalid reply refusal cause, textarea non-secure check, test-id field fallback, native-only masking, and keyed row design-plan updates across core-engine and core-plan."],
   [188, "Preserve ActionHook and run_marked/run_with_locals alongside CollectionPort for engine/origin and migrate engine/core-engine/src/uses.rs and core-plan hooks onto Format-7 PlanView after merging main."],
   [10, "Attach write sources in replay_single_clock_step so replayed ClockFired turns match live write provenance."],
+  [50, "Add Float/Number arithmetic/comparison interop and Int index/range handling in core-eval and core-data (LLP 1229.005 Slice C)."],
+  [1682, "Implement Slate v1 Core runtime settlement (slate_runtime.rs), keyed/queue/latest/parallel mutation admission, HiddenPaused/ReconcileBarrier held continuations, Int/Float fetch/origin/core-plan support, and W1 CoreEngine tests (LLP 1229.005 Slice D)."],
 ]
 
 [[piece]]
@@ -1097,7 +1100,7 @@ path = "contract/slate"
 check = "cargo test -p contract-slate"
 seeded = "cargo test -p contract-slate sequential_ssa_handler_verified_by_independent_hir_lean_oracle_and_seeded_bug"
 interface = "contract/hir-api/src/lib.rs"
-ceiling = 15265
+ceiling = 15304
 
 [[piece]]
 path = "contract/validate"

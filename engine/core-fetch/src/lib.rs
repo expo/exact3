@@ -63,6 +63,8 @@ fn request_with_secrets(
         let value = args.get(fields.iter().position(|&field| field == name)?)?;
         match value {
             Value::Number(n) => Some(exact_num::js(*n)),
+            Value::Int(i) => Some(i.to_string()),
+            Value::Float(f) => Some(exact_num::js(*f)),
             Value::Bool(b) => Some(b.to_string()),
             _ => value.as_str().map(str::to_owned),
         }

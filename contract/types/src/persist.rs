@@ -12,7 +12,7 @@ use contract_syntax::{Expanded, File, Owner};
 fn scalar(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::Number | Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Bool
+        Ty::Number | Ty::Int | Ty::Float | Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Bool
     )
 }
 

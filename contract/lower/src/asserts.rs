@@ -103,6 +103,7 @@ pub fn compile_assert_plan(
         route_arm_name: None,
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
+        return_flag: None,
         arm_scopes: BTreeMap::new(),
         font_stacks: BTreeMap::new(),
         declared_fonts: BTreeMap::new(),

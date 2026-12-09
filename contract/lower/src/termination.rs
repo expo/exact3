@@ -792,6 +792,9 @@ impl<'a> Pass<'a> {
         for (i, row) in plan.component_event_bindings.iter().enumerate() {
             let _ = self.clock_steps(Kind::EventGuard, i, [row.guard_expr]);
         }
+        for (i, row) in plan.mutation_policies.iter().enumerate() {
+            let _ = self.clock_steps(Kind::MutationPolicyKey, i, [row.key]);
+        }
     }
 
     fn clock_steps<const N: usize>(

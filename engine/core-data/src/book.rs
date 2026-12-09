@@ -9,6 +9,8 @@ pub struct MutationEffects {
     pub flags: Vec<(usize, bool, Option<Failure>)>,
     pub value: Option<(SlotsId, Value)>,
     pub refresh: Vec<usize>,
+    pub landed_slate: Option<LandedSlateMutation>,
+    pub queue_states: Vec<(usize, Vec<Option<String>>, Vec<Option<String>>)>,
     prepared: Box<dyn Any>,
 }
 
@@ -51,6 +53,11 @@ pub trait Book {
     fn set_follow(&mut self, index: usize, armed: bool, now: f64);
     fn defer(&mut self, index: usize, deferred: bool) -> bool;
     fn waiting(&self, index: usize) -> usize;
+    fn mutation_queue_state(
+        &self,
+        index: usize,
+    ) -> (usize, Vec<Option<String>>, Vec<Option<String>>);
+    fn clear_slate_waiting(&mut self);
     fn stand_in(&self, index: usize) -> &Value;
     fn binding(&self, index: usize) -> usize;
     fn bind(&mut self, index: usize, binding: usize);
@@ -122,6 +129,7 @@ pub trait Book {
         writes: &[(SlotsId, Value)],
         head: Option<usize>,
         landed: Option<(Capability, Answer)>,
+        held: &BTreeMap<usize, usize>,
     ) -> Result<Option<MutationEffects>, CoreFault>;
     fn prepare<'a>(
         &mut self,
@@ -197,6 +205,16 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
             Data::waiting(self, index)
         } else {
             0
+        }
+    }
+    fn mutation_queue_state(
+        &self,
+        index: usize,
+    ) -> (usize, Vec<Option<String>>, Vec<Option<String>>) {
+        if SENDS {
+            Data::mutation_queue_state(self, index)
+        } else {
+            (0, Vec::new(), Vec::new())
         }
     }
     fn resources(&self) -> usize {
@@ -506,6 +524,12 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         Data::spent(self, cap, refused, outcome);
     }
 
+    fn clear_slate_waiting(&mut self) {
+        if SENDS {
+            Data::clear_slate_waiting(self);
+        }
+    }
+
     fn mutations(
         &self,
         plan: &Plan,
@@ -513,6 +537,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         writes: &[(SlotsId, Value)],
         head: Option<usize>,
         landed: Option<(Capability, Answer)>,
+        held: &BTreeMap<usize, usize>,
     ) -> Result<Option<MutationEffects>, CoreFault> {
         if !SENDS {
             return Ok(None);
@@ -532,14 +557,19 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
         {
             return Ok(None);
         }
-        let mut changes = Data::mutations(self, plan, sends, assigned, head, landed)?;
+        let mut changes =
+            Data::mutations_with_held(self, plan, sends, assigned, head, landed, held)?;
         let flags = changes.flags().collect();
         let value = changes.value.take();
         let refresh = changes.refresh.clone();
+        let landed_slate = changes.landed_slate.take();
+        let queue_states = changes.queue_states();
         Ok(Some(MutationEffects {
             flags,
             value,
             refresh,
+            landed_slate,
+            queue_states,
             prepared: Box::new(changes),
         }))
     }

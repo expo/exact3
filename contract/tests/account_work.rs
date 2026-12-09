@@ -72,8 +72,8 @@ fn account_framing_has_constant_work() {
             assert_account_bound(&account_work(controls, order, |_| 0), controls);
         }
     }
-    let (plan, envelope) =
-        super::compile_account_work(include_str!("../../apps/notebook/app.contract"), 0);
+    let unpartitioned = "shape Note\n  id: string\n  title: string\n  updatedAt: number\ncollection notes: Note key id origin\n  order (updatedAt desc)\ncomponent Notebook\n  action add\n    write notes.add(Note(title=\"x\", updatedAt=1))\n  view\n    column\n      button \"Add\" press=add\n      list virtualized=true height=384 estimated-item-height=48\n        for row in notes\n          row height=48\n            text row.title\n";
+    let (plan, envelope) = super::compile_account_work(unpartitioned, 0);
     assert_eq!(envelope[4..12], ORIGIN_ORDER_DIGEST.to_le_bytes());
     assert!(
         CollectionPlan::decode_account(&envelope, Admission::Open, CollectionPlan::decode).is_err()

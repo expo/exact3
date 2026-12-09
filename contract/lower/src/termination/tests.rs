@@ -319,7 +319,10 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
     let classified = [
         // Admission and delivery.
         ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
+        ("load_settlements", "owner_def resource keep on_ok on_err on_settled"),
         ("mutations", "name slot ty refreshes then mode"),
+        ("mutation_policies", "owner_def mutation policy cap key on_ok on_err on_settled captures_sent"),
+        ("mount_hooks", "owner_def owner action"),
         ("sources", "name params ty"),
         ("modules", "source extension package declared send live request sync substitute"),
         ("fetch_parts", "name value"),
@@ -356,6 +359,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         // Hosts or authored state.
         ("header", "app_id router locale format snapshot_entry surface snapshot_refresh"),
         ("slots", "name ty init owner late persist"),
+        ("persist_keys", "owner_def slot key"),
         // Authored expressions and their uses.
         ("derives", "name ty body owner unsettled kind"),
         ("args", "expr"),
@@ -372,7 +376,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("component_uses", "def args anchor_id capture_layout event_bindings slot_fills"),
         ("view", "kind payload subtree_end"),
         ("def_imports", "kind target"),
-        ("slot_outlets", "outlet_ordinal param_args"),
+        ("slot_outlets", "outlet_ordinal param_args outlet_multi_mount"),
         ("slot_fills", "callee_outlet_ordinal param_binders"),
         ("chrome_fills", "chrome_outlet_id"),
         ("event_param_maps", "source_idx"),

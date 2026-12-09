@@ -38,7 +38,7 @@ pub mod terminal_surface;
 pub mod viewport;
 pub use book::{Book, MutationEffects};
 use mutations::MutationChanges;
-pub use mutations::{Due, Send};
+pub use mutations::{Due, LandedSlateMutation, Send};
 
 /// The failure value visible to Contract, with fields in declaration order.
 #[derive(Clone, Debug)]
@@ -67,6 +67,10 @@ impl Failure {
             Value::Record(fields) => fields.get(1).and_then(Value::as_str),
             _ => None,
         }
+    }
+
+    pub fn value(&self) -> &Value {
+        &self.0
     }
 }
 
@@ -339,7 +343,7 @@ fn arguments(args: &[Value], pc: Option<usize>) -> Result<(), Trap> {
 /// Every executor must be able to carry an argument.
 pub fn finite(value: &Value) -> bool {
     match value {
-        Value::Number(n) => n.is_finite(),
+        Value::Number(n) | Value::Float(n) => n.is_finite(),
         Value::Option(Some(value)) => finite(value),
         Value::List(items) | Value::Record(items) => items.iter().all(finite),
         _ => true,
@@ -1152,7 +1156,9 @@ pub fn same_type(plan: &Plan, a: TypesId, b: TypesId) -> bool {
 fn zero(plan: &Plan, ty: TypesId) -> Option<Value> {
     let row = plan.type_(ty);
     Some(match row.kind {
-        TypeKind::Number | TypeKind::Int | TypeKind::Float => Value::Number(0.),
+        TypeKind::Number => Value::Number(0.),
+        TypeKind::Int => Value::Int(0),
+        TypeKind::Float => Value::Float(0.),
         TypeKind::String => Value::str(
             row.fields
                 .iter()

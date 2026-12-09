@@ -796,7 +796,7 @@ pub(crate) fn delayed(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
 }
 pub(crate) fn state(plan: &Plan, slot: &exact_plan::SlotsRow) -> Checked<()> {
     use exact_plan::Opcode::*;
-    if slot.persist {
+    if slot.persist && plan.persist_keys.is_empty() {
         return Err(crate::list_maximum::without_carrier(
             plan,
             slot.ty,
@@ -819,10 +819,12 @@ pub(crate) fn state(plan: &Plan, slot: &exact_plan::SlotsRow) -> Checked<()> {
                     || i.args[0] < index as u64
                     || plan.router.is_some_and(|r| r.0 as u64 == i.args[0])
             }
-            LoadResource => slot.owner.is_some() || slot.late,
+            LoadResource | ResourcePhase | LoadResourceCurrent => slot.owner.is_some() || slot.late,
             LoadItem | LoadBound | LoadIndex => slot.owner.is_some(),
+            Int | I53Add | I53Sub | I53Mul | I53Div | I53Rem | I53Neg | IntToFloat | FloatToInt
+            | StringScalarCompare => true,
             StoreSlot | Refresh | Send | Command | NativeProps | PendingMutation
-            | FailedMutation | FailureMutation => false,
+            | FailedMutation | FailureMutation | MutationPhase | MutationPhaseKeyed => false,
             Call => exact_plan::Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
                 matches!(
                     crate::expr::function(f),
@@ -899,7 +901,7 @@ mod request_tests {
 /// Outside a route's existing input mechanism, changing request arguments
 /// still needs an input identity; immutable state is a constant argument here.
 pub(crate) fn arguments(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
-    if !crate::routes::enabled(plan) && !keyed(plan) {
+    if !crate::routes::enabled(plan) && !keyed(plan) && !crate::slate_settlement::uses_slate(plan) {
         let written = crate::active::writable(plan);
         for arg in row.args.iter() {
             if crate::active::access(plan, plan.arg(arg).expr, exact_plan::Opcode::LoadSlot)
@@ -954,8 +956,12 @@ pub(crate) fn resource(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<S
 fn value(v: &exact_plan::Value) -> Checked<String> {
     use exact_plan::Value::*;
     Ok(match v {
-        Number(n) if n.is_finite() => serde_json::to_string(n).map_err(|e| e.to_string())?,
-        Number(_) => return Err("resource placeholder needs finite numbers".into()),
+        Number(n) | Float(n) if n.is_finite() => {
+            let n = if *n == 0.0 { 0.0 } else { *n };
+            serde_json::to_string(&n).map_err(|e| e.to_string())?
+        }
+        Number(_) | Float(_) => return Err("resource placeholder needs finite numbers".into()),
+        Int(i) => i.to_string(),
         Bool(b) => b.to_string(),
         Unit => "undefined".into(),
         Option(None) => "null".into(),

@@ -542,8 +542,11 @@ impl Pass<'_> {
                 Opcode::LoadSessionSlot
                 | Opcode::Int
                 | Opcode::ResourcePhase
-                | Opcode::LoadResourceCurrent
                 | Opcode::MutationPhase => self.other(),
+                Opcode::LoadResourceCurrent => {
+                    let v = self.resource(ResourcesId(a));
+                    self.option(v)
+                }
                 Opcode::I53Neg
                 | Opcode::IntToFloat
                 | Opcode::FloatToInt

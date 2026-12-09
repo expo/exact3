@@ -129,6 +129,7 @@ fn of(
         TypeExpr::Enum(members, _) => json!({ "type": "string", "enum": members }),
         TypeExpr::Id(_, contract_syntax::IdCarrier::String, _) => json!({ "type": "string" }),
         TypeExpr::Id(_, contract_syntax::IdCarrier::Number, _) => json!({ "type": "number" }),
+        TypeExpr::Id(_, contract_syntax::IdCarrier::Int, _) => json!({ "type": "integer" }),
         TypeExpr::List(item, _) => json!({ "type": "array", "items": of(item, shapes, path)? }),
         TypeExpr::BoundedList(item, maximum, _) => {
             json!({ "type": "array", "items": of(item, shapes, path)?, "maxItems": maximum.get() })
@@ -138,7 +139,8 @@ fn of(
         TypeExpr::Infer(_) => return Err("inferred types cannot appear in a JSON schema".into()),
         TypeExpr::Named(n, _) => match n.as_str() {
             "string" => json!({ "type": "string" }),
-            "number" => json!({ "type": "number" }),
+            "number" | "float" => json!({ "type": "number" }),
+            "int" => json!({ "type": "integer" }),
             "bool" => json!({ "type": "boolean" }),
             shape => record(shape, shapes, path)?,
         },

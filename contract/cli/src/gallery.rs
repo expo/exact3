@@ -1144,6 +1144,7 @@ fn placeholder(
                 format!("parseId<{entity}, string>({})", literal(name))
             }
             contract_syntax::IdCarrier::Number => format!("parseId<{entity}, number>(0)"),
+            contract_syntax::IdCarrier::Int => format!("parseId<{entity}, int>(__i53(0))"),
         },
         TypeExpr::Option(..) => "none".into(),
         TypeExpr::List(..) | TypeExpr::BoundedList(..) => "[]".into(),
@@ -1152,6 +1153,8 @@ fn placeholder(
         TypeExpr::Named(t, _) => match t.as_str() {
             "string" => literal(name),
             "number" => "0".into(),
+            "int" => "__i53(0)".into(),
+            "float" => "__f64(0.0)".into(),
             "bool" => "false".into(),
             "action" => "noop".into(),
             "unit" => return Err("a unit".into()),

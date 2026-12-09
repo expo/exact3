@@ -132,6 +132,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             commands: scope.commands,
             head: None,
             did_reset: scope.did_reset,
+            ..Default::default()
         };
         if !collection_writes.is_empty() {
             // Validate slot types and router admission before entering the commit-gated settlement.

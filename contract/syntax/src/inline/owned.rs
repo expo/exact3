@@ -148,10 +148,25 @@ pub(super) fn lift(
             span,
             shown: shown.clone(),
         });
+        let slate_settlement = r.slate_settlement.as_ref().map(|ss| {
+            let map_act = |a: &Option<String>| {
+                a.as_ref().map(|n| match subst.get(n) {
+                    Some(Expr::Call(f, _, _)) => f.clone(),
+                    _ => n.clone(),
+                })
+            };
+            crate::SlateLoadSettlement {
+                keep: ss.keep,
+                on_ok: map_act(&ss.on_ok),
+                on_err: map_act(&ss.on_err),
+                on_settled: map_act(&ss.on_settled),
+            }
+        });
         ctx.extra_resources.push(ResourceDecl {
             name: owned[&r.name].clone(),
             args,
             gate,
+            slate_settlement,
             ..r.clone()
         });
     }
@@ -190,10 +205,29 @@ pub(super) fn lift(
             Some(Expr::Call(f, _, _)) => (f.clone(), *at),
             _ => (a.clone(), *at),
         });
+        let slate_policy = m.slate_policy.as_ref().map(|sp| {
+            let map_act = |a: &Option<String>| {
+                a.as_ref().map(|n| match subst.get(n) {
+                    Some(Expr::Call(f, _, _)) => f.clone(),
+                    _ => n.clone(),
+                })
+            };
+            crate::SlateMutationPolicy {
+                policy: sp.policy,
+                cap: sp.cap,
+                key_expr: sp.key_expr.clone(),
+                key_params: sp.key_params.clone(),
+                on_ok: map_act(&sp.on_ok),
+                on_err: map_act(&sp.on_err),
+                on_settled: map_act(&sp.on_settled),
+                captures_sent: sp.captures_sent,
+            }
+        });
         ctx.extra_mutations.push(MutationDecl {
             name: owned[&m.name].clone(),
             refreshes,
             then,
+            slate_policy,
             ..m.clone()
         });
     }

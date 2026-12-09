@@ -1000,6 +1000,8 @@ fn build_zero_expr(
     match ty {
         TypeExpr::Named(name, _) => match name.as_str() {
             "number" => Expr::Number(0.0, span),
+            "int" => Expr::Call("__i53".into(), vec![Expr::Number(0.0, span)], span),
+            "float" => Expr::Call("__f64".into(), vec![Expr::Number(0.0, span)], span),
             "string" => Expr::Str(String::new(), span),
             "bool" => Expr::Bool(false, span),
             other => {
@@ -1047,6 +1049,7 @@ fn build_zero_expr(
             carrier: *carrier,
             expr: Box::new(match carrier {
                 IdCarrier::Number => Expr::Number(0.0, span),
+                IdCarrier::Int => Expr::Call("__i53".into(), vec![Expr::Number(0.0, span)], span),
                 IdCarrier::String => Expr::Str(String::new(), span),
             }),
             span,

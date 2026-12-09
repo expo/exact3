@@ -87,6 +87,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let mut staged_collection = staged_collection;
         let port_opt = state.collection_port.clone();
+        let mut immediate_slate: Option<slate_runtime::HeldSlateTarget> = None;
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 mut writes,
@@ -96,6 +97,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 commands,
                 head,
                 did_reset: action_did_reset,
+                non_interactive,
+                slate_send_faulted,
+                slate_load_faulted,
+                slate_bump_send,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             if !state.pending_direct_slots.is_empty() {
                 let mut merged = state.pending_direct_slots.clone();
@@ -114,13 +119,40 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 _ => (None, None, None),
             };
+            let has_slate_send = sends.iter().any(|s| {
+                self.plan
+                    .mutation_policy_for(0, exact_plan::MutationsId(s.index as u32))
+                    .is_some()
+            });
+            let first_send_pc = sends.first().map_or(0, |s| s.pc);
+            let held_sends = state
+                .slate
+                .as_deref()
+                .map(slate_runtime::SlateState::held_send_counts)
+                .unwrap_or_default();
             let mutation_changes = if DATA {
-                state
-                    .data
-                    .as_ref()
-                    .map(|data| data.mutations(&self.plan, sends, &writes, head, mutation_reply))
-                    .transpose()?
-                    .flatten()
+                match state.data.as_ref().map(|data| {
+                    data.mutations(
+                        &self.plan,
+                        sends,
+                        &writes,
+                        head,
+                        mutation_reply,
+                        &held_sends,
+                    )
+                }) {
+                    Some(Ok(changes)) => changes,
+                    Some(Err(CoreFault::BudgetExceeded)) if has_slate_send => {
+                        let trap = if non_interactive {
+                            Trap::QueueFull { pc: first_send_pc }
+                        } else {
+                            Trap::TurnAborted { pc: first_send_pc }
+                        };
+                        return Err(refuse(ActionError::Trap(trap), CoreFault::BudgetExceeded));
+                    }
+                    Some(Err(fault)) => return Err(fault),
+                    None => None,
+                }
             } else {
                 None
             };
@@ -183,13 +215,82 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let clock_changed = state.now_ms != state.settled_ms;
             let mut affected = state.graph.clock_readers(clock_changed);
             let mut candidate = Candidate::default();
+            let mut slate_cand = state
+                .slate
+                .is_some()
+                .then(slate_runtime::SlateCandidate::default);
+            let slate_hold = state.slate.as_deref().is_some_and(|s| s.hidden_paused)
+                || state.pending_reconcile.is_some();
             let mut questions = BTreeMap::new();
             let mut settled_view = state.settled_guard_resources.clone();
             if did_reset && !self.plan.route_guards.is_empty() {
                 settled_view.clear();
             }
+            if let Some(sc) = slate_cand.as_mut() {
+                if let (Some((idx, faulted)), Some(slate)) =
+                    (slate_send_faulted, state.slate.as_deref())
+                {
+                    if let Some(mut next) = sc.send(slate, idx).cloned() {
+                        next.faulted = faulted;
+                        next.gen = next.gen.wrapping_add(1);
+                        let (cell, gen) = (next.state_cell, next.gen);
+                        sc.sends.insert(idx, next);
+                        candidate.stage(
+                            &state.graph,
+                            turn,
+                            cell,
+                            Value::Int(gen),
+                            &mut affected,
+                            exact_core_eval::equivalent,
+                        )?;
+                    }
+                }
+                if let (Some((idx, faulted)), Some(slate)) =
+                    (slate_load_faulted, state.slate.as_deref())
+                {
+                    if let Some(mut next) = sc.load(slate, idx).cloned() {
+                        next.faulted = faulted;
+                        next.gen = next.gen.wrapping_add(1);
+                        let (cell, gen) = (next.state_cell, next.gen);
+                        sc.loads.insert(idx, next);
+                        candidate.stage(
+                            &state.graph,
+                            turn,
+                            cell,
+                            Value::Int(gen),
+                            &mut affected,
+                            exact_core_eval::equivalent,
+                        )?;
+                    }
+                }
+                if let (Some(idx), Some(slate)) = (slate_bump_send, state.slate.as_deref()) {
+                    if let Some(mut next) = sc.send(slate, idx).cloned() {
+                        next.gen = next.gen.wrapping_add(1);
+                        let (cell, gen) = (next.state_cell, next.gen);
+                        sc.sends.insert(idx, next);
+                        candidate.stage(
+                            &state.graph,
+                            turn,
+                            cell,
+                            Value::Int(gen),
+                            &mut affected,
+                            exact_core_eval::equivalent,
+                        )?;
+                    }
+                }
+            }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 data::stage_mutations(state, turn, &mut candidate, &mut affected, mutations)?;
+                if let Some(sc) = slate_cand.as_mut() {
+                    sc.stage_mutations(
+                        state,
+                        turn,
+                        &mut candidate,
+                        &mut affected,
+                        mutations,
+                        slate_hold,
+                    )?;
+                }
             }
             if let (true, Some(data)) = (DATA, &state.data) {
                 affected.extend(refresh.iter().map(|&resource| data.binding(resource)));
@@ -198,6 +299,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         continue;
                     };
                     settled_view.insert(resource);
+                    let err_ans = Err(cause.clone());
+                    if let Some(sc) = slate_cand.as_mut() {
+                        sc.stage_load_reply(
+                            &self.plan,
+                            state,
+                            turn,
+                            &mut candidate,
+                            &mut affected,
+                            resource,
+                            &err_ans,
+                            slate_hold,
+                        )?;
+                    }
                     data::stage_reply(
                         &self.plan,
                         state,
@@ -205,7 +319,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         &mut candidate,
                         &mut affected,
                         resource,
-                        Err(cause.clone()),
+                        err_ans,
                     )?;
                 }
             }
@@ -236,6 +350,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             if let (true, Some((resource, value))) = (DATA, reply) {
                 settled_view.insert(resource);
+                if let Some(sc) = slate_cand.as_mut() {
+                    let landed = delivered::landed_answer::<SELECT>(&self.plan, state, &value);
+                    sc.stage_load_reply(
+                        &self.plan,
+                        state,
+                        turn,
+                        &mut candidate,
+                        &mut affected,
+                        resource,
+                        landed.as_ref().unwrap_or(&value),
+                        slate_hold,
+                    )?;
+                }
                 delivered::staged::<SELECT>()(
                     &self.plan,
                     state,
@@ -285,6 +412,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     runs += 1;
                     let mut scope = Image::<DATA>::new(state, &candidate.changes);
                     scope.questions = Some(&questions);
+                    scope.slate_candidate = slate_cand.as_ref();
                     let invalid = Trap::TypeMismatch {
                         pc: binding.body.last().map_or(0, |s| s.pc),
                         op: Opcode::Return,
@@ -437,6 +565,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let binding = &state.graph.bindings[index];
                 let mut scope = Image::<DATA>::new(state, &candidate.changes);
                 scope.questions = Some(&questions);
+                scope.slate_candidate = slate_cand.as_ref();
                 if let (true, Destination::Resource(resource)) = (DATA, &binding.target) {
                     let resource = *resource;
                     let question = data::ask(
@@ -455,6 +584,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     })?;
                     candidate.subscribe(&state.graph, index, scope.reads);
                     if let Some(question) = question {
+                        if let Some(sc) = slate_cand.as_mut() {
+                            sc.stage_load_question(
+                                state,
+                                turn,
+                                &mut candidate,
+                                &mut affected,
+                                resource,
+                                &question,
+                            )?;
+                        }
                         data::stage_question(
                             &self.plan,
                             state,
@@ -583,6 +722,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 if touched || windows.is_some() {
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
                     image.questions = Some(&questions);
+                    image.slate_candidate = slate_cand.as_ref();
                     let base = region.links.kept.map(|links| rows::Program {
                         member_questions: if DATA && !questions.is_empty() {
                             state.data.as_deref().map(|book| (book, &questions))
@@ -763,14 +903,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     splits::apply_column_styles(&self.plan, state, staged_router, turn, geom)?;
                 }
             }
+            immediate_slate = slate_cand
+                .as_mut()
+                .and_then(|sc| sc.immediate_continuation.take());
             let effects = (!commands.is_empty()
                 || !timer_updates.is_empty()
-                || live_times.is_some())
+                || live_times.is_some()
+                || slate_cand.is_some())
             .then(|| {
                 Box::new(PreparedEffects {
                     commands,
                     timer_updates,
                     live_times,
+                    slate: slate_cand,
                 })
             });
             Ok((
@@ -885,7 +1030,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if let Some(reason) = collection_refused {
             return Err(ActionError::Trap(Trap::CollectionRefused { reason }));
         }
-        let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
+        let (prepared, mut written) =
+            result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
         state.pending_direct_slots.clear();
         #[cfg(not(exact_core_no_std))]
         {
@@ -907,6 +1053,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 port.borrow_mut()
                     .apply_post_commit_persist(&staged.persist_writes);
             }
+        }
+        if let Some(cont) = immediate_slate.take() {
+            self.run_slate_continuation(&mut written, cont);
+            written.sort_unstable();
+            written.dedup();
         }
         Ok(self.rested(written))
     }

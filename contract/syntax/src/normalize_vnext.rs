@@ -659,6 +659,7 @@ fn ensure_reduced_motion_resource(file: &mut File) -> Option<String> {
             transient: true,
             keep: false,
             gate: None,
+            slate_settlement: None,
             span,
         });
     }

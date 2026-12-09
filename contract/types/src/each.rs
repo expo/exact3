@@ -53,7 +53,10 @@ pub(crate) fn args_scope(
         None => Ok((item, each.span)),
     };
     match key {
-        Ok((Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool | Ty::Unknown, _)) => {}
+        Ok((
+            Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Int | Ty::Bool | Ty::Unknown,
+            _,
+        )) => {}
         Ok((t, span)) => errors.push(TypeError {
             id: "type-resource-for-key",
             message: match &each.key {

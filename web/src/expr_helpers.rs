@@ -119,7 +119,7 @@ impl Helper {
             ),
             Self::FloatToInt => concat!(
                 "const $f2i=(x,m)=>{if(!Number.isFinite(x))throw Error('NumericFault');",
-                "let r;if(m===0)r=Math.trunc(x);else if(m===1){const t=Math.trunc(x),f=Math.abs(x-t);r=f>=0.5?t+(x<0?-1:1):t}else r=Math.floor(x);",
+                "let r;if(m===0)r=Math.trunc(x);else if(m===1)r=Math.floor(x);else{const t=Math.trunc(x),f=Math.abs(x-t);r=f>=0.5?t+(x<0?-1:1):t}",
                 "if(!Number.isSafeInteger(r))throw Error('NumericFault');return r+0};"
             ),
             Self::ScalarToUtf16 => concat!(

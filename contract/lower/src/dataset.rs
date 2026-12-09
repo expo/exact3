@@ -376,7 +376,13 @@ impl Lowerer<'_> {
             let scalar = |t: &Ty| {
                 matches!(
                     t,
-                    Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool | Ty::Unknown
+                    Ty::String
+                        | Ty::Enum(_)
+                        | Ty::Number
+                        | Ty::Int
+                        | Ty::Float
+                        | Ty::Bool
+                        | Ty::Unknown
                 )
             };
             let admitted = match &ty {

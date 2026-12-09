@@ -165,6 +165,10 @@ pub enum Trap {
     },
     /// Live or dirty component frames exceeded `MAX_LIVE_FRAMES` (`LLP 1229.003` D4.2).
     FrameLimitExceeded,
+    /// Non-interactive Slate send exceeded declared queue/parallel capacity (`LLP 1229.002` D1.4).
+    QueueFull {
+        pc: usize,
+    },
 }
 
 /// Staged origin collection write emitted by [`Opcode::CollectionWrite`] (`LLP 1228.001` D2).
@@ -319,6 +323,7 @@ impl Trap {
             }
             Self::CollectionRefused { reason } => reason.clone(),
             Self::TurnAborted { pc } => format!("turn aborted by guard at byte {pc}"),
+            Self::QueueFull { pc } => format!("send queue full at byte {pc}"),
             Self::NumericFault { pc } => format!("numeric fault at byte {pc}"),
             Self::EmitDepthExceeded { pc } => {
                 format!("synchronous emit depth exceeded at byte {pc}")

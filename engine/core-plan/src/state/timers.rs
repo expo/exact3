@@ -17,9 +17,10 @@ pub(super) enum TimerKey {
 impl TimerKey {
     fn from_value(v: &Value) -> Option<Self> {
         match v {
-            Value::Number(n) if n.is_finite() => {
+            Value::Number(n) | Value::Float(n) if n.is_finite() => {
                 Some(Self::Num((if *n == 0.0 { 0.0 } else { *n }).to_bits()))
             }
+            Value::Int(i) => Some(Self::Num((*i as f64).to_bits())),
             Value::Bool(b) => Some(Self::Bool(*b)),
             other => other.as_str().map(|s| Self::Str(s.to_owned())),
         }
@@ -114,7 +115,7 @@ pub(super) fn gate_step<const DATA: bool>(
         let key = if row.keyed && on {
             let value = run(&slot.key, p, &mut scope).map_err(ActionError::Trap)?;
             Some(TimerKey::from_value(&value).ok_or_else(|| {
-                ActionError::Trap(if matches!(value, Value::Number(_)) {
+                ActionError::Trap(if matches!(value, Value::Number(_) | Value::Float(_)) {
                     Trap::NonFiniteKey { pc: 0 }
                 } else {
                     Trap::TypeMismatch {

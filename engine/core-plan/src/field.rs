@@ -32,9 +32,16 @@ pub(super) fn publish<const SELECT: u32>(
     // text, still refuses its turn below: the formatter of numbers is code only a
     // product with the columns' link holds.
     let string = matches!(field, Field::String(_) | Field::Role);
-    let scalar = |v: &Value| matches!(v, Value::Number(_)) || v.as_str().is_some();
+    let scalar = |v: &Value| {
+        matches!(v, Value::Number(_) | Value::Int(_) | Value::Float(_)) || v.as_str().is_some()
+    };
     let value = match value {
-        Some(Value::Number(n)) if matches!(field, Field::Heading) && valid_level(*n) => {
+        Some(Value::Number(n) | Value::Float(n))
+            if matches!(field, Field::Heading) && valid_level(*n) =>
+        {
+            Some(Operand::Level(*n as u32))
+        }
+        Some(Value::Int(n)) if matches!(field, Field::Heading) && valid_level(*n as f64) => {
             Some(Operand::Level(*n as u32))
         }
         Some(v) if string && !scalar(v) => {
@@ -58,7 +65,8 @@ pub(super) fn publish<const SELECT: u32>(
             None
         }
         Some(Value::Bool(b)) => Some(Operand::Bool(*b)),
-        Some(Value::Number(n)) => Some(Operand::Number(*n)),
+        Some(Value::Number(n) | Value::Float(n)) => Some(Operand::Number(*n)),
+        Some(Value::Int(n)) => Some(Operand::Number(*n as f64)),
         Some(v) => Some(Operand::Text(v.as_str().ok_or(CoreFault::TypeMismatch)?)),
         None => None,
     };
@@ -82,7 +90,13 @@ pub(super) fn publish<const SELECT: u32>(
 /// a finite whole number its 64 bits hold.
 fn whole(value: &Value) -> bool {
     let in_bits = |n: f64| n >= i64::MIN as f64 && n < -(i64::MIN as f64);
-    matches!(value, Value::Number(n) if n.is_finite() && crate::vocab::f64_fract_is_zero(*n) && in_bits(*n))
+    match value {
+        Value::Int(_) => true,
+        Value::Number(n) | Value::Float(n) => {
+            n.is_finite() && crate::vocab::f64_fract_is_zero(*n) && in_bits(*n)
+        }
+        _ => false,
+    }
 }
 
 /// Whether a literal level is one the scene's row holds.

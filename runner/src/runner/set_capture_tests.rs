@@ -88,6 +88,8 @@ fn described(field: &Field) -> String {
     match field {
         Field::Text(s) => format!("{s:?}"),
         Field::Number(n) => n.to_string(),
+        Field::Int(n) => n.to_string(),
+        Field::Float(n) => n.to_string(),
         Field::Bool(b) => b.to_string(),
     }
 }

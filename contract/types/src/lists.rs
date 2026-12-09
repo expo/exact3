@@ -78,7 +78,19 @@ fn infer_length(
     };
     let t = infer(x, scope, shapes)?;
     let (field, ty) = match &t {
-        Ty::String | Ty::Enum(_) | Ty::List(_) | Ty::BoundedList(_, _) => (false, Ty::Number),
+        Ty::String | Ty::Enum(_) => {
+            if shapes.is_slate {
+                return err(
+                    "H018",
+                    "bare `.length` is forbidden on `string` in Contract Slate (`LLP 1229.001` D3): use `.scalars` (Unicode scalar count) or `.utf16Length` (host/IME seam)",
+                    span,
+                );
+            }
+            (false, Ty::Number)
+        }
+        Ty::List(_) | Ty::BoundedList(_, _) => {
+            (false, if shapes.is_slate { Ty::Int } else { Ty::Number })
+        }
         Ty::Record(shape) => match shapes.field(shape, "length") {
             Some((_, ty)) => (true, ty.clone()),
             None => {
@@ -186,17 +198,26 @@ fn infer_range(args: &[Expr], span: Span, scope: &Scope, shapes: &Shapes) -> Res
         );
     };
     let t = infer(n, scope, shapes)?;
-    if t != Ty::Number {
+    let want_range_ty = if shapes.is_slate { Ty::Int } else { Ty::Number };
+    if t != want_range_ty && t != Ty::Unknown {
         return err(
             "type-argument",
-            format!("argument 1 of `range` expects `number`, given `{t}`"),
+            format!("argument 1 of `range` expects `{want_range_ty}`, given `{t}`"),
             n.span(),
         );
     }
     let literal = match n {
         Expr::Number(v, _) => Some(*v),
+        Expr::Call(cname, cargs, _) if cname == "__i53" => match cargs.first() {
+            Some(Expr::Number(v, _)) => Some(*v),
+            _ => None,
+        },
         Expr::Unary(UnOp::Neg, inner, _) => match &**inner {
             Expr::Number(v, _) => Some(-v),
+            Expr::Call(cname, cargs, _) if cname == "__i53" => match cargs.first() {
+                Some(Expr::Number(v, _)) => Some(-v),
+                _ => None,
+            },
             _ => None,
         },
         _ => None,
@@ -213,7 +234,7 @@ fn infer_range(args: &[Expr], span: Span, scope: &Scope, shapes: &Shapes) -> Res
     } else {
         None
     };
-    Ok(list_with_bound(Box::new(Ty::Number), maximum))
+    Ok(list_with_bound(Box::new(want_range_ty), maximum))
 }
 
 /// `concat(T[], T[])`, `slice(string | T[], number, number?)`
@@ -318,10 +339,11 @@ fn infer_built(
             }
         }
         Stdlib::Slice => {
+            let want_idx = if shapes.is_slate { Ty::Int } else { Ty::Number };
             for (i, arg) in args.iter().enumerate().skip(1) {
                 let t = infer(arg, scope, shapes)?;
-                if t != Ty::Number {
-                    return argument(i, "number", &t);
+                if t != want_idx && t != Ty::Unknown {
+                    return argument(i, &want_idx.to_string(), &t);
                 }
             }
             match first {
@@ -342,7 +364,11 @@ fn infer_built(
         _ => {
             let second = infer(&args[1], scope, shapes)?;
             let found = if f == Stdlib::IndexOf {
-                Ty::Number
+                if shapes.is_slate {
+                    Ty::Int
+                } else {
+                    Ty::Number
+                }
             } else {
                 Ty::Bool
             };
@@ -350,7 +376,9 @@ fn infer_built(
                 Ty::String | Ty::Enum(_) if second.is_string() => Ok(found),
                 Ty::String | Ty::Enum(_) => argument(1, "string", &second),
                 Ty::List(item) | Ty::BoundedList(item, _) => match item.unify(&second) {
-                    Some(Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool) => {
+                    Some(
+                        Ty::String | Ty::Enum(_) | Ty::Number | Ty::Int | Ty::Float | Ty::Bool,
+                    ) => {
                         // A literal searched for, or searched in, is a
                         // member of the enum on the other side.
                         crate::enums::compare_literal(item, &args[1], shapes)?;
@@ -437,7 +465,7 @@ pub(crate) fn infer_call(
     if f == Stdlib::Join {
         if !matches!(
             item,
-            Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool | Ty::Unknown
+            Ty::String | Ty::Enum(_) | Ty::Number | Ty::Int | Ty::Float | Ty::Bool | Ty::Unknown
         ) {
             return err(
                 "type-argument",
@@ -532,10 +560,15 @@ pub(crate) fn callback<'a>(
         );
     }
     let mut inner = scope.clone();
+    let idx_ty = if scope.is_slate() {
+        Ty::Int
+    } else {
+        Ty::Number
+    };
     inner.push(
         params
             .iter()
-            .zip([item, Ty::Number])
+            .zip([item, idx_ty])
             .map(|(p, t)| (p.clone(), Ref::Local(0), t))
             .collect(),
     );
@@ -576,7 +609,10 @@ fn infer_sort_by(
     };
     let (body, inner) = callback("sortBy", &args[1], item, scope)?;
     let key = infer(body, &inner, shapes)?;
-    if !matches!(key, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Unknown) {
+    if !matches!(
+        key,
+        Ty::Number | Ty::Int | Ty::Float | Ty::String | Ty::Enum(_) | Ty::Unknown
+    ) {
         if matches!(key, Ty::Id(..)) {
             return err(
                 "type-id-op",

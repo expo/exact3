@@ -300,6 +300,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         members,
         // Decided by the loader once the component is whole.
         deferred: _,
+        is_slate: _,
     } = file;
     if let Some(collections) = &mut names.collections {
         for decl in &mut collections.declarations {
@@ -470,6 +471,7 @@ impl Rewriter<'_> {
             params: _,
             anatomy: _,
             members,
+            mount_hooks: _,
             span,
         } = c;
         if declared {

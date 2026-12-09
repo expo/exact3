@@ -99,11 +99,12 @@ impl Parser<'_> {
             match word.as_str() {
                 "string" => IdCarrier::String,
                 "number" => IdCarrier::Number,
+                "int" => IdCarrier::Int,
                 _ => {
                     return Err(SyntaxError {
                         id: "syntax-id-carrier",
                         message: format!(
-                            "`Id` carrier must be `string` or `number`, found `{word}`"
+                            "`Id` carrier must be `string`, `int`, or `number`, found `{word}`"
                         ),
                         span: at,
                     });

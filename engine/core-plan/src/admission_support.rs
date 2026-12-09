@@ -17,9 +17,12 @@ pub fn needs_data(plan: &Plan) -> bool {
     !plan.resources.is_empty() || !plan.fetches.is_empty()
 }
 
-/// The work book is also needed when a decoded action sends to an app source.
+/// The work book is also needed when a decoded action sends to an app source or uses Slate async tables.
 pub fn uses_data(plan: &Plan, used: &Counts) -> bool {
-    needs_data(plan) || used.contains_key("opcode.Send")
+    needs_data(plan)
+        || used.contains_key("opcode.Send")
+        || !plan.mutation_policies.is_empty()
+        || !plan.load_settlements.is_empty()
 }
 
 /// Compile a complete admitted stateless plan to the core wire format with the

@@ -30,7 +30,7 @@ impl<'a> Body<'a> {
         let app_id_len = reader.count()?;
         reader.bytes(app_id_len)?;
         let header_mask = reader.u8()?;
-        if (header_mask & !HEADER_MASK_ALLOWED) != 0 {
+        if (header_mask & !(HEADER_MASK_ALLOWED | crate::HEADER_EXT_FEATURES)) != 0 {
             return Err(PlanError::BadReference {
                 table: "header",
                 row: 0,
@@ -51,6 +51,28 @@ impl<'a> Body<'a> {
                     header_slots[slot] = word(field, 0);
                 }
             }
+        }
+        if (header_mask & crate::HEADER_EXT_FEATURES) != 0 {
+            // Skip EXT_FEATURES block (full validation happens in `Plan::decode`):
+            // req_tables (u128), 3 word-counted bitsets (<= 4 u64 words each),
+            // and opt_count * (tid: u8 + digest: u64).
+            reader.bytes(16)?;
+            for _ in 0..3 {
+                let words = reader.u8()? as usize;
+                if words > 4 {
+                    return Err(PlanError::BadReference {
+                        table: "header",
+                        row: 0,
+                        field: "ext_features",
+                    });
+                }
+                reader.bytes(words * 8)?;
+            }
+            let opt_count = reader.u8()? as usize;
+            if opt_count > 128 {
+                return Err(PlanError::BadCount(opt_count as u32));
+            }
+            reader.bytes(opt_count * 9)?;
         }
         let pool_mask = reader.u8()?;
         if (pool_mask & !0x07) != 0 {
@@ -195,7 +217,9 @@ impl<'a> Body<'a> {
                     .row(FIELDS, id.0)
                     .and_then(|k| self.row(TYPES, word(k, FIELDS_TY)))
                     .is_some_and(|ty| {
-                        let num = decl.served.is_some() && ty[TYPES_KIND] == TypeKind::Number as u8;
+                        let num = decl.served.is_some()
+                            && (ty[TYPES_KIND] == TypeKind::Number as u8
+                                || ty[TYPES_KIND] == TypeKind::Int as u8);
                         (ty[TYPES_KIND] == TypeKind::String as u8 || num)
                             && word(ty, TYPES_FIELDS + 4) == 0
                     })
@@ -222,7 +246,13 @@ impl<'a> Body<'a> {
             if !field.0.checked_sub(first_field).is_some_and(|i| {
                 i < field_count && decl.entities.get(i as usize).is_some_and(String::is_empty)
             }) || !ty.is_some_and(|ty| {
-                [TypeKind::String as u8, TypeKind::Number as u8].contains(&ty[TYPES_KIND])
+                [
+                    TypeKind::String as u8,
+                    TypeKind::Number as u8,
+                    TypeKind::Int as u8,
+                    TypeKind::Float as u8,
+                ]
+                .contains(&ty[TYPES_KIND])
                     && word(ty, TYPES_FIELDS + 4) == 0
             }) {
                 return Err(bad(Refusal::Order));

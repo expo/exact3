@@ -292,6 +292,9 @@ impl Cx<'_, '_> {
                 }
             }
             Stmt::Command { name, args, span } => {
+                if crate::slate::is_slate_command(name) {
+                    return Ok(());
+                }
                 if let Some(write) = shapes.collections.as_ref().and_then(|c| c.writes.get(span)) {
                     return super::collections::check_write(
                         write,

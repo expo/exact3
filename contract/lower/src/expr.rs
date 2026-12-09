@@ -251,6 +251,9 @@ fn emit(
             }
             Some((Ref::Index(d), t)) => {
                 asm.load_index(d as u16);
+                if *t == Ty::Int {
+                    asm.float_to_int(0);
+                }
                 t.clone()
             }
             Some((Ref::Bound(d), t)) => {
@@ -318,8 +321,16 @@ fn emit(
         }
         Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, scope, locals),
         Expr::Unary(op, inner, _) => {
-            compile(l, asm, inner, scope, locals)?;
+            let t = compile(l, asm, inner, scope, locals)?;
             match op {
+                UnOp::Neg if t == Ty::Int => {
+                    asm.simple(Opcode::I53Neg);
+                    Ty::Int
+                }
+                UnOp::Neg if t == Ty::Float => {
+                    asm.simple(Opcode::Neg);
+                    Ty::Float
+                }
                 UnOp::Neg => {
                     asm.simple(Opcode::Neg);
                     Ty::Number
@@ -471,6 +482,10 @@ fn compile_call(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
+    if let Some(res) = crate::slate_meta::compile_intrinsic(l, asm, name, args, span, scope, locals)
+    {
+        return res;
+    }
     if let (contract_syntax::COMPOSITE_KEY, [first, second]) = (name, args) {
         let colon = l.b.str(":");
         let fields = [first, second];
@@ -659,6 +674,10 @@ fn compile_call(
             asm.field(field_operand(index, "length", span)?);
             return Ok(ty);
         }
+        if l.types.shapes.is_slate {
+            asm.call(Stdlib::ListLength);
+            return Ok(Ty::Int);
+        }
         asm.call(f);
         return Ok(Ty::Number);
     }
@@ -683,11 +702,36 @@ fn compile_call(
         l.push_format_locale(asm)?;
     }
     asm.call(f);
+    if f == Stdlib::IndexOf && l.types.shapes.is_slate {
+        asm.float_to_int(0);
+        return Ok(Ty::Int);
+    }
     Ok(match (f, given.first(), given.get(1)) {
         // `first(T[])` is `option<T>` (LLP 1054.000 C4).
         (Stdlib::First | Stdlib::At, Some(Ty::List(item) | Ty::BoundedList(item, _)), _) => {
             Ty::Option(item.clone())
         }
+        (
+            Stdlib::Scalars
+            | Stdlib::Utf16Length
+            | Stdlib::Utf8Bytes
+            | Stdlib::ScalarToUtf16
+            | Stdlib::Utf16ToScalar
+            | Stdlib::ListLength,
+            ..,
+        ) if l.types.shapes.is_slate => Ty::Int,
+        (Stdlib::Min | Stdlib::Max | Stdlib::Clamp, Some(t), _) => t.clone(),
+        (
+            Stdlib::Floor
+            | Stdlib::Ceil
+            | Stdlib::Round
+            | Stdlib::Sin
+            | Stdlib::Cos
+            | Stdlib::PerformanceNow,
+            ..,
+        ) if l.types.shapes.is_slate => Ty::Float,
+        (Stdlib::ParseNumber, ..) if l.types.shapes.is_slate => Ty::Option(Box::new(Ty::Float)),
+        (Stdlib::Range, ..) if l.types.shapes.is_slate => Ty::List(Box::new(Ty::Int)),
         // A list's own type, or text's (LLP 1088 §9.1).
         (Stdlib::Concat, Some(a), Some(b)) => {
             concat_type(a, b, l.types.shapes.tracks_list_maxima())
@@ -756,8 +800,28 @@ fn compile_binary(
             {
                 asm.call(Stdlib::ToString);
             }
+            if l.types.shapes.is_slate
+                && ta.is_string()
+                && tb.is_string()
+                && matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+            {
+                let kind = match op {
+                    BinOp::Lt => 0,
+                    BinOp::Le => 1,
+                    BinOp::Gt => 2,
+                    _ => 3,
+                };
+                asm.string_scalar_compare(kind);
+                return Ok(Ty::Bool);
+            }
+            let is_int = ta == Ty::Int && tb == Ty::Int;
             asm.simple(match op {
                 BinOp::Add if ta.is_string() => Opcode::Concat,
+                BinOp::Add if is_int => Opcode::I53Add,
+                BinOp::Sub if is_int => Opcode::I53Sub,
+                BinOp::Mul if is_int => Opcode::I53Mul,
+                BinOp::Div if is_int => Opcode::I53Div,
+                BinOp::Rem if is_int => Opcode::I53Rem,
                 BinOp::Add => Opcode::Add,
                 BinOp::Sub => Opcode::Sub,
                 BinOp::Mul => Opcode::Mul,
@@ -773,6 +837,12 @@ fn compile_binary(
             });
             Ok(match op {
                 BinOp::Add if ta.is_string() && tb.is_string() => Ty::String,
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem if is_int => Ty::Int,
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+                    if ta == Ty::Float && tb == Ty::Float =>
+                {
+                    Ty::Float
+                }
                 BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
                     if ta == Ty::Number && tb == Ty::Number =>
                 {
@@ -1035,10 +1105,15 @@ fn callback_body(
     let base = crate::next_local(locals, *span)?;
     crate::next_local(locals, *span)?;
     let mut inner = scope.clone();
+    let idx_ty = if l.types.shapes.is_slate {
+        Ty::Int
+    } else {
+        Ty::Number
+    };
     inner.push(
         params
             .iter()
-            .zip([item, Ty::Number])
+            .zip([item, idx_ty])
             .enumerate()
             .map(|(i, (p, t))| (p.clone(), Ref::Local(u32::from(base) + i as u32), t))
             .collect(),

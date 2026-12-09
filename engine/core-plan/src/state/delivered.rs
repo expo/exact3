@@ -299,6 +299,20 @@ impl Door<'_> {
     }
 }
 
+/// The decoded list answer hidden behind [`Session::show`]'s sentinel `Err` so the
+/// door does not re-scan the list; `None` when `answer` is already the real outcome.
+#[inline(always)]
+pub(super) fn landed_answer<const SELECT: u32>(
+    plan: &Plan,
+    state: &State,
+    answer: &Answer,
+) -> Option<Answer> {
+    if SELECT & DELIVERED == 0 || answer.is_ok() {
+        return None;
+    }
+    Landing::of(state.landing(plan)).map(|l| Ok(Value::List(l.reply.clone())))
+}
+
 /// How a reply is staged.
 type Stage = fn(
     &Plan,

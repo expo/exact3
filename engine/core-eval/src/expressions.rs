@@ -85,7 +85,9 @@ fn arithmetic(
             f.stack.push(Value::Number(binary(a, b)));
             Ok(())
         }
-        (Value::Float(a), Value::Float(b)) => {
+        (Value::Float(a), Value::Float(b))
+        | (Value::Float(a), Value::Number(b))
+        | (Value::Number(a), Value::Float(b)) => {
             let out = exact_plan::numeric::canonical_f64(binary(a, b))
                 .ok_or(Trap::NumericFault { pc: s.pc })?;
             f.stack.push(Value::Float(out));
@@ -205,8 +207,16 @@ pub(crate) fn compare(a: &Value, b: &Value, bits: bool) -> Option<bool> {
         (Value::Number(a), Value::Number(b)) if bits => a.to_bits() == b.to_bits(),
         (Value::Number(a), Value::Number(b)) => a == b,
         (Value::Int(a), Value::Int(b)) => a == b,
-        (Value::Float(a), Value::Float(b)) if bits => a.to_bits() == b.to_bits(),
-        (Value::Float(a), Value::Float(b)) => a == b,
+        (Value::Float(a), Value::Float(b))
+        | (Value::Float(a), Value::Number(b))
+        | (Value::Number(a), Value::Float(b))
+            if bits =>
+        {
+            a.to_bits() == b.to_bits()
+        }
+        (Value::Float(a), Value::Float(b))
+        | (Value::Float(a), Value::Number(b))
+        | (Value::Number(a), Value::Float(b)) => a == b,
         // One allocation holds the same bits; equality must still read a NaN.
         (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b))
             if bits && exact_plan::Items::ptr_eq(a, b) =>
@@ -336,7 +346,10 @@ fn ordered(
     let right = f.pop(s.pc)?;
     let left = f.pop(s.pc)?;
     let holds = match (&left, &right) {
-        (Value::Number(a), Value::Number(b)) | (Value::Float(a), Value::Float(b)) => numbers(a, b),
+        (Value::Number(a), Value::Number(b))
+        | (Value::Float(a), Value::Float(b))
+        | (Value::Float(a), Value::Number(b))
+        | (Value::Number(a), Value::Float(b)) => numbers(a, b),
         (Value::Int(a), Value::Int(b)) => texts(a.cmp(b)),
         _ => {
             let a = left.as_str().ok_or(s.mismatch(op))?;

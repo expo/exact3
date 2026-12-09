@@ -97,6 +97,8 @@ pub struct Expanded {
     pub thunks: Vec<Thunk>,
     /// For each of `root.states`, what owns it.
     pub owners: Vec<Owner>,
+    /// For each of `root.mount_hooks`, what owns it (`Owner::Root` or `Owner::Arm`).
+    pub mount_hook_owners: Vec<Owner>,
     /// Every component instantiation, in the order the inliner expanded
     /// them; entry 0 is the root (LLP 1035.005 D3). An element's
     /// `instance` and the two vectors below index it.
@@ -413,6 +415,7 @@ fn expand_prepared(
         params: source.params.clone(),
         anatomy: source.anatomy.clone(),
         members: Default::default(),
+        mount_hooks: source.mount_hooks.clone(),
         span: source.span,
     };
     // A child's device facts are the root's resources, one a component.
@@ -476,6 +479,7 @@ fn expand_prepared(
         extra_actions: Vec::new(),
         extra_resources: Vec::new(),
         extra_mutations: Vec::new(),
+        extra_mount_hooks: Vec::new(),
         owned: Vec::new(),
         requests: BTreeMap::new(),
         route_entry: None,
@@ -532,6 +536,11 @@ fn expand_prepared(
     }
     root.resources.extend(ctx.extra_resources);
     root.mutations.extend(ctx.extra_mutations);
+    let mut mount_hook_owners = vec![Owner::Root; root.mount_hooks.len()];
+    for (act, owner, at) in ctx.extra_mount_hooks {
+        root.mount_hooks.push((act, at));
+        mount_hook_owners.push(owner);
+    }
     calls::resolve(&mut root.actions, &records, file, &mut ctx.errors);
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
     let errors = ctx.errors;
@@ -539,6 +548,7 @@ fn expand_prepared(
         root,
         thunks: ctx.thunks,
         owners,
+        mount_hook_owners,
         instances: ctx.instances,
         region_instances: ctx.region_instances,
         state_instances,
@@ -597,6 +607,8 @@ struct Ctx<'a> {
     extra_resources: Vec<ResourceDecl>,
     /// Component-owned `mutation`s lifted into the root (`owned`).
     extra_mutations: Vec<MutationDecl>,
+    /// Child `on mount:` hooks lifted into the root with their owning arm.
+    extra_mount_hooks: Vec<(String, Owner, crate::Span)>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.

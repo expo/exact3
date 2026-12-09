@@ -199,7 +199,12 @@ pub fn string(s: &str) -> String {
 /// A type as a `Contract.Ty`.
 pub fn ty(t: &Ty) -> String {
     match t {
-        Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number) => ".number".into(),
+        Ty::Number
+        | Ty::Int
+        | Ty::Float
+        | Ty::Id(_, contract_syntax::IdCarrier::Number | contract_syntax::IdCarrier::Int) => {
+            ".number".into()
+        }
         Ty::String | Ty::Enum(_) | Ty::Id(_, contract_syntax::IdCarrier::String) => {
             ".string".into()
         }
@@ -215,7 +220,10 @@ pub fn ty(t: &Ty) -> String {
 /// Deterministic Lean zero expression for inactive payload enum fields.
 fn lean_zero(t: &Ty, shapes: &contract_types::Shapes) -> String {
     match t {
-        Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number) => {
+        Ty::Number
+        | Ty::Int
+        | Ty::Float
+        | Ty::Id(_, contract_syntax::IdCarrier::Number | contract_syntax::IdCarrier::Int) => {
             "(.num 0x0000000000000000)".into()
         }
         Ty::String | Ty::Id(_, contract_syntax::IdCarrier::String) => "(.str \"\")".into(),

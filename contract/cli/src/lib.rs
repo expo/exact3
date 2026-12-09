@@ -391,7 +391,7 @@ fn vars(file: &mut contract_syntax::File) -> Result<Vec<CompileError>, CompileEr
 /// `use … from "./file.contract"` in it cannot be resolved: compile a file
 /// that uses others with [`compile_path`].
 pub fn compile(src: &str) -> Result<Plan, CompileError> {
-    if slate_bridge::should_compile_direct_pic(None, src) {
+    if slate_bridge::should_compile_direct_pic_source(src) {
         return slate_bridge::compile_source(src);
     }
     let mut file = if contract_slate::is_slate_source(src) {

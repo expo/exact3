@@ -38,7 +38,7 @@ pub(crate) fn compile_format_id(
         return err("lower-format-id", "`formatId` takes one `Id<T>`", span);
     };
     let have = compile(l, asm, arg, scope, locals)?;
-    if matches!(have, Ty::Id(_, IdCarrier::Number)) {
+    if matches!(have, Ty::Id(_, IdCarrier::Number | IdCarrier::Int)) {
         asm.call(Stdlib::ToString);
     }
     Ok(Ty::String)
@@ -64,6 +64,12 @@ pub(crate) fn enum_ty_id(l: &mut Lowerer<'_>, name: &str) -> Result<TypesId, Low
 pub(crate) fn emit_zero(l: &mut Lowerer<'_>, asm: &mut Asm, ty: &Ty) -> Result<(), LowerError> {
     match ty {
         Ty::Number | Ty::Id(_, IdCarrier::Number) => {
+            asm.number(0.0);
+        }
+        Ty::Int | Ty::Id(_, IdCarrier::Int) => {
+            asm.int(0);
+        }
+        Ty::Float => {
             asm.number(0.0);
         }
         Ty::String | Ty::Id(_, IdCarrier::String) => {

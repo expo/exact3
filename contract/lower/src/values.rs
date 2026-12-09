@@ -123,6 +123,10 @@ fn spacing_tree(e: &Expr) -> bool {
 pub(crate) fn numeric_literal(e: &Expr) -> Option<f64> {
     match e {
         Expr::Number(n, _) => Some(*n),
+        Expr::Call(name, args, _) if name == "__i53" || name == "__f64" => match args.first() {
+            Some(Expr::Number(n, _)) => Some(*n),
+            _ => None,
+        },
         Expr::Unary(UnOp::Neg, inner, _) => numeric_literal(inner).map(|n| -n),
         _ => None,
     }
@@ -639,7 +643,7 @@ fn style_value(
         // @ref LLP 1064 D1 — a shadow is text; a number is no shadow.
         if rows.contains(&StyleId::BoxShadow)
             && (numeric_literal(value).is_some()
-                || (std::ptr::eq(value, &a.value) && matches!(ty, Ty::Number)))
+                || (std::ptr::eq(value, &a.value) && ty.is_numeric()))
         {
             return err(
                 "lower-attr-type",
@@ -749,7 +753,8 @@ fn style_value(
                 }
             }
             None if std::ptr::eq(value, &a.value)
-                && !matches!(ty, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Unknown) =>
+                && !ty.is_numeric()
+                && !matches!(ty, Ty::String | Ty::Enum(_) | Ty::Unknown) =>
             {
                 return err(
                     "lower-attr-type",
@@ -1187,7 +1192,10 @@ pub(crate) fn check_prop_value(
         (_, Ty::Unknown)
             | (tags::PropTy::Str, Ty::String | Ty::Enum(_))
             | (tags::PropTy::Bool, Ty::Bool)
-            | (tags::PropTy::Int | tags::PropTy::Float, Ty::Number)
+            | (
+                tags::PropTy::Int | tags::PropTy::Float,
+                Ty::Number | Ty::Int | Ty::Float
+            )
     );
     if !ok && prop == PropId::Datetime {
         return err(
@@ -1210,7 +1218,7 @@ pub(crate) fn check_prop_value(
                 },
                 ty,
                 // A number or bool shown as text is interpolated.
-                if want == tags::PropTy::Str && matches!(ty, Ty::Number | Ty::Bool) {
+                if want == tags::PropTy::Str && (ty.is_numeric() || *ty == Ty::Bool) {
                     ": interpolate it in a template, `${…}`, or write `x.toString()`"
                 } else {
                     ""

@@ -286,11 +286,13 @@ pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeE
             (exact_kernel::PropKind::Str, v @ exact_plan::str_value!()) => {
                 PropValue::Str(v.text().into())
             }
-            (exact_kernel::PropKind::Str, Value::Number(n)) => {
+            (exact_kernel::PropKind::Str, Value::Number(n) | Value::Float(n)) => {
                 PropValue::Str(crate::stdlib::format_number(*n).into())
             }
+            (exact_kernel::PropKind::Str, Value::Int(i)) => PropValue::Str(i.to_string().into()),
             (exact_kernel::PropKind::Bool, Value::Bool(b)) => PropValue::Bool(*b),
-            (exact_kernel::PropKind::Int, Value::Number(n))
+            (exact_kernel::PropKind::Int, Value::Int(i)) => PropValue::Int(*i),
+            (exact_kernel::PropKind::Int, Value::Number(n) | Value::Float(n))
                 if n.is_finite()
                     && n.fract() == 0.0
                     && *n >= i64::MIN as f64
@@ -298,7 +300,10 @@ pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeE
             {
                 PropValue::Int(*n as i64)
             }
-            (exact_kernel::PropKind::Float, Value::Number(n)) => PropValue::Float(*n),
+            (exact_kernel::PropKind::Float, Value::Number(n) | Value::Float(n)) => {
+                PropValue::Float(*n)
+            }
+            (exact_kernel::PropKind::Float, Value::Int(i)) => PropValue::Float(*i as f64),
             _ => return Err(mismatch()),
         }
     };

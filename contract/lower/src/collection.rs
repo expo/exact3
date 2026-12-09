@@ -82,7 +82,7 @@ impl Lowerer<'_> {
         let key = |t: &Ty| {
             matches!(
                 t,
-                Ty::String | Ty::Number | Ty::Bool | Ty::Enum(_) | Ty::Unknown
+                Ty::String | Ty::Number | Ty::Int | Ty::Bool | Ty::Enum(_) | Ty::Unknown
             )
         };
         let keys = match &ty {
@@ -271,7 +271,7 @@ impl Lowerer<'_> {
         let shapes = &self.types.shapes;
         let kind = |t: &Ty| match t {
             Ty::String | Ty::Enum(_) => Some("string"),
-            Ty::Number => Some("number"),
+            Ty::Number | Ty::Int => Some("number"),
             Ty::Bool => Some("bool"),
             _ => None,
         };
@@ -307,10 +307,10 @@ impl Lowerer<'_> {
                 self.points(yes, scope, positive) && self.points(no, scope, positive)
             }
             (None, Expr::Str(..) | Expr::Bool(..)) => false,
-            (None, value) => matches!(
-                contract_types::infer(value, scope, &self.types.shapes),
-                Ok(Ty::Number) | Err(_)
-            ),
+            (None, value) => match contract_types::infer(value, scope, &self.types.shapes) {
+                Ok(t) => t.is_numeric(),
+                Err(_) => true,
+            },
         }
     }
 
@@ -485,7 +485,7 @@ impl Lowerer<'_> {
                 self.inset_value(a, no, scope)
             }
             _ => match contract_types::infer(value, scope, &self.types.shapes) {
-                Ok(Ty::Number) => Ok(()),
+                Ok(t) if t.is_numeric() => Ok(()),
                 // The value's own binding names a type error.
                 Err(_) => Ok(()),
                 Ok(_) => err("lower-collection-flow", format!("a computed `{}` on a virtualized list is a number (points): a computed string could be a percentage, which the list's windowing does not follow; choose between literal lengths instead", a.name), a.span),

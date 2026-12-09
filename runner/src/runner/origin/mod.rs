@@ -150,6 +150,8 @@ pub struct Op {
 pub enum Field {
     Text(String),
     Number(f64),
+    Int(i64),
+    Float(f64),
     Bool(bool),
 }
 
@@ -160,6 +162,8 @@ impl Field {
         match self {
             Field::Text(s) => Value::str(s),
             Field::Number(n) => Value::Number(*n),
+            Field::Int(n) => Value::Int(*n),
+            Field::Float(n) => Value::Float(*n),
             Field::Bool(b) => Value::Bool(*b),
         }
     }
@@ -543,6 +547,8 @@ impl<'v> RowKey<'v> {
     fn from_value(value: &'v Value) -> Option<Self> {
         match value {
             Value::Number(n) => Some(Self::Number(*n)),
+            Value::Int(n) => Some(Self::Number(*n as f64)),
+            Value::Float(n) => Some(Self::Number(*n)),
             value => value.as_str().map(Self::Text),
         }
     }

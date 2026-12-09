@@ -46,6 +46,8 @@ impl Shapes {
                 TypeExpr::Named(n, span) => {
                     break match n.as_str() {
                         "number" => Ty::Number,
+                        "int" => Ty::Int,
+                        "float" => Ty::Float,
                         "string" => Ty::String,
                         "bool" => Ty::Bool,
                         "unit" => Ty::Unit,

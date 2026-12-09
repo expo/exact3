@@ -102,6 +102,7 @@ mod shape_types;
 mod sharing;
 mod shorthands;
 mod sites;
+mod slate_meta;
 mod sounds;
 mod spelling;
 mod states;
@@ -198,8 +199,7 @@ use exact_kernel::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{
-    ArmsId, BindingKind, BindingsRow, Code, EventKind, NodesId, Plan, StacksId, TypeKind, TypesId,
-    Value,
+    ArmsId, BindingKind, BindingsRow, Code, EventKind, NodesId, Plan, StacksId, TypesId, Value,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -351,6 +351,7 @@ pub(crate) struct Lowerer<'a> {
     route_arm_name: Option<String>,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
+    pub(crate) return_flag: Option<u16>,
     pub(crate) components: components::Compiled<'a>,
 }
 
@@ -466,6 +467,7 @@ fn lower_with_sites(
         route_arm_name: None,
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
+        return_flag: None,
         arm_scopes: BTreeMap::new(),
         font_stacks: BTreeMap::new(),
         declared_fonts: BTreeMap::new(),
@@ -692,7 +694,7 @@ fn lower_body<'a>(
         if let Some(origin) = &mut l.origin {
             origin.set_action(l.actions[i]);
         }
-        l.block(&mut asm, &a.body, &inner, &mut locals)?;
+        l.action_body(&mut asm, &a.body, &inner, &mut locals, a.span)?;
         let code = l.b.code(asm);
         if let Some(sites) = &mut l.sites {
             for (pc, _) in &mut sites.writes[first..] {
@@ -708,9 +710,11 @@ fn lower_body<'a>(
             contract_syntax::MutationMode::Parallel => exact_plan::MutationMode::Parallel,
         };
         l.b.set_mutation_mode(l.mutations[i], mode);
-        if let Some((name, _)) = &m.then {
-            let action = l.actions[l.action_names[name.as_str()]];
-            l.b.set_mutation_then(l.mutations[i], action);
+        if m.slate_policy.is_none() {
+            if let Some((name, _)) = &m.then {
+                let action = l.actions[l.action_names[name.as_str()]];
+                l.b.set_mutation_then(l.mutations[i], action);
+            }
         }
     }
     // Each module event the root hears, and the action it runs (LLP 1133.004 D6).
@@ -829,6 +833,7 @@ fn lower_body<'a>(
         }
     }
     l.lower_component_bodies()?;
+    l.emit_slate_meta(ex, &scope)?;
     l.bake_texts()?;
     // A refusal said after the elements' (none yet): never a plan beside it.
     if !l.errors.is_empty() {
@@ -842,50 +847,6 @@ fn lower_body<'a>(
 }
 
 impl<'a> Lowerer<'a> {
-    /// The plan type id for a checked type.
-    pub(crate) fn ty_id(&mut self, t: &Ty) -> Result<TypesId, LowerError> {
-        Ok(match t {
-            Ty::Number => self.b.primitive(TypeKind::Number),
-            Ty::String => self.b.primitive(TypeKind::String),
-            Ty::Enum(values) => self.b.string_enum(values),
-            Ty::Id(_, contract_syntax::IdCarrier::Number) => self.b.primitive(TypeKind::Number),
-            Ty::Id(_, contract_syntax::IdCarrier::String) => self.b.primitive(TypeKind::String),
-            Ty::TaggedEnum(name) => tagged_enums::enum_ty_id(self, name)?,
-            Ty::Bool => self.b.primitive(TypeKind::Bool),
-            Ty::Unit => self.b.primitive(TypeKind::Unit),
-            Ty::Option(inner) => {
-                let e = self.ty_id(inner)?;
-                self.b.option(e)
-            }
-            Ty::List(inner) | Ty::BoundedList(inner, _) => {
-                let e = self.ty_id(inner)?;
-                self.b
-                    .list_with_maximum(e, t.list_maximum().and_then(std::num::NonZeroU32::new))
-            }
-            Ty::Record(name) => {
-                if let Some(id) = self.ty_ids.get(name) {
-                    return Ok(*id);
-                }
-                let fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
-                let mut resolved = Vec::new();
-                for (fname, fty) in &fields {
-                    resolved.push((fname.clone(), self.ty_id(fty)?));
-                }
-                let refs: Vec<(&str, TypesId)> =
-                    resolved.iter().map(|(n, t)| (n.as_str(), *t)).collect();
-                let id = self.b.record(name, &refs);
-                self.ty_ids.insert(name.clone(), id);
-                id
-            }
-            Ty::Action(_) | Ty::Unknown => {
-                return err(
-                    "lower-unlowerable-type",
-                    format!("`{t}` has no plan type"),
-                    Span::default(),
-                )
-            }
-        })
-    }
     /// A tag's fixed row value as a constant body, built once per compile.
     fn fixed(&mut self, style: bool, value: &'static str) -> Code {
         if let Some(code) = self.fixed.get(&(style, value)) {
@@ -938,10 +899,11 @@ impl<'a> Lowerer<'a> {
         svg_limit: Option<keyframes::Limit>,
     ) -> Result<(), LowerError> {
         match n {
-            Node::Element { .. } => {
+            Node::Element { attrs, .. } => {
                 let step = self
                     .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
                     .map_err(|e| native::name_the_fix(n, e))?;
+                let ws_pushed = self.push_with_style_overrides(attrs);
                 self.svg_depth += step.enters as u32;
                 let parent_positioned =
                     std::mem::replace(&mut self.parent_positioned, step.positioned);
@@ -975,6 +937,9 @@ impl<'a> Lowerer<'a> {
                     locals,
                     Some(step.tag),
                 );
+                if ws_pushed {
+                    self.inherited_styles.pop();
+                }
                 self.route_entry_var = route_entry_var;
                 self.site_parent = site_parent;
                 self.in_dl_group = in_dl_group;

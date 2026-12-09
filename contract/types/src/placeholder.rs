@@ -17,9 +17,12 @@ pub const EMPTY: &str = "empty";
 pub fn zero(ty: &Ty, shapes: &Shapes) -> Option<Value> {
     Some(match ty {
         Ty::Number => Value::Number(0.0),
+        Ty::Int => Value::Int(0),
+        Ty::Float => Value::Float(0.0),
         Ty::String => Value::str(""),
         Ty::Enum(values) => Value::str(values.first()?),
         Ty::Id(_, contract_syntax::IdCarrier::Number) => Value::Number(0.0),
+        Ty::Id(_, contract_syntax::IdCarrier::Int) => Value::Int(0),
         Ty::Id(_, contract_syntax::IdCarrier::String) => Value::str(""),
         Ty::TaggedEnum(name) => Value::record(
             shapes
@@ -158,6 +161,32 @@ fn constant(
     };
     match (ty, e) {
         (Ty::Number, Expr::Number(n, _)) => Some(Value::Number(*n)),
+        (Ty::Int, Expr::Call(name, args, _)) if name == "__i53" => match args.first() {
+            Some(Expr::Number(n, _)) => Value::int(*n as i64),
+            _ => None,
+        },
+        (Ty::Int, Expr::Unary(UnOp::Neg, inner, _)) => match &**inner {
+            Expr::Call(name, args, _) if name == "__i53" => match args.first() {
+                Some(Expr::Number(n, _)) => Value::int(-(*n as i64)),
+                _ => None,
+            },
+            Expr::Number(n, _) => Value::int(-(*n as i64)),
+            _ => None,
+        },
+        (Ty::Int, Expr::Number(n, _)) if n.fract() == 0.0 => Value::int(*n as i64),
+        (Ty::Float, Expr::Call(name, args, _)) if name == "__f64" => match args.first() {
+            Some(Expr::Number(n, _)) => Value::float(*n),
+            _ => None,
+        },
+        (Ty::Float, Expr::Unary(UnOp::Neg, inner, _)) => match &**inner {
+            Expr::Call(name, args, _) if name == "__f64" => match args.first() {
+                Some(Expr::Number(n, _)) => Value::float(-*n),
+                _ => None,
+            },
+            Expr::Number(n, _) => Value::float(-*n),
+            _ => None,
+        },
+        (Ty::Float, Expr::Number(n, _)) => Value::float(*n),
         (Ty::Number, Expr::Unary(UnOp::Neg, inner, _)) if matches!(**inner, Expr::Number(..)) => {
             let Expr::Number(n, _) = **inner else {
                 unreachable!()

@@ -27,6 +27,35 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower a complete action (or inlined callee) body with an isolated structured
+    /// `returned: bool` local guard whenever it contains Slate `return` (`LLP 1229.005` D3.2).
+    pub(crate) fn action_body(
+        &mut self,
+        asm: &mut Asm,
+        stmts: &[Stmt],
+        scope: &Scope,
+        locals: &mut u16,
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let prev = self.return_flag;
+        if stmts_have_slate_return(stmts) {
+            asm.bool(false);
+            asm.bind_local();
+            let flag = crate::next_local(locals, span)?;
+            self.return_flag = Some(flag);
+            let res = self.block(asm, stmts, scope, locals);
+            self.return_flag = prev;
+            *locals -= 1;
+            asm.drop_local();
+            res
+        } else {
+            self.return_flag = None;
+            let res = self.block(asm, stmts, scope, locals);
+            self.return_flag = prev;
+            res
+        }
+    }
+
     /// Lower a block of statements in `scope`. Each `let` is evaluated once
     /// where it stands and read from the locals stack by the statements
     /// after it; the block drops its locals before control leaves it.
@@ -40,6 +69,19 @@ impl Lowerer<'_> {
         let mut scope = scope.clone();
         let mut bound = 0;
         for (i, stmt) in stmts.iter().enumerate() {
+            if let Stmt::Command { name, .. } = stmt {
+                if name == "__slate_return" {
+                    if let Some(flag) = self.return_flag {
+                        asm.bool(true);
+                        asm.store_local(flag);
+                    }
+                    break;
+                }
+                if name == "__slate_abort" {
+                    asm.abort_turn();
+                    break;
+                }
+            }
             if let Stmt::Let { name, expr, .. } = stmt {
                 let ty = expr::compile(self, asm, expr, &scope, locals)?;
                 asm.bind_local();
@@ -59,6 +101,17 @@ impl Lowerer<'_> {
                 }
             }
             self.stmt(asm, stmt, &scope, locals)?;
+            if let Some(flag) = self.return_flag {
+                if i + 1 < stmts.len() && stmt_may_slate_return(stmt) {
+                    let skip = asm.label();
+                    asm.load_local(flag);
+                    asm.simple(Opcode::Not);
+                    asm.jump_if_false(skip);
+                    self.block(asm, &stmts[i + 1..], &scope, locals)?;
+                    asm.place(skip);
+                    break;
+                }
+            }
         }
         for _ in 0..bound {
             *locals -= 1;
@@ -132,7 +185,7 @@ impl Lowerer<'_> {
             // A call (LLP 1089 D8): its callee's statements, its parameters'
             // `let`s first, as a block of their own, whose locals drop before
             // the next statement. No call opcode: the plan never sees one.
-            Stmt::Call { body, .. } => self.block(asm, body, scope, locals)?,
+            Stmt::Call { body, span, .. } => self.action_body(asm, body, scope, locals, *span)?,
             // Hosts receive records positionally, so the field names are sent
             // as arguments: `observe(name, Shape(a=x), sev)` becomes
             // `name, sev, "a", x`, and `observeAttributes(Shape(a=x))` becomes `"a", x`.
@@ -510,4 +563,27 @@ fn arguments(count: usize, span: Span) -> Result<u16, LowerError> {
     crate::operand(count, span, |most| {
         format!("this passes {count} arguments, past the {most} one instruction carries: pass a record or a list instead")
     })
+}
+
+fn stmts_have_slate_return(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(stmt_may_slate_return)
+}
+
+fn stmt_may_slate_return(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Command { name, .. } => name == "__slate_return",
+        Stmt::If {
+            then, otherwise, ..
+        } => stmts_have_slate_return(then) || stmts_have_slate_return(otherwise),
+        Stmt::Match { some, none, .. } => {
+            stmts_have_slate_return(&some.1) || stmts_have_slate_return(none)
+        }
+        Stmt::MatchArms { arms, .. } => arms.iter().any(|a| stmts_have_slate_return(&a.body)),
+        // Callee `return`s are scoped to the callee's own `action_body` guard.
+        Stmt::Call { .. }
+        | Stmt::Let { .. }
+        | Stmt::Assign { .. }
+        | Stmt::Send { .. }
+        | Stmt::Refresh { .. } => false,
+    }
 }

@@ -42,22 +42,33 @@ pub(crate) fn literal_argument(
 /// it, written as a number literal, as a style is (@ref LLP 1102 §3.2:
 /// `toFixed`'s and `formatDecimal`'s digits; JavaScript's `toFixed` throws a
 /// RangeError past 100).
+pub(crate) fn literal_number(arg: &Expr) -> Option<f64> {
+    match arg {
+        Expr::Number(v, _) => Some(*v),
+        Expr::Call(name, args, _) if name == "__i53" || name == "__f64" => match args.first() {
+            Some(Expr::Number(v, _)) => Some(*v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(crate) fn digits_argument(
     name: &str,
     i: usize,
     (lo, hi): (&str, &str),
     arg: &Expr,
 ) -> Result<(), TypeError> {
-    let written = match arg {
-        Expr::Number(v, _) => {
+    let written = match literal_number(arg) {
+        Some(v) => {
             if v.fract() == 0.0
-                && (lo.parse().unwrap_or(0.0)..=hi.parse().unwrap_or(0.0)).contains(v)
+                && (lo.parse().unwrap_or(0.0)..=hi.parse().unwrap_or(0.0)).contains(&v)
             {
                 return Ok(());
             }
             format!("`{v}`")
         }
-        _ => "an expression".into(),
+        None => "an expression".into(),
     };
     err(
         "type-literal-digits",
@@ -75,7 +86,7 @@ pub(crate) fn digits_argument(
 /// digit count is written with `"decimal"` and only with it.
 pub(crate) fn currency_code(args: &[Expr], span: Span) -> Result<(), TypeError> {
     let style = |s: &str| matches!(args.get(1), Some(Expr::Str(style, _)) if style == s);
-    if let Some(digits @ Expr::Number(..)) = args.get(2) {
+    if let Some(digits) = args.get(2).filter(|a| literal_number(a).is_some()) {
         return if style("decimal") {
             Ok(())
         } else {

@@ -684,6 +684,7 @@ struct Loader<'a> {
         std::collections::BTreeMap<usize, Option<crate::preflight::PackageRequirements>>,
     imports: Option<uses::ImportScopes>,
     package_paths: HashMap<usize, (usize, crate::module_targets::PackageStep)>,
+    root_is_slate: Option<bool>,
 }
 impl<'a> Loader<'a> {
     /// A loader of the root `src`, the file `first` names, canonically `root_key`.
@@ -739,6 +740,7 @@ impl<'a> Loader<'a> {
             package_metadata: Default::default(),
             imports: None,
             package_paths: HashMap::new(),
+            root_is_slate: None,
         }
     }
 
@@ -779,7 +781,38 @@ impl Loader<'_> {
         // Every syntax refusal in this file, not only its first; what parsed
         // is still loaded and checked, unless the file's declarations
         // cannot be told apart.
-        let mut file = if crate::slate_bridge::is_slate_file(path, src) {
+        let is_slate = match crate::slate_bridge::is_slate_file_checked(path, src) {
+            Ok(v) => v,
+            Err(err) => {
+                self.refused.errors.push(err);
+                self.refused.whole = true;
+                return Err(Vec::new());
+            }
+        };
+        if let Some(root_slate) = self.root_is_slate {
+            let is_app_origin = matches!(
+                self.sources.origins.get(source_id as usize),
+                Some(Origin::App)
+            );
+            if is_app_origin && is_slate != root_slate {
+                self.refused.errors.push(CompileError {
+                    pass: "slate",
+                    id: "slate-mixed-edition".into(),
+                    message: format!(
+                        "{}: cannot mix legacy Contract and Contract Slate v1 modules in one compilation unit (`P11`)",
+                        path.display()
+                    ),
+                    span: Span::at(1, 1, 1, source_id),
+                    file: Some(path.into()),
+                    related: Box::new([]),
+                });
+                self.refused.whole = true;
+                return Err(Vec::new());
+            }
+        } else {
+            self.root_is_slate = Some(is_slate);
+        }
+        let mut file = if is_slate {
             match crate::slate_desugar::parse_slate_to_syntax_file(src, source_id, Some(path)) {
                 Ok(file) => file,
                 Err(errs) => {
@@ -1403,6 +1436,7 @@ impl Loader<'_> {
             // Each block is spliced into its component (LLP 1091.002 D4).
             members: None,
             deferred: Vec::new(),
+            is_slate: files.iter().any(|f| f.is_slate),
         }
     }
 }

@@ -59,6 +59,7 @@ mod refinements;
 pub mod routes;
 mod selection;
 mod shadows;
+mod slate;
 mod surface_arguments;
 use surface_arguments::SurfaceArguments;
 mod tagged_enums;
@@ -79,9 +80,7 @@ mod uses;
 mod vnext;
 
 use checks::check_shape_cycles;
-use contract_syntax::{
-    BinOp, Component, Expr, File, IdCarrier, Span, TemplatePart, TypeExpr, UnOp,
-};
+use contract_syntax::{Component, Expr, File, IdCarrier, Span, TemplatePart, TypeExpr, UnOp};
 use exact_plan::Stdlib;
 use frame::Frame;
 use injects::check_injects;
@@ -96,8 +95,12 @@ pub enum Ty {
     Id(String, IdCarrier),
     /// A declared payload-bearing tagged enum (`enum Name`).
     TaggedEnum(String),
-    /// `number`
+    /// `number` (legacy IEEE-754 binary64)
     Number,
+    /// `int` (Slate checked 53-bit signed integer)
+    Int,
+    /// `float` (Slate canonical finite IEEE-754 binary64)
+    Float,
     /// `string`
     String,
     /// `bool`
@@ -133,6 +136,10 @@ impl Ty {
     /// An ordinary string, including a finite string vocabulary.
     pub fn is_string(&self) -> bool {
         matches!(self, Ty::String | Ty::Enum(_))
+    }
+    /// Any numeric type (`number`, `int`, or `float`) for presentation/formatting positions.
+    pub fn is_numeric(&self) -> bool {
+        matches!(self, Ty::Number | Ty::Int | Ty::Float)
     }
     /// Whether any `?` remains.
     pub fn is_complete(&self) -> bool {
@@ -294,10 +301,10 @@ pub struct Shapes {
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
     track_list_maxima: bool,
     collections: Option<Box<collections::Collections>>,
-    /// Declarations refused without stopping the check: each field of an origin
-    /// collection's row the origin cannot hold. A full check reports them with its own;
-    /// a reader of the declarations alone reports them as its refusals.
+    /// Refusals left to the loader...
     pub refused: Vec<TypeError>,
+    /// True when checking a Contract Slate v1 program (`LLP 1229.005` D1).
+    pub is_slate: bool,
 }
 
 impl Shapes {
@@ -363,9 +370,11 @@ pub struct Scope {
     // The component whose declarations are the bottom frame; empty for a
     // scope of values alone.
     component: Arc<str>,
-    // Authored sites of earlier named origin adds and their local indices.
-    // Bare reads and status calls still use the ordinary frames.
+    /// Authored sites of earlier named origin adds and their local indices.
+    /// Bare reads and status calls still use the ordinary frames.
     write_ids: Vec<(Span, u32)>,
+    /// True when this scope belongs to a Contract Slate v1 component (`LLP 1229.005` D1).
+    is_slate: bool,
 }
 
 impl Scope {
@@ -415,10 +424,16 @@ impl Scope {
             .push(Arc::new(Frame::new(name.into_iter().collect(), true)));
     }
 
+    /// Whether this scope belongs to a Contract Slate v1 component.
+    pub fn is_slate(&self) -> bool {
+        self.is_slate
+    }
+
     /// Push a `for` row's frame: its item, and its position when named.
     pub fn push_each(&mut self, item: &str, index: Option<&str>, ty: Ty) {
+        let idx_ty = if self.is_slate { Ty::Int } else { Ty::Number };
         let mut names = vec![(item.to_string(), Ref::Item(0), ty)];
-        names.extend(index.map(|i| (i.to_string(), Ref::Index(0), Ty::Number)));
+        names.extend(index.map(|i| (i.to_string(), Ref::Index(0), idx_ty)));
         self.frames.push(Arc::new(Frame::new(names, true)));
     }
 
@@ -645,6 +660,7 @@ impl Types {
         }
         let mut scope = Scope {
             component: Arc::from(c.name.as_str()),
+            is_slate: self.shapes.is_slate,
             ..Scope::default()
         };
         scope.push(names);
@@ -743,7 +759,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             for p in parts {
                 if let TemplatePart::Expr(x) = p {
                     let t = infer(x, scope, shapes)?;
-                    if !matches!(t, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Bool) {
+                    if !t.is_numeric() && !matches!(t, Ty::String | Ty::Enum(_) | Ty::Bool) {
                         let hint = if matches!(t, Ty::Id(..)) {
                             ": format an opaque `Id<T>` explicitly with `formatId(...)`"
                         } else {
@@ -884,6 +900,8 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             }
             match (op, &t) {
                 (UnOp::Neg, Ty::Number) => Ty::Number,
+                (UnOp::Neg, Ty::Int) => Ty::Int,
+                (UnOp::Neg, Ty::Float) => Ty::Float,
                 (UnOp::Not, Ty::Bool) => Ty::Bool,
                 _ => {
                     return err(
@@ -895,101 +913,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             }
         }
         Expr::Binary(op, a, b, span) => {
-            // `==` and `!=` judge a string literal against an enum operand.
-            let (ta, tb) = if matches!(op, BinOp::Eq | BinOp::Ne) {
-                let ta = enums::operand(a, b, scope, shapes)?;
-                (ta, enums::operand(b, a, scope, shapes)?)
-            } else {
-                (infer(a, scope, shapes)?, infer(b, scope, shapes)?)
-            };
-            // An operand still `?` (a derive not yet settled in the fixpoint)
-            // defers the whole expression; the fixpoint retries it.
-            if ta == Ty::Unknown || tb == Ty::Unknown {
-                return Ok(match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Ty::Unknown,
-                    _ => Ty::Bool,
-                });
-            }
-            match op {
-                BinOp::Add => match (&ta, &tb) {
-                    (Ty::Number, Ty::Number) => Ty::Number,
-                    (a, b) if a.is_string() && b.is_string() => Ty::String,
-                    // @ref LLP 1116.016 D5 — `"Total: " + n` is a template.
-                    (a, b)
-                        if (a.is_string() && matches!(b, Ty::Number | Ty::Bool))
-                            || (b.is_string() && matches!(a, Ty::Number | Ty::Bool)) =>
-                    {
-                        return err(
-                            "type-operand",
-                            format!("`+` joins two strings, given `{ta}` and `{tb}`: write a template, `` `Total: ${{n}}` `` for `\"Total: \" + n`"),
-                            *span,
-                        )
-                    }
-                    _ => {
-                        if let Some(e) = ids::refuse_op("`+`", &ta, &tb, *span) {
-                            return Err(e);
-                        }
-                        return err(
-                            "type-operand",
-                            format!(
-                                "`+` needs two numbers or two strings, given `{ta}` and `{tb}`"
-                            ),
-                            *span,
-                        )
-                    }
-                },
-                BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                    if let Some(e) = ids::refuse_op("arithmetic", &ta, &tb, *span) {
-                        return Err(e);
-                    }
-                    if ta != Ty::Number || tb != Ty::Number {
-                        return err(
-                            "type-operand",
-                            format!("arithmetic needs numbers, given `{ta}` and `{tb}`"),
-                            *span,
-                        );
-                    }
-                    Ty::Number
-                }
-                // Two strings compare as JavaScript's `IsLessThan` does: in
-                // UTF-16 code-unit order (LLP 1088 D1).
-                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                    if let Some(e) = ids::refuse_op("ordering", &ta, &tb, *span) {
-                        return Err(e);
-                    }
-                    if !(ta == Ty::Number && tb == Ty::Number || ta.is_string() && tb.is_string()) {
-                        return err(
-                            "type-operand",
-                            format!(
-                                "comparison needs two numbers or two strings, given `{ta}` and `{tb}`"
-                            ),
-                            *span,
-                        );
-                    }
-                    Ty::Bool
-                }
-                BinOp::Eq | BinOp::Ne => {
-                    ids::check_eq(&ta, &tb, a.span(), b.span(), *span, shapes)?;
-                    if ta.unify(&tb).is_none() {
-                        return err(
-                            "type-operand",
-                            format!("cannot compare `{ta}` with `{tb}`"),
-                            *span,
-                        );
-                    }
-                    Ty::Bool
-                }
-                BinOp::And | BinOp::Or => {
-                    if ta != Ty::Bool || tb != Ty::Bool {
-                        return err(
-                            "type-operand",
-                            format!("`{op:?}` needs bools, given `{ta}` and `{tb}`"),
-                            *span,
-                        );
-                    }
-                    Ty::Bool
-                }
-            }
+            slate::infer_binary(*op, a, b, *span, scope, shapes)?
         }
         Expr::Ternary(..) | Expr::Match { .. } => {
             let (ta, tb) = arms(e, scope, shapes, infer)?;
@@ -1115,6 +1039,7 @@ pub fn check_declarations(
     let mut shapes = Shapes {
         strings,
         track_list_maxima: list_maximum::declared_in(file),
+        is_slate: file.is_slate,
         ..Shapes::default()
     };
     for c in &file.components {

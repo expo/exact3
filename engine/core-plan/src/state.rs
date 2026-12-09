@@ -122,6 +122,8 @@ struct State {
     running_action: core::cell::Cell<Option<u32>>,
     #[cfg(not(exact_core_no_std))]
     last_write_pcs: core::cell::RefCell<Vec<(SlotsId, u64)>>,
+    /// Opt-in Slate v1 async state machine (`None` when plan uses no Slate side tables or phase opcodes; `P9`).
+    slate: Option<Box<slate_runtime::SlateState>>,
 }
 impl State {
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
@@ -178,6 +180,7 @@ pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod session;
 mod settlement;
+mod slate_runtime;
 mod splits;
 mod timers;
 mod turns;
@@ -372,6 +375,7 @@ struct PreparedEffects {
     commands: Vec<(String, Vec<Value>)>,
     timer_updates: Vec<timers::TimerUpdate>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
+    slate: Option<slate_runtime::SlateCandidate>,
 }
 struct Prepared {
     candidate: Candidate<Value>,
@@ -393,6 +397,10 @@ struct ActionIntents {
     commands: Vec<(String, Vec<Value>)>,
     head: Option<usize>,
     did_reset: bool,
+    non_interactive: bool,
+    slate_send_faulted: Option<(usize, bool)>,
+    slate_load_faulted: Option<(usize, bool)>,
+    slate_bump_send: Option<usize>,
 }
 fn install<const DATA: bool, const SELECT: u32>(
     state: &mut State,
@@ -407,9 +415,14 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
     sites.names = prepared.names;
     journal.extend(prepared.lines);
-    let (commands, timer_updates, live_times) = match prepared.effects {
-        Some(effects) => (effects.commands, effects.timer_updates, effects.live_times),
-        None => (Vec::new(), Vec::new(), None),
+    let (commands, timer_updates, live_times, slate_cand) = match prepared.effects {
+        Some(effects) => (
+            effects.commands,
+            effects.timer_updates,
+            effects.live_times,
+            effects.slate,
+        ),
+        None => (Vec::new(), Vec::new(), None, None),
     };
     for (name, args) in commands {
         if name == "showModal" {
@@ -464,6 +477,9 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
     if let Some(live_times) = live_times {
         state.live_times = Some(live_times);
+    }
+    if let (Some(cand), Some(slate)) = (slate_cand, state.slate.as_deref_mut()) {
+        cand.install(slate);
     }
 }
 

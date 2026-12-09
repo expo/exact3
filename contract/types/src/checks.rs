@@ -23,7 +23,9 @@ pub(super) fn roster_accepts(f: exact_plan::Stdlib, spec: &str, t: &Ty) -> bool 
             t,
             Ty::String | Ty::Enum(_) | Ty::List(_) | Ty::BoundedList(_, _)
         ),
-        (Stdlib::ToString, "any") => matches!(t, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Bool),
+        (Stdlib::ToString, "any") => {
+            t.is_numeric() || matches!(t, Ty::String | Ty::Enum(_) | Ty::Bool)
+        }
         (Stdlib::First | Stdlib::At, "any") => matches!(t, Ty::List(_) | Ty::BoundedList(_, _)),
         _ => t.matches_roster(spec),
     }
@@ -121,10 +123,6 @@ pub(super) use super::enums::accepts_expr;
 pub(super) fn can_unify(a: &Ty, b: &Ty) -> bool {
     match (a, b) {
         (Ty::String, Ty::Enum(_)) => true,
-        (
-            Ty::Id(x, contract_syntax::IdCarrier::String),
-            Ty::Id(y, contract_syntax::IdCarrier::Number),
-        ) if x == y => true,
         (Ty::Enum(a), Ty::Enum(b)) => b.iter().all(|value| a.contains(value)),
         (Ty::Unknown, _) | (_, Ty::Unknown) => true,
         (Ty::Option(a), Ty::Option(b)) | (Ty::List(a), Ty::List(b) | Ty::BoundedList(b, _)) => {
@@ -230,7 +228,7 @@ pub(super) fn unknown_props(component: &Component, args: &[Attr], span: Span) ->
 
 impl Shapes {
     pub(super) fn unknown_type(&self, name: &str, span: Span) -> TypeError {
-        let primitives = ["number", "string", "bool", "unit", "action"];
+        let primitives = ["number", "int", "float", "string", "bool", "unit", "action"];
         let names = primitives
             .into_iter()
             .chain(
@@ -829,7 +827,7 @@ fn into_view_options(
             "block" | "inline" => &["start", "center", "end", "nearest"],
             "behavior" => &["auto", "instant", "smooth"],
             "offset" => {
-                if infer(value, scope, shapes)? != Ty::Number {
+                if !infer(value, scope, shapes)?.is_numeric() {
                     return err(
                         "type-scroll-into-view",
                         "`offset` is a number of CSS pixels into the row",
@@ -919,7 +917,7 @@ pub(super) fn check_command(
         let fits = match args {
             [Expr::Number(n, _)] => (0.0..=1.0).contains(n),
             [Expr::Unary(UnOp::Neg, inner, _)] => matches!(**inner, Expr::Number(n, _) if n == 0.0),
-            [arg] => matches!(infer(arg, scope, shapes)?, Ty::Number),
+            [arg] => infer(arg, scope, shapes)?.is_numeric(),
             _ => false,
         };
         if fits {
@@ -980,8 +978,8 @@ pub(super) fn check_command(
         let ok = match args {
             [id, x, y] => {
                 infer(id, scope, shapes)?.is_string()
-                    && infer(x, scope, shapes)? == Ty::Number
-                    && infer(y, scope, shapes)? == Ty::Number
+                    && infer(x, scope, shapes)?.is_numeric()
+                    && infer(y, scope, shapes)?.is_numeric()
             }
             _ => false,
         };
@@ -1028,7 +1026,7 @@ pub(super) fn check_command(
     if name == "setPageZoom" {
         let fits = match args {
             [Expr::Number(n, _)] => *n > 0.0,
-            [arg] => matches!(infer(arg, scope, shapes)?, Ty::Number),
+            [arg] => infer(arg, scope, shapes)?.is_numeric(),
             _ => false,
         };
         if fits {
@@ -1116,7 +1114,10 @@ fn root_font_size_args(
     let fits = match args {
         [Expr::Str(s, _)] => s == "medium" || exact_num::css_percent(s).is_some(),
         [Expr::Number(n, _)] => *n > 0.0,
-        [arg] => matches!(infer(arg, scope, shapes)?, Ty::Number | Ty::String),
+        [arg] => {
+            let t = infer(arg, scope, shapes)?;
+            t.is_numeric() || t.is_string()
+        }
         _ => false,
     };
     if fits {

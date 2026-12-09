@@ -123,7 +123,7 @@ impl SourceMap {
             let end_col = (e.min(line_end) - line_start) as u32 + 1;
             Span::at(line, col, end_col.max(col + 1), 0)
         };
-        let mut node_spans: Vec<(Span, Span)> = Vec::new();
+        let mut node_spans: Vec<(Span, Span, Vec<(String, Span)>)> = Vec::new();
         let mut region_spans: Vec<(Span, Span)> = Vec::new();
         let mut comp_name = "App".to_string();
         if let Ok(m) = contract_slate::parse_module(contract_slate::hir_api::ModuleId(0), src, None)
@@ -134,7 +134,7 @@ impl SourceMap {
                     nodes: &[contract_slate::cst::ViewNode],
                     src: &str,
                     to_span: &dyn Fn(u32, u32) -> Span,
-                    node_spans: &mut Vec<(Span, Span)>,
+                    node_spans: &mut Vec<(Span, Span, Vec<(String, Span)>)>,
                     region_spans: &mut Vec<(Span, Span)>,
                 ) {
                     use contract_slate::cst::ViewNode;
@@ -160,7 +160,11 @@ impl SourceMap {
                                     }
                                 }
                                 let sp = to_span(span.start, end_byte);
-                                node_spans.push((sp, sp));
+                                let attr_spans: Vec<(String, Span)> = attrs
+                                    .iter()
+                                    .map(|a| (a.name.clone(), to_span(a.span.start, a.span.end)))
+                                    .collect();
+                                node_spans.push((sp, sp, attr_spans));
                                 collect(children, src, to_span, node_spans, region_spans);
                             }
                             ViewNode::If {
@@ -221,15 +225,46 @@ impl SourceMap {
             parent: None,
             span: None,
         });
-        for i in 0..plan.nodes.len() {
-            let (span, end) = node_spans.get(i).copied().unwrap_or((root_span, root_span));
+        for (i, node) in plan.nodes.iter().enumerate() {
+            let (span, end, attr_spans) = node_spans
+                .get(i)
+                .map(|(s, e, a)| (*s, *e, a.as_slice()))
+                .unwrap_or((root_span, root_span, &[]));
+            let mut rows = Vec::new();
+            for bid in node.bindings.iter() {
+                let row = plan.binding(bid);
+                if row.kind != exact_plan::BindingKind::Style {
+                    continue;
+                }
+                let Some(sid) = exact_kernel::StyleId::from_bit(u32::from(row.id)) else {
+                    continue;
+                };
+                let origin = if row.written {
+                    let sname = sid.name();
+                    let found = attr_spans
+                        .iter()
+                        .find(|(n, _)| n == sname)
+                        .or_else(|| attr_spans.first());
+                    let (wname, wspan) = match found {
+                        Some((n, sp)) => (n.clone(), *sp),
+                        None => (sname.to_string(), span),
+                    };
+                    contract_lower::Origin::Own(Some(contract_lower::Written {
+                        span: wspan,
+                        name: wname,
+                    }))
+                } else {
+                    contract_lower::Origin::Tag
+                };
+                rows.push((sid, origin));
+            }
             sites.nodes.push(contract_lower::NodeSite {
                 span,
                 end,
                 instance: 0,
                 component_def: None,
                 parent: None,
-                rows: Vec::new(),
+                rows,
                 omitted: Vec::new(),
                 looks: Vec::new(),
                 button: None,

@@ -795,6 +795,37 @@ impl Val for Value {
     }
 
     #[inline]
+    fn int(n: i64) -> Value {
+        Value::Int(n)
+    }
+
+    #[inline]
+    fn float(n: f64) -> Value {
+        Value::Float(if n == 0.0 { 0.0 } else { n })
+    }
+
+    #[inline]
+    fn as_int(&self) -> Option<i64> {
+        match self {
+            Value::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+
+    fn str_scalar_cmp(kind: u8, a: &Value, b: &Value) -> bool {
+        let o = a
+            .as_str()
+            .unwrap_or_default()
+            .cmp(b.as_str().unwrap_or_default());
+        match kind {
+            0 => o.is_lt(),
+            1 => o.is_le(),
+            2 => o.is_gt(),
+            _ => o.is_ge(),
+        }
+    }
+
+    #[inline]
     fn concat(a: &Value, b: &Value) -> Option<Value> {
         let (a, b) = (a.as_str()?, b.as_str()?);
         if a.len() + b.len() > MAX_STRING {
@@ -1097,6 +1128,97 @@ impl<R: ReadLog> Host<Value> for Run<'_, '_, R> {
             .get(i as usize)
             .copied()
             .unwrap_or(false)
+    }
+
+    fn resource_phase(&self, i: u64, kind: u8, pc: usize) -> Result<bool, Trap> {
+        self.read(Opcode::ResourcePhase, i);
+        let idx = i as usize;
+        let env = self.env;
+        if resource_hidden(env, idx) {
+            return Err(Trap::Pending { pc });
+        }
+        let pending = env.pending_resources.get(idx).copied().unwrap_or(false);
+        let has_val = env.current_resources.get(idx).copied().unwrap_or(false);
+        let failed = env.failed_resources.get(idx).is_some_and(Option::is_some);
+        Ok(match kind {
+            0 => !pending && !has_val && !failed,
+            1 => pending && !has_val,
+            2 => pending && has_val,
+            3 => !pending && has_val && !failed,
+            4 => !pending && !has_val && failed,
+            5 => !pending && has_val && failed,
+            6 => pending,
+            7 => !pending && failed,
+            _ => return Err(Trap::Malformed { pc }),
+        })
+    }
+
+    fn load_resource_current(&mut self, i: u64, pc: usize) -> Result<Value, Trap> {
+        self.read(Opcode::LoadResourceCurrent, i);
+        let idx = i as usize;
+        let env = self.env;
+        if resource_hidden(env, idx) {
+            return Err(Trap::Pending { pc });
+        }
+        if !env.current_resources.get(idx).copied().unwrap_or(false) {
+            return Ok(Value::Option(None));
+        }
+        let Some(Some(held)) = env.resources.get(idx) else {
+            return Ok(Value::Option(None));
+        };
+        let v = held.read(env.plan);
+        self.out.store_dependent |= env
+            .store_dependent_resources
+            .get(idx)
+            .copied()
+            .unwrap_or(false);
+        self.some(v, pc)
+    }
+
+    fn mutation_phase(&self, i: u64, kind: u8, pc: usize) -> Result<bool, Trap> {
+        self.read(Opcode::MutationPhase, i);
+        let idx = i as usize;
+        let pending = self
+            .env
+            .pending_mutations
+            .get(idx)
+            .copied()
+            .unwrap_or(false);
+        let failed = self
+            .env
+            .failed_mutations
+            .get(idx)
+            .is_some_and(Option::is_some);
+        let has_val = self
+            .env
+            .plan
+            .mutations
+            .get(idx)
+            .and_then(|row| self.env.slots.get(row.slot.0 as usize))
+            .is_some_and(|v| !matches!(v, Value::Option(None)));
+        Ok(match kind {
+            0 => !pending && !failed && !has_val,
+            1 => pending,
+            2 => !pending && !failed && has_val,
+            3 => !pending && failed,
+            4 => false,
+            5 => pending,
+            _ => return Err(Trap::Malformed { pc }),
+        })
+    }
+
+    fn mutation_phase_keyed(
+        &self,
+        i: u64,
+        kind: u8,
+        _key: &Value,
+        pc: usize,
+    ) -> Result<bool, Trap> {
+        self.read(Opcode::MutationPhaseKeyed, i);
+        if kind > 2 {
+            return Err(Trap::Malformed { pc });
+        }
+        Ok(false)
     }
 
     // @ref LLP 1090 D2 — a `Some` adds depth and nothing else: the JS

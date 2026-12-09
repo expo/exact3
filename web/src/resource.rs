@@ -43,13 +43,15 @@ fn independent_turns(plan: &Plan) -> bool {
             && (!plan.resources.is_empty()
                 || (!plan.handlers.is_empty()
                     || !plan.timers.is_empty()
-                    || !plan.mutations.is_empty())
+                    || !plan.mutations.is_empty()
+                    || crate::slate_settlement::needs_transactional(plan))
                     && !crate::active::admits_text_plan(plan))
         || crate::commands::enabled(plan)
         || plan.facts.drawings.enabled()
         || crate::active::events::hover(plan)
         || crate::admission::clock::enabled(plan)
         || !plan.mutations.is_empty()
+        || crate::slate_settlement::needs_transactional(plan)
         || !plan.list_maxima.is_empty()
             && crate::active::writable(plan)
                 .iter()
@@ -108,6 +110,7 @@ fn transactional_fact(plan: &Plan) -> bool {
                 exact_plan::EventKind::Reachend | exact_plan::EventKind::Navigate
             )
         })
+        || crate::slate_settlement::needs_transactional(plan)
         // Any reachable action with AbortTurn, Emit, or CollectionWrite requires transactional
         // turn() rollback wrapping (`LLP 1229.004` D1.1).
         || plan.actions.iter().any(|a| {

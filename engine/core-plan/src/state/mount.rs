@@ -58,6 +58,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         DATA && links.data.is_some_and(|d| d.members)
             && used.get("resources.each").is_some_and(|&n| n > 1),
     )?;
+    let slate_cells = slate_runtime::extra_graph_cells(p, used);
     let mut state = State {
         settled_ms: now_ms,
         now_ms,
@@ -69,7 +70,9 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         columns: links.selected_columns::<SELECT>(),
         derives: vec![None; p.derives.len()],
         mutation_start: p.slots.len() + resource_slots,
-        graph: Bindings::new(p.slots.len() + p.derives.len() + resource_slots + mutations * 2),
+        graph: Bindings::new(
+            p.slots.len() + p.derives.len() + resource_slots + mutations * 2 + slate_cells,
+        ),
         order_members: !dependent_joins.is_empty(),
         schedule: DATA && SELECT & crate::SCHEDULED != 0 && links.data.is_some_and(|d| d.schedule),
         data: if !DATA || !crate::uses_data(p, used) {
@@ -168,6 +171,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     if DATA {
         data::sources(&mut state, core, mutations)?;
     }
+    state.slate = slate_runtime::SlateState::init(p, used, lower, &mut state.graph, core)?;
     let mut questions = BTreeMap::new();
     let eval_root_derive = |index: usize,
                             p: &Plan,
@@ -231,13 +235,9 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     if state.route_guards.is_empty() {
         for index in root_order {
             if DATA && index >= p.derives.len() {
-                data::boot_question(
-                    p,
-                    &mut state,
-                    &changes,
-                    &mut questions,
-                    index - p.derives.len(),
-                )?;
+                let res = index - p.derives.len();
+                data::boot_question(p, &mut state, &changes, &mut questions, res)?;
+                slate_runtime::apply_boot_question(&mut state, res, questions.get(&res));
                 continue;
             }
             eval_root_derive(
@@ -263,6 +263,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
                 let res = index - p.derives.len();
                 if guard_res.contains(&res) {
                     data::boot_question(p, &mut state, &changes, &mut questions, res)?;
+                    slate_runtime::apply_boot_question(&mut state, res, questions.get(&res));
                 } else {
                     deferred_order.push(index);
                 }
@@ -284,7 +285,9 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
                     Opcode::LoadResource
                     | Opcode::PendingResource
                     | Opcode::FailedResource
-                    | Opcode::CurrentResource => !guard_res.contains(&(operand as usize)),
+                    | Opcode::CurrentResource
+                    | Opcode::ResourcePhase
+                    | Opcode::LoadResourceCurrent => !guard_res.contains(&(operand as usize)),
                     _ => false,
                 };
                 if hits {
@@ -312,13 +315,9 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         // Phase 3: evaluate remaining router-dependent derives and lifted `each` resources.
         for index in deferred_order {
             if DATA && index >= p.derives.len() {
-                data::boot_question(
-                    p,
-                    &mut state,
-                    &changes,
-                    &mut questions,
-                    index - p.derives.len(),
-                )?;
+                let res = index - p.derives.len();
+                data::boot_question(p, &mut state, &changes, &mut questions, res)?;
+                slate_runtime::apply_boot_question(&mut state, res, questions.get(&res));
                 continue;
             }
             eval_root_derive(
@@ -724,6 +723,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     session.state = MountedState(Some(Box::new(state)));
     session.mounted = mounted;
     session.journal = once(journal);
+    session.run_slate_mount_hooks();
     Ok(session)
 }
 

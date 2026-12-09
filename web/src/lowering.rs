@@ -181,7 +181,10 @@ impl Expr {
 
     fn from_value(value: Value) -> Option<Self> {
         match value {
-            Value::Number(value) if value.is_finite() => Some(Self::Number(value)),
+            Value::Number(value) | Value::Float(value) if value.is_finite() => {
+                Some(Self::Number(if value == 0.0 { 0.0 } else { value }))
+            }
+            Value::Int(value) => Some(Self::Number(value as f64)),
             Value::Bool(value) => Some(Self::Bool(value)),
             value => value.as_str().map(|text| Self::Text(text.into())),
         }
@@ -399,6 +402,8 @@ fn known_refusal(plan: &Plan, i: &Instruction) -> Option<String> {
             (!callable(f)).then(|| format!("Call lowering ({f:?})"))
         }
         Opcode::Number
+        | Opcode::Int
+        | Opcode::FloatToInt
         | Opcode::Str
         | Opcode::Bool
         | Opcode::Unit
@@ -654,12 +659,21 @@ fn lower_expr(
             if expr::primitive_arity(*op).is_none() {
                 return Err(format!("{op:?} lowering"));
             }
+            if *op == Opcode::I53Neg {
+                crate::expr::Helper::I53.require(plan);
+            }
             let v = lower_expr(plan, arg, args, depth, checked, in_branch, used, st)?;
             Expr::Op(*op, vec![v])
         }
         CfgExprKind::Binary(op, lhs, rhs) => {
             if expr::primitive_arity(*op).is_none() {
                 return Err(format!("{op:?} lowering"));
+            }
+            if matches!(
+                op,
+                Opcode::I53Add | Opcode::I53Sub | Opcode::I53Mul | Opcode::I53Div | Opcode::I53Rem
+            ) {
+                crate::expr::Helper::I53.require(plan);
             }
             let lv = lower_expr(plan, lhs, args, depth, checked, in_branch, used, st)?;
             let rv = lower_expr(plan, rhs, args, depth, checked, in_branch, used, st)?;
@@ -723,8 +737,13 @@ fn lower_expr(
         }
         CfgExprKind::NativeProps(_) => return Err("NativeProps lowering".into()),
         CfgExprKind::IfSome(..) => return Err("JumpIfNone lowering".into()),
-        CfgExprKind::Int(_) => return Err("Int lowering".into()),
+        CfgExprKind::Int(n) => Expr::Number(*n as f64),
         CfgExprKind::LoadSessionSlot(_) => return Err("LoadSessionSlot lowering".into()),
+        CfgExprKind::FloatToInt(0, inner)
+            if matches!(inner.kind, CfgExprKind::Call(Stdlib::IndexOf, _)) =>
+        {
+            return lower_expr(plan, inner, args, depth, checked, in_branch, used, st);
+        }
         CfgExprKind::FloatToInt(..) => return Err("FloatToInt lowering".into()),
         CfgExprKind::Callback(op, ..) => return Err(format!("{op:?} lowering")),
     };

@@ -124,7 +124,7 @@ impl Lowerer<'_> {
                 | "transformrelease"
         ) && self.types.components[0].actions[ai][args.len()..]
             .iter()
-            .any(|ty| *ty != Ty::Number)
+            .any(|ty| !ty.is_numeric())
         {
             return err(
                 "lower-handler-type",
