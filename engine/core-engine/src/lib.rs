@@ -41,6 +41,13 @@ mod canonical;
     not(exact_core_product)
 ))]
 pub use canonical::{CanonicalCore, CanonicalCoreOptions};
+#[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
+pub mod style_snapshot;
+#[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
+pub use style_snapshot::{
+    project_static_kernel, project_static_snapshot, project_static_snapshot_at, DevStyleSnapshot,
+    SsrCollection, SsrCollectionRow, SsrEvalOutcome, SsrInstanceStep,
+};
 #[cfg(all(
     feature = "development",
     not(exact_core_no_std),
@@ -56,10 +63,7 @@ pub use clock_arm::PostedInputs;
     not(exact_core_no_std),
     not(exact_core_product)
 ))]
-pub use development::{
-    project_static_kernel, project_static_snapshot, Compiled, Declaration, Detail,
-    DevStyleSnapshot, Exclusion, Place, SelectionMount,
-};
+pub use development::{Compiled, Declaration, Detail, Exclusion, Place, SelectionMount};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
     app_sources, back_guards_required, dialog_commands_required, has_app_sources, never_wakes,

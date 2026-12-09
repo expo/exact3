@@ -1467,6 +1467,7 @@ dependencies = [
  "exact-location",
  "exact-num",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-plan-kernel-helpers",
  "exact-plan-observe",
  "exact-route",
