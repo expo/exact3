@@ -206,9 +206,13 @@ version = "0.1.0"
 dependencies = [
  "caltrain-data",
  "contract",
- "exact-kernel",
+ "exact-core-engine",
+ "exact-core-plan",
+ "exact-data-seam",
+ "exact-engine-api",
+ "exact-engine-carrier",
  "exact-plan",
- "exact-runner",
+ "exact-scene",
 ]
 
 [[package]]
