@@ -151,7 +151,7 @@ export const seeds = [
   ['an owner that keeps its lock at a freeze', '[document, \'freeze\', leave], ', '', row('one page, 4 events'), 'the lock follows the worker: a page that is frozen holds the lock'],
   ['an owner that says a loss is flushed when it is not', '...(loose && {unflushed: true})', '', row('one page, 4 events'), 'a page is told the truth: a loss said nothing of a relaxed commit behind no strict commit that was acknowledged'],
   ['a yield with no barrier', 'barrier().then(took => took && post({op: \'close\'}))', 'post({op: \'close\'})', row('one page, 4 events'), 'a yield is its barrier: a close was posted over a relaxed commit behind no strict commit that was acknowledged'],
-  ['an owner whose own strict commit covers nothing', 'return op === \'commit\' && fields.strict ? covers(reply) : reply;', 'return reply;', row('one page, 4 events'), 'a page is told the truth: a loss said unflushed where every relaxed commit was behind an acknowledged strict one'],
+  ['an owner whose own strict commit covers nothing', 'return message.op === \'commit\' && message.strict ? covers(reply) : reply;', 'return reply;', row('one page, 4 events'), 'a page is told the truth: a loss said unflushed where every relaxed commit was behind an acknowledged strict one'],
   ['an owner that leaves its waits armed at its worker\'s end', 'resolve({unknown: true});\n    wake();', 'resolve({unknown: true});', row('one page, 4 events'), 'the lock follows the worker: a page that is cached holds a timer'],
   ['an owner that keeps the mark of a memory store past its loss', 'memory = false;\n    loose = 0;', 'loose = 0;', row('one page with a memory store, 2 events and a fault'), 'the lock follows the worker: a page that is frozen holds a worker'],
   ['an owner that does not double its bound on an open', 'const doubled = ms => ms * 2 ** Math.min(failures, 6);', 'const doubled = ms => ms;', row('opens that take 2,500 ms, 1 event'), 'the backoff: the bound on a reply is not `silent` doubled for each open in a row that gave no answer'],
@@ -290,3 +290,85 @@ test('seeded owners are refused, each by the law that is its own', async () => {
   expect(() => load(text.replace('export function owner(', 'function owner('))).toThrow('holds "export function owner(" 0 times');
   expect(() => load(`${text}\n${text}`)).toThrow('2 times');
 }, 120000);
+
+test('call refuses colliding op/id envelope fields and keeps dispatch and durability tracking aligned', async () => {
+  const posted = [], events = [];
+  const make = load(text);
+  const target = () => ({ addEventListener() {}, removeEventListener() {} });
+  class StubChannel {
+    postMessage() {}
+    close() {}
+  }
+  const platform = {
+    BroadcastChannel: StubChannel,
+    document: { ...target(), hasFocus: () => true, visibilityState: 'visible' },
+    window: target(),
+    navigator: {
+      locks: {
+        request(_name, _opts, cb) {
+          return Promise.resolve(cb({ mode: 'exclusive' }));
+        },
+      },
+    },
+    performance: { now: () => 0 },
+    setTimeout,
+    clearTimeout,
+    reportError: error => { throw error; },
+  };
+  let worker;
+  const api = make(
+    platform.BroadcastChannel,
+    platform.document,
+    platform.window,
+    platform.navigator,
+    platform.performance,
+    platform.setTimeout,
+    platform.clearTimeout,
+    platform.reportError,
+  )('envelope-check', () => {
+    worker = {
+      onmessage: null,
+      onerror: null,
+      postMessage(message) {
+        posted.push({ ...message });
+        const value = message.op === 'open' ? { storage: 'opfs', fresh: true, made: 0 } : null;
+        queueMicrotask(() => worker.onmessage?.({ data: { id: message.id, ok: true, value } }));
+      },
+      terminate() {},
+    };
+    return worker;
+  }, { change: word => events.push(word) });
+
+  for (let i = 0; i < 10 && !events.some(e => e.owned); i++) {
+    await new Promise(resolve => queueMicrotask(resolve));
+  }
+  expect(events.at(-1)?.owned).toBe(true);
+
+  // Relaxed commit sets `loose`.
+  const relaxed = await api.call('commit', { bytes: new Uint8Array(8), strict: false });
+  expect(relaxed.ok).toBe(true);
+
+  // Attempt to smuggle owner-reserved lifecycle operations or overwrite `op`/`id` via fields.
+  for (const [op, fields] of [
+    ['space', { op: 'close' }],
+    ['space', { op: 'destroy', name: 'envelope-check' }],
+    ['space', { op: 'open', name: 'other', epoch: 1n }],
+    ['commit', { op: 'space', strict: true, bytes: new Uint8Array(8) }],
+    ['space', { id: 999 }],
+    ['space', null],
+  ]) {
+    const beforeCount = posted.length;
+    const reply = await api.call(op, fields);
+    expect(reply.ok).toBe(false);
+    expect(reply.refusal.kind).toBe('HostFailure');
+    expect(posted.length).toBe(beforeCount);
+  }
+
+  // Verify the smuggled strict commit with colliding `op: 'space'` did NOT clear `loose`:
+  // a `destroy()` reports `unflushed: true` because no real strict commit covered the relaxed one.
+  await api.destroy();
+  const loss = events.find(e => e.owned === false);
+  expect(loss?.unflushed).toBe(true);
+  // Worker only saw open, relaxed commit, destroy's close, and destroy — never a smuggled op.
+  expect(posted.map(m => m.op)).toEqual(['open', 'commit', 'close', 'destroy']);
+});

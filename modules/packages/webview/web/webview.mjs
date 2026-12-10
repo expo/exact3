@@ -62,20 +62,30 @@ export function validateNavigationUrl(raw, { allowedOrigins = [], allowHttpsOnly
   return parsed.toString();
 }
 
-export function validateSandboxAttribute(sandbox = DEFAULT_SANDBOX) {
-  const tokens = sandbox
-    .trim()
-    .split(/\s+/)
-    .filter((t) => t.length > 0);
-  if (tokens.length === 0) {
-    return "";
+const ASCII_WS = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+const ASCII_WS_SPLIT = /[\t\n\f\r ]+/;
+
+function normalizeSandboxTokens(sandbox = DEFAULT_SANDBOX) {
+  if (typeof sandbox !== "string") {
+    throw new Error("unsafe iframe sandbox attribute: expected a string");
   }
+  const trimmed = sandbox.replace(ASCII_WS, "");
+  if (trimmed.length === 0) {
+    return [];
+  }
+  const tokens = trimmed
+    .split(ASCII_WS_SPLIT)
+    .map((t) => t.replace(/[A-Z]/g, (ch) => ch.toLowerCase()));
   for (const token of tokens) {
     if (FORBIDDEN_SANDBOX_TOKENS.has(token)) {
       throw new Error(`unsafe iframe sandbox token refused: ${token}`);
     }
   }
-  return tokens.join(" ");
+  return tokens;
+}
+
+export function validateSandboxAttribute(sandbox = DEFAULT_SANDBOX) {
+  return normalizeSandboxTokens(sandbox).join(" ");
 }
 
 export function createWebViewSession({
@@ -90,12 +100,14 @@ export function createWebViewSession({
   if (!appId || typeof appId !== "string") {
     throw new Error("appId is required");
   }
-  const safeSandbox = validateSandboxAttribute(sandbox);
-  const sandboxTokens = new Set(safeSandbox.split(" "));
+  const normalizedTokens = normalizeSandboxTokens(sandbox);
+  const safeSandbox = normalizedTokens.join(" ");
+  const sandboxTokens = new Set(normalizedTokens);
   const escapable = sandboxTokens.has("allow-scripts") && sandboxTokens.has("allow-same-origin");
+  const normalizedHostOrigin = typeof hostOrigin === "string" ? hostOrigin.toLowerCase() : null;
   const checkUrl = (raw) => {
     const url = validateNavigationUrl(raw, { allowedOrigins });
-    if (escapable && hostOrigin && new URL(url).origin === hostOrigin) {
+    if (escapable && normalizedHostOrigin && new URL(url).origin.toLowerCase() === normalizedHostOrigin) {
       throw new Error(
         "navigation blocked: allow-scripts with allow-same-origin on the host origin lets the frame escape its sandbox",
       );

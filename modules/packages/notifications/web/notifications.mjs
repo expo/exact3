@@ -4,6 +4,7 @@
 
 export const PACKAGE_ID = "@exact/notifications";
 export const SLICE_NAME = "local";
+const MAX_TIMER_MS = 2_147_483_647;
 
 const originHost = (origin) => {
   try {
@@ -78,13 +79,16 @@ export function createNotificationsSession({
   serviceWorker = null,
   notificationCtor = typeof Notification === "function" ? Notification : null,
   onTapUrl = null,
+  now = () => Date.now(),
 } = {}) {
   if (!Number.isInteger(sessionId) || sessionId < 0) {
     throw new Error("sessionId must be a non-negative integer");
   }
   let destroyed = false;
+  let nextOp = 0;
   const timers = new Map();
   const active = new Map();
+  const ops = new Map();
   const deliveredTaps = [];
 
   const ensureAlive = () => {
@@ -136,8 +140,10 @@ export function createNotificationsSession({
     timers.delete(id);
   };
 
-  const deliverNow = async (reminder) => {
-    if (destroyed) return;
+  const isCurrentOp = (id, op) => !destroyed && ops.get(id) === op;
+
+  const deliverNow = async (reminder, op) => {
+    if (!isCurrentOp(reminder.id, op)) return;
     try {
       requireGranted();
     } catch {
@@ -145,6 +151,7 @@ export function createNotificationsSession({
       // shown, and a repeating reminder stops rather than showing again on a later grant.
       clearTimer(reminder.id);
       active.delete(reminder.id);
+      if (ops.get(reminder.id) === op) ops.delete(reminder.id);
       return;
     }
     const tag = scopedTag(reminder.id);
@@ -161,18 +168,43 @@ export function createNotificationsSession({
     };
     if (serviceWorker && typeof serviceWorker.showNotification === "function") {
       await serviceWorker.showNotification(reminder.title, options);
-      if (destroyed) {
-        await closeServiceWorkerNotifications((t) => t === tag);
+      if (!isCurrentOp(reminder.id, op)) {
+        // Close if this reminder was cancelled or the session was destroyed. If a replacement
+        // reminder with the same id is active, do not close the replacement's tag unless only
+        // the stale notification is present (e.g. replacement is still pending its timer).
+        const current = destroyed ? undefined : active.get(reminder.id);
+        if (!current || current.via === "pending-timer") {
+          await closeServiceWorkerNotifications((t) => t === tag);
+        }
         return;
       }
-      active.set(reminder.id, { reminder, handle: null, via: "service-worker" });
+      active.set(reminder.id, { reminder, handle: null, via: "service-worker", op });
     } else if (notificationCtor) {
       const handle = new notificationCtor(reminder.title, options);
       handle.onclick = () => {
         dispatchTap(reminder.id, "default");
       };
-      active.set(reminder.id, { reminder, handle, via: "notification" });
+      active.set(reminder.id, { reminder, handle, via: "notification", op });
     }
+  };
+
+  const armChunked = (reminder, op, dueAt, intervalMs) => {
+    const remaining = Math.max(0, dueAt - now());
+    const wait = Math.min(remaining, MAX_TIMER_MS);
+    const handle = globalThis.setTimeout(() => {
+      if (!isCurrentOp(reminder.id, op)) return;
+      if (now() < dueAt) {
+        armChunked(reminder, op, dueAt, intervalMs);
+        return;
+      }
+      if (intervalMs !== null) {
+        armChunked(reminder, op, dueAt + intervalMs, intervalMs);
+      } else {
+        timers.delete(reminder.id);
+      }
+      void deliverNow(reminder, op);
+    }, wait);
+    timers.set(reminder.id, { handle, repeating: false });
   };
 
   const scheduleLocal = async (reminder) => {
@@ -186,6 +218,9 @@ export function createNotificationsSession({
     if (reminder.repeats && (reminder.delayMs ?? 0) < 60_000) {
       throw new Error("invalid trigger: repeating reminder requires delayMs >= 60000");
     }
+    if (reminder.delayMs != null && (!Number.isFinite(reminder.delayMs) || reminder.delayMs < 0)) {
+      throw new Error("invalid trigger: delayMs must be a finite non-negative number");
+    }
     const tapUrl =
       reminder.tapUrl != null
         ? validateTapUrl(reminder.tapUrl, { allowedSchemes, allowedOrigins })
@@ -194,20 +229,34 @@ export function createNotificationsSession({
     requireShowable();
     requireGranted();
     clearTimer(reminder.id);
+    const prev = active.get(reminder.id);
+    if (prev?.handle && typeof prev.handle.close === "function") {
+      prev.handle.close();
+    }
+    const op = ++nextOp;
+    ops.set(reminder.id, op);
     if (reminder.delayMs && reminder.delayMs > 0) {
       // A repeating reminder fires every `delayMs` until cancelled or destroyed.
+      // Browser timers take signed 32-bit delays (<= 2,147,483,647 ms), so longer waits
+      // sleep in bounded chunks against an absolute due time.
       const repeating = reminder.repeats === true;
-      const fire = () => {
-        if (!repeating) timers.delete(reminder.id);
-        void deliverNow(normalized);
-      };
-      const handle = repeating
-        ? globalThis.setInterval(fire, reminder.delayMs)
-        : globalThis.setTimeout(fire, reminder.delayMs);
-      timers.set(reminder.id, { handle, repeating });
-      active.set(reminder.id, { reminder: normalized, handle: null, via: "pending-timer" });
+      if (reminder.delayMs > MAX_TIMER_MS) {
+        armChunked(normalized, op, now() + reminder.delayMs, repeating ? reminder.delayMs : null);
+      } else {
+        const fire = () => {
+          if (!isCurrentOp(reminder.id, op)) return;
+          if (!repeating) timers.delete(reminder.id);
+          void deliverNow(normalized, op);
+        };
+        const handle = repeating
+          ? globalThis.setInterval(fire, reminder.delayMs)
+          : globalThis.setTimeout(fire, reminder.delayMs);
+        timers.set(reminder.id, { handle, repeating });
+      }
+      active.set(reminder.id, { reminder: normalized, handle: null, via: "pending-timer", op });
     } else {
-      await deliverNow(normalized);
+      active.set(reminder.id, { reminder: normalized, handle: null, via: "pending-delivery", op });
+      await deliverNow(normalized, op);
     }
     return scopedTag(reminder.id);
   };
@@ -215,6 +264,7 @@ export function createNotificationsSession({
   const cancelLocal = (id) => {
     ensureAlive();
     clearTimer(id);
+    ops.delete(id);
     const entry = active.get(id);
     if (entry?.via === "service-worker") {
       void closeServiceWorkerNotifications((t) => t === scopedTag(id));
@@ -249,6 +299,7 @@ export function createNotificationsSession({
     for (const id of Array.from(timers.keys())) {
       clearTimer(id);
     }
+    ops.clear();
     for (const entry of active.values()) {
       if (entry.handle && typeof entry.handle.close === "function") {
         entry.handle.close();

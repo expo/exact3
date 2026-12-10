@@ -130,3 +130,35 @@ test('clock on real time: no turn throws, one request after its delay, a closed 
       console.info(`clock real seed refused: ${name} (${leg.name}): ${refusal.join('; ')}`);}
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
+
+test('clock chunks delays around signed 32-bit timer max (2147483647 ms) on real browser timers',async()=>{
+  const dir=mkdtempSync(resolve(tmpdir(),'exact-clock-long-'));let browser,server,html;
+  try {
+    const appJson=readFileSync(resolve(root,'apps/web-fixture/clock/app.json'));
+    const buildLong=async (name,delayMs)=>{
+      const app=resolve(dir,name);mkdirSync(app);writeFileSync(resolve(app,'app.json'),appJson);
+      writeFileSync(resolve(app,'app.contract'),`component App\n  state n = 0\n  action inc\n    n = n + 1\n  task later when n == 0\n    after(${delayMs}, inc)\n  view\n    text \`counter-\${n}\` testId="out"\n`);
+      await command(['cargo','run','-q','-p','exact-cli','--bin','exact','--','--static-web','build',app,'--out',resolve(app,'site'),'--json']);
+      return readFileSync(resolve(app,'site/index.html'),'utf8');
+    };
+    const pages={
+      below:await buildLong('below',2147483647),
+      above:await buildLong('above',2147483648),
+      month:await buildLong('month',2592000000),
+    };
+    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(html,{headers:{'content-type':'text/html'}})});
+    browser=await cdpBrowser();
+    for(const [label,pageHtml] of Object.entries(pages)){
+      html=pageHtml;
+      const {targetId,sessionId}=await browser.page(),call=(m,p)=>browser.cdp.send(m,p,sessionId);
+      const evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
+      try{
+        await call('Page.enable');
+        await call('Page.navigate',{url:server.url.href});
+        await fixtureReady({evaluate},`long clock ${label}`,"!!document.querySelector('[data-testid=out]')");
+        await sleep(200);
+        expect(await evaluate("document.querySelector('[data-testid=out]').textContent"),label).toBe('counter-0');
+      }finally{await browser.cdp.send('Target.closeTarget',{targetId});}
+    }
+  }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
+},120000);

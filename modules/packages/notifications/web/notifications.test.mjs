@@ -243,4 +243,240 @@ describe("@exact/notifications web adapter (local Beta slice)", () => {
       session.destroy();
     }
   });
+
+  test("long one-shot and repeating reminders (> 2^31-1 ms) wait in bounded chunks and support cancellation", async () => {
+    const MAX_TIMER_MS = 2_147_483_647;
+    const THIRTY_DAYS_MS = 2_592_000_000;
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const realSetInterval = globalThis.setInterval;
+    const realClearInterval = globalThis.clearInterval;
+
+    let clock = 1_000_000;
+    let nextId = 0;
+    const scheduled = new Map();
+    const recordedDelays = [];
+    let intervalCalls = 0;
+
+    globalThis.setTimeout = (fn, delay) => {
+      const id = ++nextId;
+      recordedDelays.push(delay);
+      expect(delay).toBeGreaterThanOrEqual(0);
+      expect(delay).toBeLessThanOrEqual(MAX_TIMER_MS);
+      scheduled.set(id, { fn, at: clock + delay });
+      return id;
+    };
+    globalThis.clearTimeout = (id) => {
+      scheduled.delete(id);
+    };
+    globalThis.setInterval = (...args) => {
+      intervalCalls += 1;
+      return realSetInterval(...args);
+    };
+    globalThis.clearInterval = (...args) => realClearInterval(...args);
+
+    const advanceTo = async (target) => {
+      for (;;) {
+        const next = [...scheduled.entries()]
+          .filter(([, entry]) => entry.at <= target)
+          .sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+        if (!next) break;
+        const [id, entry] = next;
+        scheduled.delete(id);
+        clock = entry.at;
+        entry.fn();
+        await Promise.resolve();
+      }
+      clock = target;
+    };
+
+    const shown = [];
+    const session = createNotificationsSession({
+      sessionId: 14,
+      now: () => clock,
+      serviceWorker: {
+        async showNotification(title, options) {
+          shown.push({ at: clock, title, tag: options.tag });
+        },
+      },
+    });
+
+    try {
+      await session.scheduleLocal({
+        id: "once-30d",
+        title: "One-shot 30d",
+        delayMs: THIRTY_DAYS_MS,
+      });
+      await session.scheduleLocal({
+        id: "repeat-30d",
+        title: "Repeat 30d",
+        delayMs: THIRTY_DAYS_MS,
+        repeats: true,
+      });
+      await session.scheduleLocal({
+        id: "cancel-30d",
+        title: "Cancelled 30d",
+        delayMs: MAX_TIMER_MS + 1,
+      });
+
+      expect(intervalCalls).toBe(0);
+      expect(recordedDelays).toEqual([MAX_TIMER_MS, MAX_TIMER_MS, MAX_TIMER_MS]);
+
+      // Nothing fires within the first chunk or right before due time.
+      await advanceTo(1_000_000 + 150);
+      expect(shown).toEqual([]);
+
+      // Cancel one long reminder before its first chunk completes.
+      expect(session.cancelLocal("cancel-30d")).toBe(true);
+
+      // Advance past first chunk (2^31-1 ms), still before 30 days.
+      await advanceTo(1_000_000 + MAX_TIMER_MS);
+      expect(shown).toEqual([]);
+      // Remaining waits for the two 30-day reminders were armed without firing cancelled one.
+      expect(scheduled.size).toBe(2);
+
+      // 1 ms before 30 days: still nothing fired.
+      await advanceTo(1_000_000 + THIRTY_DAYS_MS - 1);
+      expect(shown).toEqual([]);
+
+      // At exactly 30 days: both one-shot and repeating fire once.
+      await advanceTo(1_000_000 + THIRTY_DAYS_MS);
+      expect(shown.map((s) => [s.title, s.at])).toEqual([
+        ["One-shot 30d", 1_000_000 + THIRTY_DAYS_MS],
+        ["Repeat 30d", 1_000_000 + THIRTY_DAYS_MS],
+      ]);
+
+      // Advance another full 30 days: only the repeating reminder fires a second time.
+      await advanceTo(1_000_000 + 2 * THIRTY_DAYS_MS - 1);
+      expect(shown.length).toBe(2);
+      await advanceTo(1_000_000 + 2 * THIRTY_DAYS_MS);
+      expect(shown.length).toBe(3);
+      expect(shown[2]).toEqual({
+        at: 1_000_000 + 2 * THIRTY_DAYS_MS,
+        title: "Repeat 30d",
+        tag: "exact.14.1.repeat-30d",
+      });
+
+      // Cancelling the repeating reminder prevents any third delivery.
+      expect(session.cancelLocal("repeat-30d")).toBe(true);
+      await advanceTo(1_000_000 + 4 * THIRTY_DAYS_MS);
+      expect(shown.length).toBe(3);
+      expect(scheduled.size).toBe(0);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+      globalThis.setInterval = realSetInterval;
+      globalThis.clearInterval = realClearInterval;
+      await session.destroy();
+    }
+  });
+
+  test("cancel during pending showNotification prevents reappearance and closes stale notification", async () => {
+    const open = [];
+    const deferreds = [];
+    const serviceWorker = {
+      showNotification(title, options) {
+        return new Promise((resolve) => {
+          deferreds.push({
+            title,
+            options,
+            finish() {
+              const shown = {
+                title,
+                tag: options.tag,
+                close() {
+                  const idx = open.indexOf(shown);
+                  if (idx >= 0) open.splice(idx, 1);
+                },
+              };
+              open.push(shown);
+              resolve();
+            },
+          });
+        });
+      },
+      async getNotifications() {
+        return [...open];
+      },
+    };
+
+    const session = createNotificationsSession({ sessionId: 15, serviceWorker });
+
+    // Case 1: Delayed one-shot timer fires, showNotification is pending, cancelLocal runs first.
+    await session.scheduleLocal({ id: "reminder", title: "Old", delayMs: 1 });
+    for (let i = 0; i < 50 && deferreds.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    expect(deferreds.length).toBe(1);
+    expect(session.cancelLocal("reminder")).toBe(true);
+    expect(session.scheduledIds()).toEqual([]);
+
+    // Fulfilling the in-flight showNotification must NOT resurrect `reminder` and must close it.
+    deferreds.shift().finish();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(session.scheduledIds()).toEqual([]);
+    expect(open).toEqual([]);
+
+    // Case 2: Same-ID replacement where the older showNotification resolves AFTER the newer one.
+    const olderPromise = session.scheduleLocal({
+      id: "replace-me",
+      title: "Older",
+      tapUrl: "https://notes.example/old",
+      data: { ver: 1 },
+    });
+    expect(deferreds.length).toBe(1);
+    const olderShow = deferreds.shift();
+
+    const newerPromise = session.scheduleLocal({
+      id: "replace-me",
+      title: "Newer",
+      tapUrl: "https://notes.example/new",
+      data: { ver: 2 },
+    });
+    expect(deferreds.length).toBe(1);
+    const newerShow = deferreds.shift();
+
+    // Newer finishes first, then older finishes last.
+    newerShow.finish();
+    await newerPromise;
+    expect(session.scheduledIds()).toEqual(["replace-me"]);
+    expect(open.map((n) => n.title)).toEqual(["Newer"]);
+
+    olderShow.finish();
+    await olderPromise;
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Active state must still belong to Newer, and Newer's notification must remain open.
+    expect(session.scheduledIds()).toEqual(["replace-me"]);
+    const tap = session.dispatchTap("replace-me");
+    expect(tap.tapUrl).toBe("https://notes.example/new");
+    expect(tap.data).toEqual({ ver: 2 });
+    expect(open.some((n) => n.title === "Newer")).toBe(true);
+
+    // Case 3: Immediate delivery replaced by a delayed reminder; older delivery resolves last
+    // and closes its stale notification while preserving the pending delayed replacement.
+    const immediateOld = session.scheduleLocal({
+      id: "delayed-replace",
+      title: "ImmediateOld",
+      tapUrl: "https://notes.example/imm",
+    });
+    expect(deferreds.length).toBe(1);
+    const immShow = deferreds.shift();
+
+    await session.scheduleLocal({
+      id: "delayed-replace",
+      title: "DelayedNew",
+      delayMs: 60_000,
+      tapUrl: "https://notes.example/delayed",
+    });
+    immShow.finish();
+    await immediateOld;
+    await new Promise((r) => setTimeout(r, 5));
+
+    expect(open.filter((n) => n.tag === "exact.15.1.delayed-replace")).toEqual([]);
+    expect(session.scheduledIds()).toEqual(["delayed-replace", "replace-me"]);
+    expect(session.dispatchTap("delayed-replace").tapUrl).toBe("https://notes.example/delayed");
+
+    await session.destroy();
+  });
 });

@@ -144,4 +144,80 @@ describe("@exact/webview web adapter (sandboxed iframe + declared partition admi
     }
     session.destroy();
   });
+
+  test("normalizes sandbox tokens ASCII case-insensitively before frame creation", () => {
+    const forbiddenVariants = [
+      "allow-top-navigation",
+      "ALLOW-TOP-NAVIGATION",
+      "Allow-Top-Navigation",
+      "allow-top-navigation-by-user-activation",
+      "ALLOW-TOP-NAVIGATION-BY-USER-ACTIVATION",
+      "Allow-Top-Navigation-By-User-Activation",
+      "allow-popups-to-escape-sandbox",
+      "ALLOW-POPUPS-TO-ESCAPE-SANDBOX",
+      "Allow-Popups-To-Escape-Sandbox",
+    ];
+    for (const token of forbiddenVariants) {
+      expect(() => validateSandboxAttribute(`ALLOW-SCRIPTS\t${token}`)).toThrow(
+        /unsafe iframe sandbox token/,
+      );
+      let created = 0;
+      expect(() =>
+        createWebViewSession({
+          appId: "app.shop",
+          sessionId: 7,
+          allowedOrigins: ["https://checkout.example"],
+          sandbox: `Allow-Scripts ${token}`,
+          createIframe: () => {
+            created += 1;
+            return { setAttribute() {}, remove() {} };
+          },
+        }),
+      ).toThrow(/unsafe iframe sandbox token/);
+      expect(created).toBe(0);
+    }
+
+    const escapableVariants = [
+      "ALLOW-SCRIPTS ALLOW-SAME-ORIGIN",
+      "Allow-Scripts\tAllow-Same-Origin",
+      "allow-scripts\nALLOW-SAME-ORIGIN",
+      "ALLOW-SCRIPTS\r\fallow-same-origin",
+    ];
+    for (const sandbox of escapableVariants) {
+      let created = 0;
+      const session = createWebViewSession({
+        appId: "app.shop",
+        sessionId: 8,
+        allowedOrigins: ["https://app.example", "https://checkout.example"],
+        sandbox,
+        hostOrigin: "https://app.example",
+        createIframe: () => {
+          created += 1;
+          return {
+            attributes: {},
+            setAttribute(k, v) {
+              this.attributes[k] = v;
+            },
+            remove() {},
+          };
+        },
+      });
+      expect(() => session.mount({ src: "https://app.example/inner" })).toThrow(/escape its sandbox/);
+      expect(created).toBe(0);
+
+      const { viewId, iframe, sandbox: serialized } = session.mount({
+        src: "https://checkout.example/pay",
+      });
+      expect(created).toBe(1);
+      expect(serialized).toBe("allow-scripts allow-same-origin");
+      expect(iframe.attributes.sandbox).toBe("allow-scripts allow-same-origin");
+      expect(() => session.navigate(viewId, "https://app.example/inner")).toThrow(/escape its sandbox/);
+      session.destroy();
+    }
+
+    // Non-ASCII whitespace (e.g. U+00A0 NBSP) is not an HTML ASCII whitespace separator.
+    expect(validateSandboxAttribute("  ALLOW-SCRIPTS\t\nALLOW-FORMS  ")).toBe(
+      "allow-scripts allow-forms",
+    );
+  });
 });

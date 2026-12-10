@@ -255,16 +255,19 @@ routeSplitMedia.addEventListener('change',({matches})=>{
     const sp=routeSplits[stack[idx][1]];
     return acc+(sp[3]>sp[2]?sp[2]:sp[0]);
   },0);
+  let spare=Math.max(0,w-240-totalBase);
   for(const idx of activeSpecIndices){
     const name=stack[idx][1],sp=routeSplits[name];
     if(sp[3]>sp[2]){
-      const otherMin=totalBase-sp[2];
       const pref=routeSplitLoadW(name,sp[0]);
-      activeWidths.set(idx,routeSplitClamp(pref,sp,w,otherMin));
+      const extra=Math.max(0,Math.min(sp[3]-sp[2],pref-sp[2],spare));
+      spare-=extra;
+      activeWidths.set(idx,sp[2]+extra);
     }else{
       activeWidths.set(idx,sp[0]);
     }
   }
+  const totalAllocated=activeSpecIndices.reduce((acc,idx)=>acc+(activeWidths.get(idx)??0),0);
   /*}else{*/
   for(const idx of activeSpecIndices)activeWidths.set(idx,routeSplits[stack[idx][1]][0]);
   /*}split-resize*/
@@ -285,7 +288,7 @@ routeSplitMedia.addEventListener('change',({matches})=>{
       node.style.setProperty('--exact-col-width',colW+'px');
       if(fold&&maxCol>=2&&c===0)node.dataset.routeSplitFoldHide='';else delete node.dataset.routeSplitFoldHide;
       offset+=colW;
-      /*split-resize{*/activeCols.push({name,spec,curW:colW,otherSum:totalBase-(spec[3]>spec[2]?spec[2]:spec[0]),endOffset:offset});/*}else{*//*}split-resize*/
+      /*split-resize{*/activeCols.push({name,spec,curW:colW,otherSum:totalAllocated-colW,endOffset:offset});/*}else{*//*}split-resize*/
       routeSplitPanes.push(node);
       routeSplitInert(node,false);
     }else{

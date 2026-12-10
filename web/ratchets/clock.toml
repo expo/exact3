@@ -28,6 +28,8 @@ raw = 29686
 # A guarded corrective receipt carries pending arrival work through one shared entry. +46 Brotli bytes.
 # Caret-preserving controlled <input> writer (writeTextarea) adds 209 Brotli bytes (LLP 1245 Wave 2).
 brotli = 9302
+# Chunking timer waits to signed 32-bit max (2147483647 ms) and verifying deadline before dispatch
+# prevents timers > 24.85 days from firing on load (+40 raw, +32 helper Brotli; document stays under raw/brotli).
 helper_lines = 4
-helper_raw = 595
-helper_brotli = 352
+helper_raw = 635
+helper_brotli = 384

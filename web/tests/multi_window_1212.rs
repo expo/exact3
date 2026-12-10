@@ -605,3 +605,232 @@ component NotFound
     );
     assert_ne!(bad.exit_code, 0, "tag without hyphen must be refused");
 }
+
+#[test]
+fn route_split_two_resizable_panes_reserve_detail_min_width_on_load_shrink_and_drag() {
+    let source = r#"
+routes nav
+  folders "/" split Folders width=300 minWidth=600 minPane=200 maxPane=600
+    notes "/folders/:fid: uint" split NotesList width=300 minWidth=900 minPane=200 maxPane=600
+      note "/folders/:fid: uint/notes/:id: uint" NoteDetail
+  notfound NotFound
+
+component App
+  action goNote
+    nav = open(nav, path("note", 1, 2))
+  provide
+    goNote = goNote
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+
+component Folders
+  inject
+    goNote: action
+  view
+    button press=goNote
+      text "Open"
+
+component NotesList
+  props
+    fid: number
+  view
+    text `Folder ${fid}`
+
+component NoteDetail
+  props
+    fid: number
+    id: number
+  view
+    text `Note ${fid}/${id}`
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"#;
+    let (_d, combined) = build_site("resizable-two-panes", source);
+    let script = combined
+        .rsplit_once("<script>")
+        .and_then(|(_, rest)| rest.split_once("</script>"))
+        .map(|(body, _)| body)
+        .expect("resizable split emits script");
+    let start = script
+        .find("const routeSplitMedia=")
+        .expect("routeSplitMedia in emitted script");
+    let marker = "routeFoldMedia.addEventListener('change',routeSplitDeclCommit);";
+    let end = script
+        .find(marker)
+        .expect("routeFoldMedia listener in emitted script")
+        + marker.len();
+    let split_runtime = &script[start..end];
+
+    let runner = format!(
+        r#"
+        const store = new Map();
+        globalThis.localStorage = {{
+          getItem: k => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => store.set(k, String(v)),
+        }};
+        globalThis.matchMedia = () => ({{ matches: false, addEventListener() {{}} }});
+        globalThis.getComputedStyle = () => ({{ direction: 'ltr' }});
+        let roCallback = null;
+        globalThis.ResizeObserver = class {{
+          constructor(cb) {{ roCallback = cb; }}
+          observe() {{}}
+          disconnect() {{}}
+        }};
+        const makeEl = (tag) => {{
+          const props = new Map(), attrs = new Map(), listeners = new Map();
+          const el = {{
+            tagName: tag.toUpperCase(),
+            dataset: {{}},
+            children: [],
+            parentElement: null,
+            isConnected: true,
+            inert: false,
+            tabIndex: -1,
+            clientWidth: 1000,
+            style: {{
+              display: '',
+              insetInlineStart: '',
+              setProperty(k, v) {{ props.set(k, String(v)); }},
+              getPropertyValue(k) {{ return props.get(k) ?? ''; }},
+            }},
+            setAttribute(k, v) {{ attrs.set(k, String(v)); }},
+            getAttribute(k) {{ return attrs.get(k) ?? null; }},
+            addEventListener(type, fn) {{
+              if (!listeners.has(type)) listeners.set(type, []);
+              listeners.get(type).push(fn);
+            }},
+            removeEventListener(type, fn) {{
+              const arr = listeners.get(type);
+              if (!arr) return;
+              const idx = arr.indexOf(fn);
+              if (idx >= 0) arr.splice(idx, 1);
+            }},
+            dispatch(type, ev) {{
+              for (const fn of [...(listeners.get(type) || [])]) fn(ev);
+            }},
+            appendChild(child) {{
+              child.parentElement = this;
+              this.children.push(child);
+              return child;
+            }},
+            remove() {{
+              if (!this.parentElement) return;
+              const idx = this.parentElement.children.indexOf(this);
+              if (idx >= 0) this.parentElement.children.splice(idx, 1);
+              this.parentElement = null;
+            }},
+            querySelector() {{ return null; }},
+            contains() {{ return false; }},
+          }};
+          return el;
+        }};
+        globalThis.document = {{ createElement: makeEl, activeElement: null }};
+        const host = makeEl('div');
+        const r = host;
+        const routeRows = [
+          {{ name: 'folders', anc: [] }},
+          {{ name: 'notes', anc: [0] }},
+          {{ name: 'note', anc: [0, 1] }},
+        ];
+        const nav = {{
+          stack: [
+            [1, 'folders', '/'],
+            [2, 'notes', '/folders/1'],
+            [3, 'note', '/folders/1/notes/2'],
+          ],
+        }};
+        const fNode = makeEl('div'); fNode.dataset.k = '[[0,"1:0"]]'; fNode.dataset.routeTop = 'false'; host.appendChild(fNode);
+        const nNode = makeEl('div'); nNode.dataset.k = '[[0,"2:0"]]'; nNode.dataset.routeTop = 'false'; host.appendChild(nNode);
+        const dNode = makeEl('div'); dNode.dataset.k = '[[0,"3:0"]]'; dNode.dataset.routeTop = 'true'; host.appendChild(dNode);
+
+        const api = new Function('r', 'nav', 'routeRows', {rt} + `
+          return {{ routeSplitKeyPrefix, routeSplitNodes, routeSplitDeclCommit, routeSplitSaveW }};
+        `)(r, nav, routeRows);
+        api.routeSplitNodes.set(fNode, {{ attrs: {{ 'data-route-top': 'false' }} }});
+        api.routeSplitNodes.set(nNode, {{ attrs: {{ 'data-route-top': 'false' }} }});
+        api.routeSplitNodes.set(dNode, {{ attrs: {{ 'data-route-top': 'true' }} }});
+
+        store.set(api.routeSplitKeyPrefix + 'folders', '500');
+        store.set(api.routeSplitKeyPrefix + 'notes', '500');
+
+        const px = (el, prop) => Number(el.style.getPropertyValue(prop).replace('px', ''));
+        const rail = () => host.children.find(c => c.dataset.routeSplitRail === '');
+        const sepFor = name => rail().children.find(c => c.dataset.routeSplitSep === name);
+
+        // 1. Saved preferences (500, 500) in 1,000 px container: detail retains >= 240 px.
+        api.routeSplitDeclCommit();
+        let w0 = px(fNode, '--exact-col-width');
+        let w1 = px(nNode, '--exact-col-width');
+        let detailOffset = px(dNode, '--exact-detail-offset');
+        if (w0 < 200 || w1 < 200) throw Error(`minPane violated at 1000px: w0=${{w0}} w1=${{w1}}`);
+        if (detailOffset !== w0 + w1) throw Error(`offset mismatch: ${{detailOffset}} vs ${{w0}}+${{w1}}`);
+        if (1000 - detailOffset < 240) throw Error(`detail width starved at 1000px: detail=${{1000 - detailOffset}} (w0=${{w0}}, w1=${{w1}})`);
+        if (px(host, '--exact-detail-offset') !== detailOffset) throw Error('host detail offset mismatch');
+        const max0 = Number(sepFor('folders').getAttribute('aria-valuemax'));
+        const max1 = Number(sepFor('notes').getAttribute('aria-valuemax'));
+        if (max0 !== Math.min(600, 1000 - w1 - 240)) throw Error(`sep0 aria-valuemax=${{max0}}, expected ${{Math.min(600, 1000 - w1 - 240)}}`);
+        if (max1 !== Math.min(600, 1000 - w0 - 240)) throw Error(`sep1 aria-valuemax=${{max1}}, expected ${{Math.min(600, 1000 - w0 - 240)}}`);
+
+        // 2. Container shrinks to 920 px: detail retains 240 px without overwriting saved preferences.
+        host.clientWidth = 920;
+        roCallback([{{ contentBoxSize: [{{ inlineSize: 920 }}] }}]);
+        w0 = px(fNode, '--exact-col-width');
+        w1 = px(nNode, '--exact-col-width');
+        detailOffset = px(dNode, '--exact-detail-offset');
+        if (w0 < 200 || w1 < 200 || 920 - detailOffset < 240) {{
+          throw Error(`shrink to 920px broke layout: w0=${{w0}}, w1=${{w1}}, detail=${{920 - detailOffset}}`);
+        }}
+        if (store.get(api.routeSplitKeyPrefix + 'folders') !== '500' || store.get(api.routeSplitKeyPrefix + 'notes') !== '500') {{
+          throw Error('container shrink overwrote persisted preferences');
+        }}
+
+        // 3. Expand to 1,200 px and drag/keyboard-resize both separators aggressively.
+        host.clientWidth = 1200;
+        roCallback([{{ contentBoxSize: [{{ inlineSize: 1200 }}] }}]);
+        const sep1 = sepFor('notes');
+        const w0BeforeDrag = px(fNode, '--exact-col-width');
+        const w1BeforeDrag = px(nNode, '--exact-col-width');
+        sep1.dispatch('pointerdown', {{ button: 0, pointerId: 1, clientX: w0BeforeDrag + w1BeforeDrag, preventDefault() {{}} }});
+        sep1.dispatch('pointermove', {{ pointerId: 1, clientX: 2000 }});
+        sep1.dispatch('pointerup', {{ pointerId: 1 }});
+        w0 = px(fNode, '--exact-col-width');
+        w1 = px(nNode, '--exact-col-width');
+        detailOffset = px(dNode, '--exact-detail-offset');
+        if (1200 - detailOffset < 240) {{
+          throw Error(`drag of sep1 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
+        }}
+        const sep0 = sepFor('folders');
+        sep0.dispatch('pointerdown', {{ button: 0, pointerId: 2, clientX: w0, preventDefault() {{}} }});
+        sep0.dispatch('pointermove', {{ pointerId: 2, clientX: 2000 }});
+        sep0.dispatch('pointerup', {{ pointerId: 2 }});
+        w0 = px(fNode, '--exact-col-width');
+        w1 = px(nNode, '--exact-col-width');
+        detailOffset = px(dNode, '--exact-detail-offset');
+        if (1200 - detailOffset < 240) {{
+          throw Error(`drag of sep0 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
+        }}
+        sep1.dispatch('keydown', {{ key: 'End', preventDefault() {{}} }});
+        w0 = px(fNode, '--exact-col-width');
+        w1 = px(nNode, '--exact-col-width');
+        detailOffset = px(dNode, '--exact-detail-offset');
+        if (1200 - detailOffset < 240) {{
+          throw Error(`keyboard End on sep1 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
+        }}
+        "#,
+        rt = serde_json::to_string(split_runtime).unwrap(),
+    );
+    let out = std::process::Command::new("bun")
+        .args(["-e", &runner])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

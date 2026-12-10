@@ -54,7 +54,7 @@ export const mutants = [
   ['an owner that does not ask again behind a worker that failed in its open', 'failedOpen', '.then(due => due && ask())', '', 'A did not ask again behind a worker that failed in its open'],
   ['an owner that does not double its wait behind a second failure', 'failedOpen', 'const doubled = ms => ms * 2 ** Math.min(failures, 6);', 'const doubled = ms => ms;', 'where the wait behind a second failure is doubled'],
   ['an owner whose destroy ends with its worker\'s failure', 'destroyFailed', '(state === \'destroying\' ? stop() : fail(', '(false ? stop() : fail(', 'was answered unknown over 1 workers'],
-  ['an owner whose own strict commit covers nothing', 'covered', 'return op === \'commit\' && fields.strict ? covers(reply) : reply;', 'return reply;', 'behind its own acknowledged strict commit A was told'],
+  ['an owner whose own strict commit covers nothing', 'covered', 'return message.op === \'commit\' && message.strict ? covers(reply) : reply;', 'return reply;', 'behind its own acknowledged strict commit A was told'],
   ['an owner whose destroy says nothing of a relaxed batch', 'covered', 'state = \'destroying\';', 'state = \'destroying\', loose = 0;', 'a destroy over a relaxed batch told'],
   ['a hidden owner that keeps the store from a page that can be seen', 'visibleFirst', ': visible()) || yields()', ': true) || yields()', 'a hidden owner kept the store from a page that could be seen'],
   ['an owner that can be seen and yields to a page without the focus', 'visibleFirst', ': visible()) || yields()', ': focused()) || yields()', 'A, which could be seen, yielded to a page without the focus'],

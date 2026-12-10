@@ -160,10 +160,14 @@ export function owner(name, start, {epoch = 1n, options, grace = 30000, closing 
   return {
     call(op, fields = {}) {
       if (state !== 'owned' || op === 'open' || op === 'close' || op === 'destroy') return notOwner();
+      if (fields === null || typeof fields !== 'object' || Object.hasOwn(fields, 'op') || Object.hasOwn(fields, 'id')) {
+        return Promise.resolve({ok: false, refusal: {kind: 'HostFailure', reason: 'the request fields may not set reserved envelope fields op or id'}});
+      }
+      const message = {...fields, op};
       let reply;
-      try { reply = post({op, ...fields}, fields.bytes ? [fields.bytes.buffer] : []); } catch (error) { return Promise.resolve({ok: false, refusal: {kind: 'HostFailure', reason: `the request was not posted: ${error}`}}); }
-      if (op === 'commit' && !fields.strict) loose = serial;
-      return op === 'commit' && fields.strict ? covers(reply) : reply;
+      try { reply = post(message, message.bytes ? [message.bytes.buffer] : []); } catch (error) { return Promise.resolve({ok: false, refusal: {kind: 'HostFailure', reason: `the request was not posted: ${error}`}}); }
+      if (message.op === 'commit' && !message.strict) loose = serial;
+      return message.op === 'commit' && message.strict ? covers(reply) : reply;
     },
     destroy: () => state === 'owned' ? left = destroys() : notOwner(),
     // Waits for the yield or the destroy in flight, and ends a memory store's worker too.

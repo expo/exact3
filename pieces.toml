@@ -122,6 +122,7 @@ grow = [
   [275, "Add content-hashed immutable local assets with SHA-256 verification in serve.mjs, shared fetchpriority=high -> loading=eager default + head image preloads, and opt-in localStorage Web keep hydration with coldPatch/tx_lazy support and Bun runtime tests (LLP 1240.006 D1-D3)."],
   [245, "Reconcile web ceiling after LLP 1240 Wave 2 (9a17e7483) added web_keep.rs/props/assets lines past its recorded growth."],
   [23, "Retire completed, cancelled, startup-cancelled, and pagehide/platformRetire request entries out of book in release web builds so book.size and release() scans stay O(live) while shrinking Brotli bytes (LLP 1247.002)."],
+  [1, "Allocate resizable route-split panes from a single spare width budget preserving the 240 px detail minimum."],
 ]
 
 [[piece]]

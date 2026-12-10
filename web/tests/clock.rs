@@ -219,11 +219,13 @@ fn check_clock_cost(bytes: &[u8], lines: usize) {
 }
 #[test]
 fn seeded_clock_cost_refuses_growth() {
+    let ceiling: toml::Value = recorded::ratchets();
+    let raw_limit = ceiling["clock"]["helper_raw"].as_integer().unwrap() as usize;
     check_clock_cost(b"", 0);
-    assert!(std::panic::catch_unwind(|| check_clock_cost(&vec![b'x'; 596], 0)).is_err());
+    assert!(std::panic::catch_unwind(|| check_clock_cost(&vec![b'x'; raw_limit + 1], 0)).is_err());
     assert!(std::panic::catch_unwind(|| check_clock_cost(b"", 61)).is_err());
     let mut random = 17u32;
-    let noise: Vec<_> = (0..571)
+    let noise: Vec<_> = (0..raw_limit)
         .map(|_| {
             random ^= random << 13;
             random ^= random >> 17;
@@ -316,5 +318,156 @@ fn clock_hook_words_in_keys_remain_literals() {
     assert!(
         page.contains(&serde_json::to_string(key).unwrap()),
         "a timer key's authored hook words must retain their value"
+    );
+}
+
+#[test]
+fn long_contract_timer_chunks_waits_and_checks_deadline_across_32bit_boundary() {
+    let build_script = |delay: u32, repeating: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(fixture().join("app.json"), dir.path().join("app.json")).unwrap();
+        let kind = if repeating { "every" } else { "after" };
+        std::fs::write(
+            dir.path().join("app.contract"),
+            format!(
+                "component App:\n  state n = 0\n  action inc:\n    n = n + 1\n  task later when n < 2:\n    {kind}({delay}, inc)\n  view:\n    text `counter-${{n}}` testId=\"out\"\n"
+            ),
+        )
+        .unwrap();
+        let out = dir.path().join("site");
+        let built = exact_static_web::build(&exact_static_web::Build {
+            app: dir.path().into(),
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+        html.rsplit_once("<script>")
+            .and_then(|(_, rest)| rest.split_once("</script>"))
+            .map(|(body, _)| body.to_owned())
+            .expect("timer page emits script")
+    };
+    let below_script = build_script(2_147_483_647, false);
+    let above_script = build_script(2_147_483_648, false);
+    let month_script = build_script(2_592_000_000, false);
+    let repeat_script = build_script(2_592_000_000, true);
+
+    let script = format!(
+        r#"
+        const MAX_INT32 = 2147483647;
+        const makeEl = (tag) => ({{
+          tagName: tag.toUpperCase(),
+          attrs: new Map(),
+          dataset: {{}},
+          children: [],
+          parentElement: null,
+          isConnected: true,
+          _textContent: '',
+          get firstChild() {{ return null; }},
+          get firstElementChild() {{ return this.children[0] || null; }},
+          get nextElementSibling() {{
+            if (!this.parentElement) return null;
+            const i = this.parentElement.children.indexOf(this);
+            return this.parentElement.children[i + 1] || null;
+          }},
+          get textContent() {{ return this._textContent; }},
+          set textContent(v) {{ this._textContent = String(v); }},
+          getAttribute(k) {{ return this.attrs.has(k) ? this.attrs.get(k) : null; }},
+          setAttribute(k, v) {{
+            this.attrs.set(k, String(v));
+            if (k.startsWith('data-')) this.dataset[k.slice(5)] = String(v);
+          }},
+          removeAttribute(k) {{ this.attrs.delete(k); }},
+          insertBefore(node, ref) {{
+            if (node.parentElement) {{
+              const prev = node.parentElement.children.indexOf(node);
+              if (prev >= 0) node.parentElement.children.splice(prev, 1);
+            }}
+            node.parentElement = this;
+            const at = ref ? this.children.indexOf(ref) : -1;
+            if (at >= 0) this.children.splice(at, 0, node);
+            else this.children.push(node);
+            return node;
+          }},
+          remove() {{
+            if (!this.parentElement) return;
+            const i = this.parentElement.children.indexOf(this);
+            if (i >= 0) this.parentElement.children.splice(i, 1);
+            this.parentElement = null;
+          }},
+        }});
+        const find = (el, id) => {{
+          if (el.dataset?.testid === id) return el;
+          for (const c of el.children) {{ const f = find(c, id); if (f) return f; }}
+          return null;
+        }};
+        const runCase = (label, code, delay, repeating) => {{
+          let now = 0, serial = 0;
+          const queue = new Map(), delays = [];
+          // Browser-faithful setTimeout model: any delay > INT32_MAX overflows to 1 ms.
+          const root = makeEl('body');
+          globalThis.document = {{ currentScript: {{ parentElement: root, remove() {{}} }}, createElement: makeEl }};
+          globalThis.addEventListener = () => {{}};
+          globalThis.exactClock = {{
+            now: () => now,
+            set: (fn, d) => {{
+              delays.push(d);
+              const effective = d > MAX_INT32 ? 1 : Math.max(0, d);
+              const id = ++serial;
+              queue.set(id, {{ fn, at: now + effective }});
+              return id;
+            }},
+            clear: id => queue.delete(id),
+          }};
+          const advance = target => {{
+            for (;;) {{
+              const next = [...queue].filter(([, x]) => x.at <= target).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+              if (!next) break;
+              now = next[1].at;
+              queue.delete(next[0]);
+              next[1].fn();
+            }}
+            now = target;
+          }};
+          new Function(code)();
+          const read = () => find(root, 'out').textContent;
+          advance(200);
+          if (read() !== 'counter-0') throw Error(`${{label}}: fired at 200ms (${{read()}}), delays=${{JSON.stringify(delays)}}`);
+          for (const d of delays) {{
+            if (d > MAX_INT32 || d < 0) throw Error(`${{label}}: out-of-range delay ${{d}}`);
+          }}
+          advance(delay - 1);
+          if (read() !== 'counter-0') throw Error(`${{label}}: fired early at ${{delay - 1}} (${{read()}})`);
+          advance(delay);
+          if (read() !== 'counter-1') throw Error(`${{label}}: did not fire at ${{delay}} (${{read()}})`);
+          if (repeating) {{
+            advance(2 * delay - 1);
+            if (read() !== 'counter-1') throw Error(`${{label}}: repeat fired early (${{read()}})`);
+            advance(2 * delay);
+            if (read() !== 'counter-2') throw Error(`${{label}}: repeat did not fire at 2*delay (${{read()}})`);
+          }}
+          for (const d of delays) {{
+            if (d > MAX_INT32 || d < 0) throw Error(`${{label}}: out-of-range follow-up delay ${{d}}`);
+          }}
+        }};
+        runCase('below-max', {below}, 2147483647, false);
+        runCase('above-max', {above}, 2147483648, false);
+        runCase('30-day-after', {month}, 2592000000, false);
+        runCase('30-day-every', {repeat}, 2592000000, true);
+        "#,
+        below = serde_json::to_string(&below_script).unwrap(),
+        above = serde_json::to_string(&above_script).unwrap(),
+        month = serde_json::to_string(&month_script).unwrap(),
+        repeat = serde_json::to_string(&repeat_script).unwrap(),
+    );
+    let out = std::process::Command::new("bun")
+        .args(["-e", &script])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }
