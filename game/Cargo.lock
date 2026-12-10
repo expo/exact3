@@ -274,11 +274,25 @@ name = "chronobounce"
 version = "0.1.0"
 dependencies = [
  "exact-apple-world",
+ "exact-game-2d",
  "exact-game-audio",
+ "exact-game-bake",
  "exact-game-core",
  "exact-game-durable",
  "exact-game-foresight",
  "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-os-text",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
+ "exact-gpu-painter",
+ "exact-gpu-vulkan",
+ "exact-gpu-wgpu",
+ "pollster",
 ]
 
 [[package]]

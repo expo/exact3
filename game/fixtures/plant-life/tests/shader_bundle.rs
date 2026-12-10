@@ -3,11 +3,15 @@
 #![forbid(unsafe_code)]
 
 use exact_game_bake::{
-    bake_spec, capture_shaders, verify_bundle, verify_bundle_with_captured, BakeSpec, ProbeStep,
-    RendererKind, TargetKind,
+    bake_spec, capture_shaders, verify_bundle, verify_bundle_with_captured, BakeSpec,
+    ComputeShaderDecl, ProbeStep, RenderShaderDecl, RendererKind, TargetKind,
 };
 use exact_game_host::ViewFacts;
 use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle_for};
+use exact_game_plant_life::indirect_ambient::{
+    ambient_cull_selection, ambient_mote_selection, ambient_mote_vertex_layout, AMBIENT_MOTE_WGSL,
+    CULL_AMBIENT_WGSL,
+};
 use exact_game_plant_life::Args;
 use exact_game_render_core::ShaderKeys;
 use exact_gpu_manifest::{decode_vulkan_manifest, encode_vulkan_manifest};
@@ -39,6 +43,25 @@ const PROBES: &[ProbeStep] = &[
     },
 ];
 
+fn ambient_compute_decls(_caps: exact_gpu_device::Capabilities) -> Vec<ComputeShaderDecl> {
+    let sel = ambient_cull_selection();
+    vec![ComputeShaderDecl {
+        name: sel.name,
+        words: sel.words,
+        wgsl: CULL_AMBIENT_WGSL.into(),
+    }]
+}
+
+fn ambient_render_decls(_caps: exact_gpu_device::Capabilities) -> Vec<RenderShaderDecl> {
+    let sel = ambient_mote_selection();
+    vec![RenderShaderDecl {
+        name: sel.name,
+        words: sel.words,
+        wgsl: AMBIENT_MOTE_WGSL.into(),
+        layouts: vec![vec![ambient_mote_vertex_layout()]],
+    }]
+}
+
 fn spec() -> BakeSpec {
     BakeSpec {
         name: "plant-life",
@@ -53,8 +76,8 @@ fn spec() -> BakeSpec {
         frames: 8,
         period_ns: 16_666_667,
         probes: PROBES,
-        compute_shaders: None,
-        render_shaders: None,
+        compute_shaders: Some(ambient_compute_decls),
+        render_shaders: Some(ambient_render_decls),
     }
 }
 
@@ -202,7 +225,8 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
         frames: 8,
         period_ns: 16_666_667,
         probes: PROBES,
-        render_shaders: None,
+        compute_shaders: Some(ambient_compute_decls),
+        render_shaders: Some(ambient_render_decls),
     };
     #[cfg(target_os = "macos")]
     let target = TargetKind::MetalMacOs;

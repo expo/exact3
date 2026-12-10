@@ -1,13 +1,24 @@
 //! ChronoBounce: deterministic ricochet chime puzzle game built on `exact3`.
 //! Exercises core ECS/CoW storage, declarative `v1 -> v2` save migrations,
 //! parallel aim foresight (`FrozenSnapshot`), `CarryEnvelope` rewind, modal
-//! impact audio, Contract HUD, and incremental autosaves.
+//! impact audio, Contract HUD, incremental autosaves, and baked native
+//! `exact-gpu-painter` Slice 2 + `exact-game-os-text` rendering.
 #![forbid(unsafe_code)]
 
-use exact_game_core::math::{sin_cos, Vec2, Vec3};
-use exact_game_core::{
-    components, data, Data, Game, Identity, Input, Registration, Sim, Tick, World,
+pub mod overlay;
+
+pub use overlay::{
+    blur_selection, glyph_selection, painter_layout, painter_selection, ChronoOverlay,
+    ChronoShaderKeys,
 };
+
+use exact_game_2d::{Atlas, Sprite, Sprites};
+use exact_game_core::math::{sin_cos, Pose, Vec2, Vec3};
+use exact_game_core::{
+    components, data, Camera, Data, Game, Identity, Input, Lens, Present, Read, Registration,
+    Settings, Sim, Tick, ViewTick, World,
+};
+use exact_game_render_core::{Place, Renderer};
 
 /// Inbound command topic shared with `app.contract`'s `postMessage(cmd, "world")`.
 pub const CMD_TOPIC: &str = "chronobounce.cmd";
@@ -173,6 +184,8 @@ impl Game for ChronoBounce {
         Registration::new()
             .list(list())
             .list(v2_components::list())
+            .list(exact_game_render_core::list())
+            .list(exact_game_2d::list())
             .continues_chain(
                 IDENTITY_V2,
                 vec![(
@@ -404,6 +417,27 @@ impl Game for ChronoBounce {
             }
         }
     }
+
+    fn present(_read: &Read, out: &mut Present, _settings: &Settings) {
+        // Deep midnight backdrop sprite keeps `exact-game-2d` active and clears the surface
+        // without adding any saved components or altering deterministic simulation state.
+        out.global(|g| {
+            g.instance("backdrop")
+                .look(Place(Pose::IDENTITY))
+                .look(Sprite::cell(0, Vec2::new(20.0, 20.0)).tint([7, 11, 24, 255]));
+        });
+    }
+
+    fn view(_read: &Read, view: &mut ViewTick) {
+        view.camera(Camera::new(Pose::IDENTITY, Lens::orthographic(2.0)));
+    }
+}
+
+/// Register the minimal `exact-game-2d` backdrop producer on `renderer`.
+pub fn producers(renderer: &mut Renderer) {
+    let atlas = Atlas::new([4, 4], [1, 1], vec![255u8; 4 * 4 * 4]);
+    let sprites = Sprites::new(atlas);
+    renderer.add(sprites);
 }
 
 /// Samples the active orb position as a 3D point for foresight trajectory ribbons.
@@ -465,32 +499,107 @@ pub fn hud_json(sim: &Sim, note: &str) -> String {
 /// Default simulation seed for hosted ChronoBounce sessions.
 pub const SEED: u64 = 0xC800_B00C;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-#[derive(Default)]
-struct ChronoBounceSurface {
-    last_json: String,
+/// Parse a Contract `postMessage(text, "world")` command into a ChronoBounce [`Inbound`] message.
+pub fn parse_post(
+    _origin: exact_game_host::Origin,
+    body: &str,
+) -> Result<exact_game_core::Inbound, exact_game_host::Refusal> {
+    let cmd = body.trim();
+    match cmd {
+        "aim_left" | "aim_right" | "fire" | "rewind" | "reset" => Ok(exact_game_core::Inbound {
+            topic: CMD_TOPIC.into(),
+            payload: data::encode(&cmd.to_string()),
+        }),
+        other => Err(exact_game_host::Refusal(format!(
+            "unknown chronobounce command {other:?}; use aim_left, aim_right, fire, rewind, or reset"
+        ))),
+    }
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-impl exact_apple_world::WorldSurface for ChronoBounceSurface {
-    fn command_topic(&self) -> &str {
-        CMD_TOPIC
-    }
+/// Construct a hosted ChronoBounce world with explicit negotiated GPU capabilities and
+/// optional eager pipeline materialization for offline shader baking.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hosted_with_bundle_for(
+    args: Args,
+    bundle: Option<&[u8]>,
+    capabilities: exact_gpu_device::Capabilities,
+    eager_pipelines: bool,
+) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
+    use exact_game_session::{Origin as SessionOrigin, Renderer as SessionRenderer, Session};
 
-    fn record(&mut self, sim: &Sim) -> Option<String> {
-        let json = hud_json(sim, "");
-        if json != self.last_json {
-            self.last_json = json.clone();
-            Some(json)
-        } else {
-            None
-        }
+    let mut session = Session::new(0, 0);
+    if bundle.is_some() {
+        session
+            .record_shader_selections()
+            .map_err(exact_game_host::Refusal)?;
     }
+    session
+        .make_with(
+            || {
+                Ok(SessionOrigin::of::<ChronoBounce>(
+                    IDENTITY_V2,
+                    data::encode(&args),
+                    SEED,
+                    producers,
+                ))
+            },
+            move |generation, lifetime| {
+                let mut renderer = SessionRenderer::new(capabilities, generation, lifetime);
+                if eager_pipelines {
+                    renderer.materialize_pipelines();
+                }
+                renderer
+            },
+        )
+        .map_err(|why| exact_game_host::Refusal(why.to_string()))?;
+
+    let mut last_record = String::new();
+    Ok(
+        exact_game_hosted::HostedWorld::new(session, bundle.map(<[u8]>::to_vec))?
+            .with_posts(parse_post)
+            .with_frame_overlay(ChronoOverlay::new())
+            .with_record(move |sim| {
+                let next = hud_json(sim, "");
+                if next != last_record {
+                    last_record = next.clone();
+                    Some(next)
+                } else {
+                    None
+                }
+            }),
+    )
+}
+
+/// Platform-neutral Android/host world entry point (`exact-android-world-table`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hosted_world(
+    _args: &str,
+    bundle: Option<&[u8]>,
+) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
+    hosted_with_bundle_for(
+        Args::default(),
+        bundle,
+        exact_gpu_device::Capabilities::BASE_INSTANCE,
+        false,
+    )
+}
+
+/// Capability-aware Android/host world entry point receiving live negotiated
+/// Vulkan/Metal `Capabilities`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hosted_world_with_assets(
+    _args: &str,
+    bundle: Option<&[u8]>,
+    _assets: Option<&[u8]>,
+    capabilities: exact_gpu_device::Capabilities,
+) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
+    hosted_with_bundle_for(Args::default(), bundle, capabilities, false)
 }
 
 /// Entry point exported for `exact-apple-world`'s generated world table
-/// (LLP 1225.001 D3): mounts [`ChronoBounce`] with [`CMD_TOPIC`] and bounded
-/// RFC 8259 JSON records matching `apps/chronobounce/app.contract`.
+/// (LLP 1225.001 D3): mounts [`ChronoBounce`] on [`exact_game_hosted::HostedWorld`]
+/// with baked `exact-gpu-painter` Slice 2 + `exact-game-os-text` rendering and
+/// bounded RFC 8259 JSON records matching `apps/chronobounce/app.contract`.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn apple_world(
     _args: &str,
@@ -498,15 +607,8 @@ pub fn apple_world(
     at: exact_game_host::WallTime,
     sides: exact_apple_world::Sides,
 ) -> Result<exact_game_host::Made<exact_apple_world::AppleDeviceEvent>, exact_game_host::Refusal> {
-    exact_apple_world::HostedWorld::make::<ChronoBounce>(
-        Args::default(),
-        SEED,
-        IDENTITY_V2,
-        ChronoBounceSurface::default(),
-        sides,
-        kept,
-        at,
-    )
+    let hosted = hosted_with_bundle_for(Args::default(), sides.shaders, sides.capabilities, false)?;
+    exact_apple_world::RenderedWorld::from_hosted(hosted, sides, kept, at)
 }
 
 /// Helper to dispatch a text command on `CMD_TOPIC`.

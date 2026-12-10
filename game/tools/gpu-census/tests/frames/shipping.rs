@@ -860,12 +860,17 @@ pub fn qualify_plant_life_packaged_shipping(submit_fn: SubmitFn) -> Result<(), S
     use exact_game_asset::AssetBundle;
     use exact_game_asset_bake::model_picture::build_dual_family_bundle;
     use exact_game_bake::{
-        AssetBakeSpec, ProbeStep, RendererKind, TargetKind, bake_asset_spec, verify_asset_bundle,
+        AssetBakeSpec, ComputeShaderDecl, ProbeStep, RenderShaderDecl, RendererKind, TargetKind,
+        bake_asset_spec, verify_asset_bundle,
     };
     use exact_game_host::{FrameClock, HostTime, World};
     use exact_game_plant_life::Args;
     use exact_game_plant_life::contract_hud::{
         contract_producers_with_assets, hosted_with_assets_for,
+    };
+    use exact_game_plant_life::indirect_ambient::{
+        AMBIENT_MOTE_WGSL, CULL_AMBIENT_WGSL, ambient_cull_selection, ambient_mote_selection,
+        ambient_mote_vertex_layout,
     };
 
     let described = exact_game_core::authoring::describe::<
@@ -921,7 +926,23 @@ pub fn qualify_plant_life_packaged_shipping(submit_fn: SubmitFn) -> Result<(), S
         frames: 4,
         period_ns: 33_333_334,
         probes: PROBES,
-        render_shaders: None,
+        compute_shaders: Some(|_| {
+            let sel = ambient_cull_selection();
+            vec![ComputeShaderDecl {
+                name: sel.name,
+                words: sel.words,
+                wgsl: CULL_AMBIENT_WGSL.into(),
+            }]
+        }),
+        render_shaders: Some(|_| {
+            let sel = ambient_mote_selection();
+            vec![RenderShaderDecl {
+                name: sel.name,
+                words: sel.words,
+                wgsl: AMBIENT_MOTE_WGSL.into(),
+                layouts: vec![vec![ambient_mote_vertex_layout()]],
+            }]
+        }),
     };
     let baked = bake_asset_spec(&bake_spec, TargetKind::MetalMacOs)?;
     verify_asset_bundle(&bake_spec, &baked.bundle, TargetKind::MetalMacOs)?;
