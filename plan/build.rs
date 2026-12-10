@@ -43,6 +43,8 @@ struct Table {
     format_extension: bool,
     #[serde(default)]
     component_extension: bool,
+    #[serde(default)]
+    component_frames_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -268,6 +270,11 @@ fn validate(schema: &Schema) {
         .iter()
         .position(|t| t.component_extension)
         .unwrap();
+    let frames = schema
+        .tables
+        .iter()
+        .position(|t| t.component_frames_extension)
+        .unwrap_or(schema.tables.len());
     assert_eq!(comp, base_len + 1, "format: one list_maxima extension");
     for (i, t) in schema.tables.iter().enumerate() {
         assert_eq!(
@@ -279,6 +286,11 @@ fn validate(schema: &Schema) {
             t.component_extension,
             i >= comp,
             "format: component extensions"
+        );
+        assert_eq!(
+            t.component_frames_extension,
+            i >= frames,
+            "format: component frames extensions"
         );
         assert!(
             !t.omit_empty_tail || i + 1 == base_len,
@@ -436,8 +448,33 @@ fn main() {
     let comp_tables: Vec<&Table> = schema
         .tables
         .iter()
-        .filter(|t| t.component_extension)
+        .filter(|t| t.component_extension && !t.component_frames_extension)
         .collect();
+    let frame_tables: Vec<&Table> = schema
+        .tables
+        .iter()
+        .filter(|t| t.component_frames_extension)
+        .collect();
+    let self_frames = frame_tables
+        .iter()
+        .map(|t| format!("!self.{}.is_empty()", t.name))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let plan_frames_empty = frame_tables
+        .iter()
+        .map(|t| format!("plan.{}.is_empty()", t.name))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let frame_names = frame_tables
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let frame_ret_types = frame_tables
+        .iter()
+        .map(|t| format!("Vec<{}Row>", pascal(&t.name)))
+        .collect::<Vec<_>>()
+        .join(", ");
     let self_components = comp_tables
         .iter()
         .map(|t| format!("!self.{}.is_empty()", t.name))
@@ -460,7 +497,8 @@ fn main() {
         .join(", ");
     let digest = format_digest::base_digest(value.clone());
     let extended_digest = format_digest::extended_digest(value.clone());
-    let components_digest = format_digest::digest(value);
+    let components_digest = format_digest::components_digest(value.clone());
+    let frames_digest = format_digest::frames_digest(value);
 
     let mut w = String::new();
     let _ = writeln!(
@@ -490,6 +528,14 @@ fn main() {
     let _ = writeln!(
         w,
         "pub const COMPONENTS_FORMAT_DIGEST: u64 = {components_digest:#018x};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Compatibility digest including the closed-interface component-frames extension (`LLP 1239.002` D1)."
+    );
+    let _ = writeln!(
+        w,
+        "pub const FRAMES_FORMAT_DIGEST: u64 = {frames_digest:#018x};"
     );
     let _ = writeln!(w, "/// The format version the digest was computed under.");
     let _ = writeln!(
@@ -912,9 +958,11 @@ fn main() {
     }
     let _ = writeln!(w, " }}");
 
-    let _ = writeln!(w, "    fn format_digest(&self) -> u64 {{ if {self_components} {{ COMPONENTS_FORMAT_DIGEST }} else if !self.{extension}.is_empty() {{ EXTENDED_FORMAT_DIGEST }} else {{ FORMAT_DIGEST }} }}");
-    let _ = writeln!(w, "    /// Whether this plan encodes with `COMPONENTS_FORMAT_DIGEST` (requires `ComponentPlanLink::LINKED` to decode).");
-    let _ = writeln!(w, "    pub fn uses_components_format(&self) -> bool {{ {self_components} }}");
+    let _ = writeln!(w, "    fn format_digest(&self) -> u64 {{ if {self_frames} {{ FRAMES_FORMAT_DIGEST }} else if {self_components} {{ COMPONENTS_FORMAT_DIGEST }} else if !self.{extension}.is_empty() {{ EXTENDED_FORMAT_DIGEST }} else {{ FORMAT_DIGEST }} }}");
+    let _ = writeln!(w, "    /// Whether this plan encodes with `COMPONENTS_FORMAT_DIGEST` or `FRAMES_FORMAT_DIGEST` (requires `ComponentPlanLink::LINKED` to decode).");
+    let _ = writeln!(w, "    pub fn uses_components_format(&self) -> bool {{ {self_components} || {self_frames} }}");
+    let _ = writeln!(w, "    /// Whether this plan uses the Slice-B `FRAMES_FORMAT_DIGEST` extension tables.");
+    let _ = writeln!(w, "    pub fn uses_frames_format(&self) -> bool {{ {self_frames} }}");
 
     // encode
     let _ = writeln!(w, "    /// Canonical encoding: header, pools, then every table in declaration order with fixed-width fields. Deterministic for equal plans.");
@@ -946,13 +994,15 @@ fn main() {
     );
     for t in &schema.tables {
         if t.omit_empty_tail {
-            let _ = writeln!(w, "        if !self.{}.is_empty() || !self.{extension}.is_empty() || {self_components} {{", t.name);
+            let _ = writeln!(w, "        if !self.{}.is_empty() || !self.{extension}.is_empty() || {self_components} || {self_frames} {{", t.name);
+        } else if t.component_frames_extension {
+            let _ = writeln!(w, "        if {self_frames} {{");
         } else if t.component_extension {
-            let _ = writeln!(w, "        if {self_components} {{");
+            let _ = writeln!(w, "        if {self_components} || {self_frames} {{");
         } else if t.format_extension {
             let _ = writeln!(
                 w,
-                "        if !self.{extension}.is_empty() || {self_components} {{"
+                "        if !self.{extension}.is_empty() || {self_components} || {self_frames} {{"
             );
         }
         let _ = writeln!(w, "        w.u32(self.{}.len() as u32);", t.name);
@@ -1115,12 +1165,14 @@ fn main() {
         "        w.u32(self.data.len() as u32); w.bytes(&self.data);"
     );
     for t in &schema.tables {
-        if t.component_extension {
-            let _ = writeln!(w, "        if {self_components} {{");
+        if t.component_frames_extension {
+            let _ = writeln!(w, "        if {self_frames} {{");
+        } else if t.component_extension {
+            let _ = writeln!(w, "        if {self_components} || {self_frames} {{");
         } else if t.format_extension {
             let _ = writeln!(
                 w,
-                "        if !self.{extension}.is_empty() || {self_components} {{"
+                "        if !self.{extension}.is_empty() || {self_components} || {self_frames} {{"
             );
         }
         let _ = writeln!(w, "        w.u32(self.{}.len() as u32);", t.name);
@@ -1165,8 +1217,9 @@ fn main() {
     let _ = writeln!(w, "        w.into_vec()");
     let _ = writeln!(w, "    }}");
 
-    // Decode the component extension through its selected entry.
+    // Decode the component and component-frames extensions through their selected entry.
     let mut component_read = String::new();
+    let mut frame_read = String::new();
     let _ = writeln!(w, "    /// Decode only the named snapshot entry (LLP 1126 D2); running app plans are refused.");
     let _ = writeln!(w, "    pub fn decode_snapshot(bytes: &[u8], kind: &str) -> Result<Plan, PlanError> {{ if kind.is_empty() {{ return Err(PlanError::WrongEntry); }} Self::decode_from::<true>(bytes, None, Some(kind), false) }}");
     let _ = writeln!(w, "    /// Decode a terminal entry's plan (LLP 1101.003 D9): a plan for another surface is refused by name before its tables are read.");
@@ -1196,7 +1249,7 @@ fn main() {
         "        if r.bytes(4)? != MAGIC {{ return Err(PlanError::BadMagic); }}"
     );
     let _ = writeln!(w, "        let version = r.u32()?; if version != FORMAT_VERSION {{ return Err(PlanError::UnsupportedVersion(version)); }}");
-    let _ = writeln!(w, "        let digest = r.u64()?; let extended = digest == EXTENDED_FORMAT_DIGEST; let components = digest == COMPONENTS_FORMAT_DIGEST; if !extended && !components && digest != FORMAT_DIGEST {{ return Err(PlanError::FormatDigestMismatch {{ expected: FORMAT_DIGEST, actual: digest }}); }}");
+    let _ = writeln!(w, "        let digest = r.u64()?; let extended = digest == EXTENDED_FORMAT_DIGEST; let components = digest == COMPONENTS_FORMAT_DIGEST; let frames = digest == FRAMES_FORMAT_DIGEST; if !extended && !components && !frames && digest != FORMAT_DIGEST {{ return Err(PlanError::FormatDigestMismatch {{ expected: FORMAT_DIGEST, actual: digest }}); }}");
     let _ = writeln!(
         w,
         "        let kernel_schema_digest = r.u64()?; let compiler_identity = r.u64()?;"
@@ -1217,7 +1270,7 @@ fn main() {
     }
     let _ = writeln!(w, "        if snapshot_entry != snapshot.unwrap_or(\"\") {{ return Err(PlanError::WrongEntry); }}");
     let _ = writeln!(w, "        if (surface == \"terminal\") != terminal {{ return Err(PlanError::WrongSurface {{ plan: if surface.is_empty() {{ \"gui\".into() }} else {{ surface }}, host: if terminal {{ \"terminal\" }} else {{ \"gui\" }} }}); }}");
-    let _ = writeln!(w, "        if components && !EXT {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"missing components link; rebuild the host for this plan\" }}); }}");
+    let _ = writeln!(w, "        if (components || frames) && !EXT {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"missing components link; rebuild the host for this plan\" }}); }}");
     // A string is its 4-byte length and its bytes.
     let _ = writeln!(
         w,
@@ -1235,7 +1288,9 @@ fn main() {
     let _ = writeln!(w, "        let mut s = crate::bytes::Sticky::new(r);");
     for t in &schema.tables {
         let p = pascal(&t.name);
-        let w = if t.component_extension {
+        let w = if t.component_frames_extension {
+            &mut frame_read
+        } else if t.component_extension {
             &mut component_read
         } else {
             &mut w
@@ -1245,9 +1300,9 @@ fn main() {
         let row = row_width(t);
         let lent = LENT_TABLES.contains(&t.name.as_str());
         let count = if t.omit_empty_tail {
-            "if extended || components { s.count() } else if s.position() == bytes.len() { 0 } else { let n = s.count(); if n == 0 { s.fail(PlanError::TrailingBytes(4), 0) } else { n } }"
+            "if extended || components || frames { s.count() } else if s.position() == bytes.len() { 0 } else { let n = s.count(); if n == 0 { s.fail(PlanError::TrailingBytes(4), 0) } else { n } }"
         } else if t.format_extension && !t.component_extension {
-            "if extended || components { s.count() } else { 0 }"
+            "if extended || components || frames { s.count() } else { 0 }"
         } else {
             "s.count()"
         };
@@ -1307,7 +1362,8 @@ fn main() {
             let _ = writeln!(w, "        if let Some(bytes) = lent {{ if !s.failed() {{ {} = Rows::lent(&bytes[at..s.position()]); }} }}", t.name);
         }
     }
-    let _ = writeln!(w, "        let ({comp_names}) = if EXT && components {{ Self::read_components(&mut s) }} else {{ Default::default() }};");
+    let _ = writeln!(w, "        let ({comp_names}) = if EXT && (components || frames) {{ Self::read_components(&mut s) }} else {{ Default::default() }};");
+    let _ = writeln!(w, "        let ({frame_names}) = if EXT && frames {{ Self::read_component_frames(&mut s) }} else {{ Default::default() }};");
     let _ = writeln!(w, "        let r = s.finish()?; if !r.is_empty() {{ return Err(PlanError::TrailingBytes(r.remaining())); }}");
     let _ = write!(
         w,
@@ -1322,6 +1378,7 @@ fn main() {
     let _ = writeln!(w, " }};");
     let _ = writeln!(w, "        if extended && plan.{extension}.is_empty() {{ return Err(PlanError::BadReference {{ table: \"{extension}\", row: 0, field: \"count\" }}); }}");
     let _ = writeln!(w, "        if EXT && components {{ if {plan_components_empty} {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"count\" }}); }} plan.validate_component_rows()?; }}");
+    let _ = writeln!(w, "        if EXT && frames {{ if {plan_frames_empty} {{ return Err(PlanError::BadReference {{ table: \"component_def_frames\", row: 0, field: \"count\" }}); }} plan.validate_component_rows()?; }}");
     let _ = writeln!(w, "        plan.validate_base()?; Ok(plan) }}");
     let _ = writeln!(
         w,
@@ -1329,6 +1386,12 @@ fn main() {
     );
     w.push_str(&component_read);
     let _ = writeln!(w, "        ({comp_names}) }}");
+    let _ = writeln!(
+        w,
+        "    fn read_component_frames(s: &mut crate::bytes::Sticky<'_>) -> ({frame_ret_types}) {{"
+    );
+    w.push_str(&frame_read);
+    let _ = writeln!(w, "        ({frame_names}) }}");
     let mut component_validate =
         String::from("    fn validate_component_rows(&self) -> Result<(), PlanError> { let strings = self.strings.len() as u64; let code_len = self.code.len() as u64; let _ = (strings, code_len);\n");
     // validate

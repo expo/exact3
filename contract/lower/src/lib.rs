@@ -47,9 +47,10 @@ pub mod editor_grammar;
 mod edits;
 mod entry;
 pub use entry::{
-    lower, lower_admitted, lower_all, lower_all_inline, lower_inline, lower_with_collection_port,
-    lower_with_collection_port_captured, lower_with_collection_port_finalizing_account,
-    lower_with_collection_port_mapped, LoweredPlan,
+    lower, lower_admitted, lower_all, lower_all_inline, lower_at_tier, lower_inline,
+    lower_with_collection_port, lower_with_collection_port_captured,
+    lower_with_collection_port_finalizing_account, lower_with_collection_port_mapped,
+    ComponentTier, LoweredPlan,
 };
 mod error;
 pub mod expr;

@@ -7,6 +7,54 @@ use contract_types::Checked;
 use exact_plan::{collection::CollectionPlan, Plan};
 use std::path::Path;
 
+/// Component compilation tier selected by the caller (`LLP 1239.002` §1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ComponentTier {
+    /// Full syntactic inlining (behavioral oracle).
+    Inline,
+    /// Format-6 `COMPONENTS_FORMAT_DIGEST` pure-display compiled-once components
+    /// (Slice A1/A2; supported natively by `CoreEngine`, `web/`, and `runner/`).
+    #[default]
+    Defs,
+    /// Format-6 `FRAMES_FORMAT_DIGEST` closed-interface framed components
+    /// (Slice B; supported by `CoreEngine` and `web/`, refused by `runner/`).
+    Frames,
+}
+
+impl ComponentTier {
+    /// Whether this tier compiles eligible pure-display components into `component_defs`.
+    pub const fn compiles_defs(self) -> bool {
+        !matches!(self, Self::Inline)
+    }
+
+    /// Whether this tier admits Slice-B `FRAMES_FORMAT_DIGEST` framed component tables.
+    pub const fn compiles_frames(self) -> bool {
+        matches!(self, Self::Frames)
+    }
+}
+
+/// Lower a checked file to a plan at an explicit [`ComponentTier`] (`LLP 1239.002` §1).
+pub fn lower_at_tier(
+    checked: &Checked<'_>,
+    _analysis: &Analysis,
+    asset_root: Option<&Path>,
+    tier: ComponentTier,
+) -> Result<Plan, LowerError> {
+    check_no_typed_holes(checked.file).map_err(|mut all| all.swap_remove(0))?;
+    check_collection_port(checked.file)?;
+    lower_for_port_tier(
+        checked,
+        (asset_root, None),
+        CaptureSites::None,
+        Profile::Web,
+        None,
+        None,
+        tier,
+    )
+    .map(|(plan, _)| plan)
+    .map_err(|mut all| all.swap_remove(0))
+}
+
 /// Lower a checked file to a plan.
 pub fn lower(
     checked: &Checked<'_>,
@@ -163,13 +211,32 @@ fn lower_admitted_port(
 
 fn lower_for_port(
     checked: &Checked<'_>,
-    (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
+    assets: (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
     profile: Profile,
     warned: Option<&mut Vec<LowerError>>,
     origin: Option<&mut Origin>,
     compile_components: bool,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    let tier = if compile_components {
+        ComponentTier::Defs
+    } else {
+        ComponentTier::Inline
+    };
+    lower_for_port_tier(checked, assets, capture, profile, warned, origin, tier)
+}
+
+fn lower_for_port_tier(
+    checked: &Checked<'_>,
+    (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
+    capture: CaptureSites,
+    profile: Profile,
+    warned: Option<&mut Vec<LowerError>>,
+    origin: Option<&mut Origin>,
+    tier: ComponentTier,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    let compile_components = tier.compiles_defs();
+    let _allow_frames = tier.compiles_frames();
     check_no_typed_holes(checked.file)?;
     if capture.is_mapped() && checked.expanded.instances.is_empty() {
         return Err(vec![LowerError {
