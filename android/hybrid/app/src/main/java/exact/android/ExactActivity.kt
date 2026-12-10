@@ -6,19 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.text.Editable
-import android.text.TextWatcher
-import android.text.method.KeyListener
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.view.inputmethod.BaseInputConnection
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -57,10 +49,10 @@ class ExactActivity : Activity() {
 
     private lateinit var rootLayout: FrameLayout
     private lateinit var canvasView: ExactCanvasView
+    private lateinit var fieldHost: ExactFieldHost
     private lateinit var measurer: TextMeasurer
     private lateinit var images: ImageStore
     private val scene = SceneState()
-    private val fieldBindings = HashMap<Int, FieldBinding>(4)
 
     @Volatile private var sessionHandle: Long = 0L
     @Volatile private var appHandle: Long = 0L
@@ -87,27 +79,8 @@ class ExactActivity : Activity() {
     private var lastInsetRight: Float = -1f
     private var lastInsetBottom: Float = -1f
     private var lastInsetLeft: Float = -1f
-    private var suppressFieldWatch = false
     private var darkMode = false
 
-    private class FieldBinding(val view: EditText, val defaultKeyListener: KeyListener?) {
-        var leftPx: Int = Int.MIN_VALUE
-        var topPx: Int = Int.MIN_VALUE
-        var widthPx: Int = -1
-        var heightPx: Int = -1
-        var bgColor: Int = 0
-        var radiusPx: Float = -1f
-        var borderPx: Int = -1
-        var borderColor: Int = 0
-        var fontSize: Float = -1f
-        var textColor: Int = 0
-        var hint: String = ""
-        var contentDesc: String = ""
-        var testId: String = ""
-        var readOnly: Boolean = false
-        var disabled: Boolean = false
-        var lastDispatchedText: String? = null
-    }
 
     private val flushImagesRunnable = Runnable {
         readyImageUrls.clear()
@@ -387,6 +360,68 @@ class ExactActivity : Activity() {
             },
         )
         canvasView.isDarkMode = darkMode
+        fieldHost = ExactFieldHost(
+            context = this,
+            packageName = packageName,
+            rootLayout = rootLayout,
+            scene = scene,
+            canvasView = canvasView,
+            onDispatchText = { nodeId, rev, gen, value, secure, onSettled ->
+                owner.execute {
+                    val h = sessionHandle
+                    var accepted = false
+                    var queued = false
+                    if (h != 0L) {
+                        accepted = Native.text(h, rev, nodeId, gen, value, secure, nowMs())
+                        drainOwner()
+                        queued = try {
+                            Native.fieldEditQueued(h, rev, nodeId, gen)
+                        } catch (_: UnsatisfiedLinkError) {
+                            false
+                        }
+                    }
+                    runOnUiThread { onSettled(gen, accepted, queued) }
+                }
+            },
+            onDispatchSubmit = { nodeId, rev, gen, flushText, secure, onSettled ->
+                owner.execute {
+                    val h = sessionHandle
+                    var accepted = false
+                    var queued = false
+                    if (h != 0L) {
+                        val flushOk = if (flushText != null) {
+                            Native.text(h, rev, nodeId, gen, flushText, secure, nowMs())
+                        } else {
+                            true
+                        }
+                        if (flushOk) {
+                            accepted = try {
+                                Native.submit(h, rev, nodeId, gen, nowMs())
+                            } catch (_: UnsatisfiedLinkError) {
+                                false
+                            }
+                        }
+                        drainOwner()
+                        queued = try {
+                            Native.fieldEditQueued(h, rev, nodeId, gen)
+                        } catch (_: UnsatisfiedLinkError) {
+                            false
+                        }
+                    }
+                    runOnUiThread { onSettled(gen, accepted, queued) }
+                }
+            },
+            onDispatchFocus = { nodeId, rev, gen, hasFocus ->
+                val wireKind = if (hasFocus) NATIVE_EVENT_FOCUS else NATIVE_EVENT_BLUR
+                owner.execute {
+                    val h = sessionHandle
+                    if (h != 0L) {
+                        Native.nativeEvent(h, rev, nodeId, gen, wireKind, "", nowMs())
+                        drainOwner()
+                    }
+                }
+            },
+        )
         worldHost.attach(
             this,
             rootLayout,
@@ -1139,204 +1174,12 @@ class ExactActivity : Activity() {
     }
 
     /**
-     * Synchronize only live editable nodes (`O(#editable * depth)`) and skip View layout/drawable
-     * mutations when geometry and visual properties are unchanged.
+     * Synchronize only live editable nodes (`O(#editable * depth)`) via `ExactFieldHost`
+     * (`LLP 1246.000` D4).
      */
     private fun syncNativeFields() {
-        if (scene.editableIds.isEmpty() && fieldBindings.isEmpty()) return
-        val density = resources.displayMetrics.density
-        val live = HashSet<Int>(scene.editableIds.size)
-
-        for (id in scene.editableIds) {
-            val node = scene.nodes[id] ?: continue
-            if (node.inert || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
-
-            var absX = node.x + (scene.columnOf(id)?.colX ?: 0f)
-            var absY = node.y
-            var hidden = false
-            var pid = node.parentId
-            var depth = 1
-            while (pid != 0 && depth < 64) {
-                val p = scene.nodes[pid]
-                if (p == null || p.inert || p.opacity <= 0f) {
-                    hidden = true
-                    break
-                }
-                absX += p.x + (scene.columnOf(pid)?.colX ?: 0f)
-                absY += p.y - if (p.isScrollable) p.scrollY else 0f
-                pid = p.parentId
-                depth++
-            }
-            if (hidden || scene.coveredByLaterSibling(id, absX, absY, absX + node.width, absY + node.height, canvasView::gestureTransform, canvasView.height / resources.displayMetrics.density)) continue
-
-            live.add(id)
-            val binding = fieldBindings.getOrPut(id) {
-                val edit = EditText(this).apply {
-                    // The field's one accessibility element carries its test id.
-                    accessibilityDelegate = object : android.view.View.AccessibilityDelegate() {
-                        override fun onInitializeAccessibilityNodeInfo(
-                            host: android.view.View,
-                            info: android.view.accessibility.AccessibilityNodeInfo,
-                        ) {
-                            super.onInitializeAccessibilityNodeInfo(host, info)
-                            val testId = fieldBindings[id]?.testId.orEmpty()
-                            if (testId.isNotEmpty()) info.viewIdResourceName = "$packageName:id/$testId"
-                        }
-                    }
-                    isSingleLine = true
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding((10 * density).roundToInt(), 0, (10 * density).roundToInt(), 0)
-                    setOnFocusChangeListener { view, hasFocus ->
-                        val target = scene.nodes[id] ?: return@setOnFocusChangeListener
-                        if (target.inert || target.isDisabled) return@setOnFocusChangeListener
-                        val bindingNow = fieldBindings[id]
-                        if (!hasFocus && bindingNow != null && view is EditText) {
-                            val live = view.text?.toString() ?: ""
-                            if (!target.isFieldReadonly && live != bindingNow.lastDispatchedText) {
-                                bindingNow.lastDispatchedText = live
-                                val revNow = scene.revision
-                                val genNow = target.generation
-                                owner.execute {
-                                    val h = sessionHandle
-                                    if (h != 0L) {
-                                        Native.text(h, revNow, id, genNow, live, nowMs())
-                                        drainOwner()
-                                    }
-                                }
-                            }
-                        }
-                        val shouldSend = !target.hasFieldPolicy ||
-                            (if (hasFocus) target.listensFieldFocus else target.listensFieldBlur)
-                        if (shouldSend) {
-                            val wireKind = if (hasFocus) NATIVE_EVENT_FOCUS else NATIVE_EVENT_BLUR
-                            val revNow = scene.revision
-                            val genNow = target.generation
-                            owner.execute {
-                                val h = sessionHandle
-                                if (h != 0L) {
-                                    Native.nativeEvent(h, revNow, id, genNow, wireKind, "", nowMs())
-                                    drainOwner()
-                                }
-                            }
-                        }
-                    }
-                    addTextChangedListener(object : TextWatcher {
-                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                        override fun afterTextChanged(s: Editable?) {
-                            if (suppressFieldWatch) return
-                            val composing = s != null && BaseInputConnection.getComposingSpanStart(s) >= 0
-                            val value = s?.toString() ?: ""
-                            val target = scene.nodes[id] ?: return
-                            if (target.inert || target.isDisabled || target.isFieldReadonly) return
-                            val curBinding = fieldBindings[id]
-                            if (!shouldDispatchFieldEdit(composing, value, curBinding?.lastDispatchedText)) {
-                                return
-                            }
-                            curBinding?.lastDispatchedText = value
-                            val rev = scene.revision
-                            val gen = target.generation
-                            owner.execute {
-                                val h = sessionHandle
-                                if (h != 0L) {
-                                    Native.text(h, rev, id, gen, value, nowMs())
-                                    drainOwner()
-                                }
-                            }
-                        }
-                    })
-                }
-                rootLayout.addView(edit)
-                FieldBinding(edit, edit.keyListener)
-            }
-
-            val edit = binding.view
-            val wPx = (node.width * density).roundToInt().coerceAtLeast(1)
-            val hPx = (node.height * density).roundToInt().coerceAtLeast(1)
-            val lPx = (absX * density).roundToInt()
-            val tPx = (absY * density).roundToInt()
-            if (binding.leftPx != lPx || binding.topPx != tPx || binding.widthPx != wPx || binding.heightPx != hPx) {
-                binding.leftPx = lPx
-                binding.topPx = tPx
-                binding.widthPx = wPx
-                binding.heightPx = hPx
-                val lp = (edit.layoutParams as? FrameLayout.LayoutParams)
-                    ?: FrameLayout.LayoutParams(wPx, hPx)
-                lp.width = wPx
-                lp.height = hPx
-                lp.leftMargin = lPx
-                lp.topMargin = tPx
-                edit.layoutParams = lp
-            }
-
-            if (binding.disabled != node.isDisabled) {
-                binding.disabled = node.isDisabled
-                edit.isEnabled = !node.isDisabled
-            }
-            if (binding.readOnly != node.isFieldReadonly) {
-                binding.readOnly = node.isFieldReadonly
-                edit.keyListener = if (node.isFieldReadonly) null else binding.defaultKeyListener
-                edit.isCursorVisible = !node.isFieldReadonly
-                edit.showSoftInputOnFocus = !node.isFieldReadonly
-            }
-            if (binding.hint != node.placeholder) {
-                binding.hint = node.placeholder
-                edit.hint = node.placeholder
-            }
-            binding.testId = node.testId
-            val desc = node.label.ifEmpty { node.testId }
-            if (binding.contentDesc != desc) {
-                binding.contentDesc = desc
-                edit.contentDescription = desc
-            }
-            val fSize = if (node.fontSize > 0f) node.fontSize else 14f
-            if (binding.fontSize != fSize) {
-                binding.fontSize = fSize
-                edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fSize)
-            }
-            val tColor = if (node.textColor != 0) node.textColor else if (darkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
-            if (binding.textColor != tColor) {
-                binding.textColor = tColor
-                edit.setTextColor(tColor)
-                edit.setHintTextColor(if (darkMode) 0xFF94A3B8.toInt() else 0xFF64748B.toInt())
-            }
-            val bg = if (node.bgColor != 0) node.bgColor else if (darkMode) 0xFF1E293B.toInt() else 0xFFF1F5F9.toInt()
-            val rad = node.radiusTL * density
-            val bPx = if (node.borderTop > 0f && node.borderColorTop != 0) {
-                (node.borderTop * density).roundToInt().coerceAtLeast(1)
-            } else {
-                0
-            }
-            val bColor = if (bPx > 0) node.borderColorTop else 0
-            if (binding.bgColor != bg || binding.radiusPx != rad || binding.borderPx != bPx || binding.borderColor != bColor) {
-                binding.bgColor = bg
-                binding.radiusPx = rad
-                binding.borderPx = bPx
-                binding.borderColor = bColor
-                edit.background = GradientDrawable().apply {
-                    setColor(bg)
-                    cornerRadius = rad
-                    if (bPx > 0) setStroke(bPx, bColor)
-                }
-            }
-            val editable = edit.text
-            val composing = editable != null && BaseInputConnection.getComposingSpanStart(editable) >= 0
-            val currentText = editable?.toString() ?: ""
-            if (shouldSyncFieldText(edit.hasFocus(), composing, currentText, node.text)) {
-                suppressFieldWatch = true
-                binding.lastDispatchedText = node.text
-                edit.setText(node.text)
-                suppressFieldWatch = false
-            }
-        }
-
-        val it = fieldBindings.entries.iterator()
-        while (it.hasNext()) {
-            val entry = it.next()
-            if (!live.contains(entry.key)) {
-                rootLayout.removeView(entry.value.view)
-                it.remove()
-            }
+        if (::fieldHost.isInitialized) {
+            fieldHost.sync(darkMode)
         }
     }
 

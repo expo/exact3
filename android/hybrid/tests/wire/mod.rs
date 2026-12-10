@@ -38,6 +38,8 @@ pub struct Node {
     pub text: String,
     pub label: String,
     pub test_id: String,
+    pub placeholder: String,
+    pub field_hints: Option<exact_android::fields::DecodedFieldHints>,
 }
 
 /// One navigation entry row of the optional tail.
@@ -120,6 +122,12 @@ impl Mirror {
         for _ in 0..count {
             let id = r.u32();
             let mask = r.u8();
+            if !self.nodes.contains_key(&id) {
+                assert!(
+                    mask & MASK_GEOM != 0,
+                    "unknown partial node {id} arrived without MASK_GEOM (mask={mask:#x})"
+                );
+            }
             let node = self.nodes.entry(id).or_default();
             if mask & MASK_GEOM != 0 {
                 node.generation = r.u32();
@@ -159,7 +167,17 @@ impl Mirror {
                 node.label = r.string();
                 node.test_id = r.string();
                 let _image = r.string();
-                let _placeholder = r.string();
+                node.placeholder = r.string();
+                let has_hints = r.u8();
+                node.field_hints = match has_hints {
+                    0 => None,
+                    1 => {
+                        let packed = r.u32();
+                        let color = r.u32();
+                        Some(exact_android::fields::unpack_traits(packed, color))
+                    }
+                    other => panic!("unexpected field_hints tag {other}"),
+                };
             }
         }
         let gestures = r.u32() as usize;

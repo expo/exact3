@@ -249,8 +249,12 @@ impl Session {
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
             let _ = engine.restore_nav_snapshot(bytes);
         }
+        #[cfg(exact_native)]
+        let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
         let mut session = Self {
             engine,
+            #[cfg(exact_native)]
+            shown_identity,
             loader: exact_loader::Loader::new(crate::BODY_CEILING),
             transport: crate::QueueTransport::new(),
             snapshot: exact_scene::Snapshot::default(),

@@ -762,7 +762,10 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 .or_else(|| crate::theme::lookup_extra::<SELECT>(links, &crate::binding_name(&b)))
                 .and_then(|r| {
                     if matches!(r, crate::support::Lower::ControlType)
-                        && crate::theme::contextual(links)
+                        && (crate::theme::contextual(links)
+                            || (SELECT & crate::PROPERTY_WORDS != 0
+                                && links.selected_columns::<SELECT>().is_some()
+                                && p.node(id).node_type == crate::vocab::NodeType::TextInput as u8))
                     {
                         crate::theme::dynamic_control_field(p, &b)
                     } else {

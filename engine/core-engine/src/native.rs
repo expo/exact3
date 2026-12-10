@@ -604,10 +604,16 @@ pub(super) fn field(
 ) -> Result<(), String> {
     use exact_scene::{field_capitalization, field_content, field_keyboard, field_returnkey};
     if kind == Kind::Field {
-        let ty = control.unwrap_or("text").to_ascii_lowercase();
-        let special = matches!(ty.as_str(), "email" | "url" | "password");
-        let keyboard = if ty == "password" { "text" } else { &ty };
-        let content = match ty.as_str() {
+        let raw_ty = control.unwrap_or("text").to_ascii_lowercase();
+        let is_textarea = source
+            .properties
+            .string(StringProperty::SemanticTag)
+            .is_some_and(|tag| tag == "textarea");
+        let ty = if is_textarea { "text" } else { raw_ty.as_str() };
+        let special = matches!(ty, "email" | "url" | "password");
+        let keyboard = if ty == "password" { "text" } else { ty };
+        let keyboard_id = field_keyboard(keyboard).or_else(|_| field_keyboard("text"))?;
+        let content = match ty {
             "email" => "email",
             "password" => "current-password",
             _ => "on",
@@ -615,7 +621,7 @@ pub(super) fn field(
         let mut row = FieldHints {
             node,
             capitalization: field_capitalization(if special { "none" } else { "sentences" })?,
-            keyboard: field_keyboard(keyboard)?,
+            keyboard: keyboard_id,
             returnkey: field_returnkey(if ty == "search" { "search" } else { "done" })?,
             content: field_content(content)?,
             correction_off: special.into(),
@@ -626,7 +632,7 @@ pub(super) fn field(
             ..FieldHints::default()
         };
         if let Some(read) = linked.and_then(|rows| rows.field) {
-            read(&source.properties, &ty, &mut row)?;
+            read(&source.properties, ty, &mut row)?;
         }
         let placeholder = source
             .properties

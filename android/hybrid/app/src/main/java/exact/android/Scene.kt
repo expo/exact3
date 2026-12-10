@@ -24,8 +24,11 @@ const val FLAG_SCROLLS = 1 shl 3
 const val FLAG_DISABLED = 1 shl 4
 const val FLAG_FIELD_POLICY = 1 shl 5
 const val FLAG_FIELD_READONLY = 1 shl 9
+const val FLAG_FIELD_INPUT = 1 shl 10
+const val FLAG_FIELD_CHANGE = 1 shl 11
 const val FLAG_FIELD_FOCUS = 1 shl 12
 const val FLAG_FIELD_BLUR = 1 shl 13
+const val FLAG_FIELD_SUBMIT = 1 shl 16
 const val FLAG_AX_SELECTED = 1 shl 20
 const val FLAG_AX_CHECKED = 1 shl 21
 const val FLAG_AX_PRESSED = 1 shl 22
@@ -140,6 +143,9 @@ class SceneNode(var id: Int) {
     var testId: String = ""
     var imageUrl: String = ""
     var placeholder: String = ""
+    var hasFieldHints: Boolean = false
+    var fieldHints: Int = 0
+    var placeholderColor: Int = 0
     var gestureSpec: String = ""
     var gestureStyleMask: Int = 0
     var gestureAuthoredTx: Float = 0f
@@ -178,9 +184,11 @@ class SceneNode(var id: Int) {
     val isEditable: Boolean get() = (flags and FLAG_EDITABLE) != 0 || kind == KIND_FIELD
     val isDisabled: Boolean get() = (flags and FLAG_DISABLED) != 0
     val isFieldReadonly: Boolean get() = (flags and FLAG_FIELD_READONLY) != 0
+    val isReadonlyField: Boolean get() = isFieldReadonly
     val hasFieldPolicy: Boolean get() = (flags and FLAG_FIELD_POLICY) != 0
     val listensFieldFocus: Boolean get() = (flags and FLAG_FIELD_FOCUS) != 0
     val listensFieldBlur: Boolean get() = (flags and FLAG_FIELD_BLUR) != 0
+    val acceptsSubmit: Boolean get() = (flags and FLAG_FIELD_SUBMIT) != 0
     val isAxSelected: Boolean get() = (flags and FLAG_AX_SELECTED) != 0
     val isAxChecked: Boolean get() = (flags and FLAG_AX_CHECKED) != 0
     val isAxPressed: Boolean get() = (flags and FLAG_AX_PRESSED) != 0
@@ -201,7 +209,9 @@ class SceneNode(var id: Int) {
         contentWidth = 0f; contentHeight = 0f
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
         inert = false; children = EMPTY_INTS
-        text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""; gestureSpec = ""
+        text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
+        hasFieldHints = false; fieldHints = 0; placeholderColor = 0
+        gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
         gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
         isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
@@ -345,6 +355,9 @@ class SceneState {
             val mask = buf.get().toInt() and 0xFF
             val existing = nodes[id]
             val isNew = existing == null
+            check(!isNew || (mask and MASK_GEOM) != 0) {
+                "unknown partial node $id arrived without MASK_GEOM (mask=$mask)"
+            }
             val node = existing ?: obtainNode(id).also { nodes[id] = it }
 
             val oldKind = node.kind
@@ -462,6 +475,17 @@ class SceneState {
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
                 node.placeholder = readUtf8(buf)
+                val hasHints = buf.get().toInt() and 0xFF
+                if (hasHints == 1) {
+                    node.hasFieldHints = true
+                    node.fieldHints = buf.int
+                    node.placeholderColor = buf.int
+                } else {
+                    check(hasHints == 0) { "unexpected field_hints tag $hasHints" }
+                    node.hasFieldHints = false
+                    node.fieldHints = 0
+                    node.placeholderColor = 0
+                }
             }
 
             if (node.isEditable) {
@@ -790,6 +814,7 @@ class SceneState {
     }
 
     fun descendantText(node: SceneNode, sb: StringBuilder) {
+        if (node.kind == KIND_FIELD || node.isEditable) return
         if (node.text.isNotEmpty()) {
             if (sb.isNotEmpty()) sb.append(' ')
             sb.append(node.text)
