@@ -104,6 +104,9 @@ pub struct NodeSite {
     /// The plan node it is placed under (its parent in the plan's tree), none for a root: the walk a page makes
     /// up from a selection, a slot's host on it (stage 15 D3).
     pub parent: Option<u32>,
+    /// Enclosing compiled-once `slot` host instances (`Sites::instances` indices, outermost first)
+    /// when this node was lowered inside a `component_use_frames.slot_arm` (`LLP 1243.002` D4).
+    pub slot_hosts: Vec<u32>,
     /// Every style row the node binds, with where the binding came from —
     /// the winner when two bindings named one row.
     pub rows: Vec<(StyleId, Origin)>,
@@ -354,6 +357,7 @@ pub(crate) fn node_site(
         instance,
         component_def: None,
         parent,
+        slot_hosts: Vec::new(),
         rows: style_rows(bindings, origins),
         omitted: Vec::new(),
         looks,

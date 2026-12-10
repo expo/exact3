@@ -156,6 +156,8 @@ component Panel
 "#,
     );
     let (plan, map) = app.compile();
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 3);
     let runner = boot(plan);
     let slot = at(&runner, &map, "slot");
     assert_eq!(slot["file"], root.to_str().unwrap());
@@ -170,32 +172,35 @@ component Panel
     assert_eq!(inner["chain"][0]["line"], 5);
     assert_eq!(inner["chain"][1]["component"], "App");
     assert_eq!(inner["chain"][1]["file"], root.to_str().unwrap());
-    for (id, line) in [("slot-counter", 9), ("outside", 10), ("a", 12), ("b", 12)] {
+    // Under `ComponentTier::Frames` (`LLP 1243.002` D4), `Counter` is compiled once into a shared
+    // framed component (`component_defs`), so its node in `map["nodes"]` names the shared
+    // declaration in `ui/counter.contract`, while each call site is recorded in `component_uses`
+    // and its local slot/action declarations live under `Counter::n` / `Counter::bump`.
+    for id in ["slot-counter", "outside", "a", "b"] {
         let node = at(&runner, &map, id);
         assert_eq!(node["file"], counter.to_str().unwrap());
         assert_eq!(node["line"], 9);
         assert_eq!(node["component"], "Counter");
-        assert_eq!(node["chain"].as_array().unwrap().len(), 1);
-        assert_eq!(node["chain"][0]["file"], root.to_str().unwrap());
-        assert_eq!(node["chain"][0]["line"], line);
+        assert_eq!(node["chain"], serde_json::json!([]));
     }
     assert_eq!(at(&runner, &map, "a"), at(&runner, &map, "b"));
-    let lifted: Vec<_> = map["slots"]
-        .as_object()
-        .unwrap()
+    let uses = map["component_uses"].as_array().unwrap();
+    let use_lines: Vec<u64> = uses
         .iter()
-        .filter(|(name, _)| name.starts_with("n#"))
+        .map(|u| {
+            assert_eq!(u["file"], root.to_str().unwrap());
+            u["line"].as_u64().unwrap()
+        })
         .collect();
-    assert_eq!(lifted.len(), 3);
-    for (_, location) in lifted {
-        assert_eq!(location["file"], counter.to_str().unwrap());
-        assert_eq!(location["line"], 4);
-        assert_eq!(location["component"], "Counter");
-    }
-    for location in map["actions"].as_object().unwrap().values() {
-        assert_eq!(location["file"], counter.to_str().unwrap());
-        assert_eq!(location["line"], 6);
-    }
+    assert_eq!(use_lines, vec![9, 10, 12]);
+    let counter_slot = &map["slots"]["Counter::n"];
+    assert_eq!(counter_slot["file"], counter.to_str().unwrap());
+    assert_eq!(counter_slot["line"], 4);
+    assert_eq!(counter_slot["component"], "Counter");
+    let counter_action = &map["actions"]["Counter::bump"];
+    assert_eq!(counter_action["file"], counter.to_str().unwrap());
+    assert_eq!(counter_action["line"], 6);
+    assert_eq!(counter_action["component"], "Counter");
 }
 
 #[test]

@@ -437,4 +437,37 @@ fn unexpanded_closed_interface_checking_defeats_exponential_slot_blowup_curve_d(
         big_type_time < Duration::from_secs(2),
         "4,000-use unexpanded typecheck took {big_type_time:?}"
     );
+
+    // 5. Routed apps also benefit from unexpanded closed-interface checking across screens,
+    //    while lowering still safely falls back to expansion on `ComponentTier::Defs` (when
+    //    `selective` rejects framed components that stayed unexpanded in the frontend).
+    let mut routed = String::from(
+        "routes nav {\n  home \"/\" Home\n  other \"/other\" Other\n}\n\ncomponent App\n  view\n    column\n      outlet\n\ncomponent Home\n  view\n    column\n",
+    );
+    for i in 0..10 {
+        routed.push_str(&format!("      Tile(title=\"h{i}\")\n"));
+    }
+    routed.push_str("\ncomponent Other\n  view\n    column\n");
+    for i in 0..10 {
+        routed.push_str(&format!("      Tile(title=\"o{i}\")\n"));
+    }
+    routed.push_str(
+        "\ncomponent Tile\n  props\n    title: string\n  state clicks = 0\n  action bump\n    clicks = clicks + 1\n  view\n    button \"tap\" press=bump appearance=\"none\"\n      text `${title}:${clicks}`\n",
+    );
+    let routed_file = contract_syntax::parse(&routed).unwrap();
+    let routed_checked = contract_types::check(&routed_file, contract_lower::tags::style)
+        .expect("routed app with repeated closed component must typecheck");
+    assert!(
+        routed_checked.expanded.unexpanded.contains("Tile"),
+        "closed component used across route screens must stay unexpanded during typecheck"
+    );
+    let routed_frames = contract::compile(&routed).expect("routed app compiles to Frames");
+    assert_eq!(routed_frames.component_defs.len(), 1);
+    assert_eq!(routed_frames.component_uses.len(), 20);
+    // Lowering the same routed app at `ComponentTier::Defs` (where stateful `Tile` is not
+    // admitted as a Slice-A def) must fall back to full expansion instead of failing with
+    // `lower-uninlined-use`.
+    let routed_defs = contract::compile_at_tier(&routed, contract::ComponentTier::Defs)
+        .expect("Defs tier must safely re-expand unexpanded closed components it disqualifies");
+    assert!(routed_defs.component_defs.is_empty());
 }

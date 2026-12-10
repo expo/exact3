@@ -331,10 +331,10 @@ fn is_closed_candidate(file: &File, c: &Component, ct: &ComponentTypes) -> bool 
     controls_named
 }
 
-/// Count how many static use sites target each component across the root and all reachable
-/// components, plus detect whether the call graph contains a high-fanout or deep `slot` chain
-/// that would blow up full expansion.
-fn reachable_stats<'a>(file: &'a File) -> (BTreeMap<&'a str, usize>, bool) {
+/// Count how many static use sites target each component across the root, declared route
+/// screens, and all reachable components, plus detect whether the call graph contains a
+/// high-fanout or deep `slot` chain that would blow up full expansion.
+fn reachable_stats<'a>(file: &'a File, types: &'a Types) -> (BTreeMap<&'a str, usize>, bool) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
         .iter()
@@ -342,6 +342,9 @@ fn reachable_stats<'a>(file: &'a File) -> (BTreeMap<&'a str, usize>, bool) {
         .collect();
     let mut visited = BTreeSet::new();
     let mut stack = vec![file.components[0].name.as_str()];
+    for route_comp in &types.shapes.route_components {
+        stack.push(route_comp.as_str());
+    }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut has_multi_slot_use = false;
     while let Some(name) = stack.pop() {
@@ -463,11 +466,13 @@ fn all_sites_plain_and_complete(file: &File, closed: &BTreeSet<String>) -> BTree
 ///
 /// Conservative by design:
 /// - Only activates when the program has no `contextTarget` anchors, no collections, no
-///   refinements/asserts/previews/holes/chrome/routes-with-outlets that rely on full expansion,
-///   and when at least one closed component either participates in a multi-yield `slot` DAG
-///   (defeating $O(2^D)$) or has high static reuse ($\ge 16$ uses, defeating $O(U \cdot |C|)$).
+///   refinements/asserts/previews/holes/chrome that rely on full expansion, and when at least
+///   one closed component either participates in a multi-yield `slot` DAG (defeating $O(2^D)$)
+///   or has high static reuse ($\ge 8$ uses, defeating $O(U \cdot |C|)$).
+/// - Routed apps are admitted too: route components themselves stay expanded while repeated
+///   closed-interface children used across screens stay unexpanded.
 pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> {
-    if file.components.len() <= 1 || !file.collections().is_empty() || file.routes.is_some() {
+    if file.components.len() <= 1 || !file.collections().is_empty() {
         return BTreeSet::new();
     }
     if let Some(vn) = file.names.vnext() {
@@ -492,7 +497,7 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
     // Keep `select_unexpanded` strictly below the Format-6 DAG nesting limit (16) and allow
     // single-use closed wrappers inside multi-yield `slot` DAGs (e.g. Curve D depth-16) so
     // `expand_checked_selective` never blows up exponentially in `contract_types`.
-    let (counts, has_multi_slot) = reachable_stats(file);
+    let (counts, has_multi_slot) = reachable_stats(file, types);
     let max_uses = counts.values().copied().max().unwrap_or(0);
     if !has_multi_slot && max_uses < 8 {
         return BTreeSet::new();

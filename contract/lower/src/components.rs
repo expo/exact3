@@ -1021,8 +1021,17 @@ impl<'a> Lowerer<'a> {
             let mut slots = Vec::with_capacity(c.states.len());
             for (si, s) in c.states.iter().enumerate() {
                 let ty = self.ty_id(&ct.slots[si])?;
-                let sid = self.b.slot(&format!("{def_name}::{}", s.name), ty, unit);
+                let slot_name = format!("{def_name}::{}", s.name);
+                let sid = self.b.slot(&slot_name, ty, unit);
                 self.b.set_slot_owner(sid, arm);
+                if let Some(sites) = &mut self.sites {
+                    sites.slots.push(crate::sites::Declared {
+                        name: slot_name,
+                        span: s.span,
+                        instance,
+                        component: None,
+                    });
+                }
                 slots.push(sid);
             }
             let slots_range = SlotsRange {
@@ -1050,12 +1059,16 @@ impl<'a> Lowerer<'a> {
                     .collect();
                 writes.sort_unstable_by_key(|s| s.0);
                 writes.dedup();
-                let aid = self.b.action(
-                    &format!("{def_name}::{}", a.name),
-                    &params_ref,
-                    &writes,
-                    unit,
-                );
+                let action_name = format!("{def_name}::{}", a.name);
+                let aid = self.b.action(&action_name, &params_ref, &writes, unit);
+                if let Some(sites) = &mut self.sites {
+                    sites.actions.push(crate::sites::Declared {
+                        name: action_name,
+                        span: a.span,
+                        instance,
+                        component: None,
+                    });
+                }
                 local_actions.push(aid);
             }
 
@@ -1372,7 +1385,15 @@ impl<'a> Lowerer<'a> {
             if let Some(sites) = &mut self.sites {
                 sites.region(0, span, self.components.active_instance);
             }
-            self.nodes_ordered(
+            let host_instance = self.sites.as_ref().and_then(|sites| {
+                sites.instances.iter().enumerate().find_map(|(idx, inst)| {
+                    (inst.component == name && inst.span == Some(span)).then_some(idx as u32)
+                })
+            });
+            if let Some(inst) = host_instance {
+                self.site_slot_hosts.push(inst);
+            }
+            let lowered_fill = self.nodes_ordered(
                 children,
                 None,
                 Some(fill_arm),
@@ -1380,7 +1401,11 @@ impl<'a> Lowerer<'a> {
                 scope,
                 locals,
                 parent_tag,
-            )?;
+            );
+            if host_instance.is_some() {
+                self.site_slot_hosts.pop();
+            }
+            lowered_fill?;
             Some(fill_arm)
         } else {
             None

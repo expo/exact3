@@ -1412,6 +1412,7 @@ impl Lowerer<'_> {
                 look_sites,
             );
             site.component_def = self.components.active_def;
+            site.slot_hosts = self.site_slot_hosts.clone();
             site.omitted = if look_omissions.is_empty() {
                 omitted_readers
             } else {

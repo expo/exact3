@@ -669,6 +669,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             } else {
                 continue;
             };
+            let use_chain = self.component_use_chain(slot);
             let node = p.node(node_id);
             for b_id in node.bindings.iter() {
                 let b = p.binding(b_id);
@@ -677,20 +678,34 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 {
                     continue;
                 }
-                if eval_reads_failure::<DATA>(p, state, &changes, ctx, b.expr, resource, mutation)?
-                {
+                if eval_reads_failure::<DATA>(
+                    p, state, &changes, ctx, &use_chain, b.expr, resource, mutation,
+                )? {
                     return Ok(true);
                 }
             }
             let (mut cur_node, mut cur_arm) = (node.parent, node.arm);
+            let mut active_uses = use_chain.as_slice();
             while cur_node.is_some() || cur_arm.is_some() {
                 if let Some(arm_id) = cur_arm {
-                    let region = p.region(p.arm(arm_id).region);
+                    let region_id = p.arm(arm_id).region;
+                    if p.is_component_region(region_id) {
+                        if let Some((&use_id, rest)) = active_uses.split_last() {
+                            let u = p.component_use(exact_plan::ComponentUsesId(use_id));
+                            active_uses = rest;
+                            cur_node = u.parent;
+                            cur_arm = u.arm;
+                            continue;
+                        }
+                        break;
+                    }
+                    let region = p.region(region_id);
                     if eval_reads_failure::<DATA>(
                         p,
                         state,
                         &changes,
                         ctx,
+                        active_uses,
                         region.subject,
                         resource,
                         mutation,
@@ -707,6 +722,65 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         Ok(false)
+    }
+
+    /// Enclosing `component_uses` chain (outermost to innermost) encoded in `slot`'s occurrence
+    /// address (`:len:u<use_idx>` segments), respecting `slot` caller-context pops (`s<slot_idx>`).
+    fn component_use_chain(&self, slot: SlotId) -> Vec<u32> {
+        let Some(row) = self.core.repeated_row(slot) else {
+            return Vec::new();
+        };
+        let Some(exact_core::keyed::Scalar::Utf8(address)) = row.fields().first() else {
+            return Vec::new();
+        };
+        let mut rest = address.as_str();
+        let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+        let mut chain = Vec::new();
+        while !rest.is_empty() {
+            if let Some(pos) = rest.strip_prefix('/') {
+                let len = digits(pos);
+                if len == 0 {
+                    break;
+                }
+                rest = &pos[len..];
+                continue;
+            }
+            let Some((len_str, after_colon)) =
+                rest.strip_prefix(':').and_then(|s| s.split_once(':'))
+            else {
+                break;
+            };
+            let Ok(len) = len_str.parse::<usize>() else {
+                break;
+            };
+            let (Some(ident), Some(tail)) = (after_colon.get(..len), after_colon.get(len..)) else {
+                break;
+            };
+            rest = tail;
+            if let Some(u) = ident
+                .strip_prefix('u')
+                .filter(|u| !u.is_empty() && digits(u) == u.len())
+            {
+                if let Ok(use_id) = u.parse::<u32>() {
+                    chain.push(use_id);
+                }
+            } else if let Some(s) = ident
+                .strip_prefix('s')
+                .filter(|s| !s.is_empty() && digits(s) == s.len())
+            {
+                if let Ok(slot_idx) = s.parse::<u32>() {
+                    if let Some(sl) = self.plan.component_slots.get(slot_idx as usize) {
+                        while let Some(top) = chain.pop() {
+                            let u = self.plan.component_use(exact_plan::ComponentUsesId(top));
+                            if u.def == sl.def {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        chain
     }
 
     /// Encode this session's canonical future-relevant state for exact-state deduplication.
@@ -929,6 +1003,7 @@ pub struct CanonicalPlanOptions {
 struct FailureObserver<'a, S: Scope> {
     plan: &'a Plan,
     inner: &'a mut S,
+    use_chain: &'a [u32],
     resource: Option<usize>,
     mutation: Option<usize>,
     hit: bool,
@@ -937,6 +1012,43 @@ struct FailureObserver<'a, S: Scope> {
 }
 
 impl<S: Scope> Scope for FailureObserver<'_, S> {
+    fn component_prop(
+        &mut self,
+        plan: &Plan,
+        derive: u32,
+        pc: usize,
+        _depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        for idx in (0..self.use_chain.len()).rev() {
+            let u = plan.component_use(exact_plan::ComponentUsesId(self.use_chain[idx]));
+            let def = plan.component_def(u.def);
+            if let Some(offset) = derive.checked_sub(def.props.start) {
+                if offset < def.props.len {
+                    if let Some(arg_id) = u.args.iter().nth(offset as usize) {
+                        let Ok(steps) = exact_core_eval::lower(plan.code(plan.arg(arg_id).expr))
+                        else {
+                            break;
+                        };
+                        if self.depth == 64 {
+                            return Err(Trap::CallDepth { pc });
+                        }
+                        let Some(next) = self.remaining.checked_sub(1) else {
+                            return Err(Trap::IterationLimit { pc });
+                        };
+                        self.remaining = next;
+                        let saved = self.use_chain;
+                        self.use_chain = &saved[..idx];
+                        self.depth += 1;
+                        let res = exact_core_eval::run(&steps, plan, self);
+                        self.depth -= 1;
+                        self.use_chain = saved;
+                        return res.map(Some);
+                    }
+                }
+            }
+        }
+        self.inner.component_prop(plan, derive, pc, _depth)
+    }
     fn routes(&self) -> Option<&exact_core_eval::routes::Routes> {
         self.inner.routes()
     }
@@ -1020,11 +1132,13 @@ impl<S: Scope> Scope for FailureObserver<'_, S> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_reads_failure<const DATA: bool>(
     plan: &Plan,
     state: &State,
     changes: &BTreeMap<usize, Value>,
     ctx: Option<&Context<Value>>,
+    use_chain: &[u32],
     code: exact_plan::Code,
     resource: Option<usize>,
     mutation: Option<usize>,
@@ -1039,6 +1153,7 @@ fn eval_reads_failure<const DATA: bool>(
     let mut obs = FailureObserver {
         plan,
         inner: &mut image,
+        use_chain,
         resource,
         mutation,
         hit: false,
