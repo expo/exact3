@@ -985,6 +985,73 @@ pub unsafe extern "C" fn Java_exact_android_Native_takeSurfaceMessage(
     new_string_array(env, &[target, text])
 }
 
+#[cfg(any(not(exact_core_product), exact_clock))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_nextDeadline(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    out_arr: JDoubleArray,
+) -> JLong {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    if !out_arr.is_null() {
+        let len_fn: extern "C" fn(JNIEnv, JArray) -> JSize =
+            std::mem::transmute(env_fn(env, FN_GET_ARRAY_LENGTH));
+        if len_fn(env, out_arr) < 2 {
+            return 0;
+        }
+    }
+    session.install_live_clock();
+    let Some(scheduled) = session.next_deadline() else {
+        return 0;
+    };
+    if !out_arr.is_null() {
+        let pair = [scheduled.delay_ms, scheduled.at_ms];
+        let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
+            std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
+        set(env, out_arr, 0, 2, pair.as_ptr());
+    }
+    scheduled.token as JLong
+}
+
+#[cfg(any(not(exact_core_product), exact_clock))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_wakeDeadline(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    token: JLong,
+    loader_now_ms: JLong,
+) -> JInt {
+    if handle == 0 || token == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    match session.wake_deadline(token as u64, loader_now_ms.max(0) as u64) {
+        crate::WakeOutcome::Ignored => 0,
+        crate::WakeOutcome::Ran => 1,
+        crate::WakeOutcome::Refused => 2,
+    }
+}
+
+#[cfg(any(not(exact_core_product), exact_clock))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_setClockPaused(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    paused: JBoolean,
+) {
+    if handle == 0 {
+        return;
+    }
+    let session = &mut *(handle as *mut Session);
+    session.set_clock_paused(paused != 0);
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_destroy(
     _env: JNIEnv,

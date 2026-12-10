@@ -220,6 +220,9 @@ fi
 has_images=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-images "$stage/assets/app.plan")
+has_clock=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-clock "$stage/assets/app.plan")
 has_tier2=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --tier2-text "$stage/assets/app.plan")
@@ -229,6 +232,9 @@ fi
 rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,--version-script=$root/target/android/jni.map -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
+fi
+if [ "$has_clock" = "1" ]; then
+    rustflags="--cfg exact_clock $rustflags"
 fi
 cargo_tier2_flags=""
 if [ "$has_tier2" = "1" ]; then
@@ -385,8 +391,14 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_tier2" != "1" ] && [ "$base" = "Tier2Shaper.kt" ]; then
         continue
     fi
+    if [ "$has_clock" = "1" ] && [ "$base" = "DeadlineWakeStub.kt" ]; then
+        continue
+    fi
     kt_sources="$kt_sources $f"
 done
+if [ "$has_clock" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/clock/DeadlineWake.kt"
+fi
 if [ "$has_images" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do

@@ -2,7 +2,12 @@ use std::{env, fs, process};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.len() == 3 && matches!(args[1].as_str(), "--has-images" | "--has-tier2") {
+    if args.len() == 3
+        && matches!(
+            args[1].as_str(),
+            "--has-images" | "--has-tier2" | "--has-clock"
+        )
+    {
         let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
             eprintln!("read {}: {e}", args[2]);
             process::exit(1);
@@ -11,10 +16,10 @@ fn main() {
             eprintln!("decode {}: {e}", args[2]);
             process::exit(1);
         });
-        let flag = if args[1] == "--has-images" {
-            exact_core_link::plan_uses_images(&plan)
-        } else {
-            exact_core_link::plan_needs_tier2_text(&plan)
+        let flag = match args[1].as_str() {
+            "--has-images" => exact_core_link::plan_uses_images(&plan),
+            "--has-clock" => !exact_core_plan::never_wakes(&plan),
+            _ => exact_core_link::plan_needs_tier2_text(&plan),
         };
         println!("{}", u8::from(flag));
         return;
@@ -42,7 +47,7 @@ fn main() {
     }
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --has-images <app.plan> | --has-tier2 <app.plan> | --tier2-text <app.plan>"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --has-images <app.plan> | --has-tier2 <app.plan> | --has-clock <app.plan> | --tier2-text <app.plan>"
         );
         process::exit(2);
     }

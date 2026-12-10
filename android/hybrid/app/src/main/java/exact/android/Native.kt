@@ -95,6 +95,9 @@ object Native {
     @JvmStatic external fun invalidateTier2Env(handle: Long): Long
     @JvmStatic external fun setSurfaceRecord(handle: Long, name: String, json: String): Boolean
     @JvmStatic external fun takeSurfaceMessage(handle: Long): Array<String>?
+    @JvmStatic external fun nextDeadline(handle: Long, out2: DoubleArray): Long
+    @JvmStatic external fun wakeDeadline(handle: Long, token: Long, loaderNowMs: Long): Int
+    @JvmStatic external fun setClockPaused(handle: Long, paused: Boolean)
     @JvmStatic external fun lastError(handle: Long): String
     @JvmStatic external fun destroy(handle: Long)
 

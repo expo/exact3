@@ -1381,6 +1381,7 @@ grow = [
   [454, "Add android/hybrid/src/fields.rs self-framing FieldHints wire projection, captured ShownInputs::post_shown migration for text/native_event/submit with UI-captured secure flag, field_edit_queued, lossless UTF-16 JNI decoding, and ExactFieldHost.kt E9 fencing (LLP 1246.000 D2-D4)."],
   [32, "Wire Tier-2 JNI boot with kept answers (boot_tier2_jni_with_kept / boot_tier2_with_bridge_and_kept) into Native.createWithKept in android/hybrid."],
   [483, "Replace eager scene acknowledgement in android/hybrid with explicit FlightState loan (flight_seq), UI-boundary settlement, single-retry whole-snapshot recovery, epoch-tagged three-way drain, bidirectional teardown-safe OwnerGate, and host-testable JniMeasure exception guard (LLP 1247.000)."],
+  [286, "Pump Deadlines::live_clock / armed_deadline / post_deadline in android/hybrid with P9-gated DeadlineWake/DeadlineWakeStub, pause/resume generation fencing, and non-starving live-clock wake tests."],
 ]
 
 [[piece]]

@@ -27,6 +27,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 mod core_engine;
+#[cfg(any(not(exact_core_product), exact_clock))]
+pub mod deadlines;
 pub mod entries_delta;
 pub mod fields;
 pub mod flight;
@@ -41,6 +43,8 @@ pub mod symbols;
 pub mod tier2_text;
 pub mod window;
 
+#[cfg(any(not(exact_core_product), exact_clock))]
+pub use deadlines::{ScheduledDeadline, WakeOutcome};
 pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
 pub use http::{
@@ -211,6 +215,8 @@ pub struct Session {
     pub(crate) flight: FlightState,
     pub(crate) next_flight_seq: u64,
     pub(crate) need_whole_delta: bool,
+    #[cfg(any(not(exact_core_product), exact_clock))]
+    pub(crate) deadline: deadlines::DeadlineState,
     pub(crate) error: String,
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
@@ -309,6 +315,19 @@ impl Session {
     pub(crate) fn from_engine(#[allow(unused_mut)] mut engine: core_engine::CoreEngine) -> Self {
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
+        #[cfg(any(not(exact_core_product), exact_clock))]
+        let deadline = {
+            let mut d = deadlines::DeadlineState::default();
+            let clock = std::rc::Rc::clone(&d.clock);
+            if exact_engine_api::Deadlines::live_clock(
+                &mut engine,
+                Box::new(move || clock.now_ms()),
+            ) == Verdict::Accepted
+            {
+                d.live_installed = true;
+            }
+            d
+        };
         Self {
             engine,
             #[cfg(exact_native)]
@@ -332,6 +351,8 @@ impl Session {
             flight: FlightState::Idle,
             next_flight_seq: 0,
             need_whole_delta: false,
+            #[cfg(any(not(exact_core_product), exact_clock))]
+            deadline,
             error: String::new(),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),

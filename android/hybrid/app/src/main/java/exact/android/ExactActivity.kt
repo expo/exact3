@@ -51,6 +51,7 @@ class ExactActivity : Activity() {
     )
 
     private val owner = OwnerGate("ExactOwner")
+    private val deadlineWake = DeadlineWake(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
     private val deferredUiCallbacks = ArrayDeque<DeferredUiCallback>(8)
     private var consecutiveDecodeFailures: Int = 0
     @Volatile private var activityDestroyed: Boolean = false
@@ -606,6 +607,7 @@ class ExactActivity : Activity() {
     }
 
     override fun onPause() {
+        deadlineWake.onPause()
         worldHost.onPause()
         super.onPause()
     }
@@ -613,6 +615,7 @@ class ExactActivity : Activity() {
     override fun onResume() {
         super.onResume()
         worldHost.onResume()
+        deadlineWake.onResume()
         syncAuthFenceAsync()
     }
 
@@ -1043,6 +1046,7 @@ class ExactActivity : Activity() {
             }
         }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
+        deadlineWake.syncOnOwner(h)
         val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
         if (delta != null) {
             val headerBuf = ByteBuffer.wrap(delta).order(ByteOrder.LITTLE_ENDIAN)
@@ -1321,6 +1325,7 @@ class ExactActivity : Activity() {
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
+        deadlineWake.onDestroy()
         worldHost.onDestroy()
         foldBridge?.stop()
         foldBridge = null
