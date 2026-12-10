@@ -359,7 +359,6 @@ impl CallMetrics {
 #[cfg(not(exact_core_no_std))]
 #[derive(Default)]
 pub(super) struct InspectionState {
-    pub(super) origin: Option<uses::PlanOrigin>,
     pub(super) sites: Option<sites::DevelopmentSites>,
     #[cfg(all(feature = "development", not(exact_core_product)))]
     pub(super) dev: Option<Box<development::DevState>>,

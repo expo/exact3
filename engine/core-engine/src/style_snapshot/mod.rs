@@ -985,11 +985,7 @@ where
                 if site.declaration != exact_core_plan::lists::VIEW {
                     if let Some(node) = self.view.numbers.held(id).or_else(|| reader.number(id)) {
                         let keys = row_keys_for(core, id);
-                        let orig = self
-                            .inspect
-                            .origin
-                            .as_ref()
-                            .map_or(site.declaration, |o| o.node(site.declaration).0 .0);
+                        let orig = site.declaration;
                         core_entries
                             .entry((orig, keys))
                             .or_default()

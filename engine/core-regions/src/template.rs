@@ -800,9 +800,14 @@ impl Forest {
                         cache: vec![None; args.len()],
                         outer: scope,
                     };
+                    // Encode component use occurrence into path as `:len:u<use_idx>` so
+                    // development provenance reads `use_id` directly without boot flattening
+                    // (`LLP 1243.002` D2 / W5).
+                    let use_tag = format!("u{use_idx}");
+                    let use_path = format!("{path}:{}:{use_tag}", use_tag.len());
                     self.append(
                         Group::Arm(def.arm.0),
-                        &path,
+                        &use_path,
                         p,
                         &mut frame,
                         context,

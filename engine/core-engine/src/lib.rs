@@ -105,8 +105,6 @@ mod reorder;
 #[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
 mod stacking;
 mod state;
-#[cfg(not(exact_core_no_std))]
-mod uses;
 mod viewport;
 pub use refusal::ActionRefusal;
 use state::*;
@@ -863,11 +861,7 @@ where
                     .sites
                     .site(session.core(), id)
                     .ok_or(Verdict::AppRefused)?;
-                let decl = self
-                    .inspect
-                    .origin
-                    .as_ref()
-                    .map_or(site.declaration, |o| o.node(site.declaration).0 .0);
+                let decl = site.declaration;
                 self.inspect
                     .sites
                     .as_mut()

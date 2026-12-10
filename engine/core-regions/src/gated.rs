@@ -351,7 +351,9 @@ impl<G: Gate> Walk<'_, '_, G> {
                         cache: vec![None; args.len()],
                         outer: scope,
                     };
-                    let at = (Group::Arm(def.arm.0), path.as_str());
+                    let use_tag = format!("u{use_idx}");
+                    let use_path = format!("{path}:{}:{use_tag}", use_tag.len());
+                    let at = (Group::Arm(def.arm.0), use_path.as_str());
                     self.append(at, &mut frame, context, live, rows)?;
                 }
             }
