@@ -10,7 +10,7 @@ The direction is sound: one authored syntax and smaller Plans. But the plan as d
 - **Web runtime:** the prior `web/src/slate_settlement.rs` picks a second async runtime per plan (`uses_slate(plan)`). On `main`, `web/src/tx_opt.rs:138-147` writes the old async model into the JS it emits (`newest`/`queue`/`parallel`, caps of 64, `land()`).
 - **Compiler:** the prior `contract/cli/src/slate_desugar.rs:36` sends simple ("pure") modules to a separate direct-PIC emitter and everything else through `contract_lower`. Adding a single `load` moves a module to the other compiler. Slate's checks H010–H031 also run before `contract_types`, so there are two type checkers.
 
-Wave 5 deletes only the parser, `contractEdition` and the "Format-6 shims", and the property `1247/single-syntax-single-format` checks only those. D2.5 (keep `tx_split`/`tx_opt` intact) also contradicts Wave 2, because `tx_opt` is the web's specialized version of the old settlement.
+Wave 5 deletes only the parser, `contractEdition` and the "Format-6 shims", and the property `1248/single-syntax-single-format` checks only those. D2.5 (keep `tx_split`/`tx_opt` intact) also contradicts Wave 2, because `tx_opt` is the web's specialized version of the old settlement.
 
 **Why it is fundamental.** P11 and P17 ask for one meaning per construct and one implementation of it. This plan ships one syntax that compiles to parallel Plan models and runtimes, and they never converge.
 
@@ -23,7 +23,7 @@ Wave 5 deletes only the parser, `contractEdition` and the "Format-6 shims", and 
 - **The benchmark only supports the syntax.** Prior LLP 1225 §1 compiled every candidate syntax to one shared trial IR. That justifies the syntax change, not Format-7, i53 integers or PIC.
 - **The order is backwards.** Wave 1 changes Format-7 in every decoder, and the syntax cutover you want comes last. Both syntaxes would coexist for the whole program.
 - **`main` moves fast.** It landed 170 commits in about 31 hours, and 27 commits in the last three days touched `.contract` files in the old syntax.
-- **D6 accumulates waves on `lane/llp-1247-slate-format7`.** That is how the prior draft died; `main`'s LLP 1243 research (line 239) records the prior branch's 34 blockers.
+- **D6 accumulates waves on `lane/llp-1248-slate-format7`.** That is how the prior draft died; `main`'s LLP 1243 research (line 239) records the prior branch's 34 blockers.
 
 The check on the conversion is also circular, because the conversion changes meaning, not only syntax:
 - The prior `apps/notes` changed `Id<Note, number>` to `Id<Note, int>`, and changed `resource` to `load` with a `.value` projection.

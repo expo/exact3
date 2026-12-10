@@ -1,4 +1,4 @@
-//! Canonical Contract Slate v1 converter & formatter (`LLP 1247` D1–D3).
+//! Canonical Contract Slate v1 converter & formatter (`LLP 1248` D1–D3).
 //!
 //! Deterministically rewrites Contract source (Option A′ indented or Option B braced) into
 //! canonical Contract Slate v1 syntax (`type Name = { ... }`, `enum Name = A | B`,
@@ -11,7 +11,7 @@ use crate::lex_raw::{scan_raw, RawKind, RawToken};
 use crate::{parse_source_partial_raw, Span, SyntaxError};
 
 /// Rewrite valid Contract source into canonical Contract Slate v1 syntax and verify
-/// semantic AST equivalence before returning (`P13`, `P17`, `LLP 1247` D3).
+/// semantic AST equivalence before returning (`P13`, `P17`, `LLP 1248` D3).
 pub fn format_slate(src: &str) -> Result<String, SyntaxError> {
     let before = parse_source_partial_raw(src, 0).map_err(|mut p| p.errors.swap_remove(0))?;
     let step1 = rewrite_tokens_slate(src);

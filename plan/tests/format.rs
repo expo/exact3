@@ -1068,7 +1068,7 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// Format-7 (`LLP 1247` D4) replaces Format-6's dense all-tables encoding and
+/// Format-7 (`LLP 1248` D4) replaces Format-6's dense all-tables encoding and
 /// 4-tier digest matrix with a single core ABI digest (`FORMAT_DIGEST`),
 /// `header_mask`-first conditional header + optional `EXT_FEATURES` per-table
 /// negotiation, `pool_mask`, sparse ascending `(table_id:8, row_count:24)`
@@ -1177,7 +1177,7 @@ fn each_decoder_takes_only_its_own_surface() {
     }
 }
 
-/// W1 seeded Format-7 admission tests (`LLP 1247` D4):
+/// W1 seeded Format-7 admission tests (`LLP 1248` D4):
 /// - An unadmitted optional table (such as `component_def_frames` or `component_defs`)
 ///   decoded with `BASE_MASK` fails closed with `PlanError::UnadmittedTable`, never silently skipped.
 /// - Malformed sparse directory entries (unknown table_id, zero rows, out-of-order/duplicate IDs)

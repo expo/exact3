@@ -10,4 +10,4 @@
 
 I verified the RFC's empirical claims against `6751e53d9`: the file counts (121, 304, 975, 155, 89, 64), the 58-table schema, the 442-byte hello baseline, and the four frame tables all match. The deferral of the number split correctly protects the Lean and `vm-extract` proofs, because the difftest parses corpus files through the Rust compiler rather than through a second Lean parser. Fix items 1 to 3 in the text, add the gate in item 4, and this is ready to implement.
 
-Key files: [1247 RFC r2](llp/1247-contract-slate-and-format7-cutover.rfc.md), [RULES.md](rules/RULES.md), [DEFERRED.md](rules/DEFERRED.md), [format.json](plan/tables/format.json)
+Key files: [1247 RFC r2](llp/1248-contract-slate-and-format7-cutover.rfc.md), [RULES.md](rules/RULES.md), [DEFERRED.md](rules/DEFERRED.md), [format.json](plan/tables/format.json)

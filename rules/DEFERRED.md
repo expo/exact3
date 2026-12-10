@@ -187,7 +187,7 @@ Without one of the two, a reviewer refuses the change.
   keeping desktop hosts (`macOS`/`Windows`/`Linux`/`watchOS`/`tvOS`) deferred, `SCHEMA_DIGEST`
   unchanged, and `apps/hello` at `+0 B`.
 - **Contract Slate v1 single-syntax cutover and Plan Format-7 sparse-directory container**
-  ([LLP 1247](../llp/1247-contract-slate-and-format7-cutover.rfc.md) D1–D5; owner waiver
+  ([LLP 1248](../llp/1248-contract-slate-and-format7-cutover.rfc.md) D1–D5; owner waiver
   2026-12-10): amends `LLP 1172.013` §6 Q6 and `LLP 1209.009` D2, supersedes `LLP 1223.000`, and
   supersedes the Format-6 bit-identical-digest pin in `LLP 1234`/`1235` while keeping `LLP 1243.002`'s
   framed component ABI and Lean `Binary64`/UTF-16 semantics intact. Migrates Exact 3 pre-1.0 onto

@@ -512,7 +512,7 @@ component App
     }
 
     // Wave 3C empirical edit-geometry measurement comparing Option A′ vs Option B `{ ... }`
-    // Slate v1 (`LLP 1247`) lossless CST round-trip and indentation edit-geometry check.
+    // Slate v1 (`LLP 1248`) lossless CST round-trip and indentation edit-geometry check.
     let indent_base = "component S:\n  state show = true\n  view:\n    column:\n      column:\n        column:\n          text \"a\"\n          text \"b\"\n          text \"c\"\n      text \"footer\"\n";
     let indent_wrapped = "component S:\n  state show = true\n  view:\n    column:\n      if show:\n        column:\n          column:\n            text \"a\"\n            text \"b\"\n            text \"c\"\n      text \"footer\"\n";
     let indent_slipped = "component S:\n  state show = true\n  view:\n    column:\n      column:\n        column:\n          text \"a\"\n          text \"b\"\n          text \"c\"\n        text \"footer\"\n";

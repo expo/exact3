@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Format-7 plan ABI admission contract carried by an OTA host binary envelope and
-/// verified against each signed update's required optional tables and digests (`LLP 1247` D4).
+/// verified against each signed update's required optional tables and digests (`LLP 1248` D4).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanFormatContract {
@@ -14,7 +14,7 @@ pub struct PlanFormatContract {
     pub optional_table_digests: BTreeMap<String, String>,
 }
 
-/// Format-7 plan table requirements declared by a signed OTA bundle manifest (`LLP 1247` D4).
+/// Format-7 plan table requirements declared by a signed OTA bundle manifest (`LLP 1248` D4).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanTableRequirements {
@@ -25,7 +25,7 @@ pub struct PlanTableRequirements {
     pub optional_table_digests: BTreeMap<String, String>,
 }
 
-/// Fail-closed Format-7 OTA admission check (`LLP 1247` D4): verifies that the host's
+/// Fail-closed Format-7 OTA admission check (`LLP 1248` D4): verifies that the host's
 /// `PlanFormatContract` matches the update's `format_version` and `core_digest`, admits
 /// every bit in `required_tables_mask`, and matches every required optional table's digest.
 pub fn check_plan_format_contract(

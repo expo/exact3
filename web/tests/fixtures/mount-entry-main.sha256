@@ -1,7 +1,7 @@
 # Published-site digests for source_state.rs ROOT_ONLY, ROOT_ONLY with a root `for` resource (keyed),
 # and web/tests/auth-cookie (auth), in release (false) and development (true).
 # Updated for 64 MiB streaming response body ceiling (LLP 1241 / I027), auth.js pagehide teardown (LLP 1245 Wave 2),
-# static-web release CSS/single-session specialization, and Format-7 development site metadata (LLP 1247).
+# static-web release CSS/single-session specialization, and Format-7 development site metadata (LLP 1248).
 db309dfafbd9dd60aa2c6efc282dc49be24e7e5c01035e8d38eb64264004d4b0  root-false
 e189d57a0ccaa178e9d32081830ab346705a24f0f4f075d71824ce504d59aa61  root-true
 591392e930de5162a9bcd066f41219def8759fbaaee633cd4b53320bdf23e1d3  keyed-false

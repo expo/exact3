@@ -747,7 +747,7 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
     assert!(!comp_plan.component_defs.is_empty());
     assert!(!no_comp.admit(&comp_plan).unwrap().missing.is_empty());
 
-    // W1 Slice-B seed (`LLP 1243.002` §1 & D1, `LLP 1247` D4): a plan carrying
+    // W1 Slice-B seed (`LLP 1243.002` §1 & D1, `LLP 1248` D4): a plan carrying
     // `component_def_frames` round-trips through Format-7 `Plan::decode`, fails closed
     // under `BASE_MASK`, and is validated for DAG acyclicity and slot/action ownership.
     let mut framed = comp_plan.clone();

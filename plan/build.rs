@@ -468,7 +468,7 @@ fn main() {
     let _ = writeln!(w);
     let _ = writeln!(
         w,
-        "/// Compatibility digest of the Format-7 core plan ABI (`LLP 1247` D4)."
+        "/// Compatibility digest of the Format-7 core plan ABI (`LLP 1248` D4)."
     );
     let _ = writeln!(w, "pub const FORMAT_DIGEST: u64 = {digest:#018x};");
     let _ = writeln!(w, "/// The format version the digest was computed under.");

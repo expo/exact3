@@ -1,6 +1,6 @@
 //! Generates Format-7 `table_id`, `Plan::populated_tables_mask`, `Plan::encode`,
 //! `Plan::structure`, fail-closed `Plan::decode_admitted::<ADMITTED>`, and
-//! `Plan::validate*` from `tables/format.json` (`LLP 1247` D4).
+//! `Plan::validate*` from `tables/format.json` (`LLP 1248` D4).
 
 use super::{icon_path, parse_codec, pascal, row_width, Codec, Schema, LENT_TABLES};
 use std::fmt::Write as _;
@@ -17,7 +17,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let mut opt_mask: u128 = 0;
     let _ = writeln!(
         w,
-        "/// Maximum rows a single Format-7 table directory entry can encode (24-bit count, `LLP 1247` D4)."
+        "/// Maximum rows a single Format-7 table directory entry can encode (24-bit count, `LLP 1248` D4)."
     );
     let _ = writeln!(w, "pub const MAX_TABLE_ROWS: u32 = 0x00ff_ffff;");
     let _ = writeln!(
@@ -32,7 +32,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let _ = writeln!(w, "pub const HEADER_COMPILER_IDENTITY: u8 = 0x80;");
     let _ = writeln!(
         w,
-        "/// Canonical table IDs (`0..table_id::COUNT`, strictly `< 128`), link masks, and per-table ABI digests generated from `format.json` (`P15`, `LLP 1247` D4)."
+        "/// Canonical table IDs (`0..table_id::COUNT`, strictly `< 128`), link masks, and per-table ABI digests generated from `format.json` (`P15`, `LLP 1248` D4)."
     );
     let _ = writeln!(w, "pub mod table_id {{");
     let _ = writeln!(
@@ -100,7 +100,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let _ = writeln!(w, "    }}");
     let _ = writeln!(
         w,
-        "    /// Per-table schema digest for optional-table negotiation in `EXT_FEATURES` (`LLP 1247` D4)."
+        "    /// Per-table schema digest for optional-table negotiation in `EXT_FEATURES` (`LLP 1248` D4)."
     );
     let _ = writeln!(w, "    pub const fn table_digest(id: u8) -> u64 {{");
     let _ = writeln!(w, "        match id {{");
@@ -549,7 +549,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     );
     let _ = writeln!(
         w,
-        "    /// Fail-closed Format-7 decoder admitting ONLY the tables set in `ADMITTED` (`LLP 1247` D4)."
+        "    /// Fail-closed Format-7 decoder admitting ONLY the tables set in `ADMITTED` (`LLP 1248` D4)."
     );
     let _ = writeln!(
         w,
@@ -557,7 +557,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     );
     let _ = writeln!(
         w,
-        "    /// Static-borrowing variant of [`Plan::decode_admitted`] (`LLP 1247` D4)."
+        "    /// Static-borrowing variant of [`Plan::decode_admitted`] (`LLP 1248` D4)."
     );
     let _ = writeln!(
         w,
@@ -565,7 +565,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     );
     let _ = writeln!(
         w,
-        "    /// Terminal-surface variant of [`Plan::decode_admitted`] (LLP 1101.003 D9, `LLP 1247` D4)."
+        "    /// Terminal-surface variant of [`Plan::decode_admitted`] (LLP 1101.003 D9, `LLP 1248` D4)."
     );
     let _ = writeln!(
         w,
@@ -820,7 +820,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     // validate & validate_admitted
     let _ = writeln!(w, "    /// Check every cross-reference. A compiler-built plan must pass this before it is encoded; a decoded plan has passed it.");
     let _ = writeln!(w, "    pub fn validate(&self) -> Result<(), PlanError> {{ self.validate_admitted::<{{ table_id::ALL_MASK }}>() }}");
-    let _ = writeln!(w, "    /// Validate admitting ONLY the tables set in `ADMITTED` (`LLP 1247` D4): any non-empty unadmitted table fails with [`PlanError::UnadmittedTable`].");
+    let _ = writeln!(w, "    /// Validate admitting ONLY the tables set in `ADMITTED` (`LLP 1248` D4): any non-empty unadmitted table fails with [`PlanError::UnadmittedTable`].");
     let _ = writeln!(
         w,
         "    pub fn validate_admitted<const ADMITTED: u128>(&self) -> Result<(), PlanError> {{"

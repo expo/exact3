@@ -55,7 +55,7 @@ impl Parser<'_> {
         Ok(body)
     }
 
-    /// `if cond:` / `elif cond:` / `else:` (`LLP 1247` D1).
+    /// `if cond:` / `elif cond:` / `else:` (`LLP 1248` D1).
     #[inline(never)]
     pub(super) fn node_if(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
         let cond = self.node_if_head()?;
@@ -88,7 +88,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `if ... { ... }` was retired in Contract Slate v1 (LLP 1247): write `if cond:` with an indented body",
+                "braced `if ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `if cond:` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -101,7 +101,7 @@ impl Parser<'_> {
         if self.at_ident("if") {
             return self.err(
                 "syntax-legacy-else-if",
-                "`else if` was retired in Contract Slate v1 (LLP 1247): write `elif <cond>:`",
+                "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
             );
         }
         if self.at_ident("when") {
@@ -114,7 +114,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `else { ... }` was retired in Contract Slate v1 (LLP 1247): write `else:` with an indented body",
+                "braced `else { ... }` was retired in Contract Slate v1 (LLP 1248): write `else:` with an indented body",
             );
         }
         self.eat_block_colon();
@@ -157,7 +157,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `for ... { ... }` was retired in Contract Slate v1 (LLP 1247): write `for ...:` with an indented body",
+                "braced `for ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `for ...:` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -210,7 +210,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `match ... { ... }` view blocks were retired in Contract Slate v1 (LLP 1247): write `match expr:` with indented arms",
+                "braced `match ... { ... }` view blocks were retired in Contract Slate v1 (LLP 1248): write `match expr:` with indented arms",
             );
         }
         self.eat_block_colon_newline()?;
@@ -316,7 +316,7 @@ impl Parser<'_> {
             if p.at_punct("{") {
                 return p.err(
                     "syntax-legacy-brace-block",
-                    "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1247): write `Pattern:` with an indented body",
+                    "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1248): write `Pattern:` with an indented body",
                 );
             }
             p.eat_block_colon();
@@ -375,7 +375,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` component children were retired in Contract Slate v1 (LLP 1247): use a trailing `:` and indented children",
+                "braced `{ ... }` component children were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and indented children",
             );
         }
         self.eat_block_colon_newline()?;
@@ -406,7 +406,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` element bodies were retired in Contract Slate v1 (LLP 1247): use a trailing `:` and indented children",
+                "braced `{ ... }` element bodies were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and indented children",
             );
         }
         self.eat_block_colon_newline()?;

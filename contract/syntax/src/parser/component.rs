@@ -58,7 +58,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` component bodies were retired in Contract Slate v1 (LLP 1247): write `component Name:` with an indented body",
+                "braced `{ ... }` component bodies were retired in Contract Slate v1 (LLP 1248): write `component Name:` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -284,7 +284,7 @@ impl Parser<'_> {
                             if self.at_punct("{") {
                                 return self.err(
                                     "syntax-legacy-brace-block",
-                                    "braced `view { ... }` was retired in Contract Slate v1 (LLP 1247): write `view:` with an indented body",
+                                    "braced `view { ... }` was retired in Contract Slate v1 (LLP 1248): write `view:` with an indented body",
                                 );
                             }
                             self.eat_block_colon_newline()?;

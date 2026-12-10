@@ -1,4 +1,4 @@
-//! Generated Format-7 sparse-directory body reader for `EXCL` collection envelopes (`LLP 1247` D4).
+//! Generated Format-7 sparse-directory body reader for `EXCL` collection envelopes (`LLP 1248` D4).
 
 use super::{
     named, word, Declaration, Error, Refusal, ACTIONS, ACTIONS_BODY, COLLECTION_EACH, FIELDS,
@@ -14,7 +14,7 @@ use crate::{
 use alloc::collections::BTreeMap as HashMap;
 
 /// Inspect only the Format-7 sparse rows needed to resolve declaration references
-/// and locate `REGIONS` for guard rewriting (`LLP 1247` D4). The ordinary decoder
+/// and locate `REGIONS` for guard rewriting (`LLP 1248` D4). The ordinary decoder
 /// still reads and validates the entire normalized body under `BASE_MASK`.
 pub(super) struct Body<'a> {
     tables: [&'a [u8]; ROW_WIDTHS.len()],

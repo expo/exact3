@@ -574,7 +574,7 @@ fn llp1223_complete_option_b_and_slashdash() {
     use contract_syntax::{parse, parse_cst};
     // Complete Slate v1 syntax across component, type, enum, style, api, routes, action, view,
     // and universal `/-` slashdash (including `/- text(?)` not leaking typed holes!),
-    // plus seeded W1 refusals for retired legacy forms (`LLP 1247`).
+    // plus seeded W1 refusals for retired legacy forms (`LLP 1248`).
     let src = r##"type Item = {
   id: string,
   /- secret: string,

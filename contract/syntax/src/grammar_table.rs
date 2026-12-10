@@ -3,7 +3,7 @@
 //! Consumed by `lex_raw`, `lexer`, `parser`, `cst`, and `contract_lower::editor_grammar`
 //! so keywords, physical units, operators, and pseudo-names never drift.
 
-/// Authoritative Contract Slate v1 structural, declaration, and expression keywords (`LLP 1247`).
+/// Authoritative Contract Slate v1 structural, declaration, and expression keywords (`LLP 1248`).
 ///
 /// Excludes non-keywords (`null`) and retired keywords (`out`, `shape`, `and`, `or`, `not`).
 pub const KEYWORDS: &[&str] = &[

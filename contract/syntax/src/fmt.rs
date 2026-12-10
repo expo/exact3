@@ -25,7 +25,7 @@ pub fn format(src: &str) -> Result<String, SyntaxError> {
 /// Format and rewrite Contract source into canonical Contract Slate v1 syntax
 /// (`type Name = { ... }`, `enum Name = ...`, `fn f(...) -> T`, trailing `:` blocks,
 /// `elif`, `T?`, `&&`/`||`/`!`, `source ... -> T`), verified fail-closed by [`semantic_eq`]
-/// (`LLP 1247` D1–D3).
+/// (`LLP 1248` D1–D3).
 pub fn format_canonical(src: &str) -> Result<String, SyntaxError> {
     crate::fmt_slate::format_slate(src)
 }

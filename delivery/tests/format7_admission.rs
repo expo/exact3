@@ -1,4 +1,4 @@
-//! W1 seeded Format-7 OTA table-contract admission tests (`LLP 1247` D4):
+//! W1 seeded Format-7 OTA table-contract admission tests (`LLP 1248` D4):
 //! A signed update requiring an unadmitted Format-7 optional table or a
 //! mismatched optional-table digest is refused before activation while the
 //! prior embedded release remains bootable.

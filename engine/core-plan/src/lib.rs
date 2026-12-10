@@ -132,7 +132,7 @@ pub fn needs_property_words(p: &Plan) -> bool {
 }
 
 impl Links {
-    /// The Format-7 admitted-table mask for this product (`LLP 1247` D4).
+    /// The Format-7 admitted-table mask for this product (`LLP 1248` D4).
     /// Admits `BASE_MASK` on plain products and adds `COMPONENT_MASK | FRAMES_MASK`
     /// whenever `DECODE_COMPONENTS` is set on `property_mask` (typed routes OR
     /// compiled components), independently of `COMPONENTS` execution linking.

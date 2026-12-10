@@ -1256,7 +1256,7 @@ fn find_app_uses_close_bracket(text: &str) -> Option<usize> {
 }
 
 /// Locate the insertion byte offset for a missing `match` arm, supporting both braced
-/// inline `match x { ... }` expressions and Slate indented `match x:` blocks (`LLP 1247`).
+/// inline `match x { ... }` expressions and Slate indented `match x:` blocks (`LLP 1248`).
 fn find_match_insert_point(text: &str, start: usize) -> Option<(usize, bool)> {
     let line_end = text[start..].find('\n').map_or(text.len(), |r| start + r);
     let head = &text[start..line_end];

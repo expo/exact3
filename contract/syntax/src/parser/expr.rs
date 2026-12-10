@@ -158,13 +158,13 @@ impl Parser<'_> {
                 if w == "or" && 1 >= min_prec {
                     return self.err(
                         "syntax-legacy-boolean-op",
-                        "`or` was retired in Contract Slate v1 (LLP 1247): write `||`",
+                        "`or` was retired in Contract Slate v1 (LLP 1248): write `||`",
                     );
                 }
                 if w == "and" && 2 >= min_prec {
                     return self.err(
                         "syntax-legacy-boolean-op",
-                        "`and` was retired in Contract Slate v1 (LLP 1247): write `&&`",
+                        "`and` was retired in Contract Slate v1 (LLP 1248): write `&&`",
                     );
                 }
             }
@@ -214,7 +214,7 @@ impl Parser<'_> {
         } else if self.at_ident("not") {
             return self.err(
                 "syntax-legacy-boolean-op",
-                "`not` was retired in Contract Slate v1 (LLP 1247): write `!`",
+                "`not` was retired in Contract Slate v1 (LLP 1248): write `!`",
             );
         } else {
             return self.postfix();

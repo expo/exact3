@@ -239,12 +239,12 @@ pub enum PlanError {
         expected: u64,
         actual: u64,
     },
-    /// A Format-7 plan carries a table outside the decoder's `ADMITTED` mask (`LLP 1247` D4).
+    /// A Format-7 plan carries a table outside the decoder's `ADMITTED` mask (`LLP 1248` D4).
     UnadmittedTable {
         id: u8,
         table: &'static str,
     },
-    /// A Format-7 `EXT_FEATURES` optional table digest differs from this decoder's schema (`LLP 1247` D4).
+    /// A Format-7 `EXT_FEATURES` optional table digest differs from this decoder's schema (`LLP 1248` D4).
     TableDigestMismatch {
         table: &'static str,
         expected: u64,

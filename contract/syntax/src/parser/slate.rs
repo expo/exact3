@@ -1,4 +1,4 @@
-//! Contract Slate v1 parser helpers (`LLP 1247` D1–D2).
+//! Contract Slate v1 parser helpers (`LLP 1248` D1–D2).
 //!
 //! Adds first-class Slate v1 surface forms directly inside `contract-syntax` over the
 //! single `grammar_table.rs` vocabulary and shared `contract_syntax::File` AST:
@@ -37,7 +37,7 @@ impl Parser<'_> {
         self.newline()
     }
 
-    /// Parse Slate `type Name = { field: T [where ...], ... }` into `ShapeDecl` (`LLP 1247` D1).
+    /// Parse Slate `type Name = { field: T [where ...], ... }` into `ShapeDecl` (`LLP 1248` D1).
     pub(super) fn slate_type_decl(&mut self) -> R<ShapeDecl> {
         let span = self.expect_word("type")?;
         let name = self.named_ident(span)?;
@@ -248,7 +248,7 @@ impl Parser<'_> {
         Ok(tag_span)
     }
 
-    /// Parse Slate `when env.reducedMotion:` inside a `style:` block (`LLP 1247` D1).
+    /// Parse Slate `when env.reducedMotion:` inside a `style:` block (`LLP 1248` D1).
     pub(super) fn parse_slate_style_when(
         &mut self,
         owner: &str,
@@ -273,7 +273,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `when env.reducedMotion { ... }` was retired in Contract Slate v1 (LLP 1247): write `when env.reducedMotion:` with indented rows",
+                "braced `when env.reducedMotion { ... }` was retired in Contract Slate v1 (LLP 1248): write `when env.reducedMotion:` with indented rows",
             );
         }
         self.eat_block_colon_newline()?;
@@ -283,7 +283,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Parse Slate indented `match expr:` expression block (`Pattern: expr` arms) (`LLP 1247` D1).
+    /// Parse Slate indented `match expr:` expression block (`Pattern: expr` arms) (`LLP 1248` D1).
     pub(super) fn slate_indented_match_expr(
         &mut self,
         subject: Expr,

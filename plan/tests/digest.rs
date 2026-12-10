@@ -1,4 +1,4 @@
-//! The Format-7 compatibility digest ignores prose and tracks core ABI and per-table declarations (`LLP 1247` D4).
+//! The Format-7 compatibility digest ignores prose and tracks core ABI and per-table declarations (`LLP 1248` D4).
 
 #[path = "../build/digest.rs"]
 mod format_digest;

@@ -724,7 +724,7 @@ impl Parser<'_> {
         } else if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` sections were retired in Contract Slate v1 (LLP 1247): use a trailing `:` and an indented body",
+                "braced `{ ... }` sections were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and an indented body",
             );
         } else {
             self.eat_block_colon_newline()?;
@@ -759,7 +759,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `with style(...) { ... }` was retired in Contract Slate v1 (LLP 1247): write `with style(...):` with an indented body",
+                "braced `with style(...) { ... }` was retired in Contract Slate v1 (LLP 1248): write `with style(...):` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;

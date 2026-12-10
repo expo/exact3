@@ -1,4 +1,4 @@
-//! LLP 1247 Wave 1 differential equivalence & W1 seeded-fault tests for Contract Slate v1:
+//! LLP 1248 Wave 1 differential equivalence & W1 seeded-fault tests for Contract Slate v1:
 //! 1. Thin slice `apps/hello` compiles in Slate v1 with identical AST & Plan bytes (`W4`).
 //! 2. `format_slate` converts every valid `.contract` file across `apps/` and `semantics/corpus/`
 //!    with span-erased semantic AST equivalence and formatter idempotence (`D3`).
@@ -29,7 +29,7 @@ fn collect_contract_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn llp1247_hello_thin_slice_slate_ast_and_idempotence() {
+fn llp1248_hello_thin_slice_slate_ast_and_idempotence() {
     let legacy = std::fs::read_to_string(root().join("apps/hello/app.contract")).unwrap();
     let slate = format_slate(&legacy).expect("apps/hello must format to Slate v1");
     assert!(
@@ -48,7 +48,7 @@ fn llp1247_hello_thin_slice_slate_ast_and_idempotence() {
 }
 
 #[test]
-fn llp1247_slate_core_constructs_and_seeded_w1_equivalence() {
+fn llp1248_slate_core_constructs_and_seeded_w1_equivalence() {
     let slate_src = r#"
 type Ticket = {
   id: string,
@@ -155,7 +155,7 @@ component App:
 }
 
 #[test]
-fn llp1247_slate_converts_all_apps_with_ast_equivalence() {
+fn llp1248_slate_converts_all_apps_with_ast_equivalence() {
     let mut files = Vec::new();
     collect_contract_files(&root().join("apps"), &mut files);
     assert!(
@@ -195,7 +195,7 @@ fn llp1247_slate_converts_all_apps_with_ast_equivalence() {
 }
 
 #[test]
-fn llp1247_slate_converts_all_semantics_corpus_with_ast_equivalence() {
+fn llp1248_slate_converts_all_semantics_corpus_with_ast_equivalence() {
     let mut files = Vec::new();
     collect_contract_files(&root().join("semantics/corpus"), &mut files);
     assert!(
@@ -235,7 +235,7 @@ fn llp1247_slate_converts_all_semantics_corpus_with_ast_equivalence() {
 }
 
 #[test]
-fn llp1247_slate_converts_all_remaining_contract_files_in_repo() {
+fn llp1248_slate_converts_all_remaining_contract_files_in_repo() {
     let mut files = Vec::new();
     for dir in [
         "web/tests",

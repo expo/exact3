@@ -1,4 +1,4 @@
-//! LLP 1247 Wave 1 full-graph Plan-byte identity & refusal-ID equivalence gate (`D3`, `W1`, `W4`):
+//! LLP 1248 Wave 1 full-graph Plan-byte identity & refusal-ID equivalence gate (`D3`, `W1`, `W4`):
 //! - Verifies `apps/hello`, `apps/notes`, `apps/shop`, `apps/caltrain`, `apps/duo-lab`,
 //!   `apps/notebook-auth`, and `apps/web-fixture` compile to **bit-identical Plan bytes**
 //!   when their entire source graph is converted to Contract Slate v1!
@@ -35,7 +35,7 @@ fn copy_and_convert_dir(src_dir: &Path, dst_dir: &Path) {
 }
 
 #[test]
-fn llp1247_wave1_bit_identical_plans_across_flagship_apps() {
+fn llp1248_wave1_bit_identical_plans_across_flagship_apps() {
     let entries = [
         ("apps/hello", "app.contract"),
         ("apps/notes", "app.contract"),
@@ -52,7 +52,7 @@ fn llp1247_wave1_bit_identical_plans_across_flagship_apps() {
         ("apps/web-fixture/products", "app.contract"),
         ("apps/web-fixture/long-list", "app.contract"),
     ];
-    let tmp = std::env::temp_dir().join(format!("exact-llp1247-w1-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("exact-llp1248-w1-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
 
@@ -105,7 +105,7 @@ fn llp1247_wave1_bit_identical_plans_across_flagship_apps() {
 }
 
 #[test]
-fn llp1247_wave1_refused_corpus_keeps_identical_diagnostic_ids() {
+fn llp1248_wave1_refused_corpus_keeps_identical_diagnostic_ids() {
     let dir = root().join("semantics/corpus");
     let mut checked = 0usize;
     let mut failures = Vec::new();

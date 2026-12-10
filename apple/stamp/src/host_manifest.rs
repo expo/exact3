@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 pub const HOST_MANIFEST_SCHEMA_VERSION: u32 = 1;
 pub const HOST_MANIFEST_REL_PATH: &str = "apple/manifest.json";
 
-/// Format-7 plan ABI contract declared by a prebuilt host pack (`LLP 1242` D2, `LLP 1247` D4).
+/// Format-7 plan ABI contract declared by a prebuilt host pack (`LLP 1242` D2, `LLP 1248` D4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanFormatContract {
     pub format_version: u32,

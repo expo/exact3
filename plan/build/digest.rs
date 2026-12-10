@@ -1,4 +1,4 @@
-//! Compatibility depends on declarations, excluding prose at every depth (`LLP 1247` D4).
+//! Compatibility depends on declarations, excluding prose at every depth (`LLP 1248` D4).
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -28,7 +28,7 @@ pub fn digest(mut value: Value) -> u64 {
     u64::from_le_bytes(out[..8].try_into().unwrap())
 }
 
-/// Single Format-7 core ABI digest (`LLP 1247` D4): hashes format version, header,
+/// Single Format-7 core ABI digest (`LLP 1248` D4): hashes format version, header,
 /// enums, opcodes, stdlib, and strictly core tables (`format_extension != true`) so
 /// additive optional tables negotiate independently via `EXT_FEATURES`.
 #[allow(dead_code)]
@@ -45,7 +45,7 @@ pub fn core_abi_digest(mut value: Value) -> u64 {
     u64::from_le_bytes(out[..8].try_into().unwrap())
 }
 
-/// Per-table schema digest for optional-table negotiation in `EXT_FEATURES` (`LLP 1247` D4).
+/// Per-table schema digest for optional-table negotiation in `EXT_FEATURES` (`LLP 1248` D4).
 #[allow(dead_code)]
 pub fn table_digest(mut table_value: Value) -> u64 {
     strip_prose(&mut table_value);

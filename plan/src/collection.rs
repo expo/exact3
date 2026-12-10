@@ -561,7 +561,7 @@ impl CollectionPlan {
         let at = Body::read(body)?.check::<EXTENDED, PROJECTED>(&declaration, COLLECTION_EACH)?;
         let mut ordinary = body.to_vec();
         ordinary[at] = RegionKind::Each as u8;
-        // A collection body is lowered with components inline: admit BASE_MASK only (`LLP 1247` D4).
+        // A collection body is lowered with components inline: admit BASE_MASK only (`LLP 1248` D4).
         let plan = Plan::decode_admitted::<{ table_id::BASE_MASK }>(&ordinary)?;
         declaration.check_decoded::<EXTENDED>(&plan, sets)?;
         let projected = if PROJECTED {

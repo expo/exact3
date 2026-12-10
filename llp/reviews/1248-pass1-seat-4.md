@@ -39,4 +39,4 @@ I would keep the legacy parser for tests only through Wave 4 and use it as a dif
 3. Complete fixture conversion at the end, but with a temporary test-only oracle first. Confidence 70.
 4. Defer the `Int` and `Float` split out of this cutover. Confidence 75.
 
-Key files: [1247 RFC](llp/1247-contract-slate-and-format7-cutover.rfc.md), [format.json](plan/tables/format.json), [components_frames.rs](contract/lower/src/components_frames.rs), [Value.lean](semantics/Contract/Value.lean), [sources.rs](contract/cli/src/sources.rs:794)
+Key files: [1247 RFC](llp/1248-contract-slate-and-format7-cutover.rfc.md), [format.json](plan/tables/format.json), [components_frames.rs](contract/lower/src/components_frames.rs), [Value.lean](semantics/Contract/Value.lean), [sources.rs](contract/cli/src/sources.rs:794)

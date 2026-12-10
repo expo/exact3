@@ -1,5 +1,5 @@
 //! Native `#![no_std]` Core execution tests for Format-7 `component_defs`/`component_uses`
-//! (`LLP 1243.002` D2, `LLP 1247` D4).
+//! (`LLP 1243.002` D2, `LLP 1248` D4).
 
 use exact_core::layout_seam::Constraints;
 use exact_core_plan::{StyleColumn, COMPONENTS, DECODE_COMPONENTS};

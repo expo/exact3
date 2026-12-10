@@ -427,7 +427,7 @@ impl Lexer {
                     let body = &text[1..];
                     // Slate `tag#id` shorthand: `#id` directly touching a preceding identifier
                     // token emits a `Punct("#")` + `Ident(id)` pair so `button#save(...)` parses
-                    // cleanly while standalone `#rrggbb` remains a hex color literal (`LLP 1247` D1).
+                    // cleanly while standalone `#rrggbb` remains a hex color literal (`LLP 1248` D1).
                     let touching_prev_ident = out.last().is_some_and(|prev| {
                         matches!(prev.kind, TokenKind::Ident(_))
                             && prev.span.line == span.line

@@ -140,7 +140,7 @@ impl Parser<'_> {
     }
 
     /// Parse an indented Slate block (`:` followed by newline + indented items),
-    /// refusing retired Option B `{ ... }` block delimiters (`LLP 1247` D1, `P17`, `W5`).
+    /// refusing retired Option B `{ ... }` block delimiters (`LLP 1248` D1, `P17`, `W5`).
     pub(super) fn block_or_brace<T>(
         &mut self,
         mut item: impl FnMut(&mut Self) -> R<T>,
@@ -148,7 +148,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1247): use a trailing `:` and an indented block",
+                "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and an indented block",
             );
         }
         self.eat_block_colon();
@@ -229,14 +229,14 @@ impl Parser<'_> {
             if self.at_ident("if") {
                 return self.err(
                     "syntax-legacy-else-if",
-                    "`else if` was retired in Contract Slate v1 (LLP 1247): write `elif <cond>:`",
+                    "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
                 );
             } else if self.at_ident("when") {
                 return self.err("syntax-else-keyword", "write `elif`");
             } else if self.at_punct("{") {
                 return self.err(
                     "syntax-legacy-brace-block",
-                    "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1247): write `else:` with an indented block",
+                    "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1248): write `else:` with an indented block",
                 );
             } else {
                 self.eat_block_colon();
@@ -266,12 +266,12 @@ impl Parser<'_> {
             if self.at_ident("if") {
                 return self.err(
                     "syntax-legacy-else-if",
-                    "`else if` was retired in Contract Slate v1 (LLP 1247): write `elif <cond>:`",
+                    "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
                 );
             } else if self.at_punct("{") {
                 return self.err(
                     "syntax-legacy-brace-block",
-                    "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1247): write `else:` with an indented block",
+                    "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1248): write `else:` with an indented block",
                 );
             } else {
                 self.eat_block_colon();
@@ -304,7 +304,7 @@ impl Parser<'_> {
                 let body = if p.at_punct("{") {
                     return p.err(
                         "syntax-legacy-brace-block",
-                        "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1247): write `Pattern:` with an indented body",
+                        "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1248): write `Pattern:` with an indented body",
                     );
                 } else {
                     p.eat_block_colon();
@@ -350,7 +350,7 @@ impl Parser<'_> {
                 let arm_body = if p.at_punct("{") {
                     return p.err(
                         "syntax-legacy-brace-block",
-                        "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1247): write `some(x):` with an indented body",
+                        "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1248): write `some(x):` with an indented body",
                     );
                 } else {
                     p.eat_block_colon();
@@ -366,7 +366,7 @@ impl Parser<'_> {
                 let arm_body = if p.at_punct("{") {
                     return p.err(
                         "syntax-legacy-brace-block",
-                        "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1247): write `none:` with an indented body",
+                        "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1248): write `none:` with an indented body",
                     );
                 } else {
                     p.eat_block_colon();
