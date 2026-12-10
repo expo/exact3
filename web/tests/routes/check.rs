@@ -636,7 +636,7 @@ fn seeded_url_lowering_compares_every_engine_url_row() {
             let (routes, initial) = exact_core_route::Routes::from_launch(&plan, raw).unwrap();
             let router = routes.router(&initial).unwrap();
             Ok(exact_route::top(&router).unwrap().location())
-        } else if external {exact_engine_host::web_entry_url(&plan,raw)}else{exact_engine_host::canonical_url(&plan,Some(raw))};
+        } else if external {exact_core_route::web_entry_url(&plan,raw)}else{exact_core_route::canonical_url(&plan,Some(raw))};
         json!({"raw":raw,"external":external,"expected":match result {Ok(url)=>json!({"url":url}),Err(e)=>json!({"refusal":{"reason":format!("{:?}",e.reason),"detail":e.detail,"fix":e.fix}})}})
     })).collect::<Vec<_>>();
         fn compare(source: &str, rows: &[serde_json::Value]) -> Vec<serde_json::Value> {
