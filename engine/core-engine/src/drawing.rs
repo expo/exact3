@@ -565,6 +565,7 @@ where
                     headers: work.headers,
                     body: work.body,
                     forced: work.forced,
+                    cacheable: work.cacheable,
                 }
             })
             .collect()

@@ -44,6 +44,7 @@ pub fn same_request<C, D>(before: &Work<C>, after: &Work<D>) -> bool {
         headers,
         body,
         forced,
+        cacheable: _,
     } = before;
     target == &after.target
         && method == &after.method

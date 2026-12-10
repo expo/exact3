@@ -46,6 +46,7 @@ extension SessionView: UIScrollViewDelegate {
     let id = UInt32(clamping: scroll.tag)
     let active = scroll.isTracking || scroll.isDragging || scroll.isDecelerating
     if active { setRowRasterScrolling(self, true) }
+    rebalanceImagePriorities(self)
     enqueueScroll(scroll, allowQuiet: active || reports.scrollingToTop.contains(id))
   }
   func scrollViewShouldScrollToTop(_ scroll: UIScrollView) -> Bool {
@@ -164,3 +165,5 @@ extension SessionView: UIScrollViewDelegate {
 }
 @inline(__always)
 private func setRowRasterScrolling<T: UIView>(_: T, _: Bool) {}
+@inline(__always)
+private func rebalanceImagePriorities<T: UIView>(_: T) {}

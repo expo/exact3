@@ -95,6 +95,7 @@ impl<C: Clone> Books<C> {
                 headers,
                 body,
                 forced,
+                cacheable,
             } = w;
             let info = info(&capability);
             let seen = Work {
@@ -105,6 +106,7 @@ impl<C: Clone> Books<C> {
                 headers,
                 body,
                 forced,
+                cacheable,
             };
             self.held.insert(info.ticket, (capability, seen.clone()));
             self.outstanding.insert(info.ticket);
@@ -121,6 +123,7 @@ impl<C: Clone> Books<C> {
                 headers: vec![],
                 body: call.args,
                 forced: false,
+                cacheable: false,
             };
             self.held.insert(info.ticket, (call.capability, seen));
             self.outstanding.insert(info.ticket);

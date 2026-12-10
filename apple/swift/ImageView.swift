@@ -14,6 +14,7 @@ final class SceneImageView: UIImageView {
   #endif
   private weak var loader: ImageLoader?
   private var interest: (URL, UUID)?
+  var hasActiveImageInterest: Bool { interest != nil }
   private var identity = UUID()
   private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
   private var pixels = CGSize.zero, natural = CGSize.zero

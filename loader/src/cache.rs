@@ -10,18 +10,32 @@ use exact_engine_api::Reply;
 /// Default in-memory HTTP cache cap (8 MiB).
 pub const DEFAULT_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Canonical private key over URL and ASCII-lowercased, OWS-trimmed, merged, sorted request headers.
+/// Canonical private key over method, URL, ASCII-lowercased/OWS-trimmed/merged/sorted
+/// non-conditional request headers, and optional SHA-256 body digest for read-only `POST`
+/// (`LLP 1240.001` D2, `LLP 1240.004` D1).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct CanonicalKey {
+    pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
+    pub body_sha256: Option<[u8; 32]>,
 }
 
 impl CanonicalKey {
-    pub(crate) fn new(url: &str, headers: &[(String, String)]) -> Self {
+    pub(crate) fn new(
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+        hash_body: bool,
+    ) -> Self {
         let mut merged: BTreeMap<String, String> = BTreeMap::new();
         for (name, value) in headers {
             let lower = name.trim().to_ascii_lowercase();
+            // Conditional validators belong to wire revalidation, never to cache/coalescing identity.
+            if lower == "if-none-match" || lower == "if-modified-since" {
+                continue;
+            }
             let val = value.trim_matches(|c| matches!(c, ' ' | '\t'));
             merged
                 .entry(lower)
@@ -32,8 +46,10 @@ impl CanonicalKey {
                 .or_insert_with(|| val.into());
         }
         Self {
+            method: method.into(),
             url: url.into(),
             headers: merged.into_iter().collect(),
+            body_sha256: (hash_body && !body.is_empty()).then(|| crate::exls::sha256_bytes(body)),
         }
     }
 }
@@ -209,7 +225,13 @@ impl Cache {
         else {
             return;
         };
-        if !allow_non_cacheable_status_seed && !cacheable_status(*status) {
+        let is_post = key.method == "POST";
+        let status_ok = if is_post {
+            matches!(*status, 200 | 203)
+        } else {
+            cacheable_status(*status)
+        };
+        if !allow_non_cacheable_status_seed && !status_ok {
             return;
         }
         let d = parse_directives(headers);

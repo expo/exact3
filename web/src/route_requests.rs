@@ -49,6 +49,7 @@ pub(crate) fn document(
     plan: &Plan,
     runner: &DevStyleSnapshot,
     set: &LaunchSet,
+    keep_headers: bool,
 ) -> Result<Launch, String> {
     // The paired lab check publishes the same fixture through the ordinary request path.
     #[cfg(debug_assertions)]
@@ -213,7 +214,13 @@ pub(crate) fn document(
         super::ROUTE_ENCODER.trim_end()
     };
     let definitions = super::url_prelude(plan) + encoder;
-    let transport = transport(include_str!("request-transport.js"), true, true, false)?;
+    let transport = transport_with_headers(
+        include_str!("request-transport.js"),
+        true,
+        true,
+        false,
+        keep_headers,
+    )?;
     let formatters = formatters.join(",");
     let name = quote(name);
     let top = if reads_route {
@@ -457,6 +464,7 @@ pub(crate) fn startup_activation(
     cold_press: bool,
     guards: bool,
     cold_patch: bool,
+    keep_hydration: bool,
     controls: &crate::control::Hooks,
 ) {
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -510,7 +518,11 @@ pub(crate) fn startup_activation(
     }
     js.push_str("cold=startupBoundary();");
     if cold_patch {
-        js.push_str("coldPatch=true;try{");
+        if keep_hydration {
+            js.push_str("const keptBoot=keptHasAny();if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}}else coldPatch=true;try{");
+        } else {
+            js.push_str("coldPatch=true;try{");
+        }
     }
     if controls.ordinary {
         js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
@@ -593,6 +605,7 @@ pub(crate) fn wire_transport(
     startup: Option<Startup>,
     normalized: bool,
     keyed: bool,
+    keep_headers: bool,
 ) -> Result<String, String> {
     let prepare = if launch {
         "const requestFor=(source,args)=>{const request=sources[source](args);if(launch)request[requestArgs]=args;return request;};"
@@ -613,7 +626,7 @@ pub(crate) fn wire_transport(
             keyed,
         ),
         (Some(startup), false) => startup_carrier(
-            &transport(template, false, normalized, true)?,
+            &transport_with_headers(template, false, normalized, true, keep_headers)?,
             false,
             startup.mutations,
             keyed,
@@ -626,7 +639,7 @@ pub(crate) fn wire_transport(
             };
             format!("function carry(capability,request,controller,forced){{const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced)).then(reply=>complete(capability,reply));}}")
         }
-        (None, false) => transport(template, false, normalized, false)?,
+        (None, false) => transport_with_headers(template, false, normalized, false, keep_headers)?,
     };
     let grant = if startup.is_some() {
         ";book.set(capability,Object.assign(entry,{capability,status:'Pending'}));"
@@ -670,11 +683,22 @@ pub(crate) fn wire_transport(
     Ok(source.replace(RETIRE, retirement))
 }
 
+#[cfg(test)]
 fn transport(
     template: &str,
     shared: bool,
     normalized: bool,
     startup: bool,
+) -> Result<String, String> {
+    transport_with_headers(template, shared, normalized, startup, false)
+}
+
+fn transport_with_headers(
+    template: &str,
+    shared: bool,
+    normalized: bool,
+    startup: bool,
+    keep_headers: bool,
 ) -> Result<String, String> {
     for marker in ["/*reply{*/", "/*}else{*/", "/*}reply*/"] {
         if template.matches(marker).count() != 4 {
@@ -683,6 +707,18 @@ fn transport(
             ));
         }
     }
+    const KEEP_START: &str = "/*keep-headers{*/";
+    const KEEP_END: &str = "/*}keep-headers*/";
+    if template.matches(KEEP_START).count() != 1 || template.matches(KEEP_END).count() != 1 {
+        return Err("Restore the transport keep-headers markers".into());
+    }
+    let (before_kh, rest_kh) = template.split_once(KEEP_START).unwrap();
+    let (kh_body, after_kh) = rest_kh.split_once(KEEP_END).unwrap();
+    let template = if keep_headers {
+        format!("{before_kh}{kh_body}{after_kh}")
+    } else {
+        format!("{before_kh}{after_kh}")
+    };
     let (signature, referrer, send) = if shared {
         (
             "function fetchRequest(request,controller,forced,referrer)",

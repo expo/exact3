@@ -119,6 +119,7 @@ grow = [
   [6928, "Add single-session transactional route splitting, cold-dormant wake and high-priority defer preload, route-scoped field-level data pruning, CSS shorthand collapsing and class hoisting with ActivationCache replay, scalar-leaf binding elision, in-place fresh patching, intrinsic local image dimensions, route-scoped early control admission, per-route static proving, and type-aware URL input analysis."],
   [11, "Assert apps/shop Slice B admits all 6 repeated components (BackIcon, ErrorState, Price$a11y, ProductCard, Skeleton, Spinner) with framed action props (LLP 1243.002 D4)."],
   [618, "Cache tx_split activation scripts across folded constant derives with exact css_sheet use-delta replay, memoize route-shape tab_keys/list_hint/tx facts and plan-invariant OnceCells across multi-page projections, deduplicate heavily shared multi-page lazy boot scripts via parameterized router initializers, and update standalone-actions turn assertions to CoreEngine refusal strings."],
+  [275, "Add content-hashed immutable local assets with SHA-256 verification in serve.mjs, shared fetchpriority=high -> loading=eager default + head image preloads, and opt-in localStorage Web keep hydration with coldPatch/tx_lazy support and Bun runtime tests (LLP 1240.006 D1-D3)."],
 ]
 
 [[piece]]
@@ -313,6 +314,7 @@ grow = [
   [38, "Replace exact-textflow dependency in apple/canvas/min_content.rs with exact-text UAX #14 and grapheme boundaries so kernel/ is the sole remaining consumer of exact-textflow."],
   [46, "Add opt-in Apple UITextView multiline textarea host (TextArea.swift, shared TextInputView protocol in Field.swift, and Links.swift selection hooks) per LLP 1245.000 S2."],
   [35, "Thread native_hints and scene_admission into Selected::register in apple/tool/src/build{,/core_product}.rs so core-links.rs emits cfg-independent NativeTables selection for device builds."],
+  [294, "Add lock-bounded off-main ImageDiskCache lookup queue and direct off-main cache-miss dispatch, quiet-band-safe scroll image reprioritization + ImageDecodeScheduler.updatePriority, bounded ImageFailureBackoff, EXLS 0.7 preload priority & carrier timeouts, and Darwin runtime tests (LLP 1240.005 D1-D3)."],
 ]
 
 [[piece]]
@@ -733,6 +735,7 @@ grow = [
   [1, "Populate exact_route::Route.allowed_values from plan.route_static_pages in loader/src/launch.rs (LLP 1235 D2)."],
   [919, "Add WireGroup in-flight GET coalescing with independent leases, bounded RFC 9111 cache (ETag/304, Age, no-cache, Vary: *, stale-while-revalidate, must-revalidate, byte LRU), live Loaded::set_now clock, route-guard Hold suppression, and byte-exact query-only GraphQL POST launch resolution (LLP 1240.001 D1-D3, 1240.002 D1-D2)."],
   [485, "Add pure no_std EXLS v1 fail-closed launch manifest encoder/decoder with FIPS 180-4 SHA-256 plan binding and KeptAnswers forwarding on Loaded (LLP 1240.002 D3-D4)."],
+  [61, "Add read-only GraphQL POST caching/coalescing under method+body-SHA256 CanonicalKey, strip conditional headers from CanonicalKey, guard caller-conditional 304 replies, and keep mutation POST invalidation (LLP 1240.004 D1)."],
 ]
 
 [[piece]]

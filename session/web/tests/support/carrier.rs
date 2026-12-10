@@ -213,6 +213,7 @@ impl Running {
             headers,
             body,
             forced,
+            cacheable: _,
         } = &work[0];
         let exact_session_host::CapabilityInfo {
             ticket,

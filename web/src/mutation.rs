@@ -435,6 +435,12 @@ pub(crate) fn script(
     js.push_str(&range_validation);
     // The resident browser helper reads the cause on the host wire.
     let reply_cause = development && census.session_selection && reply_source;
+    let kept_indices = if !cold && !local && !development {
+        crate::web_keep::eligible_indices(plan, census)
+    } else {
+        Vec::new()
+    };
+    let has_kept = !kept_indices.is_empty();
     let runtime = if plan.facts.cold_region.is_some() {
         include_str!("region-turn.js").to_owned()
     } else {
@@ -452,6 +458,7 @@ pub(crate) fn script(
             }),
             crate::resource::sources::extended(plan),
             crate::resource::sources::keyed(plan),
+            has_kept,
             plan.facts
                 .drawings
                 .enabled()
@@ -658,6 +665,32 @@ pub(crate) fn script(
     } else {
         runtime
     };
+    let runtime = if has_kept {
+        let mut rt = crate::web_keep::runtime(plan, &kept_indices) + &runtime;
+        // Hydrate kept values on initial open inside `gates()` (unrouted / keyed) and `routeGates()` (routed)
+        // after `adopt()` / cold skeleton adoption, before `view()` runs.
+        rt = rt.replace(
+            "r.active={resource:index,request:r.request(),forced:forced.has(index)||before[index]===false};",
+            "const req=r.request();r.active={resource:index,request:req,forced:forced.has(index)||before[index]===false};keptHydrate(index,r,req);",
+        );
+        rt = rt.replace(
+            "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;changed=true;",
+            "const req=enabled?f.request(args):null;row.active=enabled?{resource:index,request:req,forced:force}:null;if(req)keptHydrate(family,row,req);changed=true;",
+        );
+        rt = rt.replace(
+            "if(success)row.value=answer.value;",
+            "if(success){row.value=answer.value;keptPersist(row.family??entry.resource,entry.request,reply);}",
+        );
+        rt
+    } else {
+        runtime
+    };
+    if has_kept && routed {
+        head = head.replace(
+            "row.active={resource:index,request:row.request(),forced:!!row.force||row.enabled===false};",
+            "const req=row.request();row.active={resource:index,request:req,forced:!!row.force||row.enabled===false};keptHydrate(index,row,req);",
+        );
+    }
     js.push_str(&crate::world::runtime(plan));
     js.push_str(&crate::modules::runtime(plan));
     js.push_str(&crate::motion::runtime(plan));
@@ -1170,6 +1203,7 @@ pub(crate) fn script(
             page.cold.actions(),
             !plan.route_guards.is_empty(),
             cold_patch,
+            has_kept,
             &controls,
         );
     } else {
@@ -1195,7 +1229,7 @@ pub(crate) fn script(
             });
         }
         if cold_patch {
-            crate::tx_opt::emit_cold_boot(&mut js, &controls, page.cold.actions());
+            crate::tx_opt::emit_cold_boot(&mut js, &controls, page.cold.actions(), has_kept);
         } else {
             js.push_str("adopt(r,view());");
             if plan.facts.worlds.enabled() {

@@ -139,14 +139,16 @@ fn build_for_checked(
     );
     let (outcome, hash, wasm) = match prepared {
         Ok(mut prepared) => {
+            let mut published_assets = crate::assets::by_published_path(&prepared.assets);
             match output::publish_recorded(
                 &options.out,
                 prepared.files,
                 prepared.receipt,
-                &mut prepared.assets,
+                &mut published_assets,
                 measure,
             ) {
                 Ok(mut outcome) => {
+                    crate::assets::sync_published_back(&mut prepared.assets, &published_assets);
                     if census.paint.is_some() && !prepared.assets.is_empty() {
                         census.asset_cache = Some(std::sync::Arc::new(prepared.assets));
                     }

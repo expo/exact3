@@ -582,3 +582,212 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
     assert!(disk.contains("staleWhileRevalidate"));
     assert!(disk.contains("If-None-Match"));
 }
+
+#[test]
+fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1240_005() {
+    let loader = include_str!("../swift/ImageLoader.swift");
+    let host = include_str!("../swift/ImageHost.swift");
+    let reports = include_str!("../swift/Reports.swift");
+    let sched = include_str!("../image-pipeline/ImageDecodeScheduler.swift");
+    let disk = include_str!("../image-pipeline/ImageDiskCache.swift");
+    let carrier = include_str!("../transport/Carrier.swift");
+    let account = include_str!("../account-origin/swift/AccountOriginHost.swift");
+
+    // D1: zero synchronous disk lookup or directory creation on main thread.
+    assert!(!loader.contains("diskCache.lookup("));
+    assert!(disk.contains("func lookupAsync("));
+    assert!(disk.contains("exact.image.lookup"));
+    assert!(disk.contains("maxConcurrentLookups = 4"));
+    assert!(!disk.contains("DispatchSemaphore"));
+    assert!(sched.contains("func startLookupAndFetch("));
+    assert!(sched.contains("flight.attachTaskIfLive("));
+
+    // D2: quiet-band-safe scroll reprioritization, ImageDecodeScheduler.updatePriority, and bounded backoff.
+    let scroll_rebalance = reports
+        .find("rebalanceImagePriorities(self)")
+        .expect("Reports.swift must rebalance image priorities during scroll");
+    let enqueue_scroll = reports
+        .find("enqueueScroll(scroll,")
+        .expect("Reports.swift must call enqueueScroll");
+    assert!(
+        scroll_rebalance < enqueue_scroll,
+        "rebalanceImagePriorities must fire before enqueueScroll's quiet-band early return"
+    );
+    assert!(host.contains("func scheduleImagePriorityRebalance()"));
+    assert!(host.contains("guard !imageLoader.flights.isEmpty"));
+    assert!(sched.contains("func updatePriority(_ id: UUID, to priority: ImagePriority)"));
+    assert!(sched.contains("struct ImageFailureBackoff"));
+    assert!(sched.contains("func classifyImagePriority("));
+    assert!(loader.contains("willEnterForegroundNotification"));
+    assert!(loader.contains("backoffEnabled: Bool = true"));
+
+    // D3: EXLS preload foreground priority (0.7) and explicit request/resource timeouts.
+    assert!(carrier.contains("task.priority = 0.7"));
+    assert!(carrier.contains("timeoutIntervalForRequest = 30"));
+    assert!(carrier.contains("timeoutIntervalForResource = 120"));
+    assert!(account.contains("timeoutIntervalForRequest = 30"));
+    assert!(account.contains("timeoutIntervalForResource = 120"));
+    assert!(loader.contains("config.timeoutIntervalForRequest = 20"));
+    assert!(loader.contains("config.timeoutIntervalForResource = 60"));
+    assert!(loader.contains("config.httpMaximumConnectionsPerHost = 12"));
+
+    // Runtime Darwin host verification of ImageDiskCache.lookupAsync (!Thread.isMainThread),
+    // ImageDecodeScheduler.updatePriority, classifyImagePriority, and ImageFailureBackoff.
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::Command;
+        let out_dir = std::env::temp_dir().join(format!("exact-1240-005-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out_dir);
+        fs::create_dir_all(&out_dir).unwrap();
+        let harness = out_dir.join("main.swift");
+        let bin = out_dir.join("check");
+        // Compile standalone Darwin host binary exercising ImageDecodeScheduler, ImageFailureBackoff,
+        // classifyImagePriority, and ImageDiskCache's lock-bounded off-main lookup queue directly.
+        let disk_src = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("image-pipeline/ImageDiskCache.swift"),
+        )
+        .unwrap();
+        let sched_src = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("image-pipeline/ImageDecodeScheduler.swift"),
+        )
+        .unwrap();
+        // Keep only the platform-agnostic parts of ImageDiskCache (above decodeImage which imports UIKit)
+        // and ImageDecodeScheduler (above extension ImageLoader.Flight) so it compiles cleanly on macOS.
+        let disk_core = disk_src
+            .replace("import UIKit\n", "")
+            .split("  static func decodeImage(")
+            .next()
+            .unwrap()
+            .to_owned()
+            + "  static func decodeExic(_ raw: Data) -> CachedEntry? {\n"
+            + disk_src
+                .split("  static func decodeExic(_ raw: Data) -> CachedEntry? {\n")
+                .nth(1)
+                .unwrap();
+        let sched_core = sched_src
+            .split("extension ImageLoader.Flight {")
+            .next()
+            .unwrap();
+        let main_src = r#"
+import Foundation
+import CoreGraphics
+
+// 1. Verify ImageDiskCache.lookupAsync executes off the main thread (!Thread.isMainThread)
+//    and respects the lock-bounded concurrency queue even under 20 concurrent lookups.
+let base = FileManager.default.temporaryDirectory.appendingPathComponent("exic-check-\(UUID().uuidString)")
+let cache = ImageDiskCache(partition: "test", maxBytes: 4 * 1024 * 1024, baseDirectory: base)
+let url = URL(string: "https://cdn.example/hero.jpg")!
+let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "max-age=60"])
+cache.storeSync(url, response: resp, data: Data("img-bytes".utf8))
+
+let group = DispatchGroup()
+let lock = NSLock()
+var sawMain = false
+var hits = 0
+for i in 0..<20 {
+  group.enter()
+  let target = i % 2 == 0 ? url : URL(string: "https://cdn.example/miss-\(i).jpg")!
+  cache.lookupAsync(target) { entry in
+    lock.lock()
+    if Thread.isMainThread { sawMain = true }
+    if entry?.data == Data("img-bytes".utf8) { hits += 1 }
+    lock.unlock()
+    group.leave()
+  }
+}
+precondition(group.wait(timeout: .now() + 5) == .success, "lookupAsync timed out")
+precondition(!sawMain, "lookupAsync callback ran on main thread!")
+precondition(hits == 10, "expected 10 cache hits, got \(hits)")
+try? FileManager.default.removeItem(at: base)
+
+// 2. Verify ImageDecodeScheduler.updatePriority promotes a queued .lookahead job ahead of peers.
+let scheduler = ImageDecodeScheduler(maxConcurrent: 1)
+let gate = DispatchSemaphore(value: 0)
+let started = DispatchSemaphore(value: 0)
+let orderLock = NSLock()
+var order: [String] = []
+let done = DispatchGroup()
+
+done.enter()
+scheduler.enqueue(priority: .visible) {
+  started.signal()
+  _ = gate.wait(timeout: .now() + 5)
+  orderLock.lock(); order.append("blocker"); orderLock.unlock()
+  done.leave()
+}
+precondition(started.wait(timeout: .now() + 5) == .success)
+
+done.enter()
+let promotedId = scheduler.enqueue(priority: .lookahead) {
+  orderLock.lock(); order.append("promoted"); orderLock.unlock()
+  done.leave()
+}
+done.enter()
+scheduler.enqueue(priority: .lookahead) {
+  orderLock.lock(); order.append("peer"); orderLock.unlock()
+  done.leave()
+}
+// Promote the earlier .lookahead job to .visible; LIFO would otherwise have run "peer" first.
+scheduler.updatePriority(promotedId, to: .visible)
+gate.signal()
+precondition(done.wait(timeout: .now() + 5) == .success)
+precondition(order == ["blocker", "promoted", "peer"], "unexpected priority order: \(order)")
+
+// 3. Verify classifyImagePriority geometry bands.
+let port = CGRect(x: 0, y: 0, width: 390, height: 844)
+precondition(classifyImagePriority(frame: CGRect(x: 10, y: 100, width: 100, height: 100), contentRect: port, inWindow: true) == .visible)
+precondition(classifyImagePriority(frame: CGRect(x: 10, y: 1000, width: 100, height: 100), contentRect: port, inWindow: true) == .lookahead)
+precondition(classifyImagePriority(frame: CGRect(x: 10, y: 2000, width: 100, height: 100), contentRect: port, inWindow: true) == .behind)
+precondition(classifyImagePriority(frame: CGRect(x: 10, y: 100, width: 100, height: 100), contentRect: port, inWindow: false) == .behind)
+
+// 4. Verify ImageFailureBackoff schedule (2 -> 4 -> 8 -> 16 -> 30, 404 -> 30, clearAll).
+var backoff = ImageFailureBackoff()
+let bad = URL(string: "https://cdn.example/500.jpg")!
+let gone = URL(string: "https://cdn.example/404.jpg")!
+precondition(backoff.remainingSeconds(for: bad, now: 100) == nil)
+backoff.recordFailure(for: bad, statusCode: 500, now: 100)
+precondition(backoff.remainingSeconds(for: bad, now: 100) == 2.0)
+backoff.recordFailure(for: bad, statusCode: 500, now: 103)
+precondition(backoff.remainingSeconds(for: bad, now: 103) == 4.0)
+backoff.recordFailure(for: bad, statusCode: 500, now: 108)
+precondition(backoff.remainingSeconds(for: bad, now: 108) == 8.0)
+backoff.recordFailure(for: bad, statusCode: 500, now: 117)
+precondition(backoff.remainingSeconds(for: bad, now: 117) == 16.0)
+backoff.recordFailure(for: bad, statusCode: 500, now: 134)
+precondition(backoff.remainingSeconds(for: bad, now: 134) == 30.0)
+backoff.recordFailure(for: gone, statusCode: 404, now: 200)
+precondition(backoff.remainingSeconds(for: gone, now: 200) == 30.0)
+backoff.clearAll()
+precondition(backoff.remainingSeconds(for: bad, now: 135) == nil)
+precondition(backoff.remainingSeconds(for: gone, now: 201) == nil)
+print("OK_1240_005")
+"#;
+        fs::write(out_dir.join("Disk.swift"), disk_core).unwrap();
+        fs::write(out_dir.join("Sched.swift"), sched_core).unwrap();
+        fs::write(&harness, main_src).unwrap();
+        let compile = Command::new("xcrun")
+            .args([
+                "swiftc",
+                out_dir.join("Disk.swift").to_str().unwrap(),
+                out_dir.join("Sched.swift").to_str().unwrap(),
+                harness.to_str().unwrap(),
+                "-o",
+                bin.to_str().unwrap(),
+            ])
+            .output()
+            .expect("invoke xcrun swiftc");
+        assert!(
+            compile.status.success(),
+            "swiftc failed:\n{}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        let run = Command::new(&bin).output().expect("run 1240.005 binary");
+        let _ = fs::remove_dir_all(&out_dir);
+        assert!(
+            run.status.success() && String::from_utf8_lossy(&run.stdout).contains("OK_1240_005"),
+            "1240.005 runtime check failed:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}

@@ -504,6 +504,7 @@ where
         self.kept = Some(Box::new(KeptStore {
             image,
             dirty: false,
+            conditional: alloc::collections::BTreeMap::new(),
         }));
         Ok(canonical)
     }
@@ -1152,6 +1153,7 @@ where
                 self.kept = Some(Box::new(KeptStore {
                     image: decoded,
                     dirty: false,
+                    conditional: alloc::collections::BTreeMap::new(),
                 }));
                 Ok(canonical)
             }

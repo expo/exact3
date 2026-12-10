@@ -34,6 +34,7 @@ fn work(name: &str) -> Work<CapabilityInfo> {
         headers: vec![],
         body: vec![],
         forced: false,
+        cacheable: false,
     }
 }
 

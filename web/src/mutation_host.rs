@@ -207,10 +207,12 @@ pub(crate) fn transaction_template(source: &str, local: bool) -> Checked<String>
         None,
         false,
         false,
+        false,
         None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn transaction_with_requests(
     source: &str,
     local: bool,
@@ -218,6 +220,7 @@ pub(super) fn transaction_with_requests(
     startup: Option<crate::routes::requests::Startup>,
     normalized: bool,
     keyed: bool,
+    keep_headers: bool,
     drawing_runtime: Option<(&str, bool)>,
 ) -> Checked<String> {
     if DELIVERY_MARKERS
@@ -227,8 +230,14 @@ pub(super) fn transaction_with_requests(
         return Err("Restore the delivery alternatives in the transaction template".into());
     }
     let source = crate::drawing::turn(source, drawing_runtime)?;
-    let source =
-        crate::routes::requests::wire_transport(&source, launch, startup, normalized, keyed)?;
+    let source = crate::routes::requests::wire_transport(
+        &source,
+        launch,
+        startup,
+        normalized,
+        keyed,
+        keep_headers,
+    )?;
     let source = if local {
         crate::active::events::replace_once(&source, crate::resource::sources::GATES_END, "")?
     } else {

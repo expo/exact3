@@ -193,6 +193,8 @@ pub(crate) struct Facts {
     pub(crate) tx_constant_derives: ConstantDerives,
     /// Build-time decoded local `assets/*` image pixel dimensions.
     pub(crate) asset_dims: std::rc::Rc<BTreeMap<String, (u32, u32)>>,
+    /// Build-time content-hashed URLs for collected local `assets/*` files (`LLP 1240.006` D1).
+    pub(crate) asset_urls: std::rc::Rc<BTreeMap<String, String>>,
 }
 
 /// Content-hashed, reference-counted map of folded constant root derives (`O(1)` clone and key).
@@ -250,6 +252,7 @@ impl Facts {
         target.release_single_session = self.release_single_session;
         target.tx_constant_derives = self.tx_constant_derives.clone();
         target.asset_dims = self.asset_dims.clone();
+        target.asset_urls = self.asset_urls.clone();
     }
 
     pub(crate) fn local_style_turn(&self) -> bool {
@@ -294,6 +297,7 @@ impl<'p> Plan<'p> {
             .clone_from(&self.facts.dead_length_arms);
         plan.facts.route_inputs.clone_from(&self.facts.route_inputs);
         plan.facts.asset_dims.clone_from(&self.facts.asset_dims);
+        plan.facts.asset_urls.clone_from(&self.facts.asset_urls);
         #[cfg(test)]
         plan.facts
             .publication_work
@@ -304,6 +308,7 @@ impl<'p> Plan<'p> {
     pub(crate) fn for_projection<'a>(source: &Plan<'a>, booted: &'a exact_plan::Plan) -> Plan<'a> {
         let mut out = Plan::new(booted);
         out.facts.asset_dims.clone_from(&source.facts.asset_dims);
+        out.facts.asset_urls.clone_from(&source.facts.asset_urls);
         out.facts.children.clone_from(&source.facts.children);
         out.facts.baked_arms.clone_from(&source.facts.baked_arms);
         out.facts.route_table.clone_from(&source.facts.route_table);

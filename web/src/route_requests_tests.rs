@@ -19,7 +19,8 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
                 true,
                 None,
                 true,
-                false
+                false,
+                false,
             )
             .is_err());
         }
@@ -364,7 +365,7 @@ component App
     });
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/items/7").unwrap();
     let set = LaunchSet::<String>::derive(&plan);
-    let launched = document(&plan, &runner, &set).unwrap();
+    let launched = document(&plan, &runner, &set, false).unwrap();
     assert!(
         launched.html.contains("<script data-exact-route-requests>")
             && launched.html.contains("start(0,0,[routeTop()[4][0]])"),
@@ -405,7 +406,7 @@ component App
     let runner_keyed =
         crate::projection::boot(exact_plan::Plan::clone(&compiled_keyed), "/items/9").unwrap();
     let set_keyed = LaunchSet::<String>::derive(&plan_keyed);
-    let launched_keyed = document(&plan_keyed, &runner_keyed, &set_keyed).unwrap();
+    let launched_keyed = document(&plan_keyed, &runner_keyed, &set_keyed, false).unwrap();
     assert!(
         launched_keyed
             .html
@@ -416,7 +417,7 @@ component App
         "keyed source plan must still launch root resource: {}",
         launched_keyed.html
     );
-    let wired = wire_transport(include_str!("mutation.js"), true, None, true, true).unwrap();
+    let wired = wire_transport(include_str!("mutation.js"), true, None, true, true, false).unwrap();
     assert!(
         wired.contains("resources[e.resource]?.family??e.resource"),
         "keyed transport must promote via declared family index"
@@ -450,7 +451,7 @@ component App
     let runner_typed =
         crate::projection::boot(exact_plan::Plan::clone(&compiled_typed), "/items/42").unwrap();
     let set_typed = LaunchSet::<String>::derive(&plan_typed);
-    let launched_typed = document(&plan_typed, &runner_typed, &set_typed).unwrap();
+    let launched_typed = document(&plan_typed, &runner_typed, &set_typed, false).unwrap();
     assert!(
         launched_typed
             .html
@@ -500,7 +501,7 @@ component App
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/items/7").unwrap();
     let set = LaunchSet::<String>::derive(&compiled);
     assert!(
-        !document(&Plan::new(&compiled), &runner, &set)
+        !document(&Plan::new(&compiled), &runner, &set, false)
             .unwrap()
             .html
             .is_empty(),
@@ -520,7 +521,7 @@ component App
     let param_idx = mutated.sources[0].params.start as usize;
     mutated.source_params[param_idx].ty = exact_plan::TypesId(list_ty_idx);
     let plan_mutated = Plan::new(&mutated);
-    let launched = document(&plan_mutated, &runner, &set).unwrap();
+    let launched = document(&plan_mutated, &runner, &set, false).unwrap();
     assert!(
         launched.html.is_empty(),
         "seeded non-scalar source parameter must still bail out: {}",
@@ -534,7 +535,7 @@ fn apps_shop_emits_web_launch_script_and_preconnect_while_hello_emits_zero() {
     let (compiled, _) = contract::compile_path_mapped(std::path::Path::new(shop)).unwrap();
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/").unwrap();
     let set = LaunchSet::<String>::derive(&compiled);
-    let launched = document(&Plan::new(&compiled), &runner, &set).unwrap();
+    let launched = document(&Plan::new(&compiled), &runner, &set, false).unwrap();
     assert!(
         launched.html.contains("data-exact-route-requests")
             && launched.html.contains("https://shop.example/api")
@@ -553,7 +554,7 @@ fn apps_shop_emits_web_launch_script_and_preconnect_while_hello_emits_zero() {
     let (hello_plan, _) = contract::compile_path_mapped(std::path::Path::new(hello)).unwrap();
     let hello_runner = crate::projection::boot(exact_plan::Plan::clone(&hello_plan), "/").unwrap();
     let hello_set = LaunchSet::<String>::derive(&hello_plan);
-    let hello_launch = document(&Plan::new(&hello_plan), &hello_runner, &hello_set).unwrap();
+    let hello_launch = document(&Plan::new(&hello_plan), &hello_runner, &hello_set, false).unwrap();
     assert!(hello_launch.html.is_empty());
     assert!(hello_launch.preconnect.is_empty());
 }

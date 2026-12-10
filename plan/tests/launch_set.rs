@@ -1307,3 +1307,21 @@ fn each_resource_has_its_own_allowance_of_text() {
         "the seed"
     );
 }
+
+#[test]
+fn graphql_readonly_document_refuses_unclosed_strings_and_escaped_block_string_bypass_1240_004() {
+    use exact_plan::launch_set::is_readonly_graphql_document as readonly;
+    assert!(readonly("query Q { items { id } }"));
+    assert!(readonly(
+        "query Q($x: String = \"\"\"hello \\\"\"\" world\"\"\") { items { id } }"
+    ));
+    // W1 seed 1: even-backslash `\\"""` closes the block string so trailing `mutation` is top-level!
+    assert!(
+        !readonly("query A($x: String = \"\"\"\\\\\"\"\") { a } mutation M { evil }"),
+        "even backslash before triple-quote closes block string and exposes top-level mutation"
+    );
+    // W1 seed 2: unclosed quoted or block string must be rejected fail-closed.
+    assert!(!readonly("query A { a } \"unterminated"));
+    assert!(!readonly("query A { a } \"\"\"unterminated"));
+    assert!(!readonly("query A { a } \"trailing-escape\\"));
+}

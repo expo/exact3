@@ -34,6 +34,7 @@ impl Stamp {
 pub(crate) struct Fingerprint {
     stamp: Stamp,
     pub digest: String,
+    pub published_path: String,
     pub dims: Option<Option<(u32, u32)>>,
     emitted: Option<Emitted>,
 }
@@ -89,6 +90,52 @@ impl Collected {
             .iter()
             .filter_map(|(name, fp)| fp.dims.flatten().map(|d| (name.clone(), d)))
             .collect()
+    }
+
+    pub(crate) fn urls(&self) -> BTreeMap<String, String> {
+        self.fingerprints
+            .iter()
+            .map(|(name, fp)| (name.clone(), fp.published_path.clone()))
+            .collect()
+    }
+}
+
+/// Content-hashed immutable path for a local `assets/*` file (`LLP 1240.006` D1):
+/// `assets/dir/hero.svg` -> `assets/dir/hero.<12hex>.svg`, or `assets/dir/blob.<12hex>` if extensionless.
+pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
+    let short = &digest[..12.min(digest.len())];
+    match name.rsplit_once('/') {
+        Some((dir, file)) => match file.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
+                format!("{dir}/{stem}.{short}.{ext}")
+            }
+            _ => format!("{dir}/{file}.{short}"),
+        },
+        None => match name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
+                format!("{stem}.{short}.{ext}")
+            }
+            _ => format!("{name}.{short}"),
+        },
+    }
+}
+
+/// Build a view of `cache` keyed by `published_path` for `output::publish_recorded` /
+/// `output::check_document_assets`, avoiding key mismatches between authored and published paths.
+pub(crate) fn by_published_path(cache: &Cache) -> Cache {
+    cache
+        .values()
+        .map(|fp| (fp.published_path.clone(), fp.clone()))
+        .collect()
+}
+
+/// Sync updated `Emitted` hard-link metadata from a `published_path`-keyed map back to the
+/// authored-path incremental cache.
+pub(crate) fn sync_published_back(authored: &mut Cache, published: &Cache) {
+    for fp in authored.values_mut() {
+        if let Some(updated) = published.get(&fp.published_path) {
+            fp.emitted = updated.emitted.clone();
+        }
     }
 }
 
@@ -155,6 +202,7 @@ pub(crate) fn collect(
         result.reads += 1;
         result.hashed += bytes.len();
         let digest = format!("{:x}", Sha256::digest(&bytes));
+        let published_path = hashed_path(name, &digest);
         let dims = Some(crate::img_dims::decode(&bytes));
         let emitted = prior
             .filter(|asset| asset.digest == digest)
@@ -164,12 +212,13 @@ pub(crate) fn collect(
             Fingerprint {
                 stamp,
                 digest,
+                published_path: published_path.clone(),
                 dims,
                 emitted,
             },
         );
         if emit {
-            result.files.insert(name.into(), bytes);
+            result.files.insert(published_path, bytes);
         }
     }
     Ok(result)
@@ -195,4 +244,22 @@ pub(crate) fn url(source: &str) -> std::borrow::Cow<'_, str> {
     } else {
         source.into()
     }
+}
+
+/// Resolve an authored image source against the plan's content-hashed asset map (`LLP 1240.006` D1),
+/// preserving any `?query` or `#fragment` suffix.
+pub(crate) fn url_for<'a>(plan: &Plan, source: &'a str) -> std::borrow::Cow<'a, str> {
+    if source.starts_with("//") {
+        return source.into();
+    }
+    let trimmed = source.trim_start_matches('/');
+    if !trimmed.starts_with("assets/") {
+        return url(source);
+    }
+    let split = trimmed.find(['?', '#']).unwrap_or(trimmed.len());
+    let (name, suffix) = trimmed.split_at(split);
+    if let Some(published) = plan.facts.asset_urls.get(name) {
+        return format!("/{published}{suffix}").into();
+    }
+    url(source)
 }

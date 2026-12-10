@@ -352,8 +352,17 @@ pub(crate) fn mutation_row(
 }
 
 /// Emit single-pass settled cold activation boot code.
-pub(crate) fn emit_cold_boot(js: &mut String, controls: &crate::control::Hooks, presses: bool) {
-    js.push_str("coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}");
+pub(crate) fn emit_cold_boot(
+    js: &mut String,
+    controls: &crate::control::Hooks,
+    presses: bool,
+    keep_hydration: bool,
+) {
+    if keep_hydration {
+        js.push_str("const keptBoot=keptHasAny();if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}turn(()=>{});}else{coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}}");
+    } else {
+        js.push_str("coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}");
+    }
     controls.finish_adoption(js, presses, "verdict!=='Accepted'");
 }
 

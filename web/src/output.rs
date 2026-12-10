@@ -65,7 +65,17 @@ pub(crate) fn open_document(
     };
     let css = crate::sanitize::escape_inline_style(css);
     let preconnect = &page.request_head.preconnect;
-    format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\"><link rel=\"icon\" href=\"data:,\">{preconnect}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{description}{}</head><body{mode}>{markup}{launch}{scripts}", escape(lang), escape(title), page.scheme_head)
+    let preloads: String = page
+        .hero_preloads
+        .iter()
+        .map(|href| {
+            format!(
+                r#"<link rel="preload" as="image" href="{}" fetchpriority="high">"#,
+                escape(href)
+            )
+        })
+        .collect();
+    format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\"><link rel=\"icon\" href=\"data:,\">{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{description}{}</head><body{mode}>{markup}{launch}{scripts}", escape(lang), escape(title), page.scheme_head)
 }
 
 #[cfg(test)]
@@ -105,7 +115,11 @@ pub(crate) fn check_document_assets(
     documents: &[(String, String)],
     assets: &crate::assets::Cache,
 ) -> Result<(), Box<Diagnostic>> {
-    let keys: BTreeMap<_, _> = assets.keys().map(|file| (folded(file), file)).collect();
+    let mut keys: BTreeMap<_, _> = BTreeMap::new();
+    for (authored, fp) in assets {
+        keys.insert(folded(authored), authored.as_str());
+        keys.insert(folded(&fp.published_path), fp.published_path.as_str());
+    }
     if let Some(file) = documents
         .iter()
         .find_map(|(_, file)| keys.get(&folded(file)))
@@ -116,6 +130,20 @@ pub(crate) fn check_document_assets(
             "Move the asset or choose a route with a different output path",
         )
         .into());
+    }
+    // Also refuse routes whose directory prefix collides with any authored asset file name.
+    for (_, doc) in documents {
+        let fdoc = folded(doc);
+        for (end, _) in fdoc.match_indices('/') {
+            if let Some(previous) = keys.get(&fdoc[..end]) {
+                return Err(refusal(
+                    crate::diagnostic::INPUT,
+                    format!("Publication paths overlap: {previous} and {doc}"),
+                    "Choose output paths that differ on a case-insensitive filesystem",
+                )
+                .into());
+            }
+        }
     }
     Ok(())
 }

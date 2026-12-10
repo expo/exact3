@@ -48,6 +48,17 @@ impl Stub {
         headers: Vec<(String, String)>,
         forced: bool,
     ) {
+        self.ask_full(method, url, headers, vec![], forced, method == "GET");
+    }
+    pub(super) fn ask_full(
+        &mut self,
+        method: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        forced: bool,
+        cacheable: bool,
+    ) {
         self.next += 1;
         self.work.push(Work {
             capability: CapabilityInfo {
@@ -61,8 +72,9 @@ impl Stub {
             method: method.into(),
             url: url.into(),
             headers,
-            body: vec![],
+            body,
             forced,
+            cacheable,
         });
     }
     pub(super) fn cancel_ticket(&mut self, ticket: Ticket) {

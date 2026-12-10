@@ -57,6 +57,8 @@ struct WireGroup<C> {
     revalidating: Option<Stored>,
     waiters: Vec<Waiter<C>>,
     background_swr: bool,
+    shareable: bool,
+    caller_conditional: bool,
     answer: Option<(Reply, Time)>,
     remembered: bool,
     invalidates: bool,
@@ -174,6 +176,7 @@ impl<C> State<C> {
         }
 
         group.invalidates = matches!(&reply, Reply::Response { status, .. } if (200..400).contains(status))
+            && !group.shareable
             && !matches!(
                 group.request.method.as_str(),
                 "GET" | "HEAD" | "OPTIONS" | "TRACE"
@@ -245,13 +248,18 @@ impl<C> State<C> {
                 cache.invalidate_related(&request.url, resp_headers);
             }
         }
-        let Some((reply @ Reply::Response { .. }, at)) = &group.answer else {
+        let Some((reply @ Reply::Response { status, .. }, at)) = &group.answer else {
             return;
         };
-        let get = request.method == "GET";
+        // A caller-conditional `304` with no loader `revalidating` entry has no body to store
+        // and must never evict an existing cached `200` under the same `CanonicalKey` (LLP 1240.004 D1).
+        if *status == 304 && group.caller_conditional {
+            return;
+        }
+        let store_ok = group.shareable;
         #[cfg(test)]
-        let get = get || self.seed == Some(Seed::StorePatch);
-        if !get {
+        let store_ok = store_ok || self.seed == Some(Seed::StorePatch);
+        if !store_ok {
             return;
         }
         #[cfg(test)]
@@ -263,8 +271,16 @@ impl<C> State<C> {
         );
         #[cfg(not(test))]
         let (allow_non_2xx, ignore_age, allow_vary_star, unbounded) = (false, false, false, false);
+        #[cfg(test)]
+        let store_key = if self.seed == Some(Seed::StorePatch) && !group.shareable {
+            CanonicalKey::new("GET", &group.key.url, &group.key.headers, &[], true)
+        } else {
+            group.key.clone()
+        };
+        #[cfg(not(test))]
+        let store_key = group.key.clone();
         self.cache_mut().store(
-            group.key.clone(),
+            store_key,
             reply,
             *at,
             allow_non_2xx,
@@ -443,13 +459,27 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                     headers: w.headers,
                     body: w.body,
                     forced: w.forced,
+                    cacheable: w.cacheable,
                 };
-                let key = CanonicalKey::new(&request.url, &request.headers);
+                // Strictly restrict cacheable/coalesceable requests to empty-body GET or
+                // engine-verified read-only GraphQL POST (LLP 1240.004 D1).
+                let is_shareable = (request.method == "GET" && request.body.is_empty())
+                    || (request.cacheable && request.method == "POST");
+                let caller_conditional = request.headers.iter().any(|(k, _)| {
+                    k.eq_ignore_ascii_case("if-none-match")
+                        || k.eq_ignore_ascii_case("if-modified-since")
+                });
+                let key = CanonicalKey::new(
+                    &request.method,
+                    &request.url,
+                    &request.headers,
+                    &request.body,
+                    is_shareable && request.method == "POST",
+                );
                 let forced = request.forced;
                 #[cfg(test)]
                 let forced = forced && self.seed != Some(Seed::IgnoreForced);
 
-                let is_shareable_get = request.method == "GET" && request.body.is_empty();
                 #[cfg(test)]
                 let coalescing_enabled = self.seed != Some(Seed::NoCoalesce);
                 #[cfg(not(test))]
@@ -459,9 +489,9 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                 #[cfg(not(test))]
                 let force_joins_seed = false;
 
-                // 1. Check in-memory RFC 9111 cache for non-forced GETs.
+                // 1. Check in-memory RFC 9111 cache for non-forced, non-caller-conditional shareable requests.
                 let mut revalidating = None;
-                if is_shareable_get && !forced {
+                if is_shareable && !forced && !caller_conditional {
                     #[cfg(test)]
                     let (serve_stale, ignore_mr) = (
                         self.seed == Some(Seed::ServeStale),
@@ -490,6 +520,8 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         capability: w.capability,
                                     }],
                                     background_swr: false,
+                                    shareable: true,
+                                    caller_conditional: false,
                                     answer: Some((reply, at)),
                                     remembered: true,
                                     invalidates: false,
@@ -515,6 +547,8 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         capability: w.capability,
                                     }],
                                     background_swr: false,
+                                    shareable: true,
+                                    caller_conditional: false,
                                     answer: Some((reply, at)),
                                     remembered: true,
                                     invalidates: false,
@@ -549,6 +583,8 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         revalidating: Some(stored),
                                         waiters: Vec::new(),
                                         background_swr: true,
+                                        shareable: true,
+                                        caller_conditional: false,
                                         answer: None,
                                         remembered: false,
                                         invalidates: false,
@@ -566,8 +602,12 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                     }
                 }
 
-                // 2. Coalesce eligible GETs onto the newest active WireGroup for `CanonicalKey`.
-                if is_shareable_get && coalescing_enabled && (!forced || force_joins_seed) {
+                // 2. Coalesce eligible non-caller-conditional shareable requests onto the newest active WireGroup.
+                if is_shareable
+                    && !caller_conditional
+                    && coalescing_enabled
+                    && (!forced || force_joins_seed)
+                {
                     if let Some(wire_id) = self
                         .wire_index
                         .as_ref()
@@ -595,7 +635,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                 if let Some(stored) = &revalidating {
                     cache::attach_validators(&mut outbound.headers, stored);
                 }
-                if is_shareable_get && coalescing_enabled {
+                if is_shareable && !caller_conditional && coalescing_enabled {
                     self.wire_index
                         .get_or_insert_with(|| Box::new(BTreeMap::new()))
                         .insert(key.clone(), id);
@@ -613,6 +653,8 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                             capability: w.capability,
                         }],
                         background_swr: false,
+                        shareable: is_shareable,
+                        caller_conditional,
                         answer: None,
                         remembered: false,
                         invalidates: false,

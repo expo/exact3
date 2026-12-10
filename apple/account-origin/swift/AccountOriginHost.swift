@@ -188,6 +188,8 @@ final class AccountOriginCarrier: @unchecked Sendable {
     configuration.httpCookieStorage = nil
     configuration.httpShouldSetCookies = false
     configuration.urlCredentialStorage = nil
+    configuration.timeoutIntervalForRequest = 30
+    configuration.timeoutIntervalForResource = 120
     return configuration
   }
 

@@ -64,6 +64,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       configuration.httpCookieStorage = nil
       configuration.urlCredentialStorage = nil
       configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+      configuration.timeoutIntervalForRequest = 30
+      configuration.timeoutIntervalForResource = 120
       let delegates = OperationQueue()
       delegates.maxConcurrentOperationCount = 1
       delegates.underlyingQueue = wire
@@ -193,7 +195,11 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       let key = PreloadKey(
         method: method,
         url: address,
-        headers: hdrs.map { "\($0.0.lowercased()):\($0.1)" }.sorted(),
+        headers: hdrs.compactMap {
+          let lower = $0.0.lowercased()
+          return (lower == "if-none-match" || lower == "if-modified-since")
+            ? nil : "\(lower):\($0.1)"
+        }.sorted(),
         body: reqBody)
       guard preloadsByKey[key] == nil else { return }
       var req = URLRequest(url: url)
@@ -201,7 +207,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       for (k, v) in hdrs { req.addValue(v, forHTTPHeaderField: k) }
       if !reqBody.isEmpty { req.httpBody = reqBody }
       let task = client.dataTask(with: req)
-      task.priority = 0.3
+      task.priority = 0.7
       let entry = PreloadEntry()
       entry.task = task
       preloadsByKey[key] = entry
@@ -401,7 +407,11 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         let key = PreloadKey(
           method: method,
           url: address,
-          headers: hdrs.map { "\($0.0.lowercased()):\($0.1)" }.sorted(),
+          headers: hdrs.compactMap {
+            let lower = $0.0.lowercased()
+            return (lower == "if-none-match" || lower == "if-modified-since")
+              ? nil : "\(lower):\($0.1)"
+          }.sorted(),
           body: bodyData)
         if let entry = preloadsByKey.removeValue(forKey: key) {
           if entry.done {

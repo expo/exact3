@@ -36,7 +36,7 @@ class ExactActivity : Activity() {
         val method: String,
         val url: String,
         val headers: List<String>,
-        val bodyHash: Int,
+        val bodyDigest: String,
     )
 
     private val owner = Executors.newSingleThreadExecutor { r ->
@@ -1103,8 +1103,17 @@ class ExactActivity : Activity() {
     ): PreloadKey = PreloadKey(
         method = method.uppercase(),
         url = url,
-        headers = headers.map { "${it.first.lowercase()}:${it.second.trim()}" }.sorted(),
-        bodyHash = body.contentHashCode(),
+        headers = headers.mapNotNull { (k, v) ->
+            val lower = k.lowercase()
+            if (lower == "if-none-match" || lower == "if-modified-since") null else "$lower:${v.trim()}"
+        }.sorted(),
+        bodyDigest = if (body.isEmpty()) {
+            ""
+        } else {
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(body)
+                .joinToString("") { "%02x".format(it) }
+        },
     )
 
     private fun dispatchHttp(

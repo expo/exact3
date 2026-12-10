@@ -308,6 +308,11 @@ pub struct Work<C> {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub forced: bool,
+    /// Explicitly true when the engine proved this request is safe to coalesce and cache
+    /// (e.g., `GET` with empty body or a verified query-only GraphQL `POST`, `LLP 1240.004` D1).
+    /// Always `false` for mutations and arbitrary `POST`/`PUT`/`PATCH`/`DELETE`.
+    #[serde(default)]
+    pub cacheable: bool,
 }
 /// How a request failed before a usable reply. `Status` and `Decode` give the app `error`;
 /// the others give `offline`, `timeout` and `refused`.

@@ -117,12 +117,15 @@ impl WindowState {
     }
 }
 
-/// Opt-in kept-answers state for plans declaring `keep` resources (`LLP 1240.002` D4).
+/// Opt-in kept-answers state for plans declaring `keep` resources (`LLP 1240.002` D4, `LLP 1240.004` D2).
 /// Boxed lazily inside `CoreEngine` so non-`keep` plans allocate zero bytes (`P9`).
 #[derive(Default)]
 pub(super) struct KeptStore {
     pub(super) image: exact_core_plan::kept::KeptImage,
     pub(super) dirty: bool,
+    /// Outbound non-forced launch refresh tickets carrying `If-None-Match` / `If-Modified-Since`
+    /// derived from `image`, mapped to `(res_idx, expected_request_key)`.
+    pub(super) conditional: alloc::collections::BTreeMap<Ticket, (usize, [u8; 32])>,
 }
 
 /// Host measurement, layout driver hooks, style column, and host-supplied facts.

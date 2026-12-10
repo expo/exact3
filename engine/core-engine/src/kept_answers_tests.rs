@@ -404,3 +404,203 @@ fn account_keyed_secret_keep_isolates_accounts_and_refuses_unscoped_sessions_117
         "unscoped open_kept must refuse EXKP v2 account image: {pub_texts:?}"
     );
 }
+
+#[test]
+fn kept_conditional_304_promotes_current_zero_rewrite_and_scrubs_vary_star_or_no_store_1240_004() {
+    let plan = contract::compile(KEPT_NOTES).expect("compile kept plan");
+    let vp = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+
+    // 1. Session A fetches live answer with ETag + Last-Modified -> persisted in EXKP v3.
+    let mut a = CoreEngine::new(&plan, 20, test_host(vp)).unwrap();
+    a.open("/item/42").unwrap();
+    let work_a = a.take_work();
+    assert_eq!(work_a.len(), 1);
+    assert!(work_a[0].cacheable, "GET work must be marked cacheable");
+    assert_eq!(
+        a.deliver(
+            &work_a[0].capability,
+            Reply::Response {
+                status: 200,
+                headers: vec![
+                    ("Cache-Control".into(), "max-age=60".into()),
+                    ("ETag".into(), "\"v1\"".into()),
+                    (
+                        "Last-Modified".into(),
+                        "Thu, 10 Dec 2026 00:00:00 GMT".into()
+                    ),
+                ],
+                body: br#"{"title":"Kept Title"}"#.to_vec(),
+            }
+        ),
+        Verdict::Accepted
+    );
+    let image = a.take_kept().expect("EXKP v3 image with validators");
+
+    // W1 seed: Vary: * must refuse keeping AND scrub any previously stored entry!
+    let mut vary_engine = CoreEngine::new(&plan, 21, test_host(vp)).unwrap();
+    vary_engine.open_kept("/item/42", &image).unwrap();
+    let w_v = vary_engine.take_work();
+    assert_eq!(
+        vary_engine.deliver(
+            &w_v[0].capability,
+            Reply::Response {
+                status: 200,
+                headers: vec![("Vary".into(), "*".into())],
+                body: br#"{"title":"No Keep"}"#.to_vec(),
+            }
+        ),
+        Verdict::Accepted
+    );
+    let scrubbed = vary_engine
+        .take_kept()
+        .expect("Vary: * must emit scrubbed kept image removing stale entry");
+    let decoded_scrubbed =
+        exact_core_plan::kept::KeptImage::decode(&plan, &scrubbed).expect("valid empty EXKP");
+    assert!(
+        decoded_scrubbed.entries.is_empty(),
+        "stale entry must be scrubbed on Vary: *"
+    );
+
+    // 2. Session B boots with Session A's image -> initial refresh carries If-None-Match &
+    //    If-Modified-Since -> 304 Not Modified promotes current == true with 0 JSON decode
+    //    and 0 dirty disk rewrite when validators are unchanged!
+    let mut b = CoreEngine::new(&plan, 22, test_host(vp)).unwrap();
+    let mut scene_b = exact_scene::Snapshot::default();
+    b.open_kept("/item/42", &image).unwrap();
+    let (commit0, _) = apply_and_texts(&mut b, &mut scene_b);
+    assert!(commit0.iter().any(|t| t == "Kept Title"));
+    assert!(commit0.iter().any(|t| t == "pending"));
+    assert!(commit0.iter().any(|t| t == "stale"));
+
+    let work_b = b.take_work();
+    assert_eq!(work_b.len(), 1);
+    assert!(
+        work_b[0]
+            .headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("if-none-match") && v == "\"v1\""),
+        "relaunch refresh must attach If-None-Match: {:?}",
+        work_b[0].headers
+    );
+    assert!(
+        work_b[0].headers.iter().any(|(k, v)| {
+            k.eq_ignore_ascii_case("if-modified-since") && v == "Thu, 10 Dec 2026 00:00:00 GMT"
+        }),
+        "relaunch refresh must attach If-Modified-Since: {:?}",
+        work_b[0].headers
+    );
+
+    // Deliver 0-byte 304 Not Modified with identical ETag -> promotes current == true, 0 dirty!
+    assert_eq!(
+        b.deliver(
+            &work_b[0].capability,
+            Reply::Response {
+                status: 304,
+                headers: vec![("ETag".into(), "\"v1\"".into())],
+                body: Vec::new(),
+            }
+        ),
+        Verdict::Accepted
+    );
+    let (commit1, _) = apply_and_texts(&mut b, &mut scene_b);
+    assert!(commit1.iter().any(|t| t == "Kept Title"), "{commit1:?}");
+    assert!(commit1.iter().any(|t| t == "ready"), "{commit1:?}");
+    assert!(
+        commit1.iter().any(|t| t == "current"),
+        "304 must promote current(note) == true: {commit1:?}"
+    );
+    assert_eq!(
+        b.take_kept(),
+        None,
+        "identical 304 must produce 0 dirty bytes (P1)"
+    );
+
+    // 3. 304 with Cache-Control: no-store promotes current == true AND scrubs disk entry!
+    let mut c = CoreEngine::new(&plan, 23, test_host(vp)).unwrap();
+    let mut scene_c = exact_scene::Snapshot::default();
+    c.open_kept("/item/42", &image).unwrap();
+    let _ = apply_and_texts(&mut c, &mut scene_c);
+    let work_c = c.take_work();
+    assert_eq!(
+        c.deliver(
+            &work_c[0].capability,
+            Reply::Response {
+                status: 304,
+                headers: vec![("Cache-Control".into(), "no-store".into())],
+                body: Vec::new(),
+            }
+        ),
+        Verdict::Accepted
+    );
+    let (c_texts, _) = apply_and_texts(&mut c, &mut scene_c);
+    assert!(c_texts.iter().any(|t| t == "Kept Title"));
+    assert!(c_texts.iter().any(|t| t == "current"));
+    let scrubbed_304 = c
+        .take_kept()
+        .expect("304 with no-store must scrub kept image");
+    assert!(
+        exact_core_plan::kept::KeptImage::decode(&plan, &scrubbed_304)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+
+    // 4. W1 seed: unexpected 304 on cold boot (without kept validator) fails cleanly!
+    let mut cold = CoreEngine::new(&plan, 24, test_host(vp)).unwrap();
+    let mut scene_cold = exact_scene::Snapshot::default();
+    cold.open("/item/42").unwrap();
+    let _ = apply_and_texts(&mut cold, &mut scene_cold);
+    let w_cold = cold.take_work();
+    assert!(
+        !w_cold[0]
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("if-none-match")),
+        "cold boot without kept image must not attach If-None-Match"
+    );
+    assert_eq!(
+        cold.deliver(
+            &w_cold[0].capability,
+            Reply::Response {
+                status: 304,
+                headers: vec![],
+                body: Vec::new(),
+            }
+        ),
+        Verdict::Accepted
+    );
+    let (cold_texts, _) = apply_and_texts(&mut cold, &mut scene_cold);
+    assert!(
+        cold_texts.iter().any(|t| t == "stale"),
+        "unexpected 304 must fail cleanly rather than promoting current: {cold_texts:?}"
+    );
+
+    // 5. W1 seed: control characters in ETag/Last-Modified are rejected fail-closed.
+    assert_eq!(
+        exact_core_plan::kept::valid_validator("\"bad\r\nX-Inject: 1\""),
+        None
+    );
+    assert_eq!(
+        exact_core_plan::kept::valid_validator("\"good-etag\"").as_deref(),
+        Some("\"good-etag\"")
+    );
+
+    // 6. Verify GraphQL read-only POST in apps/shop sets Work.cacheable == true while
+    //    mutations remain cacheable == false.
+    let shop_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/shop/app.contract");
+    let shop_plan = contract::compile_path(&shop_path).unwrap();
+    let mut shop = CoreEngine::new(&shop_plan, 25, test_host(vp)).unwrap();
+    shop.open("/").unwrap();
+    let shop_work = shop.take_work();
+    assert_eq!(shop_work.len(), 1);
+    assert_eq!(shop_work[0].method, "POST");
+    assert!(
+        shop_work[0].cacheable,
+        "apps/shop read-only GraphQL POST homeRaw must set Work.cacheable == true"
+    );
+}
