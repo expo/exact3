@@ -18,7 +18,7 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
     ("routes", "routes nav\n  tab home \"/\" render=build\n\ncomponent App\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a\n", "routes nav\n  tab home \"/\" render=build\n\n", ""),
     ("clips", "component App\n  view\n    scroll height=40\n      view height=100\n", "scroll", "view"),
     ("theme", "component App\n  view\n    text \"A\" color=\"ink\"\n", "color=\"ink\"", "color=\"#123456\""),
-    ("regions", "component App:\n  state on = true\n  action flip:\n    on = !on\n  view:\n    view:\n      if on:\n        text \"shown\"\n", "      if on\n        text", "      text"),
+    ("regions", "component App:\n  state on = true\n  action flip:\n    on = !on\n  view:\n    view:\n      if on:\n        text \"shown\"\n", "      if on:\n        text", "      text"),
     ("kept", "component App\n  state rows = [\"a\", \"b\"]\n  action add\n    rows = [\"c\", \"a\", \"b\"]\n  view\n    view\n      for row in rows key=row\n        text row\n", "      for row in rows key=row\n        text row", "      if true\n        text \"a\""),
     ("data", "component App\n  resource answer = read() as shape number\n  state a = \"x\"\n  action go\n    a = a\n  view\n    text a\n", "  resource answer = read() as shape number\n", ""),
     ("fetch", "source read() -> number:\n  url \"https://source.example/answer\"\n\ncomponent App:\n  resource answer = read() as shape number\n  view:\n    text \"${answer}\"\n", "source read() -> number:\n  url \"https://source.example/answer\"\n\n", ""),

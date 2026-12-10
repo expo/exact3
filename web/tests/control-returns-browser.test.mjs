@@ -19,7 +19,7 @@ const states = {
   readonly: 'input value=draft',
 };
 const discrete = {
-  select: 'select value=choice testId="discrete" aria-label="Choice"\n        option "A" value="a"\n        option "B" value="b"',
+  select: 'select value=choice testId="discrete" aria-label="Choice":\n        option "A" value="a"\n        option "B" value="b"',
   checkbox: 'input type="checkbox" checked=checked testId="discrete" aria-label="Check"',
   reader: 'input type="checkbox" checked=checked input=mark testId="discrete" aria-label="Check"',
   switch: 'input type="checkbox" role="switch" checked=checked testId="discrete" aria-label="Switch"',
@@ -27,7 +27,7 @@ const discrete = {
   none: '',
 };
 function fixture(kind, sibling, {key = false, timer = false, field = true} = {}) {
-  return `component App
+  return `component App:
   state draft = "A"
   state checked = false
   state choice = "b"
@@ -36,39 +36,39 @@ function fixture(kind, sibling, {key = false, timer = false, field = true} = {})
   state changes = "none"
   state reads = 0
   state ticks = 0
-  action edit(v: string)
+  action edit(v: string):
     ${kind === 'unbound' ? 'seen = v' : 'draft = v'}
     reads = reads + 1
-  action observe(v: string)
+  action observe(v: string):
     changes = v
     ${kind === 'change' ? 'draft = v' : 'seen = v'}
-  action mark(v: bool)
+  action mark(v: bool):
     checked = v
-  action slide(v: number)
+  action slide(v: number):
     amount = v
     reads = reads + 1
-  action write
+  action write:
     draft = "D"
     ticks = ticks + 1
-  action tick
+  action tick:
     ticks = ticks + 1
-  action round
+  action round:
     amount = 3
-  action missing
+  action missing:
     choice = "missing"
-  action keyed(key: string)
+  action keyed(key: string):
     seen = key
-${timer ? '  task once mount\n    after(300,write)\n' : ''}  view
-    column
-${field ? `      ${states[kind]} testId="field" aria-label="Draft"\n` : ''}      column testId="ancestor"
+${timer ? '  task once mount:\n    after(300,write)\n' : ''}  view:
+    column:
+${field ? `      ${states[kind]} testId="field" aria-label="Draft"\n` : ''}      column testId="ancestor":
         text "Control"
-${sibling === 'none' ? '' : `        ${discrete[sibling].replaceAll('\n        option', '\n          option')}\n`}      button press=write${key ? ' keyup=keyed' : ''} testId="write"
+${sibling === 'none' ? '' : `        ${discrete[sibling].replaceAll('\n        option', '\n          option')}\n`}      button press=write${key ? ' keyup=keyed' : ''} testId="write":
         text "Write"
-      button press=tick testId="tick"
+      button press=tick testId="tick":
         text "Tick"
-      button press=round testId="round"
+      button press=round testId="round":
         text "Round"
-      button press=missing testId="missing"
+      button press=missing testId="missing":
         text "Missing"
       text draft testId="draft"
       text seen testId="seen"
@@ -359,27 +359,27 @@ for (const mode of ['release','development']) {
     });
   });
   test(`9 ${mode} a changed option projects over an unchanged source list`, async () => {
-    const source = `component App
+    const source = `component App:
   state keys = ["left","right"]
   state left = "a"
   state choice = "b"
   state ticks = 0
-  action swap
+  action swap:
     left = "b"
-  action remove
+  action remove:
     left = "a"
-  action tick
+  action tick:
     ticks = ticks + 1
-  view
-    column
-      select value=choice aria-label="Choice" testId="discrete"
-        for key in keys key=key
+  view:
+    column:
+      select value=choice aria-label="Choice" testId="discrete":
+        for key in keys key=key:
           option key value=(key == "left" ? left : "c")
-      button press=swap testId="swap"
+      button press=swap testId="swap":
         text "Swap"
-      button press=remove testId="remove"
+      button press=remove testId="remove":
         text "Remove"
-      button press=tick testId="tick"
+      button press=tick testId="tick":
         text \`${'${ticks}'}\`
 `;
     await drive(chromium, publish('stable-options',mode,source), async page => {
@@ -414,16 +414,16 @@ for (const mode of ['release','development']) {
     for (const count of [8,512]) {
       // A `for` holds the retained checkboxes, so they can leave and a removal searches; written
       // out one site each, nothing can leave and a removal searches nothing.
-      for (const [held, rows, scans] of [['for', `      for i in range(${count}) key=i\n${retained}`, ['removed']], ['fixed', retained.slice(2).repeat(count), []]]) {
-        const source = seed(fixture('change','reader'), '  view\n', `  state visible = true
-  action dismiss
+      for (const [held, rows, scans] of [['for', `      for i in range(${count}) key=i:\n${retained}`, ['removed']], ['fixed', retained.slice(2).repeat(count), []]]) {
+        const source = seed(fixture('change','reader'), '  view:\n', `  state visible = true
+  action dismiss:
     visible = false
-  view
-`) + `      if visible
-        column testId="removed"
+  view:
+`) + `      if visible:
+        column testId="removed":
           text "Static content"
           text "More content"
-      button press=dismiss testId="dismiss"
+      button press=dismiss testId="dismiss":
         text "Dismiss"
 ${rows}`;
         await drive(chromium, publish(`removed-${held}-${count}`,mode,source), page => removedSearches(page, mode, count, held, scans));
@@ -499,48 +499,48 @@ ${rows}`;
     });
   });
   test(`11 ${mode} delayed activation delivers unbound input/change edits and preserves focused change-only edits across keyup`, async () => {
-    const scalar = `component App
+    const scalar = `component App:
   state text = "A"
   state committed = ""
-  action commit(v: string)
+  action commit(v: string):
     text = v
     committed = v
-  view
-    column
+  view:
+    column:
       input value=text change=commit aria-label="Name" testId="field"
       text committed testId="committed"
 `;
-    const both = `component App
+    const both = `component App:
   state text = "A"
   state seenInput = ""
   state committed = ""
-  action onIn(v: string)
+  action onIn(v: string):
     text = v
     seenInput = v
-  action commit(v: string)
+  action commit(v: string):
     text = v
     committed = v
-  view
-    column
+  view:
+    column:
       input value=text input=onIn change=commit aria-label="Name" testId="field"
       text seenInput testId="seen"
       text committed testId="committed"
 `;
-    const unboundIn = `component App
+    const unboundIn = `component App:
   state seenInput = ""
-  action onIn(v: string)
+  action onIn(v: string):
     seenInput = v
-  view
-    column
+  view:
+    column:
       input input=onIn aria-label="Name" testId="field"
       text seenInput testId="seen"
 `;
-    const unboundCh = `component App
+    const unboundCh = `component App:
   state committed = ""
-  action commit(v: string)
+  action commit(v: string):
     committed = v
-  view
-    column
+  view:
+    column:
       input change=commit aria-label="Name" testId="field"
       text committed testId="committed"
 `;
@@ -581,18 +581,18 @@ ${rows}`;
     }
   });
   test(`12 ${mode} cancelled composition after subtree removal never resurrects retired offer`, async () => {
-    const src = `component App
+    const src = `component App:
   state visible = true
   state text = "A"
-  action commit(v: string)
+  action commit(v: string):
     text = v
-  action hide
+  action hide:
     visible = false
-  view
-    column
-      if visible
+  view:
+    column:
+      if visible:
         input value=text change=commit aria-label="Name" testId="field"
-      button press=hide testId="hide"
+      button press=hide testId="hide":
         text "Hide"
 `;
     await drive(chromium, publish('retired-compose', mode, src), async page => {
@@ -787,16 +787,16 @@ ${rows}`;
 
 const orderNames = ['alpha','beta','gamma'];
 function orderSource(select) {
-  return `component App
+  return `component App:
   state choice = "b"
   state order = ""
 ` + orderNames.map(name => `  state ${name} = "A"
-`).join('') + orderNames.map(name => `  action edit_${name}(v: string)
+`).join('') + orderNames.map(name => `  action edit_${name}(v: string):
     ${name} = v
     order = \`${'${order}'}${name[0]}\`
-`).join('') + `  view
-    column
-${select ? '      select value=choice aria-label="Choice"\n        option "B" value="b"\n' : ''}` + orderNames.map(name => `      input value=${name} input=edit_${name} aria-label="${name}" testId="${name}"
+`).join('') + `  view:
+    column:
+${select ? '      select value=choice aria-label="Choice":\n        option "B" value="b"\n' : ''}` + orderNames.map(name => `      input value=${name} input=edit_${name} aria-label="${name}" testId="${name}"
 `).join('') + '      text order testId="order"\n';
 }
 async function focusedLast(page) {
@@ -821,15 +821,15 @@ async function focusedLast(page) {
 // page fails the journey's labelled assertion.
 const textField = 'input value=draft input=edit testId="field" aria-label="Draft"';
 function textPage(states, view) {
-  return `component App
+  return `component App:
   state draft = "A"
   state reads = 0
-${states}  action edit(v: string)
+${states}  action edit(v: string):
     draft = v
     reads = reads + 1
-  view
-    column
-${view}      button press=act testId="act"
+  view:
+    column:
+${view}      button press=act testId="act":
         text "Act"
       text draft testId="draft"
       text \`${'${reads}'}\` testId="reads"
@@ -838,7 +838,7 @@ ${view}      button press=act testId="act"
 const facts = {
   removable: {
     refusal: 'a closed field delivers nothing',
-    source: textPage('  state shown = true\n  action act\n    shown = false\n', `      if shown\n        ${textField}\n`),
+    source: textPage('  state shown = true\n  action act:\n    shown = false\n', `      if shown:\n        ${textField}\n`),
     parts: [
       ["compositionstart',()=>{if(n._retired||!r.contains(n))return;", "compositionstart',()=>{"],
       ["if(n._retired||!r.contains(n)){n.composing=false;return;}", ''],
@@ -910,35 +910,33 @@ async function closedWhileComposing(page) {
 
 // Each shape below removes a field by a structure no enumeration of what changes a value saw:
 // a mutation's slot, its pending or failed state, or a resource with no arguments.
-const noteSources = `shape Note
-  id: string
-  title: string
+const noteSources = `type Note = { id: string, title: string }
 
-source rename(title: string) as shape Note
+source rename(title: string) -> Note:
   url "https://feed.example/notes"
   method "PATCH"
   body json
 
-source load() as shape Note
+source load() -> Note:
   url "https://feed.example/note"
 
 `;
 function notePage(declarations, actions, view) {
-  return noteSources + `component App
+  return noteSources + `component App:
   state draft = "A"
   state reads = 0
-${declarations}  action edit(v: string)
+${declarations}  action edit(v: string):
     draft = v
     reads = reads + 1
-${actions}  view
-    column
+${actions}  view:
+    column:
 ${view}      text draft testId="draft"
       text \`${'${reads}'}\` testId="reads"
 `;
 }
 const mutationSlot = '  mutation saved as shape Note\n';
-const sendDraft = '  action act\n    send saved = rename(draft)\n';
-const actButton = '      button press=act testId="act"\n        text "Act"\n';
+const sendDraft = '  action act:\n    send saved = rename(draft)\n';
+const actButton = '      button press=act testId="act":\n        text "Act"\n';
 const note = {id:'a', title:'T'};
 function answerNotes(answer = () => ({json:note})) {
   return page => page.route('https://feed.example/**', route => route.fulfill(answer(route)));
@@ -946,17 +944,17 @@ function answerNotes(answer = () => ({json:note})) {
 let releaseLoad;
 const removals = () => ({
   'a mutation reply': {
-    source: notePage(mutationSlot, sendDraft, `      match saved\n        case none\n          ${textField}\n        case some(note)\n          text note.title testId="title"\n${actButton}`),
+    source: notePage(mutationSlot, sendDraft, `      match saved:\n        case none:\n          ${textField}\n        case some(note):\n          text note.title testId="title"\n${actButton}`),
     prepare: answerNotes(),
     remove: page => page.getByTestId('act').click(),
   },
   'a pending mutation': {
-    source: notePage(mutationSlot, sendDraft, `      if not pending(saved)\n        ${textField}\n${actButton}`),
+    source: notePage(mutationSlot, sendDraft, `      if !pending(saved):\n        ${textField}\n${actButton}`),
     prepare: page => page.route('https://feed.example/**', () => {}),
     remove: page => page.getByTestId('act').click(),
   },
   'a retried failure': {
-    source: notePage(mutationSlot, sendDraft, `      if failed(saved)\n        ${textField}\n${actButton}`),
+    source: notePage(mutationSlot, sendDraft, `      if failed(saved):\n        ${textField}\n${actButton}`),
     prepare: page => {
       let calls = 0;
       return page.route('https://feed.example/**', route => route.fulfill(++calls === 1 ? {status:500, body:'no'} : {json:note}));
@@ -964,7 +962,7 @@ const removals = () => ({
     remove: page => page.getByTestId('act').click(),
   },
   'a loaded resource': {
-    source: notePage('  resource note = load() as shape Note else empty()\n', '', `      if pending(note)\n        ${textField}\n`),
+    source: notePage('  resource note = load() as shape Note else empty()\n', '', `      if pending(note):\n        ${textField}\n`),
     prepare: page => {
       const loaded = new Promise(resolve => { releaseLoad = resolve; });
       return page.route('https://feed.example/**', async route => { await loaded; await route.fulfill({json:note}); });
@@ -990,21 +988,21 @@ async function removedWhileComposing(page, remove) {
 }
 // The first field's reader sends; the second sits under the send's pending state. A history
 // return queues both, and the first delivery removes the second.
-const removedOnReturn = noteSources + `component App
+const removedOnReturn = noteSources + `component App:
   state draft = "A"
   state other = "A"
   state reads = 0
   mutation saved as shape Note
-  action edit(v: string)
+  action edit(v: string):
     draft = v
     send saved = rename(v)
-  action note(v: string)
+  action note(v: string):
     other = v
     reads = reads + 1
-  view
-    column
+  view:
+    column:
       input value=draft input=edit testId="field" aria-label="Draft"
-      if not pending(saved)
+      if !pending(saved):
         input value=other input=note testId="other" aria-label="Other"
       text other testId="shown-other"
       text \`${'${reads}'}\` testId="reads"
@@ -1019,137 +1017,136 @@ async function restoredThenRemoved(page) {
   await page.getByTestId('other').waitFor();
   expect([await text(page,'shown-other'),await text(page,'reads')], 'a removed restored field delivers nothing').toEqual(['A','0']);
 }
-const componentDraft = `component App
+const componentDraft = `component App:
   state shown = true
-  action toggle
-    shown = not shown
-  view
-    column
-      button press=toggle testId="toggle"
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button press=toggle testId="toggle":
         text "Toggle"
-      if shown
+      if shown:
         Editor()
-component Editor
+component Editor:
   state draft = "A"
-  action edit(v: string)
+  action edit(v: string):
     draft = v
-  view
-    column
+  view:
+    column:
       input value=draft input=edit testId="field" aria-label="Draft"
       text draft testId="draft"
 `;
 // An expanded routed page with no mutation: release lowers the select's input reader to a press.
 function loweredSelect(path) {
-  return `routes nav
+  return `routes nav:
   tab home "${path}"
   tab other "${path}/other"
   notfound
 
-component App
+component App:
   state choice = "a"
   state picks = 0
-  action choose(v: string)
+  action choose(v: string):
     choice = v
     picks = picks + 1
-  view
-    column
-      select value=choice input=choose aria-label="Choice" testId="field"
+  view:
+    column:
+      select value=choice input=choose aria-label="Choice" testId="field":
         option "A" value="a"
         option "B" value="b"
       text choice testId="choice"
 `;
 }
 function routeBlur(path) {
-  return `routes nav
+  return `routes nav:
   tab home "${path}"
   tab other "${path}/other"
   notfound
 
-component App
+component App:
   state message = "waiting"
-  action leave
+  action leave:
     message = "blurred"
-  action next
+  action next:
     nav = select(nav, "other")
-  view
-    column
+  view:
+    column:
       input value=message blur=leave aria-label="Field" testId="field"
-      button press=next retainFocus=true testId="next"
+      button press=next retainFocus=true testId="next":
         text "Other"
 `;
 }
 function routeBlurShape(path, shape) {
   const input = shape === 'handlers' ? 'input value=message input=edit blur=leave' : 'input blur=leave';
-  return `routes nav
+  return `routes nav:
   tab home "${path}"
   tab other "${path}/other"
   notfound
 
-component App
+component App:
   state message = "waiting"
-  action edit(v: string)
+  action edit(v: string):
     message = v
-  action leave
+  action leave:
     message = "blurred"
-  action next
+  action next:
     nav = select(nav, "other")
-  view
-    column
+  view:
+    column:
       ${input} aria-label="Field" testId="field"
       text message testId="message"
-      button press=next retainFocus=true testId="next"
+      button press=next retainFocus=true testId="next":
         text "Other"
 `;
 }
 function routeBlurPlain(path, shape) {
   const listener = shape === 'handlers'
     ? 'input value=draft input=store blur=leave aria-label="Field" testId="field"'
-    : 'input value=draft input=store aria-label="Draft"\n      button blur=leave testId="field"\n        text "Hold"';
-  return `routes nav
+    : 'input value=draft input=store aria-label="Draft"\n      button blur=leave testId="field":\n        text "Hold"';
+  return `routes nav:
   tab home "${path}"
   tab other "${path}/other"
   notfound
 
-component App
+component App:
   state message = "waiting"
   state draft = ""
-  action store(v: string)
+  action store(v: string):
     draft = v
-  action leave
+  action leave:
     message = "blurred"
-  action next
+  action next:
     nav = select(nav, "other")
-  task once mount
+  task once mount:
     after(1500,next)
-  view
-    column
+  view:
+    column:
       ${listener}
       text message testId="message"
       text draft testId="draft"
 `;
 }
 // A pane whose navigation key leaves the outlet's is made inert by the row patcher, with no router.
-const paneInert = `shape Window
-  width: number
+const paneInert = `type Window = { width: number }
 
-component App
+component App:
   resource viewport = exactViewport() as shape Window
-  view
-    column navigationKey="edit" navigationBack="back"
-      if viewport.width > 0
+  view:
+    column navigationKey="edit" navigationBack="back":
+      if viewport.width > 0:
         Editor()
 
-component Editor
+component Editor:
   state pane = "edit"
   state draft = "A"
-  action cover
+  action cover:
     pane = "away"
-  action edit(v: string)
+  action edit(v: string):
     draft = v
-  view
-    column navigationKey=pane
+  view:
+    column navigationKey=pane:
       input value=draft input=edit aria-label="Draft" testId="field"
-      button id="back" press=cover testId="cover"
+      button id="back" press=cover testId="cover":
         text "Cover"
       text draft testId="draft"
 `;

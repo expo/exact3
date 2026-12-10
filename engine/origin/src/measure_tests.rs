@@ -11,7 +11,7 @@ const LONG: &str = "a note long enough to wrap over several lines in a narrow co
 fn narrow(source: &str) -> String {
     let (from, to) = (
         "            text n.title\n",
-        "            column width=120\n              text n.title testId=\"title\"\n",
+        "            column width=120:\n              text n.title testId=\"title\"\n",
     );
     assert_eq!(source.matches(from).count(), 1);
     source.replacen(from, to, 1)
@@ -20,14 +20,14 @@ fn narrow(source: &str) -> String {
 /// The same app with no collection: one note, listed from a literal.
 fn ordinary(source: &str) -> String {
     let mut source = source.to_owned();
-    let literal = format!("        for n in [Note(id=\"a\", title=\"{LONG}\")] key=n.id\n");
+    let literal = format!("        for n in [Note(id=\"a\", title=\"{LONG}\")] key=n.id:\n");
     for (from, to) in [
-        ("collection notes: Note key id origin\n  order (id)\n", ""),
+        ("collection notes: Note key id origin:\n  order (id)\n", ""),
         (
             "    write notes.add(Note(title=draft))\n",
             "    draft = \"\"\n",
         ),
-        ("        for n in notes\n", literal.as_str()),
+        ("        for n in notes:\n", literal.as_str()),
     ] {
         assert_eq!(source.matches(from).count(), 1, "{from:?}");
         source = source.replacen(from, to, 1);

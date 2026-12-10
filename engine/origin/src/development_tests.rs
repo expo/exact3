@@ -205,45 +205,46 @@ fn app_reply_with_owed_rows(trap_when: &str, answer: Reply, retry: Verdict) {
 
 fn app_reply_with_retained_rows(trap_when: &str, answer: Reply, retry: Verdict, retained: usize) {
     let source = format!(
-        r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+        r#"type Note = {{
+  id: string,
+  title: string,
+}}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state requested = false
   state armed = true
   state zero = 0
   resource label = heading(requested) as shape string else empty()
-  action refresh
+  action refresh:
     requested = true
-  action add
+  action add:
     write saved = notes.add(Note(title=label))
-  action disarm
+  action disarm:
     armed = false
-  action check
-    if pending(label)
+  action check:
+    if pending(label):
       zero = zero
-  view
-    column
+  view:
+    column:
       text label
       button "Refresh" press=refresh testId="refresh"
       button "Add" press=add testId="add"
       button "Disarm" press=disarm testId="disarm"
       button "Check" press=check testId="check"
-      if pending(label)
+      if pending(label):
         text "Loading label"
-      if armed
-        if failed(notes)
-          if {trap_when}
-            for i in range(1 / zero) key=i
+      if armed:
+        if failed(notes):
+          if {trap_when}:
+            for i in range(1 / zero) key=i:
               text "never"
-      if failed(notes)
+      if failed(notes):
         text "Collection failed"
-      if failed(label)
+      if failed(label):
         text "Label failed"
-      list virtualized=true height=192 estimated-item-height=48
-        for n in notes
+      list virtualized=true height=192 estimated-item-height=48:
+        for n in notes:
           text n.title height=48
 "#
     );

@@ -205,10 +205,10 @@ fn publish_history_commit_matrix() {
     );
     let paths_fetched = paths
         .replace(
-            "component RecordedPaths",
+            "component RecordedPaths:",
             concat!(
-                "shape RowKey\n  id: string\nsource row() as shape RowKey\n",
-                "  url \"https://routes.example/__private-row-data\"\ncomponent RecordedPaths"
+                "type RowKey = { id: string }\nsource row() -> RowKey:\n",
+                "  url \"https://routes.example/__private-row-data\"\ncomponent RecordedPaths:"
             ),
         )
         .replace(
@@ -219,7 +219,7 @@ fn publish_history_commit_matrix() {
         ),
         )
         .replace("[draft] key=key", "[rowKey] key=key");
-    let (declarations, view) = password.split_once("  view\n").unwrap();
+    let (declarations, view) = password.split_once("  view:\n").unwrap();
     let padding = 8..64;
     let slots = padding
         .clone()

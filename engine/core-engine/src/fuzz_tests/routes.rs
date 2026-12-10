@@ -11,16 +11,16 @@ pub(super) fn source(keyed: &str) -> String {
         keyed,
         &[
             (
-                "routes nav\n  home \"/\"\n",
-                "routes nav\n  home \"/\"\n    row \"/rows/:id\"\n  about \"/about\"\n  notfound\n",
+                "routes nav:\n  home \"/\"\n",
+                "routes nav:\n  home \"/\":\n    row \"/rows/:id\"\n  about \"/about\"\n  notfound\n",
             ),
             (
-                "    column\n",
-                "    column\n      text top(nav).url testId=\"url\"\n      text \"follow\" input=follow testId=\"follow\"\n",
+                "    column:\n",
+                "    column:\n      text top(nav).url testId=\"url\"\n      text \"follow\" input=follow testId=\"follow\"\n",
             ),
             (
-                "  action refresh\n",
-                "  action follow(url: string)\n    let was = nav\n    nav = push(was, \"/rows/9?x=1\")\n    nav = go(was, url)\n  action refresh\n",
+                "  action refresh:\n",
+                "  action follow(url: string):\n    let was = nav\n    nav = push(was, \"/rows/9?x=1\")\n    nav = go(was, url)\n  action refresh:\n",
             ),
         ],
     )

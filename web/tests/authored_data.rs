@@ -169,7 +169,7 @@ fn fixture_source(
       section hatch="pane-adapter" {data} width={width} testId="pane" title="Authored title"
         text "{MARKERS}" testId="child"
 {scroller}{indent}      for index in [{rows}] key=index
-{indent}        text "row" testId=(index == 0 ? "first" : "row") data-row-tone=(index == 0 and phase == 1 ? "changed" : "same") data-row-stable="stable"
+{indent}        text "row" testId=(index == 0 ? "first" : "row") data-row-tone=(index == 0 && phase == 1 ? "changed" : "same") data-row-stable="stable"
 {buttons}      text {visible} testId="visible"
 "#
     );
@@ -573,7 +573,7 @@ source resumeReply() as shape option<bool>
 component App
   resource pause = pauseReply() as shape option<bool> else empty()
   resource resume = resumeReply() as shape option<bool> else empty()
-  resource tone = toneReply() when pause == none or resume != none as shape option<string> else empty()
+  resource tone = toneReply() when pause == none || resume != none as shape option<string> else empty()
   view
     main
       section data-tone=tone testId="pane"
@@ -697,7 +697,7 @@ fn delivered_files(dir: &Path) -> Vec<std::path::PathBuf> {
 fn inert_hatches_leave_routed_startup_selection_unchanged() {
     const STARTUP: &str = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract");
     let split = STARTUP
-        .find("            if visit.name == \"other\" and marks != 0\n")
+        .find("            if visit.name == \"other\" && marks != 0:\n")
         .unwrap();
     let (shell, panels) = STARTUP.split_at(split);
     let sections: Vec<_> = panels.split_inclusive(" : `Marked ${marks}`)\n").collect();
@@ -892,7 +892,8 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
         let pane = runner.kernel().find_by_test_id("pane")[0];
         let node = runner.kernel().node_by_key(pane).unwrap();
         let attrs: serde_json::Value =
-            serde_json::from_str(node.props.str(exact_kernel_style::PropId::Dataset).unwrap()).unwrap();
+            serde_json::from_str(node.props.str(exact_kernel_style::PropId::Dataset).unwrap())
+                .unwrap();
         (
             node.props
                 .str(exact_kernel_style::PropId::Text)
@@ -1021,7 +1022,8 @@ fn runner_refuses_two_individually_valid_strings_in_one_dataset() {
         .bindings
         .iter()
         .find(|b| {
-            b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Dataset as u16
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::Dataset as u16
         })
         .unwrap()
         .expr;
@@ -1139,7 +1141,7 @@ fn snapshot_constant_data_preserves_delivery() {
     let document = "index.html a3f15afb84e41103be4114a43033291ff68fe688da1728813c9821036ebee0ad";
     let routes = "routes.json 1705165c75dd510aa390b77336353efa49e02e699055f4b4690d81c93a49af8a";
     let provenance =
-        "provenance.json 74f9161e4cfed9617dcb7f8866a7f0b3ae531c84e2ef557f4279b59861d3101f";
+        "provenance.json 4e043d9d52f43c918037b0bd5e820adbb41fd94ff6d809e934e0c2c085bef517";
     assert_eq!(
         observed,
         [

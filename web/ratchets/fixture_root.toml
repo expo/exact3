@@ -4,8 +4,9 @@
 # it removes the nested product image's failed request and measured layout shift.
 [fixture_root]
 # Zero-specificity heading margins and pressable sizing in the reset stylesheet.
-raw = 1964
-brotli = 543
-closure_raw = 2472
-closure_brotli = 815
+# Content-hashed asset URLs, hero <link rel=preload>, image decoding/dimensions, and CSS sheet hoisting (LLP 1240.006, #228): raw shrinks (-225), Brotli grows (+80).
+raw = 1739
+brotli = 623
+closure_raw = 2247
+closure_brotli = 895
 script = 0

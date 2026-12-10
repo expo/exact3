@@ -62,7 +62,7 @@ fn seeded(seed: Seed) -> String {
         match (seed, name) {
             (Seed::Enclosing, "lookup inner line") => {
                 // The source's root encloses the inner declaration, but did not make it.
-                let parent = source.find("column direction=\"ltr\"\n").unwrap();
+                let parent = source.find("column direction=\"ltr\":\n").unwrap();
                 let line = source[..parent].bytes().filter(|b| *b == b'\n').count() + 1;
                 let position = format!("app.contract:{line}:5");
                 let enclosing =
@@ -158,7 +158,11 @@ fn seeded_walk_surface_refuses_absent_and_duplicate_anchors() {
         let scratch = Scratch::new(&format!("anchor-{repeat}"));
         let original = scratch.0.join("original");
         std::fs::create_dir_all(&original).unwrap();
-        std::fs::write(original.join("app.contract"), "    column\n".repeat(repeat)).unwrap();
+        std::fs::write(
+            original.join("app.contract"),
+            "    column:\n".repeat(repeat),
+        )
+        .unwrap();
         let app = scratch.0.join("app");
         assert!(std::panic::catch_unwind(|| feed(&app, &original)).is_err());
     }
@@ -174,7 +178,7 @@ fn seeded_inspection_surfaces_refuse_missing_and_repeated_text_anchors() {
         std::fs::write(
             original.join("app.contract"),
             format!(
-                "component App\n  view\n    column\n{}",
+                "component App:\n  view:\n    column:\n{}",
                 count.repeat(repeat)
             ),
         )

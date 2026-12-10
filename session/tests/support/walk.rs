@@ -627,7 +627,7 @@ fn typed(
     let name = "set the gap: one diff, the source's one write";
     let e = set(name, "16")?;
     let line =
-        |v: &str| format!("    column position=\"absolute\" inset=0 gap={v} testId=\"not-found\"");
+        |v: &str| format!("    column position=\"absolute\" inset=0 gap={v} testId=\"not-found\":");
     let diff = |a: &str, b: &str| json!([format!("-{}", line(a)), format!("+{}", line(b))]);
     let first = passes(name, &e, 7 + step, |r| {
         r["checkpoint"] != before.as_str()

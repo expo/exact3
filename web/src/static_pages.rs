@@ -52,7 +52,7 @@ pub(crate) fn parse_exact_paths(manifest: &serde_json::Value) -> Result<bool, Bo
 /// can use the scalar route session even when `routes` has multiple root rows (`LLP 1235` D3).
 pub(crate) fn is_scalar_session(plan: &Plan) -> bool {
     plan.router.is_some()
-        && plan.routes.iter().any(|r| is_static_pages_route(plan, r))
+        && has_static_pages(plan)
         && !plan.handlers.is_empty()
         && plan.resources.is_empty()
         && plan.mutations.is_empty()
@@ -77,7 +77,7 @@ pub(crate) fn live_route_arms(
             .handlers
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Navigate)
-        && plan.routes.iter().any(|r| is_static_pages_route(plan, r)))
+        && has_static_pages(plan))
     {
         return None;
     }
@@ -96,7 +96,7 @@ pub(crate) fn project_node_markup(
     live: bool,
     row_markup: Option<&crate::markup::row::Bake>,
 ) -> Result<Option<crate::markup::Content>, Box<Diagnostic>> {
-    if !live {
+    if !live || plan.facts.development {
         crate::markup::settled_content(plan, site, settled_text)
             .map_err(|e| crate::projection::unsupported(e).into())
     } else {
@@ -122,6 +122,9 @@ pub(crate) fn live_node_markup(
                 .as_ref()
                 .and_then(|bake| bake.deferred_refusal(id))
             {
+                if census.development {
+                    return Ok(None);
+                }
                 census.refuse(format!("node:{id}"), deferred.message.clone());
                 Ok(None)
             } else {
@@ -135,6 +138,9 @@ pub(crate) fn live_node_markup(
 /// (`render=build pages="@static"`).
 pub(crate) fn is_static_pages_route(plan: &Plan, route: &RoutesRow) -> bool {
     route.render == RenderPolicy::Build && plan.route_static_pages(route).is_some()
+}
+pub(crate) fn has_static_pages(plan: &Plan) -> bool {
+    plan.routes.iter().any(|r| is_static_pages_route(plan, r))
 }
 
 /// Expand a `pages="@static"` route row into concrete `(canonical_url, output_file)`
@@ -208,12 +214,16 @@ pub(crate) fn push_static_documents(
 /// routes across `plan` (recorded in `Receipt.enumerated_urls` and build result).
 pub(crate) fn enumerated_urls(plan: &Plan) -> Result<Vec<String>, Box<Diagnostic>> {
     let mut urls = BTreeSet::new();
-    for route in &plan.routes {
-        if is_static_pages_route(plan, route) {
-            for (url, _) in expand_route_documents(plan, route)? {
-                urls.insert(url);
-            }
-        }
+    for route in plan
+        .routes
+        .iter()
+        .filter(|r| is_static_pages_route(plan, r))
+    {
+        urls.extend(
+            expand_route_documents(plan, route)?
+                .into_iter()
+                .map(|(u, _)| u),
+        );
     }
     Ok(urls.into_iter().collect())
 }
@@ -241,10 +251,10 @@ pub(crate) fn check_url_continuity(
     let mut dropped = Vec::new();
     for old_url in previous_urls {
         let canon = exact_route::canonical(old_url);
-        if current_set.contains(canon.as_str()) || literal_set.contains(&canon) {
-            continue;
-        }
-        if matches_declared_redirect(plan, &canon) {
+        if current_set.contains(canon.as_str())
+            || literal_set.contains(&canon)
+            || matches_declared_redirect(plan, &canon)
+        {
             continue;
         }
         dropped.push(canon);
@@ -282,34 +292,27 @@ fn matches_declared_redirect(plan: &Plan, canonical_url: &str) -> bool {
     if plan.redirects.is_empty() {
         return false;
     }
-    let path = canonical_url.split('?').next().unwrap_or(canonical_url);
-    let parts: Vec<&str> = if path == "/" {
-        Vec::new()
-    } else {
-        path.trim_start_matches('/').split('/').collect()
-    };
-    for rd in &plan.redirects {
-        let from = exact_route::canonical(plan.str(rd.from_pattern));
-        let fparts: Vec<&str> = if from == "/" {
+    fn split(s: &str) -> Vec<&str> {
+        let p = s.split('?').next().unwrap_or(s);
+        if p == "/" {
             Vec::new()
         } else {
-            from.trim_start_matches('/').split('/').collect()
-        };
-        if fparts.len() != parts.len() {
-            continue;
-        }
-        let matched = fparts.iter().zip(&parts).all(|(pat, seg)| {
-            if pat.starts_with(':') {
-                !seg.is_empty()
-            } else {
-                pat == seg
-            }
-        });
-        if matched {
-            return true;
+            p.trim_start_matches('/').split('/').collect()
         }
     }
-    false
+    let parts = split(canonical_url);
+    plan.redirects.iter().any(|rd| {
+        let from = exact_route::canonical(plan.str(rd.from_pattern));
+        let fparts = split(&from);
+        fparts.len() == parts.len()
+            && fparts.iter().zip(&parts).all(|(pat, seg)| {
+                if pat.starts_with(':') {
+                    !seg.is_empty()
+                } else {
+                    pat == seg
+                }
+            })
+    })
 }
 
 /// Refuse any unresolved external `pages=source(...)` route on `--static-web`.
@@ -353,21 +356,14 @@ pub(crate) fn closed_domain_address_override(
     plan: &Plan,
     raw: &str,
 ) -> Option<Result<String, String>> {
-    if !plan
-        .routes
-        .iter()
-        .any(|r| plan.route_static_pages(r).is_some())
-    {
+    if !has_static_pages(plan) {
         return None;
     }
     let canon = exact_route::canonical(raw);
     if let Some(dest) = resolve_literal_redirect(plan, &canon) {
         return Some(Ok(dest));
     }
-    if matches_declared_redirect(plan, &canon) {
-        return None;
-    }
-    if plan.route_pattern(&canon).is_some() {
+    if matches_declared_redirect(plan, &canon) || plan.route_pattern(&canon).is_some() {
         return None;
     }
     // `exact_route::Table` (with `allowed_values` populated from `route_static_pages`) did not

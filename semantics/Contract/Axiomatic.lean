@@ -438,6 +438,8 @@ theorem runAction_commit {p o c name args rows c' out}
   · exact (refused h).elim
   split at h
   · exact (refused h).elim
+  split at h
+  · exact (refused h).elim
   next answered hans =>
   have hA : Answered o (splitSends p c fx.sends).1 answered := Answered.of_mapM (by
     intro m src vs r hr
@@ -447,8 +449,6 @@ theorem runAction_commit {p o c name args rows c' out}
     split at hr
     · obtain ⟨_, h', _⟩ := Except.bind_ok_iff.mp hr; cases h'
     · exact (Except.pure_ok_iff.mp hr).symm) hans
-  split at h
-  · exact (refused h).elim
   split at h
   · exact (refused h).elim
   split at h

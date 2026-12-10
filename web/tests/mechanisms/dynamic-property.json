@@ -1,7 +1,7 @@
 {
   "order": 18,
   "row": {
-    "declarations": "  state @ = false\n  action flip@\n    @ = not @\n  mutation transaction@ as shape string\n",
+    "declarations": "  state @ = false\n  action flip@\n    @ = !@\n  mutation transaction@ as shape string\n",
     "name": "dynamic-property",
     "post": "",
     "pre": "",

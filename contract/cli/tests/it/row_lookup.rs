@@ -20,7 +20,7 @@ fn lookups(src: &str) -> Vec<u32> {
 fn app(view: &str) -> String {
     let view: String = view.lines().map(|l| format!("      {l}\n")).collect();
     format!(
-        "shape User\n  id: string\n  name: string\nshape Post\n  id: string\n  userId: string\n  tags: string[]\ncomponent App\n  state users = [User(id=\"u\", name=\"One\")]\n  state posts = [Post(id=\"p\", userId=\"u\", tags=[\"a\"])]\n  state categories = [\"a\", \"b\"]\n  view\n    column\n{view}"
+        "type User = {{\n  id: string,\n  name: string,\n}}\ntype Post = {{\n  id: string,\n  userId: string,\n  tags: string[],\n}}\ncomponent App\n  state users = [User(id=\"u\", name=\"One\")]\n  state posts = [Post(id=\"p\", userId=\"u\", tags=[\"a\"])]\n  state categories = [\"a\", \"b\"]\n  view\n    column\n{view}"
     )
 }
 
@@ -29,7 +29,7 @@ fn a_row_that_searches_another_table_is_named_with_the_join() {
     let src = app(
         "for p in posts key=p.id\n  text (match first(users.filter(u => u.id == p.userId)) { case some(u) => u.name, case none => \"\" })",
     );
-    assert_eq!(lookups(&src), [15]);
+    assert_eq!(lookups(&src), [17]);
     let (_, warnings) = contract::compile_warned(&src);
     let w = warnings.iter().find(|w| w.id == ROW_LOOKUP).unwrap();
     assert!(
@@ -52,7 +52,7 @@ fn a_row_that_searches_another_table_is_named_with_the_join() {
     );
     // A nested `for` over the other table walks it in every row too.
     let nested = app("for p in posts key=p.id\n  for u in users key=u.id\n    text u.name");
-    assert_eq!(lookups(&nested), [15]);
+    assert_eq!(lookups(&nested), [17]);
 }
 
 #[test]
@@ -105,12 +105,12 @@ fn a_key_that_reads_the_position_is_named_and_one_that_shadows_it_is_not() {
             .collect()
     };
     let field = "  input value=p.id aria-label=\"Post\"";
-    assert_eq!(keyed(&format!("for p, i in posts key=i\n{field}")), [14]);
+    assert_eq!(keyed(&format!("for p, i in posts key=i\n{field}")), [16]);
     assert_eq!(
         keyed(&format!(
             "for p, i in posts key=`${{p.userId}}-${{i}}`\n{field}"
         )),
-        [14]
+        [16]
     );
     assert!(keyed(&format!("for p, i in posts key=p.id\n{field}")).is_empty());
     let (_, warnings) =
@@ -204,7 +204,7 @@ fn a_row_that_walks_its_own_list_is_named() {
             .collect()
     };
     let src = app("for p in posts key=p.id\n  text `${posts.map(q => q.id).indexOf(p.id)}`");
-    assert_eq!(own(&src), [15]);
+    assert_eq!(own(&src), [17]);
     let (_, warnings) = contract::compile_warned(&src);
     let w = warnings
         .iter()
@@ -221,7 +221,7 @@ fn a_row_that_walks_its_own_list_is_named() {
     assert!(warnings.iter().all(|w| w.id != "lower-row-lookup"));
     // Through a `fn` that walks its parameter, as a prefix's length does.
     let through = "type Token = {\n  id: string,\n  text: string,\n}\nfn before(ts: Token[], id: string) -> number = ts.slice(0, max(0, ts.map(t => t.id).indexOf(id))).map(t => t.text).join(\"\").length\ncomponent App:\n  state tokens = [Token(id=\"a\", text=\"x\")]\n  view:\n    column:\n      for t in tokens key=t.id:\n        text `${before(tokens, t.id)}`\n";
-    assert_eq!(own(through), [10]);
+    assert_eq!(own(through), [11]);
     // Through a component's prop.
     let prop = "type Token = {\n  id: string,\n  text: string,\n}\nfn before(ts: Token[], id: string) -> number = ts.map(t => t.id).indexOf(id)\ncomponent App:\n  state tokens = [Token(id=\"a\", text=\"x\")]\n  view:\n    column:\n      for t in tokens key=t.id:\n        Marked(value=t.text, at=before(tokens, t.id))\ncomponent Marked:\n  props:\n    value: string\n    at: number\n  view:\n    text `${value} ${at}`\n";
     assert_eq!(own(prop).len(), 1, "{prop}");

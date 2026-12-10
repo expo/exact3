@@ -19,9 +19,10 @@ fn counted<T>(f: impl FnOnce() -> T) -> (u64, T) {
 }
 
 fn plan() -> Plan {
-    let source = "shape Row\n  id: number\n  title: string\nsource rows() as shape Row[]\n  url \
-                  \"https://rows.example/rows\"\ncomponent App\n  resource list = rows() as shape \
-                  Row[] else empty()\n  view\n    text `${list.length}`\n";
+    let source =
+        "type Row = {\n  id: number,\n  title: string,\n}\nsource rows() -> Row[]:\n  url \
+                  \"https://rows.example/rows\"\ncomponent App:\n  resource list = rows() as shape \
+                  Row[] else empty()\n  view:\n    text `${list.length}`\n";
     Plan::decode(&contract::compile(source).unwrap().encode()).unwrap()
 }
 

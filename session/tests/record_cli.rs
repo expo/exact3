@@ -52,7 +52,7 @@ fn walk(app: &Path) -> Result<Walked, Wrong> {
     let holds = [
         "state draft",
         "not written since launch: [\"Clean\",\"\",\"\"] at turn 0",
-        "declared at app.contract:32:3",
+        "declared at app.contract:31:3",
     ];
     reads(app, name, &["why", "draft"], &at[2], &holds)?;
     step(app, at, "press a row", &["press", "row-2"], |r| {
@@ -184,7 +184,7 @@ fn checks(app: &Path, w: &Walked) -> Result<String, Wrong> {
         "state draft",
         "written by turn 8",
         "[\"Editing\",\"2\",\"Draft\"] -> [\"Editing\",\"2\",\"Ideas, sorted\"]",
-        "at app.contract:52:5",
+        "at app.contract:51:5",
     ];
     let why = reads(app, name, &["why", "draft"], &last, &holds)?;
     let earlier = format!("turn 7 at {}", w.at[8]);
@@ -213,16 +213,16 @@ fn checks(app: &Path, w: &Walked) -> Result<String, Wrong> {
     let holds = [
         "node title-2 (node ",
         "site 3 [0, 2])",
-        "declared at app.contract:70:11",
+        "declared at app.contract:69:11",
         &mounted,
-        "handler lands list at app.contract:36:3",
+        "handler lands list at app.contract:35:3",
     ];
     reads(app, name, &["why", "title-2"], &last, &holds)?;
     let name = "why the save's error is absent names the condition that keeps it out";
     let holds = [
         "absent error",
-        "declared at app.contract:84:9",
-        "excluded by the condition at app.contract:83:7, false now",
+        "declared at app.contract:83:9",
+        "excluded by the condition at app.contract:82:7, false now",
         "    state saved",
         "      written by turn 11",
     ];

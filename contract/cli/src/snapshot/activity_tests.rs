@@ -71,7 +71,7 @@ fn activity() -> Activity {
 }
 
 fn source(leaf: &str) -> String {
-    format!("shape State\n  title: string\nshape Size\n  width: number\n  height: number\ncomponent App\n  view\n    text \"app\"\ncomponent Activity\n  props\n    title: string\n  inject\n    snapshot_viewport: Size\n  view\n    view slot=\"lockScreen\"\n      {leaf}\n    view slot=\"compactLeading\"\n      text title\n    view slot=\"compactTrailing\"\n      text title\n    view slot=\"minimal\"\n      text title\n    view slot=\"expanded\"\n      view slot=\"leading\"\n        text title\n      view slot=\"trailing\"\n        text title\n      view slot=\"center\"\n        text title\n      view slot=\"bottom\"\n        text snapshot_viewport.width.toString()\n")
+    format!("type State = {{\n  title: string\n}}\ntype Size = {{\n  width: number\n  height: number\n}}\ncomponent App:\n  view:\n    text \"app\"\ncomponent Activity:\n  props:\n    title: string\n  inject:\n    snapshot_viewport: Size\n  view:\n    view slot=\"lockScreen\":\n      {leaf}\n    view slot=\"compactLeading\":\n      text title\n    view slot=\"compactTrailing\":\n      text title\n    view slot=\"minimal\":\n      text title\n    view slot=\"expanded\":\n      view slot=\"leading\":\n        text title\n      view slot=\"trailing\":\n        text title\n      view slot=\"center\":\n        text title\n      view slot=\"bottom\":\n        text snapshot_viewport.width.toString()\n")
 }
 
 #[test]
@@ -192,8 +192,8 @@ fn activity_slots_keep_snapshot_edits_and_require_known_unique_slots() {
         ("input value=title", "snapshot-tag", "replace it"),
     ] {
         let src = source(leaf).replace(
-            "  view\n    view slot=",
-            "  action go\n    navigate(\"/\")\n  view\n    view slot=",
+            "  view:\n    view slot=",
+            "  action go:\n    navigate(\"/\")\n  view:\n    view slot=",
         );
         let errors = compile_activity(&src, &activity()).unwrap_err();
         assert!(
@@ -211,13 +211,13 @@ fn activity_slots_keep_snapshot_edits_and_require_known_unique_slots() {
         ),
         ("slot=\"minimal\"", "slot=\"unknown\"", "unknown placement"),
         (
-            "view slot=\"minimal\"",
+            "view slot=\"minimal\":",
             "text \"x\"",
             "not a placement view",
         ),
         ("slot=\"minimal\"", "slot=\"lockScreen\"", "repeats"),
         (
-            "    view slot=\"minimal\"\n      text title\n",
+            "    view slot=\"minimal\":\n      text title\n",
             "",
             "missing placement",
         ),
@@ -358,7 +358,7 @@ fn shape_digest_tracks_nested_order_types_enums_and_not_presentation() {
     assert_eq!(shape_digest(&base), shape_digest(&paint));
     let mut a = a;
     a.preview = json!({"title":"Next train", "extra":[{"status":"ready", "value":null}]});
-    let src = source("text title").replace("  title: string\nshape Size", "  title: string\n  extra: Nested[]\nshape Nested\n  status: enum<\"ready\", \"done\">\n  value: option<number>\nshape Size").replace("    title: string\n  inject", "    title: string\n    extra: Nested[]\n  inject");
+    let src = source("text title").replace("  title: string\n}\ntype Size", "  title: string\n  extra: Nested[]\n}\ntype Nested = {\n  status: enum<\"ready\", \"done\">\n  value: option<number>\n}\ntype Size").replace("    title: string\n  inject:", "    title: string\n    extra: Nested[]\n  inject:");
     let nested = compile_activity(&src, &a).unwrap();
     let schema = state_schema(&nested);
     assert_eq!(
@@ -461,7 +461,7 @@ fn shared_number_spellings_cover_format_boundaries_and_double_extremes() {
 fn a_source_text_activity_names_no_members_file() {
     // A text has no path to read members from (LLP 1091.002).
     let src =
-        source("text title").replace("  inject\n", "  members \"./more.contract\"\n  inject\n");
+        source("text title").replace("  inject:\n", "  members \"./more.contract\"\n  inject:\n");
     let errors = compile_activity(&src, &activity()).unwrap_err();
     assert_eq!(errors[0].id, "contract-use-unresolved", "{errors:?}");
 }

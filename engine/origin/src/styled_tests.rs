@@ -29,7 +29,7 @@ impl Platform for Plain {
 fn added_height(open: impl FnOnce(&[u8]) -> Result<Collecting, String>) -> Result<f32, String> {
     let source = NOTES.replace(
         "            text n.title\n",
-        "            column\n              text n.title testId=\"title\"\n",
+        "            column:\n              text n.title testId=\"title\"\n",
     );
     let (_dir, app) = compiled_from(&source);
     let mut engine = open(&app.envelope)?;
@@ -102,13 +102,13 @@ fn the_styled_selected_origin_engine_shows_a_row_laid_out_by_the_styled_measure(
 /// accepts the selection, the seed.
 #[test]
 fn a_link_only_a_write_argument_needs_refuses_the_styled_selected_origin_engine() {
-    let (column, write) = ("    column\n      input", "notes.add(Note(title=draft))");
+    let (column, write) = ("    column:\n      input", "notes.add(Note(title=draft))");
     assert_eq!(
         (NOTES.matches(column).count(), NOTES.matches(write).count()),
         (1, 1)
     );
     let framed = NOTES
-        .replace(column, "    column id=\"box\"\n      input")
+        .replace(column, "    column id=\"box\":\n      input")
         .replace(
             write,
             "notes.add(Note(title=frame(\"box\").width.toString()))",

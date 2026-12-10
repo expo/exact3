@@ -432,24 +432,25 @@ fn the_largest_reply_one_commit_holds() {
 fn composite_key_nested_pointers_and_served_order_commit_and_keep_prior_rows_on_refusal() {
     let base = |order: &str| {
         format!(
-            r#"shape Issue
-  org: string
-  id: number
-  author: string
-  tag: option<string>
-source issues() as shape Issue[]
+            r#"type Issue = {{
+  org: string,
+  id: number,
+  author: string,
+  tag: option<string>,
+}}
+source issues() -> Issue[]:
   url "https://issues.example/feed"
   pointer "/data/0/items"
-collection items: Issue key (org, id) from issues()
+collection items: Issue key (org, id) from issues():
   {order}
   author from "/author/name"
   tag from "/labels/0"
-component Issues
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${{item.org}}-${{item.id}}`
+component Issues:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${{item.org}}-${{item.id}}`:
             text item.author
 "#
         )

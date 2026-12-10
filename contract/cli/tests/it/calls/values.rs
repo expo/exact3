@@ -2,7 +2,7 @@ use super::{boot, press, text_of};
 
 fn source(binding: &str, declarations: &str, view: &str) -> String {
     format!(
-        "shape Viewport\n  width: number\nfn pick(n: number): number = n + 1\ncomponent App\n  view\n    Child()\ncomponent Child\n  {binding}\n{declarations}  view\n{view}\ncomponent Frame\n  slot\n  view\n    children\ncomponent Label\n  props\n    value: string\n  view\n    text value testId=\"result\"\n"
+        "type Viewport = {{\n  width: number,\n}}\nfn pick(n: number) -> number = n + 1\ncomponent App\n  view\n    Child()\ncomponent Child\n  {binding}\n{declarations}  view\n{view}\ncomponent Frame\n  slot\n  view\n    children\ncomponent Label\n  props\n    value: string\n  view\n    text value testId=\"result\"\n"
     )
 }
 
@@ -14,10 +14,10 @@ fn value_props_and_injects_named_like_an_app_fn_leave_calls_intact() {
     let prop = "fn pick(n: number) -> number = n + 1\nfn other(n: number) -> number = n + 100\ncomponent App:\n  state other = 7\n  view:\n    Seg(pick=other)\ncomponent Seg:\n  props:\n    pick: number\n  view:\n    text `${pick(1)} ${pick}` testId=\"result\"\n";
     let inject = prop
         .replace(
-            "  view\n    Seg(pick=other)",
-            "  provide\n    pick = other\n  view\n    Seg()",
+            "  view:\n    Seg(pick=other)",
+            "  provide:\n    pick = other\n  view:\n    Seg()",
         )
-        .replace("  props\n", "  inject\n");
+        .replace("  props:\n", "  inject:\n");
     for source in [prop, &inject] {
         assert_eq!(text_of(&boot(source), "result"), "2 7");
     }
@@ -42,11 +42,11 @@ fn value_props_and_injects_preserve_calls_in_declarations_fills_and_actions() {
     let prop = include_str!("../../../../../semantics/corpus/components/value-prop-fn.contract");
     let inject = prop
         .replace(
-            "  action change()",
-            "  provide\n    min = lo\n    max = hi\n    value = v\n    pick = other\n  action change()",
+            "  action change():",
+            "  provide:\n    min = lo\n    max = hi\n    value = v\n    pick = other\n  action change():",
         )
         .replace("Child(min=lo, max=hi, value=v, pick=other)", "Child()")
-        .replace("component Child\n  props", "component Child\n  inject");
+        .replace("component Child:\n  props:", "component Child:\n  inject:");
     for source in [prop, &inject] {
         let mut r = boot(source);
         assert_eq!(text_of(&r, "fill"), "4 0 10 7");

@@ -290,22 +290,22 @@ fn source() -> String {
     );
     source = once(
         &source,
-        "  action remove(k: string)\n",
+        "  action remove(k: string):\n",
         concat!(
-            "  action removeTyped\n",
+            "  action removeTyped:\n",
             "    write notes.remove(draft)\n",
-            "  action typeKey(v: string)\n",
+            "  action typeKey(v: string):\n",
             "    typed = v\n",
-            "  action setTyped\n",
+            "  action setTyped:\n",
             "    write notes.set(typed, title=draft)\n",
-            "  action pair\n",
+            "  action pair:\n",
             "    write notes.add(Note(title=draft))\n",
             "    write notes.add(Note(title=`${draft}+`))\n",
-            "  action edgeAdd\n",
+            "  action edgeAdd:\n",
             "    write notes.add(Note(title=\"edge\"))\n",
-            "  action edgeTrap\n",
+            "  action edgeTrap:\n",
             "    count = range(1 / zero).length\n",
-            "  action remove(k: string)\n",
+            "  action remove(k: string):\n",
         ),
     );
     source = once(
@@ -321,8 +321,8 @@ fn source() -> String {
     );
     once(
         &source,
-        "estimated-item-height=48\n",
-        "estimated-item-height=48 reach-margin=\"100000px\" reachstart=edgeAdd reachend=edgeTrap testId=\"list\"\n",
+        "estimated-item-height=48:\n",
+        "estimated-item-height=48 reach-margin=\"100000px\" reachstart=edgeAdd reachend=edgeTrap testId=\"list\":\n",
     )
 }
 

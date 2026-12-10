@@ -23,11 +23,11 @@ use std::time::{Duration, Instant};
 const CONTRACT: &str = r#"
   resource score = compute(mode) as shape number else empty()
   resource label = label() as shape Label else empty()
-  action replace
+  action replace:
     mode = mode == "second" ? "last" : "second"
-  view
-    column
-      button press=replace testId="replace"
+  view:
+    column:
+      button press=replace testId="replace":
         text "Replace"
       text `Score: ${score}`
       text `Label: ${label.value}`
@@ -85,7 +85,7 @@ impl Fixture {
         fs::create_dir(&app).unwrap();
         fs::write(
             app.join("app.contract"),
-            format!("shape Label\n  value: string\n  ready: bool\n\ncomponent Calls\n  state mode = {mode:?}\n{CONTRACT}"),
+            format!("type Label = {{\n  value: string,\n  ready: bool,\n}}\n\ncomponent Calls:\n  state mode = {mode:?}\n{CONTRACT}"),
         )
         .unwrap();
         fs::write(
@@ -890,7 +890,7 @@ fn a_plan_enum_refuses_an_undeclared_string_before_javascript_runs() {
         let fixture = Fixture::new("first");
         fs::write(
             fixture.app.join("app.contract"),
-            format!("shape Label\n  value: string\n  ready: bool\n\ncomponent Calls\n  state mode: enum<\"first\", \"second\", \"last\"> = \"first\"\n{CONTRACT}"),
+            format!("type Label = {{\n  value: string,\n  ready: bool,\n}}\n\ncomponent Calls:\n  state mode: enum<\"first\", \"second\", \"last\"> = \"first\"\n{CONTRACT}"),
         ).unwrap();
         let (mut worker, answers) = worker(&fixture, options(mode)).unwrap();
         let reply = ask(&mut worker, &answers, 1, "compute", "undeclared");
@@ -1067,7 +1067,7 @@ fn selection(ambiguous: bool, bypass: bool) -> Result<(), String> {
         fs::remove_file(fixture.app.join("app.ts")).unwrap();
         fs::write(
             fixture.app.join("app.contract"),
-            "component Plain\n  view\n    text \"plain\"\n",
+            "component Plain:\n  view:\n    text \"plain\"\n",
         )
         .unwrap();
     }
@@ -1162,19 +1162,20 @@ fn process_collection(heading: &str, resource: &str) -> Fixture {
     fs::write(
         app.join("app.contract"),
         format!(
-            r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+            r#"type Note = {{
+  id: string,
+  title: string,
+}}
+collection notes: Note key id origin:
   order (id)
-component Calls
-{resource}  view
-    column
+component Calls:
+{resource}  view:
+    column:
 {heading}
-      if current(notes)
+      if current(notes):
         text "Collection open" testId="collection"
-      list virtualized=true height=192 estimated-item-height=48
-        for note in notes
+      list virtualized=true height=192 estimated-item-height=48:
+        for note in notes:
           text note.title height=48
 "#
         ),
@@ -1211,15 +1212,15 @@ component Calls:
   action save:
     write saved = notes.put(Note(id=key, title=title))
 "#;
-    const VIEW: &str = r#"  view
-    column
+    const VIEW: &str = r#"  view:
+    column:
       text title testId="heading"
-      if current(notes)
+      if current(notes):
         input value=key input=typeKey aria-label="Note key" testId="key"
         button "Save" press=save testId="save"
-      list virtualized=true height=384 estimated-item-height=48 testId="notes"
-        for note in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48 testId="notes":
+        for note in notes:
+          row height=48:
             text note.title testId=note.id
 "#;
     let fixture = Fixture::new("first");
@@ -1273,15 +1274,15 @@ component Calls:
     // Both reopens run the same timers. The seed also writes each retained row back unchanged.
     let reopen = format!(
         r#"  state ticks = 0
-  action tick
-    if {repeated}
+  action tick:
+    if {repeated}:
       write repeated = notes.put(Note(id=ticks.toString(), title="Module title"))
     ticks = ticks + 1
-  task replayRows when current(notes) && not pending(repeated) && ticks < {size} key=ticks
+  task replayRows when current(notes) && !pending(repeated) && ticks < {size} key=ticks:
     after(1, tick)
 "#
     );
-    let progress = r#"      if current(notes) && not pending(repeated)
+    let progress = r#"      if current(notes) && !pending(repeated):
         text ticks.toString() testId="reopen-ticks"
 "#;
     fs::write(&contract, [ACTIONS, &reopen, VIEW, progress].concat()).unwrap();

@@ -1,7 +1,7 @@
 {
   "order": 6,
   "row": {
-    "declarations": "  state @ = false\n  action edit@\n    @ = not @\n",
+    "declarations": "  state @ = false\n  action edit@\n    @ = !@\n",
     "name": "native-readonly",
     "post": "",
     "pre": "",

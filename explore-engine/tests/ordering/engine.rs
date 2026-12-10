@@ -398,8 +398,8 @@ fn a_change_opened_by_due_work_keeps_its_parents_place() {
 #[test]
 fn a_resize_change_keeps_its_key_after_an_earlier_timer_samples_later() {
     let plan = compile(&include_str!("resize.contract").replace(
-        "  view\n",
-        "  state timerAt = -1\n  action tick\n    timerAt = performanceNow()\n  task timer mount\n    after(3, tick)\n  view\n",
+        "  view:\n",
+        "  state timerAt = -1\n  action tick:\n    timerAt = performanceNow()\n  task timer mount:\n    after(3, tick)\n  view:\n",
     ));
     let mut probe = Probe::new(timed(&plan));
     let time = settable_clock(&mut probe.engine);
@@ -434,18 +434,18 @@ fn a_resize_change_keeps_its_key_after_an_earlier_timer_samples_later() {
 #[test]
 fn a_posted_change_uses_the_posts_arrival_key() {
     let plan = compile(&include_str!("timer.contract").replace(
-        "  view\n",
+        "  view:\n",
         r#"  state changeAt = -1
   state laterAt = -1
-  action changed
+  action changed:
     changeAt = performanceNow()
-  action later
+  action later:
     laterAt = performanceNow()
-  task changeAfterFirst when firstAt >= 0 key=1
+  task changeAfterFirst when firstAt >= 0 key=1:
     change(changed)
-  task laterAfterFirst when firstAt >= 0 key=1
+  task laterAfterFirst when firstAt >= 0 key=1:
     after(4, later)
-  view
+  view:
 "#,
     ));
     let mut probe = Probe::new(timed(&plan));
@@ -490,8 +490,8 @@ fn a_posted_change_uses_the_posts_arrival_key() {
 #[test]
 fn a_drained_press_can_spend_an_arm_before_the_carriers_wake() {
     let plan = compile(&include_str!("timer.contract").replace(
-        "  view\n",
-        "  state laterAt = -1\n  action later\n    laterAt = performanceNow()\n  task laterWake mount\n    after(9, later)\n  view\n",
+        "  view:\n",
+        "  state laterAt = -1\n  action later:\n    laterAt = performanceNow()\n  task laterWake mount:\n    after(9, later)\n  view:\n",
     ));
     let mut probe = Probe::new(timed(&plan));
     let time = settable_clock(&mut probe.engine);
@@ -517,7 +517,7 @@ fn a_drained_press_can_spend_an_arm_before_the_carriers_wake() {
 #[test]
 fn a_late_live_drive_coalesces_repeats_and_a_seek_visits_each_beat() {
     let plan = compile(
-        "component App\n  state count = 0\n  state at = -1\n  action tick\n    count = count + 1\n    at = performanceNow()\n  task pulse mount\n    every(5, tick)\n  view\n    text `${count}/${at}`\n",
+        "component App:\n  state count = 0\n  state at = -1\n  action tick:\n    count = count + 1\n    at = performanceNow()\n  task pulse mount:\n    every(5, tick)\n  view:\n    text `${count}/${at}`\n",
     );
     for live in [false, true] {
         let mut probe = Probe::new(timed(&plan));

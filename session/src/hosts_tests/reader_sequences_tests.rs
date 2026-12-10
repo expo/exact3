@@ -85,9 +85,10 @@ fn reader_a4_web_text_reads_retain_the_bound_value() {
 #[test]
 fn reader_a5_web_checkpoint_retains_the_request_body() {
     let source = format!(
-        r#"shape Reply
-  value: string
-source submit(value: string) as shape Reply
+        r#"type Reply = {{
+  value: string,
+}}
+source submit(value: string) -> Reply:
   url "https://fixture.example/pin"
   method "POST"
   body json

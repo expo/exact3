@@ -389,7 +389,7 @@ pub(crate) fn schedules() -> Vec<Schedule> {
             name: "branch",
             source: Box::new(|initial| {
                 head(initial)
-                    + "      view\n        for item in [\"a\", \"b\", \"c\"] key=item\n          if step == \"1\" or item == \"c\"\n            button press=pick(item) testId=`row-${item}`\n              text `${item} on`\n          else\n            button press=pick(item) testId=`row-${item}`\n              text `${item} off`\n"
+                    + "      view\n        for item in [\"a\", \"b\", \"c\"] key=item\n          if step == \"1\" || item == \"c\"\n            button press=pick(item) testId=`row-${item}`\n              text `${item} on`\n          else\n            button press=pick(item) testId=`row-${item}`\n              text `${item} off`\n"
             }),
             steps: walk(&[0, 1, 0, 2, 1, 1, 0]),
             press: "row-b",
@@ -415,7 +415,7 @@ pub(crate) fn schedules() -> Vec<Schedule> {
             source: Box::new(|initial| {
                 head(initial)
                     + &format!(
-                        "      view\n        for g in [\"g1\", \"g2\"] key=g\n          view\n            for n in (step == \"1\" ? [3, 1, 2] : step == \"2\" ? [2] : [1, 2, 3]) key=(step == \"8\" and n == 2 ? n / 0 : step == \"9\" and n == 3 ? 0 / 0 : n)\n              button press=pick(`${{g}}:${{n}}`) testId=`row-${{g}}-${{n}}`\n                text `${{g}}:${{n}}`\n",
+                        "      view\n        for g in [\"g1\", \"g2\"] key=g\n          view\n            for n in (step == \"1\" ? [3, 1, 2] : step == \"2\" ? [2] : [1, 2, 3]) key=(step == \"8\" && n == 2 ? n / 0 : step == \"9\" && n == 3 ? 0 / 0 : n)\n              button press=pick(`${{g}}:${{n}}`) testId=`row-${{g}}-${{n}}`\n                text `${{g}}:${{n}}`\n",
                     )
             }),
             steps: vec![
@@ -435,9 +435,9 @@ pub(crate) fn schedules() -> Vec<Schedule> {
         Schedule {
             name: "moved-then-changed",
             source: Box::new(|initial| {
-                let gone = "(step == \"2\" and (item == \"a\" or item == \"d\") or step == \"5\" and (item == \"e\" or item == \"d\"))";
+                let gone = "(step == \"2\" && (item == \"a\" || item == \"d\") || step == \"5\" && (item == \"e\" || item == \"d\"))";
                 head(initial)
-                    + &format!("      view width=80\n        for item in (step == \"0\" ? [\"a\", \"b\", \"c\", \"d\"] : step == \"3\" ? [\"b\", \"c\", \"d\"] : step == \"4\" or step == \"5\" ? [\"e\", \"b\", \"c\", \"d\"] : [\"d\", \"b\", \"c\", \"a\"]) key=item\n          view\n            button press=pick(item) testId=`row-${{item}}`\n              text item\n            text ({gone} ? \"\" : item)\n            text ({gone} ? \"\" : `${{item}}.`)\n")
+                    + &format!("      view width=80\n        for item in (step == \"0\" ? [\"a\", \"b\", \"c\", \"d\"] : step == \"3\" ? [\"b\", \"c\", \"d\"] : step == \"4\" || step == \"5\" ? [\"e\", \"b\", \"c\", \"d\"] : [\"d\", \"b\", \"c\", \"a\"]) key=item\n          view\n            button press=pick(item) testId=`row-${{item}}`\n              text item\n            text ({gone} ? \"\" : item)\n            text ({gone} ? \"\" : `${{item}}.`)\n")
             }),
             steps: walk(&[0, 1, 2, 1, 3, 4, 5, 4, 5, 0]),
             press: "row-a",
@@ -449,7 +449,7 @@ pub(crate) fn schedules() -> Vec<Schedule> {
         Schedule {
             name: "moved-and-widened",
             source: Box::new(|initial| {
-                let wide = "(step == \"2\" and (item == \"a\" or item == \"d\"))";
+                let wide = "(step == \"2\" && (item == \"a\" || item == \"d\"))";
                 head(initial)
                     + &format!("      column align-items=\"start\"\n        for item in (step == \"0\" ? [\"a\", \"b\", \"c\", \"d\"] : [\"d\", \"b\", \"c\", \"a\"]) key=item\n          button press=pick(item) testId=`row-${{item}}`\n            text ({wide} ? `${{item}}${{item}}${{item}}` : item)\n")
             }),
@@ -476,7 +476,7 @@ pub(crate) fn schedules() -> Vec<Schedule> {
             name: "wrap",
             source: Box::new(|initial| {
                 head(initial)
-                    + "      scroll height=60 width=80 testId=\"port\"\n        for item in [\"a\", \"b\", \"c\", \"d\"] key=item\n          button press=pick(item) testId=`row-${item}` aria-label=(step == \"1\" and item == \"b\" ? \"b, now a long label\" : item)\n            text (step == \"1\" and item == \"b\" ? \"b grows until it wraps\" : item)\n"
+                    + "      scroll height=60 width=80 testId=\"port\"\n        for item in [\"a\", \"b\", \"c\", \"d\"] key=item\n          button press=pick(item) testId=`row-${item}` aria-label=(step == \"1\" && item == \"b\" ? \"b, now a long label\" : item)\n            text (step == \"1\" && item == \"b\" ? \"b grows until it wraps\" : item)\n"
             }),
             steps: walk(&[0, 1, 0, 1, 2, 1]),
             press: "row-c",

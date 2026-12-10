@@ -24,7 +24,7 @@
 # The shared route continuation changes the address carried by these cold documents.
 # Cold name guards trim form and live. The product patterns add only the href helper.
 # Cold slot layouts trim unused state. A decoded product query can supply a fragment.
-"404.html" = { raw = 1527, brotli = 382, closure_raw = 1527, closure_brotli = 382, script = 0, script_brotli = 0 }
+"404.html" = { raw = 1174, brotli = 378, closure_raw = 1174, closure_brotli = 378, script = 0, script_brotli = 0 }
 # The continuation address counts the entry cleanup from 049ceb3e and the request delivery cut.
 # Timer handoff or its continuation address changes this reading.
 # The continuation address adds 30 Brotli bytes to the inline script while the document keeps its size.
@@ -36,8 +36,9 @@
 # The import map names the continuation, which now leads with its template manifest, and the
 # indexed press loader by new addresses; the document keeps its raw size: Brotli +16.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30; Brotli does not grow.
-"counter/index.html" = { raw = 4237, brotli = 1490, closure_raw = 6477, closure_brotli = 2610, script = 4565, script_brotli = 2146 }
-"docs/index.html" = { raw = 33310, brotli = 9144, closure_raw = 33625, closure_brotli = 9321, script = 0, script_brotli = 0 }
+# CSS hoisting, intrinsic image sizing, content-hashed assets, and updated continuation address (#228, #256): raw -224, brotli +23.
+"counter/index.html" = { raw = 4013, brotli = 1513, closure_raw = 8121, closure_brotli = 3309, script = 6484, script_brotli = 2844 }
+"docs/index.html" = { raw = 32552, brotli = 9198, closure_raw = 32867, closure_brotli = 9375, script = 0, script_brotli = 0 }
 # The continuation address counts the entry cleanup from 049ceb3e and the request delivery cut.
 # The new address adds 13 Brotli bytes to this document. The app closure saves 133.
 # Timer handoff or its continuation address changes this reading.
@@ -49,7 +50,7 @@
 # The boot imports chunks by bare specifiers its import map resolves and authenticates, and takes no navigation before the document is parsed: raw +499, Brotli +18, closure Brotli +18, script +465, script Brotli +334 (the map is compressed as its own script).
 # The press loader is one module the app's documents share, imported once the document is parsed; the document holds its import and row: raw -1864, Brotli -552, closure raw +376, closure Brotli +584, script +376, script Brotli +248.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30; Brotli does not grow.
-"form/index.html" = { raw = 18566, brotli = 4941, closure_raw = 20806, closure_brotli = 6077, script = 18780, script_brotli = 5682 }
+"form/index.html" = { raw = 19459, brotli = 5550, closure_raw = 23567, closure_brotli = 7346, script = 21784, script_brotli = 6950 }
 # The shorter continuation has a new address after omitting request delivery. The address still selects entry cleanup (049ceb3e).
 # Timer handoff or its continuation address changes this reading.
 # The cold door checks navigation and its precommit controller before registering.
@@ -62,9 +63,9 @@
 # The press loader is one module the app's documents share, imported once the document is parsed; the document holds its import and row: raw -1864, Brotli -575, closure raw +376, closure Brotli +561, script +376, script Brotli +268.
 # The press loader declares the continuation it opens first, so it has a new address; raw size is unchanged: Brotli +1.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30, Brotli +9.
-"head/10.html" = { raw = 21625, brotli = 5823, closure_raw = 24180, closure_brotli = 7126, script = 21129, script_brotli = 6480 }
-"head/11.html" = { raw = 2622, brotli = 598, closure_raw = 2622, closure_brotli = 598, script = 0, script_brotli = 0 }
-"head/12.html" = { raw = 2854, brotli = 621, closure_raw = 2854, closure_brotli = 621, script = 0, script_brotli = 0 }
+"head/10.html" = { raw = 21622, brotli = 6289, closure_raw = 26045, closure_brotli = 8262, script = 23305, script_brotli = 7634 }
+"head/11.html" = { raw = 2394, brotli = 652, closure_raw = 2394, closure_brotli = 652, script = 0, script_brotli = 0 }
+"head/12.html" = { raw = 2626, brotli = 680, closure_raw = 2626, closure_brotli = 680, script = 0, script_brotli = 0 }
 # The continuation address compresses to fewer script bytes after the request delivery cut.
 # Timer handoff or its continuation address changes this reading.
 # The continuation address adds one Brotli byte to the paper lamp document.
@@ -74,7 +75,7 @@
 # The boot imports chunks by bare specifiers its import map resolves and authenticates, and takes no navigation before the document is parsed: raw +742, Brotli +62, closure Brotli +62, script +708, script Brotli +357 (the map is compressed as its own script).
 # The press loader is one module the app's documents share, imported once the document is parsed; the document holds its import and row: raw -1864, Brotli -565, closure raw +376, closure Brotli +571, script +376, script Brotli +268.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30; Brotli does not grow.
-"head/13.html" = { raw = 21640, brotli = 5848, closure_raw = 24195, closure_brotli = 7161, script = 21129, script_brotli = 6480 }
+"head/13.html" = { raw = 21637, brotli = 6300, closure_raw = 26060, closure_brotli = 8273, script = 23305, script_brotli = 7634 }
 # The continuation address compresses to fewer script bytes after the request delivery cut.
 # Timer handoff or its continuation address changes this reading.
 # The cold door checks navigation and its precommit controller before registering.
@@ -85,7 +86,7 @@
 # The continuation and the indexed press loader have new addresses; raw size is unchanged.
 # The press loader declares the continuation it opens first, so it has a new address; raw size is unchanged: Brotli +4.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30, Brotli +7.
-"head/14.html" = { raw = 21638, brotli = 5844, closure_raw = 24193, closure_brotli = 7131, script = 21129, script_brotli = 6480 }
+"head/14.html" = { raw = 21635, brotli = 6327, closure_raw = 26058, closure_brotli = 8300, script = 23305, script_brotli = 7634 }
 # The compressed closure includes the continuation address for entry cleanup (049ceb3e) with request delivery omitted.
 # Timer handoff or its continuation address changes this reading.
 # The cold door checks navigation and its precommit controller before registering.
@@ -95,8 +96,8 @@
 # The press loader is one module the app's documents share, imported once the document is parsed; the document holds its import and row: raw -1864, Brotli -560, closure raw +376, closure Brotli +576, script +376, script Brotli +268.
 # The continuation and the indexed press loader have new addresses; raw size is unchanged.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30, Brotli +13.
-"head/15.html" = { raw = 21639, brotli = 5832, closure_raw = 24194, closure_brotli = 7130, script = 21129, script_brotli = 6480 }
-"head/16.html" = { raw = 2385, brotli = 579, closure_raw = 2385, closure_brotli = 579, script = 0, script_brotli = 0 }
+"head/15.html" = { raw = 21636, brotli = 6307, closure_raw = 26059, closure_brotli = 8280, script = 23305, script_brotli = 7634 }
+"head/16.html" = { raw = 2157, brotli = 613, closure_raw = 2157, closure_brotli = 613, script = 0, script_brotli = 0 }
 # The continuation address compresses to fewer script bytes after the request delivery cut.
 # Timer handoff or its continuation address changes this reading.
 # The cold door checks navigation and its precommit controller before registering.
@@ -105,7 +106,7 @@
 # The boot imports chunks by bare specifiers its import map resolves and authenticates, and takes no navigation before the document is parsed: raw +742, Brotli +31, closure Brotli +31, script +708, script Brotli +357 (the map is compressed as its own script).
 # The press loader is one module the app's documents share, imported once the document is parsed; the document holds its import and row: raw -1864, Brotli -561, closure raw +376, closure Brotli +575, script +376, script Brotli +268.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30, Brotli +20.
-"head/8.html" = { raw = 21621, brotli = 5830, closure_raw = 24176, closure_brotli = 7123, script = 21129, script_brotli = 6480 }
+"head/8.html" = { raw = 21618, brotli = 6296, closure_raw = 26041, closure_brotli = 8269, script = 23305, script_brotli = 7634 }
 # The continuation address compresses to fewer script bytes after the request delivery cut.
 # Timer handoff or its continuation address changes this reading.
 # The cold door checks navigation and its precommit controller before registering.
@@ -115,8 +116,8 @@
 # The boot imports chunks by bare specifiers its import map resolves and authenticates, and takes no navigation before the document is parsed: raw +742, Brotli +28, closure Brotli +28, script +708, script Brotli +357 (the map is compressed as its own script).
 # The press loader is one module the app's documents share, imported once the document is parsed; the document holds its import and row: raw -1864, Brotli -540, closure raw +376, closure Brotli +596, script +376, script Brotli +268.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30; Brotli does not grow.
-"head/9.html" = { raw = 21622, brotli = 5828, closure_raw = 24177, closure_brotli = 7141, script = 21129, script_brotli = 6480 }
-"index.html" = { raw = 1964, brotli = 543, closure_raw = 2472, closure_brotli = 815, script = 0, script_brotli = 0 }
+"head/9.html" = { raw = 21619, brotli = 6303, closure_raw = 26042, closure_brotli = 8276, script = 23305, script_brotli = 7634 }
+"index.html" = { raw = 1739, brotli = 623, closure_raw = 2247, closure_brotli = 895, script = 0, script_brotli = 0 }
 # The shorter continuation has a new address after omitting request delivery. It retains the live timer and entry cleanup (049ceb3e).
 # Timer handoff or its continuation address changes this reading.
 # The cold door checks navigation and its precommit controller before registering.
@@ -128,8 +129,8 @@
 # The press loader is one module the app's documents share, imported once the document is parsed; the document holds its import and row: raw -1864, Brotli -570, closure raw +376, closure Brotli +566, script +376, script Brotli +256.
 # The press loader declares the continuation it opens first, so it has a new address; raw size is unchanged: Brotli +6.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30, Brotli +5.
-"live/index.html" = { raw = 15029, brotli = 4166, closure_raw = 17269, closure_brotli = 5291, script = 15152, script_brotli = 4920 }
-"products/index.html" = { raw = 3042, brotli = 642, closure_raw = 3042, closure_brotli = 642, script = 0, script_brotli = 0 }
+"live/index.html" = { raw = 14991, brotli = 4515, closure_raw = 19099, closure_brotli = 6311, script = 17250, script_brotli = 5922 }
+"products/index.html" = { raw = 2814, brotli = 703, closure_raw = 2814, closure_brotli = 703, script = 0, script_brotli = 0 }
 # The document links the continuation that guards corrective writes and carries pending arrival work.
 # Timer handoff or its continuation address changes this reading.
 # The cold door checks navigation and its precommit controller before registering.
@@ -140,7 +141,7 @@
 # The boot imports chunks by bare specifiers its import map resolves and authenticates, and takes no navigation before the document is parsed: raw +742, Brotli +47, closure Brotli +47, script +708, script Brotli +353 (the map is compressed as its own script).
 # The press loader is one module the app's documents share, imported once the document is parsed; the document holds its import and row: raw -1864, Brotli -550, closure raw +376, closure Brotli +586, script +376, script Brotli +285.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30, Brotli +8.
-"routes/3.html" = { raw = 22105, brotli = 5611, closure_raw = 24345, closure_brotli = 6739, script = 21252, script_brotli = 6268 }
+"routes/3.html" = { raw = 21936, brotli = 6075, closure_raw = 26044, closure_brotli = 7871, script = 23230, script_brotli = 7372 }
 # Timer handoff or its continuation address changes this reading.
 # The cold door checks navigation and its precommit controller before registering.
 # The request door uses its Navigation API guard and names the continuation with composition settlement.
@@ -149,4 +150,4 @@
 # The boot imports chunks by bare specifiers its import map resolves and authenticates, and takes no navigation before the document is parsed: raw +742, Brotli +32, closure Brotli +32, script +708, script Brotli +357 (the map is compressed as its own script).
 # The press loader is one module the app's documents share, imported once the document is parsed; the document holds its import and row: raw -1864, Brotli -537, closure raw +376, closure Brotli +599, script +376, script Brotli +268.
 # Each boot that opens the press loader declares its address first, where the host binds it to the envelope: raw +30, closure raw +30, script +30; Brotli does not grow.
-"routes/4.html" = { raw = 20787, brotli = 5679, closure_raw = 23027, closure_brotli = 6815, script = 21129, script_brotli = 6480 }
+"routes/4.html" = { raw = 20850, brotli = 6142, closure_raw = 25273, closure_brotli = 8115, script = 23305, script_brotli = 7634 }

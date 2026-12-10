@@ -161,14 +161,14 @@ fn manifest_finalization_keeps_collection_paging() {
 #[test]
 fn the_development_entry_refuses_an_app_with_no_collection() {
     let plain = NOTES
-        .replace("collection notes: Note key id origin\n  order (id)\n", "")
+        .replace("collection notes: Note key id origin:\n  order (id)\n", "")
         .replace(
             "    write notes.add(Note(title=draft))\n",
             "    draft = \"\"\n",
         )
         .replace(
-            "        for n in notes\n",
-            "        for n in [Note(id=\"a\", title=\"a\")] key=n.id\n",
+            "        for n in notes:\n",
+            "        for n in [Note(id=\"a\", title=\"a\")] key=n.id:\n",
         );
     let app = App::new("plain", &plain);
     contract::compile_path_mapped(&app.path()).expect("an ordinary app compiles");

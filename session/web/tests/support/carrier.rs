@@ -592,7 +592,7 @@ fn input_admission_refuses_the_hidden_control_seed() {
     let app = scratch.path();
     std::fs::write(
         app.join("app.json"),
-        r#"{"name":"Inputs","app":{"id":"input-admission","name":"Inputs"}}"#,
+        r#"{"name":"Inputs","app":{"id":"com.example.input-admission","name":"Inputs"}}"#,
     )
     .unwrap();
     let source = include_str!("native-input.contract");

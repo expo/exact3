@@ -4,19 +4,19 @@ use exact_engine_api::{Answered, ClockFiring, Question};
 #[test]
 fn reader_future_arrival_cannot_drive_timers_past_live_time() {
     let plan = compile(
-        r#"component App
+        r#"component App:
   state count = 0
   state tickAt = -1
   state pressAt = -1
-  action tick
+  action tick:
     count = count + 1
     tickAt = performanceNow()
-  action press
+  action press:
     pressAt = performanceNow()
-  task pulse mount
+  task pulse mount:
     every(5, tick)
-  view
-    column
+  view:
+    column:
       button "first" press=press
       text `${count}/${tickAt}/${pressAt}`
 "#,
@@ -71,19 +71,19 @@ fn reader_future_arrival_cannot_drive_timers_past_live_time() {
     probe.replay_journal(&plan);
 }
 
-const CANCEL: &str = r#"component App
+const CANCEL: &str = r#"component App:
   state enabled = true
   state count = 0
-  action cancel
+  action cancel:
     enabled = false
-  action noop
+  action noop:
     enabled = enabled
-  action tick
+  action tick:
     count = count + 1
-  task alarm when enabled key=1
+  task alarm when enabled key=1:
     after(5, tick)
-  view
-    column
+  view:
+    column:
       button "first" testId="first" press=cancel
       button "second" press=noop
       button "third" press=noop
@@ -151,19 +151,20 @@ fn poll_plan(http: bool) -> Plan {
     };
     let answer = if http { "/${answer}" } else { "" };
     let source = format!(
-        r#"shape Reading
-  timestamp: number
-  sequence: number
-  samples: number[]
-  dropped: number
-  interrupted: bool
-{http_source}component App
+        r#"type Reading = {{
+  timestamp: number,
+  sequence: number,
+  samples: number[],
+  dropped: number,
+  interrupted: bool,
+}}
+{http_source}component App:
   state copied = -1
   resource reading = readClock() as shape Reading else empty()
-{http_resource}  action copy
+{http_resource}  action copy:
     copied = reading.timestamp
-  view
-    column
+  view:
+    column:
       button "first" press=copy
       text `${{reading.timestamp}}/${{copied}}{answer}`
 "#
@@ -258,12 +259,12 @@ fn a_rekeying_change_lets_its_cancelling_press_run() {
 fn rekeying_plan(rows: usize) -> Plan {
     let mut source = CANCEL
         .replace(
-            "  action tick\n",
-            "  state bit = false\n  action tick\n    bit = !bit\n",
+            "  action tick:\n",
+            "  state bit = false\n  action tick:\n    bit = !bit\n",
         )
-        .replace("key=1\n    after(5, tick)", "key=1\n    change(tick)");
+        .replace("key=1:\n    after(5, tick)", "key=1:\n    change(tick)");
     source.push_str(&format!(
-        "      for row in range({rows}) key=row\n        text `${{row}}`\n"
+        "      for row in range({rows}) key=row:\n        text `${{row}}`\n"
     ));
     let plan = compile(&source);
     let bit = plan

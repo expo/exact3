@@ -220,21 +220,21 @@ const sensitiveTabDraft = mounted => async page => {
   return {mounted,draft};
 };
 const betweenPanels = once(draftSource, visitMount, visitMount.split('\n').map((line, i) =>
-  i === 0 ? line + '\n        for panel in ["left", "right"] key=panel' : '  ' + line).join('\n'));
+  i === 0 ? line + '\n        for panel in ["left", "right"] key=panel:' : '  ' + line).join('\n'));
 const insidePanels = once(draftSource, draftMount,
-  '            for panel in ["left", "right"] key=panel\n  ' + draftMount);
-const guardedStack = once(once(draftSource, 'component Fixture\n',
-  'component Fixture\n  state showEditor = true\n'), visitMount, [
-    '      if showEditor',
-    '        for e in stack(nav) key=e.id',
+  '            for panel in ["left", "right"] key=panel:\n  ' + draftMount);
+const guardedStack = once(once(draftSource, 'component Fixture:\n',
+  'component Fixture:\n  state showEditor = true\n'), visitMount, [
+    '      if showEditor:',
+    '        for e in stack(nav) key=e.id:',
     ...visitMount.split('\n').slice(2),
   ].join('\n'));
 const renumbered = once(draftSource, visitMount,
-  '      if count == 0\n        text "New decoration"\n' + visitMount);
+  '      if count == 0:\n        text "New decoration"\n' + visitMount);
 const renumberedState = once(renumbered, '        text "New decoration"', '        Decoration()') +
-  'component Decoration\n  state decoration = "New decoration"\n  view\n    text decoration\n';
+  'component Decoration:\n  state decoration = "New decoration"\n  view:\n    text decoration\n';
 const movedDraft = once(draftSource, draftMount,
-  '            if e.name == "b"\n  ' + draftMount);
+  '            if e.name == "b":\n  ' + draftMount);
 
 async function repeatedEditors(page) {
   await press(page, 'pushA');
@@ -537,20 +537,20 @@ export function ancestorPassword(event, fieldHandler, owner = 'visit', multiple 
   const source = contract([['home', '/'], ['a', '/a', 'home']], owner === 'visit' ? 'expanded' : 'scalar',
     owner === 'visit' ? redoDraft : redoScalar, true);
   const component = `  state captured = ""
-  action remember(value: string)
+  action remember(value: string):
     captured = captured + "${event}:" + value
-  action ownInput(value: string)
+  action ownInput(value: string):
     count = count + value.length
-` + (multiple ? '  action ignore\n    captured = captured\n' : '');
-  const field = `    column ${event === 'composition' ? 'input' : event}=remember${multiple ? ' focus=ignore' : ''}
+` + (multiple ? '  action ignore:\n    captured = captured\n' : '');
+  const field = `    column ${event === 'composition' ? 'input' : event}=remember${multiple ? ' focus=ignore' : ''}:
       input type="password"${fieldHandler ? ' input=ownInput' : ''} aria-label="Password" testId="nested-password"
       text captured testId="captured"
 `;
-  if (owner === 'root') return once(once(source, '  action bump\n',
-    component + '  action bump\n'), '      h1 "Route"\n', '      h1 "Route"\n' +
+  if (owner === 'root') return once(once(source, '  action bump:\n',
+    component + '  action bump:\n'), '      h1 "Route"\n', '      h1 "Route"\n' +
     field.split('\n').filter(Boolean).map(line => '  ' + line + '\n').join(''));
-  return once(source, '  view\n    input value=draft input=edit aria-label="Draft" testId="draft"\n',
-    component.replace('    count = count + value.length', '    draft = value') + '  view\n' + field);
+  return once(source, '  view:\n    input value=draft input=edit aria-label="Draft" testId="draft"\n',
+    component.replace('    count = count + value.length', '    draft = value') + '  view:\n' + field);
 }
 
 async function assertValueFree(page, values, departure = true) {
@@ -652,36 +652,35 @@ async function visitPrivacy(page) {
 
 function privateInitializer(url) {
   const source = contract(SHOP, 'expanded', redoDraft, true);
-  return once(once(source, 'component Fixture\n', `shape Answer
-  value: string
-source read() as shape Answer
+  return once(once(source, 'component Fixture:\n', `type Answer = { value: string }
+source read() -> Answer:
   url "${url}"
-component Fixture
+component Fixture:
   state password = ""
-  action enter(value: string)
+  action enter(value: string):
     password = value
   resource answer = read() when password != "" as shape Answer else empty()
 `), `            Draft()
-component Draft
+component Draft:
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
+  view:
     input value=draft input=edit aria-label="Draft" testId="draft"
-`, `            if e.name == "a"
+`, `            if e.name == "a":
               Draft(seed=password, reply=answer.value)
       input type="password" value=password input=enter aria-label="Password" testId="root-password"
       text answer.value testId="reply"
-component Draft
-  props
+component Draft:
+  props:
     seed: string
     reply: string
   state draft = seed
   state fromOwn = "own:" + draft
   state fromReply = reply
   state ordinary = "public"
-  view
-    column
+  view:
+    column:
       input value=draft aria-label="Draft" testId="draft"
       text fromOwn testId="from-own"
       text fromReply testId="from-reply"

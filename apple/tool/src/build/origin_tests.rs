@@ -107,10 +107,10 @@ fn refuse_publication(source: &Path, declaration: &Path, at: (usize, usize), exp
 fn notebook_admits_its_origin_envelope_for_apple_selection() {
     let app = root().join("apps/notebook");
     let source = app.join("app.contract");
-    refuse_publication(&source, &source, (10, 1), STORE_LINK);
+    refuse_publication(&source, &source, (11, 1), STORE_LINK);
     let error = build_app(OPTIONS, "notebook").unwrap_err();
     assert_eq!(error.class(), exact_diag::Class::Finding);
-    refuse(error, &source, (10, 1), STORE_LINK);
+    refuse(error, &source, (11, 1), STORE_LINK);
     let contract::PortCompiled::Collection(compiled) =
         contract::compile_path_ported(&source).unwrap()
     else {
@@ -135,7 +135,7 @@ fn notebook_admits_its_origin_envelope_for_apple_selection() {
 fn another_origin_declaration_names_the_one_qualified_product() {
     let app = App::new("other-origin", &ORIGIN.replace("notes", "journal"));
     let source = app.source();
-    refuse_publication(&source, &source, (4, 1), STORE_LINK);
+    refuse_publication(&source, &source, (5, 1), STORE_LINK);
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn a_served_collection_names_the_missing_apple_carrier() {
     refuse_publication(
         &source,
         &source,
-        (6, 1),
+        (7, 1),
         "Apple builds do not yet carry the served collection `items`.",
     );
 }
@@ -290,7 +290,7 @@ fn a_collection_refusal_points_to_its_imported_declaration() {
     );
     let declaration = app.0.join("rows.contract");
     fs::write(&declaration, ORIGIN).unwrap();
-    refuse_publication(&app.source(), &declaration, (4, 1), STORE_LINK);
+    refuse_publication(&app.source(), &declaration, (5, 1), STORE_LINK);
 }
 
 #[test]
@@ -302,18 +302,18 @@ fn a_resident_app_source_refuses_its_collection_before_publication() {
     refuse(
         resident::Resident::preflight("origin", &app.0).unwrap_err(),
         &source,
-        (4, 1),
+        (5, 1),
         expected,
     );
     let error = build_resident_from("origin", &out, &source).err().unwrap();
-    refuse(error, &source, (4, 1), expected);
+    refuse(error, &source, (5, 1), expected);
     assert!(!out.exists());
 }
 
 fn canvas_source() -> String {
     ORIGIN.replace(
-        "    column\n",
-        "    column\n      canvas surface=rectangle(36, \"#d02020\") width=160 height=32\n",
+        "    column:\n",
+        "    column:\n      canvas surface=rectangle(36, \"#d02020\") width=160 height=32\n",
     )
 }
 
@@ -321,7 +321,7 @@ fn canvas_source() -> String {
 fn a_canvas_control_without_a_data_crate_admits_its_origin_collection() {
     let app = App::new("canvas-control", &canvas_source());
     let source = app.source();
-    refuse_publication(&source, &source, (4, 1), STORE_LINK);
+    refuse_publication(&source, &source, (5, 1), STORE_LINK);
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn a_canvas_product_refuses_its_collection_before_drawing() {
     refuse_publication(
         &source,
         &source,
-        (4, 1),
+        (5, 1),
         "Apple Canvas products do not yet carry the collection `notes`.",
     );
 }
@@ -362,7 +362,7 @@ fn the_incremental_core_product_refuses_its_collection_before_linking() {
         refuse(
             error,
             &source,
-            (4, 1),
+            (5, 1),
             "The Apple incremental-core product does not yet carry the collection `notes`.",
         );
     }
@@ -373,8 +373,8 @@ fn the_compiler_refuses_a_second_collection_before_apple_selection() {
     let app = App::new(
         "multiple",
         &ORIGIN.replace(
-            "component App",
-            "collection archived: Note key id origin\n  order (id)\ncomponent App",
+            "component App:",
+            "collection archived: Note key id origin:\n  order (id)\ncomponent App:",
         ),
     );
     let source = app.source();
@@ -384,7 +384,7 @@ fn the_compiler_refuses_a_second_collection_before_apple_selection() {
     let error = &errors[0];
     assert_eq!(error.id, "type-collection-count");
     assert_eq!(error.file.as_deref(), Some(source.as_path()));
-    assert_eq!((error.span.line, error.span.col), (6, 1));
+    assert_eq!((error.span.line, error.span.col), (7, 1));
     assert!(error.message.contains("`notes`") && error.message.contains("`archived`"));
     let actual = build_preparing(OPTIONS, &source, no_catalogue)
         .unwrap_err()
@@ -564,10 +564,10 @@ fn a_timer_without_an_elapsed_read_selects_the_clocked_opener() -> Result<()> {
     use exact_engine_origin::{reads_elapsed_clock, ClockEntries};
     let notebook = root().join("apps/notebook/app.contract");
     let source = fs::read_to_string(&notebook).unwrap();
-    let (read, view) = (" + performanceNow()", "  view\n");
+    let (read, view) = (" + performanceNow()", "  view:\n");
     assert_eq!(source.matches(read).count(), 2);
     assert_eq!(source.matches(view).count(), 1);
-    let timer = "  task closeSoon when opened != \"\" key=opened\n    after(250, done)\n  view\n";
+    let timer = "  task closeSoon when opened != \"\" key=opened:\n    after(250, done)\n  view:\n";
     let app = App::new("timer-only", &source.replace(read, "").replace(view, timer));
     fs::copy(notebook.with_file_name("app.json"), app.0.join("app.json")).unwrap();
     let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();

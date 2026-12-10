@@ -113,7 +113,7 @@ impl DataSource for HomeAnswers {
 fn rust_bake_refuses_reordered_same_type_caltrain_fields() {
     let bake = |fields| {
         let source = format!(
-            "shape Location\n{fields}\n\ncomponent App\n  resource location = defaultLocation() as shape Location\n  view\n    text location.lat.toString() testId=\"latitude\"\n"
+            "type Location = {{\n{fields}\n}}\n\ncomponent App:\n  resource location = defaultLocation() as shape Location\n  view:\n    text location.lat.toString() testId=\"latitude\"\n"
         );
         let plan = contract::compile(&source).unwrap();
         let entry = exact_static_web::RustBakeEntry::new(&plan).unwrap();
@@ -150,9 +150,9 @@ fn rust_bake_refuses_reordered_same_type_caltrain_fields() {
             .unwrap()
             .to_owned()
     };
-    let control = latitude(bake("  lat: number\n  lon: number").unwrap());
+    let control = latitude(bake("  lat: number,\n  lon: number,").unwrap());
     assert_eq!(control, "37.3947");
-    match bake("  lon: number\n  lat: number") {
+    match bake("  lon: number,\n  lat: number,") {
         Ok(plan) => panic!(
             "the reordered Rust bake was accepted, and latitude rendered {} (control: {control})",
             latitude(plan)
@@ -187,7 +187,11 @@ pub(super) fn reordered_publication_is_refused(app: &Path, work: &Path) {
     assert_eq!(authored.matches(order).count(), 1);
     fs::write(
         &entry,
-        authored.replacen(order, "shape Location\n  lon: number\n  lat: number", 1),
+        authored.replacen(
+            order,
+            "type Location = {\n  lon: number,\n  lat: number,\n}",
+            1,
+        ),
     )
     .unwrap();
     for (mode, development) in [("release", false), ("development", true)] {
@@ -235,13 +239,13 @@ fn rust_bake_checks_names_in_lists_and_nested_records() {
     ] {
         let compile = |fields| {
             contract::compile(&format!(
-                "shape Location\n{fields}\nshape Reply\n  point: Location\n\ncomponent App\n  resource locations = getLocations() as shape {shape}\n  view\n    text {selection}.toString() testId=\"latitude\"\n"
+                "type Location = {{\n{fields}\n}}\ntype Reply = {{ point: Location }}\n\ncomponent App:\n  resource locations = getLocations() as shape {shape}\n  view:\n    text {selection}.toString() testId=\"latitude\"\n"
             )).unwrap()
         };
         let mut orders = outer_orders;
         orders.push(&["lat", "lon"]);
         let answer = named(value.clone(), &orders);
-        let correct = compile("  lat: number\n  lon: number");
+        let correct = compile("  lat: number,\n  lon: number,");
         let entry = exact_static_web::RustBakeEntry::new(&correct).unwrap();
         let baked = entry.evaluate(|_| Ok(answer.clone())).unwrap();
         let folded = entry.fold(baked).unwrap();
@@ -254,8 +258,11 @@ fn rust_bake_checks_names_in_lists_and_nested_records() {
             "unnamed positional records"
         );
         for (fields, expected) in [
-            ("  lon: number\n  lat: number", "[\"lon\", \"lat\"]"),
-            ("  lat: number\n  renamed: number", "[\"lat\", \"renamed\"]"),
+            ("  lon: number,\n  lat: number,", "[\"lon\", \"lat\"]"),
+            (
+                "  lat: number,\n  renamed: number,",
+                "[\"lat\", \"renamed\"]",
+            ),
         ] {
             let compiled = compile(fields);
             let entry = exact_static_web::RustBakeEntry::new(&compiled).unwrap();

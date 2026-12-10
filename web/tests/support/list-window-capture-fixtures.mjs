@@ -24,25 +24,25 @@ export function captureSource(source, selection) {
     source = once(source, '(position == -1 ? 72 : 128)', '(position == -99 ? 40 : 40.5)');
   }
   if (selection === '-capture-entries' || selection === '-capture-shared') {
-    source = once(source, '  action fill', '  state reversed = false\n  action reverse\n    reversed = not reversed\n  action fill');
-    source = once(source, '          row height=40', [
-      '          row height=40',
-      '            link href="#later" testId="later"',
+    source = once(source, '  action fill', '  state reversed = false\n  action reverse:\n    reversed = !reversed\n  action fill');
+    source = once(source, '          row height=40:', [
+      '          row height=40:',
+      '            link href="#later" testId="later":',
       '              text "Later"',
-      '            button press=reverse testId="reverse"',
+      '            button press=reverse testId="reverse":',
       '              text "Reverse"',
     ].join('\n'));
-    source = once(source, '            for position in ' + rows + ' key=position - prepended',
-      '            for position in range(count).map(i => reversed ? count - i - 1 : i) key=position');
+    source = once(source, '            for position in ' + rows + ' key=position - prepended:',
+      '            for position in range(count).map(i => reversed ? count - i - 1 : i) key=position:');
     if (selection === '-capture-shared') {
       source = once(source, '  detail "/detail"', '  detail "/detail"\n  again "/again"');
-      source = once(source, '      else\n        column', '      if top(nav).name != "detail"\n        column');
-      source = once(source, '          row height=40', '          row height=40\n            link href="/again" testId="again"\n              text "Again"');
+      source = once(source, '      else:\n        column:', '      if top(nav).name != "detail":\n        column:');
+      source = once(source, '          row height=40:', '          row height=40:\n            link href="/again" testId="again":\n              text "Again"');
     }
   }
   if (selection === '-capture-width') {
-    source = once(source, 'component App\n', [
-      'shape Metrics', '  width: number', 'component App',
+    source = once(source, 'component App:\n', [
+      'type Metrics = { width: number }', 'component App:',
       '  resource metrics = exactViewport() as shape Metrics', '',
     ].join('\n'));
     source = once(source, '(position == -1 ? 72 : 128)', '(metrics.width < 400 ? 72 : 128)');
@@ -50,43 +50,43 @@ export function captureSource(source, selection) {
   if (selection === '-capture-keys') {
     source = once(source, '  action fill', [
       '  state generation = 0', '  state visible = 60',
-      '  action rotate', '    generation = generation + 1',
-      '  action emptyRows', '    visible = 0',
-      '  action fewRows', '    visible = 6',
-      '  action allRows', '    visible = 60',
+      '  action rotate:', '    generation = generation + 1',
+      '  action emptyRows:', '    visible = 0',
+      '  action fewRows:', '    visible = 6',
+      '  action allRows:', '    visible = 60',
       '  action fill',
     ].join('\n'));
-    source = once(source, rows + ' key=position - prepended', 'range(visible) key=generation * 60 + position');
+    source = once(source, rows + ' key=position - prepended:', 'range(visible) key=generation * 60 + position:');
     return once(source, detail, [
-      '        column', '          text "Details" testId="detail"',
-      '          button press=rotate testId="change"', '            text "Change keys"',
-      '          button press=emptyRows testId="empty"', '            text "Empty rows"',
-    ].join('\n')).replace('          row height=40', [
-      '          row height=40',
-      '            button press=fewRows testId="few"', '              text "First rows"',
-      '            button press=allRows testId="all"', '              text "All rows"',
+      '        column:', '          text "Details" testId="detail"',
+      '          button press=rotate testId="change":', '            text "Change keys"',
+      '          button press=emptyRows testId="empty":', '            text "Empty rows"',
+    ].join('\n')).replace('          row height=40:', [
+      '          row height=40:',
+      '            button press=fewRows testId="few":', '              text "First rows"',
+      '            button press=allRows testId="all":', '              text "All rows"',
     ].join('\n'));
   }
   if (selection === '-capture-interleaved') {
     source = once(source, '  action fill', [
-      '  state dropped = false', '  action drop',
+      '  state dropped = false', '  action drop:',
       '    dropped = true', '    count = 60', '  action fill',
     ].join('\n'));
-    source = once(source, rows, 'range(count).filter(i => not dropped or i >= 2)');
-    source = once(source, '          row height=40', [
-      '          row height=40', '            button press=drop testId="drop"',
+    source = once(source, rows, 'range(count).filter(i => !dropped || i >= 2)');
+    source = once(source, '          row height=40:', [
+      '          row height=40:', '            button press=drop testId="drop":',
       '              text "Drop rows"',
     ].join('\n'));
     return once(source, detail, [
-      '        column', '          text "Details" testId="detail"',
-      '          button press=fill(12) testId="shrink"', '            text "Short list"',
+      '        column:', '          text "Details" testId="detail"',
+      '          button press=fill(12) testId="shrink":', '            text "Short list"',
     ].join('\n'));
   }
   if (selection === '-capture-header') {
-    source = once(source, '  action fill', '  state short = false\n  action shorten\n    short = true\n  action fill');
+    source = once(source, '  action fill', '  state short = false\n  action shorten:\n    short = true\n  action fill');
     source = once(source, 'prepended = prepended + 12', 'prepended = prepended + 2');
     source = once(source, '/*control.window-children*/', '/*control.element-reached*/');
-    source = once(source, '          row height=40', '          if not short\n            view height=40\n          row height=40');
+    source = once(source, '          row height=40:', '          if !short:\n            view height=40\n          row height=40:');
   }
   if (selection === '-capture-both') {
     const listStart = '          list virtualized=';
@@ -97,17 +97,17 @@ export function captureSource(source, selection) {
       .replaceAll('detail-${', 'inner-detail-${').replace(rows, 'range(count)')
       .replaceAll('position - prepended', 'position');
     return once(source.slice(0, first), detail, [
-      '        column', '          text "Details" testId="detail"',
-      '          button press=prepend testId="change"', '            text "Prepend"',
-    ].join('\n')).replace('          row height=40', '          row height=0') + list + '\n' + second + '\n';
+      '        column:', '          text "Details" testId="detail"',
+      '          button press=prepend testId="change":', '            text "Prepend"',
+    ].join('\n')).replace('          row height=40:', '          row height=0:') + list + '\n' + second + '\n';
   }
   if (selection === '-capture-entries' || selection === '-capture-shared') {
-    return once(source, detail, '        column\n          text "Details" testId="detail"\n          button press=reverse testId="reverse-away"\n            text "Reverse"');
+    return once(source, detail, '        column:\n          text "Details" testId="detail"\n          button press=reverse testId="reverse-away":\n            text "Reverse"');
   }
   return once(source, detail, [
-    '        column', '          text "Details" testId="detail"',
-    '          button press=prepend testId="change"', '            text "Prepend"',
+    '        column:', '          text "Details" testId="detail"',
+    '          button press=prepend testId="change":', '            text "Prepend"',
     ...(selection === '-capture-header'
-      ? ['          button press=shorten testId="shorten"', '            text "Shorten"'] : []),
+      ? ['          button press=shorten testId="shorten":', '            text "Shorten"'] : []),
   ].join('\n'));
 }

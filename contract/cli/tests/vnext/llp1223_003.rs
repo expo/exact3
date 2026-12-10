@@ -693,7 +693,7 @@ preview "Bad · Missing Prop" (width=320, height=180):
 /// Verifies canonical Option B vNext dogfooding in `apps/shop/{app,product,parts,helpers}.contract`
 /// (`fmt --canonical --check`, `api`, `Outcome`, `chrome`, `style=[...]`, `@media`, `a11y-merge`,
 /// `assert ===`, verified `preview`s) plus `apps/caltrain` (`assert ===` + verified `provide` preview
-/// at unchanged `61728 B`), `apps/hello == 442 B`, and `apps/notes` intact.
+/// at unchanged `61728 B`), `apps/hello == 257 B` (Format-7), and `apps/notes` intact.
 #[test]
 fn llp1223_real_app_vnext_dogfooding() {
     let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -774,7 +774,7 @@ fn llp1223_real_app_vnext_dogfooding() {
         "expected NextTrains preview verified: {caltrain_previews}"
     );
 
-    // 4. Hard byte ratchets hold (`apps/caltrain` emits 0 B for `assert` + `preview`, `apps/hello == 442 B`, `apps/notes` intact).
+    // 4. Hard byte ratchets hold (`apps/caltrain` emits 0 B for `assert` + `preview`, `apps/hello == 257 B`, `apps/notes` intact).
     let caltrain_bytes = contract::compile_path(&caltrain_app).unwrap().encode();
     let caltrain_src_stripped: String = std::fs::read_to_string(&caltrain_app)
         .unwrap()
@@ -800,8 +800,8 @@ fn llp1223_real_app_vnext_dogfooding() {
         .encode();
     assert_eq!(
         hello_bytes.len(),
-        442,
-        "apps/hello Plan size moved from 442 B to {} B",
+        257,
+        "apps/hello Format-7 Plan size moved from 257 B to {} B",
         hello_bytes.len()
     );
     let notes_plan = contract::compile_path(&repo_root.join("apps/notes/app.contract"))

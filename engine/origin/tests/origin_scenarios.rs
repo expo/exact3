@@ -24,8 +24,8 @@ fn drawn(n: u8) -> String {
 fn with_actions(actions: &str, buttons: &str) -> String {
     let source = once(
         &notes(false),
-        "  action remove(k: string)\n",
-        &format!("{actions}  action remove(k: string)\n"),
+        "  action remove(k: string):\n",
+        &format!("{actions}  action remove(k: string):\n"),
     );
     once(
         &source,
@@ -67,7 +67,7 @@ fn edit(
 fn a_local_copied_before_the_draft_changes_is_what_the_point_captures() {
     let source = with_actions(
         concat!(
-            "  action locals(n: Note)\n",
+            "  action locals(n: Note):\n",
             "    let before = draft\n",
             "    draft = \"changed\"\n",
             "    write notes.put(Note(id=n.id, title=before))\n",
@@ -96,7 +96,7 @@ fn a_turn_refused_after_three_reached_markers_admits_nothing() {
     let source = once(
         &with_actions(
             concat!(
-                "  action three(n: Note)\n",
+                "  action three(n: Note):\n",
                 "    write notes.put(Note(id=n.id, title=draft))\n",
                 "    write notes.put(Note(id=n.id, title=n.title))\n",
                 "    write notes.remove(n.id)\n",
@@ -110,7 +110,7 @@ fn a_turn_refused_after_three_reached_markers_admits_nothing() {
     let source = once(
         &source,
         "      list virtualized=true",
-        "      for guard in [0] key=range(2 / divisor).length\n        text \"Mounted\"\n      list virtualized=true",
+        "      for guard in [0] key=range(2 / divisor).length:\n        text \"Mounted\"\n      list virtualized=true",
     );
     let mut world = opened(&source, counting(1));
     add(&mut world, "kept");
@@ -189,11 +189,11 @@ fn the_window_follows_an_ordered_map_through_adds_a_put_and_a_remove() {
 fn the_door_refuses_foreign_stale_and_wrong_answers_and_settles_once() {
     let source = once(
         &notes(false),
-        "component Notes\n",
+        "component Notes:\n",
         concat!(
-            "source read() as shape number\n",
+            "source read() -> number:\n",
             "  url \"https://example.test/value\"\n",
-            "component Notes\n",
+            "component Notes:\n",
             "  resource answer = read() as shape number else empty()\n",
         ),
     );
@@ -550,8 +550,8 @@ fn named_add_builds_a_write_result_value_only_when_read() {
     );
     let source = once(
         &source,
-        "      if failed(notes)",
-        "      if pending(added)\n        text \"Adding…\"\n      if failed(notes)",
+        "      if failed(notes):",
+        "      if pending(added):\n        text \"Adding…\"\n      if failed(notes):",
     );
     let reads_id = once(
         &source,

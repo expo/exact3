@@ -1,8 +1,8 @@
 //! LLP 1017 P2: `if`/`else` and `match` as statements in an action, proven
 //! on the runner (LLP 1004 D6: a construct exists at both ends).
 
-use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_plan::Value;
 use std::path::Path;
 
@@ -168,8 +168,8 @@ fn else_if_and_else_when_are_the_nested_branch() {
     }
     // `else when` is refused in an action and in a view.
     for (from, to) in [
-        ("else if v == 0", "else when v == 0"),
-        ("else if n > 2", "else when n > 2"),
+        ("elif v == 0:", "else when v == 0"),
+        ("elif n > 2:", "else when n > 2"),
     ] {
         let e = contract::compile(&sugar.replace(from, to)).unwrap_err();
         assert_eq!(e.id, "syntax-else-keyword", "{e}");

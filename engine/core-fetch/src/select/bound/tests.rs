@@ -23,8 +23,8 @@ fn declared(shapes: &str, ty: &str, pointer: &str, body: &str) -> Plan {
         format!("  pointer \"{pointer}\"\n")
     };
     plan(&format!(
-        "{shapes}\nsource read() as shape {ty}\n  url \"https://data.example.test/r\"\n\
-         {body}{pointer}\ncomponent App\n  resource reply = read() as shape {ty}\n  view\n    \
+        "{shapes}\nsource read() -> {ty}:\n  url \"https://data.example.test/r\"\n\
+         {body}{pointer}\ncomponent App:\n  resource reply = read() as shape {ty}\n  view:\n    \
          text \"ok\"\n"
     ))
 }
@@ -140,9 +140,10 @@ fn an_ignored_number_is_validated_as_decode_validates_it() {
 
 #[test]
 fn a_list_of_records_under_a_pointer_carries_its_numbers_as_text() {
-    let shapes = "shape Owner\n  rank: number\n  name: string\n\nshape Row\n  id: number\n  \
-                  score: option<number>\n  owner: Owner\n  open: bool\n  tags: number[]\n\n\
-                  shape Page\n  items: Row[]\n";
+    let shapes =
+        "type Owner = {\n  rank: number,\n  name: string,\n}\n\ntype Row = {\n  id: number,\n  \
+                  score: option<number>,\n  owner: Owner,\n  open: bool,\n  tags: number[],\n}\n\n\
+                  type Page = {\n  items: Row[],\n}\n";
     let plan = source(shapes, "Row[]", "/items");
     let body = r#"{"items":[
         {"id":1e3,"score":-0,"owner":{"rank":2.50,"name":"a","x":7},"open":true,"tags":[1,2E1]},

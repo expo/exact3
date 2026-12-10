@@ -363,8 +363,9 @@ fn lifted_write_result_keeps_its_child_scope_and_slots() {
     use exact_plan::collection::Operation;
     use exact_plan::{Opcode, TypeKind};
 
-    let source = r#"shape Note
-  id: string
+    let source = r#"type Note = {
+  id: string,
+}
 collection notes: Note key id origin
   order (id)
 component App
@@ -389,7 +390,7 @@ component Child
         .unwrap();
     assert_eq!(
         (refusal.id, refusal.span.line, refusal.span.col),
-        ("type-write-result-name", 12, 11)
+        ("type-write-result-name", 13, 11)
     );
 
     // The port requires a window. Keep the same names and action placement.
@@ -460,7 +461,7 @@ fn symbols_of_a_declaration_only_file_refuse_an_unheld_field_and_the_port() {
     let sources = Sources::new("declared-only-field");
     let path = sources.write(
         "rows.contract",
-        "shape Note\n  id: string\n  tags: string[]\ncollection notes: Note key id origin\n  order (id)\n",
+        "type Note = {\n  id: string,\n  tags: string[],\n}\ncollection notes: Note key id origin\n  order (id)\n",
     );
     for (entry, symbols) in [
         (
@@ -605,7 +606,7 @@ fn origin_second_collection_is_refused_through_use_or_members() {
         let files = Sources::new(case);
         let rows = files.write(
             "rows.contract",
-            &format!("shape Other\n  id: string\ncollection archive: Other key id origin\n  order (id)\n{body}"),
+            &format!("type Other = {{\n  id: string,\n}}\ncollection archive: Other key id origin\n  order (id)\n{body}"),
         );
         let (member, view) = if case == "use" {
             ("", "Rows()")
@@ -617,7 +618,7 @@ fn origin_second_collection_is_refused_through_use_or_members() {
             "app.contract",
             &format!("{access}{decl}component App\n{member}  view\n    {view}\n"),
         );
-        assert_file_refusal(&app, &rows, "type-collection-count", (3, 1, 11), "`notes`");
+        assert_file_refusal(&app, &rows, "type-collection-count", (4, 1, 11), "`notes`");
     }
 }
 

@@ -8,29 +8,30 @@ use super::*;
 use exact_collection_api::Descriptor;
 use exact_plan::collection::CollectionPlan;
 
-const BASE: &str = r#"shape Note
-  id: string
-  title: string
-  body: string
-collection notes: Note key id origin
+const BASE: &str = r#"type Note = {
+  id: string,
+  title: string,
+  body: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state draft = ""
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     draft = v
-  action add
+  action add:
     write notes.add(Note(title=draft, body="b"))
-  view
-    column
+  view:
+    column:
       input value=draft input=typeTitle aria-label="Title" testId="draft"
       button "Add note" press=add testId="add"
-      if failed(notes)
+      if failed(notes):
         text "Unavailable" testId="failed"
-      if current(notes)
+      if current(notes):
         text "Ready" testId="ready"
-      list virtualized=true height=384 estimated-item-height=48 testId="notes"
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48 testId="notes":
+        for n in notes:
+          row height=48:
             text n.title
 "#;
 
@@ -49,32 +50,35 @@ const EDITS: [(&str, &[(&str, &str)]); 7] = [
     (
         "reorder",
         &[(
-            "  title: string\n  body: string\n",
-            "  body: string\n  title: string\n",
+            "  title: string,\n  body: string,\n",
+            "  body: string,\n  title: string,\n",
         )],
     ),
     (
         "rename",
         &[
-            ("  body: string\n", "  text: string\n"),
+            ("  body: string,\n", "  text: string,\n"),
             ("body=\"b\"", "text=\"b\""),
         ],
     ),
     (
         "kind",
         &[
-            ("  body: string\n", "  body: number\n"),
+            ("  body: string,\n", "  body: number,\n"),
             ("body=\"b\"", "body=1"),
         ],
     ),
     (
         "added",
         &[
-            ("  body: string\n", "  body: string\n  more: string\n"),
+            ("  body: string,\n", "  body: string,\n  more: string,\n"),
             ("body=\"b\"", "body=\"b\", more=\"m\""),
         ],
     ),
-    ("removed", &[("  body: string\n", ""), (", body=\"b\"", "")]),
+    (
+        "removed",
+        &[("  body: string,\n", ""), (", body=\"b\"", "")],
+    ),
     (
         "key",
         &[
@@ -89,8 +93,8 @@ const EDITS: [(&str, &[(&str, &str)]); 7] = [
     (
         "unrelated",
         &[(
-            "shape Note\n",
-            "shape Other\n  x: number\n  y: string\nshape Note\n",
+            "type Note = {\n",
+            "type Other = {\n  x: number,\n  y: string,\n}\ntype Note = {\n",
         )],
     ),
 ];

@@ -69,7 +69,7 @@ fn an_app_with_no_origin_collection_starts_no_writer() {
     exact_session::copy_app(&fixture, &origin).unwrap();
     let source = std::fs::read_to_string(origin.join("app.contract")).unwrap();
     let plain = source
-        .replace("collection notes: Note key id origin\n  order (id)\n", "")
+        .replace("collection notes: Note key id origin:\n  order (id)\n", "")
         .replace(
             "    write notes.add(Note(title=draft))\n",
             "    draft = \"\"\n",
@@ -80,15 +80,15 @@ fn an_app_with_no_origin_collection_starts_no_writer() {
         )
         .replace("    write notes.remove(k)\n", "    draft = k\n")
         .replace(
-            " testId=\"notes\"\n        for n in notes\n",
-            " testId=\"notes\"\n        for n in [Note(id=\"a\", title=\"a\")] key=n.id\n",
+            " testId=\"notes\":\n        for n in notes:\n",
+            " testId=\"notes\":\n        for n in [Note(id=\"a\", title=\"a\")] key=n.id:\n",
         )
         .replace(
-            "      if failed(notes)\n        text \"Notes are unavailable.\" role=\"status\"\n",
+            "      if failed(notes):\n        text \"Notes are unavailable.\" role=\"status\"\n",
             "",
         )
         .replace(
-            "      if current(notes)\n        text \"Ready\" testId=\"ready\"\n",
+            "      if current(notes):\n        text \"Ready\" testId=\"ready\"\n",
             "",
         );
     assert!(

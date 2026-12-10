@@ -352,7 +352,7 @@ fn unknown_record_fields_name_declared_choices_at_the_original_import() {
         );
         assert!(diagnostics(&app.run(&[root.to_str().unwrap(), "--json"]), 0).is_empty());
     }
-    app.write("lib/model.contract", "shape Person\n");
+    app.write("lib/model.contract", "type Person = {}\n");
     app.write("lib/row.contract", source);
     let empty = contract::compile_path(&root).unwrap_err();
     assert_eq!(empty.id, "type-unknown-field");
@@ -402,7 +402,7 @@ fn type_choices_follow_the_resolver_without_duplicate_or_unavailable_names() {
     let primitive_names = "`number`, `string`, `bool`, `unit`, `action`";
     for prefix in [
         "",
-        "shape string\n",
+        "type string = {}\n",
         "type Later = {\n  value: number,\n}\n",
     ] {
         let root = app.write("app.contract", &format!("{prefix}{body}"));
@@ -987,7 +987,7 @@ fn unknown_functions_suggest_only_one_available_global_spelling() {
         contract::compile(&source.replace("pth(", "path(")).unwrap();
     }
     // A parameter shadows the similarly named action; it is not callable.
-    let source = "fn paints(n: number): number = n\ncomponent App\n  state count = 0\n  action points(n: number)\n    count = n\n  action invoke(points: number)\n    count = pints(points)\n  view\n    button \"Run\" press=invoke(1)\n";
+    let source = "fn paints(n: number) -> number = n\ncomponent App\n  state count = 0\n  action points(n: number)\n    count = n\n  action invoke(points: number)\n    count = pints(points)\n  view\n    button \"Run\" press=invoke(1)\n";
     let error = contract::compile(source).unwrap_err();
     assert!(
         error.message.ends_with("; did you mean `paints`?"),

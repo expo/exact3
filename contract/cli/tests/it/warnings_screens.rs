@@ -17,7 +17,7 @@ fn line_of(src: &str, needle: &str) -> u32 {
 fn finder(choice: &str) -> String {
     let choice: String = choice.lines().map(|l| format!("        {l}\n")).collect();
     format!(
-        "shape Meal\n  id: string\n  name: string\ncomponent App\n  state query = \"\"\n  state chosen = []\n  state shared = \"\"\n  state tab = \"all\"\n  state open2 = false\n  resource meals = searchMeals(query) as shape Meal[] else empty()\n  resource viewport = exactViewport() as shape Meal else empty()\n  derive showingDetail = chosen.length > 0\n  action edit(v: string)\n    query = v\n  action open(m: Meal)\n    chosen = [m]\n  action back\n    chosen = []\n  action share(m: Meal)\n    shared = m.name\n  action pick(t: string)\n    tab = t\n    chosen = []\n  action toggle\n    open2 = not open2\n  view\n    column height=\"100%\" display=\"flex\" flex-direction=\"column\"\n      row padding=16\n        text \"Recipe Finder\" font-weight=700\n      scroll flex=1 min-height=0\n{choice}"
+        "type Meal = {{\n  id: string,\n  name: string,\n}}\ncomponent App\n  state query = \"\"\n  state chosen = []\n  state shared = \"\"\n  state tab = \"all\"\n  state open2 = false\n  resource meals = searchMeals(query) as shape Meal[] else empty()\n  resource viewport = exactViewport() as shape Meal else empty()\n  derive showingDetail = chosen.length > 0\n  action edit(v: string)\n    query = v\n  action open(m: Meal)\n    chosen = [m]\n  action back\n    chosen = []\n  action share(m: Meal)\n    shared = m.name\n  action pick(t: string)\n    tab = t\n    chosen = []\n  action toggle\n    open2 = !open2\n  view\n    column height=\"100%\" display=\"flex\" flex-direction=\"column\"\n      row padding=16\n        text \"Recipe Finder\" font-weight=700\n      scroll flex=1 min-height=0\n{choice}"
     )
 }
 
@@ -63,7 +63,7 @@ fn screens_swapped_by_state_without_routes_are_named_with_the_repair() {
         warned(&matched),
         [(SCREEN.to_string(), line_of(&matched, "match first"))]
     );
-    let chain = finder(&format!("if pending(meals)\n  progress aria-label=\"Loading\"\nelse if chosen.length == 0\n{LIST}else if chosen.length > 0\n  for m in chosen key=m.id\n{}", DETAIL.replace("\n  ", "\n    ").replacen("  column", "    column", 1)));
+    let chain = finder(&format!("if pending(meals)\n  progress aria-label=\"Loading\"\nelif chosen.length == 0\n{LIST}elif chosen.length > 0\n  for m in chosen key=m.id\n{}", DETAIL.replace("\n  ", "\n    ").replacen("  column", "    column", 1)));
     assert_eq!(
         warned(&chain),
         [(SCREEN.to_string(), line_of(&chain, "if pending"))]
@@ -125,21 +125,21 @@ fn routes_tabs_loading_empty_disclosure_and_overlays_are_not_named() {
 
 fn siblings(first: &str, second: &str) -> String {
     finder(&format!("if {first}\n{LIST}if {second}\n{LIST}"))
-        .replace("  derive showingDetail", "  derive wide = viewport.name == \"wide\"\n  derive phoneDetail = showingDetail\n  derive mixed = wide or pending(meals)\n  derive mixedState = wide or open2\n  derive showingDetail")
+        .replace("  derive showingDetail", "  derive wide = viewport.name == \"wide\"\n  derive phoneDetail = showingDetail\n  derive mixed = wide || pending(meals)\n  derive mixedState = wide || open2\n  derive showingDetail")
 }
 
 #[test]
 fn complementary_sibling_screens_are_named_once_at_the_first_if() {
     for (first, second) in [
-        ("showingDetail", "not showingDetail"),
-        ("not showingDetail", "showingDetail"),
-        ("not showingDetail", "not not showingDetail"),
+        ("showingDetail", "!showingDetail"),
+        ("!showingDetail", "showingDetail"),
+        ("!showingDetail", "!!showingDetail"),
         ("chosen.length == 0", "chosen.length != 0"),
-        ("wide or not phoneDetail", "wide or phoneDetail"),
-        ("not phoneDetail or wide", "wide or phoneDetail"),
+        ("wide || !phoneDetail", "wide || phoneDetail"),
+        ("!phoneDetail || wide", "wide || phoneDetail"),
         (
-            "viewport.name == \"wide\" or showingDetail",
-            "viewport.name == \"wide\" or not showingDetail",
+            "viewport.name == \"wide\" || showingDetail",
+            "viewport.name == \"wide\" || !showingDetail",
         ),
     ] {
         let src = siblings(first, second);
@@ -155,23 +155,23 @@ fn complementary_sibling_screens_are_named_once_at_the_first_if() {
 fn unrelated_responsive_and_loading_siblings_stay_quiet() {
     for (first, second) in [
         ("showingDetail", "open2"),
-        ("wide", "not wide"),
-        ("wide or showingDetail", "not wide or not showingDetail"),
+        ("wide", "!wide"),
+        ("wide || showingDetail", "!wide || !showingDetail"),
         (
-            "viewport.name == \"wide\" or showingDetail",
-            "viewport.name == \"narrow\" or not showingDetail",
+            "viewport.name == \"wide\" || showingDetail",
+            "viewport.name == \"narrow\" || !showingDetail",
         ),
-        ("mixed or showingDetail", "mixed or not showingDetail"),
+        ("mixed || showingDetail", "mixed || !showingDetail"),
         (
-            "mixedState or showingDetail",
-            "mixedState or not showingDetail",
+            "mixedState || showingDetail",
+            "mixedState || !showingDetail",
         ),
-        ("pending(meals)", "not pending(meals)"),
+        ("pending(meals)", "!pending(meals)"),
         (
-            "pending(meals) or showingDetail",
-            "not (pending(meals) or showingDetail)",
+            "pending(meals) || showingDetail",
+            "!(pending(meals) || showingDetail)",
         ),
-        ("wide or pending(meals)", "wide or not pending(meals)"),
+        ("wide || pending(meals)", "wide || !pending(meals)"),
     ] {
         let src = siblings(first, second);
         assert_eq!(warned(&src), [], "{first} / {second}");
@@ -180,14 +180,14 @@ fn unrelated_responsive_and_loading_siblings_stay_quiet() {
 
 #[test]
 fn sibling_swaps_keep_the_screen_exemptions_and_outermost_warning() {
-    let pair = format!("if showingDetail\n{LIST}if not showingDetail\n{LIST}");
+    let pair = format!("if showingDetail\n{LIST}if !showingDetail\n{LIST}");
     for choice in [
         format!(
             "dialog id=\"d\" closedby=\"any\"\n  {}",
             pair.replace('\n', "\n  ")
         ),
         format!("column role=\"tabpanel\"\n  {}", pair.replace('\n', "\n  ")),
-        format!("if showingDetail\n{LIST}if not showingDetail\n  text \"Empty\""),
+        format!("if showingDetail\n{LIST}if !showingDetail\n  text \"Empty\""),
         pair.replace("press=open(m)", "press=share(m)"),
     ] {
         assert_eq!(warned(&finder(&choice)), []);
@@ -203,7 +203,7 @@ fn sibling_swaps_keep_the_screen_exemptions_and_outermost_warning() {
 
     let nested = pair.lines().map(|l| format!("  {l}\n")).collect::<String>();
     for choice in [
-        format!("if showingDetail\n{nested}if not showingDetail\n{nested}"),
+        format!("if showingDetail\n{nested}if !showingDetail\n{nested}"),
         format!("if showingDetail\n{nested}else\n{nested}"),
     ] {
         let src = finder(&choice);
@@ -218,7 +218,7 @@ fn sibling_swaps_keep_the_screen_exemptions_and_outermost_warning() {
 fn responsive_chain_with_a_disclosure_stays_quiet() {
     let search = LIST.replace("press=open(m)", "press=toggle");
     let src = finder(&format!(
-        "if viewport.name == \"wide\"\n{search}else if open2\n  button press=toggle\n    text \"Close\"\nelse\n{search}"
+        "if viewport.name == \"wide\"\n{search}elif open2\n  button press=toggle\n    text \"Close\"\nelse\n{search}"
     ));
     assert_eq!(warned(&src), []);
 }
@@ -229,7 +229,7 @@ fn persisted_state_in_a_viewport_arm_does_not_hide_a_later_screen_swap() {
         .replace("\n  ", "\n    ")
         .replacen("  column", "    column", 1);
     let src = finder(&format!(
-        "if viewport.name == \"wide\" and hidden\n  text \"Hidden\"\nelse if showingDetail\n  for m in chosen key=m.id\n{detail}else if not showingDetail\n{LIST}"
+        "if viewport.name == \"wide\" && hidden\n  text \"Hidden\"\nelif showingDetail\n  for m in chosen key=m.id\n{detail}elif !showingDetail\n{LIST}"
     ))
     .replace("  state open2", "  state hidden = false persist\n  state open2");
     assert_eq!(
@@ -288,7 +288,7 @@ const FORM: &str = "  column\n    input value=draft input=edit aria-label=\"Titl
 fn pages_named_by_one_state_are_named_without_headings_and_when_kept() {
     // An `else if` chain, as classifieds wrote it.
     let chain = pages(&format!(
-        "if page == \"browse\"\n{BROWSE}else if page == \"detail\"\n{ITEM}else if page == \"form\"\n{FORM}"
+        "if page == \"browse\"\n{BROWSE}elif page == \"detail\"\n{ITEM}elif page == \"form\"\n{FORM}"
     ));
     assert_eq!(
         warned(&chain),
@@ -297,16 +297,16 @@ fn pages_named_by_one_state_are_named_without_headings_and_when_kept() {
     // Sibling `if`s, the state kept across launches and arms also gated on the
     // width or another state, as the training and notes apps wrote them: named once.
     let siblings = pages(&format!(
-        "if wide or page == \"browse\"\n{BROWSE}text \"between\"\nif page == \"detail\" and draft == \"\"\n{ITEM}if page == \"form\"\n{FORM}"
+        "if wide || page == \"browse\"\n{BROWSE}text \"between\"\nif page == \"detail\" && draft == \"\"\n{ITEM}if page == \"form\"\n{FORM}"
     ))
     .replace("state page = \"browse\"", "state page = \"browse\" persist\n  state wide = false");
     assert_eq!(
         warned(&siblings),
-        [(SCREEN.to_string(), line_of(&siblings, "if wide or page"))]
+        [(SCREEN.to_string(), line_of(&siblings, "if wide || page"))]
     );
     // Two pages are judged as any swap: no heading, no warning.
     let two = pages(&format!(
-        "if page == \"browse\"\n{BROWSE}else if page == \"detail\"\n{ITEM}"
+        "if page == \"browse\"\n{BROWSE}elif page == \"detail\"\n{ITEM}"
     ));
     assert_eq!(warned(&two), []);
 }
@@ -326,7 +326,7 @@ fn a_swap_inside_a_route_is_named_and_the_routes_are_not() {
         finder(&format!(
             "for e in stack(nav) key=e.id\n  if e.name == \"home\"\n{home}  if e.name == \"add\"\n{list}"
         ))
-        .replacen("shape Meal", "routes nav\n  home \"/\"\n    add \"/add\"\nshape Meal", 1)
+        .replacen("type Meal = {", "routes nav\n  home \"/\"\n    add \"/add\"\ntype Meal = {", 1)
     };
     let routed = stack(&swap);
     assert_eq!(
@@ -334,7 +334,11 @@ fn a_swap_inside_a_route_is_named_and_the_routes_are_not() {
         [(SCREEN.to_string(), line_of(&routed, "if showingDetail"))]
     );
     // A routed app's swap outside the stack is named too.
-    let top = finder(&swap).replacen("shape Meal", "routes nav\n  home \"/\"\nshape Meal", 1);
+    let top = finder(&swap).replacen(
+        "type Meal = {",
+        "routes nav\n  home \"/\"\ntype Meal = {",
+        1,
+    );
     assert_eq!(
         warned(&top),
         [(SCREEN.to_string(), line_of(&top, "if showingDetail"))]
@@ -350,7 +354,7 @@ fn one_slot_wrapped_two_ways_by_state_is_one_screen() {
     // is walked inside the route.
     let frame = |plain: &str| {
         format!(
-            "routes nav\n  home \"/\"\ncomponent App\n  state sky = true\n  state query = \"\"\n  action toggle\n    sky = not sky\n  action edit(v: string)\n    query = v\n  view\n    main\n      for e in stack(nav) key=e.id\n        if e.name == \"home\"\n          Frame(on=sky)\n            column\n              text \"Departures\" role=\"heading\" aria-level=1\n              input value=query input=edit aria-label=\"Search\"\n              button press=toggle testId=\"sky\"\n                text \"Sky\"\ncomponent Frame\n  props\n    on: bool\n  slot\n  view\n    if on\n      column testId=\"sky\" height=\"100%\"\n        scroll height=\"100%\"\n          children\n    else\n      scroll height=\"100%\"\n{plain}        children\n"
+            "routes nav\n  home \"/\"\ncomponent App\n  state sky = true\n  state query = \"\"\n  action toggle\n    sky = !sky\n  action edit(v: string)\n    query = v\n  view\n    main\n      for e in stack(nav) key=e.id\n        if e.name == \"home\"\n          Frame(on=sky)\n            column\n              text \"Departures\" role=\"heading\" aria-level=1\n              input value=query input=edit aria-label=\"Search\"\n              button press=toggle testId=\"sky\"\n                text \"Sky\"\ncomponent Frame\n  props\n    on: bool\n  slot\n  view\n    if on\n      column testId=\"sky\" height=\"100%\"\n        scroll height=\"100%\"\n          children\n    else\n      scroll height=\"100%\"\n{plain}        children\n"
         )
     };
     assert_eq!(warned(&frame("")), []);

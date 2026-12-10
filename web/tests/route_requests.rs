@@ -45,8 +45,8 @@ fn publish_route_requests() {
         (
             "route-gate-reversed".to_owned(),
             include_str!("route-requests/route-gate.contract").replace(
-                r#"route.name == "detail" and query != "mute""#,
-                r#"query != "mute" and route.name == "detail""#,
+                r#"route.name == "detail" && query != "mute""#,
+                r#"query != "mute" && route.name == "detail""#,
             ),
         ),
     ];
@@ -54,7 +54,7 @@ fn publish_route_requests() {
     // and the page encodes a segment of its own, from state, so the activation needs an encoder.
     let unencoded = include_str!("route-requests/ordering.contract")
         .replace("  notfound\n", "")
-        .replace("  action follow(url: string)\n    nav = go(nav, url)\n", "")
+        .replace("  action follow(url: string):\n    nav = go(nav, url)\n", "")
         .replace(" navigationKey=`${top(nav).id}` navigate=follow", "")
         .replace(
             "              text second.value testId=\"second\"\n",
@@ -69,7 +69,7 @@ fn publish_route_requests() {
     ));
     for count in [8, 64] {
         let mut source = String::from(
-            "routes nav\n  list \"/\" render=build\n    detail \"/items/:id\" render=request\n",
+            "routes nav:\n  list \"/\" render=build:\n    detail \"/items/:id\" render=request\n",
         );
         for index in 2..count {
             use std::fmt::Write;
@@ -98,21 +98,20 @@ fn publish_route_requests() {
         fixtures.push((
             format!("shared{count}"),
             format!(
-                r#"routes nav
-  list "/" render=build
+                r#"routes nav:
+  list "/" render=build:
     detail "/items/:id" render=request
-shape Reply
-  value: string
-source item(id: string) as shape Reply
+type Reply = {{ value: string }}
+source item(id: string) -> Reply:
   url "https://requests.example/api/item/{{id}}"
-component App
+component App:
   derive route = top(nav)
   derive detail = route.name == "detail"
-{rows}  view
-    main
-      if detail
-{view}      else
-        link href="/items/7?q=blue" testId="item-link"
+{rows}  view:
+    main:
+      if detail:
+{view}      else:
+        link href="/items/7?q=blue" testId="item-link":
           text "Item 7"
 "#
             ),
@@ -125,19 +124,19 @@ component App
         .1
         .clone();
     let controls = ownership
-        .replace("  view\n", "  state selected = false\n  action choose(value: bool)\n    selected = value\n  state draft = \"initial\"\n  action edit(value: string)\n    draft = value\n  view\n")
+        .replace("  view:\n", "  state selected = false\n  action choose(value: bool):\n    selected = value\n  state draft = \"initial\"\n  action edit(value: string):\n    draft = value\n  view:\n")
         .replace("        text id", "        input type=\"checkbox\" checked=selected change=choose aria-label=\"Selected\"\n        input type=\"password\" value=draft change=edit aria-label=\"Draft\" testId=\"draft\"\n        text draft testId=\"draft-result\"\n        text id");
     let visit = ownership
         .replace("item(id: string)", "item(id: string, tab: string)")
         .replace("/api/item/{id}", "/api/item/{id}?tab={tab}")
         .replace("item(id) when detail", "item(id, route.tab) when detail")
-        .replace("when detail and query != \"mute\"", "when false");
+        .replace("when detail && query != \"mute\"", "when false");
     let router_visit = visit
         .replace("route.tab", "nav.tab")
         .replace("  list ", "  tab list ")
         .replace(
-            "\nshape Reply",
-            "\n  tab other \"/other\" render=build\nshape Reply",
+            "\ntype Reply",
+            "\n  tab other \"/other\" render=build\ntype Reply",
         );
     fixtures.extend([
         ("controls".to_owned(), controls),
@@ -147,8 +146,8 @@ component App
         (
             "preparation".to_owned(),
             ownership.replace(
-                "extra(id, query) when detail and query != \"mute\"",
-                "extra(id, encodeRouteSegment(query)) when detail and query != \"\"",
+                "extra(id, query) when detail && query != \"mute\"",
+                "extra(id, encodeRouteSegment(query)) when detail && query != \"\"",
             ),
         ),
         // Silent where it should be: the one row's gate is closed at `/items/7` and the one
@@ -158,16 +157,16 @@ component App
             ownership
                 .replace(
                     "item(id) when detail as",
-                    "item(id) when detail and query == \"open\" as",
+                    "item(id) when detail && query == \"open\" as",
                 )
-                .replace("when detail and query != \"mute\"", "when false"),
+                .replace("when detail && query != \"mute\"", "when false"),
         ),
         (
             "state-preparation".to_owned(),
             ownership
                 .replace(
-                    "extra(id, query) when detail and query != \"mute\"",
-                    "extra(id, encodeRouteSegment(query + suffix)) when detail and query != \"\"",
+                    "extra(id, query) when detail && query != \"mute\"",
+                    "extra(id, encodeRouteSegment(query + suffix)) when detail && query != \"\"",
                 )
                 .replace("state suffix = \"local\"", "state suffix = \"\""),
         ),
@@ -474,7 +473,7 @@ fn each_lifted_admission_condition_sends_its_row_from_the_document() {
     let cases = [(
         "a plan with a mutation",
         replace(&[
-            ("source secret()", "source save(id: string) as shape Reply\n  url \"https://requests.example/api/item/{id}\"\n  method \"PATCH\"\n  body json\nsource secret()"),
+            ("source secret()", "source save(id: string) -> Reply:\n  url \"https://requests.example/api/item/{id}\"\n  method \"PATCH\"\n  body json\nsource secret()"),
             ("  state count = 0\n", "  mutation saved as shape Reply refreshes first\n  state count = 0\n"),
             ("    count = count + 1\n", "    count = count + 1\n    send saved = save(id)\n"),
         ]),

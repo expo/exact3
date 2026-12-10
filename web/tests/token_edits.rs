@@ -120,24 +120,24 @@ fn token_edit_publications() {
         fs::create_dir(&app).unwrap();
         fs::copy(starter.join("app.json"), app.join("app.json")).unwrap();
         let before = format!(
-            r#"routes nav
+            r#"routes nav:
   tab home "/"
   tab away "/away"
-component App
+component App:
   state shown = true
-  action toggle
+  action toggle:
     shown = !shown
-  view
-    main navigationKey=`${{top(nav).id}}` testId="index-main"
-      button press=toggle testId="toggle"
+  view:
+    main navigationKey=`${{top(nav).id}}` testId="index-main":
+      button press=toggle testId="toggle":
         text "Toggle"
-      for id in [23] key=id
+      for id in [23] key=id:
         text "First" opacity=1 testId="first-site"
-      for id in [3] key=id
+      for id in [3] key=id:
         text "Second" opacity=0.5 testId="second-site"
-      if shown
-        column testId="subtree"
-          for id in range({count}) key=id
+      if shown:
+        column testId="subtree":
+          for id in range({count}) key=id:
             text `${{id}}` padding=2 testId=`index-row-${{id}}`
 "#,
         );
@@ -153,13 +153,12 @@ component App
         fs::create_dir(&app).unwrap();
         fs::copy(starter.join("app.json"), app.join("app.json")).unwrap();
         let before = format!(
-            r#"shape Window
-  width: number
-component App
+            r#"type Window = {{ width: number }}
+component App:
   resource measured = exactViewport() as shape Window
-  view
-    column testId="viewport-main"
-      for id in range({count}) key=id
+  view:
+    column testId="viewport-main":
+      for id in range({count}) key=id:
         text "Reader" opacity=1 testId="viewport-row"
       text (measured.width >= 640 ? "Wide" : "Narrow") testId="viewport-size"
 "#
@@ -177,7 +176,7 @@ component App
         fs::create_dir(&app).unwrap();
         fs::copy(starter.join("app.json"), app.join("app.json")).unwrap();
         let mut before = String::from(
-            "style Pad\n  padding=12\ncomponent App\n  state count = 0\n  action add\n    count = count + 1\n  view\n    column\n      button press=add\n        text `${count}`\n",
+            "style Pad:\n  padding=12\ncomponent App:\n  state count = 0\n  action add:\n    count = count + 1\n  view:\n    column:\n      button press=add:\n        text `${count}`\n",
         );
         for i in 0..count {
             before.push_str(&format!(
@@ -207,16 +206,16 @@ theme
 ",
     )
     .unwrap();
-    let source = r#"component App
-  action flip
+    let source = r#"component App:
+  action flip:
     setMode("density", "roomy")
-  view
-    main color="ink"
+  view:
+    main color="ink":
       button "Flip" press=flip testId="flip"
-      column testId="surface" padding=12
+      column testId="surface" padding=12:
         text "Surface"
       button "Open" testId="opener" opacity=1
-      column testId="panel" padding=12
+      column testId="panel" padding=12:
         text "Panel"
 "#;
     publish(
@@ -232,24 +231,24 @@ theme
     fs::copy(starter.join("app.json"), region.join("app.json")).unwrap();
     fs::write(
         region.join("app.contract"),
-        r#"routes nav
-  home "/" render=build
+        r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=request
-component App
+component App:
   state count = 1
-  action add
+  action add:
     count = count + 1
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
         button "Add" press=add testId="region-add"
-        for id in range(count) key=id
+        for id in range(count) key=id:
           text `${id}` testId="region-row"
-        link href="/detail"
+        link href="/detail":
           text "Detail"
-      else
+      else:
         text "Detail"
 "#,
     )
@@ -295,7 +294,7 @@ component App
     fs::write(nested.join("edit.json"), edit.table.to_string()).unwrap();
 
     let ordered = dest.join("ordered-color");
-    let source = "component App\n  view\n    text \"Reader\" testId=\"reader\" color=\"ui.tint\" width=\"ui.width\"\n";
+    let source = "component App:\n  view:\n    text \"Reader\" testId=\"reader\" color=\"ui.tint\" width=\"ui.width\"\n";
     fs::write(marker.join("app.contract"), source).unwrap();
     let forms = marker.join("app.forma");
     fs::write(
@@ -325,11 +324,11 @@ component App
     fs::copy(starter.join("app.json"), cold_counter.join("app.json")).unwrap();
     let counter = before
         .replace(
-            "  view\n",
-            "  action refuse\n    count = count + 1 / 0\n  view\n",
+            "  view:\n",
+            "  action refuse:\n    count = count + 1 / 0\n  view:\n",
         )
         .replace("testId=\"increment\"", "testId=\"increment\" opacity=1")
-        + "      button press=refuse testId=\"refuse\"\n        text \"Refuse\"\n";
+        + "      button press=refuse testId=\"refuse\":\n        text \"Refuse\"\n";
     publish(
         &cold_counter,
         &dest.join("cold-counter"),
@@ -350,21 +349,21 @@ component App:
         resource,
         &resource.replace("opacity=1", "opacity=0.8"),
     );
-    let returns = r#"routes nav
+    let returns = r#"routes nav:
   tab home "/"
   tab away "/away"
-component App
+component App:
   state count = 0
-  action fill(size: number)
+  action fill(size: number):
     count = size
-  view
-    main navigationKey=`${top(nav).id}` testId="return-mount"
-      button press=fill(1000) testId="fill-small"
+  view:
+    main navigationKey=`${top(nav).id}` testId="return-mount":
+      button press=fill(1000) testId="fill-small":
         text "Fill"
-      button press=fill(10000) testId="fill-large"
+      button press=fill(10000) testId="fill-large":
         text "Fill"
       text "Held" opacity=1 testId="held"
-      for id in range(count) key=id
+      for id in range(count) key=id:
         text "Reader" opacity=1 testId="fresh-leaf"
 "#;
     publish(
@@ -386,16 +385,16 @@ component App
     fs::copy(starter.join("app.json"), conditional.join("app.json")).unwrap();
     fs::write(
         conditional.join("app.contract"),
-        r#"routes nav
+        r#"routes nav:
   tab home "/"
   tab away "/away"
-component App
+component App:
   state selected = true
-  action toggle
+  action toggle:
     selected = !selected
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=toggle testId="toggle"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=toggle testId="toggle":
         text "Toggle"
       text "Reader" color=(selected ? "note.ink" : "black") testId="awaited-color"
 "#,
@@ -436,7 +435,7 @@ fn resident_publications_select_optional_paint_helpers() {
     let app = tempfile::tempdir().unwrap();
     let manifest = include_str!("../../apps/forma-starter/app.json");
     fs::write(app.path().join("app.json"), manifest).unwrap();
-    let controls = "    button\n      text \"Button\"\n";
+    let controls = "    button:\n      text \"Button\"\n";
     let shadow = "    text \"Shadow\" box-shadow=\"0px 2px 4px #555555\"\n";
     let marker = "button_layout";
     let mapping = r#""box-shadow""#;
@@ -447,7 +446,7 @@ fn resident_publications_select_optional_paint_helpers() {
     ] {
         fs::write(
             app.path().join("app.contract"),
-            format!("component App\n  view\n{element}"),
+            format!("component App:\n  view:\n{element}"),
         )
         .unwrap();
         let development = app.path().join(format!("{name}-dev"));

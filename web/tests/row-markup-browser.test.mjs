@@ -140,7 +140,7 @@ async function open(files, activate, run, onRequest, setup, path = '/') {
   }
 }
 
-const shape = 'shape Block\n  secret: string\n  id: number\n  source: string\n  extra: string\nshape Document\n  title: string\n  blocks: Block[]\n  secret: string\n';
+const shape = 'type Block = { secret: string, id: number, source: string, extra: string }\ntype Document = { title: string, blocks: Block[], secret: string }\n';
 const declaration = '  resource doc = document() as shape Document\n';
 const rowSecret = 'UNREAD_ROW_912B';
 const extraSecret = 'UNREAD_ROW_EXTRA_A101';
@@ -176,23 +176,23 @@ function fixture(rows, {constant = false, live = false, count = 0, scroller = fa
   const ports = scroller ? 'scroll height=288' : 'column';
   const indent = routed ? '        ' : '      ';
   const routes = !routed ? '' : tabs
-    ? 'routes nav\n  tab home "/" render=build\n    detail "/detail" render=request\n  tab extra "/extra" render=build\n  notfound render=build\n'
-    : 'routes nav\n  home "/" render=build\n  detail "/detail" render=request\n  notfound render=build\n';
-  return routes + shape + (viewport ? 'shape Window\n  width: number\n' : '')
-    + 'component Reader\n' + (!constant && (hasReader || titleReader) ? declaration : '')
+    ? 'routes nav:\n  tab home "/" render=build:\n    detail "/detail" render=request\n  tab extra "/extra" render=build\n  notfound render=build\n'
+    : 'routes nav:\n  home "/" render=build\n  detail "/detail" render=request\n  notfound render=build\n';
+  return routes + shape + (viewport ? 'type Window = { width: number }\n' : '')
+    + 'component Reader:\n' + (!constant && (hasReader || titleReader) ? declaration : '')
     + (viewport ? '  resource viewport = exactViewport() as shape Window\n' : '')
-    + (live ? `  state n = ${count}\n  action advance\n    n = n + 1\n  action refuse(by: number)\n    n = n / by\n` : '')
-    + (live && !routed ? '  task idle when false\n    after(1000, advance)\n' : '')
-    + (routed ? '  action follow(url: string)\n    nav = go(nav, url)\n' : '')
-    + '  view\n    main' + (routed ? ' navigationKey=`${top(nav).id}` navigate=follow' : '') + '\n'
-    + (live ? '      button press=advance testId="advance"\n        text `${n}`\n      button press=refuse(0) testId="refuse"\n        text "Refuse"\n' : '')
+    + (live ? `  state n = ${count}\n  action advance:\n    n = n + 1\n  action refuse(by: number):\n    n = n / by\n` : '')
+    + (live && !routed ? '  task idle when false:\n    after(1000, advance)\n' : '')
+    + (routed ? '  action follow(url: string):\n    nav = go(nav, url)\n' : '')
+    + '  view:\n    main' + (routed ? ' navigationKey=`${top(nav).id}` navigate=follow:' : ':') + '\n'
+    + (live ? '      button press=advance testId="advance":\n        text `${n}`\n      button press=refuse(0) testId="refuse":\n        text "Refuse"\n' : '')
     + (titleReader ? '      text doc.title testId="title"\n' : '')
     + (viewport ? '      text `${viewport.width}`\n' : '')
-    + (routed ? '      if top(nav).name != "home"\n        text "Details" testId="destination"\n      else\n' : '')
-    + `${indent}${ports} testId="port"\n`
+    + (routed ? '      if top(nav).name != "home":\n        text "Details" testId="destination"\n      else:\n' : '')
+    + `${indent}${ports} testId="port":\n`
     + (hasReader ? constant ? rows.map((text, id) =>
       `${indent}  text ${JSON.stringify(text)} markup="markdown" testId="block"\n`).join('')
-      : `${indent}  for block in doc.blocks key=block.id\n${indent}    text block.source markup="markdown" testId="block"\n`
+      : `${indent}  for block in doc.blocks key=block.id:\n${indent}    text block.source markup="markdown" testId="block"\n`
       : `${indent}  text "Home"\n`);
 }
 
@@ -386,7 +386,7 @@ async function sameLiveCode(actual, control) {
 test('a live reader and a live constant Markdown loop ship the same executable code', async () => {
   const rows = ['**Visible answer**'];
   const reader = fixture(rows, {live: true});
-  const constant = 'shape Key\n  id: number\n' + once(once(once(reader, declaration, ''),
+  const constant = 'type Key = { id: number }\n' + once(once(once(reader, declaration, ''),
     'in doc.blocks', 'in [Key(id=0)]'), 'text block.source', 'text "**Visible answer**"');
   for (const mode of modes) {
     const files = publish(reader, mode, answer(rows));
@@ -473,13 +473,13 @@ test('Duo Lab’s own document and its constant equivalent publish the same read
   const authored = readFileSync(join(app, 'app.contract'), 'utf8');
   const row = exactlyOne(authored.split('\n').filter(line =>
     line.trimStart().startsWith('text block.text markup="markdown"')), 'Duo Lab document row').trimStart();
-  const read = '      for block in doc.blocks key=block.id\n        ' + row + ' testId="block"\n';
-  const declarations = 'shape Window\n  width: number\nshape Block\n  id: number\n  text: string\nshape Document\n  blocks: Block[]\n';
-  const beforeView = 'routes nav\n  home "/" render=build\n  detail "/detail" render=request\n'
-    + declarations + 'component Reader\n'
+  const read = '      for block in doc.blocks key=block.id:\n        ' + row + ' testId="block"\n';
+  const declarations = 'type Window = { width: number }\ntype Block = { id: number, text: string }\ntype Document = { blocks: Block[] }\n';
+  const beforeView = 'routes nav:\n  home "/" render=build\n  detail "/detail" render=request\n'
+    + declarations + 'component Reader:\n'
     + '  resource viewport = exactViewport() as shape Window\n';
-  const view = '  action goTo(url: string)\n    nav = go(nav, url)\n'
-    + '  view\n    main navigationKey=`${top(nav).id}` navigate=goTo\n'
+  const view = '  action goTo(url: string):\n    nav = go(nav, url)\n'
+    + '  view:\n    main navigationKey=`${top(nav).id}` navigate=goTo:\n'
     + '      text `${viewport.width}`\n';
   const reader = beforeView + declaration + view;
   const plain = publish(reader + once(read, ' markup="markdown"', ''), 'release', data);
@@ -620,18 +620,18 @@ test('a development plan delivers its reader data once in each entry', () => {
 
 test('a reader mounts in a routed stack entry with the same children as cold publication', async () => {
   const rows = corpus(8);
-  const source = 'routes nav\n  tab home "/" render=build\n    detail "/detail" render=build\n  tab extra "/extra" render=build\n  notfound render=build\n'
-    + shape + 'component Reader\n' + declaration
-    + '  action follow(url: string)\n    nav = go(nav, url)\n'
-    + '  action showReader\n    nav = push(nav, path("detail"))\n'
-    + '  view\n    main navigationKey=`${top(nav).id}` navigate=follow\n'
-    + '      for tab in nav.tabs key=tab.name\n'
-    + '        for entry in tab.stack key=entry.id\n'
-    + '          column navigationKey=`${entry.id}`\n'
-    + '            if entry.name == "home"\n'
-    + '              button press=showReader\n                text "Show reader"\n'
-    + '            if entry.name == "detail"\n'
-    + '              for block in doc.blocks key=block.id\n'
+  const source = 'routes nav:\n  tab home "/" render=build:\n    detail "/detail" render=build\n  tab extra "/extra" render=build\n  notfound render=build\n'
+    + shape + 'component Reader:\n' + declaration
+    + '  action follow(url: string):\n    nav = go(nav, url)\n'
+    + '  action showReader:\n    nav = push(nav, path("detail"))\n'
+    + '  view:\n    main navigationKey=`${top(nav).id}` navigate=follow:\n'
+    + '      for tab in nav.tabs key=tab.name:\n'
+    + '        for entry in tab.stack key=entry.id:\n'
+    + '          column navigationKey=`${entry.id}`:\n'
+    + '            if entry.name == "home":\n'
+    + '              button press=showReader:\n                text "Show reader"\n'
+    + '            if entry.name == "detail":\n'
+    + '              for block in doc.blocks key=block.id:\n'
     + '                text block.source markup="markdown" testId="block"\n';
   for (const mode of modes) {
     const files = publish(source, mode, answer(rows));

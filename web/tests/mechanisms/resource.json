@@ -4,7 +4,7 @@
     "declarations": "  resource @ = get@() when false as shape string[] else empty()\n  action refresh@\n    refresh @\n",
     "name": "resource",
     "post": "",
-    "pre": "source get@() as shape string[]\n  url \"https://matrix.example/rows\"\n",
+    "pre": "source get@() -> string[]:\n  url \"https://matrix.example/rows\"\n",
     "read": "text",
     "selection": "resource.rs:live; sources.rs:extended",
     "value": "",

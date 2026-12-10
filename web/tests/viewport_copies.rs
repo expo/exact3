@@ -10,10 +10,11 @@ const FIELDS: &[(&str, &str)] = &[
 ];
 
 fn declaration(out: &mut String, name: &str, fields: &[usize]) {
-    writeln!(out, "shape {name}").unwrap();
+    writeln!(out, "type {name} = {{").unwrap();
     for &field in fields {
-        writeln!(out, "  {}: {}", FIELDS[field].0, FIELDS[field].1).unwrap();
+        writeln!(out, "  {}: {},", FIELDS[field].0, FIELDS[field].1).unwrap();
     }
+    writeln!(out, "}}").unwrap();
 }
 
 fn reads(out: &mut String, name: &str, fields: &[usize], key: &str, indent: &str) {
@@ -44,7 +45,7 @@ fn source_with_shape(
     let mut out = String::new();
     if routed {
         out.push_str(
-            "routes nav\n  start \"/\" render=request\n    detail \"/detail\" render=request\n",
+            "routes nav:\n  start \"/\" render=request:\n    detail \"/detail\" render=request\n",
         );
     }
     if top {
@@ -56,21 +57,21 @@ fn source_with_shape(
             declaration(&mut out, "RightFacts", shape.unwrap_or(right));
         }
     }
-    out.push_str("component App\n");
+    out.push_str("component App:\n");
     if top {
         out.push_str("  resource viewport = exactViewport() as shape RootFacts\n");
     }
     if where_ == "keyed" || where_ == "both" {
         writeln!(out, "  state rows: number[] = {rows:?}").unwrap();
         out.push_str(
-            "  state nextKey = 99\n  action drop(id: number)\n    rows = rows.filter(row => row != id)\n  action clear\n    rows = []\n  action add\n    rows = rows.concat([nextKey])\n    nextKey = nextKey + 1\n",
+            "  state nextKey = 99\n  action drop(id: number):\n    rows = rows.filter(row => row != id)\n  action clear:\n    rows = []\n  action add:\n    rows = rows.concat([nextKey])\n    nextKey = nextKey + 1\n",
         );
     }
     if routed {
-        out.push_str("  action next\n    nav = push(nav, path(\"detail\"))\n");
+        out.push_str("  action next:\n    nav = push(nav, path(\"detail\"))\n");
     }
     out.push_str(
-        "  view\n    column testId=\"copies\"\n      text \"platformFacts={\" testId=\"ready\"\n",
+        "  view:\n    column testId=\"copies\":\n      text \"platformFacts={\" testId=\"ready\"\n",
     );
     if top {
         reads(
@@ -86,15 +87,15 @@ fn source_with_shape(
     }
     if where_ == "keyed" || where_ == "both" {
         out.push_str(
-            "      button press=clear testId=\"clear\"\n        text \"Clear\"\n      button press=add testId=\"add\"\n        text \"Add\"\n      for row in rows key=row\n        column\n          Left(key=row)\n",
+            "      button press=clear testId=\"clear\":\n        text \"Clear\"\n      button press=add testId=\"add\":\n        text \"Add\"\n      for row in rows key=row:\n        column:\n          Left(key=row)\n",
         );
         if !right.is_empty() {
             out.push_str("          Right(key=row)\n");
         }
-        out.push_str("          button press=drop(row) testId=`drop:${row + 0}`\n            text \"Drop\"\n");
+        out.push_str("          button press=drop(row) testId=`drop:${row + 0}`:\n            text \"Drop\"\n");
     }
     if routed {
-        out.push_str("      button press=next testId=\"next\"\n        text \"Next\"\n      if top(nav).name == \"detail\"\n        Left(key=100)\n");
+        out.push_str("      button press=next testId=\"next\":\n        text \"Next\"\n      if top(nav).name == \"detail\":\n        Left(key=100)\n");
     }
     if mounted {
         for (name, fields) in [("Left", left), ("Right", right)] {
@@ -103,7 +104,7 @@ fn source_with_shape(
             }
             writeln!(
                 out,
-                "component {name}\n  props\n    key: number\n  resource viewport = exactViewport() as shape {name}Facts\n  view\n    column"
+                "component {name}:\n  props:\n    key: number\n  resource viewport = exactViewport() as shape {name}Facts\n  view:\n    column:"
             )
             .unwrap();
             reads(&mut out, name, fields, "${key + 0}", "      ");
@@ -114,8 +115,8 @@ fn source_with_shape(
 
 fn gated(topology: bool, enabled: bool) -> String {
     let mut out = format!(
-        "shape Width\n  width: number\nshape Facts\n  width: number\n{}component App\n  state opened = {enabled}\n  resource viewport = exactViewport() as shape Facts\n  resource measured = exactViewport() when opened as shape Width\n  action toggle\n    opened = !opened\n  view\n    column testId=\"copies\"\n      text \"Ready\" testId=\"ready\"\n      text `${{viewport.width}}` testId=\"window\"\n      text `${{measured.width}}` testId=\"measured\"\n      button press=toggle testId=\"toggle\"\n        text \"Toggle\"\n",
-        if topology { "  devicePosture: string\n" } else { "" },
+        "type Width = {{ width: number }}\ntype Facts = {{\n  width: number,\n{}}}\ncomponent App:\n  state opened = {enabled}\n  resource viewport = exactViewport() as shape Facts\n  resource measured = exactViewport() when opened as shape Width\n  action toggle:\n    opened = !opened\n  view:\n    column testId=\"copies\":\n      text \"Ready\" testId=\"ready\"\n      text `${{viewport.width}}` testId=\"window\"\n      text `${{measured.width}}` testId=\"measured\"\n      button press=toggle testId=\"toggle\":\n        text \"Toggle\"\n",
+        if topology { "  devicePosture: string,\n" } else { "" },
     );
     if topology {
         reads(&mut out, "Root", &[3], "0", "      ");
@@ -183,7 +184,7 @@ fn viewport_copy_publications() {
     }
     for size in [1, 8, 64] {
         let mut unchanged =
-            String::from("shape Facts\n  width: number\n  devicePosture: string\ncomponent App\n");
+            String::from("type Facts = { width: number, devicePosture: string }\ncomponent App:\n");
         for i in 0..size {
             writeln!(
                 unchanged,
@@ -192,7 +193,7 @@ fn viewport_copy_publications() {
             .unwrap();
         }
         unchanged.push_str(
-            "  view\n    column testId=\"copies\"\n      text \"Ready\" testId=\"ready\"\n",
+            "  view:\n    column testId=\"copies\":\n      text \"Ready\" testId=\"ready\"\n",
         );
         for i in 0..size {
             writeln!(unchanged, "      text `${{viewport{i}.width}}:${{viewport{i}.devicePosture}}` testId=\"sample:{i}\"").unwrap();
@@ -226,7 +227,7 @@ fn viewport_copy_publications() {
         }
         publish(
             &format!("one-route-{size}"),
-            "routes nav\n  start \"/\" render=request\n".to_owned()
+            "routes nav:\n  start \"/\" render=request\n".to_owned()
                 + &source("keyed", &rows, &[0], &[3], false),
         );
         let tabbed = source("keyed", &rows, &[0], &[3], true)
@@ -237,8 +238,8 @@ fn viewport_copy_publications() {
                 1,
             )
             .replacen(
-                "    column testId=\"copies\"",
-                "    scroll testId=\"copies\" height=160",
+                "    column testId=\"copies\":",
+                "    scroll testId=\"copies\" height=160:",
                 1,
             );
         publish(&format!("tabs-scroll-{size}"), tabbed);
@@ -253,12 +254,12 @@ fn viewport_copy_publications() {
         "paint-membership",
         source("keyed", &[], &[0], &[3], false)
             .replace(
-                "for row in rows key=row",
-                "for row in (viewport.devicePosture == \"folded\" ? [99] : rows) key=row",
+                "for row in rows key=row:",
+                "for row in (viewport.devicePosture == \"folded\" ? [99] : rows) key=row:",
             )
             .replace(
-                "component App\n",
-                "component App\n  resource viewport = exactViewport() as shape RightFacts\n",
+                "component App:\n",
+                "component App:\n  resource viewport = exactViewport() as shape RightFacts\n",
             ),
     );
     let nested = r#"type Facts = {
@@ -301,7 +302,7 @@ component Snapshot:
         "paint-initial-keyed",
         initializer.replace(
             "      Snapshot(pointer=viewport.pointer)",
-            "      for i in [0, 1] key=i\n        Snapshot(pointer=viewport.pointer)",
+            "      for i in [0, 1] key=i:\n        Snapshot(pointer=viewport.pointer)",
         ),
     );
     let refresh = r#"type Facts = {
@@ -323,8 +324,8 @@ component App:
     publish("explicit-refresh", refresh.into());
     let refresh_copies = refresh
         .replace(
-            "  action update\n",
-            "  resource other = exactViewport() as shape Facts\n  action update\n",
+            "  action update:\n",
+            "  resource other = exactViewport() as shape Facts\n  action update:\n",
         )
         .replace(
             "      button press=update",
@@ -334,8 +335,8 @@ component App:
     publish(
         "explicit-refresh-refused",
         refresh_copies
-            .replace("  view\n", "  state invalid = false\n  derive witness = 100 / (invalid ? 0 : 1)\n  action refuse\n    refresh viewport\n    invalid = true\n  view\n")
-            + "      text \x60${witness}\x60 testId=\"witness\"\n      button press=refuse testId=\"refuse\"\n        text \"Refuse\"\n",
+            .replace("  view:\n", "  state invalid = false\n  derive witness = 100 / (invalid ? 0 : 1)\n  action refuse:\n    refresh viewport\n    invalid = true\n  view:\n")
+            + "      text \x60${witness}\x60 testId=\"witness\"\n      button press=refuse testId=\"refuse\":\n        text \"Refuse\"\n",
     );
     publish(
         "width-with-height",
@@ -354,12 +355,12 @@ component App:
         "gate-transaction",
         gated(true, false)
             .replace("  state opened", "  state bad = false\n  state opened")
-            .replace("  view\n", "  action refuse\n    opened = true\n    bad = true\n  derive proof = 100 / (bad ? 0 : 1)\n  view\n")
-            .replace("      button press=toggle", "      text `${proof}` testId=\"proof\"\n      button press=refuse testId=\"refuse\"\n        text \"Refuse\"\n      button press=toggle"),
+            .replace("  view:\n", "  action refuse:\n    opened = true\n    bad = true\n  derive proof = 100 / (bad ? 0 : 1)\n  view:\n")
+            .replace("      button press=toggle", "      text `${proof}` testId=\"proof\"\n      button press=refuse testId=\"refuse\":\n        text \"Refuse\"\n      button press=toggle"),
     );
     let refusal = source("keyed", &rows, &[0], &[3], false)
-        .replacen("  action drop(", "  state invalid = false\n  action refuse\n    rows = []\n    invalid = true\n  derive ratio = 16 / (invalid ? 0 : 2)\n  action drop(", 1)
-        .replacen("      button press=clear", "      text `${ratio}` testId=\"ratio\"\n      button press=refuse testId=\"refuse\"\n        text \"Refuse\"\n      button press=clear", 1);
+        .replacen("  action drop(", "  state invalid = false\n  action refuse:\n    rows = []\n    invalid = true\n  derive ratio = 16 / (invalid ? 0 : 2)\n  action drop(", 1)
+        .replacen("      button press=clear", "      text `${ratio}` testId=\"ratio\"\n      button press=refuse testId=\"refuse\":\n        text \"Refuse\"\n      button press=clear", 1);
     publish("refusal", refusal);
     assert!(
         failures.is_empty(),

@@ -26,17 +26,18 @@ fn app(family: &str, kind: &str, name: &str) -> Copy {
         )
     };
     let program = format!(
-        r#"shape Item
-  title: string
+        r#"type Item = {{
+  title: string,
+}}
 
-{source}component Request
+{source}component Request:
   resource item = load() as shape Item else empty(title="Loading")
   derive displayed = match failure(item) {{ case some(why) => why.message != {message:?}, case none => true }}
-  view
-    column
+  view:
+    column:
       text item.title testId="status"
-      if failed(item)
-        if displayed
+      if failed(item):
+        if displayed:
           text "Could not load the item" testId="failure"
 "#,
     );
@@ -115,7 +116,7 @@ fn seeded_a_different_failure_word_cannot_refute_the_fact() {
 fn hourly_app_sources_are_validated_and_unmatched_calls_use_the_carrier() {
     let app = call_app("call-shown", "fault-carrier-control");
     let rejected =
-        authored(&app.0, "test \"undeclared\"\n  fail call \"loa\" as unavailable times 1\n");
+        authored(&app.0, "test \"undeclared\":\n  fail call \"loa\" as unavailable times 1\n");
     assert!(rejected["result"].is_null(), "{rejected}");
     assert!(
         rejected["findings"][0]["message"]

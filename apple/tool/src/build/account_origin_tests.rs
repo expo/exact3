@@ -327,8 +327,8 @@ fn account_app_with(edits: &[(&str, &str)]) -> tempfile::TempDir {
     let app = account_app(true);
     let path = app.path().join("app.contract");
     let field = [
-        ("component Notebook\n", "component Notebook\n  state draft = \"\"\n"),
-        ("  action signIn\n", "  action typeTitle(v: string)\n    draft = v\n  action signIn\n"),
+        ("component Notebook:\n", "component Notebook:\n  state draft = \"\"\n"),
+        ("  action signIn:\n", "  action typeTitle(v: string):\n    draft = v\n  action signIn:\n"),
         (
             "      button \"Sign in\" press=signIn\n",
             "      input value=draft input=typeTitle aria-label=\"Title\"\n      button \"Sign in\" press=signIn\n",
@@ -377,7 +377,7 @@ fn an_account_app_using_what_the_account_archive_lacks_is_refused_at_build() {
         ),
         (
             &[
-                ("  action signOut\n", "  action point(hovered: bool)\n    draft = \"\"\n  action signOut\n"),
+                ("  action signOut:\n", "  action point(hovered: bool):\n    draft = \"\"\n  action signOut:\n"),
                 ("button \"Sign out\" press=signOut", "button \"Sign out\" press=signOut hover=point"),
             ],
             "`hover`",

@@ -30,12 +30,12 @@ fn h1_to_h6_are_headings_of_their_level() {
 fn a_fn_body_may_start_on_the_next_line() {
     let app = "component App\n  view\n    text (mood(5))\n";
     same(
-        &format!("fn mood(n: number): string =\n  n >= 4 ? \"Good\" : \"Low\"\n{app}"),
-        &format!("fn mood(n: number): string = n >= 4 ? \"Good\" : \"Low\"\n{app}"),
+        &format!("fn mood(n: number) -> string =\n  n >= 4 ? \"Good\" : \"Low\"\n{app}"),
+        &format!("fn mood(n: number) -> string = n >= 4 ? \"Good\" : \"Low\"\n{app}"),
     );
     // One expression: a second line at its level is refused.
     let e =
-        contract::compile(&format!("fn mood(n: number): string =\n  n\n  n\n{app}")).unwrap_err();
+        contract::compile(&format!("fn mood(n: number) -> string =\n  n\n  n\n{app}")).unwrap_err();
     assert_eq!(e.id, "syntax-expected-expression", "{e}");
 }
 
@@ -48,7 +48,7 @@ fn a_footer_that_chooses_its_text_is_one_text() {
         ))
     };
     same(
-        &list("footer\n  if on\n    text \"On\" testId=\"f\"\n  else if busy\n    text \"Busy\" testId=\"f\"\n  else\n    text \"Off\" testId=\"f\""),
+        &list("footer\n  if on\n    text \"On\" testId=\"f\"\n  elif busy\n    text \"Busy\" testId=\"f\"\n  else\n    text \"Off\" testId=\"f\""),
         &list("footer\n  text (on ? \"On\" : busy ? \"Busy\" : \"Off\") testId=\"f\""),
     );
     let headed = |header: &str| {

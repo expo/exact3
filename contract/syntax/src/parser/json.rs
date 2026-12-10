@@ -33,18 +33,22 @@ impl Parser<'_> {
                 let close = if open == "{" { "}" } else { "]" };
                 out.push_str(open);
                 let mut first = true;
+                self.skip_newlines();
                 while !self.eat_punct(close) {
                     if !first {
                         self.expect_punct(",")?;
                         out.push(',');
+                        self.skip_newlines();
                     }
                     first = false;
                     if open == "{" {
                         out.push_str(&json_string(&self.str_lit("a key")?));
                         self.expect_punct(":")?;
                         out.push(':');
+                        self.skip_newlines();
                     }
                     self.json_value_into(out, expected, depth + 1)?;
+                    self.skip_newlines();
                 }
                 out.push_str(close);
             }

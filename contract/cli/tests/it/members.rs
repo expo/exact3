@@ -61,8 +61,8 @@ members App
 // The same members written where the line stands, and one `fn` for the two
 // files' (a `fn`'s name never reaches the plan, LLP 1091).
 const FLAT: &str = "\
-fn label(n: number): string = `${n}`
-fn label2(n: number): string = `${n}!`
+fn label(n: number) -> string = `${n}`
+fn label2(n: number) -> string = `${n}!`
 component App
   state count = 1
   state step = count + 1
@@ -367,8 +367,9 @@ component App
 fn a_member_shares_its_name_with_a_shape_as_in_one_file() {
     let app = App::new("shape");
     let root = "\
-shape Item
-  value: number
+type Item = {
+  value: number,
+}
 component App
   state Item = 0
   members \"./more.contract\"
@@ -444,12 +445,12 @@ component App
     let block = "members App\n  action trim(n: number)\n    count = n\n";
     app.write(
         "more.contract",
-        &format!("fn label(): string = \" x \".trim()\n{block}"),
+        &format!("fn label() -> string = \" x \".trim()\n{block}"),
     );
     contract::compile_path(&app.write("app.contract", root)).unwrap();
     app.write(
         "more.contract",
-        &format!("fn label(): string = trim(\" x \")\n{block}"),
+        &format!("fn label() -> string = trim(\" x \")\n{block}"),
     );
     assert_eq!(app.refuse(root).id, "syntax-method-form");
 
@@ -457,13 +458,13 @@ component App
     let card = "component Card\n  view\n    text \"  hi  \".trim()\n";
     app.write(
         "more.contract",
-        &format!("fn label(): string = \"x\"\n{block}{card}"),
+        &format!("fn label() -> string = \"x\"\n{block}{card}"),
     );
     contract::compile_path(&app.write("app.contract", root)).unwrap();
     let card = "component Card\n  view\n    text trim(\"  hi  \")\n";
     app.write(
         "more.contract",
-        &format!("fn label(): string = \"x\"\n{block}{card}"),
+        &format!("fn label() -> string = \"x\"\n{block}{card}"),
     );
     assert_eq!(app.refuse(root).id, "syntax-method-form");
 }

@@ -115,12 +115,12 @@ fn a_product_admits_an_instruction_by_its_bodies_and_names_none() {
 #[test]
 fn an_alias_and_a_literal_absent_from_the_links_are_refused() {
     let fixture = include_str!("fixtures/state.contract");
-    assert_eq!(fixture.matches("  action refresh").count(), 1);
-    assert_eq!(fixture.matches("  view\n    text label\n").count(), 1);
-    let alias = fixture.replace("  action refresh", "  derive copy = n\n  action refresh");
+    assert_eq!(fixture.matches("  action refresh:").count(), 1);
+    assert_eq!(fixture.matches("  view:\n    text label\n").count(), 1);
+    let alias = fixture.replace("  action refresh:", "  derive copy = n\n  action refresh:");
     let literal = fixture.replace(
-        "  view\n    text label\n",
-        "  view\n    view\n      text label\n      text \"literal\"\n",
+        "  view:\n    text label\n",
+        "  view:\n    view:\n      text label\n      text \"literal\"\n",
     );
     for source in [alias, literal] {
         let p = contract::compile(&source).unwrap();

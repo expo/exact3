@@ -64,7 +64,8 @@ fn columns_of(text: &str) -> Option<Value> {
 
 /// The scale columns a shadow is answered in: every one but the terminal's, which draws no
 /// shadow.
-fn shadow_columns() -> impl Iterator<Item = (&'static str, exact_kernel_style::style::metrics::Column)> {
+fn shadow_columns(
+) -> impl Iterator<Item = (&'static str, exact_kernel_style::style::metrics::Column)> {
     scale::COLUMNS
         .into_iter()
         .filter(|(key, _)| *key != "terminal")

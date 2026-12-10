@@ -801,19 +801,19 @@ fn sample_publications(name: &str, source: impl Fn(usize) -> String) {
 fn timer_clock_sample_publications() {
     sample_publications("clock", |rows| {
         format!(
-            r#"component App
+            r#"component App:
   state elapsed = 0
   state delta = 0
-  action tick
+  action tick:
     elapsed = performanceNow()
     delta = performanceNow() - performanceNow()
-  task ticker mount
+  task ticker mount:
     every(1000, tick)
-  view
-    column
+  view:
+    column:
       text elapsed.toString() testId="elapsed"
       text delta.toString() testId="delta"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -840,26 +840,26 @@ fn scheme_sample_publications() {
             ""
         };
         format!(
-            r#"{shape}component App
+            r#"{shape}component App:
 {resource}  state result = 0
   state divisor = 0
-  action refuse
+  action refuse:
     setScheme("dark")
     result = 1 / divisor
-  action dark
+  action dark:
     setScheme("dark")
-  action system
+  action system:
     setScheme("system")
-  view
-    column
+  view:
+    column:
 {view}      text result.toString() testId="result"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
-      button press=dark testId="dark"
+      button press=dark testId="dark":
         text "Dark"
-      button press=system testId="system"
+      button press=system testId="system":
         text "System"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -884,38 +884,38 @@ fn hover_sample_publications() {
 fn attachment_sample_publications() {
     sample_publications("attachment", |rows| {
         format!(
-            r#"component App
+            r#"component App:
   state shown = true
   state amount = 0
   state divisor = 0
   state last = ""
   state hovered = false
-  action retire
+  action retire:
     shown = false
-  action refuse
+  action refuse:
     shown = false
     amount = 1 / divisor
-  action key(value: string)
+  action key(value: string):
     last = value
-  action hover(over: bool)
+  action hover(over: bool):
     hovered = over
-  view
-    column
+  view:
+    column:
       head description="Attachment sample"
       text "/*control.after-patch*/" testId="literal"
       text last testId="last"
       text hovered.toString() testId="hovered"
       text amount.toString()
-      button press=retire testId="retire"
+      button press=retire testId="retire":
         text "Retire"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
-      if shown
-        column testId="retiring"
+      if shown:
+        column testId="retiring":
           input keydown=key aria-label="Key log input" testId="key"
-          button hover=hover testId="hover"
+          button hover=hover testId="hover":
             text "Hover"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -924,23 +924,23 @@ fn attachment_sample_publications() {
 
 fn root_color_sample(rows: usize, initial: &str, new_payload: &str) -> String {
     format!(
-        r#"component App
+        r#"component App:
   state sky = {initial}
   state count = 0
   derive canvasColor = match sky {{ case some(c) => c, case none => "-exact-grouped-background" }}
-  action toggle
+  action toggle:
     sky = match sky {{ case some(c) => none, case none => some({new_payload}) }}
-  action tick
+  action tick:
     count = count + 1
-  task ticker mount
+  task ticker mount:
     every(60000, tick)
-  view
-    main background-color=canvasColor testId="root-color"
-      button press=toggle testId="toggle"
+  view:
+    main background-color=canvasColor testId="root-color":
+      button press=toggle testId="toggle":
         text "Toggle"
-      button press=tick testId="tick"
+      button press=tick testId="tick":
         text count.toString()
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
     )
@@ -995,25 +995,25 @@ fn root_color_refuses_a_second_payload_in_the_same_slot() {
 fn clock_route_sample_publications() {
     sample_publications("clock-route", |rows| {
         format!(
-            r#"routes nav
-  home "/" render=build
+            r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=request
   notfound render=build
-component App
+component App:
   state elapsed = 0
-  action tick
+  action tick:
     elapsed = performanceNow()
-  task ticker mount
+  task ticker mount:
     every(1000, tick)
-  view
-    main
-      if top(nav).name == "home"
-        link href="/detail" testId="link"
+  view:
+    main:
+      if top(nav).name == "home":
+        link href="/detail" testId="link":
           text "Detail"
-      else
+      else:
         text "Detail page" testId="detail"
       text elapsed.toString() testId="elapsed"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -1034,8 +1034,8 @@ fn authored_metadata_attachment_publication() {
     fs::write(
         app.join("app.contract"),
         include_str!("root-head.contract").replacen(
-            "component App\n",
-            "shape Window\n  width: number\ncomponent App\n  resource viewport = exactViewport() as shape Window\n",
+            "component App:\n",
+            "type Window = { width: number }\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n",
             1,
         ).replacen(
             "text \"Change\"",
@@ -1060,46 +1060,45 @@ fn authored_metadata_attachment_publication() {
 fn scheme_late_refusal_publications() {
     sample_publications("scheme-late", |rows| {
         format!(
-            r#"shape Reply
-  value: string
-source sample() as shape Reply[]
+            r#"type Reply = {{ value: string }}
+source sample() -> Reply[]:
   url "https://sample.example/value"
-component App
+component App:
   state timing = false
   state requesting = false
   state beats = 0
   state focused = 0
   resource reply = sample() when requesting as shape Reply[] else empty()
-  action startTimer
+  action startTimer:
     setScheme("dark")
     timing = true
-  action startDialog
+  action startDialog:
     setScheme("dark")
     timing = true
     showModal("scheme-dialog")
-  action focusDialog
+  action focusDialog:
     focused = focused + 1
-  action startRequest
+  action startRequest:
     setScheme("dark")
     requesting = true
-  action tick
+  action tick:
     beats = beats + 1
-  task ticker when timing
+  task ticker when timing:
     after(30, tick)
-  view
-    column
-      button press=startTimer testId="timer"
+  view:
+    column:
+      button press=startTimer testId="timer":
         text "Start timer"
-      button press=startRequest testId="request"
+      button press=startRequest testId="request":
         text "Start request"
-      button press=startDialog testId="open-dialog"
+      button press=startDialog testId="open-dialog":
         text "Open dialog"
-      dialog id="scheme-dialog"
+      dialog id="scheme-dialog":
         input focus=focusDialog autofocus=true aria-label="Dialog input" testId="dialog-input"
       text focused.toString() testId="focused"
       text beats.toString() testId="beats"
       text reply.length.toString() testId="reply"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -1110,38 +1109,38 @@ component App
 #[ignore = "publishes a scheme action and a sibling route under an app path"]
 fn scheme_scope_publications() {
     sample_publications("scheme-scope", |_| {
-        r#"routes nav
-  home "/app" render=build
+        r#"routes nav:
+  home "/app" render=build:
     detail "/app/detail" render=request
   notfound render=build
-component App
-  action follow(url: string)
+component App:
+  action follow(url: string):
     nav = go(nav, url)
-  action dark
+  action dark:
     setScheme("dark")
-  view
-    main navigate=follow navigationKey=`${top(nav).id}`
-      if top(nav).name == "home"
-        button press=dark testId="dark"
+  view:
+    main navigate=follow navigationKey=`${top(nav).id}`:
+      if top(nav).name == "home":
+        button press=dark testId="dark":
           text "Dark"
-        link href="/app/detail" testId="detail"
+        link href="/app/detail" testId="detail":
           text "Detail"
-      else
+      else:
         text "Detail page"
 "#
         .into()
     });
     sample_publications("scheme-only", |_| {
-        r#"component App
-  action dark
+        r#"component App:
+  action dark:
     setScheme("dark")
-  action system
+  action system:
     setScheme("system")
-  view
-    main
-      button press=dark testId="dark"
+  view:
+    main:
+      button press=dark testId="dark":
         text "Dark"
-      button press=system testId="system"
+      button press=system testId="system":
         text "System"
 "#
         .into()
@@ -1153,29 +1152,29 @@ component App
 fn retired_input_publications() {
     let source = |rows, hover| {
         format!(
-            r#"component App
+            r#"component App:
   state showing = true
   state query = ""
-  action removeRow
+  action removeRow:
     showing = false
-  action inputText(value: string)
+  action inputText(value: string):
     query = value
-  action ignore(over: bool)
+  action ignore(over: bool):
     query = query
-  action tick
+  action tick:
     query = query
-  task timer when showing == false
+  task timer when showing == false:
     after(1000, tick)
-  view
-    main
-{hover}      button press=removeRow testId="remove"
+  view:
+    main:
+{hover}      button press=removeRow testId="remove":
         text "Remove"
       text query testId="query"
-      if showing
+      if showing:
         input value=query input=inputText aria-label="Search" testId="input"
-      column testId="text-root" gap=(showing ? 1 : 2)
+      column testId="text-root" gap=(showing ? 1 : 2):
         input value=query input=inputText aria-label="Search two" testId="text-input"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -1183,38 +1182,38 @@ fn retired_input_publications() {
     sample_publications("retired-input", |rows| {
         source(
             rows,
-            "      button hover=ignore testId=\"hover\"\n        text \"Hover\"\n",
+            "      button hover=ignore testId=\"hover\":\n        text \"Hover\"\n",
         )
     });
     sample_publications("contained-input", |rows| source(rows, ""));
     sample_publications("retired-shape", |rows| {
         format!(
-            r#"component App
+            r#"component App:
   state showing = true
   state count = ""
   state hovered = false
-  action retire
+  action retire:
     showing = false
-  action press(by: string)
+  action press(by: string):
     count = count + by
-  action hover(over: bool)
+  action hover(over: bool):
     hovered = over
-  view
-    main
-      button hover=hover testId="hover"
+  view:
+    main:
+      button hover=hover testId="hover":
         text "Hover"
-      button press=retire testId="remove"
+      button press=retire testId="remove":
         text "Remove"
       text count testId="count"
       text hovered.toString() testId="hovered"
-      if showing
-        column
-          button press=press("A") testId="shaped-first"
+      if showing:
+        column:
+          button press=press("A") testId="shaped-first":
             text count
-        column
-          button press=press("B") testId="shaped-second"
+        column:
+          button press=press("B") testId="shaped-second":
             text count
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -1226,45 +1225,45 @@ fn retired_input_publications() {
 fn hover_route_publications() {
     let route = |rows| {
         format!(
-            r#"routes nav
-  home "/" render=build
+            r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=request
   notfound render=build
-component App
+component App:
   state showing = true
   state hot = ""
   state count = 0
   state pressed = false
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action pressSecond
+  action pressSecond:
     pressed = true
-  action retire
+  action retire:
     showing = false
-  action restore
+  action restore:
     showing = true
-  action moved(id: string, over: bool)
+  action moved(id: string, over: bool):
     count = count + 1
     hot = over ? id : ""
-  view
-    main navigate=follow navigationKey=`${{top(nav).id}}`
-      button hover=moved("first") testId="first"
+  view:
+    main navigate=follow navigationKey=`${{top(nav).id}}`:
+      button hover=moved("first") testId="first":
         text "First"
       text hot testId="hot"
       text count.toString() testId="count"
       text pressed.toString() testId="pressed"
-      if top(nav).name == "home"
-        link href="/detail" testId="link"
+      if top(nav).name == "home":
+        link href="/detail" testId="link":
           text "Detail"
-      else
-        button press=retire testId="retire"
+      else:
+        button press=retire testId="retire":
           text "Remove"
-        button press=restore testId="restore"
+        button press=restore testId="restore":
           text "Restore"
-        if showing
-          button press=pressSecond hover=moved("second") testId="second"
+        if showing:
+          button press=pressSecond hover=moved("second") testId="second":
             text "Second"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -1283,30 +1282,30 @@ component App
 fn detail_clock_publications() {
     sample_publications("clock-detail", |rows| {
         format!(
-            r#"routes nav
-  home "/" render=build
+            r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=request
   notfound render=build
-component App
+component App:
   state elapsed = 0
   state count = 0
-  action tick
+  action tick:
     elapsed = performanceNow()
-  action increment
+  action increment:
     count = count + 1
-  task ticker when top(nav).name == "detail"
+  task ticker when top(nav).name == "detail":
     every(1000, tick)
-  view
-    main
-      if top(nav).name == "home"
-        button press=increment testId="count"
+  view:
+    main:
+      if top(nav).name == "home":
+        button press=increment testId="count":
           text count.toString()
-        link href="/detail" testId="link"
+        link href="/detail" testId="link":
           text "Detail"
-      else
+      else:
         text "Detail page" testId="detail"
       text elapsed.toString() testId="elapsed"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -1332,19 +1331,19 @@ fn check_document_root_color(some_arm: &str, color: &str) {
     .unwrap();
     fs::write(
         work.path().join("app.contract"),
-        r##"routes nav
-  home "/" render=build
+        r##"routes nav:
+  home "/" render=build:
     detail "/detail" render=build
   notfound render=build
-component App
+component App:
   state sky = some("#05081a")
   derive canvas = match sky { case some(c) => c, case none => "white" }
-  action toggle
+  action toggle:
     sky = match sky { case some(c) => none, case none => some("#05081a") }
-  view
-    main background-color=canvas
+  view:
+    main background-color=canvas:
       text canvas
-      button press=toggle
+      button press=toggle:
         text "Toggle"
 "##
         .replace("=> c,", &format!("=> {some_arm},")),
@@ -1375,48 +1374,48 @@ component App
 #[ignore = "publishes authored text that resembles continuation assembly code"]
 fn authored_continuation_publications() {
     sample_publications("continuation-text", |_| {
-        r#"routes nav
-  home "/" render=build
+        r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=request
   notfound render=build
-component App
+component App:
   state label = "routeInput(destination,owner); document.currentScript.remove(); adopt(r,view());turn(()=>{});"
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action dark
+  action dark:
     setScheme("dark")
-  view
-    main navigate=follow navigationKey=`${top(nav).id}`
+  view:
+    main navigate=follow navigationKey=`${top(nav).id}`:
       text label testId="literal"
-      if top(nav).name == "home"
-        button press=dark testId="dark"
+      if top(nav).name == "home":
+        button press=dark testId="dark":
           text "Dark"
-        link href="/detail" testId="link"
+        link href="/detail" testId="link":
           text "Detail"
-      else
+      else:
         text "Detail page" testId="detail"
 "#.into()
     });
     sample_publications("instance-key-text", |rows| {
         format!(
-            r#"routes nav
-  tab home "/" render=build
+            r#"routes nav:
+  tab home "/" render=build:
     detail "/detail" render=request
   tab other "/other" render=build
   notfound render=build
-component App
+component App:
   state label = "Before"
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action writeLabel
+  action writeLabel:
     label = "}})([v,...items]))"
-  view
-    main navigate=follow navigationKey=`${{top(nav).id}}`
+  view:
+    main navigate=follow navigationKey=`${{top(nav).id}}`:
       text "}})([v,...items]))" testId="literal"
       text label testId="written"
-      button press=writeLabel testId="write"
+      button press=writeLabel testId="write":
         text "Write"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )
@@ -1428,41 +1427,41 @@ component App
 fn retired_visit_publications() {
     sample_publications("retired-visit", |rows| {
         format!(
-            r#"routes nav
-  home "/" render=build
-    middle "/middle" render=build
+            r#"routes nav:
+  home "/" render=build:
+    middle "/middle" render=build:
       detail "/detail" render=build
   notfound render=build
-component App
+component App:
   state entered = false
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action middle
+  action middle:
     nav = push(nav, "/middle")
-  action detail
+  action detail:
     nav = push(nav, "/detail")
-  action previous
+  action previous:
     nav = back(nav)
-  action hover(inside: bool)
-    if inside
+  action hover(inside: bool):
+    if inside:
       entered = true
-    else
+    else:
       nav = back(nav)
-  view
-    main navigate=follow navigationKey=`${{top(nav).id}}`
+  view:
+    main navigate=follow navigationKey=`${{top(nav).id}}`:
       text top(nav).name testId="route"
-      if top(nav).name == "home"
-        button press=middle testId="middle"
+      if top(nav).name == "home":
+        button press=middle testId="middle":
           text "Middle"
-      if top(nav).name == "middle"
-        button press=detail testId="detail"
+      if top(nav).name == "middle":
+        button press=detail testId="detail":
           text "Detail"
-      if top(nav).name == "detail"
+      if top(nav).name == "detail":
         input blur=previous aria-label="Go back on blur" testId="blur"
-        button hover=hover testId="hover"
+        button hover=hover testId="hover":
           text "Go back on leave"
         text entered.toString() testId="entered"
-      for i in range({rows}) key=i
+      for i in range({rows}) key=i:
         text "Retained" testId="retained"
 "#
         )

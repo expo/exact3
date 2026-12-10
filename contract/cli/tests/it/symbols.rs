@@ -568,8 +568,9 @@ fn built_in_type_names_do_not_resolve_to_unrelated_authored_shapes() {
     let f = Fixture::new("primitive-types");
     for ty in ["string", "number", "bool", "unit"] {
         let field = if ty == "string" { "number" } else { "string" };
-        let source =
-            format!("shape {ty}\n  field: {field}\nfn identity(value: {ty}): {ty} = value\n");
+        let source = format!(
+            "type {ty} = {{\n  field: {field},\n}}\nfn identity(value: {ty}) -> {ty} = value\n"
+        );
         let graph = f.query(&source);
         definition(&graph, "shape", ty, None);
         assert!(refs(&graph).iter().all(|r| r["kind"] != "shape"), "{graph}");
@@ -670,10 +671,10 @@ component Row:
         (ty("parameter", "note", Some("save")), Some("string")),
         // A bare `action` prop is called with two arguments here: its arity is not declared.
         (ty("prop", "pick", None), None),
-        (local("next", 17), Some("number")),
-        (local("i", 13), Some("Item")),
-        (local("item", 22), Some("Item")),
-        (local("at", 22), Some("number")),
+        (local("next", 19), Some("number")),
+        (local("i", 15), Some("Item")),
+        (local("item", 24), Some("Item")),
+        (local("at", 24), Some("number")),
         // A route, a component and a source have no type in the checker.
         (ty("route", "home", None), None),
         (ty("component", "App", None), None),
@@ -747,8 +748,9 @@ component App:
 fn a_shape_typescript_cannot_name_is_written_by_an_alias_no_shape_has() {
     let f = Fixture::new("types-alias");
     let graph = f.editor_query(
-        r#"shape A-B:
-  x: number
+        r#"type A-B = {
+  x: number,
+}
 type A_B = {
   y: string,
 }
@@ -814,15 +816,15 @@ component App:
     };
     assert_eq!(
         types("shape", "Item"),
-        [(1, Some("{ id: string }".into())), (3, None)]
+        [(1, Some("{ id: string }".into())), (4, None)]
     );
     assert_eq!(
         types("field", "id"),
-        [(2, Some("string".into())), (4, None)]
+        [(2, Some("string".into())), (5, None)]
     );
     assert_eq!(
         types("fn", "key"),
-        [(5, Some("(value: Item) => string".into())), (6, None)]
+        [(7, Some("(value: Item) => string".into())), (8, None)]
     );
 }
 
@@ -859,20 +861,20 @@ fn a_let_is_a_local_for_its_block_and_a_record_names_its_shape_and_fields() {
     let local = definition(&graph, "local", "next", Some("go"));
     assert_eq!(
         (local["line"].as_u64(), local["col"].as_u64()),
-        (Some(7), Some(9))
+        (Some(8), Some(9))
     );
-    let reads = at_line(&graph, "next", 8);
+    let reads = at_line(&graph, "next", 9);
     assert_eq!(reads.len(), 1);
     assert_eq!(target(&graph, reads[0]), local);
     let shape = definition(&graph, "shape", "F", None);
-    for line in [5, 7] {
+    for line in [6, 8] {
         let uses = at_line(&graph, "F", line);
         assert_eq!(uses.len(), 1, "line {line}");
         assert_eq!(target(&graph, uses[0]), shape);
         assert_eq!(spelling(uses[0]), "F");
     }
     let done = definition(&graph, "field", "done", Some("F"));
-    for line in [5, 7] {
+    for line in [6, 8] {
         let uses = at_line(&graph, "done", line);
         assert_eq!(uses.len(), 1, "line {line}");
         assert_eq!(target(&graph, uses[0]), done);
@@ -1129,10 +1131,10 @@ fn a_refused_shape_or_function_leaves_the_others_their_edges() {
     let source = "type Good = {\n  x: number,\n}\ntype Bad = {\n  y: Missing,\n}\nfn add(a: number, b: number) -> number = a + b\nfn bad(a: number) -> string = a\ncomponent App:\n  derive sum = add(1, 2)\n  derive good = Good(x=1)\n  derive odd = bad(1)\n  view:\n    text `${sum}`\n";
     let root = f.write("app.contract", source);
     let graph = refused(&root, &[]);
-    assert_eq!(edges(&graph, "add", 8), ["fn"]);
-    assert_eq!(edges(&graph, "Good", 9), ["shape"]);
-    assert_eq!(edges(&graph, "x", 9), ["field"]);
-    assert!(at_line(&graph, "bad", 10).is_empty(), "{graph}");
+    assert_eq!(edges(&graph, "add", 10), ["fn"]);
+    assert_eq!(edges(&graph, "Good", 11), ["shape"]);
+    assert_eq!(edges(&graph, "x", 11), ["field"]);
+    assert!(at_line(&graph, "bad", 12).is_empty(), "{graph}");
     definition(&graph, "fn", "bad", None);
     definition(&graph, "shape", "Bad", None);
 }
@@ -1165,14 +1167,14 @@ fn a_type_refusal_keeps_what_names_alone_resolve() {
     };
     definition(&graph, "action", "bump", None);
     definition(&graph, "field", "label", Some("Item"));
-    assert_eq!(edges("Item", 5), ["shape"]);
-    assert_eq!(edges("label", 5), ["field"]);
-    assert_eq!(edges("count", 7), ["state"]);
-    assert_eq!(edges("bump", 9), ["action"]);
-    assert_eq!(edges("item", 10), ["state"]);
+    assert_eq!(edges("Item", 6), ["shape"]);
+    assert_eq!(edges("label", 6), ["field"]);
+    assert_eq!(edges("count", 8), ["state"]);
+    assert_eq!(edges("bump", 10), ["action"]);
+    assert_eq!(edges("item", 11), ["state"]);
     // A field read is resolved through the type the check inferred, which
     // a refused check may have inferred wrongly: it has no edge.
-    assert_eq!(edges("label", 10), Vec::<&str>::new());
+    assert_eq!(edges("label", 11), Vec::<&str>::new());
 }
 
 #[test]
@@ -1327,7 +1329,7 @@ fn a_refused_name_is_hidden_in_its_own_file_and_component() {
     let good = f.write("good.contract", "fn label(n: number) -> string = `${n}`\n");
     f.write(
         "row.contract",
-        "fn label(n: number): string = = 1\ncomponent Row\n  state count = 0\n  action count\n    count = = 1\n  view\n    text `${count}`\n",
+        "fn label(n: number) -> string = = 1\ncomponent Row\n  state count = 0\n  action count\n    count = = 1\n  view\n    text `${count}`\n",
     );
     f.write(
         "card.contract",

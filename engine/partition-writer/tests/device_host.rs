@@ -461,16 +461,16 @@ fn notebook_with(edit: impl FnOnce(String) -> String) -> Vec<u8> {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notebook");
     std::fs::copy(app.join("app.json"), copy.path().join("app.json")).unwrap();
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
-    assert_eq!(source.matches("  epochAtZero: number\n").count(), 1);
-    assert_eq!(source.matches("  action add\n").count(), 1);
+    assert_eq!(source.matches("  epochAtZero: number,\n").count(), 1);
+    assert_eq!(source.matches("  action add:\n").count(), 1);
     let source = source
         .replace(
-            "  epochAtZero: number\n",
-            "  epochAtZero: number\n  utcOffset: number\n  locale: string\n",
+            "  epochAtZero: number,\n",
+            "  epochAtZero: number,\n  utcOffset: number,\n  locale: string,\n",
         )
         .replace(
-            "  action add\n",
-            "  state sampled = 0\n  action add\n    sampled = performanceNow()\n",
+            "  action add:\n",
+            "  state sampled = 0\n  action add:\n    sampled = performanceNow()\n",
         );
     let path = copy.path().join("app.contract");
     std::fs::write(&path, edit(source)).unwrap();
@@ -577,11 +577,11 @@ fn backward_reopen(stamped: bool) -> bool {
         (envelope, on_envelope)
     } else {
         let ineligible = notebook_with(|source| {
-            let anchor = "  action add\n";
+            let anchor = "  action add:\n";
             assert_eq!(source.matches(anchor).count(), 1);
             source.replace(
                 anchor,
-                "  action remove\n    write notes.remove(\"unused\")\n  action add\n",
+                "  action remove:\n    write notes.remove(\"unused\")\n  action add:\n",
             )
         });
         (ineligible, unstamped_envelope)

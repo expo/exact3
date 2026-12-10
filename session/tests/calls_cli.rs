@@ -340,13 +340,14 @@ fn a_carrier_that_stops_reading_leaves_host_records_and_close_responsive() {
     let scratch = Scratch::new("calls-blocked-input");
     let app = &scratch.0;
     let source = format!(
-        r#"shape Label
-  title: string
-component App
+        r#"type Label = {{
+  title: string,
+}}
+component App:
   resource first = greet("first") as shape Label
   resource second = greet("{}") as shape Label
-  view
-    column
+  view:
+    column:
       text first.title
       text second.title
 "#,

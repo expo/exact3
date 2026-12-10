@@ -75,11 +75,11 @@ impl Feed {
             false => order.to_owned(),
         };
         let source = format!(
-            "shape Item\n  id: number\n  title: string\nsource feed() as shape Item[]\n  url \
+            "type Item = {{\n  id: number,\n  title: string,\n}}\nsource feed() -> Item[]:\n  url \
              \"{url}\"\n  pointer \"/items\"\n{next_line}  max-pages {max_pages}\ncollection \
-             items: Item key id from feed()\n{order}component Feed\n  view\n    column\n      \
-             list virtualized=true height=384 estimated-item-height=48 testId=\"items\"\n        \
-             for item in items\n          row height=48 testId=`row-${{item.id}}`\n            \
+             items: Item key id from feed():\n{order}component Feed:\n  view:\n    column:\n      \
+             list virtualized=true height=384 estimated-item-height=48 testId=\"items\":\n        \
+             for item in items:\n          row height=48 testId=`row-${{item.id}}`:\n            \
              text item.title\n"
         );
         let dir = tempfile::tempdir().unwrap();

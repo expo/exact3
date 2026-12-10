@@ -153,7 +153,7 @@ fn window_modes_publish_engine_readings() {
                     assert_eq!(source.matches(root).count(), 1);
                     source = source.replacen(
                         root,
-                        "shape Window\n  width: number\ncomponent App\n  resource viewport = exactViewport() as shape Window\n",
+                        "type Window = { width: number }\ncomponent App\n  resource viewport = exactViewport() as shape Window\n",
                         1,
                     );
                     source.push_str("      text `${viewport.width}`\n");
@@ -402,7 +402,12 @@ fn resolved_ink(engine: &mut Interim, target: &str) -> Option<String> {
 }
 
 fn ink_in_scheme(engine: &mut Interim, target: &str, scheme: Option<bool>) -> Option<String> {
-    resolved_color(engine, target, exact_kernel_style::StyleId::TextColor, scheme)
+    resolved_color(
+        engine,
+        target,
+        exact_kernel_style::StyleId::TextColor,
+        scheme,
+    )
 }
 
 fn resolved_color(
@@ -432,7 +437,9 @@ fn resolved_color(
                 let mut rendered = String::new();
                 exact_kernel_style::row_json::row_json(
                     row,
-                    exact_kernel_style::RowValue::ColorValue(exact_kernel_style::ColorValue::Fixed(color)),
+                    exact_kernel_style::RowValue::ColorValue(
+                        exact_kernel_style::ColorValue::Fixed(color),
+                    ),
                     &mut rendered,
                 );
                 Ok(serde_json::from_str::<String>(&rendered).unwrap())

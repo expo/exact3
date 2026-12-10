@@ -11,49 +11,47 @@ import {publications, site} from './sites.mjs';
 // fails once the part's text is taken out of the script the browser receives. On its twin the
 // fact reads false and the part is not shipped, and the page still does all it can: early
 // input delivered in order, a focused draft kept, a history return restoring its one field.
-const notes = `shape Note
-  id: string
-  title: string
+const notes = `type Note = { id: string, title: string }
 
-source rename(title: string) as shape Note
+source rename(title: string) -> Note:
   url "https://feed.example/notes"
   method "PATCH"
   body json
 
-source load() as shape Note
+source load() -> Note:
   url "https://feed.example/note"
 
 `;
 const field = 'input value=draft input=edit testId="field" aria-label="Draft"';
-const page = ({sources = '', declarations = '', actions = '', view}) => `${sources}component App
+const page = ({sources = '', declarations = '', actions = '', view}) => `${sources}component App:
   state draft = "A"
   state sent = ""
-${declarations}  action edit(v: string)
+${declarations}  action edit(v: string):
     draft = v
-  action send
+  action send:
     sent = draft
-${actions}  view
-    column
-${view}      button press=send testId="send"
+${actions}  view:
+    column:
+${view}      button press=send testId="send":
         text "Send"
       text draft testId="draft"
       text sent testId="sent"
 `;
-const saved = {sources:notes, declarations:'  mutation saved as shape Note\n', actions:'  action act\n    send saved = rename(draft)\n'};
-const act = '      button press=act testId="act"\n        text "Act"\n';
+const saved = {sources:notes, declarations:'  mutation saved as shape Note\n', actions:'  action act:\n    send saved = rename(draft)\n'};
+const act = '      button press=act testId="act":\n        text "Act"\n';
 const sources = {
   // One field, mounted once, never closed, read at input: every fact reads false.
   plain: page({view:`      ${field}\n`}),
   // The same beside a send whose pending state nothing on the page reads.
   open: page({...saved, view:`      ${field}\n${act}`}),
   removable: page({sources:notes, declarations:'  resource note = load() as shape Note else empty()\n',
-    view:`      if pending(note)\n        ${field}\n`}),
+    view:`      if pending(note):\n        ${field}\n`}),
   disabled: page({...saved, view:`      ${field} disabled=pending(saved)\n${act}`}),
-  inert: page({...saved, view:`      column inert=pending(saved)\n        ${field}\n${act}`}),
-  many: page({declarations:'  state other = "A"\n', actions:'  action another(v: string)\n    other = v\n',
+  inert: page({...saved, view:`      column inert=pending(saved):\n        ${field}\n${act}`}),
+  many: page({declarations:'  state other = "A"\n', actions:'  action another(v: string):\n    other = v\n',
     view:`      ${field}\n      input value=other input=another testId="second" aria-label="Other"\n      text other testId="other"\n`}),
   // A field with a handler and no reader is managed, and its row installs no reader.
-  unread: page({declarations:'  state touched = 0\n', actions:'  action touch\n    touched = touched + 1\n',
+  unread: page({declarations:'  state touched = 0\n', actions:'  action touch:\n    touched = touched + 1\n',
     view:`      ${field}\n      input blur=touch testId="free" aria-label="Free"\n`}),
 };
 

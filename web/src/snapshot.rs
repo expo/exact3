@@ -82,6 +82,9 @@ impl Snapshot {
         url: &str,
         census: &mut crate::census::Census,
     ) -> Result<DevStyleSnapshot, Box<Diagnostic>> {
+        if let Some(why) = crate::admission::auth::refusal(plan, census, false) {
+            return Err(error(why));
+        }
         let mut engine = open_engine(plan, url)
             .map_err(|e| error(format!("Snapshot settlement failed: {e}")))?;
         let mut answered = std::collections::BTreeSet::new();
@@ -141,11 +144,9 @@ pub(crate) fn navigation(plan: &Plan, site: NodesId, anchor: bool) -> bool {
     let handler = plan.handler(node.handlers.iter().next().unwrap());
     match handler.event {
         exact_plan::EventKind::Press if handler.args.len == 1 && anchor => {
-            let Some(href) =
-                node.bindings.iter().map(|id| plan.binding(id)).find(|b| {
-                    b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::Href as u16
-                })
-            else {
+            let Some(href) = node.bindings.iter().map(|id| plan.binding(id)).find(|b| {
+                b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::Href as u16
+            }) else {
                 return false;
             };
             let arg = plan.arg(handler.args.iter().next().unwrap());

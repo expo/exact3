@@ -245,8 +245,8 @@ fn seeded_requests_comparison_refuses_wire_and_status_defects() {
 #[test]
 #[ignore = "hourly: requests nested arguments and constant state match engine"]
 fn requests_nested_arguments_and_constant_state_match_engine() {
-    let source=SOURCE.replace("shape Payload", "shape Nested\n  names: string[]\n  enabled: bool\n\nshape Payload")
-        .replace("  zeta: string\n", "  nested: Nested\n  matrix: number[][]\n  maybe: option<Answer[]>\n  zeta: string\n")
+    let source=SOURCE.replace("type Payload = {", "type Nested = { names: string[], enabled: bool }\n\ntype Payload = {")
+        .replace("  zeta: string,\n", "  nested: Nested,\n  matrix: number[][],\n  maybe: option<Answer[]>,\n  zeta: string,\n")
         .replace("Payload(zeta=", "Payload(nested=Nested(names=[\"a\", \"b\"], enabled=true), matrix=[[1], [2, 3]], maybe=some([Answer(title=\"constant\")]), zeta=");
     let want = journey(&source);
     let (result, out, _dir) = publication(&source);
@@ -403,6 +403,7 @@ fn requests_resource_row_types_and_constant_placeholders_match_engine() {
             TypeKind::Unit => continue, // The source row table names the missing authored unit field form.
         };
         let source = original
+            .replace("-> Answer:", &format!("-> {ty}:"))
             .replace("as shape Answer", &format!("as shape {ty}"))
             .replace("text answer.title", &format!("text {present}"));
         single_read(&source, &json!({"data":{"answer":body}}).to_string());
@@ -412,7 +413,7 @@ fn requests_resource_row_types_and_constant_placeholders_match_engine() {
         accepted, 6,
         "all authored source type rows must be accepted"
     );
-    let source=original.replace("  title: string","  title: string\n  items: number[]\n  label: option<string>")
+    let source=original.replace("  title: string,","  title: string,\n  items: number[],\n  label: option<string>,")
         .replace("read(draft) as shape Answer","read(draft) as shape Answer else empty(title=\"waiting\", items=[2,3], label=some(\"seed\"))")
         .replace("      text answer.title", "      text `${answer.items.length}` testId=\"draft\"\n      text (match answer.label { case some(s) => s, case none => \"none\" }) testId=\"saved\"\n      text answer.title");
     single_read(

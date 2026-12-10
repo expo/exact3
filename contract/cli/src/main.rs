@@ -75,7 +75,7 @@ fn usage() -> String {
   contract migrate <file.contract>
   contract symbols <file.contract> [--stdin] [--editor] [--name <exact-name>]
   contract sources <file.contract>
-  contract fmt [--check | --stdout] <file.contract>
+  contract fmt [--canonical] [--check | --stdout] <file.contract>
   contract fmt --uses <file.contract>
   contract types <file.contract> [-o <app.d.ts>] [--check]
   contract rust <file.contract> [-o <shapes.rs>]

@@ -7,8 +7,9 @@ use std::process::Command;
 fn retired_spellings_are_reported_together_and_migrated_in_one_command() {
     let app = App::new("migrate");
     let before = r#"// list<string>, trim(x), when and each in comments stay.
-shape Board
-  values: list<list<string>>
+type Board = {
+  values: list<list<string>>,
+}
 component App
   state value = " each "
   state xs: list<string> = ["a"]
@@ -127,7 +128,7 @@ fn migration_preserves_compound_receivers_multiline_arguments_and_utf8_templates
 fn migration_preserves_call_and_type_trivia_and_accepts_trailing_commas() {
     let before = r#"fn first(xs: list // type-name trivia
   <list // inner-type-name trivia
-    <string>>): string = (trim // function-name trivia
+    <string>>) -> string = (trim // function-name trivia
       (" é ", // receiver trailing trivia
       ))
 component App

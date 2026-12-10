@@ -34,21 +34,22 @@ fn core_links() -> Links {
     exact_core_link::dynamic(StyleColumn::Web)
 }
 
-const VIEW: &str = r#"component Products
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.id}`
+const VIEW: &str = r#"component Products:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.id}`:
             text item.title
 "#;
 
-const PRODUCTS: &str = r#"shape Product
-  id: number
-  title: string
-source products() as shape Product[]
+const PRODUCTS: &str = r#"type Product = {
+  id: number,
+  title: string,
+}
+source products() -> Product[]:
   url "https://products.example/items"
-collection items: Product key id from products()
+collection items: Product key id from products():
 "#;
 
 #[test]

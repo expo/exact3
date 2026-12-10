@@ -14,9 +14,9 @@ fn keys(bytes: &[u8]) -> Vec<String> {
 /// that crate's own source rewrite makes it, the row loop matched exactly once.
 fn window_plan() -> Vec<u8> {
     let src = include_str!("../../cost/fixtures/rows.contract");
-    let column = "      column\n        for";
+    let column = "      column:\n        for";
     assert_eq!(src.matches(column).count(), 1);
-    let list = "      list testId=\"window\" virtualized=true height=96 estimated-item-height=32 scrollTop=offset\n        for";
+    let list = "      list testId=\"window\" virtualized=true height=96 estimated-item-height=32 scrollTop=offset:\n        for";
     contract::compile(&src.replace(column, list))
         .unwrap()
         .encode()

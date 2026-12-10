@@ -11,7 +11,7 @@ turn 0 at 1.28d22cfba3fbec81
   revisions engine 0 applied absent presented 0
 turn 1 at 2.16dad2c3c79110a2
   input deliver 1 response 200
-  handler lands list at app.contract:36:3
+  handler lands list at app.contract:35:3
   completed 1
   mounted site 2 [0, 1]; site 2 [0, 2]; site 3 [0, 1]; site 3 [0, 2]
   commit accepted
@@ -19,8 +19,8 @@ turn 1 at 2.16dad2c3c79110a2
   revisions engine 0 applied absent presented 0
 turn 2 at 3.a3748948c4206704
   input press row-2
-  handler open at app.contract:49:3
-  write nav ["notes",[["notes",[[0,"notes","/","notes",[""],""]]]],1] -> ["notes",[["notes",[[0,"notes","/","notes",[""],""],[1,"note","/notes/2","notes",["2"],""]]]],2] at app.contract:50:5
+  handler open at app.contract:48:3
+  write nav ["notes",[["notes",[[0,"notes","/","notes",[""],""]]]],1] -> ["notes",[["notes",[[0,"notes","/","notes",[""],""],[1,"note","/notes/2","notes",["2"],""]]]],2] at app.contract:49:5
   issued 2 GET https://notes.example/notes/2 for detail
   mounted site 4 [1]; site 5 [1]; site 6 [1]; site 7 [1]
   commit accepted
@@ -37,8 +37,8 @@ turn 3 at 4.ebd5b0d0576ab81a
   revisions engine 0 applied absent presented 0
 turn 4 at 5.66105b8df2ac499c
   input press row-2
-  handler open at app.contract:49:3
-  write nav ["notes",[["notes",[[0,"notes","/","notes",[""],""]]]],2] -> ["notes",[["notes",[[0,"notes","/","notes",[""],""],[2,"note","/notes/2","notes",["2"],""]]]],3] at app.contract:50:5
+  handler open at app.contract:48:3
+  write nav ["notes",[["notes",[[0,"notes","/","notes",[""],""]]]],2] -> ["notes",[["notes",[[0,"notes","/","notes",[""],""],[2,"note","/notes/2","notes",["2"],""]]]],3] at app.contract:49:5
   issued 3 GET https://notes.example/notes/2 for detail
   mounted site 4 [2]; site 5 [2]; site 6 [2]; site 7 [2]
   commit accepted
@@ -46,29 +46,29 @@ turn 4 at 5.66105b8df2ac499c
   revisions engine 0 applied absent presented 0
 turn 5 at 6.dbbaed5b8429d586
   input deliver 3 response 200
-  handler lands detail at app.contract:37:3
+  handler lands detail at app.contract:36:3
   completed 3
   commit accepted
   url /notes/2
   revisions engine 0 applied absent presented 0
 turn 6 at 7.264435565844aae3
   input type title "Ideas, sorted"
-  handler edit at app.contract:51:3
-  write draft ["Clean","",""] -> ["Editing","2","Ideas, sorted"] at app.contract:52:5
+  handler edit at app.contract:50:3
+  write draft ["Clean","",""] -> ["Editing","2","Ideas, sorted"] at app.contract:51:5
   commit accepted
   url /notes/2
   revisions engine 0 applied absent presented 0
 turn 7 at 8.6880d4c8ab3b900c
   input type title "Draft"
-  handler edit at app.contract:51:3
-  write draft ["Editing","2","Ideas, sorted"] -> ["Editing","2","Draft"] at app.contract:52:5
+  handler edit at app.contract:50:3
+  write draft ["Editing","2","Ideas, sorted"] -> ["Editing","2","Draft"] at app.contract:51:5
   commit accepted
   url /notes/2
   revisions engine 0 applied absent presented 0
 turn 8 at 9.728ba30088b1fced
   input type title "Ideas, sorted"
-  handler edit at app.contract:51:3
-  write draft ["Editing","2","Draft"] -> ["Editing","2","Ideas, sorted"] at app.contract:52:5
+  handler edit at app.contract:50:3
+  write draft ["Editing","2","Draft"] -> ["Editing","2","Ideas, sorted"] at app.contract:51:5
   commit accepted
   url /notes/2
   revisions engine 0 applied absent presented 0
@@ -80,14 +80,14 @@ turn 9 at 9.728ba30088b1fced
   revisions engine 0 applied absent presented 0
 turn 10 at 10.b80f4e54b0207367
   input press save
-  handler save at app.contract:53:3
+  handler save at app.contract:52:3
   issued 4 PATCH https://notes.example/notes/2 for saved
   commit accepted
   url /notes/2
   revisions engine 0 applied absent presented 0
 turn 11 at 11.af713ee018d8ce24
   input deliver 4 response 200
-  handler lands saved at app.contract:38:3
+  handler lands saved at app.contract:37:3
   write saved null -> [2,"Ideas, sorted"] at absent
   issued 5 GET https://notes.example/notes for list
   completed 4

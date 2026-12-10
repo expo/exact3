@@ -845,7 +845,7 @@ preview "Bad"
 }
 
 /// Property `1218.000/zero-bloat-hello-parity` (D6):
-/// `apps/hello/app.contract` compiles to the exact 442-byte Plan (`P9`),
+/// `apps/hello/app.contract` compiles to the exact 257-byte Format-7 Plan (`P9`),
 /// shipping apps (`apps/caltrain`, `apps/notes`, `apps/shop`) compile cleanly,
 /// and a full vNext screen compiles with zero new Plan opcodes (`P11`).
 #[test]
@@ -856,8 +856,8 @@ fn zero_bloat_hello_parity() {
     let hello_bytes = hello_plan.encode();
     assert_eq!(
         hello_bytes.len(),
-        442,
-        "apps/hello plan byte ratchet regressed: got {} bytes (expected 442)",
+        257,
+        "apps/hello Format-7 plan byte ratchet regressed: got {} bytes (expected 257)",
         hello_bytes.len()
     );
 

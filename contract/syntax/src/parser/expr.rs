@@ -510,7 +510,9 @@ impl Parser<'_> {
                 "syntax-refused-idiom",
                 format!(
                     "`some(x)` makes an option; {}",
-                    crate::idioms::refusal("some").expect("refused")
+                    crate::idioms::refusal("some").unwrap_or_else(|| {
+                        "use `xs.some(x => ...)` to test whether any element matches".into()
+                    })
                 ),
             );
         }

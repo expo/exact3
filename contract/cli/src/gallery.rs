@@ -1064,6 +1064,7 @@ fn args(
             // What the view says of the prop before its type: the
             // action its handler calls, the role a symbol names.
             None => match &p.ty {
+                Some(TypeExpr::Action(..)) => inert.action(c, file, &p.name),
                 Some(TypeExpr::Named(t, _)) if t == "action" => inert.action(c, file, &p.name),
                 Some(TypeExpr::Named(t, _)) if t == "string" && inert::names_symbol(c, &p.name) => {
                     literal(inert::role(&p.name))
@@ -1278,9 +1279,9 @@ mod tests {
     #[test]
     fn a_shape_that_holds_itself_refuses_the_cell_rather_than_walking_forever() {
         let file = contract_syntax::parse(
-            "shape Node\n  label: string\n  next: Node\n\nshape Chain\n  label: string\n  next: option<Chain>\n  rest: Chain[]\n\n\
-             component Tree\n  props\n    root: Node\n  view\n    text \"t\"\n\n\
-             component Line\n  props\n    head: Chain\n    nothing: unit\n  view\n    text \"l\"\n",
+            "type Node = { label: string, next: Node }\n\ntype Chain = { label: string, next: option<Chain>, rest: Chain[] }\n\n\
+             component Tree:\n  props:\n    root: Node\n  view:\n    text \"t\"\n\n\
+             component Line:\n  props:\n    head: Chain\n    nothing: unit\n  view:\n    text \"l\"\n",
         )
         .unwrap();
         let none = HashMap::new();

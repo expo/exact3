@@ -14,7 +14,7 @@ pub enum RawKind {
     Bom,
     /// Spaces or tabs.
     Whitespace,
-    /// `\n`, `\r\n`, or `\r`.
+    /// `\n` or `\r\n` line ending.
     Newline,
     /// `//...` single-line comment (excluding trailing newline).
     Comment,
@@ -92,12 +92,8 @@ pub fn scan_raw(src: &str) -> Vec<RawToken> {
             line += 1;
             col = 1;
             RawKind::Newline
-        } else if b == b'\r' {
-            pos += if bytes.get(pos + 1) == Some(&b'\n') {
-                2
-            } else {
-                1
-            };
+        } else if b == b'\r' && bytes.get(pos + 1) == Some(&b'\n') {
+            pos += 2;
             line += 1;
             col = 1;
             RawKind::Newline
@@ -108,7 +104,10 @@ pub fn scan_raw(src: &str) -> Vec<RawToken> {
             col += (pos - start) as u32;
             RawKind::Whitespace
         } else if b == b'/' && bytes.get(pos + 1) == Some(&b'/') {
-            while pos < bytes.len() && !matches!(bytes[pos], b'\n' | b'\r') {
+            while pos < bytes.len()
+                && bytes[pos] != b'\n'
+                && !(bytes[pos] == b'\r' && bytes.get(pos + 1) == Some(&b'\n'))
+            {
                 pos += 1;
             }
             col += (pos - start) as u32;
@@ -183,11 +182,11 @@ pub fn scan_raw(src: &str) -> Vec<RawToken> {
             while pos < bytes.len() {
                 let cur = bytes[pos];
                 if cur == b'\\' && pos + 1 < bytes.len() {
-                    if matches!(bytes[pos + 1], b'\n' | b'\r') {
+                    let next = bytes[pos + 1];
+                    if next == b'\n' || (next == b'\r' && bytes.get(pos + 2) == Some(&b'\n')) {
                         pos += 1;
                         break;
                     }
-                    let next = bytes[pos + 1];
                     pos += if next < 0x80 {
                         2
                     } else {
@@ -196,7 +195,7 @@ pub fn scan_raw(src: &str) -> Vec<RawToken> {
                 } else if cur == b'"' {
                     pos += 1;
                     break;
-                } else if matches!(cur, b'\n' | b'\r') {
+                } else if cur == b'\n' || (cur == b'\r' && bytes.get(pos + 1) == Some(&b'\n')) {
                     break;
                 } else if cur < 0x80 {
                     pos += 1;
@@ -207,9 +206,16 @@ pub fn scan_raw(src: &str) -> Vec<RawToken> {
             col += (pos - start) as u32;
             RawKind::Str
         } else if b == b'`' {
-            let line_end = src[start..]
-                .find(['\n', '\r'])
-                .map_or(bytes.len(), |d| start + d);
+            let line_end = {
+                let mut e = start;
+                while e < bytes.len()
+                    && bytes[e] != b'\n'
+                    && !(bytes[e] == b'\r' && bytes.get(e + 1) == Some(&b'\n'))
+                {
+                    e += 1;
+                }
+                e
+            };
             pos = template_literal_end(&src[..line_end], start).map_or(line_end, |end| end + 1);
             col += (pos - start) as u32;
             RawKind::Template

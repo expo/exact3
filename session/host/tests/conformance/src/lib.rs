@@ -759,7 +759,7 @@ fn described<C>(w: &Work<C>) -> Work<()> {
         headers: w.headers.clone(),
         body: w.body.clone(),
         forced: w.forced,
-        cacheable: w.cacheable,
+        cacheable: false,
     }
 }
 

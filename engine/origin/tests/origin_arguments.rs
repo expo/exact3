@@ -10,25 +10,26 @@ use exact_engine_api::Verdict;
 use exact_engine_origin::{Collecting, CollectionLinks, Origin};
 use support::*;
 
-const ROWS: &str = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+const ROWS: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
-  action seed
+component Notes:
+  action seed:
     write notes.put(Note(id="0", title="zero"))
     write notes.put(Note(id="120", title="wide"))
-  action go
+  action go:
     write WRITE
-  view
-    column
+  view:
+    column:
       column id="box" width=120 height=10
       button "Seed" press=seed testId="seed"
       button "Go" press=go testId="go"
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.title
 "#;
 
@@ -165,7 +166,7 @@ fn an_engine_without_a_link_its_write_argument_needs_is_refused_at_construction(
         "{refused:?}"
     );
     // The refusal an ordinary plan whose action body reads `frame` gets, by the same links.
-    let source = "component Wide\n  state w = \"\"\n  action go\n    w = frame(\"box\").width.toString()\n  view\n    column id=\"box\" width=120\n      text w\n";
+    let source = "component Wide:\n  state w = \"\"\n  action go:\n    w = frame(\"box\").width.toString()\n  view:\n    column id=\"box\" width=120:\n      text w\n";
     let file = contract_syntax::parse(source).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();

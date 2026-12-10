@@ -1,11 +1,14 @@
 {
   "apps/web-fixture/tabs": {
-    "404.html": "febe0f259ab81875a1db06351234ef9eeb20d502a438070df30dbec83a1305d8",
-    "cart/index.html": "f7a98937ba10607f2bdc3910e9c8fb5f8ef4934284b24360170a425d030aaa10",
-    "index.html": "64ee95979c2c8bd1735fa15f3c57486cecfbf653b24c85136a6b989d982e3fe4",
+    "404.html": "f274f30dcaef6f10507c044514a528e2a118604405a8a6aa14962f8c34263021",
+    "cart/index.html": "209ba18ca69179a4d9d6b7ba75b664871f0c2f650009ac3e4dfda84134a046a6",
+    "index.html": "e3ceeddd249d6662d18e5072b635047c20ea6a2ab5b3bbb913dc0baec7f6fd18",
+    "regions/Bu3CkAP2EgVUHZGUvUeBVgVi-k8s6tMBpgMjlW1qGzM.js": "06edc29003f61205541d9194bd4781560562fa4f2cead301a60323956d6a1b33",
+    "regions/K2kP065AnhXqB8wZhNlQo2D-B5Qe6qvLJUCOjO1YonQ.js": "2b690fd3ae409e15ea07cc1984d950a360fe07941eeaabcb25408e8ced58a274",
+    "regions/gZHpCFP6epgGb6unEcLcZ9qW9DxicmwT8e9QkTg-phA.js": "8191e90853fa7a98066faba711c2dc67da96f43c62726c13f1ef5091383ea610",
     "routes.json": "4ed027aa781314d9dab2610fb5f016de9ad1abf835978b24e120dbec1a56c7f2",
-    "routes/1.html": "ad12fcfcc4c13b077c7477a6d799c9c58df2071e572f7cf9e2cde7d69938f262",
-    "routes/2.html": "34b9fe7fcd9fae4e166d98b90984bd8f1279d1acfc7b4c1fd6c31c947dd1ffd2",
-    "search/index.html": "e9761bfaad012fb64506ba5beccb047c528144ca8991496e1350de62f43b1dd6"
+    "routes/1.html": "33cc8a748c36fe20d13f72ae440b15c9c9c46c6ba8c5bdc7cd453e89a7008d9c",
+    "routes/2.html": "4f8b8fa66743684b39bf6a0fa576c2c5c76dc1276e34bab7d3c2804785f6d5e7",
+    "search/index.html": "263320fabcfac7126bd237bc8962c0ee303765f4f49bd3b5cf4d05a4893b8d93"
   }
 }

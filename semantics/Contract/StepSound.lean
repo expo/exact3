@@ -280,6 +280,15 @@ theorem runAction_sound {p : Program} (hp : WellTyped p) {o c name args rows c' 
   split at h
   · exact keep h (refusedS _)
   split at h
+  · have hfx : FxOK p fx := hexec
+    have hall : ((fx.writes ++ fx.rowWrites).all fun (x, v) => typed p v (slotTy p x)) = true := by
+      simp only [List.all_eq_true]
+      rintro ⟨x, v⟩ hm
+      exact typed_of_valTy _ (hfx.1 _ hm)
+    rw [unfit_typed hall] at h
+    exact keep h (refusedS _)
+  next hw =>
+  split at h
   · next e he =>
     refine keep h ?_
     have : GoodW Strict (fun _ => True) ((splitSends p c fx.sends).1.mapM fun (m, src, vs) => do
@@ -294,15 +303,6 @@ theorem runAction_sound {p : Program} (hp : WellTyped p) {o c name args rows c' 
       · trivial
     rw [he] at this; exact this
   next answered hans =>
-  split at h
-  · have hfx : FxOK p fx := hexec
-    have hall : ((fx.writes ++ fx.rowWrites).all fun (x, v) => typed p v (slotTy p x)) = true := by
-      simp only [List.all_eq_true]
-      rintro ⟨x, v⟩ hm
-      exact typed_of_valTy _ (hfx.1 _ hm)
-    rw [unfit_typed hall] at h
-    exact keep h (refusedS _)
-  next hw =>
   generalize hS : List.foldl _ c.slots (answered ++ fx.writes) = S at h
   have hSeq : S = applyWrites c.slots (answered ++ fx.writes) := by rw [← hS]; rfl
   subst hSeq

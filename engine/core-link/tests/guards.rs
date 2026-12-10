@@ -20,7 +20,7 @@ fn page(declaration: &str) -> Plan {
 /// A plan without regions whose one box is shown or hidden by the route's top entry.
 fn plain(shown: &str, hidden: &str) -> Plan {
     let source = format!(
-        "routes nav\n  home \"/\"\n  cart \"/cart\"\n  notfound\ncomponent App\n  view\n    column display=(top(nav).name == \"home\" ? \"{shown}\" : \"{hidden}\")\n      text \"home\"\n"
+        "routes nav:\n  home \"/\"\n  cart \"/cart\"\n  notfound\ncomponent App:\n  view:\n    column display=(top(nav).name == \"home\" ? \"{shown}\" : \"{hidden}\"):\n      text \"home\"\n"
     );
     let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{shown} {hidden}: {e:?}"));
     Plan::decode(&plan.encode()).unwrap()

@@ -1197,11 +1197,11 @@ for (const [entry, routeCount] of [['cold', 3], ['continuation', 3], ['continuat
   test(`a failed ${entry} template transfer is retried in the same document/${routeCount}`, async () => {
     const retained = Array.from({length: routeCount-3}, (_, i) => `  retained${i} "/kept/${i}" render=build\n`).join('');
     const site = variant('retry-' + entry, source
-      .replace('component App', retained + '  retry "/retry" render=request\n\ncomponent App')
+      .replace('component App:', retained + '  retry "/retry" render=request\n\ncomponent App:')
       .replace('        text "Item" testId="item"', `        text "Item" testId="item"
-      if top(nav).name == "retry"
+      if top(nav).name == "retry":
         text count.toString() testId="retried"
-      if top(nav).name == "item"`));
+      if top(nav).name == "item":`));
     assert.equal(Object.keys(site.regions.templates).length, routeCount);
     const path = entry === 'cold' ? '/items/one' : '/retry';
     const target = site.regions.templates[entry === 'cold' ? 'item' : 'retry'];
@@ -1257,12 +1257,12 @@ for (const [entry, routeCount] of [['cold', 3], ['continuation', 3], ['continuat
 }
 
 const redirectSource = source
-  .replace('component App', '  other "/other" render=request\n\ncomponent App')
-  .replace('  view\n    column', [
-    '  action redirect(url: string)', '    nav = go(nav, "/other")',
-    '  view', '    main navigationKey=`${top(nav).id}` navigate=redirect',
+  .replace('component App:', '  other "/other" render=request\n\ncomponent App:')
+  .replace('  view:\n    column:', [
+    '  action redirect(url: string):', '    nav = go(nav, "/other")',
+    '  view:', '    main navigationKey=`${top(nav).id}` navigate=redirect:',
   ].join('\n'))
-  .replace('      button press=increment', `      if top(nav).name == "other"
+  .replace('      button press=increment', `      if top(nav).name == "other":
         text "Other" testId="other"
       button press=increment`);
 
@@ -1321,7 +1321,7 @@ test('a navigate handler redirects the first link/development', () =>
 for (const routes of [3, 24]) {
   test(`a navigate handler redirects the first link/release/${routes}`, () => {
     const extra = Array.from({length:routes-3}, (_, i) => `  idle${i} "/idle/${i}" render=build\n`).join('');
-    const app = variant('redirect-release', redirectSource.replace('component App', extra+'component App'));
+    const app = variant('redirect-release', redirectSource.replace('component App:', extra+'component App:'));
     assert.equal(Object.keys(app.regions.templates).length, routes);
     return firstRedirect(app, {parallel:true});
   }, 15000);
@@ -1343,22 +1343,21 @@ for (const development of [true, false]) {
       requests.push([request.method, new URL(request.url).pathname]);
       return Response.json({label:'Delivered'}, {headers:{'access-control-allow-origin':'*'}});
     }});
-    const app = source.replace('component App', `shape Answer
-  label: string
-source sendAnswer() as shape Answer
+    const app = source.replace('component App:', `type Answer = { label: string }
+source sendAnswer() -> Answer:
   url "${effects.url.origin}/answer"
   method "POST"
 
-component App`).replace('  state count = 0', `  state count = 0
+component App:`).replace('  state count = 0', `  state count = 0
   mutation answer as shape Answer
-  action submitAnswer
+  action submitAnswer:
     send answer = sendAnswer()`).replace('        text "Item" testId="item"', `        text "Item" testId="item"
-        button press=submitAnswer testId="send"
+        button press=submitAnswer testId="send":
           text "Send"
-        match answer
-          case some(received)
+        match answer:
+          case some(received):
             text received.label testId="answer"
-          case none
+          case none:
             text "Waiting" testId="answer"`);
     try {
       await drive('chromium', variant('send-live', app, development), async ({page, open, arrived}) => {

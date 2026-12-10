@@ -657,14 +657,15 @@ fn declared_stream_transport_is_refused_during_build() {
     let source = |scheme| {
         format!(
             r#"
-shape Update
-  message: string
-source updates() as shape Update
+type Update = {{
+  message: string,
+}}
+source updates() -> Update:
   url "{scheme}://example.test/updates"
 
-component App
+component App:
   resource value = updates() as shape Update else empty()
-  view
+  view:
     text value.message
 "#
         )

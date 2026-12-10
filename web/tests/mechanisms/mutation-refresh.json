@@ -4,7 +4,7 @@
     "declarations": "  resource rows@ = read@() when false as shape string[] else empty()\n  mutation @ as shape string refreshes rows@\n  action save@\n    send @ = write@()\n",
     "name": "mutation-refresh",
     "post": "",
-    "pre": "source read@() as shape string[]\n  url \"https://matrix.example/rows\"\nsource write@() as shape string\n  url \"https://matrix.example/save\"\n",
+    "pre": "source read@() -> string[]:\n  url \"https://matrix.example/rows\"\nsource write@() -> string:\n  url \"https://matrix.example/save\"\n",
     "read": "text",
     "selection": "mutation.rs:script(refreshes)",
     "value": "None",

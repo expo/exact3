@@ -45,25 +45,25 @@ beforeAll(async () => {
     let authored = port === 'document' ? source :
       once(source, 'max-height="none"', 'height=480 overflow-y="auto"');
     if (selection === '-platform') {
-      authored = once(authored, 'component App\n', 'shape Port\n  width: number\ncomponent App\n  resource port = exactViewport() as shape Port\n');
+      authored = once(authored, 'component App:\n', 'type Port = { width: number }\ncomponent App:\n  resource port = exactViewport() as shape Port\n');
       authored = once(authored, 'text `${edges}` testId="edges"', 'text `${edges}` testId="edges"\n            text `${port.width}` display="none" testId="observed"');
     }
     if (selection === '-network' || tabs) {
-      authored = once(authored, 'component App\n', [
-        'shape Page', '  rows: number', 'source nextPage() as shape Page', '  url "' + replyUrl + '"',
-        'component App', '  state requested = false',
+      authored = once(authored, 'component App:\n', [
+        'type Page = { rows: number }', 'source nextPage() -> Page:', '  url "' + replyUrl + '"',
+        'component App:', '  state requested = false',
         '  resource answer = nextPage() when requested as shape Page else empty()',
-        '  action request', '    requested = true', '  action cancel', '    requested = false', '',
+        '  action request:', '    requested = true', '  action cancel:', '    requested = false', '',
       ].join('\n'));
       authored = once(authored, 'range(count + prepended)', 'range(count + prepended + answer.rows)');
       authored = once(authored, '            text `${edges}`', [
-        '            button press=request testId="request"', '              text "Request"',
-        '            button press=cancel testId="cancel"', '              text "Cancel"',
+        '            button press=request testId="request":', '              text "Request"',
+        '            button press=cancel testId="cancel":', '              text "Cancel"',
         '            text `${edges}`',
       ].join('\n'));
     }
     if (selection === '-no-ids') authored = once(authored, ' id=`row-${position - prepended}`', '');
-    if (selection === '-constrained') authored = once(authored, '        column\n', '        column height=480\n');
+    if (selection === '-constrained') authored = once(authored, '        column:\n', '        column height=480:\n');
     if (selection === '-zero' || selection.startsWith('-tall')) {
       const rowHeight = selection === '-zero' ? '(position < 10 ? 0 : 96)' : '(position == 0 ? 131 : 132)';
       authored = once(authored, 'row height=96 gap=8', `row height=${rowHeight} overflow="hidden" gap=8`);
@@ -74,36 +74,36 @@ beforeAll(async () => {
     if (selection.endsWith('shape-baked')) {
       if (selection.startsWith('-new')) authored = once(authored,'state prepended = 0', 'state prepended = 12');
       authored = once(authored, '                for card in ', [
-        '                if position - prepended < 0',
-        '                  link href="/detail" testId="different-shape"',
+        '                if position - prepended < 0:',
+        '                  link href="/detail" testId="different-shape":',
         '                    text "Different child"',
         '                for card in ',
       ].join('\n'));
     }
     if (selection.startsWith('-fragment-')) {
-      authored = once(authored, '          row height=40', [
-        '          row height=40',
-        '            link href="#row-769" testId="far-fragment"',
+      authored = once(authored, '          row height=40:', [
+        '          row height=40:',
+        '            link href="#row-769" testId="far-fragment":',
         '              text "Far row"',
       ].join('\n'));
     }
     if (selection === '-fragment-baked' && port === 'document') {
       authored = once(authored, ' id=`row-${position - prepended}`', '');
-      authored = once(authored, '                for card in ', '                if position >= 0\n                  text "Anchor" id=`row-${position - prepended}`\n                for card in ');
+      authored = once(authored, '                for card in ', '                if position >= 0:\n                  text "Anchor" id=`row-${position - prepended}`\n                for card in ');
     }
     if (selection === '-anchor') {
       authored = once(authored, 'row height=96 gap=8', 'row height=(position == 839 ? 97 : 96) gap=8');
       authored = once(authored, 'height=96 flex=1', 'height="100%" flex=1');
-      authored = once(authored, '          row height=40', '          row height=40\n            button press=fill(0) testId="fill-0"\n              text "Empty"');
+      authored = once(authored, '          row height=40:', '          row height=40:\n            button press=fill(0) testId="fill-0":\n              text "Empty"');
     }
     if (selection === '-estimate') authored = once(authored,'estimated-item-height=96','estimated-item-height=64');
     if (selection === '-variable') {
-      authored = once(authored,'component App\n',
-        'shape WindowMetrics\n  width: number\ncomponent App\n  resource metrics = exactViewport() as shape WindowMetrics\n  state growRow = false\n  action changeHeight\n    growRow = not growRow\n');
+      authored = once(authored,'component App:\n',
+        'type WindowMetrics = { width: number }\ncomponent App:\n  resource metrics = exactViewport() as shape WindowMetrics\n  state growRow = false\n  action changeHeight:\n    growRow = !growRow\n');
       authored = once(authored,'            text `${edges}`',
-        '            button press=changeHeight testId="change-height"\n              text "Change height"\n            text `${edges}`');
+        '            button press=changeHeight testId="change-height":\n              text "Change height"\n            text `${edges}`');
       authored = once(authored, 'row height=96 gap=8',
-        'row height=(position == 0 and metrics.width < 400 ? 96 : (growRow and position == 6 ? 108 : (position % 3 == 0 ? 72 : (position % 3 == 1 ? 96 : 120)))) gap=8');
+        'row height=(position == 0 && metrics.width < 400 ? 96 : (growRow && position == 6 ? 108 : (position % 3 == 0 ? 72 : (position % 3 == 1 ? 96 : 120)))) gap=8');
       authored = once(authored, 'height=96 flex=1', 'height="100%" flex=1');
     }
     if (selection === '-variable-baked') {

@@ -97,7 +97,7 @@ impl Parser<'_> {
 
     #[inline(never)]
     fn node_if_else(&mut self, span: Span) -> R<Vec<Node>> {
-        self.next();
+        let else_span = self.next().span;
         if self.at_ident("if") {
             return self.err(
                 "syntax-legacy-else-if",
@@ -107,8 +107,11 @@ impl Parser<'_> {
         if self.at_ident("when") {
             let mut otherwise = Vec::new();
             let first = self.retired.len();
+            let first_edit = self.edits.len();
+            let when_span = self.peek().span;
             self.node(&mut otherwise)?;
             self.retired[first].id = "syntax-else-keyword";
+            self.edits[first_edit] = crate::migrate::Edit::new(else_span, when_span, "elif");
             return Ok(otherwise);
         }
         if self.at_punct("{") {

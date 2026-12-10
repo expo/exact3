@@ -57,8 +57,8 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
   test([engine,mode,'recreated button markup'].join('/'),async()=>{
     const source=contract({field:'none',next:'press',transition:'keep'},'request')
       .replace('state editing = false','state editing = true')
-      .replace('  action press','  action toggle\n    editing = not editing\n  action press')
-      .replace('      button "Press"', '      button "Toggle" press=toggle testId="toggle"\n      if editing\n        button "Press"');
+      .replace('  action press:','  action toggle:\n    editing = !editing\n  action press:')
+      .replace('      button "Press"', '      button "Toggle" press=toggle testId="toggle"\n      if editing:\n        button "Press"');
     const origin=site(publication('button','recreated',mode,source));
     const browser=await observedBrowser(engine), page=await browser.newPage();
     try {

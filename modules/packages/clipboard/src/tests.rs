@@ -430,30 +430,31 @@ fn seeded_bare_option_read_text_is_detected() {
         if let TypeRef::Named { name } = &read.result {
             use std::fmt::Write as _;
             let shape = s.shapes.iter().find(|sh| &sh.name == name).unwrap();
-            writeln!(source, "shape {name}").unwrap();
+            writeln!(source, "type {name} = {{").unwrap();
             for field in &shape.fields {
-                writeln!(source, "  {}: {}", field.name, spelling(&field.ty)).unwrap();
+                writeln!(source, "  {}: {},", field.name, spelling(&field.ty)).unwrap();
             }
+            writeln!(source, "}}").unwrap();
         }
         let result = spelling(&read.result);
         let operation = &read.name;
         source.push_str(&format!(
-            r#"component App
+            r#"component App:
   state notice = ""
   mutation pasted as shape {result} then applyPasted
-  action paste
+  action paste:
     send pasted = {operation}()
-  action applyPasted
-    match pasted
-      case some(value)
-        match value.text
-          case some(t)
+  action applyPasted:
+    match pasted:
+      some(value):
+        match value.text:
+          some(t):
             notice = t
-          case none
+          none:
             notice = "empty"
-      case none
+      none:
         notice = "empty"
-  view
+  view:
     text notice
 "#
         ));

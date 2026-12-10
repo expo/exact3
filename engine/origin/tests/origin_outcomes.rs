@@ -22,16 +22,16 @@ fn source(conditions: &[&str]) -> String {
     );
     source = once(
         &source,
-        "  action remove(k: string)\n",
+        "  action remove(k: string):\n",
         concat!(
-            "  action named\n",
+            "  action named:\n",
             "    write added = notes.add(Note(title=draft))\n",
             "    sent = true\n",
-            "  action disarm\n",
+            "  action disarm:\n",
             "    armed = false\n",
-            "  action boom\n",
+            "  action boom:\n",
             "    write notes.add(Note(title=`${range(1 / zero).length}`))\n",
-            "  action remove(k: string)\n",
+            "  action remove(k: string):\n",
         ),
     );
     if conditions.is_empty() {
@@ -41,13 +41,13 @@ fn source(conditions: &[&str]) -> String {
             "      button \"Add note\" press=add testId=\"add\"\n      button \"Named\" press=named testId=\"named\"\n      button \"Boom\" press=boom testId=\"boom\"\n",
         );
     }
-    let mut guard = String::from("      if armed\n");
+    let mut guard = String::from("      if armed:\n");
     let mut indent = String::from("        ");
     for condition in conditions {
-        guard.push_str(&format!("{indent}if {condition}\n"));
+        guard.push_str(&format!("{indent}if {condition}:\n"));
         indent.push_str("  ");
     }
-    guard.push_str(&format!("{indent}for i in range(1 / zero) key=i\n"));
+    guard.push_str(&format!("{indent}for i in range(1 / zero) key=i:\n"));
     guard.push_str(&format!("{indent}  text \"never\"\n"));
     once(
         &source,
@@ -117,7 +117,7 @@ fn quiet(world: &mut World) {
 
 #[test]
 fn a_refused_committed_turn_owes_its_projection_to_the_next_turn_that_stands() {
-    let mut world = opened(&source(&["sent", "not pending(added)"]), counting(1));
+    let mut world = opened(&source(&["sent", "!pending(added)"]), counting(1));
     world.type_draft("one");
     assert_eq!(world.press("named"), Verdict::Accepted);
     assert!(flag(&world, "#collection:pending:added"));
@@ -535,20 +535,20 @@ fn edges(named: bool) -> String {
     );
     source = once(
         &source,
-        "  action remove(k: string)\n",
+        "  action remove(k: string):\n",
         concat!(
-            "  action edgeAdd\n",
+            "  action edgeAdd:\n",
             "    write ADDED notes.add(Note(title=\"edge\"))\n",
-            "  action edgeTrap\n",
+            "  action edgeTrap:\n",
             "    count = range(1 / zero).length\n",
-            "  action remove(k: string)\n",
+            "  action remove(k: string):\n",
         ),
     );
     source = source.replace("ADDED ", if named { "added = " } else { "" });
     once(
         &source,
-        "estimated-item-height=48\n",
-        "estimated-item-height=48 reach-margin=\"0px\" reachstart=edgeAdd reachend=edgeTrap testId=\"list\"\n",
+        "estimated-item-height=48:\n",
+        "estimated-item-height=48 reach-margin=\"0px\" reachstart=edgeAdd reachend=edgeTrap testId=\"list\":\n",
     )
 }
 
@@ -609,7 +609,7 @@ fn a_public_turn_reported_refused_releases_no_edit() {
 /// Open, name an add, and leave its committed answer and window owed: both of their turns
 /// are refused by the armed view.
 fn owing() -> World {
-    let mut world = opened(&source(&["sent", "not pending(added)"]), counting(1));
+    let mut world = opened(&source(&["sent", "!pending(added)"]), counting(1));
     world.type_draft("one");
     assert_eq!(world.press("named"), Verdict::Accepted);
     let edit = held(&mut world);
@@ -755,8 +755,8 @@ fn armed_edges() -> String {
     );
     source = once(
         &source,
-        "  action remove(k: string)\n",
-        "  action disarm\n    armed = false\n  action remove(k: string)\n",
+        "  action remove(k: string):\n",
+        "  action disarm:\n    armed = false\n  action remove(k: string):\n",
     );
     once(
         &source,
@@ -764,10 +764,10 @@ fn armed_edges() -> String {
         concat!(
             "      button \"Add note\" press=add testId=\"add\"\n",
             "      button \"Disarm\" press=disarm testId=\"disarm\"\n",
-            "      if armed\n",
-            "        if sent\n",
-            "          if not pending(added)\n",
-            "            for i in range(1 / zero) key=i\n",
+            "      if armed:\n",
+            "        if sent:\n",
+            "          if !pending(added):\n",
+            "            for i in range(1 / zero) key=i:\n",
             "              text \"never\"\n",
         ),
     )
@@ -823,15 +823,15 @@ fn adding_edges(start: usize, end: usize) -> String {
             .collect()
     };
     let actions = format!(
-        "  action edgeStart\n{}  action edgeEnd\n{}  action remove(k: string)\n",
+        "  action edgeStart:\n{}  action edgeEnd:\n{}  action remove(k: string):\n",
         adds("s", start),
         adds("e", end)
     );
-    let source = once(&notes(false), "  action remove(k: string)\n", &actions);
+    let source = once(&notes(false), "  action remove(k: string):\n", &actions);
     once(
         &source,
-        "estimated-item-height=48\n",
-        "estimated-item-height=48 reach-margin=\"0px\" reachstart=edgeStart reachend=edgeEnd testId=\"list\"\n",
+        "estimated-item-height=48:\n",
+        "estimated-item-height=48 reach-margin=\"0px\" reachstart=edgeStart reachend=edgeEnd testId=\"list\":\n",
     )
 }
 
@@ -941,13 +941,13 @@ fn saved_by_set() -> String {
     );
     let source = once(
         &source,
-        "  action remove(k: string)\n",
+        "  action remove(k: string):\n",
         concat!(
-            "  action typeKey(v: string)\n",
+            "  action typeKey(v: string):\n",
             "    typed = v\n",
-            "  action setTyped\n",
+            "  action setTyped:\n",
             "    write saved = notes.set(typed, title=draft)\n",
-            "  action remove(k: string)\n",
+            "  action remove(k: string):\n",
         ),
     );
     once(

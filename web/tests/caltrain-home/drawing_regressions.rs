@@ -61,13 +61,13 @@ fn publication_refuses_a_stale_drawer_at_the_changed_field() {
             }
         }
         for (seed, edits, expected) in [
-            ("rename", &[("  name: string", "  title: string"), ("name=\"", "title=\"")][..],
+            ("rename", &[("  name: string,", "  title: string,"), ("name=\"", "title=\"")][..],
              &["argument 1[].name", "call field `title`", "module field `name`"][..]),
             ("swap", &[(
-                "  train: number\n  service: string\n  headsign: string\n  at: number",
-                "  at: number\n  service: string\n  headsign: string\n  train: number",
+                "  train: number,\n  service: string,\n  headsign: string,\n  at: number,",
+                "  at: number,\n  service: string,\n  headsign: string,\n  train: number,",
             )], &["argument 3[].train", "call field `at`", "module field `train`"]),
-            ("type", &[("  at: number", "  at: string"), ("at=10000", "at=\"10000\"")],
+            ("type", &[("  at: number,", "  at: string,"), ("at=10000", "at=\"10000\"")],
              &["argument 3[].at", "call type string", "module type number"]),
             ("call", &[("line.map(selected, board,", "line.map(selected, Departure(id=\"first\", train=1, service=\"Local\", headsign=\"Alpha\", at=10000),")],
              &["argument 3", "call type record", "module type list"]),
@@ -78,11 +78,11 @@ fn publication_refuses_a_stale_drawer_at_the_changed_field() {
             ("unknown", &[("line.map(selected, board,", "line.map(selected, [],")],
              &["argument 3[] refuses unknown type"]),
             ("nested-record", &[
-                ("component App", "shape Outer\n  inner: Departure\n\ncomponent App"),
+                ("component App:", "type Outer = { inner: Departure }\n\ncomponent App:"),
                 ("line.map(selected, board,", "line.map(selected, Outer(inner=Departure(id=\"first\", train=1, service=\"Local\", headsign=\"Alpha\", at=10000)),"),
             ], &["argument 3.inner refuses nested record"]),
             ("list-in-record", &[
-                ("component App", "shape Rows\n  items: Departure[]\n\ncomponent App"),
+                ("component App:", "type Rows = { items: Departure[] }\n\ncomponent App:"),
                 ("line.map(selected, board,", "line.map(selected, Rows(items=board),"),
             ], &["argument 3.items refuses list in a record"]),
         ] {
@@ -172,7 +172,7 @@ fn drawing_regression_publications() {
         for index in 1..size {
             let elapsed = if index == 1 { "extraElapsed" } else { "0" };
             source.push_str(&format!(
-                "      canvas surface=line.map(\"a\", board, {elapsed}, 16) width=\"100%\" height=160 testId=\"map-{index}\"\n        text \"Station\"\n"
+                "      canvas surface=line.map(\"a\", board, {elapsed}, 16) width=\"100%\" height=160 testId=\"map-{index}\":\n        text \"Station\"\n"
             ));
         }
         fs::write(app.join("app.contract"), source).unwrap();
@@ -193,8 +193,8 @@ fn drawing_regression_publications() {
     }
     let source = include_str!("drawing-regressions.contract")
         .replace(
-            "component App\n",
-            "shape Window\n  width: number\n\ncomponent App\n  resource viewport = exactViewport() as shape Window\n",
+            "component App:\n",
+            "type Window = { width: number }\n\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n",
         )
         .replace("text unrelated.toString()", "text (viewport.width + unrelated).toString()");
     fs::write(app.join("app.contract"), source).unwrap();
@@ -273,26 +273,26 @@ fn drawing_route_keeps_plain_documents_byte_identical() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("drawing-route-app");
     fs::create_dir_all(app.join("drawers")).unwrap();
-    let source = r#"routes nav
-  home "/" render=build
+    let source = r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=build
   notfound render=build
 
 SHAPES
-component App
+component App:
   DRAW_INPUTS
   derive current = top(nav)
-  action navigateTo(url: string)
+  action navigateTo(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${current.id}` navigate=navigateTo
-      if current.name == "home"
-        SURFACE
+  view:
+    main navigationKey=`${current.id}` navigate=navigateTo:
+      if current.name == "home":
+        SURFACE:
           text "Map"
-      if current.name == "detail"
-        link href=path("home") testId="home-link"
+      if current.name == "detail":
+        link href=path("home") testId="home-link":
           text "Home"
-      if current.name == "notfound"
+      if current.name == "notfound":
         text "Missing"
 "#;
     let manifest = serde_json::json!({
@@ -352,11 +352,11 @@ component App
 fn one_drawer_layout_serves_calls_with_different_list_maxima() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
-    let source = "component App\n  view\n    column\n      canvas surface=paint([1])\n      canvas surface=paint([1, 2])\n";
+    let source = "component App:\n  view:\n    column:\n      canvas surface=paint([1])\n      canvas surface=paint([1, 2])\n";
     probe_app(&app, source);
     compile_probe(&app, PROBE_RUN);
     let entry = app.join("app.contract");
-    let inferred = format!("shape Spare\n  xs: number[8]\n\n{source}");
+    let inferred = format!("type Spare = {{ xs: number[8] }}\n\n{source}");
     for development in [false, true] {
         fs::write(&entry, source).unwrap();
         let original = publish_probe(
@@ -818,11 +818,11 @@ fn a_deep_drawer_record_refuses_at_its_first_nested_field() {
         for index in 1..=depth {
             let child = index - 1;
             source.push_str(&format!(
-                "shape Row{index}\n  left: Row{child}\n  right: Row{child}\n\n"
+                "type Row{index} = {{ left: Row{child}, right: Row{child} }}\n\n"
             ));
         }
         source.push_str(&format!(
-            "component App\n  state rows: Row{depth}[] = []\n  view\n    canvas surface=paint(rows)\n"
+            "component App:\n  state rows: Row{depth}[] = []\n  view:\n    canvas surface=paint(rows)\n"
         ));
         probe_app(&app, &source);
         for development in [false, true] {
@@ -854,10 +854,10 @@ fn drawer_fields_keep_authored_names_and_compile_as_rust_fields() {
     let app = temp.path().join("app");
     let source = |fields: &str| {
         format!(
-        "shape Stop\n{fields}\n\ncomponent App\n  state stops: Stop[] = []\n  view\n    canvas surface=paint(stops)\n"
+        "type Stop = {{\n{fields}\n}}\n\ncomponent App:\n  state stops: Stop[] = []\n  view:\n    canvas surface=paint(stops)\n"
     )
     };
-    let authored = source("  stop-id: string\n  type: number");
+    let authored = source("  stop-id: string,\n  type: number,");
     probe_app(&app, &authored);
     let layout =
         exact_static_web::drawing_layout::Layout::from_contract(&app.join("app.contract"), "paint")
@@ -877,15 +877,19 @@ fn drawer_fields_keep_authored_names_and_compile_as_rust_fields() {
         for (seed, fields, parts) in [
             (
                 "rename",
-                "  stop_id: string\n  type: number",
+                "  stop_id: string,\n  type: number,",
                 &["call field `stop_id`, module field `stop-id`"][..],
             ),
             (
                 "collision",
-                "  stop-id: string\n  stop_id: string",
+                "  stop-id: string,\n  stop_id: string,",
                 &["stop-id", "stop_id", "both map"],
             ),
-            ("reserved", "  self: string", &["argument 1[].self", "Rust"]),
+            (
+                "reserved",
+                "  self: string,",
+                &["argument 1[].self", "Rust"],
+            ),
         ] {
             fs::write(app.join("app.contract"), source(fields)).unwrap();
             let out = temp.path().join(format!("{seed}-{development}"));
@@ -915,7 +919,7 @@ fn publication_strips_every_custom_section_from_a_drawer_with_debug_fields() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     probe_app(&app, &format!(
-        "shape DrawRow\n  {FIELD}: number\n\ncomponent App\n  state row: DrawRow = DrawRow({FIELD}=42)\n  view\n    canvas surface=paint(row)\n"
+        "type DrawRow = {{ {FIELD}: number }}\n\ncomponent App:\n  state row: DrawRow = DrawRow({FIELD}=42)\n  view:\n    canvas surface=paint(row)\n"
     ));
     let source = format!(
         "#[no_mangle] pub extern \"C\" fn draw_run(input: u32, _: u32, _: u32) -> u32 {{
@@ -965,7 +969,7 @@ fn publication_strips_every_custom_section_from_a_drawer_with_debug_fields() {
     }
 }
 
-const NUMBER_DRAWER: &str = "component App\n  view\n    canvas surface=paint(1)\n";
+const NUMBER_DRAWER: &str = "component App:\n  view:\n    canvas surface=paint(1)\n";
 
 fn rename_export(bytes: &[u8], name: &str, replacement: &str) -> Vec<u8> {
     assert_eq!(name.len(), replacement.len());

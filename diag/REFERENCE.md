@@ -978,8 +978,8 @@ exact set-style pad --property padding --value 16 --expect 11
 
 Its record:
   error[session.expectation] finding: The edit differs from the expectation
-    The present spelling is "12" at app.contract:40..42. Check the source and retry with its present spelling.
-    at        app.contract:3:20 (bytes 40..42)
+    The present spelling is "12" at app.contract:42..44. Check the source and retry with its present spelling.
+    at        app.contract:3:20 (bytes 42..44)
     lost      Nothing ran.
     fix       Read the rule for session.expectation: exact explain session.expectation [a step to complete]
     doc       diag/REFERENCE.md#session.expectation
@@ -1976,7 +1976,7 @@ Failing input:
 Its record:
   warning[check.warning] finding: Contract compiler check reported a warning
     [lower-level-without-heading] `aria-level` on a `text` with no `role="heading"` does not make a heading: a screen reader is not told it is one on any platform, it gets no heading style, and the iOS navigation bar does not take it for the screen's title. Write the role beside it: `text "Results" role="heading" aria-level=2`
-    at        app.contract:3:5 (bytes 29..33)
+    at        app.contract:3:5 (bytes 27..31)
     actual    [lower-level-without-heading]
     fix       Explain `check.warning`: exact explain check.warning [a step to complete]
     doc       diag/REFERENCE.md#check.warning

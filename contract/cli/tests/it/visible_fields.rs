@@ -1,8 +1,8 @@
 //! LLP 1104 D1/D2: fields default native; authored backgrounds, borders
 //! and corners devolve them once, while explicit `auto` refuses those rows.
 
-use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use exact_kernel_style::{Appearance, NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, Plan};
 
@@ -28,7 +28,7 @@ fn app(styles: &str, body: &str) -> String {
             format!("      {l}{named}\n")
         })
         .collect::<String>();
-    format!("{styles}component App\n  state on = true\n  action flip\n    on = not on\n  view\n    column\n{body}")
+    format!("{styles}component App\n  state on = true\n  action flip\n    on = !on\n  view\n    column\n{body}")
 }
 
 fn compile(styles: &str, body: &str) -> Plan {

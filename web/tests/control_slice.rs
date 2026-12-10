@@ -126,7 +126,7 @@ fn text_writer_typing_publications() {
         (
             "resource-form",
             format!(
-                "shape Choice\n  name: string\nsource choices() as shape Choice[]\n  url \"https://controls.example/typing-choices\"\n  method \"GET\"\n{app}  resource options = choices() as shape Choice[] else empty()\n  action save\n    draft = \"Saved\"\n{view}      {field} submit=save\n{value}      text `${{options.length}}` testId=\"choices\"\n"
+                "type Choice = {{ name: string }}\nsource choices() -> Choice[]:\n  url \"https://controls.example/typing-choices\"\n  method \"GET\"\n{app}  resource options = choices() as shape Choice[] else empty()\n  action save:\n    draft = \"Saved\"\n{view}      {field} submit=save\n{value}      text `${{options.length}}` testId=\"choices\"\n"
             ),
             "n._submitRun=row.press",
         ),

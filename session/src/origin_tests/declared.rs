@@ -6,35 +6,38 @@
 
 use super::*;
 
-const SHAPES: &str = r#"shape Customer
-  id: string
-shape Order
-  id: string
-shape Note
-  id: string
-  title: string
-  state: enum<"open", "closed">
-  owner: Id<Customer>
+const SHAPES: &str = r#"type Customer = {
+  id: string,
+}
+type Order = {
+  id: string,
+}
+type Note = {
+  id: string,
+  title: string,
+  state: enum<"open", "closed">,
+  owner: Id<Customer>,
+}
 "#;
 
 const MAIN: &str = r#"use Note from "./shapes.contract"
-collection notes: Note key id origin
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state draft = ""
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     draft = v
-  action add
+  action add:
     write notes.add(Note(title=draft, state="open", owner=parseId<Customer>("c1")))
-  view
-    column
+  view:
+    column:
       input value=draft input=typeTitle aria-label="Title" testId="draft"
       button "Add note" press=add testId="add"
-      if current(notes)
+      if current(notes):
         text "Ready" testId="ready"
-      list virtualized=true height=384 estimated-item-height=48 testId="notes"
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48 testId="notes":
+        for n in notes:
+          row height=48:
             text n.title
 "#;
 
@@ -77,12 +80,18 @@ const ADMITTED: [Edit; 4] = [
     ("unchanged", &[], SHAPES_AT),
     (
         "comment",
-        &[("shape Note\n", "// The note a person keeps.\nshape Note\n")],
+        &[(
+            "type Note = {\n",
+            "// The note a person keeps.\ntype Note = {\n",
+        )],
         SHAPES_AT,
     ),
     (
         "unrelated",
-        &[("shape Order\n", "shape Other\n  x: number\nshape Order\n")],
+        &[(
+            "type Order = {\n",
+            "type Other = {\n  x: number,\n}\ntype Order = {\n",
+        )],
         SHAPES_AT,
     ),
     (

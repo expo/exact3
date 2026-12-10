@@ -72,7 +72,7 @@ style Plain
 component App
   state on = false
   action flip
-    on = not on
+    on = !on
   view
     row width=300
       box testId="item" {attrs}
@@ -153,7 +153,7 @@ component App
   state on = false
   state parentInk = "#123456"
   action flip
-    on = not on
+    on = !on
   action retint
     parentInk = "#654321"
   view
@@ -658,7 +658,7 @@ fn a_class_choice_is_the_class_it_chooses() {
         }
         };
         let src = format!(
-            "style A\n  {a}\nstyle B\n  {b}\ncomponent App\n  state on = true\n  action flip\n    on = not on\n  view\n    row width=400 height=800 testId=\"root\"\n{}{}{}{}",
+            "style A\n  {a}\nstyle B\n  {b}\ncomponent App\n  state on = true\n  action flip\n    on = !on\n  view\n    row width=400 height=800 testId=\"root\"\n{}{}{}{}",
             node("a", "A"),
             node("b", "B"),
             node("ab", "(on ? A : B)"),

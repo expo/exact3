@@ -34,11 +34,11 @@ fn arrivals_law(seed: Option<Seed>) -> Result<(), String> {
     for requests in [1, 8] {
         let dir = replay::Dir(replay::fresh()?);
         let app = dir.0.join("app.contract");
-        let mut text = String::from("shape Item\n  title: string\n\nsource load(id: string) as shape Item\n  url \"https://fixture.example/{id}\"\n\ncomponent Requests\n");
+        let mut text = String::from("type Item = {\n  title: string,\n}\n\nsource load(id: string) -> Item:\n  url \"https://fixture.example/{id}\"\n\ncomponent Requests:\n");
         for n in 0..requests {
             text += &format!("  resource item{n} = load(\"{n}\") as shape Item else empty()\n");
         }
-        text += "  view\n    column\n";
+        text += "  view:\n    column:\n";
         for n in 0..requests {
             text += &format!("      text item{n}.title\n");
         }
@@ -91,11 +91,11 @@ fn app_arrival_law(seed: Option<Seed>) -> Result<(), String> {
     for calls in [1, 8] {
         let dir = replay::Dir(replay::fresh()?);
         let app = dir.0.join("app.contract");
-        let mut text = String::from("shape Item\n  title: string\n\ncomponent Calls\n");
+        let mut text = String::from("type Item = {\n  title: string,\n}\n\ncomponent Calls:\n");
         for n in 0..calls {
             text += &format!("  resource item{n} = load(\"{n}\") as shape Item else empty()\n");
         }
-        text += "  view\n    column\n";
+        text += "  view:\n    column:\n";
         for n in 0..calls {
             text += &format!("      text item{n}.title\n");
         }

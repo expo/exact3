@@ -4,7 +4,7 @@
     "declarations": "  state @ = 0\n  mutation saved@ as shape string queue then edit@\n  action edit@\n    @ = @ + 1\n  action save@\n    send saved@ = get@()\n",
     "name": "mutation-then",
     "post": "",
-    "pre": "source get@() as shape string\n  url \"https://matrix.example/save\"\n",
+    "pre": "source get@() -> string:\n  url \"https://matrix.example/save\"\n",
     "read": "text",
     "selection": "mutation.rs:script(then); sources.rs:spent(queue)",
     "value": "0",

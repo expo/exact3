@@ -5,57 +5,57 @@ use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
 use exact_scene::{NativeEvent, Target};
 
-const SOURCE: &str = r#"routes nav
+const SOURCE: &str = r#"routes nav:
   home "/"
-component App
+component App:
   state identity = 1
   state count = 0
   state draft = "start"
   state visible = true
   state disabled = false
   state divisor = 1
-  action add
+  action add:
     count = count + 1
-  action hide
+  action hide:
     visible = false
-  action show
+  action show:
     visible = true
-  action disable
+  action disable:
     disabled = true
-  action navigate(value: string)
+  action navigate(value: string):
     count = count + 1
-  action cancel
+  action cancel:
     count = count + 1
     preventDefault()
-  action abort
+  action abort:
     count = count + 10
     divisor = 0
-  action focusField
+  action focusField:
     draft = "focused"
-  action blurField
+  action blurField:
     draft = "blurred"
-  view
-    column navigationKey="root" navigate=navigate
-      button press=add testId="add"
+  view:
+    column navigationKey="root" navigate=navigate:
+      button press=add testId="add":
         text "Add"
-      button press=hide testId="hide"
+      button press=hide testId="hide":
         text "Hide"
-      button press=show testId="show"
+      button press=show testId="show":
         text "Show"
-      button press=disable testId="disable"
+      button press=disable testId="disable":
         text "Disable"
-      if visible
+      if visible:
         input focus=focusField blur=blurField disabled=disabled testId="field" aria-label="Draft"
-        button press=add disabled=disabled testId="action"
+        button press=add disabled=disabled testId="action":
           text "Action"
         text "Navigation target" testId="navigation"
-        dialog id="dialog" close=add cancel=cancel testId="dialog"
+        dialog id="dialog" close=add cancel=cancel testId="dialog":
           text "Dialog"
-      dialog id="allowed" testId="allowed"
+      dialog id="allowed" testId="allowed":
         text "Allowed"
-      dialog id="aborted" cancel=abort testId="aborted"
+      dialog id="aborted" cancel=abort testId="aborted":
         text "Aborted"
-      for item in range(1 / divisor) key=item
+      for item in range(1 / divisor) key=item:
         text `${item}`
       text `${count}` testId="state"
 "#;
@@ -839,10 +839,10 @@ fn a_queued_native_callback_follows_the_first_turns_publication() {
 #[test]
 fn a_queued_native_callback_runs_after_a_clock_or_reply_publication() {
     let source = format!(
-        "shape Answer\n  value: number\nsource read() as shape Answer\n  url \"https://door.example/answer\"\n{}",
+        "type Answer = {{\n  value: number,\n}}\nsource read() -> Answer:\n  url \"https://door.example/answer\"\n{}",
         SOURCE.replace(
-            "  view\n",
-            "  resource answer = read() as shape Answer else empty()\n  task tick when visible key=draft\n    after(10, add)\n  view\n",
+            "  view:\n",
+            "  resource answer = read() as shape Answer else empty()\n  task tick when visible key=draft:\n    after(10, add)\n  view:\n",
         )
     ) + "      text `${answer.value}`\n";
     let mut failures = Vec::new();

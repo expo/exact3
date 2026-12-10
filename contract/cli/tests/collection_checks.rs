@@ -45,14 +45,14 @@ fn plain(source: &str) -> String {
     replaced(
         source,
         &[
-            ("collection notes: Note key id origin\n  order (id)\n", ""),
+            ("collection notes: Note key id origin:\n  order (id)\n", ""),
             (
                 "    write notes.add(Note(title=draft))\n",
                 "    draft = \"\"\n",
             ),
             (
-                "        for n in notes\n",
-                "        for n in [Note(id=\"a\", title=\"a\")] key=n.id\n",
+                "        for n in notes:\n",
+                "        for n in [Note(id=\"a\", title=\"a\")] key=n.id:\n",
             ),
         ],
     )
@@ -114,7 +114,7 @@ const CASES: [Case; 5] = [
     ),
     (
         "orientation-lock",
-        &[("    column\n", "    column orientationlock=\"portrait\"\n")],
+        &[("    column:\n", "    column orientationlock=\"portrait\":\n")],
         &[(
             "app.json",
             r#"{"app": {"id": "dev.exact.notes", "name": "Notes"}, "orientation": "landscape"}"#,

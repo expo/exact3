@@ -111,22 +111,25 @@ fn recovery_suppresses_missing_declaration_consequences() {
         }
     }
     for (declaration, usage) in [
-        ("fn gone(): number =\n", "text gone().toString()"),
-        ("fn empty(): number[] =\n", "text empty().length.toString()"),
-        ("fn now(): number =\n", "text now().toString()"),
-        ("fn pop(n: number): number =\n", "text pop(1).toString()"),
-        ("fn path(id: string): string =\n", "text path(\"home\")"),
+        ("fn gone() -> number =\n", "text gone().toString()"),
+        (
+            "fn empty() -> number[] =\n",
+            "text empty().length.toString()",
+        ),
+        ("fn now() -> number =\n", "text now().toString()"),
+        ("fn pop(n: number) -> number =\n", "text pop(1).toString()"),
+        ("fn path(id: string) -> string =\n", "text path(\"home\")"),
         ("style Card\n  color=\n", "text \"ok\" class=Card"),
         (
             "keyframes fade\n  from opacity=\n",
             "text \"ok\" animation=\"fade 1s\"",
         ),
         (
-            "fn len(xs: number[]): number =\n",
+            "fn len(xs: number[]) -> number =\n",
             "text len([1]).toString()",
         ),
         (
-            "shape Gone\n  value number\n",
+            "type Gone = {\n  value number,\n}\n",
             "text \"ok\"\n  resource value = load() as shape Gone",
         ),
         (
@@ -185,24 +188,28 @@ fn recovery_distinguishes_path_function_calls_from_unrelated_route_errors() {
     let routes = "routes nav\n  home \"/\"\n    post \"/post/:id\"\n";
     let mut failures = Vec::new();
     for (declaration, call, id) in [
-        ("fn path(id: number): string =", "path(1)", "route-unknown"),
         (
-            "fn path(name: string): string =",
+            "fn path(id: number) -> string =",
+            "path(1)",
+            "route-unknown",
+        ),
+        (
+            "fn path(name: string) -> string =",
             "path(\"missing\")",
             "route-unknown",
         ),
         (
-            "fn path(name: string): string =",
+            "fn path(name: string) -> string =",
             "path(\"post\")",
             "route-unknown",
         ),
         (
-            "fn path(name: string, id: bool): string =",
-            "path(\"post\", true)",
+            "fn path(name: string, id: number[]) -> string =",
+            "path(\"post\", [1])",
             "type-argument",
         ),
         (
-            "fn path(name: string, id: string): string =",
+            "fn path(name: string, id: string) -> string =",
             "path(\"post\", \"..\")",
             "route-unknown",
         ),
@@ -232,7 +239,7 @@ fn recovery_distinguishes_path_function_calls_from_unrelated_route_errors() {
 fn recovery_suppresses_only_the_refused_imported_name() {
     let app = super::diagnostics::App::new("recovery-imports");
     let library = app
-        .write("gone.contract", "fn gone(): number =\n")
+        .write("gone.contract", "fn gone() -> number =\n")
         .canonicalize()
         .unwrap();
     for (name, expected) in [
@@ -262,7 +269,7 @@ fn recovery_suppresses_only_the_refused_imported_name() {
 
 #[test]
 fn recovery_distinguishes_refused_length_idioms() {
-    let source = "fn len(xs: number[]): number =\ncomponent App\n  view\n    column\n      text len([1]).toString()\n      text count([1]).toString()\n      text size([1]).toString()\n";
+    let source = "fn len(xs: number[]) -> number =\ncomponent App\n  view\n    column\n      text len([1]).toString()\n      text count([1]).toString()\n      text size([1]).toString()\n";
     let found = compile_all(source);
     assert_eq!(
         found
@@ -291,7 +298,7 @@ fn recovery_keeps_call_errors_a_refused_state_did_not_cause() {
         ),
         (
             format!(
-                "{routes}component App\n  state path =\n  view\n    text path(\"post\", true)\n"
+                "{routes}component App\n  state path =\n  view\n    text path(\"post\", [1])\n"
             ),
             "type-argument",
         ),
@@ -334,11 +341,11 @@ fn recovery_keeps_call_errors_a_refused_state_did_not_cause() {
 fn recovery_suppresses_roster_fallbacks_of_a_refused_callable() {
     for (source, repair) in [
         (
-            "fn floor(s: string): string =\ncomponent App\n  view\n    text floor(\"hello\")\n",
+            "fn floor(s: string) -> string =\ncomponent App\n  view\n    text floor(\"hello\")\n",
             "= s\n",
         ),
         (
-            "fn floor(s: string, t: string): string =\ncomponent App\n  view\n    text floor(\"a\", \"b\")\n",
+            "fn floor(s: string, t: string) -> string =\ncomponent App\n  view\n    text floor(\"a\", \"b\")\n",
             "= s\n",
         ),
         (

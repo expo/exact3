@@ -6,6 +6,32 @@ use exact_core::scene_delta::columns::{Set, Value};
 use exact_core::CoreFault;
 use std::rc::Rc;
 
+/// The carried variant of the Rows plan: the rows and their parent carry properties no scene
+/// table presents, each bound to a cell a turn changes.
+pub(super) fn source(rows: &str) -> String {
+    replaced(
+        rows,
+        &[
+            (
+                "  action refresh:\n",
+                "  state title = \"rows\"\n  action relabel:\n    title = `${title}!`\n  action refresh:\n",
+            ),
+            (
+                "    column:\n",
+                "    column aria-label=title aria-controls=title aria-busy=(title == \"rows\"):\n",
+            ),
+            (
+                "      button press=refresh testId=\"refresh\":\n",
+                "      button press=relabel testId=\"relabel\":\n        text \"Relabel\"\n      button press=refresh testId=\"refresh\":\n",
+            ),
+            (
+                "    button press=increment testId=`row-${item.id}`:\n      text `${item.title} ${count}`\n",
+                "    button press=increment aria-pressed=(count == 1) aria-selected=(count == 2) aria-keyshortcuts=item.title testId=`row-${item.id}`:\n      text `${item.title} ${count}` aria-hidden=(count == 1)\n",
+            ),
+        ],
+    )
+}
+
 /// A write that leaves a column it already holds as it was.
 fn first_value_stays(
     current: &mut Option<Rc<dyn Set>>,

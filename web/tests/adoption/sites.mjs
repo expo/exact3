@@ -6,9 +6,9 @@ import {tool} from '../../../tools/browser/paths.mjs';
 import {documentFor} from '../routes-publication.mjs';
 
 const request = readFileSync(join(import.meta.dir, 'request.contract'), 'utf8');
-const read = 'source read(id: number) as shape number[]\n  url "https://rows.example/list/{id}"\n\n';
-const plain = request.slice(request.indexOf('component App'), request.indexOf('  action follow')) +
-  '  view\n    column\n' + request.slice(request.indexOf('      button press=revise'), request.indexOf('      if top(nav)'));
+const read = 'source read(id: number) -> number[]:\n  url "https://rows.example/list/{id}"\n\n';
+const plain = request.slice(request.indexOf('component App:'), request.indexOf('  action follow')) +
+  '  view:\n    column:\n' + request.slice(request.indexOf('      button press=revise'), request.indexOf('      if top(nav)'));
 // Every reader only stores its argument and no press assigns the route, so each of these
 // documents is admitted to ordered early input.
 const routed = request.replaceAll(' render=request', '');
@@ -21,10 +21,10 @@ const retained = routed.replace('button press=revise testId','button press=revis
 const ordered = routed.replace('  state limit','  state calls = ""\n  state limit')
   .replace('    presses = presses + 1','    presses = presses + 1\n    calls = calls + `p${bound};`')
   .replace('      text delayed','      text calls testId="calls"\n      text delayed');
-const viewport = routed.replace('component App', 'shape Window\n  width: number\ncomponent App')
+const viewport = routed.replace('component App:', 'type Window = { width: number }\ncomponent App:')
   .replace('  state limit', '  resource viewport = exactViewport() as shape Window\n  state limit')
   .replace('      text delayed', '      text `${viewport.width >= 5}` testId="width"\n      text delayed');
-const resource = routed.replace('component App', read + 'component App')
+const resource = routed.replace('component App:', read + 'component App:')
   .replace('  state limit', '  resource rows = read(0) as shape number[] else empty()\n  state limit')
   .replace('      text delayed', '      text `${rows.length}` testId="rows"\n      text delayed');
 export const kinds = {plain, routed, split: request, deferred, resource};
@@ -35,17 +35,17 @@ export function publications(shapes, referencePublisher) {
   const dirs = new Map();
   try {
     const members = readFileSync(join(import.meta.dir,'../fixtures/covered-request.contract'),'utf8');
-    const group = members.replace('                if visit.name == "detail"', '                if copy == 0');
+    const group = members.replace('                if visit.name == "detail":', '                if copy == 0:');
     const feed = readFileSync(join(import.meta.dir,'../../../apps/web-fixture/feed/app.contract'),'utf8')
       .replaceAll('https://feed.example/{kind}','https://rows.example/list/{kind}');
     const unread = request.split('\n').filter(line => !line.startsWith('      input value=other') && !line.startsWith('      input value=delayed')).join('\n')
       .replace('input value=bound input=editBound','input value=bound readonly=false')
-      .replace('              if visit.name == "home"', '              input value=bound input=editBound aria-label="Destination draft"\n              button press=editBound("written") testId="write"\n                text "Write"\n              if visit.name == "home"');
-    const literalMode = `component App
-  action roomy
+      .replace('              if visit.name == "home":', '              input value=bound input=editBound aria-label="Destination draft"\n              button press=editBound("written") testId="write":\n                text "Write"\n              if visit.name == "home":');
+    const literalMode = `component App:
+  action roomy:
     setMode("density", "roomy")
-  view
-    column gap="space"
+  view:
+    column gap="space":
       button "Roomy" press=roomy testId="roomy"
 `;
     const buttons = Object.fromEntries(Object.entries(kinds).map(([kind,source]) =>

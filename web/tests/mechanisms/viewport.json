@@ -4,7 +4,7 @@
     "declarations": "  resource @ = exactViewport() as shape Window@\n",
     "name": "viewport",
     "post": "",
-    "pre": "shape Window@\n  width: number\n",
+    "pre": "type Window@ = { width: number }\n",
     "read": "text",
     "selection": "sources.rs:platform; sources.rs:platform_row",
     "value": "Viewport",

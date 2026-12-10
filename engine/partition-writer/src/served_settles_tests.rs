@@ -184,11 +184,11 @@ fn current_is_false_while_a_landed_replace_is_not_shown() {
 
 /// The fixture with a view that traps in every turn in which the request is not pending.
 pub(super) fn trapping() -> String {
-    let anchor = "component Products\n  view\n    column\n";
+    let anchor = "component Products:\n  view:\n    column:\n";
     assert_eq!(PRODUCTS.matches(anchor).count(), 1, "the trap's anchor");
     PRODUCTS.replace(
         anchor,
-        "component Products\n  state zero = 0\n  view\n    column\n      if not pending(items)\n        for i in range(1 / zero) key=i\n          text \"never\"\n",
+        "component Products:\n  state zero = 0\n  view:\n    column:\n      if !pending(items):\n        for i in range(1 / zero) key=i:\n          text \"never\"\n",
     )
 }
 

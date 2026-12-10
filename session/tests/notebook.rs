@@ -393,12 +393,12 @@ fn development_keeps_the_seek_clock_while_notebook_writes_advance() {
     let mut source = std::fs::read_to_string(&path).unwrap();
     for (from, to) in [
         (
-            "  action add\n",
-            "  state reading = -1\n  action add\n    reading = performanceNow()\n",
+            "  action add:\n",
+            "  state reading = -1\n  action add:\n    reading = performanceNow()\n",
         ),
         (
-            "    column gap=8\n",
-            "    column gap=8\n      text `${reading}/${wall.epochAtZero}` testId=\"clock\"\n",
+            "    column gap=8:\n",
+            "    column gap=8:\n      text `${reading}/${wall.epochAtZero}` testId=\"clock\"\n",
         ),
     ] {
         assert_eq!(source.matches(from).count(), 1);

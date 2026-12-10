@@ -409,7 +409,7 @@ fn suggestion_values_bound_fn_dags_derive_dags_and_long_derive_chains_on_small_s
     let mut fn_dag = String::from("fn f0() -> number = 1\n");
     for i in 1..=20 {
         let p = i - 1;
-        fn_dag.push_str(&format!("fn f{i}(): number = f{p}() + f{p}() + f{p}()\n"));
+        fn_dag.push_str(&format!("fn f{i}() -> number = f{p}() + f{p}() + f{p}()\n"));
     }
     fn_dag.push_str("component App\n  state x = f20()\n  view\n    text `${x}`\n");
 

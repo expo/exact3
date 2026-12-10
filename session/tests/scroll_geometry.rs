@@ -10,34 +10,34 @@ impl Walk {
     }
     fn using(name: &str, list: &str, row: &str, source: impl FnOnce(String) -> String) -> Self {
         let scratch = Scratch::new(name);
-        std::fs::write(scratch.0.join("app.contract"), source(format!(r#"component App
+        std::fs::write(scratch.0.join("app.contract"), source(format!(r#"component App:
   state count = 80
   state older = 0
   state starts = 0
   state ends = 0
   state swapped = false
   state generation = 0
-  action start
+  action start:
     starts = starts + 1
-  action end
+  action end:
     ends = ends + 1
-  action grow
+  action grow:
     count = count + 20
-  action prepend
+  action prepend:
     let nextCount = count + 20
     let nextOlder = older + 20
     count = nextCount
     older = nextOlder
-  action empty
+  action empty:
     generation = generation + 1
-  action reorder
-    swapped = not swapped
-  action clear
+  action reorder:
+    swapped = !swapped
+  action clear:
     count = 0
-  action refill
+  action refill:
     count = 80
-  view
-    column
+  view:
+    column:
       text `${{starts}}/${{ends}}` testId="hits"
       button "grow" press=grow testId="grow"
       button "prepend" press=prepend testId="prepend"
@@ -45,8 +45,8 @@ impl Walk {
       button "reorder" press=reorder testId="reorder"
       button "clear" press=clear testId="clear"
       button "refill" press=refill testId="refill"
-      list virtualized=true {list} reach-margin="0px" reachstart=start reachend=end testId="rows"
-        for x in range(count + generation * 0) key=(swapped and x - older < 2 ? 1 - (x - older) : x - older)
+      list virtualized=true {list} reach-margin="0px" reachstart=start reachend=end testId="rows":
+        for x in range(count + generation * 0) key=(swapped && x - older < 2 ? 1 - (x - older) : x - older):
           text `${{x}}` {row}
 "#))).unwrap();
         let me = Self(scratch);
@@ -155,7 +155,7 @@ fn a_page_after_a_leading_row_rearms_the_start_once() {
         "height=32",
         |s| {
             s.replace("state count = 80", "state count = 1").replace(
-                "key=(swapped and x - older < 2 ? 1 - (x - older) : x - older)",
+                "key=(swapped && x - older < 2 ? 1 - (x - older) : x - older)",
                 "key=(x == 0 ? -999 : x - older)",
             )
         },
@@ -188,8 +188,8 @@ fn replacing_the_first_row_does_not_manufacture_a_page() {
         "height=32",
         |s| {
             s.replace(
-                "key=(swapped and x - older < 2 ? 1 - (x - older) : x - older)",
-                "key=(swapped and x == 0 ? -999 : x - older)",
+                "key=(swapped && x - older < 2 ? 1 - (x - older) : x - older)",
+                "key=(swapped && x == 0 ? -999 : x - older)",
             )
         },
     );

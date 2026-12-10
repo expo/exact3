@@ -134,7 +134,7 @@ fn seeded_losing_declaration_is_refused_through_the_real_reader() {
     assert_eq!(source.matches("class=(on ? Yes : No)").count(), 1);
     std::fs::write(
         &path,
-        source.replace("class=(on ? Yes : No)", "class=(not on ? Yes : No)"),
+        source.replace("class=(on ? Yes : No)", "class=(!on ? Yes : No)"),
     )
     .unwrap();
     let (seeded, map) = contract::compile_path_mapped(&path).unwrap();

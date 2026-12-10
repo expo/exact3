@@ -9,62 +9,61 @@ import { once } from './support/differential.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const cli = process.env.EXACT_LIST_MAXIMUM_CLI ?? tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
-const replies = `shape Row
-  id: number
-source load() as shape Row[2]
+const replies = `type Row = { id: number }
+source load() -> Row[2]:
   url "https://bounds.example/rows"
-source post() as shape number[2]
+source post() -> number[2]:
   url "https://bounds.example/save"
   method "POST"
-component App
+component App:
   resource rows = load() as shape Row[2] else empty()
   mutation saved as shape number[2]
-  action save
+  action save:
     send saved = post()
-  view
-    column
+  view:
+    column:
       text rows.length.toString() testId="rows"
       text (match failure(rows) { case some(why) => why.code, case none => "ok" }) testId="resource"
       text pending(saved).toString() testId="pending"
       text (match failure(saved) { case some(why) => why.message, case none => "" }) testId="mutation-message"
       text (match failure(saved) { case some(why) => why.code, case none => "ok" }) testId="mutation"
       text (match saved { case some(value) => value.length.toString(), case none => "none" }) testId="saved"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"
 `;
-const state = `routes nav
+const state = `routes nav:
   home "/"
   notfound render=build
-component App
+component App:
   state before = "initial"
   state tags: string[2] = ["initial"]
-  action submit
+  action submit:
     before = before
-  action edit(value: string)
+  action edit(value: string):
     before = value
-  action capture
+  action capture:
     before = "changed"
     tags = searchParam(top(nav), "tags").split(",")
-  view
-    column
+  view:
+    column:
       input value=before input=edit submit=submit aria-label="Before" testId="edit"
       text before testId="before"
       text tags.join(",") testId="tags"
       text "restore(saved.slots); visitRecord() function array(v)" testId="literal"
-      button press=capture testId="capture"
+      button press=capture testId="capture":
         text "Capture"
 `;
 function ownedVisit(source) {
   const routed = once(source, '  home "/"', '  tab home "/"');
-  const view = once(routed, 'component App\n', `component App
-  view
-    column
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=\`\${visit.id}\`
+  const view = once(routed, 'component App:\n', `component App:
+  view:
+    column:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\`:
             Visit(query=searchParam(top(nav), "tags"))
-component Visit
-  props
+component Visit:
+  props:
     query: string
 `);
   return once(view, 'tags = searchParam(top(nav), "tags").split(",")', 'tags = query.split(",")');
@@ -238,10 +237,10 @@ exact_logic_abi::export!(Rows, Rows);
       && message.includes('list: list length 3 exceeds the declared maximum 2')), JSON.stringify(findings)).toBe(true);
     expect(existsSync(overlong.out)).toBe(false);
 
-    const pending = source.replace('component App\n',
-      'component App\n  state query = "ab"\n  action change\n    query = "abc"\n')
+    const pending = source.replace('component App:\n',
+      'component App:\n  state query = "ab"\n  action change:\n    query = "abc"\n')
       .replace('countLetters("aaaaaabc")', 'countLetters(query)')
-      .replace('    main\n', '    main\n      button press=change\n        text "Change"\n');
+      .replace('    main:\n', '    main:\n      button press=change:\n        text "Change"\n');
     const called = build(`${mode}-rust-data-called`, pending, dev, inputs);
     expect(called.result.exitCode).toBe(1);
     const refusal = JSON.parse(called.result.stdout).findings;
@@ -306,9 +305,9 @@ exact_logic_abi::export!(Rows, Rows);
 
   const stateMaximum = operation => async () => {
     const source = operation === 'typed write'
-      ? state.slice(state.indexOf('component App')).replace(
-        /  action submit[\s\S]*?  action capture/,
-        '  state input = "a,b,c"\n  action capture',
+      ? state.slice(state.indexOf('component App:')).replace(
+        /  action submit:[\s\S]*?  action capture:/,
+        '  state input = "a,b,c"\n  action capture:',
       ).replace(/      input .*\n/, '').replace('searchParam(top(nav), "tags")', 'input')
       : operation === 'visit restore' ? ownedVisit(state) : state;
     const html = publish(`${mode}-${operation.replace(' ', '-')}`, source, dev);
@@ -414,7 +413,7 @@ exact_logic_abi::export!(Rows, Rows);
     for (const tabs of [false, true]) for (const scroller of [false, true]) for (const bounded of [false, true]) {
       let source = state;
       if (tabs) source = source.replace('  home "/"', '  tab home "/"\n  tab other "/other"');
-      if (scroller) source = source.replace('    column\n', '    scroll height=60 overflow-y="auto" testId="scroll"\n');
+      if (scroller) source = source.replace('    column:\n', '    scroll height=60 overflow-y="auto" testId="scroll":\n');
       if (!bounded) source = source.replace('string[2]', 'string[]');
       const html = publish(`${mode}-selection-${+tabs}${+scroller}${+bounded}`, source, dev);
       await visit(html, async (page, url) => {
@@ -476,20 +475,19 @@ exact_logic_abi::export!(Rows, Rows);
   }, 30000);
 }
 
-const savedRows = `shape Batch
-  values: number[2]
-source load() as shape DESTINATION
+const savedRows = `type Batch = { values: number[2] }
+source load() -> DESTINATION:
   url "https://bounds.example/rows"
-component App
+component App:
   resource rows = load() as shape DESTINATION else empty()
   state saved: DESTINATION = []
-  action save
+  action save:
     saved = rows
-  view
-    column
+  view:
+    column:
       text rows.length.toString() testId="rows"
       text saved.length.toString() testId="saved"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"
 `;
 

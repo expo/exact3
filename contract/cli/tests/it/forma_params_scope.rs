@@ -233,7 +233,7 @@ fn a_param_is_a_rows_value_and_what_a_row_computes_from_it_is_refused() {
         ("motion-call", r##"transition=(id("opacity param.fade"))"##),
     ] {
         let src = format!(
-            "fn id(x: string): string = x\nfn is(x: string): bool = x == \"param.fill\"\ncomponent App\n  params\n    fill: color = \"#ffffff\"\n    fade: duration = \"200ms\"\n  view\n    column background-color=\"param.fill\" transition=\"opacity param.fade\"\n      text \"x\" {row}\n"
+            "fn id(x: string) -> string = x\nfn is(x: string) -> bool = x == \"param.fill\"\ncomponent App\n  params\n    fill: color = \"#ffffff\"\n    fade: duration = \"200ms\"\n  view\n    column background-color=\"param.fill\" transition=\"opacity param.fade\"\n      text \"x\" {row}\n"
         );
         let e = build(name, &src).unwrap_err();
         assert_eq!(e.id, "forma-param-scope", "{name}: {e:?}");

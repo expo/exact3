@@ -44,7 +44,6 @@ pub(crate) enum SlotReason {
 pub(crate) enum LinkEffect {
     Request,
     Command,
-    StoreWrite,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

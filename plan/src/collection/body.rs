@@ -250,7 +250,11 @@ impl<'a> Body<'a> {
                 .row(FIELDS, field.0)
                 .and_then(|row| self.row(TYPES, word(row, FIELDS_TY)));
             if !field.0.checked_sub(first_field).is_some_and(|i| {
-                i < field_count && decl.entities.get(i as usize).is_some_and(String::is_empty)
+                i < field_count
+                    && decl
+                        .entities
+                        .get(i as usize)
+                        .is_some_and(alloc::string::String::is_empty)
             }) || !ty.is_some_and(|ty| {
                 [TypeKind::String as u8, TypeKind::Number as u8].contains(&ty[TYPES_KIND])
                     && word(ty, TYPES_FIELDS + 4) == 0

@@ -101,13 +101,13 @@ pub(super) fn reply_replays_through_the_same_suspension_door() {
 }
 
 const TIMER: &str = r#"
-component App
+component App:
   state timerAt = -1
-  action timer
+  action timer:
     timerAt = performanceNow()
-  task due mount
+  task due mount:
     after(5, timer)
-  view
+  view:
     text `${timerAt}`
 "#;
 
@@ -188,14 +188,14 @@ fn timer(
 }
 
 const FIFO_APP: &str = r#"
-component App
+component App:
   state value = 0
-  action first
+  action first:
     value = value + 1
-  action second
+  action second:
     value = value * 10 + 2
-  view
-    column
+  view:
+    column:
       button "First" press=first testId="first"
       button "Second" press=second testId="second"
       text `${value}`
@@ -439,7 +439,7 @@ pub(super) fn the_publication_door_settles_an_inflight_revision_while_suspended(
 pub(super) fn the_image_companion_settles_its_own_flight_while_suspended() {
     for refused in [false, true] {
         let core = harness::interim(
-            "component App\n  view\n    image \"picture.png\" width=\"100%\" height=20\n",
+            "component App:\n  view:\n    image \"picture.png\" width=\"100%\" height=20\n",
             7,
         );
         let mut engine = Imaged::new(core, 7).unwrap().with_lifecycle();
@@ -506,30 +506,31 @@ pub(super) fn the_image_companion_settles_its_own_flight_while_suspended() {
 
 fn routed_product(surface: &str, retained: usize) -> exact_plan::Plan {
     contract::compile(&format!(
-        r#"shape Answer
-  value: number
-source read() as shape Answer
+        r#"type Answer = {{
+  value: number,
+}}
+source read() -> Answer:
   url "https://fixture.example/answer"
-routes nav
-  tab first "/"
+routes nav:
+  tab first "/":
     detail "/detail"
   tab second "/second"
-component App
+component App:
   state fired = 0
-  action tick
+  action tick:
     fired = fired + 1
-  task due mount
+  task due mount:
     after(5, tick)
   resource answer = read() as shape Answer else empty()
-  view
-    main navigationKey=`${{top(nav).id}}` navigationBack="back" width="100%" testId="sized"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${{e.id}}`
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="back" width="100%" testId="sized":
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${{e.id}}`:
             text e.name
       text `${{answer.value}}|${{fired}}` testId="outcome"
       {surface} testId="product-surface"
-      for row in range({retained}) key=row
+      for row in range({retained}) key=row:
         text `${{row}}`
 "#
     ))
@@ -752,13 +753,13 @@ fn suspension_composes_with_the_canvas_door() {
 }
 
 const SIZED: &str = r#"
-component App
+component App:
   state label = "before"
-  action mark
+  action mark:
     label = "between"
-  view
-    column width="100%" testId="sized"
-      button press=mark testId="mark"
+  view:
+    column width="100%" testId="sized":
+      button press=mark testId="mark":
         text label
 "#;
 
@@ -1047,19 +1048,19 @@ fn taking_a_committed_snapshot_defers_already_released_work() {
 fn an_acknowledgement_while_suspended_returns_its_dialog_command_once() {
     let product = |surface: &str| {
         let source = format!(
-            r#"component App
+            r#"component App:
   state version = 0
-  action show
+  action show:
     showModal("modal")
-  action advance
+  action advance:
     version = version + 1
-  view
-    column
-      button press=show testId="show"
+  view:
+    column:
+      button press=show testId="show":
         text "Show"
-      button press=advance testId="advance"
+      button press=advance testId="advance":
         text `${{version}}`
-      dialog id="modal" testId="modal"
+      dialog id="modal" testId="modal":
         text "Modal"
       {surface}
 "#,

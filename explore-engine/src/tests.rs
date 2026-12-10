@@ -677,23 +677,25 @@ fn child_device_facts_share_root_resources() {
 
     let source = |viewport: &str, extra: &str| {
         format!(
-            r#"shape Viewport
-  width: number
-shape Page
-  onLine: bool
+            r#"type Viewport = {{
+  width: number,
+}}
+type Page = {{
+  onLine: bool,
+}}
 
-component App
-  view
-    column
+component App:
+  view:
+    column:
       Child(id="first")
       Child(id="second")
 
-component Child
-  props
+component Child:
+  props:
     id: string
   resource viewport = {viewport}() as shape Viewport
   resource page = exactPage() as shape Page
-{extra}  view
+{extra}  view:
     text `${{viewport.width}}/${{page.onLine}}` testId=id
 "#
         )
@@ -763,7 +765,7 @@ component Child
             .filter(|name| name.contains('#'));
         assert_eq!(rows.count(), 2, "one row for each use");
     }
-    let task = "  task wake mount\n    after(1, step)\n  action step\n    focus(id)\n";
+    let task = "  task wake mount:\n    after(1, step)\n  action step:\n    focus(id)\n";
     let file = parse(&source("exactViewport", task)).unwrap();
     let error = contract_types::check(&file, contract_lower::tags::style)
         .err()

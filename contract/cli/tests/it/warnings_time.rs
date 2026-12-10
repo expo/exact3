@@ -6,7 +6,7 @@ use super::warnings::warned;
 /// A stopwatch's actions over a mutation, each `send` on line 18.
 fn stopwatch(state: &str, send: &str) -> String {
     format!(
-        "shape Time\n  epochAtZero: number\n  anchorAt: number\n  anchorBeat: number\nshape Ack\n  ok: bool\nfn later(t: number): number = t + 10\nfn mark(): number = performanceNow()\ncomponent App\n  resource time = exactTime() as shape Time\n  mutation wrote as shape Ack\n  state start = 0\n  state other = 0\n{state}  action begin\n    start = performanceNow()\n  action save\n    send wrote = keep({send})\n  view\n    button \"save\" press=save\n"
+        "type Time = {{\n  epochAtZero: number,\n  anchorAt: number,\n  anchorBeat: number,\n}}\ntype Ack = {{\n  ok: bool,\n}}\nfn later(t: number) -> number = t + 10\nfn mark() -> number = performanceNow()\ncomponent App\n  resource time = exactTime() as shape Time\n  mutation wrote as shape Ack\n  state start = 0\n  state other = 0\n{state}  action begin\n    start = performanceNow()\n  action save\n    send wrote = keep({send})\n  view\n    button \"save\" press=save\n"
     )
 }
 
@@ -39,7 +39,7 @@ fn a_launch_relative_time_sent_to_a_source_is_named_with_its_repair() {
     ] {
         assert_eq!(
             warned(&stopwatch("", send)),
-            [(PERSISTED.to_string(), 17)],
+            [(PERSISTED.to_string(), 19)],
             "{send}"
         );
     }
@@ -58,7 +58,7 @@ fn a_launch_relative_time_sent_to_a_source_is_named_with_its_repair() {
         "    send wrote = keep(t)",
         "    let t = performanceNow()\n    send wrote = keep(t)",
     );
-    assert_eq!(warned(&local), [(PERSISTED.to_string(), 18)]);
+    assert_eq!(warned(&local), [(PERSISTED.to_string(), 20)]);
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn the_wall_clock_time_and_a_duration_are_not_named() {
 fn a_launch_relative_time_in_a_persisted_state_is_named() {
     // stopwatch's start mark, kept by `persist` instead of a source.
     let src = "type Time = {\n  epochAtZero: number,\n}\ncomponent App:\n  resource time = exactTime() as shape Time\n  state start = 0 persist\n  state wall = 0 persist\n  state lap = 0 persist\n  action begin:\n    lap = performanceNow() - start\n    start = performanceNow()\n    wall = time.epochAtZero + performanceNow()\n  view:\n    button \"go\" press=begin\n";
-    assert_eq!(warned(src), [(PERSISTED.to_string(), 5)]);
+    assert_eq!(warned(src), [(PERSISTED.to_string(), 6)]);
     // A state kept as a reading less itself: from its initial 0 the first
     // is a time, the next a span, and so on (a timestamp kept every other run).
     let toggled = "component App\n  state mark = 0 persist\n  action tick\n    mark = performanceNow() - mark\n  view\n    button \"go\" press=tick\n";
@@ -96,7 +96,7 @@ fn a_launch_relative_time_in_a_persisted_state_is_named() {
     // A state that is a launch's time in one action and the origin in
     // another is sometimes a time: so is a number added to it.
     let either = "type Time = {\n  epochAtZero: number,\n}\ntype Ack = {\n  ok: bool,\n}\ncomponent App:\n  resource time = exactTime() as shape Time\n  mutation wrote as shape Ack\n  state mark = 0\n  action a:\n    mark = performanceNow()\n  action b:\n    mark = time.epochAtZero\n  action save:\n    send wrote = keep(mark + 1000)\n  view:\n    button \"save\" press=save\n";
-    assert_eq!(warned(either), [(PERSISTED.to_string(), 14)]);
+    assert_eq!(warned(either), [(PERSISTED.to_string(), 16)]);
     // A derive of the origin, read before the fixed point resolves it, is
     // the origin: added to a reading it is the wall-clock time, kept as is.
     let origin = "type Time = {\n  epochAtZero: number,\n}\ncomponent App:\n  resource time = exactTime() as shape Time\n  state at = 0 persist\n  derive origin = time.epochAtZero\n  action go:\n    at = origin + performanceNow()\n  view:\n    button \"go\" press=go\n";
@@ -108,7 +108,7 @@ fn a_banked_duration_with_a_reset_is_not_named() {
     // A stopwatch with a Reset banks what was banked plus a reading less
     // its start: a span, kept across Stop and Start, however it is grouped.
     let src = |total: &str, keep: &str| {
-        format!("shape Ack\n  ok: bool\ncomponent App\n  mutation wrote as shape Ack\n  state start = 0\n  state banked = 0\n  action begin\n    start = performanceNow()\n  action stop\n    let total = {total}\n    banked = total\n  action reset\n    banked = 0\n  action save\n    send wrote = keep({keep})\n  view\n    button \"save\" press=save\n")
+        format!("type Ack = {{\n  ok: bool,\n}}\ncomponent App\n  mutation wrote as shape Ack\n  state start = 0\n  state banked = 0\n  action begin\n    start = performanceNow()\n  action stop\n    let total = {total}\n    banked = total\n  action reset\n    banked = 0\n  action save\n    send wrote = keep({keep})\n  view\n    button \"save\" press=save\n")
     };
     for total in [
         "banked + performanceNow() - start",
@@ -122,5 +122,5 @@ fn a_banked_duration_with_a_reset_is_not_named() {
         "banked + performanceNow() - start",
         "banked + performanceNow()",
     );
-    assert_eq!(warned(&reading), [(PERSISTED.to_string(), 15)]);
+    assert_eq!(warned(&reading), [(PERSISTED.to_string(), 16)]);
 }

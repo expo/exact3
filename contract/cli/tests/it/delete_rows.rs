@@ -22,7 +22,7 @@ fn app(list: &str) -> String {
         .map(|l| format!("      {l}\n"))
         .collect::<String>();
     format!(
-        "shape Note\n  id: string\n  title: string\n  locked: bool\n\ncomponent App\n  state notes = [Note(id=\"1\", title=\"Groceries\", locked=false), Note(id=\"2\", title=\"Locked\", locked=true)]\n  state opened = \"\"\n  action remove(id: string)\n    notes = notes.filter(n => n.id != id)\n  action open(id: string)\n    opened = id\n  view\n    column testId=\"root\" width=402 height=874\n{list}"
+        "type Note = {{\n  id: string,\n  title: string,\n  locked: bool,\n}}\n\ncomponent App\n  state notes = [Note(id=\"1\", title=\"Groceries\", locked=false), Note(id=\"2\", title=\"Locked\", locked=true)]\n  state opened = \"\"\n  action remove(id: string)\n    notes = notes.filter(n => n.id != id)\n  action open(id: string)\n    opened = id\n  view\n    column testId=\"root\" width=402 height=874\n{list}"
     )
 }
 
@@ -396,12 +396,12 @@ fn a_destructive_button_in_a_repeated_row_asks_for_delete() {
         |section: &str| format!("list listStyle=\"inset-grouped\" flex=1\n  section\n{section}");
     // The grouped row and a cell list's row.
     assert_eq!(
-        warned(&row("    for n in notes key=n.id\n      row\n        text n.title\n        if not n.locked\n          button press=remove(n.id) destructive=true\n            text \"Delete\"")),
-        [21]
+        warned(&row("    for n in notes key=n.id\n      row\n        text n.title\n        if !n.locked\n          button press=remove(n.id) destructive=true\n            text \"Delete\"")),
+        [22]
     );
     assert_eq!(
         warned("list flex=1\n  for n in notes key=n.id\n    row\n      text n.title\n      button press=remove(n.id) destructive=true aria-label=\"Delete\"\n        image \"symbol:delete\""),
-        [19]
+        [20]
     );
     // A row that says `delete=`, and a section that repeats no row.
     assert!(warned(&row("    for n in notes key=n.id\n      row delete=remove(n.id)\n        text n.title\n        button press=remove(n.id) destructive=true\n          text \"Delete\"")).is_empty());
@@ -430,7 +430,7 @@ fn a_sectioned_list_with_no_appearance_is_named() {
     let section = "  section\n    for n in notes key=n.id\n      row\n        text n.title";
     let found = warned(&format!("list flex=1\n{section}"));
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, 15);
+    assert_eq!(found[0].0, 16);
     assert!(
         found[0].1.contains("write `listStyle=\"inset-grouped\"`")
             && found[0].1.contains("drop the `section`")
@@ -552,5 +552,5 @@ fn a_sectioned_list_with_no_appearance_is_named() {
         .filter(|w| w.id == "lower-list-section")
         .map(|w| w.span.line)
         .collect();
-    assert_eq!(lines, [16]);
+    assert_eq!(lines, [17]);
 }

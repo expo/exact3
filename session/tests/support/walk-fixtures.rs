@@ -5,7 +5,7 @@ pub fn feed(app: &Path, original: &Path) {
     exact_session::copy_app(original, app).unwrap();
     let path = app.join("app.contract");
     let source = std::fs::read_to_string(&path).unwrap();
-    let anchor = "    column\n";
+    let anchor = "    column:\n";
     assert_eq!(
         source.matches(anchor).count(),
         1,
@@ -16,7 +16,7 @@ pub fn feed(app: &Path, original: &Path) {
         .lines()
         .map(|line| format!("  {line}\n"))
         .collect::<String>();
-    let header = "    column\n      column gap=8 testId=\"catalogue\" aria-label=[\n        \"Feed catalogue\"\n      ].join(\"\")\n";
+    let header = "    column:\n      column gap=8 testId=\"catalogue\" aria-label=[\n        \"Feed catalogue\"\n      ].join(\"\"):\n";
     let surface = format!("{head}{header}{nested}");
     assert_eq!(
         surface
@@ -35,7 +35,7 @@ pub fn feed(app: &Path, original: &Path) {
         "the fixture's keyed row anchor"
     );
     let surface = surface.replace(anchor,
-        "            column gap=8 testId=\"entry\" aria-label=[\n              \"Feed entry\"\n            ].join(\"\")\n              text entry.title color=\"feed.ink\" testId=`row-${entry.id}`\n              text entry.id testId=`id-${entry.id}`");
+        "            column gap=8 testId=\"entry\" aria-label=[\n              \"Feed entry\"\n            ].join(\"\"):\n              text entry.title color=\"feed.ink\" testId=`row-${entry.id}`\n              text entry.id testId=`id-${entry.id}`");
     let surface = surface
         .lines()
         .map(|line| {
@@ -53,9 +53,9 @@ pub fn feed(app: &Path, original: &Path) {
         .collect::<Vec<_>>()
         .join("\n")
         + "\n";
-    let anchor = "    column\n";
+    let anchor = "    column:\n";
     assert_eq!(surface.matches(anchor).count(), 1);
-    let surface = surface.replacen(anchor, "    column direction=\"ltr\"\n", 1);
+    let surface = surface.replacen(anchor, "    column direction=\"ltr\":\n", 1);
     std::fs::write(path, surface).unwrap();
     std::fs::write(
         app.join("walk.json"),

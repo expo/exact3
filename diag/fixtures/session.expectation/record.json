@@ -21,13 +21,13 @@
   "host_fact": null,
   "id": "session.expectation",
   "lost": "Nothing ran.",
-  "message": "The present spelling is \"12\" at app.contract:40..42. Check the source and retry with its present spelling.",
+  "message": "The present spelling is \"12\" at app.contract:42..44. Check the source and retry with its present spelling.",
   "range": {
     "column": 20,
-    "end": 42,
+    "end": 44,
     "file": "app.contract",
     "line": 3,
-    "start": 40
+    "start": 42
   },
   "related": [],
   "severity": "error"

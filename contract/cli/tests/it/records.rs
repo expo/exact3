@@ -2,8 +2,8 @@
 //! `Shape(base, field=…)`, lowered to the plan's `Record` and proven on the
 //! runner over `contract/corpus/records.contract`.
 
-use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel_style::PropId;
 use exact_plan::{Opcode, Plan, Value};
 use std::path::Path;
@@ -136,7 +136,7 @@ fn a_record_names_every_field_once_and_nothing_else() {
     assert_eq!(e.id, "type-record-missing", "{e}");
     assert!(e.message.contains("`b`, `c` are missing"), "{e}");
     assert!(e.message.contains("never defaulted"), "{e}");
-    assert_eq!((e.span.line, e.span.col), (8, 14));
+    assert_eq!((e.span.line, e.span.col), (9, 14));
     let e = refused("F(a=\"x\", b=1, c=true, d=2)");
     assert_eq!(e.id, "type-record-unknown-field", "{e}");
     assert!(
@@ -144,10 +144,10 @@ fn a_record_names_every_field_once_and_nothing_else() {
             .contains("`F` has no field `d`; its fields are a, b, c"),
         "{e}"
     );
-    assert_eq!((e.span.line, e.span.col), (8, 36));
+    assert_eq!((e.span.line, e.span.col), (9, 36));
     let e = refused("F(a=\"x\", b=1, a=\"y\", c=true)");
     assert_eq!(e.id, "type-record-duplicate", "{e}");
-    assert_eq!((e.span.line, e.span.col), (8, 28));
+    assert_eq!((e.span.line, e.span.col), (9, 28));
     let e = refused("F(a=1, b=1, c=true)");
     assert_eq!(e.id, "type-argument", "{e}");
     assert!(

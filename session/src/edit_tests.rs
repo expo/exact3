@@ -1,4 +1,6 @@
+use super::stage_file::stage_text;
 use super::*;
+use std::fs;
 
 #[test]
 fn seeded_duplicate_literal_test_id_is_ambiguous() {

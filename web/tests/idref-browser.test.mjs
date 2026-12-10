@@ -83,39 +83,39 @@ const sizes = bytes => [bytes.length, brotliCompressSync(bytes, {params:{
 const panes = ['one', 'two', 'three', 'four'];
 function paneApp({route = true, alert = true, prefixes = panes, reference = '\`${prefix}-confirmation\`'} = {}) {
   const view = prefixes.map(name => `      Pane(prefix=("" + "${name}"))`).join('\n');
-  return `${route ? `routes nav
+  return `${route ? `routes nav:
   tab home "/"
   tab other "/other"
-` : ''}component App
-${route ? `  action pick(tab: string)
+` : ''}component App:
+${route ? `  action pick(tab: string):
     nav = select(nav, tab)
-` : ''}  view
-    main
+` : ''}  view:
+    main:
 ${route ? `      button "Other" press=pick("other") testId="other"
       text nav.tab testId="route"
 ` : ''}${view}
-component Pane
-  props
+component Pane:
+  props:
     prefix: string
   state draft = ""
   state divisor = 0
-  action write(value: string)
+  action write(value: string):
     draft = value
-  action reveal
+  action reveal:
     showModal(\`${'${prefix}'}-confirmation\`)
-  action refuse
+  action refuse:
     showModal(\`${'${prefix}'}-confirmation\`)
     draft = "refused"
     divisor = 1 / divisor
-  action clear
+  action clear:
     draft = ""
-  view
-    column
+  view:
+    column:
       input value=draft input=write aria-label=prefix testId=\`${'${prefix}'}-draft\`
       text draft testId=\`${'${prefix}'}-echo\`
       button "Open" press=reveal testId=\`${'${prefix}'}-open\`
       button "Refuse" press=refuse testId=\`${'${prefix}'}-refuse\`
-      dialog role="${alert ? 'alertdialog' : 'dialog'}" id=\`${'${prefix}'}-confirmation\` testId=\`${'${prefix}'}-dialog\`
+      dialog role="${alert ? 'alertdialog' : 'dialog'}" id=\`${'${prefix}'}-confirmation\` testId=\`${'${prefix}'}-dialog\`:
         text "Clear draft?" id=\`${'${prefix}'}-title\` testId=\`${'${prefix}'}-title\`
         button "Keep draft" command="close" commandfor=${reference} testId=\`${'${prefix}'}-keep\`
         button "Clear" press=clear command="close" commandfor=${reference} testId=\`${'${prefix}'}-clear\`
@@ -165,19 +165,19 @@ test('each routed pane opens and closes its own dialog and clears its own draft'
   }
 }, 90000);
 
-const alerts = `component App
-  view
-    column
+const alerts = `component App:
+  view:
+    column:
       button "Open one" command="show-modal" commandfor="one-dialog" testId="one-open"
       button "Open two" command="show-modal" commandfor="two-dialog" testId="two-open"
       Alert(target="one-dialog", prefix=("" + "one"))
       Alert(target="two-dialog", prefix=("" + "two"))
-component Alert
-  props
+component Alert:
+  props:
     target: string
     prefix: string
-  view
-    dialog id=target role="alertdialog"
+  view:
+    dialog id=target role="alertdialog":
       text "Clear draft?" id=\`${'${prefix}'}-title\` testId=\`${'${prefix}'}-title\`
       button "Keep draft" command="close" commandfor=target testId=\`${'${prefix}'}-keep\`
 `;
@@ -213,22 +213,22 @@ function referenceApp(attribute, {row = false, live = false, count = 8, target =
   const ref = `button "Reference" ${attribute}="target" testId=\`ref-${'${'+name+'}'}\``;
   const elements = [ref, ...(target ? [`${targetTag} id="target"${targetMarker}`] : [])];
   const content = row
-    ? [`for row in [${Array.from({length:count}, (_, i) => `Item(key=${i})`).join(', ')}] key=row.key`,
-       '  column', ...elements.map(line => '    '+line)]
+    ? [`for row in [${Array.from({length:count}, (_, i) => `Item(key=${i})`).join(', ')}] key=row.key:`,
+       '  column:', ...elements.map(line => '    '+line)]
     : [...elements, ...Array.from({length:retained}, (_,i) => `text "Held" testId="held-${i}"`)];
-  return `${row ? 'shape Item\n  key: number\n' : ''}component App
+  return `${row ? 'type Item = { key: number }\n' : ''}component App:
 ${live ? `  state tick = 0
   state divisor = 0
-  action advance
+  action advance:
     tick = tick + 1
-  action quiet
+  action quiet:
     setScheme("system")
     tick = tick
-  action refuse
+  action refuse:
     tick = tick + 1
     divisor = 1 / divisor
-` : ''}  view
-    column
+` : ''}  view:
+    column:
 ${live ? `      button "Advance" press=advance testId="advance"
       button "Quiet" press=quiet testId="quiet"
       button "Refuse" press=refuse testId="refuse"
@@ -327,12 +327,12 @@ test('the reference observer distinguishes a missing target from an unmarked tar
 }, 90000);
 
 function inkApp(live, destructive) {
-  return `component App
+  return `component App:
 ${live ? `  state tick = 0
-  action advance
+  action advance:
     tick = tick + 1
-` : ''}  view
-    column
+` : ''}  view:
+    column:
       button "Clear"${destructive ? ' destructive=true' : ''} testId="ink"${live ? ' press=advance' : ''}
       text ${live ? 'tick.toString()' : '"Static"'}
 `;
@@ -384,15 +384,15 @@ test('an otherwise static page publishes a native reference without script', asy
 test('a pane reference refuses conditional, repeated, open and duplicate targets by name', async () => {
   const one = {route:false, alert:false, prefixes:['one']};
   const standard = paneApp(one);
-  const conditionalTarget = `component App
+  const conditionalTarget = `component App:
   state shown = true
-  action toggle
-    shown = not shown
-  view
-    column
+  action toggle:
+    shown = !shown
+  view:
+    column:
       button "Toggle" press=toggle
       button "Close" command="close" commandfor="target"
-      if shown
+      if shown:
         dialog id="target"
 `;
   const cases = [
@@ -418,15 +418,15 @@ test('a pane reference refuses conditional, repeated, open and duplicate targets
 }, 90000);
 
 test('only a document that can mount the button carries its destructive ink', async () => {
-  const app = (destructive, reachable = true) => `routes nav
-  home "/" render=build
+  const app = (destructive, reachable = true) => `routes nav:
+  home "/" render=build:
     other "/other" render=build
-component App
-  view
-    main
-      if ${reachable ? 'top(nav).name == "home"' : 'false'}
+component App:
+  view:
+    main:
+      if ${reachable ? 'top(nav).name == "home"' : 'false'}:
         button "Clear"${destructive ? ' destructive=true' : ''} testId="ink"
-      else
+      else:
         text "Other"
 `;
   const rule = 'button[data-destructive=true]:enabled';

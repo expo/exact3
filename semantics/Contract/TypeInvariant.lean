@@ -220,10 +220,10 @@ theorem runAction_slotsOK {p : Program} {o c name args rows c' out} (hp : SlotTy
   · exact keep h
   split at h
   · exact keep h
-  next answered hans =>
+  next hw =>
   split at h
   · exact keep h
-  next hw =>
+  next answered hans =>
   have hsends := (exec_sound hx).sends (hp.sends a (List.mem_of_find?_eq_some ha)) (by simp) rfl hp.sends
   have hok : SlotsOK p (Contract.applyWrites c.slots (answered ++ fx.writes)) := by
     refine hc.applyWrites fun w hw' => ?_

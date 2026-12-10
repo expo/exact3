@@ -1,13 +1,13 @@
 {
   "apps/web-fixture/routes": {
     "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "about/index.html": "f79501099129e6445b9d7ba49502ee80ab9a24bf315f6580ad78c5e9b8bd73d9",
-    "index.html": "4dcc1b002afda68c173097cb101c144397786912d8b1b43ad458011a94f7d308",
-    "regions/VJgkIRvvRBA-W3BJowk4sKv3664w6e_Q31U3OfTPmRo.js": "549824211bef44103e5b7049a30938b0abf7ebae30e9efd0df553739f4cf991a",
-    "regions/tbVfrLYGwG4uWPp6ozQdaM3wubrkRZud6vd05bZIJL0.js": "b5b55facb606c06e2e58fa7aa3341d68cdf0b9bae4459b9deaf774e5b64824bd",
-    "regions/th8QzNVg2E2w7L4BXyl1LEe-7yVUBlKgGKwtRi9X8V8.js": "b61f10ccd560d84db0ecbe015f29752c47beef25540652a018ac2d462f57f15f",
+    "about/index.html": "79d5efd9746c9078d742aceb9cfdb9947758da66e8a8fa6760eb18e042fc5ce5",
+    "index.html": "e0d7ebd93994d16945d8da02d2d708f33e93cc89b56e545248a1a577ca029167",
+    "regions/fs-XI6u5vqvt1u4XOG2aHJ94m6QWsZDtL6M8dI8GXJU.js": "7ecf9723abb9beabedd6ee17386d9a1c9f789ba416b190ed2fa33c748f065c95",
+    "regions/g7o8J7JZqGpTYm_WkVVlIa1e9PzYtOgNqeYWdVdSv2Y.js": "83ba3c27b259a86a53626fd691556521ad5ef4fcd8b4e80da9e616755752bf66",
+    "regions/gv55taIaAeuxZSPwFktReLNj2Ve-OAi2Kgb2dqdtJ7A.js": "82fe79b5a21a01ebb16523f0164b5178b363d957be3808b62a06f676a76d27b0",
     "routes.json": "9d68374dcd343ec9e500c5158797cc832c9cdaf87246f729ff20d045bb173420",
-    "routes/2.html": "265c47be62f00e19c5434fcc0fc1e7ecd01a236ef82236f0275fb9ed525b44a1",
-    "routes/3.html": "e950e515683b15fdad52b35959fc1c32ad20a6f37cb74d8307708ee18a8a059c"
+    "routes/2.html": "bf2e3295b93da275ac81458f594d616fb580b0ad9a9a6cac5744bc99d7d233dc",
+    "routes/3.html": "93468c6c116da4c7e7c68fc7f7e20aecb2d02d13ddfbdb3b4223fba2922f9b5a"
   }
 }

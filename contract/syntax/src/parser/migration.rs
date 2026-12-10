@@ -59,7 +59,7 @@ impl<'src> Parser<'src> {
         self.retired.push(SyntaxError {
             id: "syntax-view-keyword",
             message: if replacement == "if" {
-                "a view chooses with `if`: write `if <condition>`, and `else if` for `else when`"
+                "a view chooses with `if`: write `if <condition>:`, and `elif` for `else when`"
                     .into()
             } else {
                 "a view repeats with `for`: write `for x in xs key=x.id`".into()

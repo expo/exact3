@@ -4,7 +4,7 @@
     "declarations": "  mutation @ as shape string queue\n  action save@\n    send @ = get@()\n",
     "name": "mutation-queue",
     "post": "",
-    "pre": "source get@() as shape string\n  url \"https://matrix.example/save\"\n",
+    "pre": "source get@() -> string:\n  url \"https://matrix.example/save\"\n",
     "read": "text",
     "selection": "resource.rs:transactional; mutation.rs:script",
     "value": "None",

@@ -266,8 +266,8 @@ fn notes_by_set() -> String {
         (label, format!("{label} testId=\"draft\"")),
         ("press=add\n", "press=add testId=\"add\"\n".into()),
         (
-            "row height=48\n",
-            "row height=48 testId=`row-${n.id}`\n".into(),
+            "row height=48:\n",
+            "row height=48 testId=`row-${n.id}`:\n".into(),
         ),
         (save, format!("{save} testId=`save-${{n.title}}`")),
         (remove, format!("{remove} testId=`remove-${{n.title}}`")),

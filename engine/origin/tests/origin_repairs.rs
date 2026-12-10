@@ -21,9 +21,9 @@ fn guarded(conditions: &[&str], actions: &str, edges: Option<(&str, &str)>) -> S
     );
     source = once(
         &source,
-        "  action remove(k: string)\n",
+        "  action remove(k: string):\n",
         &format!(
-            "  action named\n    write added = notes.add(Note(title=draft))\n    sent = true\n  action disarm\n    armed = false\n{actions}  action remove(k: string)\n"
+            "  action named:\n    write added = notes.add(Note(title=draft))\n    sent = true\n  action disarm:\n    armed = false\n{actions}  action remove(k: string):\n"
         ),
     );
     let reach = match edges {
@@ -32,16 +32,16 @@ fn guarded(conditions: &[&str], actions: &str, edges: Option<(&str, &str)>) -> S
     };
     source = once(
         &source,
-        "estimated-item-height=48\n",
-        &format!("estimated-item-height=48{reach} testId=\"list\"\n"),
+        "estimated-item-height=48:\n",
+        &format!("estimated-item-height=48{reach} testId=\"list\":\n"),
     );
-    let mut guard = String::from("      if armed\n");
+    let mut guard = String::from("      if armed:\n");
     let mut indent = String::from("        ");
     for condition in conditions {
-        guard.push_str(&format!("{indent}if {condition}\n"));
+        guard.push_str(&format!("{indent}if {condition}:\n"));
         indent.push_str("  ");
     }
-    guard.push_str(&format!("{indent}for i in range(1 / zero) key=i\n"));
+    guard.push_str(&format!("{indent}for i in range(1 / zero) key=i:\n"));
     guard.push_str(&format!("{indent}  text \"never\"\n"));
     if conditions.is_empty() {
         guard.clear();
@@ -131,7 +131,7 @@ fn owing_in(source: &str) -> World {
 
 #[test]
 fn an_owed_publication_follows_the_scroll_whose_record_keeps_its_position() {
-    let mut world = owing(&["sent", "not pending(added)"]);
+    let mut world = owing(&["sent", "!pending(added)"]);
     let from = world.engine.next_turn_index();
     assert_eq!(scroll(&mut world), Verdict::Accepted);
     let turns = world.engine.turns(from);
@@ -166,9 +166,9 @@ fn an_owed_publication_follows_the_scroll_whose_record_keeps_its_position() {
 #[test]
 fn a_later_edge_reads_the_status_an_earlier_edge_wrote_as_it_was_before_the_turn() {
     let actions = concat!(
-        "  action edgeSave\n",
+        "  action edgeSave:\n",
         "    write edged = notes.add(Note(title=\"first\"))\n",
-        "  action edgeRead\n",
+        "  action edgeRead:\n",
         "    write notes.add(Note(title=`${pending(edged)}`))\n",
     );
     let mut world = opened_with(&guarded(&[], actions, Some(("edgeSave", "edgeRead"))), 2);
@@ -197,9 +197,9 @@ fn a_later_edge_reads_the_status_an_earlier_edge_wrote_as_it_was_before_the_turn
 #[test]
 fn a_discarded_busy_attempt_owes_back_only_the_result_it_wrote() {
     let actions = concat!(
-        "  action edgeSave\n",
+        "  action edgeSave:\n",
         "    write edged = notes.remove(\"absent\")\n",
-        "  action edgeTrap\n",
+        "  action edgeTrap:\n",
         "    zero = range(1 / zero).length\n",
     );
     let source = once(
@@ -315,12 +315,12 @@ fn a_faithful_window_at_the_posted_edits_successor_covers_it_and_asks_no_second_
 #[test]
 fn a_clock_advance_that_fires_several_callbacks_publishes_once_after_it() {
     let actions = concat!(
-        "  action tick\n",
-        "    sent = not sent\n",
-        "  task ticker mount\n",
+        "  action tick:\n",
+        "    sent = !sent\n",
+        "  task ticker mount:\n",
         "    every(10, tick)\n",
     );
-    let mut world = owing_in(&guarded(&["sent", "not pending(added)"], actions, None));
+    let mut world = owing_in(&guarded(&["sent", "!pending(added)"], actions, None));
     let from = world.engine.next_turn_index();
     let clock = Event::Clock { by_ms: Some(35.0) };
     post_run(&mut world, clock);

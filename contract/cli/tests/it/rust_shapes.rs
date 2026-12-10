@@ -120,7 +120,7 @@ fn rust_names_escape_keywords_and_refuse_colliding_fields() {
 #[test]
 fn both_rust_printers_refuse_type_names_that_collide_in_one_scope() {
     use exact_plan::{builder::PlanBuilder, TypesId};
-    let source = "shape A-B:\n  x: number\ntype A_B = {\n  y: string,\n}\ncomponent App:\n  state one = A-B(x=1)\n  state two = A_B(y=\"two\")\n  view:\n    text \"x\"\n";
+    let source = "type A-B = {\n  x: number,\n}\ntype A_B = {\n  y: string,\n}\ncomponent App:\n  state one = A-B(x=1)\n  state two = A_B(y=\"two\")\n  view:\n    text \"x\"\n";
     let plan = contract::compile(source).unwrap();
     let check = |result: Result<String, String>| {
         let error = result.unwrap_err();

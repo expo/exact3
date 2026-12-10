@@ -189,11 +189,11 @@ fn a_replace_whose_handle_is_gone_clears_current() {
 /// The fixture with a view that traps in every turn in which the request is settled and
 /// the rows are not current.
 fn trapping_stale() -> String {
-    let anchor = "component Products\n  view\n    column\n";
+    let anchor = "component Products:\n  view:\n    column:\n";
     assert_eq!(PRODUCTS.matches(anchor).count(), 1, "the trap's anchor");
     PRODUCTS.replace(
         anchor,
-        "component Products\n  state zero = 0\n  view\n    column\n      if not pending(items)\n        if not current(items)\n          for i in range(1 / zero) key=i\n            text \"never\"\n",
+        "component Products:\n  state zero = 0\n  view:\n    column:\n      if !pending(items):\n        if !current(items):\n          for i in range(1 / zero) key=i:\n            text \"never\"\n",
     )
 }
 

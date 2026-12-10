@@ -98,10 +98,10 @@ fn multiple_events_keep_separate_current_handlers() {
     );
     drop(runner);
     let source = include_str!("root-multi.contract");
-    let anchor = "  view\n    column";
+    let anchor = "  view:\n    column:";
     assert_eq!(source.matches(anchor).count(), 1);
-    let routed_source=source.replace(anchor,"  action follow(url: string)\n    nav = go(nav, url)\n  view\n    column navigate=follow navigationKey=`${top(nav).id}`");
-    std::fs::write(dir.path().join("app.contract"),format!("routes nav\n  tab home \"/\" render=build\n  tab other \"/other\" render=build\n  notfound render=build\n{}",routed_source)).unwrap();
+    let routed_source=source.replace(anchor,"  action follow(url: string):\n    nav = go(nav, url)\n  view:\n    column navigate=follow navigationKey=`${top(nav).id}`:");
+    std::fs::write(dir.path().join("app.contract"),format!("routes nav:\n  tab home \"/\" render=build\n  tab other \"/other\" render=build\n  notfound render=build\n{}",routed_source)).unwrap();
     let routed_out = dir.path().join("routed");
     let routed = exact_static_web::build(&exact_static_web::Build {
         app: dir.path().into(),

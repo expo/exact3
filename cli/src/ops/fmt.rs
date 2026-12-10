@@ -1,5 +1,4 @@
-//! `exact fmt`: source-preserving and canonical Option B Contract formatter
-//! (`LLP 1209.009` D3, `LLP 1223.003` D2).
+//! `exact fmt`: Contract Slate v1 formatter (`LLP 1248` D1–D2).
 
 use exact_diag::{ids, revision, Applicability, Diagnostic, FileEdit, Fix, Range, Replacement};
 use exact_op::{Outcome, Request};

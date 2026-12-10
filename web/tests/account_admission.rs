@@ -54,11 +54,11 @@ fn web_refuses_auth_manifest_and_exact_account_by_name() {
 
 #[test]
 fn web_refuses_exact_account_with_an_extra_resource() {
-    let before_view = "  view\n";
+    let before_view = "  view:\n";
     assert_eq!(ACCOUNT.matches(before_view).count(), 1);
     let account = ACCOUNT.replacen(
         before_view,
-        "  resource extra = appSource() as shape Account\n  view\n",
+        "  resource extra = appSource() as shape Account\n  view:\n",
         1,
     );
     refuses_account(&account, WEB_MANIFEST, "exactAccount");
@@ -311,14 +311,14 @@ fn web_refuses_a_secret_header_in_a_cookie_session_app() {
 #[test]
 fn web_refuses_account_sign_in_on_a_routed_page() {
     let routed = COOKIE_SOURCE.replace(
-        "  view\n    column\n",
-        "  action follow(url: string)\n    nav = go(nav, url)\n  view\n    column navigationKey=`${top(nav).id}` navigate=follow\n",
+        "  view:\n    column:\n",
+        "  action follow(url: string):\n    nav = go(nav, url)\n  view:\n    column navigationKey=`${top(nav).id}` navigate=follow:\n",
     );
     // A routed page that only reads the account, with no turn of its own, is refused too.
     let reading = "type Account = {\n  state: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n";
     for source in [
-        format!("routes nav\n  home \"/\"\n{routed}"),
-        format!("routes nav\n  home \"/\" render=build\n{reading}"),
+        format!("routes nav:\n  home \"/\" render=build\n{routed}"),
+        format!("routes nav:\n  home \"/\" render=build\n{reading}"),
     ] {
         for page in publish(&source, COOKIE_MANIFEST) {
             let findings = page.unwrap_err();

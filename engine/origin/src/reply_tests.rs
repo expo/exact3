@@ -93,25 +93,25 @@ fn response(body: &[u8]) -> Reply {
 #[test]
 fn a_changed_failure_message_wakes_a_projection_with_the_same_retained_value() {
     for retained in [1, 8] {
-        let (_dir, mut engine, mut writer) = app(r#"component Notes
+        let (_dir, mut engine, mut writer) = app(r#"component Notes:
   state zero = 0
   resource label = heading() as shape string else empty()
   derive message = match failure(label) { case some(f) => f.message, case none => "" }
-  action refresh
+  action refresh:
     refresh label
-  action add
+  action add:
     write notes.add(Note(title=label))
-  view
-    column
+  view:
+    column:
       button "Add" press=add testId="add"
       button "Refresh" press=refresh testId="refresh"
-      if failed(notes)
-        if message != "denied"
-          for i in range(1 / zero) key=i
+      if failed(notes):
+        if message != "denied":
+          for i in range(1 / zero) key=i:
             text "never"
         text "Collection failed"
-      list virtualized=true height=192 estimated-item-height=48
-        for n in notes
+      list virtualized=true height=192 estimated-item-height=48:
+        for n in notes:
           text n.title height=48
 "#);
         let [first]: [_; 1] = engine.take_calls().try_into().unwrap();
@@ -147,24 +147,24 @@ fn a_changed_failure_message_wakes_a_projection_with_the_same_retained_value() {
 
 #[test]
 fn a_failed_app_mutation_wakes_a_projection_without_writing_a_result() {
-    let (_dir, mut engine, mut writer) = app(r#"component Notes
+    let (_dir, mut engine, mut writer) = app(r#"component Notes:
   state zero = 0
   mutation saved as shape string
-  action sendNote
+  action sendNote:
     send saved = save()
-  action add
+  action add:
     write notes.add(Note(title="one"))
-  view
-    column
+  view:
+    column:
       button "Add" press=add testId="add"
       button "Send" press=sendNote testId="send"
-      if failed(notes)
-        if pending(saved)
-          for i in range(1 / zero) key=i
+      if failed(notes):
+        if pending(saved):
+          for i in range(1 / zero) key=i:
             text "never"
         text "Collection failed"
-      list virtualized=true height=192 estimated-item-height=48
-        for n in notes
+      list virtualized=true height=192 estimated-item-height=48:
+        for n in notes:
           text n.title height=48
 "#);
     press(&mut engine, "send");
@@ -182,26 +182,26 @@ fn a_failed_app_mutation_wakes_a_projection_without_writing_a_result() {
 
 #[test]
 fn an_equal_http_reply_wakes_the_projection() {
-    let (_dir, mut engine, mut writer) = app(r#"source heading() as shape string
+    let (_dir, mut engine, mut writer) = app(r#"source heading() -> string:
   url "https://example.test/heading"
-component Notes
+component Notes:
   state zero = 0
   resource label = heading() as shape string else empty()
-  action refresh
+  action refresh:
     refresh label
-  action add
+  action add:
     write notes.add(Note(title=label))
-  view
-    column
+  view:
+    column:
       button "Add" press=add testId="add"
       button "Refresh" press=refresh testId="refresh"
-      if failed(notes)
-        if pending(label)
-          for i in range(1 / zero) key=i
+      if failed(notes):
+        if pending(label):
+          for i in range(1 / zero) key=i:
             text "never"
         text "Collection failed"
-      list virtualized=true height=192 estimated-item-height=48
-        for n in notes
+      list virtualized=true height=192 estimated-item-height=48:
+        for n in notes:
           text n.title height=48
 "#);
     let first = engine.take_work();
@@ -225,31 +225,31 @@ component Notes
 
 #[test]
 fn an_equal_reply_can_unblock_the_projection_by_starting_another_request() {
-    let (_dir, mut engine, mut writer) = app(r#"source heading() as shape string
+    let (_dir, mut engine, mut writer) = app(r#"source heading() -> string:
   url "https://example.test/heading"
-source details() as shape string
+source details() -> string:
   url "https://example.test/details"
-component Notes
+component Notes:
   state zero = 0
   state enabled = false
   resource label = heading() as shape string else empty()
-  resource detail = details() when enabled and not pending(label) as shape string else empty()
-  action refresh
+  resource detail = details() when enabled && !pending(label) as shape string else empty()
+  action refresh:
     enabled = true
     refresh label
-  action add
+  action add:
     write notes.add(Note(title=label))
-  view
-    column
+  view:
+    column:
       button "Add" press=add testId="add"
       button "Refresh" press=refresh testId="refresh"
-      if failed(notes)
-        if not pending(detail)
-          for i in range(1 / zero) key=i
+      if failed(notes):
+        if !pending(detail):
+          for i in range(1 / zero) key=i:
             text "never"
         text "Collection failed"
-      list virtualized=true height=192 estimated-item-height=48
-        for n in notes
+      list virtualized=true height=192 estimated-item-height=48:
+        for n in notes:
           text n.title height=48
 "#);
     let [first]: [_; 1] = engine.take_work().try_into().unwrap();
@@ -274,35 +274,35 @@ component Notes
 #[test]
 fn an_equal_reply_retries_a_nonfinite_derive() {
     equal_reply_retries_refused_window(
-        "  derive divisor = 1 / (current(notes) and pending(label) ? zero : 1)\n",
+        "  derive divisor = 1 / (current(notes) && pending(label) ? zero : 1)\n",
     );
 }
 
 #[test]
 fn an_equal_reply_retries_a_trapping_task_key() {
     equal_reply_retries_refused_window(
-        "  task gated when current(notes) and pending(label) key=range(1 / zero).length\n    after(10, add)\n",
+        "  task gated when current(notes) && pending(label) key=range(1 / zero).length:\n    after(10, add)\n",
     );
 }
 
 fn equal_reply_retries_refused_window(refusal: &str) {
     let source = format!(
-        r#"source heading() as shape string
+        r#"source heading() -> string:
   url "https://example.test/heading"
-component Notes
+component Notes:
   state zero = 0
   resource label = heading() as shape string else empty()
-  action refresh
+  action refresh:
     refresh label
-  action add
+  action add:
     write notes.add(Note(title=label))
-{refusal}  view
-    column
+{refusal}  view:
+    column:
       button "Refresh" press=refresh testId="refresh"
-      if current(notes)
+      if current(notes):
         text "Window ready"
-      list virtualized=true height=192 estimated-item-height=48
-        for n in notes
+      list virtualized=true height=192 estimated-item-height=48:
+        for n in notes:
           text n.title height=48
 "#
     );
@@ -363,28 +363,28 @@ component Notes
 /// status the owed projection read changed, so the projection is retried and stands.
 #[test]
 fn a_refused_failure_settlement_retries_the_projection_it_unblocks() {
-    let (_dir, mut engine, mut writer) = app(r#"component Notes
+    let (_dir, mut engine, mut writer) = app(r#"component Notes:
   state zero = 0
   resource label = heading() as shape string else empty()
-  action refresh
+  action refresh:
     refresh label
-  action add
+  action add:
     write notes.add(Note(title=label))
-  view
-    column
+  view:
+    column:
       button "Add" press=add testId="add"
       button "Refresh" press=refresh testId="refresh"
-      if failed(label)
-        if not failed(notes)
-          for i in range(1 / zero) key=i
+      if failed(label):
+        if !failed(notes):
+          for i in range(1 / zero) key=i:
             text "never"
-      if failed(notes)
-        if pending(label)
-          for i in range(1 / zero) key=i
+      if failed(notes):
+        if pending(label):
+          for i in range(1 / zero) key=i:
             text "never"
         text "Collection failed"
-      list virtualized=true height=192 estimated-item-height=48
-        for n in notes
+      list virtualized=true height=192 estimated-item-height=48:
+        for n in notes:
           text n.title height=48
 "#);
     let [first]: [_; 1] = engine.take_calls().try_into().unwrap();

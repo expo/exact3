@@ -1,7 +1,7 @@
 use exact_static_web::{build, Build};
 use std::fs;
 
-const HEAD: &str = "shape Block\n  id: number\n  body: string\n  visible: bool\nshape Document\n  blocks: Block[]\ncomponent Reader\n";
+const HEAD: &str = "type Block = { id: number, body: string, visible: bool }\ntype Document = { blocks: Block[] }\ncomponent Reader:\n";
 const DOC: &str = "  resource doc = document() as shape Document\n";
 const MARKDOWN: &str = "          text block.body markup=\"markdown\"\n";
 const FIX: &str = "; read an ungated baked resource's list field directly or use constant Markdown";
@@ -65,7 +65,7 @@ fn row_markdown_refuses_other_row_content() {
             "row has a second node; put it outside the Markdown loop",
         ),
         (
-            format!("          if block.visible\n  {MARKDOWN}"),
+            format!("          if block.visible:\n  {MARKDOWN}"),
             "row has a guard; put the guard outside the Markdown loop",
         ),
         (
@@ -84,7 +84,7 @@ fn row_markdown_refuses_other_row_content() {
         ),
     ] {
         refuses(
-            &format!("{HEAD}{DOC}  state tapped = false\n  action tap\n    tapped = true\n  view\n    main\n      column\n        for block in doc.blocks key=block.id\n{row}"),
+            &format!("{HEAD}{DOC}  state tapped = false\n  action tap:\n    tapped = true\n  view:\n    main:\n      column:\n        for block in doc.blocks key=block.id:\n{row}"),
             cause,
         );
     }
@@ -93,24 +93,24 @@ fn row_markdown_refuses_other_row_content() {
 #[test]
 fn row_markdown_requires_a_row_key_field() {
     refuses(
-        &format!("{HEAD}{DOC}  view\n    main\n      column\n        for block in doc.blocks key=1000 - block.id\n{MARKDOWN}"),
+        &format!("{HEAD}{DOC}  view:\n    main:\n      column:\n        for block in doc.blocks key=1000 - block.id:\n{MARKDOWN}"),
         "key is not a row field path; use a field of the Markdown row as the key",
     );
 }
 
 #[test]
 fn row_markdown_names_a_component_derive() {
-    let component = "component Blocks\n  props\n    answer: Document\n  derive local = answer\n  view\n    column\n      for block in local.blocks key=block.id\n        text block.body markup=\"markdown\"\n";
+    let component = "component Blocks:\n  props:\n    answer: Document\n  derive local = answer\n  view:\n    column:\n      for block in local.blocks key=block.id:\n        text block.body markup=\"markdown\"\n";
     refuses(
-        &format!("{HEAD}{DOC}  view\n    main\n      Blocks(answer=doc)\n{component}"),
+        &format!("{HEAD}{DOC}  view:\n    main:\n      Blocks(answer=doc)\n{component}"),
         "list comes from derive local",
     );
 }
 
 #[test]
 fn row_markdown_names_the_condition_that_refuses_publication() {
-    let ordinary = "  view\n    main\n      column\n";
-    let row = |subject: &str| format!("        for block in {subject} key=block.id\n{MARKDOWN}");
+    let ordinary = "  view:\n    main:\n      column:\n";
+    let row = |subject: &str| format!("        for block in {subject} key=block.id:\n{MARKDOWN}");
     for (declaration, subject, cause) in [
         (
             "  state blocks: Block[] = []\n",
@@ -145,24 +145,24 @@ fn row_markdown_names_the_condition_that_refuses_publication() {
         "resource answer is not baked",
     );
     refuses(
-        &format!("{HEAD}{DOC}  view\n    list virtualized=true estimated-item-height=20 height=100\n      for block in doc.blocks key=block.id\n        text block.body markup=\"markdown\"\n"),
+        &format!("{HEAD}{DOC}  view:\n    list virtualized=true estimated-item-height=20 height=100:\n      for block in doc.blocks key=block.id:\n        text block.body markup=\"markdown\"\n"),
         "list is windowed",
     );
     refuses(
-        &format!("{HEAD}{DOC}{ordinary}        for block in doc.blocks key=block.id\n          text `${{block.body}}!` markup=\"markdown\"\n"),
+        &format!("{HEAD}{DOC}{ordinary}        for block in doc.blocks key=block.id:\n          text `${{block.body}}!` markup=\"markdown\"\n"),
         "text is not a row field path",
     );
     refuses(
-        &format!("{HEAD}{DOC}{ordinary}        match some(doc)\n          case some(answer)\n            for block in answer.blocks key=block.id\n              text block.body markup=\"markdown\"\n          case none\n            text \"Empty\"\n"),
+        &format!("{HEAD}{DOC}{ordinary}        match some(doc):\n          case some(answer):\n            for block in answer.blocks key=block.id:\n              text block.body markup=\"markdown\"\n          case none:\n            text \"Empty\"\n"),
         "list comes from a match binding",
     );
-    let component = "component Blocks\n  props\n    answer: Document\n  view\n    column\n      for block in answer.blocks key=block.id\n        text block.body markup=\"markdown\"\n";
+    let component = "component Blocks:\n  props:\n    answer: Document\n  view:\n    column:\n      for block in answer.blocks key=block.id:\n        text block.body markup=\"markdown\"\n";
     refuses(
-        &format!("{HEAD}{DOC}  view\n    main\n      Blocks(answer=doc)\n{component}"),
+        &format!("{HEAD}{DOC}  view:\n    main:\n      Blocks(answer=doc)\n{component}"),
         "list comes from a component property",
     );
     refuses(
-        &format!("{HEAD}{DOC}  view\n    main\n      for outer in doc.blocks key=outer.id\n        column\n          for block in doc.blocks key=block.id\n            text block.body markup=\"markdown\"\n"),
+        &format!("{HEAD}{DOC}  view:\n    main:\n      for outer in doc.blocks key=outer.id:\n        column:\n          for block in doc.blocks key=block.id:\n            text block.body markup=\"markdown\"\n"),
         "list is nested in another loop",
     );
 }

@@ -12,14 +12,14 @@ const modes = ['release', 'development'];
 const kinds = ['input', 'textarea', 'button', 'row', 'mounted', 'absent', 'disabled', 'hidden', 'aria-hidden'];
 const fieldKinds = ['input', 'textarea'];
 const activations = ['mouse', 'touch', 'Enter', 'Space'];
-const app = 'component App\n';
-const column = '  view\n    column\n';
+const app = 'component App:\n';
+const column = '  view:\n    column:\n';
 const readLog = '      text events testId="events"\n';
 const focused = [
   '  state events = ""',
-  '  action enter',
+  '  action enter:',
   '    events = events + "focus;"',
-  '  action leave',
+  '  action leave:',
   '    events = events + "blur;"',
 ].join('\n') + '\n';
 const focusEvents = 'focus=enter blur=leave';
@@ -31,19 +31,19 @@ function focusSource(kind, {mounted = false, events = '', siblings = 8} = {}) {
     input: target('input', '"entry"'),
     textarea: target('textarea', '"entry"', 'value="abcdef"'),
     button: target('button "Target"', '"entry"'),
-    row: 'for item in rows key=item\n        ' + target('input', '`entry${item}`'),
-    mounted: 'if mounted\n        ' + target('input', '"entry"'),
-    absent: 'if !mounted\n        text "Not mounted"',
+    row: 'for item in rows key=item:\n        ' + target('input', '`entry${item}`'),
+    mounted: 'if mounted:\n        ' + target('input', '"entry"'),
+    absent: 'if !mounted:\n        text "Not mounted"',
     disabled: target('input', '"entry"', 'disabled=true'),
     hidden: target('input', '"entry"', 'display="none"'),
     'aria-hidden': target('input', '"entry"', 'aria-hidden=true'),
   }[kind];
   return app + withEvents(events) +
     `  state mounted = ${mounted}\n  state rows = ${JSON.stringify(Array.from({length:siblings}, (_, i) => String(i)))}\n` +
-    `  action move\n    mounted = true\n    focus("${kind === 'row' ? 'entry0' : 'entry'}")\n` +
+    `  action move:\n    mounted = true\n    focus("${kind === 'row' ? 'entry0' : 'entry'}")\n` +
     column + '      button "Move" testId="move" press=move\n' +
     `      ${view}\n` + readLog +
-    (kind === 'row' ? '' : '      for item in rows key=item\n        text "Row" testId="retained"\n');
+    (kind === 'row' ? '' : '      for item in rows key=item:\n        text "Row" testId="retained"\n');
 }
 
 function withEvents(events) {
@@ -51,7 +51,7 @@ function withEvents(events) {
 }
 
 function blurSource(events = '') {
-  return app + withEvents(events) + '  action drop\n    blur()\n  action escape(k: string)\n    if k == "Escape"\n      blur()\n' + column +
+  return app + withEvents(events) + '  action drop:\n    blur()\n  action escape(k: string):\n    if k == "Escape":\n      blur()\n' + column +
     `      input id="entry" aria-label="Draft" keydown=escape ${focusEvents}\n` +
     '      button "Drop" testId="drop" press=drop retainFocus=true\n' + readLog;
 }
@@ -59,13 +59,13 @@ function blurSource(events = '') {
 function editorSource(kind, hold, {text = 'abcdef', events = '', siblings = 8} = {}) {
   return app + withEvents(events) +
     `  state draft = ${JSON.stringify(text)}\n  state rows = ${JSON.stringify(Array.from({length:siblings}, (_, i) => String(i)))}\n` +
-    '  action write(v: string)\n    draft = v\n    events = events + "input;"\n' +
-    '  action press\n    events = events + "press;"\n' +
-    '  action rewrite\n    draft = "abcXYZdef"\n    events = events + "rewrite;"\n' +
+    '  action write(v: string):\n    draft = v\n    events = events + "input;"\n' +
+    '  action press:\n    events = events + "press;"\n' +
+    '  action rewrite:\n    draft = "abcXYZdef"\n    events = events + "rewrite;"\n' +
     column + `      ${kind} id="entry" aria-label="Draft" value=draft input=write ${focusEvents}\n` +
     `      button "Toolbar" testId="toolbar" press=press${hold ? ' retainFocus=true' : ''}\n` +
     `      button "Rewrite" testId="rewrite" press=rewrite${hold ? ' retainFocus=true' : ''}\n` + readLog +
-    '      text draft testId="draft"\n      for item in rows key=item\n        text "Row" testId="retained"\n';
+    '      text draft testId="draft"\n      for item in rows key=item:\n        text "Row" testId="retained"\n';
 }
 
 let publisher, temp, browser;
@@ -482,31 +482,31 @@ for (const mode of modes) {
   });
 }
 
-const routeSource = `routes nav
-  tab home "/"
+const routeSource = `routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
   notfound
-` + app + withEvents('') + `  action move
+` + app + withEvents('') + `  action move:
     nav = push(nav, "/detail")
     focus("entry")
-  view
-    column
-      if top(nav).name == "home"
+  view:
+    column:
+      if top(nav).name == "home":
         button "Open" testId="move" press=move
-      else
+      else:
         input id="entry" aria-label="Destination" focus=enter blur=leave
 ` + readLog;
 
 function refusedSource() {
   return focusSource('mounted')
-    .replace('  action move\n', '  state divisor = 0\n  state total = 1\n  action refuse\n    focus("entry")\n    mounted = true\n    total = total / divisor\n  action move\n')
+    .replace('  action move:\n', '  state divisor = 0\n  state total = 1\n  action refuse:\n    focus("entry")\n    mounted = true\n    total = total / divisor\n  action move:\n')
     .replace('      button "Move"', '      button "Refuse" testId="refuse" press=refuse\n      text `${total}` testId="total"\n      button "Move"');
 }
 
 for (const mode of modes) {
   test(`${mode} focus and blur keep their source order across native event turns`, async () => {
-    const source = blurSource().replace('  action drop\n    blur()', '  action drop\n    focus("entry")\n    blur()');
+    const source = blurSource().replace('  action drop:\n    blur()', '  action drop:\n    focus("entry")\n    blur()');
     await page(mode, source, async p => {
       await press(p, '[data-testid=drop]');
       expect(await read(p)).toMatchObject({
@@ -1082,36 +1082,35 @@ for (const mode of modes) {
   });
 }
 
-const recoverySource = `routes nav
+const recoverySource = `routes nav:
   tab home "/"
   tab other "/other"
   notfound
 
-shape Reading
-  divisor: number
-source readRows() as shape Reading[]
+type Reading = { divisor: number }
+source readRows() -> Reading[]:
   url "https://focus.example/rows"
-component App
+component App:
   resource readings = readRows() when top(nav).name == "home" as shape Reading[] else empty()
   derive result = 1 / (1 - readings.length)
-  action choose
+  action choose:
     nav = select(nav, "other")
-  action move
+  action move:
     focus("entry")
-  view
-    main navigationKey=\`\${top(nav).id}\`
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
       button "Other" press=choose
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=\`\${visit.id}\`
-            if visit.name == "home"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\`:
+            if visit.name == "home":
               button "Move" testId="move" press=move
               input id="entry" aria-label="Entry" testId="entry-field"
               text \`\${result}\` testId="result"
-              match failure(readings)
-                case some(f)
+              match failure(readings):
+                case some(f):
                   text f.code testId="failure"
-                case none
+                case none:
                   text "none" testId="failure"
 `;
 
@@ -1194,32 +1193,32 @@ function dialogRefusalSource(argument, layout, left) {
   const button = layout === 'rowArgument' ? 'button "Open" press=confirm(item)' : 'button "Open" press=confirm';
   const view = {
     dialog: [button, dialog],
-    row: [button, 'for item in rows key=item', '  ' + dialog],
-    arm: ['if visible', '  ' + button, 'else', '  ' + dialog],
+    row: [button, 'for item in rows key=item:', '  ' + dialog],
+    arm: ['if visible:', '  ' + button, 'else:', '  ' + dialog],
     duplicate: [button, dialog, dialog],
-    rowArgument: ['for item in rows key=item', '  ' + button, '  ' + dialog],
+    rowArgument: ['for item in rows key=item:', '  ' + button, '  ' + dialog],
     column: [button, dialog.replace('dialog', 'column')],
   }[layout];
-  return `component App
-  view
-    column
+  return `component App:
+  view:
+    column:
       Pane(prefix="${left}")
       Other()
 
-component Pane
-  props
+component Pane:
+  props:
     prefix: string
   state target = "left-confirmation"
   state rows = ["left-confirmation"]
   state visible = true
-  action confirm${layout === 'rowArgument' ? '(item: string)' : ''}
+  action confirm${layout === 'rowArgument' ? '(item: string)' : ''}:
     showModal(${argument})
-  view
-    column
+  view:
+    column:
 ${view.map(line => '      ' + line).join('\n')}
 
-component Other
-  view
+component Other:
+  view:
     dialog id="right-confirmation"
 `;
 }

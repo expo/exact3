@@ -1,7 +1,7 @@
 //! LLP 1017 P5: `fn` in Contract, expanded inline, proven on the runner.
 
-use crate::exact_runner::{DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel_style::PropValue;
 use exact_plan::Value;
 use std::path::Path;
@@ -121,16 +121,16 @@ fn a_refused_call_of_a_name_that_shadows_a_standard_function_says_so() {
     let action = format!(
         "{rows}component App\n  state rows = [Row(n=1)]\n  state key = \"\"\n  derive sorted = sortBy(rows, r => r.n, \"desc\")\n  action sortBy(k: string)\n    key = k\n  view\n    text `${{sorted.length}}`\n"
     );
-    shadowed(&action, "type-arity", 7, "action");
+    shadowed(&action, "type-arity", 8, "action");
     let action = action.replace("sortBy(rows, r => r.n, \"desc\")", "sortBy(1)");
-    shadowed(&action, "type-argument", 7, "action");
+    shadowed(&action, "type-argument", 8, "action");
     let fun = format!(
-        "{rows}fn sortBy(k: string): string = k\ncomponent App\n  state rows = [Row(n=1)]\n  view\n    text `${{sortBy(rows, r => r.n).length}}`\n"
+        "{rows}fn sortBy(k: string) -> string = k\ncomponent App\n  state rows = [Row(n=1)]\n  view\n    text `${{sortBy(rows, r => r.n).length}}`\n"
     );
-    shadowed(&fun, "type-arity", 3, "`fn`");
+    shadowed(&fun, "type-arity", 4, "`fn`");
     // Another component's string prop of the name is no part of it.
     let other = "component Row\n  props\n    sortBy: string\n  view\n    text sortBy\n";
-    shadowed(&format!("{fun}{other}"), "type-arity", 3, "`fn`");
+    shadowed(&format!("{fun}{other}"), "type-arity", 4, "`fn`");
     // A child's action, lifted into the root as `sortBy#1`, is found under its own name.
     let lifted = "component App\n  view\n    Used()\ncomponent Used\n  state n = 0\n  action sortBy(k: number)\n    n = k\n  view\n    Child(sortBy=sortBy)\ncomponent Child\n  props\n    sortBy: action\n  view\n    button \"x\" press=sortBy(\"wrong\")\n";
     shadowed(lifted, "type-argument", 6, "action");
@@ -172,10 +172,10 @@ fn fn_dag_expansion_is_bounded_and_refused_promptly() {
     for i in 1..=20 {
         let p = i - 1;
         distinct.push_str(&format!(
-            "fn f{i}(x: number): number = f{p}(x) + f{p}(x + 1) + f{p}(x + 2)\n"
+            "fn f{i}(x: number) -> number = f{p}(x) + f{p}(x + 1) + f{p}(x + 2)\n"
         ));
         conditional.push_str(&format!(
-            "fn f{i}(x: number): number = (x > 0 ? f{p}(x) : 0) + (x > 0 ? f{p}(x) : 0) + (x > 0 ? f{p}(x) : 0)\n"
+            "fn f{i}(x: number) -> number = (x > 0 ? f{p}(x) : 0) + (x > 0 ? f{p}(x) : 0) + (x > 0 ? f{p}(x) : 0)\n"
         ));
     }
     let tail = "component App\n  view\n    text `${f20(0)}`\n";

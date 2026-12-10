@@ -42,7 +42,7 @@ fn href_refuses_unsafe_urls_across_svg_and_live_publications() {
     };
 
     let (svg_bad, _) = build_app(
-        "component App\n  view\n    svg viewBox=\"0 0 10 10\"\n      use href=\"javascript:alert(1)\"\n",
+        "component App:\n  view:\n    svg viewBox=\"0 0 10 10\":\n      use href=\"javascript:alert(1)\"\n",
     );
     assert_ne!(
         svg_bad.exit_code, 0,
@@ -50,7 +50,7 @@ fn href_refuses_unsafe_urls_across_svg_and_live_publications() {
     );
 
     let (routed_arm_bad, _) = build_app(
-        "routes nav\n  home \"/\" render=build\n    other \"/other\" render=request\ncomponent App\n  view\n    column\n      if top(nav).name == \"other\"\n        link href=\"javascript:alert(1)\"\n          text \"Bad\"\n      else\n        link href=\"/other\"\n          text \"Other\"\n",
+        "routes nav:\n  home \"/\" render=build:\n    other \"/other\" render=request\ncomponent App:\n  view:\n    column:\n      if top(nav).name == \"other\":\n        link href=\"javascript:alert(1)\":\n          text \"Bad\"\n      else:\n        link href=\"/other\":\n          text \"Other\"\n",
     );
     assert_ne!(
         routed_arm_bad.exit_code, 0,
@@ -69,7 +69,7 @@ fn href_refuses_unsafe_urls_across_svg_and_live_publications() {
     assert!(non_routed_html.contains("href:$href("), "{non_routed_html}");
 
     let (routed_dyn, routed_html) = build_app(
-        "routes nav\n  home \"/\" render=build\n    other \"/other\" render=request\ncomponent App\n  state count = 0\n  action inc\n    count = count + 1\n  view\n    column\n      button press=inc\n        text `${count}`\n      link href=searchParam(top(nav), \"next\")\n        text \"Next\"\n",
+        "routes nav:\n  home \"/\" render=build:\n    other \"/other\" render=request\ncomponent App:\n  state count = 0\n  action inc:\n    count = count + 1\n  view:\n    column:\n      button press=inc:\n        text `${count}`\n      link href=searchParam(top(nav), \"next\"):\n        text \"Next\"\n",
     );
     assert_eq!(routed_dyn.exit_code, 0, "{:?}", routed_dyn.findings);
     let routed_html = routed_html.unwrap();
@@ -115,14 +115,13 @@ fn href_refuses_unsafe_urls_across_svg_and_live_publications() {
 
 #[test]
 fn inline_script_and_style_escape_raw_text_breakout() {
-    let markdown = r#"shape Note
-  title: string
-source load() as shape Note
+    let markdown = r#"type Note = { title: string }
+source load() -> Note:
   url "https://example.invalid/note"
-component App
+component App:
   resource note = load() as shape Note else empty()
-  view
-    column
+  view:
+    column:
       text note.title
       text markup="markdown" "[read](https://example.com/?q=</script><script>alert(1)</script>)"
 "#;
@@ -138,11 +137,10 @@ component App
     assert!(script.contains("\\u003c/script>"), "{script}");
     assert!(!html.contains("<script>alert(1)</script>"), "{html}");
 
-    let pointer = r#"shape VP
-  pointer: string
-component App
+    let pointer = r#"type VP = { pointer: string }
+component App:
   resource vp = exactViewport() as shape VP
-  view
+  view:
     text "Hello" font-family=(vp.pointer == "coarse" ? "'</style><script>alert(1)</script>'" : "serif")
 "#;
     let (_temp, request) = fixture(pointer);
@@ -163,27 +161,27 @@ component App
 
 #[test]
 fn cold_split_region_keeps_query_reactivity_and_canonicalizes_route_url() {
-    let scalar_with_query = r#"routes nav
-  home "/" render=build
+    let scalar_with_query = r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=request
-component App
+component App:
   state count = 0
-  action inc
+  action inc:
     count = count + 1
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
-        button press=inc testId="inc"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
+        button press=inc testId="inc":
           text `${count}`
         text searchParam(top(nav), "q") testId="q"
         text top(nav).url testId="url"
-        if searchParam(top(nav), "q") == "hi"
+        if searchParam(top(nav), "q") == "hi":
           text "Matched" testId="matched"
-        link href="/detail"
+        link href="/detail":
           text "Detail"
-      else
+      else:
         text "Detail"
 "#;
     let (_dir, request) = fixture(scalar_with_query);
@@ -206,7 +204,7 @@ component App
 component App:
   state open = false
   action toggle:
-    open = not open
+    open = !open
   action follow(url: string):
     nav = go(nav, url)
   view:
@@ -463,7 +461,7 @@ fn scheme_relative_and_backslash_urls_are_refused_in_emitted_docs_and_runtime_gu
     ] {
         let escaped = bad.replace('\\', "\\\\");
         let app =
-            format!("component App\n  view\n    link href=\"{escaped}\"\n      text \"go\"\n");
+            format!("component App:\n  view:\n    link href=\"{escaped}\":\n      text \"go\"\n");
         let (_dir, request) = fixture(&app);
         let result = build(&request);
         assert_ne!(
@@ -954,10 +952,10 @@ component App:
 
 #[test]
 fn r2_063_transactional_set_tokens_leaves_no_wedged_offer_on_throw() {
-    let source = r##"component App
-  view
-    column
-      button color="#123456" testId="primary"
+    let source = r##"component App:
+  view:
+    column:
+      button color="#123456" testId="primary":
         text "Go"
 "##;
     let (_temp, mut request) = fixture(source);
@@ -1137,29 +1135,29 @@ fn release_web_builds_carry_zero_development_or_agent_symbols() {
 
 #[test]
 fn s1_modal_over_split_keeps_list_inert_and_visible_without_covering_css() {
-    let source = r#"routes nav
-  home "/" render=build
+    let source = r#"routes nav:
+  home "/" render=build:
     first "/first" render=build
     sheet "/sheet" render=build
   notfound render=build
-component App
-  action openSheet
+component App:
+  action openSheet:
     nav = push(nav, "/sheet")
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
-      for visit in stack(nav) key=visit.id
-        if visit.name == "home"
-          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list":
             text "List"
-            button press=openSheet testId="open-sheet"
+            button press=openSheet testId="open-sheet":
               text "Sheet"
-        if visit.name == "first"
-          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail"
+        if visit.name == "first":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail":
             text "Detail"
-        if visit.name == "sheet"
-          column navigationKey=`${visit.id}` navigationPresentation="modal" position="absolute" inset=0 testId="modal"
+        if visit.name == "sheet":
+          column navigationKey=`${visit.id}` navigationPresentation="modal" position="absolute" inset=0 testId="modal":
             text "Modal"
 "#;
     let (_dir, request) = fixture(source);
@@ -1202,7 +1200,7 @@ component App
             "  notfound render=build",
             "  tab other \"/other\" render=build\n  notfound render=build",
         )
-        .replace("component App\n", "component App\n  state count = 0\n")
+        .replace("component App:\n", "component App:\n  state count = 0\n")
         .replace(" navigationSplit=280", "")
         .replace(" navigationPresentation=\"modal\"", "");
     let (_frag_dir, mut frag_req) = fixture(&stacked);
@@ -1220,20 +1218,20 @@ component App
 #[test]
 fn s1_cold_handlerless_split_and_fragment_style_escape() {
     // 1. Handler-less cold split document reading non-href query params must still emit routeURL.
-    let source = r#"routes nav
-  home "/" render=build
+    let source = r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=request
-component App
-  action follow(url: string)
+component App:
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
         text searchParam(top(nav), "q") testId="q"
         text top(nav).url testId="url"
-        link href="/detail"
+        link href="/detail":
           text "Detail"
-      else
+      else:
         text "Detail"
 "#;
     let (_dir, request) = fixture(source);
@@ -1251,19 +1249,19 @@ component App
     );
     // Handler-less cold split document reading top(nav).url without query_params emits routeURL in index.html.
     let (_url_dir, url_req) = fixture(
-        r#"routes nav
-  home "/" render=build
+        r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=request
-component App
-  action follow(url: string)
+component App:
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
         text top(nav).url testId="url"
-        link href="/detail"
+        link href="/detail":
           text "Detail"
-      else
+      else:
         text "Detail"
 "#,
     );
@@ -1340,13 +1338,13 @@ component App
 
     // 3. SVG <use href=" JAVASCRIPT:..."> refused via SvgHref sink.
     let (_svg_dir, svg_req) = fixture(
-        "component App\n  view\n    svg viewBox=\"0 0 10 10\"\n      use href=\" JAVASCRIPT:alert(1)\"\n",
+        "component App:\n  view:\n    svg viewBox=\"0 0 10 10\":\n      use href=\" JAVASCRIPT:alert(1)\"\n",
     );
     assert_ne!(build(&svg_req).exit_code, 0);
 
     // 4. Scoped fragment <style> escapes </style> breakout (and apps/hello stays byte-identical).
     let (_frag_dir, mut frag_req) = fixture(
-        "component App\n  view\n    text \"Hello\" font-family=\"'</style><script>alert(1)</script>'\"\n",
+        "component App:\n  view:\n    text \"Hello\" font-family=\"'</style><script>alert(1)</script>'\"\n",
     );
     frag_req.fragment = Some("guest".into());
     let frag_res = build(&frag_req);
@@ -1447,7 +1445,7 @@ fn s1_custom_scheme_regex_escaping_and_raster_image_data_urls() {
     // 2. Static image publication honors the same raster data URL allow-list and rejects SVG/HTML.
     let png = "data:image/png;base64,iVBORw0KGgo=";
     let (_ok_dir, ok_req) = fixture(&format!(
-        "component App\n  view\n    image \"{png}\" alt=\"dot\"\n"
+        "component App:\n  view:\n    image \"{png}\" alt=\"dot\"\n"
     ));
     let ok_res = build(&ok_req);
     assert_eq!(ok_res.exit_code, 0, "{:?}", ok_res.findings);
@@ -1460,14 +1458,14 @@ fn s1_custom_scheme_regex_escaping_and_raster_image_data_urls() {
         "data:image/png,raw",
     ] {
         let (_bad_dir, bad_req) = fixture(&format!(
-            "component App\n  view\n    image \"{bad}\" alt=\"bad\"\n"
+            "component App:\n  view:\n    image \"{bad}\" alt=\"bad\"\n"
         ));
         assert_ne!(build(&bad_req).exit_code, 0, "must refuse {bad}");
     }
 
     // 3. Dynamic image live update admits raster data URLs and refuses SVG data URLs.
     let (_dyn_dir, dyn_req) = fixture(
-        "component App\n  state src = \"/a.png\"\n  action setSrc(v: string)\n    src = v\n  view\n    column\n      image src alt=\"live\"\n      input value=src input=setSrc aria-label=\"src\"\n",
+        "component App:\n  state src = \"/a.png\"\n  action setSrc(v: string):\n    src = v\n  view:\n    column:\n      image src alt=\"live\"\n      input value=src input=setSrc aria-label=\"src\"\n",
     );
     let dyn_res = build(&dyn_req);
     assert_eq!(dyn_res.exit_code, 0, "{:?}", dyn_res.findings);

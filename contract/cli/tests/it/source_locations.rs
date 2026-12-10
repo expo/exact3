@@ -379,7 +379,7 @@ fn repeated_names_along_an_import_chain_preserve_the_plan() {
         };
         app.write(
             &format!("part{depth}.contract"),
-            &format!("{imports}fn a{depth}(): number = 0\nfn b{depth}(): number = 1\n"),
+            &format!("{imports}fn a{depth}() -> number = 0\nfn b{depth}() -> number = 1\n"),
         );
     }
     let root = app.write("app.contract", "use a0 from \"./part0.contract\"\nuse b0 from \"./part0.contract\"\ncomponent App\n  view\n    text `${a0() + b0()}`\n");
@@ -453,7 +453,7 @@ fn overlapping_import_subgraphs_keep_transitive_exports_and_source_identity() {
             .collect();
         app.write(
             &format!("part{index}.contract"),
-            &format!("{imports}fn value{index}(): number = {index}\n"),
+            &format!("{imports}fn value{index}() -> number = {index}\n"),
         );
     }
     let source = "use value0 from \"./part0.contract\"\nuse value27 from \"./part26.contract\"\ncomponent App\n  view\n    text `${value0() + value27()}`\n";

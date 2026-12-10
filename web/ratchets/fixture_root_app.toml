@@ -31,7 +31,8 @@
 # The request-chunk kernel records its queued control models at the handoff, so its address changes: raw +59, brotli +1, script +59, script_brotli +116.
 # Templates and the continuation load as closed ES modules authenticated by each cold document's import map: raw +9273, Brotli +1074 (0.99 %), script +8899, script Brotli +4481; each map is compressed as its own script.
 # The press loader is one module the app's documents share, counted once: raw -18264, Brotli -5088, script -18264, script Brotli -8478; Brotli -4014 (-3.69 %) against the row before the module change.
-raw = 405250
-brotli = 104836
-script = 329226
-script_brotli = 86972
+# CSS hoisting, intrinsic image sizing, content-hashed assets, and updated continuation (#228, #256): raw -9413, Brotli +6568.
+raw = 395837
+brotli = 111404
+script = 323489
+script_brotli = 92915

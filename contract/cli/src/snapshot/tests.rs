@@ -20,12 +20,12 @@ fn widget() -> Widget {
 }
 
 fn source(view: &str, declarations: &str, members: &str) -> String {
-    format!("shape Props\n  title: string\n{declarations}\ncomponent App\n  state nowMs = 0\n  action tick\n    nowMs = performanceNow()\n  task ticker mount\n    every(1000, tick)\n  view\n    scroll height=100\n      text nowMs.toString()\ncomponent Card\n  props\n    title: string\n{members}  view\n{view}\n")
+    format!("type Props = {{\n  title: string\n}}\n{declarations}\ncomponent App:\n  state nowMs = 0\n  action tick:\n    nowMs = performanceNow()\n  task ticker mount:\n    every(1000, tick)\n  view:\n    scroll height=100:\n      text nowMs.toString()\ncomponent Card:\n  props:\n    title: string\n{members}  view:\n{view}\n")
 }
 
 #[test]
 fn entry_is_small_pure_and_gated_at_decode() {
-    let src = source("    column\n      text title", "", "");
+    let src = source("    column:\n      text title", "", "");
     let app = crate::compile(&src).unwrap();
     let entry = compile(&src, &widget()).unwrap();
     assert_eq!(entry.nodes.len(), 2);
@@ -60,9 +60,9 @@ fn entry_is_small_pure_and_gated_at_decode() {
 #[test]
 fn entry_shares_route_urls_and_only_reachable_types_and_helpers() {
     let src = source(
-        "    link href=path(\"home\")\n      text label(Shared(value=title))",
+        "    link href=path(\"home\"):\n      text label(Shared(value=title))",
         "routes nav:\n  tab home \"/\" render=build pages=appPages()\ntype Shared = {\n  value: string,\n}\ntype Unused = {\n  appOnly: number,\n}\nfn label(item: Shared) -> string = item.value\nfn unused() -> string = \"app-only-helper\"",
-        "  action unusedAction\n    log(unused())\n",
+        "  action unusedAction:\n    log(unused())\n",
     );
     let plan = compile(&src, &widget()).unwrap();
     assert_eq!(plan.nodes.len(), 2);
@@ -88,9 +88,9 @@ fn entry_shares_route_urls_and_only_reachable_types_and_helpers() {
 fn the_family_size_is_injected_and_no_resource_is_declared() {
     let shape =
         "type Viewport = {\n  width: number,\n  height: number,\n  prefersColorScheme: string,\n}";
-    let inject = "  inject\n    snapshot_viewport: Viewport\n";
+    let inject = "  inject:\n    snapshot_viewport: Viewport\n";
     let src = source(
-        "    column\n      if snapshot_viewport.height < 100\n        text title testId=\"short\"\n      else\n        text `${title} ${snapshot_viewport.width}` testId=\"tall\"",
+        "    column:\n      if snapshot_viewport.height < 100:\n        text title testId=\"short\"\n      else:\n        text `${title} ${snapshot_viewport.width}` testId=\"tall\"",
         shape,
         inject,
     );
@@ -117,15 +117,15 @@ fn the_family_size_is_injected_and_no_resource_is_declared() {
             "refresh function",
         ),
         (
-            "  inject\n    snapshot_viewport: string\n",
+            "  inject:\n    snapshot_viewport: string\n",
             "snapshot-viewport",
             "one shape",
         ),
     ] {
-        let child = "component Other\n  inject\n    snapshot_viewport: Viewport\n  view\n    text snapshot_viewport.width.toString()";
+        let child = "component Other:\n  inject:\n    snapshot_viewport: Viewport\n  view:\n    text snapshot_viewport.width.toString()";
         let errors = compile(
             &source(
-                "    column\n      text title\n      Other()",
+                "    column:\n      text title\n      Other()",
                 &format!("{shape}\n{child}"),
                 members,
             ),
@@ -157,9 +157,9 @@ fn the_family_size_is_injected_and_no_resource_is_declared() {
     ] {
         let errors = compile(
             &source(
-                "    column\n      text title",
+                "    column:\n      text title",
                 shape,
-                "  inject\n    snapshot_viewport: Viewport\n",
+                "  inject:\n    snapshot_viewport: Viewport\n",
             ),
             &widget(),
         )
@@ -173,9 +173,9 @@ fn the_family_size_is_injected_and_no_resource_is_declared() {
     }
     let errors = compile(
         &source(
-            "    column\n      text title",
+            "    column:\n      text title",
             "",
-            "  inject\n    snapshot_viewport: Props\n",
+            "  inject:\n    snapshot_viewport: Props\n",
         ),
         &widget(),
     )
@@ -200,7 +200,7 @@ fn refusals_name_an_edit_including_shared_styles_and_functions() {
         ),
         (
             "    text title class=Moving",
-            "style Moving\n  animation=\"fade 1s\"",
+            "style Moving:\n  animation=\"fade 1s\"",
             "",
             "snapshot-row",
             "remove",
@@ -214,21 +214,21 @@ fn refusals_name_an_edit_including_shared_styles_and_functions() {
         ),
         (
             "    text tickText()",
-            "fn tickText(): string = performanceNow().toString()",
+            "fn tickText() -> string = performanceNow().toString()",
             "",
             "snapshot-clock",
             "progress",
         ),
         (
-            "    button press=open\n      text title",
+            "    button press=open:\n      text title",
             "",
-            "  action open\n    navigate(\"/\")\n",
+            "  action open:\n    navigate(\"/\")\n",
             "snapshot-handler",
             "link",
         ),
         ("    native-card", "", "", "snapshot-native", "replace"),
         (
-            "    scroll\n      text title",
+            "    scroll:\n      text title",
             "",
             "",
             "snapshot-tag",
@@ -251,7 +251,7 @@ fn refusals_name_an_edit_including_shared_styles_and_functions() {
         (
             "    text title",
             "",
-            "  task ticker mount\n    every(1000, tick)\n  action tick\n    title = title\n",
+            "  task ticker mount:\n    every(1000, tick)\n  action tick:\n    title = title\n",
             "snapshot-timer",
             "refresh",
         ),
@@ -404,7 +404,7 @@ fn viewport_refusal_uses_the_written_type() {
         &source(
             "    text title",
             "",
-            "  inject\n    snapshot_viewport: number[]\n",
+            "  inject:\n    snapshot_viewport: number[]\n",
         ),
         &widget(),
     )
@@ -500,14 +500,14 @@ fn schema_admission_names_real_props_and_styles() {
 #[test]
 fn constants_accessibility_and_conditional_classes_are_admitted() {
     let src = source(
-        "    column
+        "    column:
       text nowMs.toString() class=(nowMs > 0 ? Emph : Plain) aria-description=\"Clock label\" aria-level=2 lang=\"en\" title=\"Label\"
       image \"symbol:sf/train\" aria-hidden=true",
-        "style Emph
+        "style Emph:
   color=\"red\"
-style Plain
+style Plain:
   color=\"blue\"
-style Unused
+style Unused:
   filter=\"blur(2px)\"",
         "  state nowMs = 42\n",
     );
@@ -703,8 +703,8 @@ fn snapshot_refusals_accumulate_and_the_props_slot_is_reserved() {
     ] {
         assert!(errors.iter().any(|e| e.id == id), "{id}: {errors:?}");
     }
-    for declaration in ["state", "derive", "provide\n   "] {
-        let src = source("    Child()", &format!("component Child\n  {declaration} snapshot_props = 42\n  view\n    text snapshot_props.toString()"), "");
+    for declaration in ["state", "derive", "provide:\n   "] {
+        let src = source("    Child()", &format!("component Child:\n  {declaration} snapshot_props = 42\n  view:\n    text snapshot_props.toString()"), "");
         let errors = compile(&src, &widget()).unwrap_err();
         assert!(
             errors
@@ -719,44 +719,44 @@ fn snapshot_refusals_accumulate_and_the_props_slot_is_reserved() {
 fn live_times_and_links_must_own_their_paragraph() {
     for format in ["relative", "timer", "countdown"] {
         let time = format!("time datetime=120000 format=\"{format}\"");
-        let child = format!("component Tick\n  view\n    {time}");
+        let child = format!("component Tick:\n  view:\n    {time}");
         for body in [
-            format!("    text \"Leaves \"\n      {time}"),
-            "    text\n      text \"Leaves \"\n      Tick()".into(),
-            "    text \"Leaves \"\n      if true\n        Tick()".into(),
-            "    text\n      for n in [1, 2] key=n\n        Tick()".into(),
-            "    text \"Leaves \"\n      match some(1)\n        case some(n)\n          Tick()\n        case none\n          text \"none\"".into(),
+            format!("    text \"Leaves \":\n      {time}"),
+            "    text:\n      text \"Leaves \"\n      Tick()".into(),
+            "    text \"Leaves \":\n      if true:\n        Tick()".into(),
+            "    text:\n      for n in [1, 2] key=n:\n        Tick()".into(),
+            "    text \"Leaves \":\n      match some(1):\n        case some(n):\n          Tick()\n        case none:\n          text \"none\"".into(),
         ] {
             let errors = compile(&source(&body, &child, ""), &widget()).unwrap_err();
             assert!(errors.iter().any(|e| e.id == "snapshot-inline-live-time" && e.message == "make the live time its own text, so the widget can reserve its width"), "{body}: {errors:?}");
         }
         for body in [
             format!("    {time}"),
-            "    text\n      Tick()".into(),
-            "    text\n      if true\n        Tick()\n      else\n        text \"Unavailable\""
+            "    text:\n      Tick()".into(),
+            "    text:\n      if true:\n        Tick()\n      else:\n        text \"Unavailable\""
                 .into(),
-            "    column\n      for n in [1, 2] key=n\n        Tick()".into(),
+            "    column:\n      for n in [1, 2] key=n:\n        Tick()".into(),
         ] {
             let result = compile(&source(&body, &child, ""), &widget());
             assert!(result.is_ok(), "{body}: {result:?}");
         }
     }
     for body in [
-        "    text \"Departure \"\n      time datetime=120000 format=\"date-full\"",
-        "    text \"Departure \"\n      time datetime=120000",
+        "    text \"Departure \":\n      time datetime=120000 format=\"date-full\"",
+        "    text \"Departure \":\n      time datetime=120000",
         "    progress start=0 end=120000",
-        "    link href=\"/departures\"\n      text title",
+        "    link href=\"/departures\":\n      text title",
         "    text title href=\"/departures\"",
     ] {
         let result = compile(&source(body, "", ""), &widget());
         assert!(result.is_ok(), "{body}: {result:?}");
     }
-    let child = "component Linked\n  view\n    text \"departures\" href=\"/departures\"";
+    let child = "component Linked:\n  view:\n    text \"departures\" href=\"/departures\"";
     for body in [
-        "    text \"See \"\n      text title href=\"/departures\"",
-        "    text\n      text \"See \"\n      Linked()",
-        "    text \"See \"\n      if true\n        Linked()",
-        "    text\n      for n in [1, 2] key=n\n        Linked()",
+        "    text \"See \":\n      text title href=\"/departures\"",
+        "    text:\n      text \"See \"\n      Linked()",
+        "    text \"See \":\n      if true:\n        Linked()",
+        "    text:\n      for n in [1, 2] key=n:\n        Linked()",
     ] {
         let errors = compile(&source(body, child, ""), &widget()).unwrap_err();
         assert!(
@@ -997,12 +997,12 @@ fn snapshot_v1_refusals_have_the_driver_edit() {
             "refresh must download",
         ),
         (
-            "text title\n      text \"highlight\" background-color=\"red\"",
+            "text title:\n      text \"highlight\" background-color=\"red\"",
             "snapshot-inline-background",
             "give the highlight its own box",
         ),
         (
-            "text title\n      link href=\"/\"\n        text \"Open\"",
+            "text title:\n      link href=\"/\":\n        text \"Open\"",
             "snapshot-inline-link",
             "make the link its own element",
         ),
@@ -1049,10 +1049,10 @@ fn snapshot_v1_admitted_paint_and_layout_bake() {
         r#"progress start=1700000000000 end=1700003600000"#,
         r##"progress value=0.5 accent-color="#5e5ce6""##,
         r#"progress start=1700000000000 end=1700003600000 accent-color="auto""#,
-        "view accent-color=\"AccentColor\"\n      progress value=0.5",
+        "view accent-color=\"AccentColor\":\n      progress value=0.5",
         r#"time datetime=1792254600000 format="date-full""#,
         r#"time datetime=1792254600123 format="time-short""#,
-        "link href=\"/\"\n      text title",
+        "link href=\"/\":\n      text title",
         r#"text title aria-label="Station" aria-description="Next train" aria-level=2"#,
     ] {
         if let Err(errors) = compile(&source(&format!("    {view}"), "", ""), &widget()) {
@@ -1082,16 +1082,16 @@ fn snapshot_v1_admitted_paint_and_layout_bake() {
 fn snapshot_v1_classes_components_and_families_cannot_bypass_limits() {
     let members = "  state on = true\n";
     for (view, decl, id) in [
-        ("    view class=(on ? A : B)", "style A\n  background-image=\"linear-gradient(red, blue)\"\nstyle B\n  background-image=\"linear-gradient(red 50%, blue 50%)\"", "snapshot-gradient"),
-        ("    view class=A overflow-y=\"visible\"", "style A\n  overflow=\"hidden\"", "snapshot-overflow"),
-        ("    image \"assets/a.png\" class=(on ? A : B)", "style A\n  width=20\n  height=20\nstyle B\n  width=20", "snapshot-image-size"),
-        ("    text title\n      Highlight()", "style A\n  background-color=\"red\"\ncomponent Highlight\n  view\n    text \"Highlight\" class=A", "snapshot-inline-background"),
+        ("    view class=(on ? A : B)", "style A:\n  background-image=\"linear-gradient(red, blue)\"\nstyle B:\n  background-image=\"linear-gradient(red 50%, blue 50%)\"", "snapshot-gradient"),
+        ("    view class=A overflow-y=\"visible\"", "style A:\n  overflow=\"hidden\"", "snapshot-overflow"),
+        ("    image \"assets/a.png\" class=(on ? A : B)", "style A:\n  width=20\n  height=20\nstyle B:\n  width=20", "snapshot-image-size"),
+        ("    text title:\n      Highlight()", "style A:\n  background-color=\"red\"\ncomponent Highlight:\n  view:\n    text \"Highlight\" class=A", "snapshot-inline-background"),
     ] {
         let errors=compile(&source(view,decl,members), &widget()).unwrap_err();
         assert!(errors.iter().any(|e| e.id == id), "{errors:?}");
     }
-    let view = "    column\n      Open()\n      if on\n        Open()";
-    let decl = "component Open\n  view\n    link href=\"/\"\n      text \"Open\"";
+    let view = "    column:\n      Open()\n      if on:\n        Open()";
+    let decl = "component Open:\n  view:\n    link href=\"/\":\n      text \"Open\"";
     for family in [
         "systemSmall",
         "accessoryCircular",
@@ -1118,14 +1118,14 @@ fn snapshot_v1_classes_components_and_families_cannot_bypass_limits() {
     compile(&source(view, decl, members), &w).unwrap();
     compile(
         &source(
-            "    column\n      if on\n        Open()\n      else\n        Open()",
+            "    column:\n      if on:\n        Open()\n      else:\n        Open()",
             decl,
             members,
         ),
         &widget(),
     )
     .unwrap();
-    let repeated = "    column\n      for label in [\"a\", \"b\"] key=label\n        Open()";
+    let repeated = "    column:\n      for label in [\"a\", \"b\"] key=label:\n        Open()";
     assert!(compile(&source(repeated, decl, ""), &widget())
         .unwrap_err()
         .iter()
@@ -1133,7 +1133,7 @@ fn snapshot_v1_classes_components_and_families_cannot_bypass_limits() {
     compile(
         &source(
             "    image \"assets/a.png\" class=(on ? A : B)",
-            "style A\n  width=20\n  height=30\nstyle B\n  width=30\n  height=40",
+            "style A:\n  width=20\n  height=30\nstyle B:\n  width=30\n  height=40",
             members,
         ),
         &widget(),
@@ -1190,17 +1190,17 @@ fn inline_admission_evaluates_size_branches_with_preview_props() {
     w.families = vec!["accessoryRectangular".into()];
     w.watch_families = vec!["accessoryInline".into()];
     let shape = "type Viewport = {\n  width: number,\n  height: number,\n}";
-    let inject = "  inject\n    snapshot_viewport: Viewport\n";
-    let valid = "    column\n      if snapshot_viewport.height < 40\n        text title\n        image \"symbol:sf/tram\"\n      else\n        text title\n        text \"Rectangular\"";
+    let inject = "  inject:\n    snapshot_viewport: Viewport\n";
+    let valid = "    column:\n      if snapshot_viewport.height < 40:\n        text title\n        image \"symbol:sf/tram\"\n      else:\n        text title\n        text \"Rectangular\"";
     let admitted = compile(&source(valid, shape, inject), &w);
     assert!(admitted.is_ok(), "{admitted:?}");
     for view in [
-        "    row\n      text title\n      text \"Extra\"",
-        "    column\n      if snapshot_viewport.height >= 20\n        text title\n        text \"Extra\"\n      else\n        text title",
-        "    row\n      text title\n      hr",
-        "    row\n      text title\n      progress value=0.5 max=1",
+        "    row:\n      text title\n      text \"Extra\"",
+        "    column:\n      if snapshot_viewport.height >= 20:\n        text title\n        text \"Extra\"\n      else:\n        text title",
+        "    row:\n      text title\n      hr",
+        "    row:\n      text title\n      progress value=0.5 max=1",
         "    view",
-        "    row\n      text title\n      image \"symbol:sf/tram\"\n      image \"symbol:sf/tram\"",
+        "    row:\n      text title\n      image \"symbol:sf/tram\"\n      image \"symbol:sf/tram\"",
     ] {
         let errors = compile(&source(view, shape, inject), &w).unwrap_err();
         assert!(errors.iter().any(|e| e.id == "snapshot-inline" && e.message.contains("emit exactly one")), "{errors:?}");
@@ -1214,7 +1214,7 @@ fn a_source_text_entry_names_no_members_file() {
     let errors = compile(&src, &widget()).unwrap_err();
     assert_eq!(errors[0].id, "contract-use-unresolved", "{errors:?}");
     let block = format!(
-        "{}members Card\n  state extra = 1\n",
+        "{}members Card:\n  state extra = 1\n",
         source("    text title", "", "")
     );
     let errors = compile(&block, &widget()).unwrap_err();
@@ -1357,8 +1357,8 @@ fn a_configuration_is_read_fills_its_defaults_and_refuses_with_an_edit() {
     for field in ["string", "enum<\"automatic\", \"one\", \"three\">"] {
         let src = source(
             "    text `${title} ${snapshot_configuration.rows}`",
-            &format!("shape Configuration\n  rows: {field}"),
-            "  inject\n    snapshot_configuration: Configuration\n",
+            &format!("type Configuration = {{\n  rows: {field},\n}}"),
+            "  inject:\n    snapshot_configuration: Configuration\n",
         );
         let plan = compile(&src, &widget).unwrap();
         let slot = plan
@@ -1375,7 +1375,7 @@ fn a_configuration_is_read_fills_its_defaults_and_refuses_with_an_edit() {
             .iter()
             .any(|s| crate::compile(&src).unwrap().str(s.name) == CONFIGURATION_SLOT));
     }
-    let inject = "  inject\n    snapshot_configuration: Configuration\n";
+    let inject = "  inject:\n    snapshot_configuration: Configuration\n";
     for (shape, members, widget, edit) in [
         (
             "type Configuration = {\n  rows: string,\n}",
@@ -1410,7 +1410,7 @@ fn a_configuration_is_read_fills_its_defaults_and_refuses_with_an_edit() {
         ),
         (
             "",
-            "  inject\n    snapshot_configuration: string\n",
+            "  inject:\n    snapshot_configuration: string\n",
             configured(),
             "takes a shape",
         ),
@@ -1460,7 +1460,7 @@ fn a_widget_icon_uses_the_admitted_manifest() {
         std::fs::write(
             app.join("app.contract"),
             source(
-                "    column\n      text title\n      image \"symbol:icon.share\"",
+                "    column:\n      text title\n      image \"symbol:icon.share\"",
                 "",
                 "",
             ),

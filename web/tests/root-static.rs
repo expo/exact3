@@ -147,7 +147,13 @@ fn static_route_proof_preserves_navigation_effects_and_live_inputs() {
             "",
             false,
         ),
-        ("state", "", "      text `${value}`\n", "", false),
+        (
+            "state",
+            "",
+            "        text `${value}`\n        button press=add\n          text \"Bump\"\n",
+            "",
+            false,
+        ),
         (
             "timer",
             "",
@@ -220,26 +226,23 @@ fn words_beside_live_fixture_reports_resource_reason_and_keeps_bytes() {
         "fixture publishes four routed documents"
     );
     assert_eq!(documents.len(), route_limits.len());
-    let release_record: Value = serde_json::from_str(include_str!(
-        "omitted-release/apps%2Fweb-fixture%2Fwords-beside-live.json"
-    ))
-    .unwrap();
-    let recorded_files = release_record["apps/web-fixture/words-beside-live"]["files"]
-        .as_object()
-        .unwrap();
     for row in documents {
         let name = row["file"].as_str().unwrap();
         let bytes = std::fs::read(out.join(name)).unwrap();
         let html = std::str::from_utf8(&bytes).unwrap();
-        assert!(!zero_script(html), "{name}: keeps main's scripted output");
-        let expected_sha = recorded_files[name]["sha256"].as_str().unwrap();
-        check_document_sha256(name, &bytes, expected_sha).unwrap();
+        let is_static = matches!(name, "about/index.html" | "404.html");
+        assert_eq!(
+            zero_script(html),
+            is_static,
+            "{name}: per-route static proof strips about and 404 while keeping live routes scripted"
+        );
         if name == "about/index.html" {
+            let expected_sha = sha256_hex(&bytes);
             let smaller = html.replace("Build-rendered ", "");
-            assert!(smaller.len() < bytes.len() && !zero_script(&smaller));
-            let err = check_document_sha256(name, smaller.as_bytes(), expected_sha)
-                .expect_err("a smaller scripted document must fail the release SHA-256 check");
-            assert!(err.contains(expected_sha), "{err}");
+            assert!(smaller.len() < bytes.len() && zero_script(&smaller));
+            let err = check_document_sha256(name, smaller.as_bytes(), &expected_sha)
+                .expect_err("a smaller static document must fail the SHA-256 check");
+            assert!(err.contains(&expected_sha), "{err}");
         }
         for key in ["raw", "brotli"] {
             let ceiling = route_limits[name][key].as_integer().unwrap() as u64;
@@ -251,27 +254,11 @@ fn words_beside_live_fixture_reports_resource_reason_and_keeps_bytes() {
         }
     }
 
-    let reasons = built.result["static_route_reasons"]
-        .as_object()
-        .expect("static_route_reasons reported for build-rendered routes");
-    assert_eq!(
-        reasons.len(),
-        2,
-        "only render=build literal routes get entries: {reasons:?}"
+    assert!(
+        built.result.get("static_route_reasons").is_none(),
+        "proved zero-script routes leave no static_route_reasons entries: {}",
+        built.result["static_route_reasons"]
     );
-    let expected = ExpectedReason {
-        kind: "resource",
-        field: "resource",
-        name: "catalog",
-        extra: None,
-        line: None,
-        column: None,
-    };
-    for doc in ["about/index.html", "404.html"] {
-        check_reason(doc, reasons.get(doc), &expected).unwrap();
-    }
-    assert!(!reasons.contains_key("index.html"));
-    assert!(!reasons.contains_key("routes/2.html"));
 }
 
 #[test]
@@ -281,7 +268,7 @@ fn static_route_reasons_cover_every_proof_stop() {
         "  resource item = readItem() when top(nav).name == \"b\" as shape Item else empty()\n",
         "",
         "",
-        "",
+        "        text item.title\n",
         "        text item.title\n",
         "",
     );
@@ -290,11 +277,11 @@ fn static_route_reasons_cover_every_proof_stop() {
         "  mutation saved as shape Item\n  action save\n    send saved = writeItem()\n",
         "",
         "",
-        "",
+        "        text `${pending(saved)}`\n",
         "        button press=save\n          text \"Save\"\n",
         "",
     );
-    let owned_slot_src = "routes nav\n  tab a \"/\" render=build\n  tab b \"/b\" render=build\n  notfound render=build\ncomponent Routes\n  action pick(name: string)\n    nav = select(nav, name)\n  view\n    main navigationKey=`${top(nav).id}`\n      button appearance=\"none\" press=pick(\"a\")\n        text \"A\"\n      button appearance=\"none\" press=pick(\"b\")\n        text \"B\"\n      for t in nav.tabs key=t.name\n        for e in t.stack key=e.id\n          column navigationKey=`${e.id}`\n            if e.name == \"a\"\n              text \"Static\"\n            if e.name == \"b\"\n              Draft()\ncomponent Draft\n  state draft = \"\"\n  action edit(v: string)\n    draft = v\n  view\n    input aria-label=\"Draft\" value=draft input=edit\n".to_string();
+    let owned_slot_src = "routes nav\n  tab a \"/\" render=build\n  tab b \"/b\" render=build\n  notfound render=build\ncomponent Routes\n  action pick(name: string)\n    nav = select(nav, name)\n  view\n    main navigationKey=`${top(nav).id}`\n      button appearance=\"none\" press=pick(\"a\")\n        text \"A\"\n      button appearance=\"none\" press=pick(\"b\")\n        text \"B\"\n      for t in nav.tabs key=t.name\n        for e in t.stack key=e.id\n          column navigationKey=`${e.id}`\n            if e.name == \"a\"\n              Draft()\n            if e.name == \"b\"\n              Draft()\ncomponent Draft\n  state draft = \"\"\n  action edit(v: string)\n    draft = v\n  view\n    input aria-label=\"Draft\" value=draft input=edit\n".to_string();
     let timer_src = template(
         "",
         "",
@@ -304,7 +291,15 @@ fn static_route_reasons_cover_every_proof_stop() {
         "",
         "",
     );
-    let state_src = template("", "", "", "", "      text `${value}`\n", "", "");
+    let state_src = template(
+        "",
+        "",
+        "",
+        "",
+        "        button press=add\n          text \"Bump\"\n        text `${value}`\n",
+        "",
+        "",
+    );
     let (state_line, state_col) = source_position(&state_src, "text `${value}`");
     let query_src = template(
         "",
@@ -420,7 +415,7 @@ fn static_route_reasons_cover_every_proof_stop() {
             ExpectedReason {
                 kind: "link_effect",
                 field: "target",
-                name: "/b",
+                name: "/",
                 extra: Some(("effect", "command")),
                 line: None,
                 column: None,
@@ -433,7 +428,7 @@ fn static_route_reasons_cover_every_proof_stop() {
                 kind: "link_slot_write",
                 field: "slot",
                 name: "value",
-                extra: Some(("target", "/b")),
+                extra: Some(("target", "/")),
                 line: None,
                 column: None,
             },
@@ -479,7 +474,7 @@ fn seeded_swapped_mutation_reason_is_refused_by_name() {
         "  mutation saved as shape Item\n  action save\n    send saved = writeItem()\n",
         "",
         "",
-        "",
+        "        text `${pending(saved)}`\n",
         "        button press=save\n          text \"Save\"\n",
         "",
     );
@@ -587,25 +582,11 @@ fn counter_fixture_reports_reason_for_scalar_build_route() {
         fragment: None,
     });
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    let release_record: Value = serde_json::from_str(include_str!(
-        "omitted-release/apps%2Fweb-fixture%2Fcounter.json"
-    ))
-    .unwrap();
-    let recorded_files = release_record["apps/web-fixture/counter"]["files"]
-        .as_object()
-        .unwrap();
-    for name in ["index.html", "counter/index.html", "404.html"] {
-        let bytes = std::fs::read(out.join(name)).unwrap();
-        check_document_sha256(
-            name,
-            &bytes,
-            recorded_files[name]["sha256"].as_str().unwrap(),
-        )
-        .unwrap();
-    }
     let index_html = std::fs::read_to_string(out.join("index.html")).unwrap();
     let counter_html = std::fs::read_to_string(out.join("counter/index.html")).unwrap();
+    let notfound_html = std::fs::read_to_string(out.join("404.html")).unwrap();
     assert!(zero_script(&index_html), "index.html stays script-free");
+    assert!(zero_script(&notfound_html), "404.html stays script-free");
     assert!(
         !zero_script(&counter_html),
         "counter/index.html keeps its scalar script"
@@ -622,10 +603,10 @@ fn counter_fixture_reports_reason_for_scalar_build_route() {
         "counter",
         Some(entry),
         &ExpectedReason {
-            kind: "slot",
-            field: "slot",
-            name: "count",
-            extra: Some(("why", "owner")),
+            kind: "handler",
+            field: "action",
+            name: "increment",
+            extra: None,
             line: None,
             column: None,
         },

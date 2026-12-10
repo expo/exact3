@@ -85,27 +85,27 @@ export function contract(f, state = {}) {
   ];
   const indent = rows => rows.map(row => '  ' + row);
   let content = inside;
-  if (placement === 'conditional') content = ['if shown == 1', ...indent(inside)];
-  if (placement === 'for') content = ['for row in [0] key=row', '  column', ...indent(indent(inside))];
+  if (placement === 'conditional') content = ['if shown == 1:', ...indent(inside)];
+  if (placement === 'for') content = ['for row in [0] key=row:', '  column:', ...indent(indent(inside))];
   if (placement === 'list-static') {
-    content = ['list virtualized=false listStyle="none"', ...indent(inside)];
+    content = ['list virtualized=false listStyle="none":', ...indent(inside)];
   }
   if (placement === 'list') {
-    content = ['list virtualized=false listStyle="none"', '  for row in [0] key=row',
-      '    column', ...indent(indent(indent(inside)))];
+    content = ['list virtualized=false listStyle="none":', '  for row in [0] key=row:',
+      '    column:', ...indent(indent(indent(inside)))];
   }
   if (placement === 'virtual') {
-    content = ['list virtualized=true estimated-item-height=160 height=240 overflow-y="auto"',
-      '  for row in [0] key=row', '    column height=160', ...indent(indent(indent(inside)))];
+    content = ['list virtualized=true estimated-item-height=160 height=240 overflow-y="auto":',
+      '  for row in [0] key=row:', '    column height=160:', ...indent(indent(indent(inside)))];
   }
   if (gate === 'fieldset' || gate === 'inert') {
-    content = [`column testId="gate"${gate === 'inert' ? ' inert=true' : ''}`, ...indent(content)];
+    content = [`column testId="gate"${gate === 'inert' ? ' inert=true' : ''}:`, ...indent(content)];
   }
-  if (routed) content = ['if top(nav).name == "home"', ...indent(content)];
+  if (routed) content = ['if top(nav).name == "home":', ...indent(content)];
   return [
-    ...(f.answer ? ['shape Answer', '  value: string', 'source read() as shape Answer', `  url ${literal(f.answer)}`, '  method "GET"'] : []),
-    ...(routed ? ['routes nav', '  home "/"', '    away "/away"'] : []),
-    'component App',
+    ...(f.answer ? ['type Answer = { value: string }', 'source read() -> Answer:', `  url ${literal(f.answer)}`, '  method "GET"'] : []),
+    ...(routed ? ['routes nav:', '  home "/":', '    away "/away"'] : []),
+    'component App:',
     `  state value = ${literal(state.value ?? start)}`,
     `  state count = ${state.count ?? 0}`,
     `  state seen = ${literal(state.seen ?? start)}`,
@@ -113,26 +113,26 @@ export function contract(f, state = {}) {
     '  state divisor = 0',
     ...(f.headMarker ? ['  state marker = ""'] : []),
     ...(f.answer ? ['  resource answer = read() as shape Answer else empty()'] : []),
-    `  action edit(v: ${type})`, '    value = v',
-    `  action observe(v: ${type})`, ...(f.changeResult === 'refuse' ? ['    value = v', '    count = 1 / divisor']
+    `  action edit(v: ${type}):`, '    value = v',
+    `  action observe(v: ${type}):`, ...(f.changeResult === 'refuse' ? ['    value = v', '    count = 1 / divisor']
       : f.changeResult === 'rewrite' ? [`    value = ${literal(start)}`]
       : reader === 'both' ? ['    seen = v'] : ['    value = v']),
-    '  action write', f.headMarker ? `    marker = ${literal(headMarker)}` : f.readerOnly ? '    count = count + 1' : `    value = ${literal(write)}`,
-    '  action bump', '    count = count + 1',
-    '  action refuse', ...(kind === 'text' ? [] : [`    value = ${literal(write)}`]), '    count = 1 / divisor',
-    '  action toggle', '    shown = 1 - shown',
-    ...(f.editorCase ? ['  action onKey(key: string)', '    count = count + 1'] : []),
-    '  view', `    column${f.editorCase ? ' keyup=onKey' : ''}`,
+    '  action write:', f.headMarker ? `    marker = ${literal(headMarker)}` : f.readerOnly ? '    count = count + 1' : `    value = ${literal(write)}`,
+    '  action bump:', '    count = count + 1',
+    '  action refuse:', ...(kind === 'text' ? [] : [`    value = ${literal(write)}`]), '    count = 1 / divisor',
+    '  action toggle:', '    shown = 1 - shown',
+    ...(f.editorCase ? ['  action onKey(key: string):', '    count = count + 1'] : []),
+    '  view:', `    column${f.editorCase ? ' keyup=onKey' : ''}:`,
     ...(f.headMarker ? ['      head title="Editor resource"', `      text ${literal(headMarker)} testId="head-marker"`, '      text marker testId="action-marker"'] : []),
     ...indent(indent(indent(content))),
     '      text `${value}` testId="accepted"',
     '      text `${shown}` testId="bound"',
-    '      button press=write testId="write"', '        text "Write"',
-    '      button press=bump testId="bump"', '        text "Count"',
+    '      button press=write testId="write":', '        text "Write"',
+    '      button press=bump testId="bump":', '        text "Count"',
     ...(f.answer ? ['      text answer.value testId="answer"'] : []),
-    '      button press=refuse testId="refuse"', '        text "Refuse"',
-    ...(placement === 'conditional' ? ['      button press=toggle testId="toggle"', '        text "Toggle"'] : []),
-    ...(routed ? ['      link href="/away" testId="away"', '        text "Away"'] : []),
+    '      button press=refuse testId="refuse":', '        text "Refuse"',
+    ...(placement === 'conditional' ? ['      button press=toggle testId="toggle":', '        text "Toggle"'] : []),
+    ...(routed ? ['      link href="/away" testId="away":', '        text "Away"'] : []),
   ].join('\n') + '\n';
 }
 

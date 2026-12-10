@@ -903,23 +903,30 @@ impl Parser<'_> {
                             arg.push(' ');
                             arg.push_str(&name);
                         }
-                        if let TokenKind::Number(n) = self.peek_kind().clone() {
-                            self.next();
-                            match self.peek_kind().clone() {
-                                TokenKind::Ident(unit) if unit == "s" || unit == "ms" => {
-                                    self.next();
-                                    arg.push_str(&format!(" {n}{unit}"));
-                                }
-                                other => {
-                                    return self.err(
-                                        "syntax-expected-step",
-                                        format!(
-                                            "expected `s` or `ms` after `clock held`'s bound {n}, found {}",
-                                            describe(&other)
-                                        ),
-                                    )
+                        match self.peek_kind().clone() {
+                            TokenKind::Unit(n, unit) if unit == "s" || unit == "ms" => {
+                                self.next();
+                                arg.push_str(&format!(" {n}{unit}"));
+                            }
+                            TokenKind::Number(n) => {
+                                self.next();
+                                match self.peek_kind().clone() {
+                                    TokenKind::Ident(unit) if unit == "s" || unit == "ms" => {
+                                        self.next();
+                                        arg.push_str(&format!(" {n}{unit}"));
+                                    }
+                                    other => {
+                                        return self.err(
+                                            "syntax-expected-step",
+                                            format!(
+                                                "expected `s` or `ms` after `clock held`'s bound {n}, found {}",
+                                                describe(&other)
+                                            ),
+                                        )
+                                    }
                                 }
                             }
+                            _ => {}
                         }
                         arg
                     }

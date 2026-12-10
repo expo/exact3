@@ -20,11 +20,11 @@ fn matrix_shape() -> Vec<[usize; 4]> {
 fn source(style: &str, cardless: bool) -> String {
     let entries = serde_json::to_string(&KEYED_ROWS).unwrap();
     let mut source = format!(
-        "component App\n  derive entries = {entries}\n  state presses = 0\n  action record\n    presses = presses + 1\n  view\n    column\n      scroll height=420\n",
+        "component App:\n  derive entries = {entries}\n  state presses = 0\n  action record:\n    presses = presses + 1\n  view:\n    column:\n      scroll height=420:\n",
     );
     writeln!(
         source,
-        "        list testId=\"grouped\" listStyle=\"{style}\""
+        "        list testId=\"grouped\" listStyle=\"{style}\":"
     )
     .unwrap();
     let surface = if cardless {
@@ -35,47 +35,47 @@ fn source(style: &str, cardless: bool) -> String {
     for header in [false, true] {
         for footer in [false, true] {
             for count in SECTION_ROWS {
-                writeln!(source, "          section{surface}").unwrap();
+                writeln!(source, "          section{surface}:").unwrap();
                 if header {
-                    source.push_str("            header\n              text \"Header\"\n");
+                    source.push_str("            header:\n              text \"Header\"\n");
                 }
                 for index in 0..count {
                     let tag = ["button press=record", "link href=\"#end\"", "row"][index % 3];
-                    writeln!(source, "            {tag} testId=\"row-{index}\"\n              text \"Row {index}\"").unwrap();
+                    writeln!(source, "            {tag} testId=\"row-{index}\":\n              text \"Row {index}\"").unwrap();
                 }
                 if footer {
-                    source.push_str("            footer\n              text \"Footer\"\n");
+                    source.push_str("            footer:\n              text \"Footer\"\n");
                 }
             }
         }
     }
-    writeln!(source, "          section{surface}").unwrap();
+    writeln!(source, "          section{surface}:").unwrap();
     source.push_str(
-        "            for entry in entries key=entry\n              row testId=`entry-${entry}`\n                text entry\n",
+        "            for entry in entries key=entry:\n              row testId=`entry-${entry}`:\n                text entry\n",
     );
     source
 }
 
 fn edges(hidden: usize) -> String {
     let mut source = String::from(
-        r#"component App
-  view
-    list listStyle="inset-grouped" testId="grouped"
-      section margin-top=7 margin-bottom=9
-        row testId="before" padding-left=23 border-bottom-color="tomato"
+        r#"component App:
+  view:
+    list listStyle="inset-grouped" testId="grouped":
+      section margin-top=7 margin-bottom=9:
+        row testId="before" padding-left=23 border-bottom-color="tomato":
           text "Before"
 "#,
     );
     for i in 0..hidden {
-        writeln!(source, "        row display=\"none\" testId=\"hide-{i}\"").unwrap();
+        writeln!(source, "        row display=\"none\" testId=\"hide-{i}\":").unwrap();
         source.push_str("          text \"Hidden\"\n");
     }
     source.push_str(
-        r#"        row testId="top" border-top-style="none" padding-left=23 border-bottom-color="tomato"
+        r#"        row testId="top" border-top-style="none" padding-left=23 border-bottom-color="tomato":
           text "Authored top"
-        row testId="bottom" border-bottom-style="none"
+        row testId="bottom" border-bottom-style="none":
           text "Authored bottom"
-        row testId="last"
+        row testId="last":
           text "[data-exact-grouped-row]"
 "#,
     );
@@ -190,23 +190,23 @@ fn grouped_list_browser_products() {
         }
         emit(
             format!("symbols-{development}"),
-            r#"component App
+            r#"component App:
   state presses = 0
-  action record
+  action record:
     presses = presses + 1
-  view
-    list listStyle="inset-grouped" testId="grouped"
-      section
-        button press=record testId="symbol-action"
+  view:
+    list listStyle="inset-grouped" testId="grouped":
+      section:
+        button press=record testId="symbol-action":
           image "symbol:add"
           text "First" testId="symbol-title"
-        button press=record gap=20 testId="spaced-action"
+        button press=record gap=20 testId="spaced-action":
           image "symbol:add"
           text "Spaced" testId="spaced-title"
-        row testId="sized"
+        row testId="sized":
           image "symbol:add" width=12 height=12
           text "Sized"
-        row testId="last"
+        row testId="last":
           text "Last"
 "#
             .into(),
@@ -215,20 +215,20 @@ fn grouped_list_browser_products() {
             format!("bound-gap-{development}"),
             with_resource(
                 &endpoint,
-                r#"component App
+                r#"component App:
   state wide = true
-  action change
+  action change:
     wide = false
-  view
-    column
-      button press=change
+  view:
+    column:
+      button press=change:
         text "Change gap"
-      list listStyle="inset-grouped"
-        section
-          row gap=(wide ? 20 : 8) testId="bound-action"
+      list listStyle="inset-grouped":
+        section:
+          row gap=(wide ? 20 : 8) testId="bound-action":
             image "symbol:add"
             text "Bound title" testId="bound-title"
-          row
+          row:
             text "Last"
 "#,
             ),
@@ -241,14 +241,14 @@ fn grouped_list_browser_products() {
         .unwrap();
         emit(
             format!("themed-gap-{development}"),
-            r#"component App
-  view
-    list listStyle="inset-grouped" -exact-mode="density=roomy"
-      section
-        row gap="space"
+            r#"component App:
+  view:
+    list listStyle="inset-grouped" -exact-mode="density=roomy":
+      section:
+        row gap="space":
           image "symbol:add"
           text "Themed title"
-        row
+        row:
           text "Last"
 "#
             .into(),
@@ -257,7 +257,7 @@ fn grouped_list_browser_products() {
         emit(format!("review-paint-{development}"), REVIEW_PAINT.into());
         emit(
             format!("replaced-{development}"),
-            REVIEW_PAINT.replace("        section\n", "        section\n          image \"/line-fixture.svg\" width=200 height=52 testId=\"replaced\"\n"),
+            REVIEW_PAINT.replace("        section:\n", "        section:\n          image \"/line-fixture.svg\" width=200 height=52 testId=\"replaced\"\n"),
         );
         for state in ["live", "shown", "hidden"] {
             emit(
@@ -272,7 +272,7 @@ fn grouped_list_browser_products() {
         emit(
             format!("routes-{development}"),
             format!(
-                "routes nav\n  home \"/\" render=build\n    detail \"/detail\" render=build\n{}",
+                "routes nav:\n  home \"/\" render=build:\n    detail \"/detail\" render=build\n{}",
                 with_resource(&endpoint, LIVE_ARM)
             ),
         );
@@ -284,13 +284,13 @@ fn grouped_list_browser_products() {
             emit(
                 format!("one-{grouped}-{development}"),
                 format!(
-                    r#"component App
-  view
-    list listStyle="{style}"
-      section
-        row
+                    r#"component App:
+  view:
+    list listStyle="{style}":
+      section:
+        row:
           text "First"
-        row
+        row:
           text "Last"
 "#
                 ),
@@ -357,23 +357,23 @@ fn live_source(endpoint: &str, grouped: bool, cold: Option<&[i32]>) -> String {
         };
         writeln!(
             source,
-            "\ncomponent App\n  derive feed = {rows}\n  view\n    column"
+            "\ncomponent App:\n  derive feed = {rows}\n  view:\n    column:"
         )
         .unwrap();
     } else {
         write!(
             source,
             r#"
-source entries() as shape Entry[]
+source entries() -> Entry[]:
   url "{endpoint}"
 
-component App
+component App:
   resource feed = entries() as shape Entry[] else empty()
-  action refreshRows
+  action refreshRows:
     refresh feed
-  view
-    column
-      button press=refreshRows testId="refresh"
+  view:
+    column:
+      button press=refreshRows testId="refresh":
         text "Refresh"
       text `${{pending(feed)}}` testId="pending"
       text `${{failed(feed)}}` testId="failed"
@@ -382,10 +382,10 @@ component App
         .unwrap();
     }
     format!(
-        r#"{source}      {list}
-        {card} testId="card-host"
-          for entry in feed key=entry.id
-            row testId=`entry-${{entry.id}}` role="listitem" aria-label=`Item ${{entry.id}}` display=(entry.hidden ? "none" : "flex")
+        r#"{source}      {list}:
+        {card} testId="card-host":
+          for entry in feed key=entry.id:
+            row testId=`entry-${{entry.id}}` role="listitem" aria-label=`Item ${{entry.id}}` display=(entry.hidden ? "none" : "flex"):
               text `Entry ${{entry.id}}`
 "#
     )
@@ -415,18 +415,17 @@ fn grouped_list_refuses_row_visibility_lowered_to_pointer_media() {
     let app = app(temp.path());
     for development in [false, true] {
         for (name, variable) in [
-            ("display", "        row display=(viewport.pointer == \"coarse\" ? \"none\" : \"flex\")\n          text \"Last\"\n"),
-            ("branch", "        if viewport.pointer != \"coarse\"\n          row\n            text \"Last\"\n"),
+            ("display", "        row display=(viewport.pointer == \"coarse\" ? \"none\" : \"flex\"):\n          text \"Last\"\n"),
+            ("branch", "        if viewport.pointer != \"coarse\":\n          row:\n            text \"Last\"\n"),
         ] {
             let source = format!(
-                r#"shape Window
-  pointer: string
-component App
+                r#"type Window = {{ pointer: string }}
+component App:
   resource viewport = exactViewport() as shape Window
-  view
-    list listStyle="inset-grouped"
-      section
-        row
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
           text "First"
 {variable}"#
             );
@@ -441,55 +440,55 @@ component App
     }
 }
 
-const METRIC: &str = r#"component App
+const METRIC: &str = r#"component App:
   state key = "-exact-grouped-row-inset"
-  action toggle
+  action toggle:
     key = "enabled"
-  view
-    column
-      button press=toggle testId="toggle"
+  view:
+    column:
+      button press=toggle testId="toggle":
         text "Enable"
-      list listStyle="inset-grouped"
-        section
-          button press=toggle disabled=(key == "-exact-grouped-row-inset") testId="subject"
+      list listStyle="inset-grouped":
+        section:
+          button press=toggle disabled=(key == "-exact-grouped-row-inset") testId="subject":
             text "Subject"
-          button press=toggle disabled=true testId="disabled"
+          button press=toggle disabled=true testId="disabled":
             text "Disabled"
-          button press=toggle testId="enabled"
+          button press=toggle testId="enabled":
             text "Enabled"
 "#;
 
-const LIVE_ARM: &str = r#"component App
+const LIVE_ARM: &str = r#"component App:
   state shown = false
-  action reveal
+  action reveal:
     shown = true
-  view
-    column
+  view:
+    column:
       text "Home"
-      if top(nav).name == "detail"
-        button press=reveal testId="reveal"
+      if top(nav).name == "detail":
+        button press=reveal testId="reveal":
           text "Reveal"
-        if shown
-          list listStyle="inset-grouped"
-            section
-              row testId="first"
+        if shown:
+          list listStyle="inset-grouped":
+            section:
+              row testId="first":
                 text "First"
-              row testId="last"
+              row testId="last":
                 text "Last"
 "#;
 
-const REVIEW_PAINT: &str = r#"component App
-  view
-    column position="relative" testId="containing"
-      list listStyle="inset-grouped" width=634 testId="grouped"
-        section
-          row width=200 height=52 position="relative" padding-left="10%" padding-bottom=7 testId="percentage"
+const REVIEW_PAINT: &str = r#"component App:
+  view:
+    column position="relative" testId="containing":
+      list listStyle="inset-grouped" width=634 testId="grouped":
+        section:
+          row width=200 height=52 position="relative" padding-left="10%" padding-bottom=7 testId="percentage":
             text "Percentage"
-          row width=200 height=52 direction="rtl" padding-right="10%" testId="right-to-left"
+          row width=200 height=52 direction="rtl" padding-right="10%" testId="right-to-left":
             text "Right to left"
-          row testId="static-row"
+          row testId="static-row":
             text "Positioned child" position="absolute" top=4 left=5 testId="positioned"
-          row testId="tail"
+          row testId="tail":
             text "Last"
 "#;
 
@@ -498,7 +497,7 @@ fn conditional(state: &str) -> String {
         "live" => (
             "state shown = true",
             "
-  action toggle
+  action toggle:
     shown = shown == false",
         ),
         "shown" => ("state shown = true", ""),
@@ -507,22 +506,22 @@ fn conditional(state: &str) -> String {
     };
     let press = if state == "live" { " press=toggle" } else { "" };
     format!(
-        r#"component App
+        r#"component App:
   {value}{action}
   state presses = 0
-  action record
+  action record:
     presses = presses + 1
-  view
-    column
-      button{press} testId="toggle"
+  view:
+    column:
+      button{press} testId="toggle":
         text "Toggle"
-      list listStyle="inset-grouped" testId="grouped"
-        section
-          button press=record testId="conditional"
-            if shown
+      list listStyle="inset-grouped" testId="grouped":
+        section:
+          button press=record testId="conditional":
+            if shown:
               image "symbol:add" testId="conditional-symbol"
             text "Title" testId="conditional-title"
-          row testId="last"
+          row testId="last":
             text "Last"
 "#
     )
@@ -536,13 +535,18 @@ fn list_free_release_route_keeps_its_bytes_and_development_can_open_detail() {
         let (route, detail) = if list {
             (
                 "    detail \"/detail\" render=build\n",
-                "      if top(nav).name == \"detail\"\n        list listStyle=\"inset-grouped\"\n          section\n            row\n              text \"First\"\n            row\n              text \"Last\"\n",
+                "      if top(nav).name == \"detail\":\n        list listStyle=\"inset-grouped\":\n          section:\n            row:\n              text \"First\"\n            row:\n              text \"Last\"\n",
             )
         } else {
             ("", "")
         };
+        let home = if list {
+            "  home \"/\" render=build:\n"
+        } else {
+            "  home \"/\" render=build\n"
+        };
         format!(
-            "routes nav\n  home \"/\" render=build\n{route}component App\n  view\n    main\n      text \"Home\"\n{detail}"
+            "routes nav:\n{home}{route}component App:\n  view:\n    main:\n      text \"Home\"\n{detail}"
         )
     };
     for development in [false, true] {
@@ -610,21 +614,21 @@ fn visible_display_choices_publish_inside_a_card() {
                 ("type Window = {\n  pointer: string,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window", "viewport.pointer == \"coarse\"")
             } else {
                 (
-                    "component App\n  state block = 0\n  action toggle\n    block = 1",
+                    "component App:\n  state block = 0\n  action toggle:\n    block = 1",
                     "block == 1",
                 )
             };
             let trigger = if pointer {
                 ""
             } else {
-                "      button press=toggle\n        text \"Toggle\"\n"
+                "      button press=toggle:\n        text \"Toggle\"\n"
             };
-            let mut source = format!("{declaration}\n  view\n    column\n{trigger}      list listStyle=\"inset-grouped\"\n        section\n          row\n            text \"First\"\n");
+            let mut source = format!("{declaration}\n  view:\n    column:\n{trigger}      list listStyle=\"inset-grouped\":\n        section:\n          row:\n            text \"First\"\n");
             for _ in 0..3 {
-                writeln!(source, "          row display=({condition} ? \"block\" : \"flex\")\n            text \"Visible\"").unwrap();
+                writeln!(source, "          row display=({condition} ? \"block\" : \"flex\"):\n            text \"Visible\"").unwrap();
             }
             source
-                .push_str("          row border-top-style=\"solid\"\n            text \"Last\"\n");
+                .push_str("          row border-top-style=\"solid\":\n            text \"Last\"\n");
             if !pointer {
                 source = with_resource("http://127.0.0.1:8080/rows", &source);
             }
@@ -640,18 +644,16 @@ fn visible_display_choices_publish_inside_a_card() {
 }
 
 fn with_resource(endpoint: &str, source: &str) -> String {
-    let body = source.strip_prefix("component App\n").unwrap();
-    let (declarations, view) = body.split_once("  view\n    column\n").unwrap();
+    let body = source.strip_prefix("component App:\n").unwrap();
+    let (declarations, view) = body.split_once("  view:\n    column:\n").unwrap();
     format!(
-        r#"shape GroupedEntry
-  id: number
-  hidden: bool
-source entries() as shape GroupedEntry[]
+        r#"type GroupedEntry = {{ id: number, hidden: bool }}
+source entries() -> GroupedEntry[]:
   url "{endpoint}/empty"
-component App
+component App:
   resource feed = entries() as shape GroupedEntry[] else empty()
-{declarations}  view
-    column
+{declarations}  view:
+    column:
       text `${{pending(feed)}}`
 {view}"#
     )

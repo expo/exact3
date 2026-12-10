@@ -21,20 +21,21 @@
 # writer in place of the row text writer: +3246 raw, +951 Brotli.
 # The request-chunk kernel records its queued control models at the handoff, so its address changes: raw +59, brotli +7.
 # The continuation is an ES module the boot imports by a bare specifier: raw -154, Brotli +75.
-"@continuation" = { raw = 33466, brotli = 10417 }
+# Re-measured after #228 and #256 (CSS hoisting, tx_opt, content-hashed assets).
+"@continuation" = { raw = 36633, brotli = 11344 }
 # The template is an ES module closed over the session through one context: raw +196, Brotli +62.
-"counter" = { raw = 8727, brotli = 1735 }
+"counter" = { raw = 7107, brotli = 1682 }
 # The template is an ES module closed over the session through one context: raw +178, Brotli +73.
-"docs" = { raw = 49498, brotli = 11335 }
+"docs" = { raw = 46586, brotli = 11212 }
 # The template is an ES module closed over the session through one context: raw +205, Brotli +61.
-"form" = { raw = 9559, brotli = 1951 }
+"form" = { raw = 7914, brotli = 1888 }
 # The template is an ES module closed over the session through one context: raw +235, Brotli +60.
-"live" = { raw = 9576, brotli = 1890 }
+"live" = { raw = 7917, brotli = 1825 }
 # The template is an ES module closed over the session through one context: raw +178, Brotli +61.
-"marketing" = { raw = 9193, brotli = 1856 }
+"marketing" = { raw = 7412, brotli = 1812 }
 # The template is an ES module closed over the session through one context: raw +178, Brotli +56.
-"notfound" = { raw = 8648, brotli = 1690 }
+"notfound" = { raw = 6860, brotli = 1635 }
 # The template is an ES module closed over the session through one context: raw +178, Brotli +52.
-"product" = { raw = 7740, brotli = 1611 }
+"product" = { raw = 6149, brotli = 1563 }
 # The template is an ES module closed over the session through one context: raw +160, Brotli +59.
-"products" = { raw = 7897, brotli = 1471 }
+"products" = { raw = 6108, brotli = 1388 }

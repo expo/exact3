@@ -253,38 +253,50 @@ impl Parser<'_> {
     }
 
     pub(super) fn stmt_if_kw(&mut self, action: Span, kw: &'static str) -> R<Stmt> {
-        let span = self.expect_word(kw)?;
-        let cond = self.expr()?;
-        let then = self.required_block_or_brace(span, kw, |p| p.stmt(action))?;
-        let mut otherwise = Vec::new();
-        if self.peek_past_newlines_is("elif") {
-            self.skip_newlines();
-            otherwise = vec![self.stmt_if_kw(action, "elif")?];
-        } else if self.peek_past_newlines_is("else") {
-            self.skip_newlines();
-            self.next();
-            if self.at_ident("if") {
-                return self.err(
-                    "syntax-legacy-else-if",
-                    "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
-                );
-            } else if self.at_punct("{") {
-                return self.err(
-                    "syntax-legacy-brace-block",
-                    "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1248): write `else:` with an indented block",
-                );
-            } else {
-                self.eat_block_colon();
-                self.after_else("if")?;
-                otherwise = self.required_block(span, "else", |p| p.stmt(action))?;
-            }
+        const MAX_STMT_DEPTH: usize = 64;
+        if self.stmt_depth >= MAX_STMT_DEPTH {
+            return self.err(
+                "syntax-statement-depth",
+                format!("statements nest more than {MAX_STMT_DEPTH} levels deep"),
+            );
         }
-        Ok(Stmt::If {
-            cond,
-            then,
-            otherwise,
-            span,
-        })
+        self.stmt_depth += 1;
+        let result = (|| {
+            let span = self.expect_word(kw)?;
+            let cond = self.expr()?;
+            let then = self.required_block_or_brace(span, kw, |q| q.stmt(action))?;
+            let mut otherwise = Vec::new();
+            if self.peek_past_newlines_is("elif") {
+                self.skip_newlines();
+                otherwise = vec![self.stmt_if_kw(action, "elif")?];
+            } else if self.peek_past_newlines_is("else") {
+                self.skip_newlines();
+                self.next();
+                if self.at_ident("if") {
+                    return self.err(
+                        "syntax-legacy-else-if",
+                        "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
+                    );
+                } else if self.at_punct("{") {
+                    return self.err(
+                        "syntax-legacy-brace-block",
+                        "braced `{ ... }` blocks were retired in Contract Slate v1 (LLP 1248): write `else:` with an indented block",
+                    );
+                } else {
+                    self.eat_block_colon();
+                    self.after_else("if")?;
+                    otherwise = self.required_block(span, "else", |q| q.stmt(action))?;
+                }
+            }
+            Ok(Stmt::If {
+                cond,
+                then,
+                otherwise,
+                span,
+            })
+        })();
+        self.stmt_depth -= 1;
+        result
     }
 
     /// Parse action `match` supporting both Option A′ indent and Option B `{ ... }`,

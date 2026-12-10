@@ -246,7 +246,7 @@ fn the_summary_preserves_enum_members_and_array_precedence() {
         ("enum<\"a\u{2029}b\">", r#""a\u2029b""#),
     ] {
         let source = format!(
-            "shape Item\n  id: string\n  kind: {field_type}\n\n\
+            "type Item = {{\n  id: string,\n  kind: {field_type},\n}}\n\n\
              component App\n  resource item = load() as shape Item\n  view\n    text \"hi\"\n"
         );
         let declaration = contract::typescript(&contract::compile(&source).unwrap()).unwrap();

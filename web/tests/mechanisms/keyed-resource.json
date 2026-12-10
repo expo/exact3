@@ -4,7 +4,7 @@
     "declarations": "  state ids@ = [\"a\"]\n  resource @ = get@(id) for id in ids@ as shape string\n  action refresh@\n    refresh @\n",
     "name": "keyed-resource",
     "post": "",
-    "pre": "source get@(id: string) as shape string\n  url \"https://matrix.example/rows/{id}\"\n",
+    "pre": "source get@(id: string) -> string:\n  url \"https://matrix.example/rows/{id}\"\n",
     "read": "text",
     "selection": "sources.rs:keyed",
     "value": "",

@@ -1,6 +1,6 @@
 //! Live HTML time and progress, on a seek clock with no app tasks.
-use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel_style::PropId;
 
 struct NoData;
@@ -184,11 +184,13 @@ fn datetime_edits_name_the_instant_and_the_wrong_tag() {
         .filter(|s| s.starts_with("datetime="))
     {
         contract::compile(&format!(
-            r#"shape Event
-  at: number
-shape Time
-  epochAtZero: number
-  utcOffset: number
+            r#"type Event = {{
+  at: number,
+}}
+type Time = {{
+  epochAtZero: number,
+  utcOffset: number,
+}}
 component App
   resource event = eventTime() as shape Event
   resource wall = exactTime() as shape Time

@@ -21,21 +21,21 @@ fn queued() -> String {
     );
     source = once(
         &source,
-        "  action remove(k: string)\n",
+        "  action remove(k: string):\n",
         concat!(
-            "  action two\n",
+            "  action two:\n",
             "    write paired = notes.add(Note(title=draft))\n",
             "    write notes.add(Note(title=\"second\"))\n",
-            "  action third\n",
+            "  action third:\n",
             "    write thirded = notes.add(Note(title=draft))\n",
-            "  action stray\n",
+            "  action stray:\n",
             "    write strayed = notes.put(Note(id=\"zz\", title=draft))\n",
-            "  action unstray\n",
+            "  action unstray:\n",
             "    write unstrayed = notes.remove(\"zz\")\n",
-            "  action both\n",
+            "  action both:\n",
             "    write left = notes.add(Note(title=draft))\n",
             "    write right = notes.add(Note(title=\"other\"))\n",
-            "  action remove(k: string)\n",
+            "  action remove(k: string):\n",
         ),
     );
     once(
@@ -600,8 +600,8 @@ fn known(rows: u8, draws: Draws) -> World {
     );
     source = once(
         &source,
-        "  action remove(k: string)\n",
-        "  action removeTyped\n    write notes.remove(draft)\n  action remove(k: string)\n",
+        "  action remove(k: string):\n",
+        "  action removeTyped:\n    write notes.remove(draft)\n  action remove(k: string):\n",
     );
     source = once(
         &source,

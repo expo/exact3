@@ -220,8 +220,8 @@ fn origin_notes_rows_survive_process_death_and_orderly_close() {
                 "    submitted = true\n    write added = notes.add",
             )
             .replace(
-                "      if current(notes)",
-                "      if submitted and not pending(added) and not failed(added)\n        text \"Saved\" testId=\"saved\"\n      if current(notes)",
+                "      if current(notes):",
+                "      if submitted && !pending(added) && !failed(added):\n        text \"Saved\" testId=\"saved\"\n      if current(notes):",
             );
         std::fs::write(contract, source).unwrap();
         let data = app.join(".exact/data");
@@ -552,7 +552,7 @@ fn an_origin_apps_ordinary_request_is_answered_and_an_add_still_commits() {
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
     let edits = [
         (
-            "component Notes\n",
+            "component Notes:\n",
             "source read() -> number:\n  url \"https://example.test/value\"\ncomponent Notes:\n  resource answer = read() as shape number else empty()\n",
         ),
         (
@@ -714,7 +714,7 @@ fn an_origin_sessions_records_name_the_apps_sources() {
         Handler::Action { name, at } if name == "add" => Some(at.clone()),
         _ => None,
     });
-    assert_eq!(add, Some(Some("app.contract:10:3".into())), "{turns:?}");
+    assert_eq!(add, Some(Some("app.contract:11:3".into())), "{turns:?}");
     let trace = client.call(Op::StyleTrace {
         target: "notes".into(),
         property: "height".into(),

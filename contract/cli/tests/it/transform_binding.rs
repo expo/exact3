@@ -1,6 +1,6 @@
 //! Fixed photo-transform authoring: IDREF, four geometry and six release numbers.
-use crate::exact_runner::{agent, DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{agent, DataError, DataSource, Runner};
 use exact_kernel_style::PropId;
 use exact_plan::{EventKind, Plan, Value};
 
@@ -980,7 +980,7 @@ fn shared_conditions_keep_transform_handles_exclusive_across_rows() {
     for choice in [
         transform_choice("on"),
         transform_choice("selected"),
-        transform_choice("not on or n > 0"),
+        transform_choice("!on || n > 0"),
         format!(
             "match choice\n  case some(value)\n{}  case none\n{}",
             indented(&indented(&handle("outer"))),
@@ -1138,7 +1138,7 @@ fn a_template_target_cannot_equal_a_shorter_literal_ancestor_id() {
 fn complementary_sibling_guards_keep_transform_targets_exclusive() {
     let first = indented(&photo("\"first\""));
     let second = indented(&photo("\"second\""));
-    for (a, b) in [("on", "not on"), ("not on", "on"), ("n == 1", "n != 1")] {
+    for (a, b) in [("on", "!on"), ("!on", "on"), ("n == 1", "n != 1")] {
         let src = ownership_source(&format!("if {a}\n{first}if {b}\n{second}"));
         assert!(owner_warnings(&src).is_empty(), "{src}");
     }

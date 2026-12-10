@@ -4,7 +4,7 @@
     "declarations": "  state box@ = Box@(value=1, other=9)\n  derive @ = box@.value\n  action edit@\n    box@ = Box@(value=box@.value, other=10)\n",
     "name": "field-derive",
     "post": "",
-    "pre": "shape Box@\n  value: number\n  other: number\n",
+    "pre": "type Box@ = { value: number, other: number }\n",
     "read": "text",
     "selection": "derive.rs:dependencies; bindings.rs:inputs",
     "value": "1",

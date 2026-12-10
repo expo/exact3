@@ -245,7 +245,7 @@ fn the_checker_reads_literal_sources_and_named_arguments() {
 #[test]
 fn a_hit_may_carry_a_rate_and_then_a_pan_after_its_group() {
     let shape = |extra: &str| {
-        format!("sound \"assets/kit/hat.wav\"\nshape Hit\n  src: string\n  at: number\n  gain: number\n  group: string\n{extra}fn noHits(): Hit[] = []\ncomponent A\n  state hits = noHits()\n  action go\n    playSounds(hits)\n  view\n    button \"go\" press=go\n")
+        format!("sound \"assets/kit/hat.wav\"\ntype Hit = {{\n  src: string,\n  at: number,\n  gain: number,\n  group: string,\n{extra}}}\nfn noHits() -> Hit[] = []\ncomponent A\n  state hits = noHits()\n  action go\n    playSounds(hits)\n  view\n    button \"go\" press=go\n")
     };
     let app = |extra: &str| {
         let dir = App::new(&[], "");

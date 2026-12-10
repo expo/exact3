@@ -5,8 +5,8 @@
   "message": "[lower-level-without-heading] `aria-level` on a `text` with no `role=\"heading\"` does not make a heading: a screen reader is not told it is one on any platform, it gets no heading style, and the iOS navigation bar does not take it for the screen's title. Write the role beside it: `text \"Results\" role=\"heading\" aria-level=2`",
   "range": {
     "file": "app.contract",
-    "start": 29,
-    "end": 33,
+    "start": 27,
+    "end": 31,
     "line": 3,
     "column": 5
   },

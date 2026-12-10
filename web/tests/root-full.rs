@@ -259,7 +259,7 @@ fn seeded_unbounded_cold_links_refuse_before_publication() {
     });
     assert_ne!(built.exit_code, 0);
     assert!(
-        built.findings[0].message.contains("64 URLs"),
+        built.findings[0].message.contains("512 URLs"),
         "{:?}",
         built.findings
     );

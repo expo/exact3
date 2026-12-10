@@ -437,8 +437,9 @@ fn wide_scheme_ink_publications() {
             .read_development(|snap, _, _| {
                 let node = snap.node(reader).unwrap();
                 let row = node.computed(exact_kernel_style::StyleId::TextColor);
-                let exact_kernel_style::RowValue::ColorValue(color @ exact_kernel_style::ColorValue::Wide(id)) =
-                    row
+                let exact_kernel_style::RowValue::ColorValue(
+                    color @ exact_kernel_style::ColorValue::Wide(id),
+                ) = row
                 else {
                     panic!("the engine must retain the colour spaces");
                 };

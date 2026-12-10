@@ -1,7 +1,7 @@
 {
   "order": 16,
   "row": {
-    "declarations": "  state @ = true\n  action flip@\n    @ = not @\n",
+    "declarations": "  state @ = true\n  action flip@\n    @ = !@\n",
     "name": "conditional-region",
     "post": "",
     "pre": "",

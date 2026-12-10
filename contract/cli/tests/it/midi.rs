@@ -120,7 +120,7 @@ fn reaching_midi_without_its_grant_warns_at_the_call() {
     )
     .unwrap();
     let said = grant("");
-    let [(5, message)] = &said[..] else {
+    let [(6, message)] = &said[..] else {
         panic!("{said:?}")
     };
     for part in [
@@ -131,7 +131,7 @@ fn reaching_midi_without_its_grant_warns_at_the_call() {
         assert!(message.contains(part), "{part}: {message}");
     }
     let said = grant("net.fetch https://x.test/\\ndevice.midi purpose.midi");
-    let [(5, message)] = &said[..] else {
+    let [(6, message)] = &said[..] else {
         panic!("{said:?}")
     };
     assert!(
@@ -151,7 +151,7 @@ fn reaching_midi_without_its_grant_warns_at_the_call() {
     assert!(grant("device.midi purpose.midi").is_empty());
     let said = grant("");
     assert!(
-        matches!(&said[..], [(5, m)] if m.contains("no file of the app's data module names it")),
+        matches!(&said[..], [(6, m)] if m.contains("no file of the app's data module names it")),
         "{said:?}"
     );
     // A grant built at run time cannot be read, so nothing is said.
@@ -171,7 +171,7 @@ fn reaching_midi_without_its_grant_warns_at_the_call() {
     // owed. Asking for access, sending to a named output, or reading
     // `state` reaches one.
     let silent = |send: &str, extra: &str, field: &str| {
-        let src = format!("shape Message\n  output: string\n  data: number[]\n  timeStamp: number\nshape M\n  {field}\ncomponent A\n  resource midi = exactMIDI() as shape M\n  action log\n    sendMIDI({send}, [144, 60, 100])\n{extra}  view\n    button \"Log\" press=log\n");
+        let src = format!("type Message = {{\n  output: string,\n  data: number[],\n  timeStamp: number,\n}}\ntype M = {{\n  {field},\n}}\ncomponent A\n  resource midi = exactMIDI() as shape M\n  action log\n    sendMIDI({send}, [144, 60, 100])\n{extra}  view\n    button \"Log\" press=log\n");
         std::fs::write(dir.join("app.contract"), src).unwrap();
         grant("").is_empty()
     };
@@ -203,7 +203,7 @@ impl exact_data_seam::DataSource for NoData {
 #[test]
 fn sent_messages_answer_their_own_fields_only() {
     let src = |extra: &str| {
-        format!("shape Message\n  output: string\n  data: number[]\n  timeStamp: number\n{extra}shape M\n  state: string\n  sent: Message[]\ncomponent A\n  resource m = exactMIDI() as shape M\n  view\n    text `${{m.sent.length}}`\n")
+        format!("type Message = {{\n  output: string,\n  data: number[],\n  timeStamp: number,\n{extra}}}\ntype M = {{\n  state: string,\n  sent: Message[],\n}}\ncomponent A\n  resource m = exactMIDI() as shape M\n  view\n    text `${{m.sent.length}}`\n")
     };
     contract::bake(contract::compile(&src("")).unwrap(), NoData).unwrap();
     match contract::bake(

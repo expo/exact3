@@ -4,25 +4,25 @@ use exact_engine_api::*;
 
 type CapturedClock = CoreEngine;
 
-const TIMER: &str = r#"component App
+const TIMER: &str = r#"component App:
   state identity = 1
   state count = 0
   state draft = "start"
   state visible = true
-  action add
+  action add:
     count = count + 1
-  action edit(v: string)
+  action edit(v: string):
     draft = v
-  action hide
+  action hide:
     visible = false
-  task tick when visible key=draft
+  task tick when visible key=draft:
     after(10, add)
-  view
-    column testId="root"
+  view:
+    column testId="root":
       input value=draft input=edit testId="field" aria-label="Draft"
-      button press=add testId="add"
+      button press=add testId="add":
         text "Add"
-      button press=hide testId="hide"
+      button press=hide testId="hide":
         text "Hide"
       text `${count}` testId="state"
 "#;
@@ -72,7 +72,7 @@ fn a_scroll_and_shown_selection_does_not_install_a_clock() {
     }
 
     let source = format!(
-        "{SOURCE}      scroll overflow=\"auto\" width=64 height=32 testId=\"scroll\"\n        text \"On screen\"\n"
+        "{SOURCE}      scroll overflow=\"auto\" width=64 height=32 testId=\"scroll\":\n        text \"On screen\"\n"
     );
     let engine = captured::<false, true>(&source, 7);
     let mut d = Drive::new(engine);
@@ -108,7 +108,7 @@ fn a_scroll_and_shown_selection_does_not_install_a_clock() {
 #[test]
 fn a_selected_wake_and_scroll_keep_their_queue_order() {
     let source = format!(
-        "{TIMER}      scroll overflow=\"auto\" width=64 height=32 testId=\"scroll\"\n        text \"On screen\"\n"
+        "{TIMER}      scroll overflow=\"auto\" width=64 height=32 testId=\"scroll\":\n        text \"On screen\"\n"
     );
     for wake_first in [false, true] {
         let engine = captured::<true, true>(&source, 7);
@@ -298,11 +298,11 @@ fn completion_clock_refuses_aliased_reopen_and_consumes_each_repeating_arm_once(
 #[test]
 fn completion_clock_refuses_earlier_later_equal_and_cancelled_rearms() {
     let timer = TIMER.replace(
-        "  task tick when visible key=draft
+        "  task tick when visible key=draft:
     after(10, add)",
-        r#"  task base when visible key=draft
+        r#"  task base when visible key=draft:
     after(20, add)
-  task earlier when visible and draft == "early"
+  task earlier when visible && draft == "early":
     after(10, add)"#,
     );
     let mut d = Drive::new(captured::<true, false>(&timer, 7));
@@ -470,9 +470,9 @@ pub(super) fn completion_explorer_restored_timer_instance_alias() {
 #[test]
 fn completion_clock_refuses_an_arm_cancelled_by_a_viewport_commit() {
     let timer = TIMER.replace(
-        "component App",
-        "shape Window\n  width: number\n\ncomponent App\n  resource viewport = exactViewport() as shape Window",
-    ).replace("when visible key=draft", "when viewport.width < 400 key=draft");
+        "component App:",
+        "type Window = {\n  width: number,\n}\n\ncomponent App:\n  resource viewport = exactViewport() as shape Window",
+    ).replace("when visible key=draft:", "when viewport.width < 400 key=draft:");
     fn check(timer: &str, resize: impl Fn(&mut CapturedClock, Viewport) -> Verdict) {
         let mut d = Drive::new(captured::<true, false>(timer, 7));
         let old = d.e.armed_deadline().unwrap();

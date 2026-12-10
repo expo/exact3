@@ -1,8 +1,8 @@
 mod support;
 
 use exact_core_engine::{CoreEngine, HostInputs};
-use exact_engine_api::*;
 use exact_core_route::canonical_url;
+use exact_engine_api::*;
 use exact_location::Reason;
 use exact_plan::Plan;
 use std::path::Path;
@@ -57,7 +57,7 @@ fn unused_query_table_costs_hello_no_plan_bytes() {
     assert!(format!("{:?}", Plan::default()).contains("query_params: []"));
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     assert!(hello_bytes(&plan.encode()));
-    assert_eq!(plan.encode().len(), 442);
+    assert_eq!(plan.encode().len(), 257);
     assert!(plan.query_params.is_empty());
     assert!(exact_core_link::admit(&plan).unwrap().missing.is_empty());
     assert!(plan.router.is_none());
@@ -227,7 +227,7 @@ fn seeded_declared_key_dropped_from_canonical_spelling_is_refused() {
     assert!(!same_query_result(&plan, raw, &Ok("/products".into())));
 }
 fn hello_bytes(bytes: &[u8]) -> bool {
-    bytes.len() <= 442
+    bytes.len() <= 257
 }
 #[test]
 fn seeded_unused_query_table_growth_is_refused() {

@@ -4,7 +4,7 @@
     "declarations": "  resource @ = get@(1) when false as shape string[] else empty()\n",
     "name": "source-request",
     "post": "",
-    "pre": "source get@(n: number) as shape string[]\n  url \"https://matrix.example/rows/{n}\"\n  method \"POST\"\n  header \"X-Mode\" \"matrix\"\n  body json\n  pointer \"/rows\"\n",
+    "pre": "source get@(n: number) -> string[]:\n  url \"https://matrix.example/rows/{n}\"\n  method \"POST\"\n  header \"X-Mode\" \"matrix\"\n  body json\n  pointer \"/rows\"\n",
     "read": "text",
     "selection": "sources.rs:request_helpers; sources.rs:request(pointer,headers,body)",
     "value": "",

@@ -656,6 +656,7 @@ mod tests {
             for fail in [false, true] {
                 for eager in [false, true] {
                     let mut live = Live::default();
+                    live.stale = size;
                     for id in 0..size {
                         live.order.push(id);
                         live.by_id.push(Some(Member {
@@ -671,7 +672,7 @@ mod tests {
                     } else {
                         Ok(Value::Number(42.))
                     };
-                    reply.add(&live, size / 2, value);
+                    reply.add(&live, size / 2, value, 0);
                     if eager {
                         let _ = reply.aggregate(&live);
                     }

@@ -100,13 +100,14 @@ fn seeded_restore_that_keeps_the_stamp_accepts_the_abandoned_reply() {
 fn requests(count: usize, seed: Option<GenerationSeed>) -> exact_core_engine::Compiled {
     use std::fmt::Write;
     let mut source = r#"
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-source load(id: string) as shape Item[]
+source load(id: string) -> Item[]:
   url "https://fixture.example/{id}"
 
-component App
+component App:
 "#
     .to_owned();
     for i in 0..count {
@@ -116,11 +117,11 @@ component App
         )
         .unwrap();
     }
-    source.push_str("  view\n    column\n");
+    source.push_str("  view:\n    column:\n");
     for i in 0..count {
         writeln!(
             source,
-            "      for item in items{i} key=item.title\n        text item.title"
+            "      for item in items{i} key=item.title:\n        text item.title"
         )
         .unwrap();
     }

@@ -508,21 +508,21 @@ fn child_derive_dags_and_long_derive_chains_fit_a_small_stack() {
 #[test]
 fn deep_types_statements_and_test_json_fit_a_small_stack() {
     let deep_lists = format!(
-        "shape S\n  x: string{}\ncomponent App\n  view\n    text \"x\"\n",
+        "type S = {{\n  x: string{},\n}}\ncomponent App\n  view\n    text \"x\"\n",
         "[]".repeat(20_000)
     );
     let deep_options = format!(
-        "shape S\n  x: {}string{}\ncomponent App\n  view\n    text \"x\"\n",
+        "type S = {{\n  x: {}string{},\n}}\ncomponent App\n  view\n    text \"x\"\n",
         "option<".repeat(3_000),
         ">".repeat(3_000)
     );
     let deep_retired_lists = format!(
-        "shape S\n  x: {}string{}\ncomponent App\n  view\n    text \"x\"\n",
+        "type S = {{\n  x: {}string{},\n}}\ncomponent App\n  view\n    text \"x\"\n",
         "list<".repeat(3_000),
         ">".repeat(3_000)
     );
     let combined_type = format!(
-        "shape S\n  x: option<string{}>{}\ncomponent App\n  view\n    text \"x\"\n",
+        "type S = {{\n  x: option<string{}>{},\n}}\ncomponent App\n  view\n    text \"x\"\n",
         "[]".repeat(65),
         "[]".repeat(65)
     );
@@ -531,7 +531,7 @@ fn deep_types_statements_and_test_json_fit_a_small_stack() {
             "component App\n  state n = 0\n  action run\n    if n == 0\n      n = 1\n",
         );
         for i in 1..branches {
-            s.push_str(&format!("    else if n == {i}\n      n = {}\n", i + 1));
+            s.push_str(&format!("    elif n == {i}\n      n = {}\n", i + 1));
         }
         s.push_str("  view\n    text `${n}`\n");
         s
@@ -562,11 +562,11 @@ fn deep_types_statements_and_test_json_fit_a_small_stack() {
         s
     };
     let max_type_lists = format!(
-        "shape S\n  x: string{}\ncomponent App\n  view\n    text \"x\"\n",
+        "type S = {{\n  x: string{},\n}}\ncomponent App\n  view\n    text \"x\"\n",
         "[]".repeat(128)
     );
     let over_type_lists = format!(
-        "shape S\n  x: string{}\ncomponent App\n  view\n    text \"x\"\n",
+        "type S = {{\n  x: string{},\n}}\ncomponent App\n  view\n    text \"x\"\n",
         "[]".repeat(129)
     );
     assert_small_stack(vec![

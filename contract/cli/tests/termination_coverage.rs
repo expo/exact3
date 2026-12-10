@@ -59,7 +59,7 @@ fn admitted_list_maxima_cover_each_body_input_and_operation() {
         (
             "action over function result",
             format!(
-                "fn pass(xs: number[MAX]): number[MAX] = xs\n{}",
+                "fn pass(xs: number[MAX]) -> number[MAX] = xs\n{}",
                 action(STATE, "pass(items).map(n => n).length")
             ),
             true,
@@ -475,7 +475,7 @@ component Rows:
         assert!(build(&["--entry", "bounds", "--errors-only"], true).is_empty());
         assert_eq!(fs::read(&output).unwrap(), entry);
         assert_eq!(main.len(), 1, "{main:?}");
-        assert_eq!(main[0]["line"], 19);
+        assert_eq!(main[0]["line"], 20);
         assert_eq!(main[0]["file"], source.to_str().unwrap());
         let [warning] = warnings.as_slice() else {
             panic!("expected one widget warning: {warnings:?}")

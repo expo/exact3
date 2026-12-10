@@ -96,17 +96,17 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
                     .is_some_and(|(_, subject)| subject.starts_with(&format!("`{name}`;")))
         }
         "type-unknown-name" => {
-            (member || declared(&["fn", "source", "shape", "routes"]))
+            (member || declared(&["fn", "source", "shape", "type", "routes"]))
                 && message.starts_with(&format!("unknown name `{name}`"))
         }
         "type-unknown" => {
-            declared(&["shape"]) && message.starts_with(&format!("unknown type `{name}`"))
+            declared(&["shape", "type"]) && message.starts_with(&format!("unknown type `{name}`"))
         }
         "syntax-unknown-component" | "type-unknown-component" | "analyze-unknown-component" => {
             declared(&["component"]) && message.starts_with(&format!("unknown component `{name}`"))
         }
         "type-unknown-function" => {
-            (callable || declared(&["shape"]))
+            (callable || declared(&["shape", "type"]))
                 && message.starts_with(&format!("`{name}` is not in the stdlib roster"))
                 || callable
                     && (message == &format!("declare `routes` to use `{name}`")
@@ -157,7 +157,9 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
         "type-argument" => {
             name == "path"
                 && declared(&["fn"])
-                && message.starts_with("`path()` expects a string, number, or `Id<T>`, given `")
+                && (message.starts_with("`path()` expects a string, number, or `Id<T>`, given `")
+                    || message
+                        .starts_with("`path()` expects a string, number, bool, enum, or `Id<T>`, given `"))
                 || callable
                     && message.starts_with("argument ")
                     && message.contains(&format!(" of `{name}` expects "))

@@ -205,9 +205,9 @@ component App:
         assert_eq!(matched["verdict"], "pass", "{host:?}: {matched}");
         checkpoints.push(matched["result"]["checkpoint"].clone());
     }
-    let fields = "  first: string\n  last: string";
+    let fields = "  first: string,\n  last: string,";
     assert_eq!(original.matches(fields).count(), 1);
-    let edited = original.replace(fields, "  last: string\n  first: string");
+    let edited = original.replace(fields, "  last: string,\n  first: string,");
     std::fs::write(&source, edited).unwrap();
     for &host in hosts {
         let answer = run(

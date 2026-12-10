@@ -186,7 +186,7 @@ fn declared_split_regression_publication() {
         "list-press" => LIST_PRESS.to_owned(),
         "viewport" => law(8, false, true).replacen(
             "component App\n",
-            "shape Window\n  width: number\ncomponent App\n  resource viewport = exactViewport() as shape Window\n",
+            "type Window = { width: number }\ncomponent App\n  resource viewport = exactViewport() as shape Window\n",
             1,
         ).replace("text \"Other\"", "text `${viewport.width}`"),
         _ => panic!("unknown split fixture {name}"),

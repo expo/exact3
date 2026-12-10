@@ -3,8 +3,8 @@
 //! that a row's derived string is formatted again only when what it reads
 //! changes.
 
-use crate::exact_runner::{DataError, DataSource, Runner, RunnerError};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner, RunnerError};
 use exact_kernel_style::PropValue;
 use exact_plan::{Items, Plan, Value};
 use std::path::Path;
@@ -131,18 +131,25 @@ fn a_rows_points_are_formatted_again_only_when_what_they_read_changes() {
     for src in [
         corpus("lists.contract"),
         // The same row in a virtualized list: the collection's path.
-        corpus("lists.contract").replace(
-            "      for c in coins key=c.id\n",
-            "      list virtualized=true estimated-item-height=32 height=400\n        for c in coins key=c.id\n",
-        )
-        .replace("\n        row testId", "\n          row testId")
-        .replace("\n          text c.id", "\n            text c.id")
-        .replace("\n          text (c.flash", "\n            text (c.flash")
-        .replace("\n          text c.tags", "\n            text c.tags")
-        .replace("\n          svg ", "\n            svg ")
-        .replace("\n            polyline", "\n              polyline"),
+        corpus("lists.contract")
+            .replace(
+                "      for c in coins key=c.id:\n",
+                "      list virtualized=true estimated-item-height=32 height=400:\n        for c in coins key=c.id:\n",
+            )
+            .replace("\n        row testId", "\n          row testId")
+            .replace("\n          text c.id", "\n            text c.id")
+            .replace("\n          text (c.flash", "\n            text (c.flash")
+            .replace("\n          text c.tags", "\n            text c.tags")
+            .replace("\n          svg ", "\n            svg ")
+            .replace("\n            polyline", "\n              polyline")
+            .replace("\n              testId=`chart", "\n                testId=`chart")
+            .replace("\n              fill=\"none\"", "\n                fill=\"none\"")
+            .replace(
+                "\n              stroke=\"currentcolor\"",
+                "\n                stroke=\"currentcolor\"",
+            ),
     ] {
-        assert!(!src.contains("virtualized") || src.contains("list virtualized=true estimated-item-height=32 height=400\n        for c in coins key=c.id\n          row"));
+        assert!(!src.contains("virtualized") || src.contains("list virtualized=true estimated-item-height=32 height=400:\n        for c in coins key=c.id:\n          row"));
         let mut r = boot(&src);
         let before = prop(&r, "chart-b", "points");
         // Each tick gives a new list, so the one root binding that reads it
@@ -234,7 +241,7 @@ component A:
 fn an_arrow_is_only_a_callback_and_the_types_hold() {
     let refused = |body: &str, id: &str| {
         let src = format!(
-            "shape S\n  n: number\ncomponent A\n  resource xs = xs() as shape S[]\n  state ns = 0\n  view\n    text {body}\n"
+            "type S = {{\n  n: number,\n}}\ncomponent A\n  resource xs = xs() as shape S[]\n  state ns = 0\n  view\n    text {body}\n"
         );
         let Err(e) = contract::compile(&src) else {
             panic!("{body} compiled")
@@ -269,8 +276,8 @@ fn an_arrow_is_only_a_callback_and_the_types_hold() {
     // A method call is the built-in, so a `fn`, shape or action of its name is
     // refused rather than called (LLP 1116.016 D2), in a template too.
     for src in [
-        "fn trim(s: string): string = s\ncomponent A\n  state s = \" a \"\n  view\n    text s.trim()\n",
-        "fn length(s: string): number = 0\ncomponent A\n  state s = \"a\"\n  view\n    text `${s.length}`\n",
+        "fn trim(s: string) -> string = s\ncomponent A\n  state s = \" a \"\n  view\n    text s.trim()\n",
+        "fn length(s: string) -> number = 0\ncomponent A\n  state s = \"a\"\n  view\n    text `${s.length}`\n",
         "component A\n  state xs = [1]\n  state n = 0\n  action filter(k: number)\n    n = k\n  view\n    text xs.filter(x => x > 0).length.toString()\n",
     ] {
         let e = contract::compile(src).unwrap_err();
@@ -462,7 +469,7 @@ component A:
         ("rows.sortBy(r => r.n)", "syntax-method-call"),
     ] {
         let src = format!(
-            "shape Row\n  n: number\ncomponent A\n  state rows = [Row(n=1)]\n  state dir = \"asc\"\n  view\n    text {body}.length.toString()\n"
+            "type Row = {{\n  n: number,\n}}\ncomponent A\n  state rows = [Row(n=1)]\n  state dir = \"asc\"\n  view\n    text {body}.length.toString()\n"
         );
         let e = contract::compile(&src).unwrap_err();
         assert_eq!(e.id, id, "{body}: {e}");
@@ -787,7 +794,7 @@ component Child:
 fn the_webs_list_idioms_are_refused_with_their_fix() {
     let refused = |line: &str, id: &str, fix: &str| {
         let src = format!(
-            "shape S\n  name: string\n  n: number\ncomponent A\n  resource xs = xs() as shape S[]\n  view\n    column\n      {line}\n"
+            "type S = {{\n  name: string,\n  n: number,\n}}\ncomponent A\n  resource xs = xs() as shape S[]\n  view\n    column\n      {line}\n"
         );
         let Err(e) = contract::compile(&src) else {
             panic!("{line} compiled")
@@ -806,7 +813,7 @@ fn the_webs_list_idioms_are_refused_with_their_fix() {
         "text (1.5).toFixed(2)",
     ] {
         let src = format!(
-            "shape S\n  name: string\n  n: number\ncomponent A\n  resource xs = xs() as shape S[]\n  view\n    column\n      {line}\n"
+            "type S = {{\n  name: string,\n  n: number,\n}}\ncomponent A\n  resource xs = xs() as shape S[]\n  view\n    column\n      {line}\n"
         );
         if let Err(e) = contract::compile(&src) {
             panic!("{line}: {e}")
@@ -844,11 +851,11 @@ fn the_webs_list_idioms_are_refused_with_their_fix() {
     );
     // 2. Refused neighbours, as functions and as methods.
     // Note: `.some(pred)`, `.find(pred)`, and `.every(pred)` methods are admitted by
-    // LLP 1218.000 D2/D6; free calls and `reduce`/`sort` remain refused.
+    // LLP 1218.000 D2/D6; free `some(xs, ...)` and `reduce`/`sort` remain refused.
     refused(
         "text (some(xs, x => x.n)).length.toString()",
         "syntax-refused-idiom",
-        "compute it in the data source",
+        "xs.some(x => ...)",
     );
     for f in ["reduce", "sort"] {
         refused(
@@ -862,13 +869,6 @@ fn the_webs_list_idioms_are_refused_with_their_fix() {
             "in the data source",
         );
     }
-    for f in ["find", "every"] {
-        refused(
-            &format!("text ({f}(xs, x => x.n)).toString()"),
-            "type-refused-idiom",
-            "in the data source",
-        );
-    }
     // A comparator sort names the key sort (LLP 1116.016 §5).
     for line in [
         "text xs.sort((a, b) => a.n - b.n).length.toString()",
@@ -876,7 +876,7 @@ fn the_webs_list_idioms_are_refused_with_their_fix() {
     ] {
         refused(line, "syntax-method-call", "`sortBy(xs, x => x.name)`");
     }
-    // The four with a composition in the roster name it.
+    // Refused list idioms with a composition in the roster name it.
     // (`some(…)` is the parser's: `some(x)` also makes an option.)
     for (f, id, instead) in [
         (
@@ -884,17 +884,7 @@ fn the_webs_list_idioms_are_refused_with_their_fix() {
             "type-refused-idiom",
             "xs.map(x => …).indexOf(true)",
         ),
-        ("find", "type-refused-idiom", "first(xs.filter(x => …))"),
-        (
-            "some",
-            "syntax-refused-idiom",
-            "xs.map(x => …).includes(true)",
-        ),
-        (
-            "every",
-            "type-refused-idiom",
-            "not xs.map(x => …).includes(false)",
-        ),
+        ("some", "syntax-refused-idiom", "xs.some(x => ...)"),
         ("flatMap", "type-refused-idiom", "xs.map(x => …).flat()"),
     ] {
         refused(&format!("text ({f}(xs, x => x.n)).toString()"), id, instead);
@@ -1091,22 +1081,22 @@ fn an_empty_list_nothing_types_is_refused_where_it_is_written() {
     for (src, line, col) in [
         (
             "type C = {\n  id: string,\n}\ncomponent A:\n  mutation changed as shape C[]\n  action tick:\n    send changed = tick([])\n  view:\n    text \"a\"\n",
-            6,
+            7,
             25,
         ),
         (
             "type C = {\n  id: string,\n}\ncomponent A:\n  resource xs = src([]) as shape C[]\n  view:\n    text `${xs.length}`\n",
-            4,
+            5,
             21,
         ),
         (
             "type C = {\n  id: string,\n}\ncomponent A:\n  resource xs = src(none) as shape C[]\n  view:\n    text `${xs.length}`\n",
-            4,
+            5,
             21,
         ),
         (
             "type C = {\n  id: string,\n}\ncomponent A:\n  resource xs = src(1) as shape C[] else src([])\n  view:\n    text `${xs.length}`\n",
-            4,
+            5,
             46,
         ),
         // `for` over `[]` has nothing to type its item.
@@ -1203,7 +1193,7 @@ fn a_list_the_screen_keeps_is_built_in_contract() {
 fn concat_slice_and_includes_are_typed() {
     let refused = |expr: &str, id: &str, says: &str| {
         let src = format!(
-            "shape R\n  id: string\ncomponent A\n  resource rs = rs() as shape R[]\n  state xs = [1, 2]\n  state ws = [\"a\"]\n  view\n    text ({expr}).toString()\n"
+            "type R = {{\n  id: string,\n}}\ncomponent A\n  resource rs = rs() as shape R[]\n  state xs = [1, 2]\n  state ws = [\"a\"]\n  view\n    text ({expr}).toString()\n"
         );
         let e = contract::compile(&src).unwrap_err();
         assert_eq!(e.id, id, "{expr}: {e}");

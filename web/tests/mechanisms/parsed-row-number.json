@@ -4,7 +4,7 @@
     "declarations": "  state @ = [Number@(price=\"12\")]\n  action edit@\n    @ = [Number@(price=\"24\")]\n",
     "name": "parsed-row-number",
     "post": "",
-    "pre": "shape Number@\n  price: string\n",
+    "pre": "type Number@ = { price: string }\n",
     "read": "text",
     "selection": "expr.rs:call(ParseNumber); number_rows.rs:wire",
     "value": "12",

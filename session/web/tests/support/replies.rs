@@ -63,7 +63,7 @@ fn frames(client: &Client, host: &str) -> [Value; 4] {
                 headers: work.headers,
                 body: work.body,
                 forced: work.forced,
-                cacheable: work.cacheable,
+                cacheable: false,
             })
             .collect::<Vec<_>>());
         frame

@@ -175,7 +175,7 @@ fn a_run_whose_close_drops_a_reply_passes_and_says_so() {
 fn trapping(app: &Path) {
     let contract = app.join("app.contract");
     let source = std::fs::read_to_string(&contract).unwrap();
-    let anchor = "component Products\n  view\n    column\n";
+    let anchor = "component Products:\n  view:\n    column:\n";
     assert_eq!(source.matches(anchor).count(), 1, "the trap's anchor");
     let trap = "component Products:\n  state zero = 0\n  view:\n    column:\n      if !pending(items):\n        for i in range(1 / zero) key=i:\n          text \"never\"\n";
     std::fs::write(&contract, source.replace(anchor, trap)).unwrap();

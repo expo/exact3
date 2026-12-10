@@ -56,7 +56,7 @@ pub fn source(
         "    view\n      text seen testId=\"seen\"\n      button \"more\" press=more testId=\"more\"\n      view\n        for n in range(count) key=n\n          Row(n=n)\n        if seen == \"never\"\n          text \"beside\"\n"
     };
     format!(
-        "shape Pair\n  n: number\n\ncomponent App\n  state count = {start}\n  state seen = \"kept\"\n  action more\n    seen = `moved ${{count}}`\n    count = count + {step}\n  view\n{view}\ncomponent Row\n  props\n    n: number\n  state before = n + 1\n  state held = {init}\n  view\n    text `row {shown} ${{before}}` testId=`row-${{n}}`\n"
+        "type Pair = {{\n  n: number,\n}}\n\ncomponent App:\n  state count = {start}\n  state seen = \"kept\"\n  action more:\n    seen = `moved ${{count}}`\n    count = count + {step}\n  view:\n{view}\ncomponent Row:\n  props:\n    n: number\n  state before = n + 1\n  state held = {init}\n  view:\n    text `row {shown} ${{before}}` testId=`row-${{n}}`\n"
     )
 }
 

@@ -30,8 +30,8 @@ fn unwritten_child_lengths_keep_their_publications() {
 #[test]
 fn sheet_stops_publish_from_a_root_mounted_child() {
     let source = SHEET.replace(
-        "component Sheet\n",
-        "component Root\n  view\n    Sheet()\n\ncomponent Sheet\n",
+        "component Sheet:\n",
+        "component Root:\n  view:\n    Sheet()\n\ncomponent Sheet:\n",
     );
     for development in [false, true] {
         let (dir, result) = publish(&source, development);
@@ -78,11 +78,11 @@ fn pixel_row_heights_set_the_cold_rail_and_window() {
 
 fn windowed_list(port: &str, row: &str, development: bool) -> String {
     let source = format!(
-        r#"component Dimensions
-  view
-    column testId="holder"
-      list listStyle="none" virtualized=true height="{port}"
-        for row in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] key=row
+        r#"component Dimensions:
+  view:
+    column testId="holder":
+      list listStyle="none" virtualized=true height="{port}":
+        for row in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] key=row:
           box testId="window-row" height={row}
 "#
     );
@@ -119,8 +119,8 @@ pub(super) fn option_lengths() -> impl Iterator<Item = (String, String)> {
             };
             let (refuse, button) = if kind == "trapping" {
                 (
-                    "  action refuse\n    count = 0 - 1\n",
-                    "      button press=refuse testId=\"refuse\"\n        text \"Refuse\"\n      text `${count}` testId=\"count\"\n",
+                    "  action refuse:\n    count = 0 - 1\n",
+                    "      button press=refuse testId=\"refuse\":\n        text \"Refuse\"\n      text `${count}` testId=\"count\"\n",
                 )
             } else {
                 ("", "")
@@ -128,13 +128,13 @@ pub(super) fn option_lengths() -> impl Iterator<Item = (String, String)> {
             (
                 format!("option-{kind}-{selected}"),
                 format!(
-                    r#"component Dimensions
+                    r#"component Dimensions:
   state count = {selected}
-{declaration}  action toggle
+{declaration}  action toggle:
     count = 1 - count
-{refuse}  view
-    column testId="holder"
-      button press=toggle testId="toggle"
+{refuse}  view:
+    column testId="holder":
+      button press=toggle testId="toggle":
         text "Toggle"
 {button}      box testId="length" width={width}
 "#

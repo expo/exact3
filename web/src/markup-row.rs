@@ -73,6 +73,11 @@ impl Readers {
                 }
                 Err(reason) => {
                     let diag = *refusal(site, &reason, map, app);
+                    if crate::active::depends(plan, text.expr)
+                        || !crate::static_pages::has_static_pages(plan)
+                    {
+                        return Err(Box::new(diag));
+                    }
                     deferred_refusals.insert(site, diag);
                 }
             }

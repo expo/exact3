@@ -9,20 +9,20 @@ const FORM: &str = r#"      input type="password" value=draft input=edit aria-la
 
 fn route(declarations: &str, edit: &str, action: &str, view: &str) -> String {
     format!(
-        r#"routes nav
-  home "/"
+        r#"routes nav:
+  home "/":
     item "/items/:id"
-component App
+component App:
   state draft = ""
-{declarations}  action edit(value: string)
+{declarations}  action edit(value: string):
 {edit}
-  action next
+  action next:
 {action}
-  view
-    column
+  view:
+    column:
       text top(nav).url
 {view}
-      button press=next
+      button press=next:
         text "Next"
 "#
     )
@@ -40,26 +40,27 @@ fn field(action: &str, properties: &str) -> String {
 fn mutation(url: &str) -> String {
     let source = route(
         r#"  mutation reply as shape Reply then finish
-  action finish
+  action finish:
     nav = push(nav, path("item", match reply { case some(answer) => answer.id, case none => "none" }))
 "#,
         "    draft = value",
         "    send reply = write(draft)",
         FORM,
     );
-    let (routes, app) = source.split_once("component App").unwrap();
+    let (routes, app) = source.split_once("component App:").unwrap();
     format!(
-        r#"{}shape Reply
-  id: string
-source write(value: string) as shape Reply
+        r#"{}type Reply = {{ id: string }}
+source write(value: string) -> Reply:
   url "{url}"
   method "POST"
   body json
-component App{app}"#,
-        routes.replace("  home \"/\"", "  tab home \"/\"").replace(
-            "    item \"/items/:id\"\n",
-            "    item \"/items/:id\"\n  tab other \"/other\"\n"
-        ),
+component App:{app}"#,
+        routes
+            .replace("  home \"/\":", "  tab home \"/\":")
+            .replace(
+                "    item \"/items/:id\"\n",
+                "    item \"/items/:id\"\n  tab other \"/other\"\n"
+            ),
     )
 }
 
@@ -67,7 +68,7 @@ fn form(shared: bool) -> String {
     if shared {
         let source = route(
             r#"  state account = Account(email="", password="")
-  action editEmail(value: string)
+  action editEmail(value: string):
     account = Account(email=value, password=account.password)
 "#,
             "    account = Account(email=account.email, password=value)",
@@ -78,11 +79,11 @@ fn form(shared: bool) -> String {
                 r#"      input type="email" value=account.email input=editEmail aria-label="Email""#
             ),
         );
-        let (routes, app) = source.split_once("component App").unwrap();
-        format!("{routes}shape Account\n  email: string\n  password: string\ncomponent App{app}")
+        let (routes, app) = source.split_once("component App:").unwrap();
+        format!("{routes}type Account = {{ email: string, password: string }}\ncomponent App:{app}")
     } else {
         route(
-            "  state email = \"\"\n  action editEmail(value: string)\n    email = value\n",
+            "  state email = \"\"\n  action editEmail(value: string):\n    email = value\n",
             "    draft = value",
             r#"    nav = push(nav, path("item", email))"#,
             &format!(
@@ -143,7 +144,7 @@ fn refuses(name: &str, source: &str, sinks: &[&str], label: &str) {
                     .unwrap()
                     .trim_start();
                 assert_eq!(
-                    action["action ".len()..].split(['(', ' ']).next(),
+                    action["action ".len()..].split(['(', ' ', ':']).next(),
                     Some(*sink)
                 );
             } else if finding.message.contains("request URL") {
@@ -210,10 +211,10 @@ fn seeded_fragment() {
 #[test]
 fn seeded_derive_and_second_action() {
     let source = route(
-        "  state saved = \"\"\n  derive token = `t-${draft}`\n  action save\n    saved = token\n",
+        "  state saved = \"\"\n  derive token = `t-${draft}`\n  action save:\n    saved = token\n",
         "    draft = value",
         &PATH.replace("draft", "saved"),
-        &format!("{FORM}\n      button press=save\n        text \"Save\""),
+        &format!("{FORM}\n      button press=save:\n        text \"Save\""),
     );
     refuses("derive", &source, &["next"], "Credential");
 }
@@ -252,7 +253,7 @@ fn property(name: &str, node: &str, sink: &str) {
 fn seeded_link() {
     property(
         "link",
-        "      link href=`/items/ordinary#${draft}`\n        text \"Open\"",
+        "      link href=`/items/ordinary#${draft}`:\n        text \"Open\"",
         "href",
     );
 }
@@ -289,11 +290,11 @@ fn seeded_card() {
 #[test]
 fn seeded_password_toggle() {
     let source = route(
-        "  state visible = false\n  action toggle\n    visible = !visible\n",
+        "  state visible = false\n  action toggle:\n    visible = !visible\n",
         "    draft = value",
         PATH,
         &format!(
-            "{}\n      button press=toggle\n        text \"Toggle\"",
+            "{}\n      button press=toggle:\n        text \"Toggle\"",
             FORM.replace(
                 r#"type="password""#,
                 r#"type=(visible ? "text" : "password")"#
@@ -363,7 +364,7 @@ fn ordinary_addresses_publish() {
             route(
                 "  state confirm = \"\"\n",
                 "    draft = value",
-                &format!("    if draft == confirm\n  {constant}"),
+                &format!("    if draft == confirm:\n  {constant}"),
                 FORM,
             ),
         ),
@@ -389,11 +390,11 @@ fn ordinary_addresses_publish() {
             "unknown-autocomplete",
             "dependent-attribute",
             route(
-                "  state kind = \"name\"\n  action toggle\n    kind = kind == \"name\" ? \"email\" : \"name\"\n",
+                "  state kind = \"name\"\n  action toggle:\n    kind = kind == \"name\" ? \"email\" : \"name\"\n",
                 "    draft = value",
                 QUERY,
                 &format!(
-                    "{}\n      button press=toggle\n        text \"Toggle\"",
+                    "{}\n      button press=toggle:\n        text \"Toggle\"",
                     FORM.replace(r#"type="password""#, "autocomplete=kind"),
                 ),
             ),
@@ -461,11 +462,11 @@ fn seeded_ordinary_publication_checks() {
 #[test]
 fn seeded_known_alternative_with_an_unenumerable_peer() {
     let source = route(
-        "  state hint = \"name\"\n  state visible = false\n  action toggle\n    visible = !visible\n",
+        "  state hint = \"name\"\n  state visible = false\n  action toggle:\n    visible = !visible\n",
         "    draft = value",
         QUERY,
         &format!(
-            "{}\n      button press=toggle\n        text \"Toggle\"",
+            "{}\n      button press=toggle:\n        text \"Toggle\"",
             FORM.replace(
                 r#"type="password""#,
                 r#"autocomplete=(visible ? hint : "one-time-code")"#,
@@ -477,17 +478,17 @@ fn seeded_known_alternative_with_an_unenumerable_peer() {
 
 #[test]
 fn authored_handler_argument_is_separate_from_typed_value() {
-    let source = r#"routes nav
-  tab home "/"
+    let source = r#"routes nav:
+  tab home "/":
     item "/items/:id"
   tab other "/other"
-component App
+component App:
   state draft = ""
-  action edit(id: string, value: string)
+  action edit(id: string, value: string):
     draft = value
     nav = push(nav, path("item", id))
-  view
-    main
+  view:
+    main:
       text top(nav).url
       input type="password" value=draft input=edit("ordinary") aria-label="Credential"
 "#;
@@ -573,8 +574,8 @@ fn seeded_visit_urls_report_each_address() {
             r#"nav = push(nav, path("item", draft))"#,
         ),
         (
-            "  action refuse\n    divisor = 1 / divisor",
-            "  action refuse\n    nav = push(nav, path(\"item\", \"b\") + `?q=${draft}`)",
+            "  action refuse:\n    divisor = 1 / divisor",
+            "  action refuse:\n    nav = push(nav, path(\"item\", \"b\") + `?q=${draft}`)",
         ),
         (
             r#"      text top(nav).url testId="route""#,
@@ -608,15 +609,15 @@ fn seeded_delegated_change_payload() {
 #[test]
 fn seeded_input_reaches_outer_ancestor() {
     let source = route(
-        r#"  action search(value: string)
+        r#"  action search(value: string):
     nav = push(nav, path("item", "search") + `?q=${value}`)
-  action focusSearch
+  action focusSearch:
     draft = ""
 "#,
         "    draft = value",
         r#"    nav = push(nav, path("item", "ordinary"))"#,
-        r#"      column input=search focus=focusSearch
-        column input=edit
+        r#"      column input=search focus=focusSearch:
+        column input=edit:
           input type="password" aria-label="Password""#,
     );
     refuses("outer input handler", &source, &["search"], "Password");
@@ -626,13 +627,13 @@ fn seeded_input_reaches_outer_ancestor() {
 fn seeded_delegated_range_limit() {
     let source = route(
         r#"  state limit = 10
-  action slide(value: string)
+  action slide(value: string):
     nav = push(nav, path("item", "range") + `?q=${value}`)
 "#,
         "    limit = match parseNumber(value) { case some(number) => number, case none => 10 }",
         r#"    nav = push(nav, path("item", "ordinary"))"#,
         r#"      input autocomplete="one-time-code" input=edit aria-label="Code"
-      column change=slide
+      column change=slide:
         input type="range" value=2 min=0 max=limit step=1 aria-label="Range""#,
     );
     publishes(&replace_once(&source, "max=limit", "max=10"));
@@ -643,8 +644,8 @@ fn seeded_delegated_range_limit() {
 fn seeded_bound_control_payload() {
     let source = replace_once(
         include_str!("history-commits-scalar-password.contract"),
-        "  action editAlternate(value: string)\n    draft = value",
-        "  action editAlternate(value: string)\n    nav = push(nav, path(\"item\", \"b\") + `?q=${value}`)",
+        "  action editAlternate(value: string):\n    draft = value",
+        "  action editAlternate(value: string):\n    nav = push(nav, path(\"item\", \"b\") + `?q=${value}`)",
     );
     refuses("bound control", &source, &["editAlternate"], "Password");
 }
@@ -661,29 +662,29 @@ fn seeded_window_scroll_payload() {
 
 #[test]
 fn ordinary_payloads_publish() {
-    let isolated = r#"routes nav
-  home "/"
+    let isolated = r#"routes nav:
+  home "/":
     item "/items/:id"
-component App
+component App:
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action search(value: string)
+  action search(value: string):
     nav = push(nav, path("item", "search") + `?q=${value}`)
-  view
-    main
+  view:
+    main:
       text top(nav).url
-      column change=search
+      column change=search:
         input type="search" aria-label="Search"
-      column
+      column:
         input type="password" value=draft input=edit aria-label="Password"
 "#;
     let ordinary = replace_once(
         include_str!("history-commits-scalar-password.contract"),
-        "  action editAlternate(value: string)\n    draft = value",
-        "  action editAlternate(value: string)\n    nav = push(nav, path(\"item\", \"b\") + `?q=${value}`)",
+        "  action editAlternate(value: string):\n    draft = value",
+        "  action editAlternate(value: string):\n    nav = push(nav, path(\"item\", \"b\") + `?q=${value}`)",
     )
-    .replace("value=draft input=editAlternate", "value=ordinary input=editAlternate");
+    .replace("value=draft\n        input=editAlternate", "value=ordinary\n        input=editAlternate");
     for source in [isolated, &ordinary] {
         publication(source, |built, _, _| {
             assert_eq!(built.exit_code, 0, "{:?}", built.findings);
@@ -694,7 +695,7 @@ component App
 #[test]
 fn seeded_delegated_key_payload() {
     let source = include_str!("private-change-value-row.contract")
-        .replace("column change=carry", "column keydown=carry")
+        .replace("column change=carry:", "column keydown=carry:")
         .replace(
             "    carried = value",
             "    carried = value\n    nav = push(nav, path(\"detail\") + `?q=${value}`)",
@@ -704,20 +705,20 @@ fn seeded_delegated_key_payload() {
 
 #[test]
 fn seeded_navigate_payload_from_link() {
-    let source = r#"routes nav
-  home "/"
+    let source = r#"routes nav:
+  home "/":
     item "/items/:id"
-component App
+component App:
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
       text top(nav).url
       input type="password" value=draft input=edit aria-label="Password"
-      link href=(path("item", "search") + `?q=${draft}`)
+      link href=(path("item", "search") + `?q=${draft}`):
         text "Follow"
 "#;
     refuses(
@@ -736,25 +737,25 @@ fn seeded_select_option_payload() {
         r#"    nav = push(nav, path("item", "ordinary"))"#,
         &format!(
             r#"{FORM}
-      select change=choose aria-label="Choice"
+      select change=choose aria-label="Choice":
         option "First" value="ordinary"
         option "Second" value=draft"#
         ),
     )
     .replace(
-        "  action next",
-        "  action choose(value: string)\n    nav = push(nav, path(\"item\", \"ordinary\") + `?q=${value}`)\n  action next",
+        "  action next:",
+        "  action choose(value: string):\n    nav = push(nav, path(\"item\", \"ordinary\") + `?q=${value}`)\n  action next:",
     );
     refuses("select option payload", &source, &["choose"], "Credential");
 }
 
 fn computed_autocomplete(value: &str) -> String {
     route(
-        "  state kind = \"name\"\n  state visible = false\n  action toggle\n    kind = visible ? \"email\" : \"name\"\n    visible = !visible\n",
+        "  state kind = \"name\"\n  state visible = false\n  action toggle:\n    kind = visible ? \"email\" : \"name\"\n    visible = !visible\n",
         "    draft = value",
         QUERY,
         &format!(
-            "{}\n      button press=toggle\n        text \"Toggle\"",
+            "{}\n      button press=toggle:\n        text \"Toggle\"",
             FORM.replace(r#"type="password""#, &format!("autocomplete=({value})")),
         ),
     )
@@ -810,13 +811,13 @@ fn seeded_credential_constant_record_field() {
         "    draft = value",
         QUERY,
         &format!(
-            "      for f in [Field(auto=\"cc-number\"), Field(auto=\"name\")] key=f.auto\n  {}",
+            "      for f in [Field(auto=\"cc-number\"), Field(auto=\"name\")] key=f.auto:\n  {}",
             FORM.replace(r#"type="password""#, "autocomplete=f.auto"),
         ),
     )
     .replace(
-        "component App",
-        "shape Field\n  auto: string\ncomponent App",
+        "component App:",
+        "type Field = { auto: string }\ncomponent App:",
     );
     refuses("record field token", &source, &["next"], "Credential");
 }
@@ -845,9 +846,9 @@ fn publishes(source: &str) {
 fn one_router_address_has_one_finding() {
     let clean = route(
         r#"  resource answer = read(top(nav).params.id) as shape Reply else empty()
-  action previous
+  action previous:
     nav = back(nav)
-  action constant
+  action constant:
     nav = push(nav, path("item", "fixed"))
 "#,
         "    draft = value",
@@ -855,17 +856,17 @@ fn one_router_address_has_one_finding() {
         &format!(
             r#"{FORM}
       text answer.id
-      link href=top(nav).url
+      link href=top(nav).url:
         text "Current"
-      button press=previous
+      button press=previous:
         text "Back"
-      button press=constant
+      button press=constant:
         text "Fixed""#
         ),
     )
     .replace(
-        "component App",
-        "shape Reply\n  id: string\nsource read(id: string) as shape Reply\n  url \"https://requests.example/{id}\"\ncomponent App",
+        "component App:",
+        "type Reply = { id: string }\nsource read(id: string) -> Reply:\n  url \"https://requests.example/{id}\"\ncomponent App:",
     );
     publishes(&clean);
     refuses(
@@ -880,27 +881,27 @@ fn one_router_address_has_one_finding() {
 fn clean_region_bindings_publish() {
     let cases = [
         (
-            r#"      for field, i in [draft] key=i
-        link href=(path("item", `${i}`))
+            r#"      for field, i in [draft] key=i:
+        link href=(path("item", `${i}`)):
           text field"#,
             "path(\"item\", `${i}`)",
             r#"path("item", field)"#,
         ),
         (
-            r#"      match some(draft)
-        case some(credential)
-          for clean in ["fixed"] key=clean
-            link href=path("item", clean)
+            r#"      match some(draft):
+        case some(credential):
+          for clean in ["fixed"] key=clean:
+            link href=path("item", clean):
               text credential
-        case none
+        case none:
           text "Empty""#,
             r#"path("item", clean)"#,
             r#"path("item", credential)"#,
         ),
         (
-            r#"      for outer in ["fixed"] key=outer
-        for inner in [draft] key=inner
-          link href=path("item", outer)
+            r#"      for outer in ["fixed"] key=outer:
+        for inner in [draft] key=inner:
+          link href=path("item", outer):
             text inner"#,
             r#"path("item", outer)"#,
             r#"path("item", inner)"#,
@@ -962,8 +963,8 @@ fn filter_result_carries_only_its_list() {
         &FORM.replace("value=draft", "value=account.credential"),
     )
     .replace(
-        "component App",
-        "shape Account\n  credential: string\n  allowed: bool\ncomponent App",
+        "component App:",
+        "type Account = { credential: string, allowed: bool }\ncomponent App:",
     );
     publishes(&source);
     refuses(
@@ -980,7 +981,7 @@ fn filter_result_carries_only_its_list() {
 
 #[test]
 fn short_circuit_booleans_publish() {
-    for op in ["and", "or"] {
+    for op in ["&&", "||"] {
         let condition = format!("account.allowed {op} other");
         let source = route(
             "  state account = Account(credential=\"\", allowed=true)\n  state other = false\n",
@@ -989,8 +990,8 @@ fn short_circuit_booleans_publish() {
             &FORM.replace("value=draft", "value=account.credential"),
         )
         .replace(
-            "component App",
-            "shape Account\n  credential: string\n  allowed: bool\ncomponent App",
+            "component App:",
+            "type Account = { credential: string, allowed: bool }\ncomponent App:",
         );
         publishes(&source);
         refuses(
@@ -1023,15 +1024,15 @@ fn mutation_status_is_clean_but_a_stored_result_carries() {
 fn two_sends_to_one_mutation_have_one_finding() {
     let source = mutation("https://requests.example/write/{value}").replace(
         "    send reply = write(draft)",
-        "    if draft == \"\"\n      send reply = write(draft)\n    else\n      send reply = write(draft + \"other\")",
+        "    if draft == \"\":\n      send reply = write(draft)\n    else:\n      send reply = write(draft + \"other\")",
     );
     publishes(&source.replace(
         "https://requests.example/write/{value}",
         "https://requests.example/write",
     ));
     refuses("repeated mutation", &source, &["reply"], "Credential");
-    let extra = "  action another\n    send reply = write(draft)\n  view\n";
-    let two_actions = replace_once(&source, "  view\n", extra);
+    let extra = "  action another:\n    send reply = write(draft)\n  view:\n";
+    let two_actions = replace_once(&source, "  view:\n", extra);
     refuses("shared mutation", &two_actions, &["reply"], "Credential");
 }
 
@@ -1039,21 +1040,21 @@ fn two_sends_to_one_mutation_have_one_finding() {
 fn a_shared_action_has_one_carried_parameter() {
     let source = route(
         "  state ordinary = \"\"\n",
-        "    if sendValue\n      nav = push(nav, path(\"item\", \"ordinary\") + `?q=${value}`)\n    else\n      draft = value",
+        "    if sendValue:\n      nav = push(nav, path(\"item\", \"ordinary\") + `?q=${value}`)\n    else:\n      draft = value",
         r#"    nav = push(nav, path("item", "ordinary"))"#,
         &format!("{}\n      input value=ordinary input=edit(true) aria-label=\"Search\"", FORM.replace("input=edit", "input=edit(false)")),
     )
-    .replace("action edit(value: string)", "action edit(sendValue: bool, value: string)");
+    .replace("action edit(value: string):", "action edit(sendValue: bool, value: string):");
     refuses("shared action", &source, &["edit"], "Credential");
 }
 
 #[test]
 fn seeded_declined_control_input_payload() {
     let source = include_str!("private-change-value-row.contract")
-        .replace("column change=carry", "column input=carry")
+        .replace("column change=carry:", "column input=carry:")
         .replace(
-            "  action carry(value: string)",
-            "  action edit(value: string)\n    draft = value\n  action carry(value: string)",
+            "  action carry(value: string):",
+            "  action edit(value: string):\n    draft = value\n  action carry(value: string):",
         )
         .replace(
             "input type=\"password\"",
@@ -1071,10 +1072,10 @@ fn seeded_declined_control_input_payload() {
 #[test]
 fn a_key_payload_does_not_read_the_control_value() {
     let source = include_str!("history-commits-scalar-password.contract")
-        .replace("value=draft input=editAlternate", "value=draft keydown=editAlternate")
+        .replace("value=draft\n        input=editAlternate", "value=draft\n        keydown=editAlternate")
         .replace(
-            "  action editAlternate(value: string)\n    draft = value",
-            "  action editAlternate(value: string)\n    nav = push(nav, path(\"item\", \"b\") + `?q=${value}`)",
+            "  action editAlternate(value: string):\n    draft = value",
+            "  action editAlternate(value: string):\n    nav = push(nav, path(\"item\", \"b\") + `?q=${value}`)",
         );
     publishes(&source);
 }

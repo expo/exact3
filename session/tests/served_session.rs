@@ -148,13 +148,13 @@ fn a_bounded_list_beside_the_collection_opens_and_its_list_traces() {
     let source = std::fs::read_to_string(&path).unwrap();
     let edited = source
         .replacen(
-            "component Products\n",
-            "component Products\n  state samples: number[4] = [1, 2]\n",
+            "component Products:\n",
+            "component Products:\n  state samples: number[4] = [1, 2]\n",
             1,
         )
         .replacen(
-            "    column\n",
-            "    column\n      for s, i in samples key=i\n        text `sample ${s}`\n",
+            "    column:\n",
+            "    column:\n      for s, i in samples key=i:\n        text `sample ${s}`\n",
             1,
         );
     assert_eq!(edited.matches("samples").count(), 2, "both anchors matched");

@@ -18,7 +18,7 @@ fn nans(bytes: &[u8]) -> Vec<u64> {
 }
 
 fn compile(body: &str) -> Plan {
-    let source = format!("shape Pair\n  n: number\n\ncomponent App\n  state z = 0\n  state flip = false\n  action turn\n    flip = not flip\n  view\n    view\n{body}");
+    let source = format!("type Pair = {{\n  n: number,\n}}\n\ncomponent App:\n  state z = 0\n  state flip = false\n  action turn:\n    flip = !flip\n  view:\n    view:\n{body}");
     let p = contract::compile(&source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
     let p = Plan::decode(&p.encode()).unwrap();
     let missing = admit(&p).unwrap().missing;
@@ -30,7 +30,7 @@ fn compile(body: &str) -> Plan {
 /// with: a number property is the place a published revision carries a number's bits.
 #[test]
 fn a_revision_carries_the_one_nan() {
-    let view = "      view volume=(E)\n        text \"x\"\n";
+    let view = "      view volume=(E):\n        text \"x\"\n";
     for expression in [
         "max(z % z, 0)",
         "-max(z % z, 0)",
@@ -52,7 +52,7 @@ fn a_revision_carries_the_one_nan() {
 fn a_row_caches_the_one_nan_it_publishes() {
     for expression in ["max(z % z, 0)", "-max(z % z, 0)", "-(z % z)"] {
         let view =
-            "      for n, i in [1, 2] key=i\n        view volume=(E)\n          text `row ${n}`\n";
+            "      for n, i in [1, 2] key=i:\n        view volume=(E):\n          text `row ${n}`\n";
         let p = compile(&view.replace('E', expression));
         let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
         let bytes = s.take_revision().unwrap().delta.encode().unwrap();
@@ -75,7 +75,7 @@ fn a_row_caches_the_one_nan_it_publishes() {
 #[test]
 fn a_turn_that_changes_only_a_nans_sign_renders_no_row() {
     let p = compile(
-        "      button \"turn\" press=turn\n        for n, i in [flip ? z % z : -(z % z), 1] key=i\n          text `row ${n}`\n",
+        "      button \"turn\" press=turn:\n        for n, i in [flip ? z % z : -(z % z), 1] key=i:\n          text `row ${n}`\n",
     );
     let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
     let before = s.core().table_work().read().rows_rendered;

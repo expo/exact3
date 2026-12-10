@@ -6,7 +6,7 @@ fn app(body: &str, member: bool) -> String {
     };
     let body: String = body.lines().map(|line| format!("    {line}\n")).collect();
     format!(
-        "shape Key\n  value: string\nshape R\n  ok: bool\ncomponent App\n  state k = {key}\n  state o = {option}\n  state n = 0\n  state seen = 0\n  mutation m as shape R\n  action writeCount\n    n = 1\n  action go\n{body}  view\n    button \"go\" press=go\n"
+        "type Key = {{\n  value: string,\n}}\ntype R = {{\n  ok: bool,\n}}\ncomponent App\n  state k = {key}\n  state o = {option}\n  state n = 0\n  state seen = 0\n  mutation m as shape R\n  action writeCount\n    n = 1\n  action go\n{body}  view\n    button \"go\" press=go\n"
     )
 }
 

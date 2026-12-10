@@ -3,8 +3,8 @@
 //! optional `MediaSessionActionDetails`, the offsets are checked, and the two
 //! test steps parse and reach the driver.
 
-use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel_style::{PropId, PropValue};
 use exact_plan::EventKind;
 
@@ -17,7 +17,7 @@ impl DataSource for NoData {
 
 /// A player component: `decls` after the state, `attrs` on its `tag`.
 fn app(decls: &str, tag: &str, attrs: &str) -> String {
-    format!("fn meta(t: string): MediaMetadata = MediaMetadata(title=t, artist=\"Show\", album=\"\", artwork=\"assets/art.png\")\ncomponent Player\n  state ep = \"Episode 1\"\n  state seek = 0\n  action skipBy(sign: number, d: MediaSessionActionDetails)\n    seek = seek + sign * d.seekOffset\n  action seekAt(d: MediaSessionActionDetails)\n    seek = d.seekTime\n  action next\n    ep = \"Episode 2\"\n  action skip(n: number)\n    seek = seek + n\n{decls}  view\n    {tag} \"assets/ep.mp3\" testId=\"player\" {attrs}\n")
+    format!("fn meta(t: string) -> MediaMetadata = MediaMetadata(title=t, artist=\"Show\", album=\"\", artwork=\"assets/art.png\")\ncomponent Player\n  state ep = \"Episode 1\"\n  state seek = 0\n  action skipBy(sign: number, d: MediaSessionActionDetails)\n    seek = seek + sign * d.seekOffset\n  action seekAt(d: MediaSessionActionDetails)\n    seek = d.seekTime\n  action next\n    ep = \"Episode 2\"\n  action skip(n: number)\n    seek = seek + n\n{decls}  view\n    {tag} \"assets/ep.mp3\" testId=\"player\" {attrs}\n")
 }
 
 fn props(src: &str) -> Vec<Option<String>> {

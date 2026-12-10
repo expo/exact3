@@ -65,8 +65,8 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
             .lines()
             .find(|line| line.trim_start().starts_with(&format!("{field}:")))
             .map(str::to_owned)
-            .unwrap_or(format!("  {field}: number"));
-        let source = format!("shape Segment\n  x: number\n  y: number\n  width: number\n  height: number\nshape Window\n{declaration}\ncomponent App\n  resource viewport = exactViewport() as shape Window\n  view\n    text (viewport.{field} == viewport.{field} ? \"Probe\" : \"Missing\")\n");
+            .unwrap_or(format!("  {field}: number,"));
+        let source = format!("type Segment = {{ x: number, y: number, width: number, height: number }}\ntype Window = {{\n{declaration}\n}}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text (viewport.{field} == viewport.{field} ? \"Probe\" : \"Missing\")\n");
         for development in [false, true] {
             let (_, result) = publish("refusal", &source, false, development);
             assert_ne!(result.exit_code, 0, "viewport.{field} must refuse");
@@ -92,7 +92,7 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
         .into_iter()
         .chain(TOPOLOGY_FIELDS)
     {
-        let source = format!("shape Window\n  {field}: {ty}\ncomponent App\n  resource viewport = exactViewport() as shape Window\n  view\n    text `${{viewport.{field}}}`\n");
+        let source = format!("type Window = {{ {field}: {ty} }}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text `${{viewport.{field}}}`\n");
         let (_, result) = publish("embedded", &source, true, false);
         assert_ne!(result.exit_code, 0);
         assert!(result
@@ -217,7 +217,7 @@ fn viewport_bytes_and_seeded_growth() {
 #[test]
 #[ignore = "requires a control publisher for the same viewport-free source"]
 fn viewport_free_publication_matches_control_in_both_modes() {
-    let source = "component App\n  state count = 0\n  action add\n    count = count + 1\n  view\n    button press=add\n      text \x60\x24{count}\x60\n";
+    let source = "component App:\n  state count = 0\n  action add:\n    count = count + 1\n  view:\n    button press=add:\n      text \x60\x24{count}\x60\n";
     let control = PathBuf::from(
         std::env::var_os("EXACT_VIEWPORT_CONTROL")
             .expect("set EXACT_VIEWPORT_CONTROL to the control publisher"),
@@ -312,26 +312,26 @@ component App:
     emit("ratio-dev", ratio, true);
     let header = "type Window = {\n  width: number,\n  height: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n";
     let cases = [
-        ("paint-fields", format!("{header}  view\n    column testId=\"content\"\n      text `${{viewport.height}}`\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n")),
-        ("paint-document", format!("{header}  state count = 0\n  action add\n    count = count + 1\n  view\n    column testId=\"content\"\n      if top(nav).name == \"home\"\n        text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n      else\n        text `${{viewport.width}}`\n      button press=add\n        text \"Add\"\n")),
+        ("paint-fields", format!("{header}  view:\n    column testId=\"content\":\n      text `${{viewport.height}}`\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n")),
+        ("paint-document", format!("{header}  state count = 0\n  action add:\n    count = count + 1\n  view:\n    column testId=\"content\":\n      if top(nav).name == \"home\":\n        text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n      else:\n        text `${{viewport.width}}`\n      button press=add:\n        text \"Add\"\n")),
         ("paint-navigate", include_str!("fixtures/viewport/paint-navigate.contract").to_owned()),
-        ("paint-derive", format!("{header}  derive w = viewport.width\n  view\n    column testId=\"content\"\n      text (w >= 640 ? \"Wide\" : \"Narrow\")\n")),
-        ("paint-shared", format!("{header}  state label = \"Idle\"\n  action choose(w: number)\n    if w >= 640\n      label = \"Wide\"\n  action higher(w: number)\n    if w >= 800\n      label = \"Huge\"\n  view\n    column testId=\"content\"\n      if top(nav).name == \"home\"\n        column\n          button press=choose(0)\n            text label\n          button press=higher(viewport.width)\n            text \"High\"\n      else\n        button press=choose(viewport.width)\n          text label\n")),
-        ("paint-local", format!("{header}  state label = \"Narrow\"\n  action choose\n    let w = viewport.width\n    if w >= 640\n      label = \"Wide\"\n  view\n    column testId=\"content\"\n      button press=choose\n        text label\n")),
-        ("paint-param", format!("{header}  state label = \"Narrow\"\n  action choose(w: number)\n    if w >= 640\n      label = \"Wide\"\n  view\n    column testId=\"content\"\n      button press=choose(viewport.width)\n        text label\n")),
+        ("paint-derive", format!("{header}  derive w = viewport.width\n  view:\n    column testId=\"content\":\n      text (w >= 640 ? \"Wide\" : \"Narrow\")\n")),
+        ("paint-shared", format!("{header}  state label = \"Idle\"\n  action choose(w: number):\n    if w >= 640:\n      label = \"Wide\"\n  action higher(w: number):\n    if w >= 800:\n      label = \"Huge\"\n  view:\n    column testId=\"content\":\n      if top(nav).name == \"home\":\n        column:\n          button press=choose(0):\n            text label\n          button press=higher(viewport.width):\n            text \"High\"\n      else:\n        button press=choose(viewport.width):\n          text label\n")),
+        ("paint-local", format!("{header}  state label = \"Narrow\"\n  action choose:\n    let w = viewport.width\n    if w >= 640:\n      label = \"Wide\"\n  view:\n    column testId=\"content\":\n      button press=choose:\n        text label\n")),
+        ("paint-param", format!("{header}  state label = \"Narrow\"\n  action choose(w: number):\n    if w >= 640:\n      label = \"Wide\"\n  view:\n    column testId=\"content\":\n      button press=choose(viewport.width):\n        text label\n")),
     ];
     for (name, source) in cases {
         emit(name, &source, false);
         emit(&format!("{name}-dev"), &source, true);
     }
     for size in [8, 64] {
-        let adoption = format!("shape Window\n  width: number\ncomponent App\n  resource viewport = exactViewport() as shape Window\n  view\n    column\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\") testId=\"class\"\n      for i in range({size}) key=i\n        input aria-label=\"Draft\" testId=\"adopt-row\"\n");
+        let adoption = format!("type Window = {{ width: number }}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    column:\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\") testId=\"class\"\n      for i in range({size}) key=i:\n        input aria-label=\"Draft\" testId=\"adopt-row\"\n");
         emit(&format!("adopt-{size}"), &adoption, false);
         emit(&format!("adopt-{size}-dev"), &adoption, true);
         let nested = adoption.replace(
-            &format!("      for i in range({size}) key=i\n        input"),
+            &format!("      for i in range({size}) key=i:\n        input"),
             &format!(
-                "      for i in range(2) key=i\n        for j in range({}) key=j\n          input",
+                "      for i in range(2) key=i:\n        for j in range({}) key=j:\n          input",
                 size / 2
             ),
         );
@@ -339,14 +339,14 @@ component App:
         emit(&format!("adopt-nested-{size}-dev"), &nested, true);
 
         let source=include_str!("fixtures/viewport/data.contract").replace("      text `${viewport.width},${viewport.height}` testId=\"size\"\n", "")
-            .replace("      button press=add", &format!("      text (viewport.width >= 800 ? \"Large\" : \"Small\") testId=\"second\"\n      for i in range({size}) key=i\n        text `${{count}}` testId=\"retained\"\n      button press=add"));
+            .replace("      button press=add:", &format!("      text (viewport.width >= 800 ? \"Large\" : \"Small\") testId=\"second\"\n      for i in range({size}) key=i:\n        text `${{count}}` testId=\"retained\"\n      button press=add:"));
         emit(&format!("work-{size}"), &source, true);
         emit(&format!("work-{size}-release"), &source, false);
-        let leaf=source.replace("text `${count}` testId=\"retained\"", "text label testId=\"retained\"").replace("  state count", "  state label = \"Before\"\n  action edit\n    label = \"After\"\n  state count")
-            .replace("      button press=add", "      text label testId=\"label\"\n      button press=edit testId=\"edit\"\n        text \"Edit\"\n      button press=add");
+        let leaf=source.replace("text `${count}` testId=\"retained\"", "text label testId=\"retained\"").replace("  state count", "  state label = \"Before\"\n  action edit:\n    label = \"After\"\n  state count")
+            .replace("      button press=add:", "      text label testId=\"label\"\n      button press=edit testId=\"edit\":\n        text \"Edit\"\n      button press=add:");
         emit(&format!("leaf-{size}"), &leaf, false);
         emit(&format!("leaf-{size}-dev"), &leaf, true);
-        let refused=include_str!("fixtures/viewport/refused.contract").replace("      button press=fix", &format!("      for i in range({size}) key=i\n        text \"Stable\" testId=\"retained\"\n      button press=fix"));
+        let refused=include_str!("fixtures/viewport/refused.contract").replace("      button press=fix:", &format!("      for i in range({size}) key=i:\n        text \"Stable\" testId=\"retained\"\n      button press=fix:"));
         emit(&format!("refused-list-{size}"), &refused, true);
         emit(&format!("refused-list-{size}-release"), &refused, false);
         let repair = refused
@@ -369,7 +369,7 @@ component App:
 fn emit(name: &str, source: &str, development: bool) {
     for two in [false, true] {
         let source = format!(
-            "routes nav\n  home \"/\" render=build\n{}{source}",
+            "routes nav:\n  home \"/\" render=build\n{}{source}",
             if two {
                 "  away \"/away\" render=build\n"
             } else {
@@ -395,11 +395,11 @@ fn emit(name: &str, source: &str, development: bool) {
 
 #[test]
 fn viewport_without_reads_has_no_helper_or_listener() {
-    let plain = "component App\n  view\n    text \"Hello\"\n";
+    let plain = "component App:\n  view:\n    text \"Hello\"\n";
     let unused = "type Window = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text \"Hello\"\n";
     for roots in [1, 2] {
         let routes = format!(
-            "routes nav\n  home \"/\" render=build\n{}",
+            "routes nav:\n  home \"/\" render=build\n{}",
             if roots == 2 {
                 "  away \"/away\" render=build\n"
             } else {
@@ -426,16 +426,16 @@ fn unread_viewport_beside_fetch_costs_nothing_before_admission() {
     let source = "type Window = {\n  width: number,\n}\nsource load() -> string:\n  url \"https://viewport.example/value\"\ncomponent App:\n  resource answer = load() as shape string\n  derive entry = top(nav)\n  view:\n    column:\n      text entry.name\n      text answer\n";
     for snapshot in [true, false] {
         for development in [false, true] {
-            for position in ["  resource answer", "  view"] {
+            for position in ["  resource answer", "  view:"] {
                 let plain = if snapshot {
                     format!(
-                        "routes nav\n  home \"/\" render=build\n{}",
+                        "routes nav:\n  home \"/\" render=build\n{}",
                         source
                             .replace("  derive entry = top(nav)\n", "")
                             .replace("      text entry.name\n", "")
                     )
                 } else {
-                    format!("routes nav\n  home \"/\" render=build\n    away \"/away\" render=build\n{}", source.replace("  derive entry = top(nav)\n", "  state count = 0\n  action add\n    count = count + 1\n").replace("      text entry.name", "      button press=add\n        text `${count}`"))
+                    format!("routes nav:\n  home \"/\" render=build:\n    away \"/away\" render=build\n{}", source.replace("  derive entry = top(nav)\n", "  state count = 0\n  action add:\n    count = count + 1\n").replace("      text entry.name", "      button press=add:\n        text `${count}`"))
                 };
                 let unused = plain.replace(
                     position,
@@ -473,13 +473,13 @@ fn viewport_publication_pointer() {
     let repeated = eight_pointer_reads();
     let topology = pointer_style_with_topology();
     let compare = POINTER
-        .replace("  view\n", "  derive isCoarse = viewport.pointer == \"coarse\"\n  state answer = \"Unrecorded\"\n  action remember(coarse: bool)\n    answer = coarse ? \"coarse\" : \"other\"\n  view\n")
+        .replace("  view:\n", "  derive isCoarse = viewport.pointer == \"coarse\"\n  state answer = \"Unrecorded\"\n  action remember(coarse: bool):\n    answer = coarse ? \"coarse\" : \"other\"\n  view:\n")
         .replace("text viewport.pointer", "text (isCoarse ? \"coarse\" : \"other\")")
-        + "      button press=remember(isCoarse) testId=\"pointer-call\"\n        text \"list.addEventListener('change',platformChanged)\"\n      text answer testId=\"pointer-answer\"\n";
+        + "      button press=remember(isCoarse) testId=\"pointer-call\":\n        text \"list.addEventListener('change',platformChanged)\"\n      text answer testId=\"pointer-answer\"\n";
     let refused = POINTER.replace(
-        "  view\n",
-        "  state armed = false\n  action arm\n    armed = true\n  derive division = 100 / (armed && viewport.pointer != \"coarse\" ? 0 : 2)\n  view\n",
-    ) + "      button press=arm disabled=armed testId=\"pointer-arm\"\n        text \"Arm\"\n      text `${division}` testId=\"pointer-result\"\n";
+        "  view:\n",
+        "  state armed = false\n  action arm:\n    armed = true\n  derive division = 100 / (armed && viewport.pointer != \"coarse\" ? 0 : 2)\n  view:\n",
+    ) + "      button press=arm disabled=armed testId=\"pointer-arm\":\n        text \"Arm\"\n      text `${division}` testId=\"pointer-result\"\n";
     for development in [false, true] {
         let suffix = if development { "-dev" } else { "" };
         for (name, source) in [
@@ -496,12 +496,12 @@ fn viewport_publication_pointer() {
 }
 
 const TOPOLOGY_DECLARATIONS: &str =
-    "  devicePosture: string\n  horizontalViewportSegments: number\n  verticalViewportSegments: number\n";
+    "  devicePosture: string,\n  horizontalViewportSegments: number,\n  verticalViewportSegments: number,\n";
 
 fn pointer_style_with_topology() -> String {
     POINTER_STYLE.replace(
-        "  pointer: string\n",
-        &format!("  pointer: string\n{TOPOLOGY_DECLARATIONS}"),
+        "  pointer: string,\n",
+        &format!("  pointer: string,\n{TOPOLOGY_DECLARATIONS}"),
     )
 }
 
@@ -527,16 +527,16 @@ fn viewport_pointer_css_refuses_an_empty_placeholder() {
 
 #[test]
 fn viewport_pointer_css_ignores_unread_topology() {
-    for fields in ["  devicePosture: string\n", TOPOLOGY_DECLARATIONS] {
+    for fields in ["  devicePosture: string,\n", TOPOLOGY_DECLARATIONS] {
         let topology = POINTER_STYLE.replace(
-            "  pointer: string\n",
-            &format!("  pointer: string\n{fields}"),
+            "  pointer: string,\n",
+            &format!("  pointer: string,\n{fields}"),
         );
         // Keep the published source positions fixed when comparing executable bytes.
         let padding = fields.replace(|c: char| c != '\n', " ");
         let aligned = POINTER_STYLE.replace(
-            "  pointer: string\n",
-            &format!("  pointer: string\n{padding}"),
+            "  pointer: string,\n",
+            &format!("  pointer: string,\n{padding}"),
         );
         for development in [false, true] {
             let html = |source| {
@@ -573,16 +573,16 @@ const TOPOLOGY_FIELDS: [(&str, &str, &str); 3] = [
 ];
 
 fn topology_source(fields: &[usize], size: usize, width: bool) -> String {
-    let mut source = String::from("shape Window\n");
+    let mut source = String::from("type Window = {\n");
     if width {
-        source.push_str("  width: number\n");
+        source.push_str("  width: number,\n");
     }
     for (id, (field, ty, _)) in TOPOLOGY_FIELDS.iter().enumerate() {
         if fields.contains(&id) || fields.is_empty() {
-            source.push_str(&format!("  {field}: {ty}\n"));
+            source.push_str(&format!("  {field}: {ty},\n"));
         }
     }
-    source.push_str("component App\n  resource viewport = exactViewport() as shape Window\n  state rowLabel = \"Row\"\n  view\n    column\n");
+    source.push_str("}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  state rowLabel = \"Row\"\n  view:\n    column:\n");
     if width {
         source.push_str("      text `${viewport.width}` testId=\"width\"\n");
     }
@@ -597,7 +597,7 @@ fn topology_source(fields: &[usize], size: usize, width: bool) -> String {
     );
     if size != 0 {
         source.push_str(&format!(
-            "      for i in range({size}) key=i\n        text rowLabel testId=\"row\"\n"
+            "      for i in range({size}) key=i:\n        text rowLabel testId=\"row\"\n"
         ));
     }
     source
@@ -612,13 +612,15 @@ fn gated_topology_source(gate: &str, through_derive: bool) -> String {
         ""
     };
     source = source.replace(
-        "  view\n",
-        &format!("{derive}  resource measured = exactViewport(){gate} as shape Measured\n  view\n"),
+        "  view:\n",
+        &format!(
+            "{derive}  resource measured = exactViewport(){gate} as shape Measured\n  view:\n"
+        ),
     );
     if through_derive {
         source = source.replace(
-            "  view\n",
-            "  derive measuredWidth = measured.width\n  view\n",
+            "  view:\n",
+            "  derive measuredWidth = measured.width\n  view:\n",
         );
         source.push_str("      text `${measuredWidth}` testId=\"measured\"\n");
     } else {
@@ -718,9 +720,9 @@ fn viewport_topology_comparisons() {
                         continue;
                     }
                     let name = format!("{name}-{kind}");
-                    let mut source = format!("shape Window\n  {field}: {ty}\ncomponent App\n");
+                    let mut source = format!("type Window = {{ {field}: {ty} }}\ncomponent App:\n");
                     if retained != 0 {
-                        source.push_str(&format!("  view\n    column\n      text \"Comparison\" testId=\"marker\"\n      for i in range({retained}) key=i\n        Retained()\ncomponent Retained\n"));
+                        source.push_str(&format!("  view:\n    column:\n      text \"Comparison\" testId=\"marker\"\n      for i in range({retained}) key=i:\n        Retained()\ncomponent Retained:\n"));
                     }
                     for i in 0..declarations.len() {
                         source.push_str(&format!(
@@ -728,9 +730,9 @@ fn viewport_topology_comparisons() {
                         ));
                     }
                     source.push_str(if retained == 0 {
-                        "  view\n    column\n      text \"Comparison\" testId=\"marker\"\n"
+                        "  view:\n    column:\n      text \"Comparison\" testId=\"marker\"\n"
                     } else {
-                        "  view\n    column testId=\"row\"\n"
+                        "  view:\n    column testId=\"row\":\n"
                     });
                     for (i, whole) in declarations.iter().enumerate() {
                         source.push_str(&format!("      text (viewport{i}.{field} {symbol} {literal} ? \"yes\" : \"no\") testId=\"answer{i}\"\n"));
@@ -802,9 +804,9 @@ fn viewport_topology_publication() {
                 let mut view = topology_source(fields, size, width);
                 match case {
                     "presentation" => view.push_str(concat!(
-                        "      if viewport.devicePosture == \"folded\"\n",
+                        "      if viewport.devicePosture == \"folded\":\n",
                         "        text \"Folded pane\" testId=\"pane\"\n",
-                        "      else\n",
+                        "      else:\n",
                         "        text \"Flat pane\" testId=\"pane\"\n",
                         "      text \"Topology style\" color=(viewport.horizontalViewportSegments > 1 ? \"red\" : \"blue\") testId=\"topology-style\"\n",
                     )),
@@ -818,23 +820,23 @@ fn viewport_topology_publication() {
                     _ => {}
                 }
                 if case == "refused" {
-                    view = view.replace("  view\n", concat!(
+                    view = view.replace("  view:\n", concat!(
                         "  state allowed = false\n",
                         "  state witness = \"Kept\"\n",
                         "  state attempted = false\n",
-                        "  derive ratio = 100 / (not allowed and viewport.devicePosture == \"folded\" ? 0 : 2)\n",
-                        "  action fix\n    allowed = true\n",
-                        "  action abort\n    attempted = true\n    witness = `${100 / (allowed ? 1 : 0)}`\n",
-                        "  view\n",
+                        "  derive ratio = 100 / (!allowed && viewport.devicePosture == \"folded\" ? 0 : 2)\n",
+                        "  action fix:\n    allowed = true\n",
+                        "  action abort:\n    attempted = true\n    witness = `${100 / (allowed ? 1 : 0)}`\n",
+                        "  view:\n",
                     ));
                     view.push_str(concat!(
                         "      text `${ratio}` testId=\"ratio\"\n",
                         "      text witness testId=\"witness\"\n",
-                        "      button press=fix testId=\"fix\"\n        text \"Allow\"\n",
-                        "      button press=abort testId=\"abort\"\n        text \"Abort\"\n",
+                        "      button press=fix testId=\"fix\":\n        text \"Allow\"\n",
+                        "      button press=abort testId=\"abort\":\n        text \"Abort\"\n",
                     ));
                 }
-                let source = format!("routes nav\n  home \"/\" render=build\n{away}{view}");
+                let source = format!("routes nav:\n  home \"/\" render=build\n{away}{view}");
                 let (temp, result) = publish("site", &source, false, development);
                 let name = format!("{case}-{mode}-{}", if two { 2 } else { 1 });
                 if result.exit_code != 0 {

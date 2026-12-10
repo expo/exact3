@@ -9,11 +9,11 @@ fn failure_law(seed: Option<Seed>) -> Result<(), String> {
     for requests in [1, 8] {
         let dir = replay::Dir(replay::fresh()?);
         let app = dir.0.join("app.contract");
-        let mut text = String::from("shape Item\n  title: string\n\nsource load(id: string) as shape Item\n  url \"https://fixture.example/{id}\"\n\ncomponent Requests\n");
+        let mut text = String::from("type Item = {\n  title: string,\n}\n\nsource load(id: string) -> Item:\n  url \"https://fixture.example/{id}\"\n\ncomponent Requests:\n");
         for n in 0..requests {
             text += &format!("  resource item{n} = load(\"{n}\") as shape Item else empty()\n");
         }
-        text += "  view\n    column\n";
+        text += "  view:\n    column:\n";
         for n in 0..requests {
             text += &format!("      text `${{failed(item{n})}}`\n");
         }
@@ -67,7 +67,7 @@ fn app_failure_law(seed: Option<Seed>, dependent: bool) -> Result<(), String> {
     for calls in [1, 8] {
         let dir = replay::Dir(replay::fresh()?);
         let app = dir.0.join("app.contract");
-        let mut text = String::from("shape Item\n  title: string\n\ncomponent Calls\n");
+        let mut text = String::from("type Item = {\n  title: string,\n}\n\ncomponent Calls:\n");
         for n in 0..calls {
             if dependent {
                 text += &format!("  resource first{n} = load(\"{n}\") as shape Item else empty(title=\"Pending\")\n");
@@ -78,7 +78,7 @@ fn app_failure_law(seed: Option<Seed>, dependent: bool) -> Result<(), String> {
                 text += &format!("  resource item{n} = load(\"{n}\") as shape Item else empty()\n");
             }
         }
-        text += "  view\n    column\n";
+        text += "  view:\n    column:\n";
         for n in 0..calls {
             if dependent {
                 text += &format!("      text `${{failed(first{n})}}`\n");
@@ -164,14 +164,14 @@ fn witness_work(seed: Option<Seed>) -> Result<(), String> {
     for releases in [1, 8] {
         let dir = replay::Dir(replay::fresh()?);
         let app = dir.0.join("app.contract");
-        let mut text = String::from("shape Item\n  title: string\n\nsource load(id: string) as shape Item\n  url \"https://fixture.example/{id}\"\n\ncomponent Requests\n");
+        let mut text = String::from("type Item = {\n  title: string,\n}\n\nsource load(id: string) -> Item:\n  url \"https://fixture.example/{id}\"\n\ncomponent Requests:\n");
         for n in 0..releases {
             text += &format!("  resource item{n} = load(\"{n}\") as shape Item else empty()\n");
         }
-        text += "  view\n    column\n";
+        text += "  view:\n    column:\n";
         for n in 0..releases {
             text += &format!(
-                "      if item{n}.title == \"Loaded\"\n        if failed(item{n})\n          text \"Failed\" testId=\"failure{n}\"\n"
+                "      if item{n}.title == \"Loaded\":\n        if failed(item{n}):\n          text \"Failed\" testId=\"failure{n}\"\n"
             );
         }
         std::fs::write(&app, text).map_err(|e| e.to_string())?;
@@ -340,32 +340,33 @@ component Badge:
 fn a_shared_failure_view_resolves_its_guard_through_the_call_argument() {
     let dir = replay::Dir(replay::fresh().unwrap());
     let app = dir.0.join("app.contract");
-    let source = r#"shape Item
-  title: string
-source load(id: string) as shape Item
+    let source = r#"type Item = {
+  title: string,
+}
+source load(id: string) -> Item:
   url "https://fixture.example/{id}"
-component App
+component App:
   resource item = load("a") as shape Item else empty()
-  view
-    column
+  view:
+    column:
       Badge(id="normal", show=true)
       Badge(id="failure", show=failed(item))
-component Badge
-  props
+component Badge:
+  props:
     id: string
     show: bool
-  view
-    column
+  view:
+    column:
       GUARD
 "#;
     for guard in [
-        "if show\n        text id testId=id",
+        "if show:\n        text id testId=id",
         concat!(
-            "match some(show)\n",
-            "        case some(flag)\n",
-            "          if flag\n",
+            "match some(show):\n",
+            "        case some(flag):\n",
+            "          if flag:\n",
             "            text id testId=id\n",
-            "        case none\n",
+            "        case none:\n",
             "          text \"No flag\"",
         ),
     ] {
@@ -425,7 +426,7 @@ component App:
         for id in 0..count {
             source += &format!("      Badge(id=\"badge-{id}\")\n");
         }
-        source += "component Badge\n  props\n    id: string\n  view\n    text id testId=id\n";
+        source += "component Badge:\n  props:\n    id: string\n  view:\n    text id testId=id\n";
         std::fs::write(&entry, source).unwrap();
         let start = Instant::now();
         let (_, expanded) = crate::verification_program(&dir.0).unwrap();

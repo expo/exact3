@@ -114,12 +114,19 @@ impl EvalState {
         code: Code,
         frames: &[DevFrame],
     ) -> Result<Value, String> {
-        if let Some(pk) = self.index.pk_finds.get(&(code.offset, code.len)) {
-            if let Some(val) = self.eval_pk_find(plan, pk, frames) {
-                return Ok(val);
+        let same_plan = std::ptr::eq(plan, self.index.plan.as_ref());
+        if same_plan {
+            if let Some(pk) = self.index.pk_finds.get(&(code.offset, code.len)) {
+                if let Some(val) = self.eval_pk_find(plan, pk, frames) {
+                    return Ok(val);
+                }
             }
         }
-        let steps = self.index.steps(code)?;
+        let steps: Rc<[Step]> = if same_plan {
+            self.index.steps(code)?
+        } else {
+            exact_core_eval::lower(plan.code(code))?.into()
+        };
         let mut extra_derives = HashMap::new();
         let mut scope = DevScope {
             plan,
@@ -153,7 +160,11 @@ impl EvalState {
         code: Code,
         frames: &[DevFrame],
     ) -> Result<SsrEvalOutcome, String> {
-        let steps = self.index.steps(code)?;
+        let steps: Rc<[Step]> = if std::ptr::eq(plan, self.index.plan.as_ref()) {
+            self.index.steps(code)?
+        } else {
+            exact_core_eval::lower(plan.code(code))?.into()
+        };
         let mut tracked = Vec::new();
         let mut extra_derives = HashMap::new();
         let mut scope = DevScope {
@@ -263,46 +274,61 @@ impl Scope for DevScope<'_> {
             return Ok(v.clone());
         }
         let idx = index as usize;
+        let same_plan = std::ptr::eq(self.plan, self.state.index.plan.as_ref());
         let d_row = self.plan.derives.get(idx).ok_or(Trap::Malformed { pc })?;
-        let cacheable_const = self
-            .state
-            .index
-            .is_const_derive
-            .get(idx)
-            .copied()
-            .unwrap_or(false);
+        let cacheable_const = same_plan
+            && self
+                .state
+                .index
+                .is_const_derive
+                .get(idx)
+                .copied()
+                .unwrap_or(false);
         if cacheable_const {
             if let Some(Some(v)) = self.state.index.const_derives.borrow().get(idx) {
                 return Ok(v.clone());
             }
         }
-        let cacheable_root = d_row.owner.is_none();
+        let cacheable_root = same_plan && d_row.owner.is_none();
         if cacheable_root {
             if let Some(Some(v)) = self.state.cached_derives.borrow().get(idx) {
                 return Ok(v.clone());
             }
         }
-        if let Some(pk) = self
-            .state
-            .index
-            .pk_finds
-            .get(&(d_row.body.offset, d_row.body.len))
-        {
-            if let Some(val) = self.state.eval_pk_find(self.plan, pk, self.frames) {
-                if cacheable_const {
-                    if let Some(slot) = self.state.index.const_derives.borrow_mut().get_mut(idx) {
-                        *slot = Some(val.clone());
+        if same_plan {
+            if let Some(pk) = self
+                .state
+                .index
+                .pk_finds
+                .get(&(d_row.body.offset, d_row.body.len))
+            {
+                if let Some(val) = self.state.eval_pk_find(self.plan, pk, self.frames) {
+                    if cacheable_const {
+                        if let Some(slot) = self.state.index.const_derives.borrow_mut().get_mut(idx)
+                        {
+                            *slot = Some(val.clone());
+                        }
+                    } else if cacheable_root {
+                        if let Some(slot) = self.state.cached_derives.borrow_mut().get_mut(idx) {
+                            *slot = Some(val.clone());
+                        }
                     }
-                } else if cacheable_root {
-                    if let Some(slot) = self.state.cached_derives.borrow_mut().get_mut(idx) {
-                        *slot = Some(val.clone());
-                    }
+                    return Ok(val);
                 }
-                return Ok(val);
             }
         }
-        let steps = if let Some(Some(s)) = self.state.index.derives.get(idx) {
-            s.clone()
+        let steps = if same_plan {
+            if let Some(Some(s)) = self.state.index.derives.get(idx) {
+                s.clone()
+            } else if let Some(s) = self.extra_derives.get(&index) {
+                s.clone()
+            } else {
+                let lowered: Rc<[Step]> = exact_core_eval::lower(self.plan.code(d_row.body))
+                    .map_err(|_| Trap::Malformed { pc })?
+                    .into();
+                self.extra_derives.insert(index, lowered.clone());
+                lowered
+            }
         } else if let Some(s) = self.extra_derives.get(&index) {
             s.clone()
         } else {

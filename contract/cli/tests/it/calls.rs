@@ -4,8 +4,8 @@
 //! reading the state the action started with. LLP 1017 §11's tail call (the
 //! Signal Clone's photo viewer) is one case of it, and keeps its tests.
 
-use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel_style::PropValue;
 use exact_plan::Value;
 
@@ -1317,7 +1317,7 @@ fn expression_binders_protect_calls_from_a_prop_named_like_an_app_fn() {
 
 #[test]
 fn node_binders_do_not_protect_calls_from_a_prop_named_like_an_app_fn() {
-    let src = "fn pick(n: number): number = n + 1\ncomponent App\n  state v = 0\n  action choose(n: number)\n    v = n\n  view\n    Seg(pick=choose)\ncomponent Seg\n  props\n    pick: action\n  view\nBODY";
+    let src = "fn pick(n: number) -> number = n + 1\ncomponent App\n  state v = 0\n  action choose(n: number)\n    v = n\n  view\n    Seg(pick=choose)\ncomponent Seg\n  props\n    pick: action\n  view\nBODY";
     for body in [
         "    for pick in [7] key=pick\n      text `${pick(1)}`\n",
         "    for n, pick in [7] key=pick\n      text `${pick(1)}`\n",
@@ -1332,7 +1332,7 @@ fn derive_binders_protect_calls_from_a_prop_named_like_an_app_fn() {
     let src = "fn pick(n: number) -> number = n + 1\ncomponent App:\n  state v = 0\n  action choose(n: number):\n    v = n\n  view:\n    Seg(pick=choose)\ncomponent Seg:\n  props:\n    pick: action\n  derive shown = EXPR\n  view:\n    text `${shown}` testId=\"result\"\n";
     let no_props = src
         .replace("Seg(pick=choose)", "Seg()")
-        .replace("  props\n    pick: action\n", "");
+        .replace("  props:\n    pick: action\n", "");
     let same_derive = no_props.replace("shown", "pick");
     for source in [src, &no_props, &same_derive] {
         for expr in [
@@ -1346,7 +1346,7 @@ fn derive_binders_protect_calls_from_a_prop_named_like_an_app_fn() {
 
 fn derive_call_source(body: &str, declarations: &str, view: &str) -> String {
     format!(
-        "fn pick(n: number): number = n + 1\nfn other(n: number): number = n + 100\ncomponent App\n  view\n    Seg()\ncomponent Seg\n  derive pick = {body}\n{declarations}  view\n{view}\ncomponent Frame\n  slot\n  view\n    children\ncomponent Label\n  props\n    value: string\n  view\n    text value testId=\"result\"\n"
+        "fn pick(n: number) -> number = n + 1\nfn other(n: number) -> number = n + 100\ncomponent App\n  view\n    Seg()\ncomponent Seg\n  derive pick = {body}\n{declarations}  view\n{view}\ncomponent Frame\n  slot\n  view\n    children\ncomponent Label\n  props\n    value: string\n  view\n    text value testId=\"result\"\n"
     )
 }
 

@@ -4,7 +4,7 @@
     "declarations": "  resource rows@ = get@() when false as shape string[] else empty()\n",
     "name": "root-initializer",
     "post": "component Summary@\n  props\n    seed: string\n  state snapshot = seed\n  view\n    text snapshot testId=\"@\"\n",
-    "pre": "source get@() as shape string[]\n  url \"https://matrix.example/rows\"\n",
+    "pre": "source get@() -> string[]:\n  url \"https://matrix.example/rows\"\n",
     "read": "text",
     "selection": "sources.rs:root_initializers",
     "value": "0",

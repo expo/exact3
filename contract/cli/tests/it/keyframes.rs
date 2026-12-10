@@ -4,8 +4,8 @@
 //! keyframes, computed times and `for` positions — proven on the rows the
 //! runner resolves after boot, and on what the compiler refuses.
 
-use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel_style::StyleId;
 use exact_motion::{Animations, Direction, Easing, FillMode, Property, Value};
 use exact_plan::{Plan, Value as PlanValue};
@@ -433,7 +433,7 @@ fn a_branching_palette_stops_with_a_compile_diagnostic() {
     let mut source = String::from("fn f0() -> number = 0.1\n");
     for n in 1..=12 {
         let p = n - 1;
-        source.push_str(&format!("fn f{n}(): number = f{p}() + f{p}() + f{p}()\n"));
+        source.push_str(&format!("fn f{n}() -> number = f{p}() + f{p}() + f{p}()\n"));
     }
     source.push_str("keyframes k\n  from opacity=f12()\ncomponent App\n  view\n    text \"a\"\n");
     let error = contract::compile(&source).unwrap_err();
@@ -464,7 +464,7 @@ fn keyframe_folding_matches_the_vms_operators_and_number_text() {
         "`${true}:${false}:${1.25}` == \"true:false:1.25\"",
     ] {
         let source = format!(
-            "fn value(): number = ({condition}) ? 0.25 : 0.75\nkeyframes k\n  from opacity=value()\ncomponent App\n  view\n    text `${{value()}}` testId=\"a\" animation=\"k 1s\"\n"
+            "fn value() -> number = ({condition}) ? 0.25 : 0.75\nkeyframes k\n  from opacity=value()\ncomponent App\n  view\n    text `${{value()}}` testId=\"a\" animation=\"k 1s\"\n"
         );
         let r = booted(&source);
         let (_, row) = animation(&r, "a");

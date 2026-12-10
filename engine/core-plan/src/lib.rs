@@ -798,7 +798,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     }
                     computed_style = !edge_missing
                         && SELECT & BOUND_STYLE != 0
-                        && (rule.style().is_some() || paint)
+                        && (rule.style().is_some_and(|prop| {
+                            closed || crate::computed::open_style_supported(prop)
+                        }) || paint)
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
                     let dynamic_field_type = matches!(rule, Lower::ControlType)
                         && SELECT & PROPERTY_WORDS != 0

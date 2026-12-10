@@ -20,22 +20,22 @@ fn wider() -> String {
     );
     source = once(
         &source,
-        "  action remove(k: string)\n",
+        "  action remove(k: string):\n",
         concat!(
-            "  action triple(n: Note)\n",
+            "  action triple(n: Note):\n",
             "    write notes.add(Note(title=draft))\n",
             "    write tripled = notes.put(Note(id=n.id, title=draft))\n",
             "    write notes.remove(n.id)\n",
             "    draft = \"changed\"\n",
-            "  action named\n",
+            "  action named:\n",
             "    write added = notes.add(Note(title=draft))\n",
-            "  action refused\n",
+            "  action refused:\n",
             "    write notes.add(Note(title=draft))\n",
             "    divisor = 0\n",
-            "  action two\n",
+            "  action two:\n",
             "    write notes.add(Note(title=draft))\n",
             "    write notes.add(Note(title=\"second\"))\n",
-            "  action remove(k: string)\n",
+            "  action remove(k: string):\n",
         ),
     );
     source = once(
@@ -46,7 +46,7 @@ fn wider() -> String {
             "      button \"Named\" press=named testId=\"named\"\n",
             "      button \"Refused\" press=refused testId=\"refused\"\n",
             "      button \"Two\" press=two testId=\"two\"\n",
-            "      for i in range(1 / divisor) key=i\n",
+            "      for i in range(1 / divisor) key=i:\n",
             "        text \"guard\"\n",
         ),
     );
@@ -264,11 +264,11 @@ fn second_world(session_source: &str) -> World {
 fn origin_collection_delivery_has_distinct_authority() {
     let source = once(
         &notes(true),
-        "component Notes\n",
+        "component Notes:\n",
         concat!(
-            "source read(n: number) as shape Note\n",
+            "source read(n: number) -> Note:\n",
             "  url \"https://notes.example/{n}\"\n",
-            "component Notes\n",
+            "component Notes:\n",
             "  resource remote = read(1) as shape Note else empty()\n",
         ),
     );
@@ -620,8 +620,8 @@ fn origin_refused_window_turn_leaves_the_collection_as_it_was() {
     );
     let source = once(
         &source,
-        "  action remove(k: string)\n",
-        "  action stray\n    write notes.put(Note(id=\"zz\", title=draft))\n  action unstray\n    write notes.remove(\"zz\")\n  action remove(k: string)\n",
+        "  action remove(k: string):\n",
+        "  action stray:\n    write notes.put(Note(id=\"zz\", title=draft))\n  action unstray:\n    write notes.remove(\"zz\")\n  action remove(k: string):\n",
     );
     let source = once(
         &source,
@@ -633,8 +633,8 @@ fn origin_refused_window_turn_leaves_the_collection_as_it_was() {
         "            text n.title\n",
         concat!(
             "            text n.title\n",
-            "            if n.title == \"boom\"\n",
-            "              for i in range(1 / zero) key=i\n",
+            "            if n.title == \"boom\":\n",
+            "              for i in range(1 / zero) key=i:\n",
             "                text \"never\"\n",
         ),
     );

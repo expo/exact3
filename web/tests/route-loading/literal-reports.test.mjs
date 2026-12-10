@@ -156,7 +156,7 @@ test('A6 a second template named __proto__ paints', async () => {
 });
 
 test('A7 a deferred view retains its coarse-pointer width', async () => {
-  const code = 'shape Window\n  pointer: string\n' + base({opening: count + '\n' + item, viewport: '  resource viewport = exactViewport() as shape Window\n',
+  const code = 'type Window = { pointer: string }\n' + base({opening: count + '\n' + item, viewport: '  resource viewport = exactViewport() as shape Window\n',
     detail: '        box width=(viewport.pointer == "coarse" ? "80px" : "30px") height=20 testId="width"'});
   await read(code, 'computed pointer width', 'precommit', async ({page, open}) => {
     await open();

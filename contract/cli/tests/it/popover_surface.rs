@@ -3,8 +3,8 @@
 //! (`defaultSurface`), for a host that paints the popover to draw the platform's surface
 //! under it.
 
-use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel_style::PropId;
 
 struct NoData;
@@ -106,7 +106,7 @@ style Plain
 component App
   state on = false
   action flip
-    on = not on
+    on = !on
   view
     column
       button testId="flip" press=flip

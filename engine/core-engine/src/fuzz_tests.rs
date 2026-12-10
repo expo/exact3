@@ -175,7 +175,7 @@ fn replaced(src: &str, edits: &[(&str, &str)]) -> String {
 
 pub(crate) fn source(v: Variant) -> String {
     let rows = include_str!("../../cost/src/rows.contract");
-    let row_loop = "      for item in list key=item.id\n";
+    let row_loop = "      for item in list key=item.id:\n";
     match v {
         Variant::Rows => rows.into(),
         Variant::Calls => replaced(rows, &calls::EDITS),
@@ -183,21 +183,27 @@ pub(crate) fn source(v: Variant) -> String {
         Variant::Keyed => replaced(
             rows,
             &[
-                ("shape Row\n  id", "routes nav\n  home \"/\"\nshape Row\n  id"),
                 (
-                    "    button press=increment testId=`row-${item.id}`\n",
-                    "    button press=increment navigationKey=`${item.id}` testId=`row-${item.id}`\n",
+                    "type Row = {\n  id",
+                    "routes nav:\n  home \"/\"\ntype Row = {\n  id",
+                ),
+                (
+                    "    button press=increment testId=`row-${item.id}`:\n",
+                    "    button press=increment navigationKey=`${item.id}` testId=`row-${item.id}`:\n",
                 ),
             ],
         ),
         Variant::Parent => replaced(
             rows,
             &[
-                ("  action refresh\n", "  state title = \"rows\"\n  action relabel\n    title = `${title}!`\n  action refresh\n"),
-                ("    column\n", "    column aria-label=title\n"),
                 (
-                    "      button press=refresh testId=\"refresh\"\n",
-                    "      button press=relabel testId=\"relabel\"\n        text \"Relabel\"\n      button press=refresh testId=\"refresh\"\n",
+                    "  action refresh:\n",
+                    "  state title = \"rows\"\n  action relabel:\n    title = `${title}!`\n  action refresh:\n",
+                ),
+                ("    column:\n", "    column aria-label=title:\n"),
+                (
+                    "      button press=refresh testId=\"refresh\":\n",
+                    "      button press=relabel testId=\"relabel\":\n        text \"Relabel\"\n      button press=refresh testId=\"refresh\":\n",
                 ),
             ],
         ),
@@ -205,18 +211,21 @@ pub(crate) fn source(v: Variant) -> String {
         Variant::Scroll => replaced(
             rows,
             &[(
-                "      for item in list key=item.id\n        Counter(item=item)\n",
-                "      scroll height=96 testId=\"window\"\n        for item in list key=item.id\n          Counter(item=item)\n",
+                "      for item in list key=item.id:\n        Counter(item=item)\n",
+                "      scroll height=96 testId=\"window\":\n        for item in list key=item.id:\n          Counter(item=item)\n",
             )],
         ),
         Variant::Trap => replaced(
             rows,
             &[(
                 row_loop,
-                "      for item in list key=(item.title == \"trap\" ? item.id / 0 : item.id)\n",
+                "      for item in list key=(item.title == \"trap\" ? item.id / 0 : item.id):\n",
             )],
         ),
-        Variant::Wide => replaced(rows, &[("    column\n", "    column align-items=\"start\"\n")]),
+        Variant::Wide => replaced(
+            rows,
+            &[("    column:\n", "    column align-items=\"start\":\n")],
+        ),
         Variant::Shrink => replaced(
             rows,
             &[
@@ -225,34 +234,28 @@ pub(crate) fn source(v: Variant) -> String {
                 (
                     "      text `${item.title} ${count}`\n",
                     "      text `${count}` aria-label=item.title\n",
-                ),(
-                "    column\n      for item in list key=item.id\n        Counter(item=item)\n      button press=refresh testId=\"refresh\"\n        text \"Refresh\"\n",
-                "    main width=\"100%\" height=\"100%\"\n      column position=\"absolute\" inset=0\n        for item in list key=item.id\n          Counter(item=item)\n        view height=520 testId=\"tail\"\n          text \"tail\"\n        button press=refresh testId=\"refresh\"\n          text \"Refresh\"\n",
-            )],
-        ),
-        Variant::Carried => replaced(
-            rows,
-            &[
-                ("  action refresh\n", "  state title = \"rows\"\n  action relabel\n    title = `${title}!`\n  action refresh\n"),
-                ("    column\n", "    column aria-label=title aria-controls=title aria-busy=(title == \"rows\")\n"),
-                (
-                    "      button press=refresh testId=\"refresh\"\n",
-                    "      button press=relabel testId=\"relabel\"\n        text \"Relabel\"\n      button press=refresh testId=\"refresh\"\n",
                 ),
                 (
-                    "    button press=increment testId=`row-${item.id}`\n      text `${item.title} ${count}`\n",
-                    "    button press=increment aria-pressed=(count == 1) aria-selected=(count == 2) aria-keyshortcuts=item.title testId=`row-${item.id}`\n      text `${item.title} ${count}` aria-hidden=(count == 1)\n",
+                    "    column:\n      for item in list key=item.id:\n        Counter(item=item)\n      button press=refresh testId=\"refresh\":\n        text \"Refresh\"\n",
+                    "    main width=\"100%\" height=\"100%\":\n      column position=\"absolute\" inset=0:\n        for item in list key=item.id:\n          Counter(item=item)\n        view height=520 testId=\"tail\":\n          text \"tail\"\n        button press=refresh testId=\"refresh\":\n          text \"Refresh\"\n",
                 ),
             ],
         ),
+        Variant::Carried => carried::source(rows),
         Variant::Nested => replaced(
             rows,
             &[
-                ("source rows() as shape Row[]", "shape Group\n  id: number\n  rows: Row[]\nsource rows() as shape Group[]"),
-                ("  resource list = rows() as shape Row[]", "  resource list = rows() as shape Group[]"),
                 (
-                    "      for item in list key=item.id\n        Counter(item=item)\n",
-                    "      for g in list key=g.id\n        view testId=`group-${g.id}`\n          for item in g.rows key=item.id\n            Counter(item=item)\n",
+                    "source rows() -> Row[]:",
+                    "type Group = {\n  id: number,\n  rows: Row[],\n}\nsource rows() -> Group[]:",
+                ),
+                (
+                    "  resource list = rows() as shape Row[]",
+                    "  resource list = rows() as shape Group[]",
+                ),
+                (
+                    "      for item in list key=item.id:\n        Counter(item=item)\n",
+                    "      for g in list key=g.id:\n        view testId=`group-${g.id}`:\n          for item in g.rows key=item.id:\n            Counter(item=item)\n",
                 ),
             ],
         ),

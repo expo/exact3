@@ -79,8 +79,8 @@ pub fn notes(named: bool) -> String {
     source = once(&source, "press=add\n", "press=add testId=\"add\"\n");
     source = once(
         &source,
-        "row height=48\n",
-        "row height=48 testId=`row-${n.id}`\n",
+        "row height=48:\n",
+        "row height=48 testId=`row-${n.id}`:\n",
     );
     source = once(
         &source,

@@ -2,8 +2,8 @@
 //! the kernel after boot; `provide` is a component section (LLP
 //! 1035.005.000 D9).
 
-use crate::exact_runner::{DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel_style::{Color, PropValue};
 use exact_plan::Value;
 use std::path::Path;
@@ -126,8 +126,9 @@ fn nested_mixed_carrier_id_ternary_preserves_exact_coercion() {
     // while outer ternary `(c1 ? (c2 ? numA : numB) : strId)` widens to `Id<Item, string>`.
     // Coercion (`ToString`) must land once at the outer `a` branch exit, matching direct inference.
     let source = "\
-shape Item
-  id: Id<Item, number>
+type Item = {
+  id: Id<Item, number>,
+}
 
 component App
   state c1 = true
@@ -329,26 +330,26 @@ component Row:
 #[test]
 fn a_misspelled_or_mistyped_prop_is_refused_where_it_is_written() {
     let source = |args: &str| {
-        format!("shape Todo\n  title: string\ncomponent App\n  resource todo = todo() as shape Todo\n  state count = 0\n  action pick\n    count = 1\n  view\n    Row({args})\ncomponent Row\n  props\n    todo: Todo\n    onPick: action\n  view\n    button press=onPick\n      text todo.title\n")
+        format!("type Todo = {{\n  title: string,\n}}\ncomponent App\n  resource todo = todo() as shape Todo\n  state count = 0\n  action pick\n    count = 1\n  view\n    Row({args})\ncomponent Row\n  props\n    todo: Todo\n    onPick: action\n  view\n    button press=onPick\n      text todo.title\n")
     };
     let error = contract::compile(&source("todo=todo, onPik=pick")).unwrap_err();
     assert_eq!(
         (error.id.as_str(), error.span.line, error.span.col),
-        ("type-unknown-prop", 9, 20)
+        ("type-unknown-prop", 10, 20)
     );
     assert!(
         error.message.ends_with("; did you mean `onPick`?"),
         "{error}"
     );
     let error = contract::compile(&source("todo=\"hello\", onPick=pick")).unwrap_err();
-    assert_eq!((error.id.as_str(), error.span.line), ("type-prop", 9));
+    assert_eq!((error.id.as_str(), error.span.line), ("type-prop", 10));
     assert_eq!(error.message, "`todo` expects `Todo`, given `string`");
     contract::compile(&source("todo=todo, onPick=pick")).unwrap();
 }
 
 #[test]
 fn a_declaration_continued_on_an_indented_line_is_told_to_join_it() {
-    let src = "shape Task\n  id: string\ncomponent App\n  resource tasks = loadTasks() as shape Task[]\n    else empty()\n  view\n    text \"a\"\n";
+    let src = "type Task = {\n  id: string,\n}\ncomponent App\n  resource tasks = loadTasks() as shape Task[]\n    else empty()\n  view\n    text \"a\"\n";
     let error = contract::compile(src).unwrap_err();
     assert_eq!(error.id, "syntax-expected-section");
     assert_eq!(
@@ -465,7 +466,7 @@ fn clearing_position_on_a_clipping_box_is_refused() {
 
 #[test]
 fn a_mutation_clause_out_of_order_names_the_order() {
-    let src = "shape Ack\n  ok: bool\nshape Card\n  id: string\n\ncomponent App\n  resource cards = board() as shape Card[]\n  mutation changed as shape Ack refreshes cards queue\n  view\n    text \"a\"\n";
+    let src = "type Ack = {\n  ok: bool,\n}\ntype Card = {\n  id: string,\n}\n\ncomponent App\n  resource cards = board() as shape Card[]\n  mutation changed as shape Ack refreshes cards queue\n  view\n    text \"a\"\n";
     let error = contract::compile(src).unwrap_err();
     assert_eq!(error.id, "syntax-expected-newline", "{error}");
     assert!(
@@ -536,7 +537,7 @@ fn an_expression_continued_on_an_indented_line_is_told_to_wrap_it() {
     let error = contract::compile(derive).unwrap_err();
     assert_eq!(error.id, "syntax-expected-section");
     assert!(error.message.starts_with(wrap), "{error}");
-    let top = "fn label(done: bool): string = done\n  ? \"Done\"\n  : \"Open\"\ncomponent App\n  view\n    text label(true)\n";
+    let top = "fn label(done: bool) -> string = done\n  ? \"Done\"\n  : \"Open\"\ncomponent App\n  view\n    text label(true)\n";
     let error = contract::compile(top).unwrap_err();
     assert_eq!(error.id, "syntax-expected-declaration");
     assert!(error.message.starts_with(wrap), "{error}");
@@ -908,8 +909,8 @@ component Choice:
     assert!(error.message.contains(r#"did you mean "pen"?"#), "{error}");
     let alias = child
         .replace(
-            "  view\n    text",
-            "  derive alias = other\n  view\n    text",
+            "  view:\n    text",
+            "  derive alias = other\n  view:\n    text",
         )
         .replace("other ==", "alias ==");
     contract::compile(&alias).unwrap();

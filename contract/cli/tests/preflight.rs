@@ -7,13 +7,19 @@ struct App(PathBuf);
 
 impl App {
     fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("exact-preflight-{}-{nonce}", std::process::id()));
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "exact-preflight-{}-{nonce}-{seq}",
+            std::process::id()
+        ));
         std::fs::create_dir(&path).unwrap();
+        let path = path.canonicalize().unwrap_or(path);
         let app = Self(path);
         app.write(
             "app.contract",

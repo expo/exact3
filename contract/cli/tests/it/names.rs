@@ -66,9 +66,10 @@ fn every_contextual_word_is_a_name_at_every_binder() {
     ];
     for w in CONTEXTUAL {
         let src = format!(
-            r#"fn f{w}({w}: string): string = {w}
-shape Item
-  name: string
+            r#"fn f{w}({w}: string) -> string = {w}
+type Item = {{
+  name: string,
+}}
 component App
   resource items = loadItems() as shape Item[]
   state {w} = "a"
@@ -130,9 +131,9 @@ fn reserved_words_are_refused_at_binders_and_admitted_as_fields() {
         for src in [
             format!("component App\n  state {w} = 1\n  view\n    text \"a\"\n"),
             format!("component App\n  state n = 0\n  action go({w}: number)\n    n = 1\n  view\n    text \"a\"\n"),
-            format!("fn f({w}: number): number = 1\ncomponent App\n  view\n    text \"a\"\n"),
+            format!("fn f({w}: number) -> number = 1\ncomponent App\n  view\n    text \"a\"\n"),
             format!("component App\n  view\n    Row(x=1)\ncomponent Row\n  props\n    {w}: number\n  view\n    text \"a\"\n"),
-            format!("shape {w}\n  value: number\ncomponent App\n  view\n    text \"a\"\n"),
+            format!("type {w} = {{\n  value: number,\n}}\ncomponent App\n  view\n    text \"a\"\n"),
             format!("component App\n  view\n    Row(x=1)\ncomponent Row\n  inject\n    {w}: number\n  view\n    text \"a\"\n"),
             format!("component App\n  provide\n    {w} = 1\n  view\n    text \"a\"\n"),
         ] {
@@ -144,13 +145,13 @@ fn reserved_words_are_refused_at_binders_and_admitted_as_fields() {
             );
         }
         let src = format!(
-            "shape Flags\n  {w}: number\ncomponent App\n  state f = Flags({w}=1)\n  view\n    text (f.{w}).toString()\n"
+            "type Flags = {{\n  {w}: number,\n}}\ncomponent App\n  state f = Flags({w}=1)\n  view\n    text (f.{w}).toString()\n"
         );
         let plan = contract::compile(&src);
         assert!(plan.is_ok(), "{w}: {plan:?}");
     }
     let e = contract::compile(
-        "shape Box\n  value: number\ncomponent App\n  state b = none(value=1)\n  view\n    text \"a\"\n",
+        "type Box = {\n  value: number,\n}\ncomponent App\n  state b = none(value=1)\n  view\n    text \"a\"\n",
     )
     .unwrap_err();
     assert_eq!(

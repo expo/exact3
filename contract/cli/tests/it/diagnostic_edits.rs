@@ -334,7 +334,7 @@ fn computed_timer_refusals_recommend_a_gated_backoff_ladder() {
         assert_eq!(error.message, format!("`{word}` needs a literal number of milliseconds (`{word}(1000, …)`). For bounded retry backoff, use one gated task per step: `task retry1 when waiting and attempt == 1` with `after(250, again)`, then steps with `after(500, again)` and `after(1000, again)` (docs/contract-for-agents.md, \"Retry backoff\"). For a wait that follows a continuous value, gate an `every(frame, check)` task and compare `performanceNow()` with the wait; a tempo follows the transport (\"Following the transport\")"));
     }
     contract::compile(&app(
-        "  state waiting = true\n  state attempt = 1\n  action again\n    attempt = attempt + 1\n  task retry1 when waiting and attempt == 1\n    after(250, again)\n  task retry2 when waiting and attempt == 2\n    after(500, again)\n  task retry3 when waiting and attempt >= 3\n    after(1000, again)\n",
+        "  state waiting = true\n  state attempt = 1\n  action again\n    attempt = attempt + 1\n  task retry1 when waiting && attempt == 1\n    after(250, again)\n  task retry2 when waiting && attempt == 2\n    after(500, again)\n  task retry3 when waiting && attempt >= 3\n    after(1000, again)\n",
         "text attempt.toString()",
     ))
     .expect("the suggested ladder compiles");

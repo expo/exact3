@@ -6,9 +6,9 @@ import { site } from '../routed-turn-differential/browser.mjs';
 import { runner } from '../routed-turn-differential/run.mjs';
 
 const buttons = operations => Object.keys(operations).map(id =>
-  `      button press=${id} testId="${id}"\n        text "${id}"`).join('\n');
+  `      button press=${id} testId="${id}":\n        text "${id}"`).join('\n');
 const actions = operations => Object.entries(operations).map(([id, body]) =>
-  `  action ${id}\n    ${body}`).join('\n');
+  `  action ${id}:\n    ${body}`).join('\n');
 
 const moves = {
   checkout: 'nav = push(nav, "/checkout")',
@@ -36,58 +36,57 @@ const routes = `    checkout "/checkout"
     account "/account"
     item "/item/:id"
     draft "/draft"
-    a "/a"
+    a "/a":
       more "/a/more"
     b "/b"
     c "/c"
-    parent "/p"
+    parent "/p":
       child "/p/a"`;
-const resource = `shape Item
-  title: string
-source read(id: string) as shape Item
+const resource = `type Item = { title: string }
+source read(id: string) -> Item:
   url "https://routes.example/items/{id}"`;
 const sleeping = '  resource itemData = read("item") when false as shape Item else empty()';
 const pushNext = 'nav = push(nav, path("item", top(nav).id))';
 const scalarMoves = {...moves, setCheckout:'count = 11', setList:'count = 73',
   setFirst:'count = 17', setLast:'count = 42', more:pushNext};
-const links = `      link href="/a" testId="linkA"
+const links = `      link href="/a" testId="linkA":
         text "Open A"
-      link href="/p/a" testId="linkPa"
+      link href="/p/a" testId="linkPa":
         text "Open child"
-      link href="/p" testId="linkP"
+      link href="/p" testId="linkP":
         text "Open parent"`;
-export const scalar = `routes nav
-  home "/"
+export const scalar = `routes nav:
+  home "/":
 ${routes}
 ${resource}
-component Screen
+component Screen:
 ${sleeping}
   state count = 0
 ${actions(scalarMoves)}
-  view
-    column
+  view:
+    column:
       text top(nav).name testId="name"
       text top(nav).params.id testId="param"
       text \`${'${count}'}\` testId="count"
 ${buttons(scalarMoves)}
 ${links}
 `;
-export const pushOnly = `routes nav
-  home "/"
+export const pushOnly = `routes nav:
+  home "/":
     item "/item/:id"
-component Pushes
+component Pushes:
   state count = 0
-  action more
+  action more:
     nav = push(nav, path("item", top(nav).id))
-  action setFirst
+  action setFirst:
     count = 17
-  view
-    column
+  view:
+    column:
       text top(nav).name testId="name"
       text \`\${count}\` testId="count"
-      button press=more testId="more"
+      button press=more testId="more":
         text "Push"
-      button press=setFirst testId="setFirst"
+      button press=setFirst testId="setFirst":
         text "Edit"
 `;
 const mountedMoves = {
@@ -95,29 +94,29 @@ const mountedMoves = {
   back:'nav = back(nav)',
   more:pushNext,
 };
-const draft = `component Draft
+const draft = `component Draft:
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
+  view:
     input value=draft input=edit aria-label="Draft" testId="draft-field"
 `;
-export const mounted = `routes nav
-  home "/"
+export const mounted = `routes nav:
+  home "/":
 ${routes}
 ${resource}
-component Screen
+component Screen:
 ${sleeping}
 ${actions(mountedMoves)}
-  view
-    column
+  view:
+    column:
       text top(nav).name testId="name"
 ${buttons(mountedMoves)}
 ${links}
-      for entry in stack(nav) key=entry.id
-        column navigationKey=\`${'${entry.id}'}\`
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=\`${'${entry.id}'}\`:
           text entry.url testId="mounted"
-          if entry.name == "draft"
+          if entry.name == "draft":
             Draft()
 ${draft}
 `;
@@ -131,23 +130,23 @@ const tabMoves = {
   pushDraft: 'nav = push(nav, "/draft")',
   back: mountedMoves.back,
 };
-export const tabs = `routes nav
-  tab home "/"
+export const tabs = `routes nav:
+  tab home "/":
     draft "/draft"
     b "/b"
-  tab other "/other"
+  tab other "/other":
     item "/item/:id"
     dialog "/dialog"
-component Screen
+component Screen:
 ${actions(tabMoves)}
-  view
-    column
+  view:
+    column:
       text top(nav).name testId="name"
 ${buttons(tabMoves)}
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=\`\${visit.id}\`
-            if visit.name == "draft"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\`:
+            if visit.name == "draft":
               Draft()
 ${draft}
 `;

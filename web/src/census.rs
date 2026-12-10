@@ -101,7 +101,6 @@ pub(crate) struct Census {
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
     pub(crate) compile_session: Option<contract::CompileSession>,
     pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
-    pub(crate) address_refusals: Vec<exact_diag::Diagnostic>,
     pub(crate) agent_manifest: bool,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,

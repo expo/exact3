@@ -207,7 +207,7 @@ name = "inspect a row: a declaration over two lines"
 construction = "source"
 holds = true
 inspect = "row-1"
-site = ["app.contract", """button press=open(n.id) appearance="none" testId=`row-${formatId(n.id)}`
+site = ["app.contract", """button press=open(n.id) appearance="none" testId=`row-${formatId(n.id)}`:
           text n.title color="note.ink" testId=`title-${formatId(n.id)}`""", []]
 
 [[step]]

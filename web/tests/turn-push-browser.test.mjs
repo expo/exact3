@@ -435,21 +435,21 @@ describe('routed push work', () => {
 
   const tabReaders = [
     ['component prop', ['ReadTab(name=tab.name)'], [
-      'component ReadTab',
-      '  props',
+      'component ReadTab:',
+      '  props:',
       '    name: string',
-      '  view',
+      '  view:',
       '    text name testId="tab-read"',
     ]],
     ['derive', ['ReadTab(name=tab.name)'], [
-      'component ReadTab',
-      '  props',
+      'component ReadTab:',
+      '  props:',
       '    name: string',
       '  derive label = `${name}`',
-      '  view',
+      '  view:',
       '    text label testId="tab-read"',
     ]],
-    ['nested list key', ['for label in ["home"] key=tab.name', '  text label testId="tab-read"'], []],
+    ['nested list key', ['for label in ["home"] key=tab.name:', '  text label testId="tab-read"'], []],
   ];
 
   for (const [kind, view, component] of tabReaders) {
@@ -490,29 +490,29 @@ describe('routed push work', () => {
   }
 
   test('one numeric split pane limits visibility narrowing for both pane sites', async () => {
-    const source = `routes nav
-  tab home "/"
+    const source = `routes nav:
+  tab home "/":
     detail "/detail/:id"
   tab other "/other"
   notfound
-component App
+component App:
   state count = 0
-  action arrive
+  action arrive:
     nav = push(nav, "/detail/0")
-  action increment
+  action increment:
     count = count + 1
-  view
-    main navigationKey=\`\${top(nav).id}\` navigationBack="back"
-      button press=arrive testId="split-push"
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigationBack="back":
+      button press=arrive testId="split-push":
         text "Push"
-      button press=increment
+      button press=increment:
         text count.toString()
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          if visit.name == "home"
-            column navigationKey=\`\${visit.id}\`WIDTH testId="side-pane"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          if visit.name == "home":
+            column navigationKey=\`\${visit.id}\`WIDTH testId="side-pane":
               text "Side"
-          column navigationKey=\`\${visit.id}\` testId="plain-pane"
+          column navigationKey=\`\${visit.id}\` testId="plain-pane":
             text visit.name
 `;
     for (const width of ['none', '400']) {
@@ -539,20 +539,20 @@ component App
   }, 60000);
 
   test('a flat view adopts the visit supplied by its row', async () => {
-    const app = variant('flat-visit', () => `routes nav
-  tab home "/"
+    const app = variant('flat-visit', () => `routes nav:
+  tab home "/":
     detail "/detail/:id"
   tab other "/other"
   notfound render=build
 
-component App
-  action navigate
+component App:
+  action navigate:
     nav = push(nav, path("detail", "0"))
-  view
-    main navigationKey=\`\${top(nav).id}\` navigate=navigate
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=\`\${visit.id}\` testId=\`pane-\${visit.name}\`
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=navigate:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\` testId=\`pane-\${visit.name}\`:
             text visit.name
 `);
     const adopt = document => opened(document, async (page, _url, errors) => {
@@ -575,10 +575,10 @@ component App
 
   test('a visit composes an inherited mode in the tab scope', async () => {
     const app = variant('tab-mode', source => once(source,
-      /^        for visit in tab\.stack[\s\S]*?(?=\ncomponent ListRow)/m,
-      block => '        column -exact-mode=(tab.name == "home" ? "density=roomy" : "density=compact")\n'
+      /^        for visit in tab\.stack[\s\S]*?(?=\ncomponent ListRow:)/m,
+      block => '        column -exact-mode=(tab.name == "home" ? "density=roomy" : "density=compact"):\n'
         + once(block, /column navigationKey=[^\n]+/,
-          () => 'column -exact-mode="tone=strong" testId=`pane-${visit.name}`').replace(/^./gm, '  $&')));
+          () => 'column -exact-mode="tone=strong" testId=`pane-${visit.name}`:').replace(/^./gm, '  $&')));
     writeFileSync(resolve(app, 'app.forma'), `forma pins
 
 axes
@@ -671,12 +671,12 @@ theme
 
   test('a cached viewport list refreshes a contained pane on push and traversal', async () => {
     const app = variant('viewport-visit', source => {
-      const viewport = 'shape Window\n  width: number\n\n' + once(source, /^component App\n/m,
+      const viewport = 'type Window = { width: number }\n\n' + once(source, /^component App:\n/m,
         match => match + '  resource viewport = exactViewport() as shape Window\n');
       const read = once(viewport, /^      for tab /m,
         match => '      text `\${viewport.width}` testId="viewport"\n' + match);
-      return once(read, /^          column navigationKey=[\s\S]*?(?=\ncomponent ListRow)/m,
-        block => '          for copy in [0] key=copy\n' + block.replace(/^./gm, '  $&'));
+      return once(read, /^          column navigationKey=[\s\S]*?(?=\ncomponent ListRow:)/m,
+        block => '          for copy in [0] key=copy:\n' + block.replace(/^./gm, '  $&'));
     });
     for (const mode of ['release', 'development']) {
       const document = publish('viewport-visit', app, mode);
@@ -696,11 +696,11 @@ theme
 
   test('a pinned tabpanel refreshes a contained pane on push and traversal', async () => {
     const app = variant('pinned-panel', source => once(source,
-      /^          column navigationKey=[\s\S]*?(?=\ncomponent ListRow)/m,
-      block => `          row role="tablist"
-            button role="tab" aria-controls="panel" press=grow
+      /^          column navigationKey=[\s\S]*?(?=\ncomponent ListRow:)/m,
+      block => `          row role="tablist":
+            button role="tab" aria-controls="panel" press=grow:
               text "Show"
-          column role="tabpanel" id="panel" -exact-mode=(size >= 8 ? "density=roomy" : "density=compact")
+          column role="tabpanel" id="panel" -exact-mode=(size >= 8 ? "density=roomy" : "density=compact"):
 ` + block.replace(/^./gm, '  $&')));
     writeFileSync(resolve(app, 'app.forma'), `forma pins
 

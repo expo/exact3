@@ -127,7 +127,7 @@ export function contract(q, ballast = false, replyUrl = null) {
         if (payload) { state[`${name}_${event}_v`] = EMPTY[kind]; body.push(`${name}_${event}_v = v`); counted.push(`${name}_${event}_v`); }
       }
       const params = payload ? `(v: ${TYPE[kind]})` : event === 'key' ? '(key: string)' : '';
-      actions.push(`  action ${name}_${event}${params}`, ...body.map((l) => '    ' + l));
+      actions.push(`  action ${name}_${event}${params}:`, ...body.map((l) => '    ' + l));
       props.push(`${PROP[event]}=${name}_${event}`);
     }
     if (c.editable) props.push("readonly=false");
@@ -138,8 +138,8 @@ export function contract(q, ballast = false, replyUrl = null) {
     if (kind === 'text') lines.push(`input ${c.unbound ? '' : `value=${value} `}${props.join(' ')}`);
     else if (kind === 'checkbox') lines.push(`input type="checkbox" checked=${value} ${props.join(' ')}`);
     else if (kind === 'range') lines.push(`input type="range" value=${value} min=${c.min} max=${max.has(name) ? 'max_' + name : c.max} step=${c.step} ${props.join(' ')}`);
-    else lines.push(`select value=${value} ${props.join(' ')}`, ...(c.options ?? ['a', 'b', 'c']).map((o) => `  option "${o}" value="${o}"`));
-    if (show.has(name)) view.push(`      if show_${name}`);
+    else lines.push(`select value=${value} ${props.join(' ')}:`, ...(c.options ?? ['a', 'b', 'c']).map((o) => `  option "${o}" value="${o}"`));
+    if (show.has(name)) view.push(`      if show_${name}:`);
     view.push(...lines.map((l) => pad + l));
   }
   for (const event of q.events) {
@@ -159,31 +159,31 @@ export function contract(q, ballast = false, replyUrl = null) {
     if (!body || buttons.has(id)) continue;
     const name = 'b' + buttons.size;
     buttons.set(id, name);
-    actions.push(`  action ${name}`, ...(body.length ? body : ['kept = kept + 1']).map((l) => '    ' + l));
-    view.push(`      button press=${name} testId="${name}"`, `        text "${name}"`);
+    actions.push(`  action ${name}:`, ...(body.length ? body : ['kept = kept + 1']).map((l) => '    ' + l));
+    view.push(`      button press=${name} testId="${name}":`, `        text "${name}"`);
   }
   if (reply && reply.count > 1) {
-    actions.push('  action reply_next', '    refresh reply_res');
-    view.push('      button press=reply_next testId="reply-next"', '        text "reply-next"');
+    actions.push('  action reply_next:', '    refresh reply_res');
+    view.push('      button press=reply_next testId="reply-next":', '        text "reply-next"');
   }
   // The direct writers publish no conditional, no boolean and no comparison; one handled checkbox
   // selects the writer that does.
   if (ballast === 'select') {
     state.ballast = 'a';
-    view.push('      select value=ballast aria-label="ballast"', '        option "a" value="a"');
+    view.push('      select value=ballast aria-label="ballast":', '        option "a" value="a"');
   } else if (ballast) {
     state.ballast = false;
-    actions.push('  action ballast_input(v: bool)', '    ballast = v');
+    actions.push('  action ballast_input(v: bool):', '    ballast = v');
     view.push('      input type="checkbox" checked=ballast input=ballast_input aria-label="ballast"');
   }
   for (const slot of Object.keys(slots)) view.push(`      text \`\${${liveSlot(slot)}}\` testId="slot-${slot}"`);
   for (const slot of counted) view.push(`      text \`\${${slot}}\` testId="ran-${slot}"`);
   const prelude = reply ? [
-    'shape ReplyAnswer', '  seq: number', '  value: string',
-    'source readReply() as shape ReplyAnswer', `  url ${lit(replyUrl)}`, '  method "GET"',
+    'type ReplyAnswer = { seq: number, value: string }',
+    'source readReply() -> ReplyAnswer:', `  url ${lit(replyUrl)}`, '  method "GET"',
   ] : [];
   const resources = reply ? ['  resource reply_res = readReply() as shape ReplyAnswer else empty()'] : [];
-  const source = [...prelude, 'component App', ...Object.entries(state).map(([k, v]) => `  state ${k} = ${lit(v)}`), ...resources, ...actions, '  view', '    column', ...view, ''].join('\n');
+  const source = [...prelude, 'component App:', ...Object.entries(state).map(([k, v]) => `  state ${k} = ${lit(v)}`), ...resources, ...actions, '  view:', '    column:', ...view, ''].join('\n');
   return { source, buttons, reply };
 }
 

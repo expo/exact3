@@ -223,29 +223,29 @@ fn ordered_source(direction: &str) -> String {
     let source = once(ORDERED, "updatedAt desc", &format!("updatedAt {direction}"));
     let source = once(
         &source,
-        "component Notes\n  view\n",
+        "component Notes:\n  view:\n",
         concat!(
-            "component Notes\n",
+            "component Notes:\n",
             "  state divisor = 1\n",
-            "  action moveInside\n",
+            "  action moveInside:\n",
             "    write notes.set(\"a\", updatedAt=40)\n",
-            "  action moveIn\n",
+            "  action moveIn:\n",
             "    write notes.put(Note(id=\"outside\", updatedAt=50, title=\"outside\"))\n",
-            "  action moveOut\n",
+            "  action moveOut:\n",
             "    write notes.set(\"b\", updatedAt=-20)\n",
-            "  action lowerA\n",
+            "  action lowerA:\n",
             "    write notes.set(\"a\", updatedAt=-20, title=\"committed title\")\n",
-            "  action renameB\n",
+            "  action renameB:\n",
             "    write notes.set(\"b\", title=\"renamed\")\n",
-            "  action refuseMove\n",
+            "  action refuseMove:\n",
             "    write notes.set(\"a\", updatedAt=40)\n",
             "    write notes.set(\"missing\", updatedAt=50)\n",
-            "  action abortMove\n",
+            "  action abortMove:\n",
             "    write notes.set(\"a\", updatedAt=40)\n",
             "    divisor = 0\n",
-            "  view\n",
-            "    column\n",
-            "      for guard in [0] key=range(2 / divisor).length\n",
+            "  view:\n",
+            "    column:\n",
+            "      for guard in [0] key=range(2 / divisor).length:\n",
             "        text \"\"\n",
             "      button \"Move inside\" press=moveInside testId=\"inside\"\n",
             "      button \"Move in\" press=moveIn testId=\"enter\"\n",
@@ -256,11 +256,11 @@ fn ordered_source(direction: &str) -> String {
             "      button \"Abort\" press=abortMove testId=\"abort\"\n",
         ),
     );
-    let list = "    list virtualized=true height=384 estimated-item-height=48\n      for n in notes\n        row height=48\n          text n.title";
+    let list = "    list virtualized=true height=384 estimated-item-height=48:\n      for n in notes:\n        row height=48:\n          text n.title";
     once(
         &source,
         list,
-        "      list virtualized=true height=384 estimated-item-height=48\n        for n in notes\n          row height=48 testId=`row-${n.id}`\n            text n.title",
+        "      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48 testId=`row-${n.id}`:\n            text n.title",
     )
 }
 
@@ -339,8 +339,8 @@ fn a_held_covering_read_never_shows_a_colliding_add() {
     let key = key(&draw);
     let source = once(
         &ordered_source("desc"),
-        "  action lowerA\n",
-        "  action collide\n    write notes.add(Note(updatedAt=100, title=\"collision\"))\n  action lowerA\n",
+        "  action lowerA:\n",
+        "  action collide:\n    write notes.add(Note(updatedAt=100, title=\"collision\"))\n  action lowerA:\n",
     );
     let source = once(
         &source,
@@ -897,8 +897,8 @@ fn a_marker_fires_once_when_its_instruction_runs() {
 fn capture_refuses_a_number_the_port_cannot_take() {
     let mut source = once(
         &notes(false),
-        "  title: string\n",
-        "  title: string\n  rank: number\n",
+        "  title: string,\n",
+        "  title: string,\n  rank: number,\n",
     );
     source = once(
         &source,

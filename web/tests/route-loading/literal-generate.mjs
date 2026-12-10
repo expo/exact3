@@ -27,51 +27,51 @@ function source({
     visit: '1 / (top(nav).id > 1 ? answer : 1)',
   };
   const link = (dest, title) => [
-    `        link href=path("${dest}") testId="link-${dest}"`,
+    `        link href=path("${dest}") testId="link-${dest}":`,
     `          text "${title}"`,
   ];
-  const when = route => `      ${arms === 'chain' && route !== 'home' ? 'else ' : ''}if top(nav).name == "${route}"`;
+  const when = route => `      ${arms === 'chain' && route !== 'home' ? 'elif' : 'if'} top(nav).name == "${route}":`;
   const page = route => `        text "${route} page" testId="page-${route}"`;
   const media = {
     pointer: 'viewport.pointer == "coarse"',
     width: 'viewport.width < 500',
   };
   return [
-    'routes nav',
-    '  home "/" render=build',
+    'routes nav:',
+    '  home "/" render=build:',
     `    ${detail} "${path === 'generated' && !third ? generatedPath ?? '/detail' : '/detail'}" render=build`,
     ...(third ? [`    ${last} "${path === 'generated' ? generatedPath ?? '/later' : '/later'}" render=build`] : []),
-    ...(viewport !== 'none' ? ['shape Screen', viewport === 'pointer' ? '  pointer: string' : '  width: number'] : []),
-    'component Entry',
+    ...(viewport !== 'none' ? [`type Screen = { ${viewport === 'pointer' ? 'pointer: string' : 'width: number'} }`] : []),
+    'component Entry:',
     '  state count = 0',
     `  state answer = ${derive === 'visit' ? 1 : 2}`,
     ...(writes > 1 ? ['  state second = 0'] : []),
     ...(writes > 2 ? ['  state third = 0'] : []),
-    ...(draft ? ['  state draft = ""', '  action edit(value: string)', '    draft = value'] : []),
+    ...(draft ? ['  state draft = ""', '  action edit(value: string):', '    draft = value'] : []),
     ...(derive !== 'none' ? [`  derive check = ${values[derive]}`] : []),
     ...(viewport !== 'none' ? ['  resource viewport = exactViewport() as shape Screen'] : []),
-    '  action raise',
+    '  action raise:',
     '    count = count + 1',
     ...(writes > 1 ? ['    second = 2'] : []),
     ...(writes > 2 ? ['    third = 3'] : []),
-    '  action change',
+    '  action change:',
     `    answer = ${derive === 'visit' ? 0 : 1}`,
-    ...(navigate !== 'none' ? ['  action follow(url: string)',
+    ...(navigate !== 'none' ? ['  action follow(url: string):',
       ...(navigate === 'scheme' ? ['    setScheme("dark")'] : []),
       '    nav = go(nav, url)'] : []),
-    '  view',
-    `    column${navigate === 'none' ? '' : ' navigationKey=top(nav).id.toString() navigate=follow'}`,
-    ...(keyed ? ['      for row in ["First", "Second"] key=row', '        text row'] : []),
+    '  view:',
+    `    column${navigate === 'none' ? '' : ' navigationKey=top(nav).id.toString() navigate=follow'}:`,
+    ...(keyed ? ['      for row in ["First", "Second"] key=row:', '        text row'] : []),
     when('home'), page('home'),
     '        text count.toString() testId="count"',
     ...(writes > 1 ? ['        text second.toString()'] : []),
     ...(writes > 2 ? ['        text third.toString()'] : []),
-    ...(opening === 'counter' ? ['        button press=raise testId="raise"', '          text "Raise"'] : []),
+    ...(opening === 'counter' ? ['        button press=raise testId="raise":', '          text "Raise"'] : []),
     ...(path === 'generated' ? [] : link(detail, 'Details')),
     when(detail), page(detail),
     ...(path === 'generated' && !third ? [] : [
       ...(opening === 'read-only' && draft || derive === 'none' && !draft
-        ? [] : ['        button press=change testId="change"', '          text answer.toString()']),
+        ? [] : ['        button press=change testId="change":', '          text answer.toString()']),
       ...(draft ? ['        input input=edit value=draft autocomplete="off" aria-label="Draft" testId="draft"',
         '        text draft testId="echo"'] : []),
       ...(viewport === 'none' ? [] : [

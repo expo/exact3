@@ -104,7 +104,7 @@ fn an_inner_binding_shadows_the_outer() {
 /// to the build: not refused here, the build refuses it.
 #[test]
 fn a_region_over_a_call_is_the_builds() {
-    let contract = format!("{HEAD}fn picksOf(x: string): string[] = [x]\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      for p in picksOf(pick) key=p\n        button \"Go\" -exact-press-opacity=p\n      Card()\n");
+    let contract = format!("{HEAD}fn picksOf(x: string) -> string[] = [x]\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      for p in picksOf(pick) key=p\n        button \"Go\" -exact-press-opacity=p\n      Card()\n");
     accepted("rows-bound-call", &contract, zero(), &zeroed(), true);
 }
 
@@ -126,7 +126,7 @@ fn a_row_through_a_let_is_judged() {
 /// build's.
 #[test]
 fn a_let_over_a_call_is_the_builds() {
-    let contract = format!("{HEAD}fn same(x: string): string = x\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      Pad(pick=pick)\n      Card()\ncomponent Pad\n  props\n    pick: string\n  derive a = same(pick)\n  derive b = `${{a}}${{a}}`\n  view\n    button \"Go\" -exact-press-opacity=b\n");
+    let contract = format!("{HEAD}fn same(x: string) -> string = x\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      Pad(pick=pick)\n      Card()\ncomponent Pad\n  props\n    pick: string\n  derive a = same(pick)\n  derive b = `${{a}}${{a}}`\n  view\n    button \"Go\" -exact-press-opacity=b\n");
     accepted("rows-bound-let-call", &contract, zero(), &zeroed(), true);
 }
 
@@ -143,7 +143,7 @@ fn a_records_field_is_typed_at_the_root() {
         zero(),
         &zeroed(),
     );
-    let call = format!("{HEAD}{shape}fn pickOf(s: string): Pick = Pick(scale=s)\ncomponent App\n  state s = \"2\"\n  view\n    column\n      button \"Go\" -exact-press-opacity=pickOf(s).scale\n      Card()\n");
+    let call = format!("{HEAD}{shape}fn pickOf(s: string) -> Pick = Pick(scale=s)\ncomponent App\n  state s = \"2\"\n  view\n    column\n      button \"Go\" -exact-press-opacity=pickOf(s).scale\n      Card()\n");
     accepted("rows-bound-member-call", &call, zero(), &zeroed(), true);
 }
 
@@ -250,7 +250,7 @@ fn at_build(w: &Value, built: &contract::CompileError, file: &str) {
 /// returns the whole build's first refusal, at the call.
 #[test]
 fn a_row_left_to_the_build_before_a_judged_one_is_refused_first() {
-    let contract = format!("{HEAD}fn same(x: string): string = x\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      button \"A\" -exact-press-opacity=same(pick)\n      button \"B\" -exact-press-opacity=pick\n      Card()\n");
+    let contract = format!("{HEAD}fn same(x: string) -> string = x\ncomponent App\n  state pick = \"2\"\n  view\n    column\n      button \"A\" -exact-press-opacity=same(pick)\n      button \"B\" -exact-press-opacity=pick\n      Card()\n");
     let dir = reading("rows-bound-limit");
     std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
     std::fs::write(dir.join("app.contract"), &contract).unwrap();
@@ -354,7 +354,7 @@ fn the_first_refusal_keeps_its_package_source() {
         ("rows-first-package-judged", "\"one\""),
     ] {
         let dir = reading(tag);
-        let source = format!("fn same(x: string): string = x\ncomponent Card\n  state pick = \"2\"\n  view\n    button \"A\" -exact-press-opacity={row}\n");
+        let source = format!("fn same(x: string) -> string = x\ncomponent Card\n  state pick = \"2\"\n  view\n    button \"A\" -exact-press-opacity={row}\n");
         package(&dir, "reading", &source, "forma reading\n");
         let root = format!("{HEAD}component App\n  state pick = \"2\"\n  view\n    column\n      Card()\n      button \"B\" -exact-press-opacity=pick\n");
         std::fs::write(dir.join("app.contract"), &root).unwrap();

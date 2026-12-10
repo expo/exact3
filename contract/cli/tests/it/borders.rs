@@ -2,8 +2,8 @@
 //! longhands, `border-color` with one to four values, and `currentcolor`
 //! kept a keyword that follows `color`, never an RGB baked at compile time.
 
-use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel_style::{BorderStyle, Color, ColorValue, StyleId, StyleMask, StyleProps};
 use exact_plan::Value;
 
@@ -560,7 +560,7 @@ fn a_longhand_list_is_not_split_and_keywords_ignore_case() {
 #[test]
 fn a_choice_of_corner_lists_sets_each_corner() {
     let r = boot(
-        "component A:\n  state xs = [1, 2, 3]\n  view:\n    column:\n      for x, i in xs key=x:\n        Cell(first=(i == 0), last=(i == xs.length - 1), n=x)\n\ncomponent Cell:\n  props:\n    first: bool\n    last: bool\n    n: number\n  state z = 0\n  action noop:\n    z = 1\n  view:\n    scroll testId=`b${n}` swipeContent=`row-${n}` swipeTrailing=`del-${n}` overflow-x=\"scroll\" overflow-y=\"hidden\" height=50 display=\"flex\" flex-direction=\"row\" border-radius=(first and last ? \"12px\" : first ? \"12px 12px 2px 2px\" : last ? \"2px 2px 12px 12px\" : \"2px\"):\n      row id=`row-${n}` width=\"100%\" flex-shrink=0:\n        text \"x\"\n      button id=`del-${n}` width=40 press=noop:\n        text \"d\"\n",
+        "component A:\n  state xs = [1, 2, 3]\n  view:\n    column:\n      for x, i in xs key=x:\n        Cell(first=(i == 0), last=(i == xs.length - 1), n=x)\n\ncomponent Cell:\n  props:\n    first: bool\n    last: bool\n    n: number\n  state z = 0\n  action noop:\n    z = 1\n  view:\n    scroll testId=`b${n}` swipeContent=`row-${n}` swipeTrailing=`del-${n}` overflow-x=\"scroll\" overflow-y=\"hidden\" height=50 display=\"flex\" flex-direction=\"row\" border-radius=(first && last ? \"12px\" : first ? \"12px 12px 2px 2px\" : last ? \"2px 2px 12px 12px\" : \"2px\"):\n      row id=`row-${n}` width=\"100%\" flex-shrink=0:\n        text \"x\"\n      button id=`del-${n}` width=40 press=noop:\n        text \"d\"\n",
     );
     let corners = |id: &str| {
         let s = style_of(&r, id);

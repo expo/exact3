@@ -11,7 +11,7 @@ fn repeated_shared_helpers_do_not_change_the_plan() {
     // None is expanded into the app; only declaration validation visits it.
     for i in 1..24 {
         declarations.push_str(&format!(
-            "fn f{i}(x: number): number = f{}(x) + f{}(x)\n",
+            "fn f{i}(x: number) -> number = f{}(x) + f{}(x)\n",
             i - 1,
             i - 1
         ));

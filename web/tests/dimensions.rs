@@ -126,8 +126,8 @@ fn finite_sheet_stops_publish_in_both_modes() {
 
 fn sheet_with_rows(shell: &str, size: usize) -> String {
     let routes = match shell {
-        "one-route" => "routes nav\n  home \"/\" render=build\n",
-        "two-routes" => "routes nav\n  home \"/\" render=build\n  other \"/other\" render=build\n",
+        "one-route" => "routes nav:\n  home \"/\" render=build\n",
+        "two-routes" => "routes nav:\n  home \"/\" render=build\n  other \"/other\" render=build\n",
         _ => "",
     };
     let rows = (0..size)
@@ -172,7 +172,7 @@ fn finite_sheet_stops_refuse_open_producers_at_the_length_site() {
         ),
         (
             "unbound writer",
-            SHEET.replace("  view", "  action unbound\n    sheetPx = 300\n  view"),
+            SHEET.replace("  view:", "  action unbound:\n    sheetPx = 300\n  view:"),
             writer,
         ),
         (
@@ -182,7 +182,7 @@ fn finite_sheet_stops_refuse_open_producers_at_the_length_site() {
         ),
         (
             "resource delivery",
-            format!("source load() as shape number\n  url \"https://dimensions.example/reply\"\ncomponent Sheet\n  resource sheetPx = load() as shape number else empty()\n  view\n    column\n      {SHEET_NODE}\n"),
+            format!("source load() -> number:\n  url \"https://dimensions.example/reply\"\ncomponent Sheet:\n  resource sheetPx = load() as shape number else empty()\n  view:\n    column:\n      {SHEET_NODE}\n"),
             "value needs finite constant alternatives; resource delivery can supply an unbounded length",
         ),
         (
@@ -192,7 +192,7 @@ fn finite_sheet_stops_refuse_open_producers_at_the_length_site() {
         ),
         (
             "instance state",
-            SHEET.replace("component Sheet", "component Root\n  view\n    column\n      for row in [0] key=row\n        Sheet()\n\ncomponent Sheet"),
+            SHEET.replace("component Sheet:", "component Root:\n  view:\n    column:\n      for row in [0] key=row:\n        Sheet()\n\ncomponent Sheet:"),
             "value needs finite constant alternatives; use a root-owned state slot for the length",
         ),
         (
@@ -236,7 +236,7 @@ fn sheet_with_alternatives(count: usize) -> String {
     let mut stores = String::new();
     for index in 0..count - 2 {
         declarations.push_str(&format!(
-            "fn stop{index}(height: number): number = height < 300 ? {} : 400\n",
+            "fn stop{index}(height: number) -> number = height < 300 ? {} : 400\n",
             201 + index
         ));
         stores.push_str(&format!("\n    sheetPx = stop{index}(height)"));
@@ -424,14 +424,14 @@ fn svg_tag(row: StyleId) -> Option<&'static str> {
 
 fn node(row: StyleId, declaration: &str, id: &str) -> String {
     if let Some(tag) = svg_tag(row) {
-        format!("      svg width=600 height=600\n        {tag} testId=\"{id}\" {declaration}\n")
+        format!("      svg width=600 height=600:\n        {tag} testId=\"{id}\" {declaration}\n")
     } else {
         format!("      box testId=\"{id}\" {declaration}\n")
     }
 }
 
 fn fixture_start() -> String {
-    "component Dimensions\n  view\n    column width=600 height=600 testId=\"holder\"\n".into()
+    "component Dimensions:\n  view:\n    column width=600 height=600 testId=\"holder\":\n".into()
 }
 
 fn dimension_rows() -> Vec<StyleId> {
@@ -559,8 +559,8 @@ fn live_fixture(count: usize, selected: bool, shell: &str) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let routes = match shell {
-        "one-route" => "routes nav\n  home \"/\" render=build\n",
-        "two-routes" => "routes nav\n  home \"/\" render=build\n  other \"/other\" render=build\n",
+        "one-route" => "routes nav:\n  home \"/\" render=build\n",
+        "two-routes" => "routes nav:\n  home \"/\" render=build\n  other \"/other\" render=build\n",
         _ => "",
     };
     let scroll = if shell == "scroller" {
@@ -569,9 +569,8 @@ fn live_fixture(count: usize, selected: bool, shell: &str) -> String {
         "height=600"
     };
     format!(
-        r#"{routes}shape DimensionRow
-  id: number
-component Dimensions
+        r#"{routes}type DimensionRow = {{ id: number }}
+component Dimensions:
   state selected = {selected}
   state stretched = false
   state turns = 0
@@ -579,28 +578,28 @@ component Dimensions
   derive interpolated = `min(100px, ${{selectedLength}})`
   derive kept = turns >= 0 ? "calc(env(-exact-layout-margins-inset-left) + 10px)" : "10px"
   derive span = stretched ? "240px" : "200px"
-  action toggle
-    selected = not selected
-  action stretch
-    stretched = not stretched
-  action quiet
+  action toggle:
+    selected = !selected
+  action stretch:
+    stretched = !stretched
+  action quiet:
     turns = turns + 1
-  action refuse(divisor: number)
-    selected = not selected
+  action refuse(divisor: number):
+    selected = !selected
     turns = turns / divisor
-  view
-    column width=600 {scroll} testId="holder"
-      button press=toggle testId="toggle"
+  view:
+    column width=600 {scroll} testId="holder":
+      button press=toggle testId="toggle":
         text "Toggle"
-      button press=stretch testId="stretch"
+      button press=stretch testId="stretch":
         text "Stretch"
-      button press=quiet testId="quiet"
+      button press=quiet testId="quiet":
         text "Quiet"
-      button press=refuse(0) testId="refuse"
+      button press=refuse(0) testId="refuse":
         text "Refuse"
       text `${{turns}}` testId="turns"
       text "authored env( and calc(" testId="marker"
-      for row in [{rows}] key=row.id
+      for row in [{rows}] key=row.id:
         column testId=`row-${{row.id}}` padding-left=(row.id == 0 ? interpolated : kept) width=(row.id == 0 ? span : "200px") height=20 flex-shrink=0
 "#
     )
@@ -613,15 +612,15 @@ const BOUND_VALUES: [&str; 2] = [
 
 fn bound_schema_fixture(selected: bool) -> (String, [Vec<Value>; 2]) {
     let mut source = format!(
-        r#"component Dimensions
+        r#"component Dimensions:
   state selected = {selected}
   derive length = selected ? "calc(env(-exact-readable-content-inset-left) + 13px)" : "env(viewport-segment-left 1 0)"
   derive interpolated = `min(100px, ${{length}})`
-  action toggle
-    selected = not selected
-  view
-    column width=600 height=600 testId="holder"
-      button press=toggle testId="toggle"
+  action toggle:
+    selected = !selected
+  view:
+    column width=600 height=600 testId="holder":
+      button press=toggle testId="toggle":
         text "Toggle"
 "#
     );
@@ -645,21 +644,21 @@ fn bound_schema_fixture(selected: bool) -> (String, [Vec<Value>; 2]) {
 
 fn hidden_fixture(open: bool, wide: bool) -> String {
     format!(
-        r#"component Dimensions
+        r#"component Dimensions:
   state open = {open}
   state wide = {wide}
   derive length = wide ? "calc(var(--exact-safe-area-inset-left) + 51px)" : "30px"
-  action reveal
-    open = not open
-  action resize
-    wide = not wide
-  view
-    column testId="holder"
-      button press=reveal testId="reveal"
+  action reveal:
+    open = !open
+  action resize:
+    wide = !wide
+  view:
+    column testId="holder":
+      button press=reveal testId="reveal":
         text "Reveal"
-      button press=resize testId="resize"
+      button press=resize testId="resize":
         text "Resize"
-      if open
+      if open:
         box width=length height=20 testId="hidden-length"
 "#
     )
@@ -668,17 +667,17 @@ fn hidden_fixture(open: bool, wide: bool) -> String {
 fn shared_condition_fixture(count: usize, selected: bool) -> String {
     let repeated = "${piece}".repeat(count);
     format!(
-        r#"component Dimensions
+        r#"component Dimensions:
   state selected = {selected}
   derive prefix = selected ? "calc(10px" : "20"
-  derive piece = not selected ? "" : " + 1px"
+  derive piece = !selected ? "" : " + 1px"
   derive suffix = selected ? ")" : "px"
   derive length = `${{prefix}}{repeated}${{suffix}}`
-  action toggle
-    selected = not selected
-  view
-    column testId="holder"
-      button press=toggle testId="toggle"
+  action toggle:
+    selected = !selected
+  view:
+    column testId="holder":
+      button press=toggle testId="toggle":
         text "Toggle"
       box width=length height=20 testId="shared-length"
 "#
@@ -686,7 +685,7 @@ fn shared_condition_fixture(count: usize, selected: bool) -> String {
 }
 
 fn enclosing_choice(count: usize, mask: usize, written: bool, property: &str) -> String {
-    let mut source = String::from("component Dimensions\n");
+    let mut source = String::from("component Dimensions:\n");
     let mut interpolation = String::new();
     for i in 0..count {
         let selected = mask & (1 << i) != 0;
@@ -700,35 +699,35 @@ fn enclosing_choice(count: usize, mask: usize, written: bool, property: &str) ->
         choice = format!("(flag{i} ? {choice} : \"20px\")");
     }
     if written {
-        source.push_str("  action toggle\n");
+        source.push_str("  action toggle:\n");
         for i in 0..count {
-            source.push_str(&format!("    flag{i} = not flag{i}\n"));
+            source.push_str(&format!("    flag{i} = !flag{i}\n"));
         }
     }
     source.push_str(&format!(
-        "  view\n    column testId=\"holder\"\n      box testId=\"length\" {property}={choice} flex-shrink=0\n"
+        "  view:\n    column testId=\"holder\":\n      box testId=\"length\" {property}={choice} flex-shrink=0\n"
     ));
     if written {
-        source.push_str("      button press=toggle testId=\"toggle\"\n        text \"Toggle\"\n");
+        source.push_str("      button press=toggle testId=\"toggle\":\n        text \"Toggle\"\n");
     }
     source
 }
 
 fn immutable_length(selected: bool, property: &str) -> String {
     format!(
-        "component Dimensions\n  state flag = {selected}\n  view\n    column testId=\"holder\"\n      box testId=\"length\" {property}=(flag ? \"12px\" : \"20px\") flex-shrink=0\n"
+        "component Dimensions:\n  state flag = {selected}\n  view:\n    column testId=\"holder\":\n      box testId=\"length\" {property}=(flag ? \"12px\" : \"20px\") flex-shrink=0\n"
     )
 }
 
 fn constant_arm(kind: &str) -> String {
     let mut source = String::from(
-        "component Dimensions\n  state count = 0\n  action bump\n    count = count + 1\n  view\n    column testId=\"holder\"\n      button press=bump\n        text `${count}`\n",
+        "component Dimensions:\n  state count = 0\n  action bump:\n    count = count + 1\n  view:\n    column testId=\"holder\":\n      button press=bump:\n        text `${count}`\n",
     );
     let (arm, indent) = match kind {
-        "when" => ("      if false\n", 8),
-        "each" => ("      for row in (true ? [] : [0]) key=row\n", 8),
-        "match-some" => ("      match some(2)\n        case some(v)\n          text \"Selected\" testId=\"selected\"\n        case none\n", 10),
-        "match-none" => ("      match (false ? some(2) : none)\n        case some(v)\n", 10),
+        "when" => ("      if false:\n", 8),
+        "each" => ("      for row in (true ? [] : [0]) key=row:\n", 8),
+        "match-some" => ("      match some(2):\n        case some(v):\n          text \"Selected\" testId=\"selected\"\n        case none:\n", 10),
+        "match-none" => ("      match (false ? some(2) : none):\n        case some(v):\n", 10),
         _ => unreachable!(),
     };
     source.push_str(arm);
@@ -737,20 +736,20 @@ fn constant_arm(kind: &str) -> String {
         " ".repeat(indent)
     ));
     if kind == "match-none" {
-        source.push_str("        case none\n          text \"Selected\" testId=\"selected\"\n");
+        source.push_str("        case none:\n          text \"Selected\" testId=\"selected\"\n");
     }
     source
 }
 
 fn region_percent(depth: usize) -> String {
     let (mut source, indent) = if depth == 0 {
-        ("component Dimensions\n  view\n".into(), "    ".to_owned())
+        ("component Dimensions:\n  view:\n".into(), "    ".to_owned())
     } else {
         let mut source = String::from(
             "component Dimensions:\n  state on = true\n  action toggle:\n    on = !on\n  view:\n    column width=600 height=600 testId=\"holder\":\n      button press=toggle testId=\"toggle\" height=20:\n        text \"Toggle\"\n",
         );
         for i in 0..depth {
-            source.push_str(&format!("{}if on\n", " ".repeat(6 + i * 2)));
+            source.push_str(&format!("{}if on:\n", " ".repeat(6 + i * 2)));
         }
         (source, " ".repeat(6 + 2 * depth))
     };
@@ -777,7 +776,7 @@ fn virtualized_row(selected: bool, kind: &str) -> String {
         _ => unreachable!(),
     };
     let (viewport, wrapper, indent) = match kind {
-        "wrapped-window" => ("64", "          column height=32\n", "  "),
+        "wrapped-window" => ("64", "          column height=32:\n", "  "),
         "projected" => (r#""64px""#, "", ""),
         _ => ("64", "", ""),
     };
@@ -787,16 +786,16 @@ fn virtualized_row(selected: bool, kind: &str) -> String {
         "32"
     };
     format!(
-        r#"component Dimensions
+        r#"component Dimensions:
   state count = {count}
-  action toggle
+  action toggle:
     count = 1 - count
-  view
-    column width=600 testId="holder"
-      button press=toggle testId="toggle"
+  view:
+    column width=600 testId="holder":
+      button press=toggle testId="toggle":
         text "Toggle"
-      list listStyle="none" {list} height={viewport}
-        for row in [0] key=row
+      list listStyle="none" {list} height={viewport}:
+        for row in [0] key=row:
 {wrapper}{indent}          box testId="list-row" width=(count == 1 ? "60px" : "30px") height={height}
 "#,
         count = usize::from(selected)
@@ -821,14 +820,14 @@ fn eof_length(row: StyleId, value: &str, bound: bool) -> String {
         "height"
     };
     let value = json!(value);
-    let mut source = "component Dimensions\n".to_string();
+    let mut source = "component Dimensions:\n".to_string();
     let declaration = if bound {
-        source.push_str("  state on = false\n  action toggle\n    on = not on\n");
+        source.push_str("  state on = false\n  action toggle:\n    on = !on\n");
         format!("(on ? {value} : \"30px\")")
     } else {
         value.to_string()
     };
-    source.push_str("  view\n    column width=600 height=600 testId=\"holder\"\n");
+    source.push_str("  view:\n    column width=600 height=600 testId=\"holder\":\n");
     let declaration = if svg_tag(row).is_some() {
         format!("{css}={declaration}")
     } else {
@@ -841,7 +840,7 @@ fn eof_length(row: StyleId, value: &str, bound: bool) -> String {
     };
     source.push_str(&node(row, &declaration, "eof"));
     if bound {
-        source.push_str("      button press=toggle testId=\"toggle\"\n        text \"Toggle\"\n");
+        source.push_str("      button press=toggle testId=\"toggle\":\n        text \"Toggle\"\n");
     }
     source
 }
@@ -924,7 +923,7 @@ fn pointer_fixture() -> String {
 component Dimensions:
   resource viewport = exactViewport() as shape Window
   view:
-    column testId="holder"
+    column testId="holder":
 "#
     .to_owned();
     for (id, fallback) in [
@@ -1124,15 +1123,15 @@ fn generated_length_contexts() {
                 "env(safe-area-inset-left, var(${name}, 41px))"
             };
             let source = format!(
-                r#"component Dimensions
+                r#"component Dimensions:
   state on = false
   derive name = "--external"
   derive length = `env(viewport-segment-left 1 0, {fallback})`
-  action toggle
-    on = not on
-  view
-    column testId="holder"
-      button press=toggle
+  action toggle:
+    on = !on
+  view:
+    column testId="holder":
+      button press=toggle:
         text "Toggle"
       box padding-left=(on ? length : "30px")
 "#
@@ -1161,11 +1160,11 @@ fn generated_length_contexts() {
         }
         publish_case(
             "fixed-repeat".into(),
-            r#"component Dimensions
+            r#"component Dimensions:
   state wide = false
-  view
-    column testId="holder"
-      for row in [0, 1] key=row
+  view:
+    column testId="holder":
+      for row in [0, 1] key=row:
         box testId="fixed-row" width=(wide ? "60px" : "30px")
 "#
             .into(),
@@ -1174,7 +1173,7 @@ fn generated_length_contexts() {
         for live in [false, true] {
             let (unrelated, label) = if live {
                 (
-                    "  state count = 0\n  action tick\n    count = count + 1\n  task once mount\n    after(20, tick)\n",
+                    "  state count = 0\n  action tick:\n    count = count + 1\n  task once mount:\n    after(20, tick)\n",
                     "      text `${count}` testId=\"tick\"\n",
                 )
             } else {
@@ -1183,7 +1182,7 @@ fn generated_length_contexts() {
             publish_case(
                 format!("arithmetic-{live}"),
                 format!(
-                    "component Dimensions\n  state size = 12\n{unrelated}  view\n    column testId=\"holder\"\n      box testId=\"length\" width=(size + 1)\n{label}"
+                    "component Dimensions:\n  state size = 12\n{unrelated}  view:\n    column testId=\"holder\":\n      box testId=\"length\" width=(size + 1)\n{label}"
                 ),
                 None,
             );
@@ -1205,7 +1204,7 @@ fn generated_length_contexts() {
                 );
             }
             for (same, equality) in [(false, false), (true, false), (false, true), (true, true)] {
-                let link = if same { "flag" } else { "not flag" };
+                let link = if same { "flag" } else { "!flag" };
                 let (prefix, outer, test) = if equality {
                     ("alias-equality", "flag == true", "alias == true")
                 } else {
@@ -1214,16 +1213,16 @@ fn generated_length_contexts() {
                 publish_case(
                     format!("{prefix}-{same}-{selected}"),
                     format!(
-                        r#"component Dimensions
+                        r#"component Dimensions:
   state flag = {selected}
   derive alias = {link}
   derive prefix = {test} ? "12" : "bad"
   derive length = {outer} ? `${{prefix}}px` : "20px"
-  action toggle
-    flag = not flag
-  view
-    column testId="holder"
-      button press=toggle testId="toggle"
+  action toggle:
+    flag = !flag
+  view:
+    column testId="holder":
+      button press=toggle testId="toggle":
         text "Toggle"
       box testId="length" width=length
 "#
@@ -1380,14 +1379,14 @@ fn unknown_inset_in_a_comparison_names_the_variable() {
         "max(var(--exact-unknown-inset-left), 8px)",
     ] {
         let source = format!(
-            r#"component Dimensions
+            r#"component Dimensions:
   state selected = false
   derive length = selected ? {} : "10px"
-  action toggle
-    selected = not selected
-  view
-    column padding-left=length
-      button press=toggle
+  action toggle:
+    selected = !selected
+  view:
+    column padding-left=length:
+      button press=toggle:
         text "Toggle"
 "#,
             json!(value)

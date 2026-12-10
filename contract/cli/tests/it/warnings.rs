@@ -344,7 +344,7 @@ const ONE_SCHEME: &str = "lower-colour-one-scheme";
 fn screen(view: &str) -> String {
     let view: String = view.lines().map(|l| format!("    {l}\n")).collect();
     format!(
-        "fn tone(n: number): string = n > 3 ? \"#e8f1ec\" : \"-exact-fill\"\ncomponent App\n  state n = 1\n  view\n{view}"
+        "fn tone(n: number) -> string = n > 3 ? \"#e8f1ec\" : \"-exact-fill\"\ncomponent App\n  state n = 1\n  view\n{view}"
     )
 }
 
@@ -505,7 +505,7 @@ fn a_builds_text_says_the_literal_colours_in_one_line_and_json_lists_each() {
 fn go(body: &str) -> String {
     let body: String = body.lines().map(|l| format!("    {l}\n")).collect();
     format!(
-        "shape Ack\n  ok: bool\ncomponent App\n  mutation saved as shape Ack\n  state count = 0\n  state doubled = 0\n  state mode = \"a\"\n  state shown = \"\"\n  action go\n{body}  view\n    button \"go\" press=go\n"
+        "type Ack = {{\n  ok: bool,\n}}\ncomponent App\n  mutation saved as shape Ack\n  state count = 0\n  state doubled = 0\n  state mode = \"a\"\n  state shown = \"\"\n  action go\n{body}  view\n    button \"go\" press=go\n"
     )
 }
 
@@ -517,22 +517,22 @@ fn a_send_and_an_assignment_of_one_mutation_on_one_path_is_named_once_in_either_
     // A warning, with what the
     // runner does and the three intents' spellings.
     let after = go("send saved = keep(count)\nsaved = none");
-    assert_eq!(warned(&after), [(SEND_ASSIGNED.to_string(), 11)]);
+    assert_eq!(warned(&after), [(SEND_ASSIGNED.to_string(), 12)]);
     let (_, warnings) = contract::compile_warned(&after);
     assert_eq!(
         warnings[0].message,
-        "`go` both sends `saved` and assigns it on one path: it sends in `go` at line 10 and assigns in `go` at line 11. A send is asked when the action runs; once the writes land, a request still in flight for a mutation the action assigned is forgotten and its reply dropped, and `saved` keeps the assigned value (LLP 1016 D5), whichever line comes first. To clear an old result before a retry, keep the send and hide the result while `pending(saved)`; to sign out, forget the sign-in mutation here and send the logout through a mutation of its own; to dismiss an answer, assign alone"
+        "`go` both sends `saved` and assigns it on one path: it sends in `go` at line 11 and assigns in `go` at line 12. A send is asked when the action runs; once the writes land, a request still in flight for a mutation the action assigned is forgotten and its reply dropped, and `saved` keeps the assigned value (LLP 1016 D5), whichever line comes first. To clear an old result before a retry, keep the send and hide the result while `pending(saved)`; to sign out, forget the sign-in mutation here and send the logout through a mutation of its own; to dismiss an answer, assign alone"
     );
     // The reset written first drops the new request just the same.
     let before = go("saved = none\nsend saved = keep(count)");
-    assert_eq!(warned(&before), [(SEND_ASSIGNED.to_string(), 11)]);
+    assert_eq!(warned(&before), [(SEND_ASSIGNED.to_string(), 12)]);
     // Through a call, the calls are named; once a mutation an action.
     let called = "type Ack = {\n  ok: bool,\n}\ncomponent App:\n  mutation saved as shape Ack\n  state count = 0\n  action clear:\n    saved = none\n  action go:\n    send saved = keep(count)\n    clear()\n    saved = none\n  view:\n    button \"go\" press=go\n";
-    assert_eq!(warned(called), [(SEND_ASSIGNED.to_string(), 7)]);
+    assert_eq!(warned(called), [(SEND_ASSIGNED.to_string(), 8)]);
     assert!(
         contract::compile_warned(called).1[0]
             .message
-            .starts_with("`go` both sends `saved` and assigns it on one path: it sends in `go` at line 9 and assigns in `clear` (called at line 10)."),
+            .starts_with("`go` both sends `saved` and assigns it on one path: it sends in `go` at line 10 and assigns in `clear` (called at line 11)."),
     );
 }
 
@@ -846,7 +846,7 @@ const COUNT_PLURAL: &str = "lower-count-plural";
 fn counted(view: &str, function: &str) -> String {
     let view: String = view.lines().map(|l| format!("      {l}\n")).collect();
     format!(
-        "{function}\nshape Event\n  going: number\n  capacity: number\ncomponent App\n  state known = 1\n  state total = 3\n  state name = \"One\"\n  state events = [Event(going=3, capacity=4)]\n  view\n    column\n{view}"
+        "{function}\ntype Event = {{\n  going: number,\n  capacity: number,\n}}\ncomponent App\n  state known = 1\n  state total = 3\n  state name = \"One\"\n  state events = [Event(going=3, capacity=4)]\n  view\n    column\n{view}"
     )
 }
 
@@ -858,7 +858,7 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
         "text (known == total ? \"You worked through every card.\" : `${total - known} cards to keep practicing next time.`)",
         "",
     );
-    assert_eq!(warned(&cards), [(COUNT_PLURAL.to_string(), 12)]);
+    assert_eq!(warned(&cards), [(COUNT_PLURAL.to_string(), 13)]);
     let (_, warnings) = contract::compile_warned(&cards);
     assert!(
         warnings[0]
@@ -874,7 +874,7 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
         "for e in events key=e.going\n  text (e.going >= e.capacity ? \"Full · no spots left\" : `${e.going} going · ${e.capacity - e.going} spots left`)",
         "",
     );
-    assert_eq!(warned(&spots), [(COUNT_PLURAL.to_string(), 13)]);
+    assert_eq!(warned(&spots), [(COUNT_PLURAL.to_string(), 14)]);
     // An irregular plural, a `length`, a derive, a `fn`'s parameter, an
     // action's message.
     for (view, function) in [
@@ -882,7 +882,7 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
         ("text `${events.length} events`", ""),
         (
             "text daysText(total)",
-            "fn daysText(d: number): string = `${d} days`",
+            "fn daysText(d: number) -> string = `${d} days`",
         ),
     ] {
         let src = counted(view, function);
@@ -900,7 +900,7 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
         "  view\n",
         "  action add\n    let n = total + 1\n    name = `${n} entries saved`\n  view\n",
     );
-    assert_eq!(warned(&toast), [(COUNT_PLURAL.to_string(), 12)]);
+    assert_eq!(warned(&toast), [(COUNT_PLURAL.to_string(), 13)]);
 }
 
 #[test]
@@ -916,7 +916,7 @@ fn a_chosen_noun_a_string_a_unit_or_a_total_is_not_named() {
         ("if total > 1\n  text `${total} cards`", ""),
         (
             "text cardsText(total)",
-            "fn cardsText(n: number): string = n == 1 ? \"1 card\" : `${n} cards`",
+            "fn cardsText(n: number) -> string = n == 1 ? \"1 card\" : `${n} cards`",
         ),
         // A string, a unit's abbreviation, a percent, a word that is no
         // plural, a total after `of`.

@@ -141,11 +141,11 @@ fn long_list_fixture_writes_both_declarations_and_zero_extra_script_logic() {
 
 #[test]
 fn static_long_list_emits_declarations_and_zero_script() {
-    let with_decl = r#"component App
-  view
-    column
-      for i in range(250) key=i
-        view height=36 content-visibility="auto" contain-intrinsic-height="auto 36px"
+    let with_decl = r#"component App:
+  view:
+    column:
+      for i in range(250) key=i:
+        view height=36 content-visibility="auto" contain-intrinsic-height="auto 36px":
           text `Row ${i}`
 "#;
     let without_decl = with_decl.replace(
@@ -169,16 +169,16 @@ fn static_long_list_emits_declarations_and_zero_script() {
 
 #[test]
 fn defaults_write_nothing_and_bound_choices_emit_only_non_defaults() {
-    let defaults = r#"component App
-  view
-    column
-      view testId="def" height=36 content-visibility="visible" contain-intrinsic-height="none"
+    let defaults = r#"component App:
+  view:
+    column:
+      view testId="def" height=36 content-visibility="visible" contain-intrinsic-height="none":
         text "Default"
 "#;
-    let plain = r#"component App
-  view
-    column
-      view testId="def" height=36
+    let plain = r#"component App:
+  view:
+    column:
+      view testId="def" height=36:
         text "Default"
 "#;
     let (_, _, html_def) = build_source(defaults, false);
@@ -210,7 +210,7 @@ fn long_list_hints_respect_all_four_conditions() {
     let header = "type Row = {\n  id: string,\n  title: string,\n}\n\nsource loadRows() -> Row[]:\n  url \"https://example.test/rows\"\n";
 
     // Threshold: range(199) -> no hint; range(200) -> 1 hint.
-    let r199 = "component App\n  view\n    column\n      for i in range(199) key=i\n        view height=36\n          text `${i}`\n";
+    let r199 = "component App:\n  view:\n    column:\n      for i in range(199) key=i:\n        view height=36:\n          text `${i}`\n";
     let (e199, _, _) = build_source(r199, false);
     assert!(e199.get("long_list_hints").is_none());
 
@@ -219,7 +219,7 @@ fn long_list_hints_respect_all_four_conditions() {
     check_one_hint(&e200, "36px").unwrap();
 
     // Small list literal -> no hint.
-    let small = "component App\n  view\n    column\n      for i in [1, 2, 3] key=i\n        view height=36\n          text `${i}`\n";
+    let small = "component App:\n  view:\n    column:\n      for i in [1, 2, 3] key=i:\n        view height=36:\n          text `${i}`\n";
     let (e_small, _, _) = build_source(small, false);
     assert!(e_small.get("long_list_hints").is_none());
 
@@ -231,7 +231,7 @@ fn long_list_hints_respect_all_four_conditions() {
         "column height=400 overflow=\"scroll\"",
     ] {
         let src = format!(
-            "{header}component App\n  resource rows = loadRows() as shape Row[] else empty()\n  view\n    {wrapper}\n      for r in rows key=r.id\n        view height=36\n          text r.title\n"
+            "{header}component App:\n  resource rows = loadRows() as shape Row[] else empty()\n  view:\n    {wrapper}:\n      for r in rows key=r.id:\n        view height=36:\n          text r.title\n"
         );
         let (res, _, _) = build_source(&src, false);
         assert!(res.get("long_list_hints").is_none(), "{wrapper}: {res}");
@@ -239,7 +239,7 @@ fn long_list_hints_respect_all_four_conditions() {
 
     // min-height fallback & fractional px length -> hinted with that pixel length.
     let min_h = format!(
-        "{header}component App\n  resource rows = loadRows() as shape Row[] else empty()\n  view\n    column\n      for r in rows key=r.id\n        view min-height=44\n          text r.title\n"
+        "{header}component App:\n  resource rows = loadRows() as shape Row[] else empty()\n  view:\n    column:\n      for r in rows key=r.id:\n        view min-height=44:\n          text r.title\n"
     );
     let (e_min, _, _) = build_source(&min_h, false);
     check_one_hint(&e_min, "44px").unwrap();
@@ -264,25 +264,25 @@ fn long_list_hints_respect_all_four_conditions() {
         " height=36 content-visibility=\"visible\"",
     ] {
         let src = format!(
-            "{header}component App\n  resource rows = loadRows() as shape Row[] else empty()\n  view\n    column\n      for r in rows key=r.id\n        view{row_attr}\n          text r.title\n"
+            "{header}component App:\n  resource rows = loadRows() as shape Row[] else empty()\n  view:\n    column:\n      for r in rows key=r.id:\n        view{row_attr}:\n          text r.title\n"
         );
         let (res, _, _) = build_source(&src, false);
         assert!(res.get("long_list_hints").is_none(), "{row_attr:?}: {res}");
     }
 
     // Multi-route app keys the hint under only the route whose output file reaches the repeat.
-    let multi = r#"routes nav
+    let multi = r#"routes nav:
   home "/" render=build
   items "/items" render=build
 
-component App
-  view
-    column
-      if top(nav).name == "items"
-        for i in range(220) key=i
-          view height=36
+component App:
+  view:
+    column:
+      if top(nav).name == "items":
+        for i in range(220) key=i:
+          view height=36:
             text `${i}`
-      else
+      else:
         text "Home"
 "#;
     let dir = tempfile::tempdir().unwrap();
@@ -311,19 +311,16 @@ fn a_reply_field_is_judged_by_its_own_maximum() {
     // A `Field` instruction names its field by position: the second field here is the long one.
     let reply = |field: &str| {
         format!(
-            r#"shape Row
-  id: number
-shape Reply
-  few: Row[2]
-  many: Row[]
-source load() as shape Reply
+            r#"type Row = {{ id: number }}
+type Reply = {{ few: Row[2], many: Row[] }}
+source load() -> Reply:
   url "https://bounds.example/reply"
-component App
+component App:
   resource reply = load() as shape Reply else empty()
-  view
-    column
-      for r in reply.{field} key=r.id
-        view height=36
+  view:
+    column:
+      for r in reply.{field} key=r.id:
+        view height=36:
           text r.id.toString()
 "#
         )
@@ -342,7 +339,7 @@ fn bounded_collection_gets_no_hint() {
     // Existing list-maximum-reply.contract declares `Row[2]` (under 200 -> no hint).
     let bounded_fixture = include_str!("fixtures/list-maximum-reply.contract");
     let bounded_list = format!(
-        "{bounded_fixture}\n      for r in rows key=r.id\n        view height=36\n          text r.id.toString()\n"
+        "{bounded_fixture}\n      for r in rows key=r.id:\n        view height=36:\n          text r.id.toString()\n"
     );
     let (e_bounded, _, _) = build_source(&bounded_list, false);
     assert!(
@@ -389,13 +386,13 @@ fn overflow_hidden_suppresses_hint_and_clip_does_not() {
         "column height=400 overflow-y=\"hidden\"",
     ] {
         let src = format!(
-            "{header}component App\n  resource rows = loadRows() as shape Row[] else empty()\n  view\n    {wrapper}\n      for r in rows key=r.id\n        view height=36\n          text r.title\n"
+            "{header}component App:\n  resource rows = loadRows() as shape Row[] else empty()\n  view:\n    {wrapper}:\n      for r in rows key=r.id:\n        view height=36:\n          text r.title\n"
         );
         let (res, _, _) = build_source(&src, false);
         assert!(res.get("long_list_hints").is_none(), "{wrapper}: {res}");
     }
     let clip_src = format!(
-        "{header}component App\n  resource rows = loadRows() as shape Row[] else empty()\n  view\n    column height=400 overflow=\"clip\"\n      for r in rows key=r.id\n        view height=36\n          text r.title\n"
+        "{header}component App:\n  resource rows = loadRows() as shape Row[] else empty()\n  view:\n    column height=400 overflow=\"clip\":\n      for r in rows key=r.id:\n        view height=36:\n          text r.title\n"
     );
     let (e_clip, _, _) = build_source(&clip_src, false);
     check_one_hint(&e_clip, "36px").unwrap();
@@ -405,20 +402,20 @@ fn overflow_hidden_suppresses_hint_and_clip_does_not() {
 fn state_list_of_unknown_length_gets_no_hint() {
     // A 5-row list held in state (no resource/collection) with a literal row height
     // builds cleanly and must not be hinted.
-    let state_list = r#"component App
+    let state_list = r#"component App:
   state rows = ["A", "B", "C", "D", "E"]
   state query = ""
   derive shown = query == "" ? rows : rows.filter(r => r == query)
-  action edit(value: string)
+  action edit(value: string):
     query = value
-  view
-    column
+  view:
+    column:
       input value=query input=edit aria-label="Filter"
-      for r in rows key=r
-        view height=36
+      for r in rows key=r:
+        view height=36:
           text r
-      for r in shown key=r
-        view height=36
+      for r in shown key=r:
+        view height=36:
           text r
 "#;
     let (e_state, _, _) = build_source(state_list, false);
@@ -430,12 +427,12 @@ fn state_list_of_unknown_length_gets_no_hint() {
 
 #[test]
 fn contain_intrinsic_height_emits_integer_and_fractional_px() {
-    let src = r#"component App
-  view
-    column
-      view testId="int" contain-intrinsic-height="auto 36px"
+    let src = r#"component App:
+  view:
+    column:
+      view testId="int" contain-intrinsic-height="auto 36px":
         text "Int"
-      view testId="frac" contain-intrinsic-height="auto 36.5px"
+      view testId="frac" contain-intrinsic-height="auto 36.5px":
         text "Frac"
 "#;
     let (_, _, html) = build_source(src, false);

@@ -14,13 +14,13 @@ pub(super) fn refusing() -> tempfile::TempDir {
             "    write added = notes.add(Note(title=draft))\n",
         ),
         (
-            "  action remove(k: string)\n",
+            "  action remove(k: string):\n",
             concat!(
-                "  action plain\n",
+                "  action plain:\n",
                 "    write notes.add(Note(title=draft))\n",
-                "  action disarm\n",
+                "  action disarm:\n",
                 "    armed = false\n",
-                "  action remove(k: string)\n",
+                "  action remove(k: string):\n",
             ),
         ),
         (
@@ -33,9 +33,9 @@ pub(super) fn refusing() -> tempfile::TempDir {
                 "      button \"Add note\" press=add testId=\"add\"\n",
                 "      button \"Plain\" press=plain testId=\"plain\"\n",
                 "      button \"Disarm\" press=disarm testId=\"disarm\"\n",
-                "      if armed\n",
-                "        if failed(added)\n",
-                "          for i in range(1 / zero) key=i\n",
+                "      if armed:\n",
+                "        if failed(added):\n",
+                "          for i in range(1 / zero) key=i:\n",
                 "            text \"never\"\n",
             ),
         ),
@@ -173,8 +173,8 @@ fn a_run_whose_close_leaves_an_edit_unsaved_fails() {
 fn a_set_on_a_missing_key_is_an_edit_the_app_took() {
     let fixture = edited(&[
         (
-            "  action remove(k: string)\n",
-            "  action touch\n    write notes.set(\"missing\", title=draft)\n  action remove(k: string)\n",
+            "  action remove(k: string):\n",
+            "  action touch:\n    write notes.set(\"missing\", title=draft)\n  action remove(k: string):\n",
         ),
         (
             "      button \"Add note\" press=add testId=\"add\"\n",

@@ -341,7 +341,7 @@ fn a_library_package_never_reads_the_host() {
     }
     // A `fn` the viewport is passed to, and a `provide` a child injects.
     for (name, src) in [
-        ("fn", format!("{viewport}  view\n    text mode(vp)\n\nfn mode(v: Viewport): string = v.displayMode\n")),
+        ("fn", format!("{viewport}  view\n    text mode(vp)\n\nfn mode(v: Viewport) -> string = v.displayMode\n")),
         ("inject", format!("{viewport}  provide\n    view = vp\n  view\n    Mode()\n\ncomponent Mode\n  inject\n    view: Viewport\n  view\n    text view.displayMode\n")),
     ] {
         let all = build(&format!("display-{name}"), &src, APP, PLAIN);
@@ -355,8 +355,8 @@ fn a_library_package_never_reads_the_host() {
     // Through a `fn` that passes it on or returns it, and an action's
     // parameter.
     for (name, src) in [
-        ("relay", format!("{viewport}  view\n    text relay(vp)\n\nfn mode(v: Viewport): string = v.displayMode\n\nfn relay(v: Viewport): string = mode(v)\n")),
-        ("same", format!("{viewport}  view\n    text same(vp).displayMode\n\nfn same(v: Viewport): Viewport = v\n")),
+        ("relay", format!("{viewport}  view\n    text relay(vp)\n\nfn mode(v: Viewport) -> string = v.displayMode\n\nfn relay(v: Viewport) -> string = mode(v)\n")),
+        ("same", format!("{viewport}  view\n    text same(vp).displayMode\n\nfn same(v: Viewport) -> Viewport = v\n")),
         ("param", format!("{viewport}  state m = \"\"\n  action show(v: Viewport)\n    m = v.displayMode\n  view\n    button \"r\" press=show(vp)\n")),
     ] {
         let all = build(&format!("display-{name}"), &src, APP, PLAIN);
@@ -382,7 +382,7 @@ fn a_library_package_never_reads_the_host() {
     );
     // A `let` is its own scope's: `v` the viewport in one action is not
     // `v` in another. A nearer provider of another value hides the root's.
-    let scoped = format!("shape Item\n  displayMode: string\n\n{viewport}  props\n    item: Item\n  state m = \"\"\n  action a\n    let v = vp\n    m = v.pointer\n  action b\n    let v = item\n    m = v.displayMode\n  view\n    button \"a\" press=a\n    button \"b\" press=b\n");
+    let scoped = format!("type Item = {{\n  displayMode: string,\n}}\n\n{viewport}  props\n    item: Item\n  state m = \"\"\n  action a\n    let v = vp\n    m = v.pointer\n  action b\n    let v = item\n    m = v.displayMode\n  view\n    button \"a\" press=a\n    button \"b\" press=b\n");
     let app = "use Card, Item from \"@acme/lib\"\n\ncomponent App\n  view\n    Card(item=Item(displayMode=\"x\"))\n";
     let all = build("display-scoped", &scoped, app, PLAIN);
     assert!(ids(&all, id).is_empty(), "{all:?}");
@@ -413,7 +413,7 @@ fn a_library_package_never_reads_the_host() {
     // time, past any fixed count of passes.
     let mut fns = String::from("fn r0(v: Viewport) -> string = v.displayMode\n");
     for i in 1..20 {
-        fns += &format!("\nfn r{i}(v: Viewport): string = r{}(v)\n", i - 1);
+        fns += &format!("\nfn r{i}(v: Viewport) -> string = r{}(v)\n", i - 1);
     }
     let all = build(
         "display-deep",

@@ -22,7 +22,7 @@ fn routed_plan(lifetime: WorkLifetime) -> Plan {
         lifetime,
         WorkLifetime::Visit | WorkLifetime::VisitHoldingRead
     );
-    let visit_gate = r#"started and top(nav).name == "entry""#;
+    let visit_gate = r#"started && top(nav).name == "entry""#;
     let task_gate = if visit_gated { visit_gate } else { "started" };
     let read_gate = if matches!(lifetime, WorkLifetime::Visit) {
         visit_gate
@@ -41,44 +41,45 @@ fn routed_plan(lifetime: WorkLifetime) -> Plan {
         ""
     };
     compile(&format!(
-        r#"shape Answer
-  enabled: bool
-source read() as shape Answer
+        r#"type Answer = {{
+  enabled: bool,
+}}
+source read() -> Answer:
   url "https://fixture.example/read"
-source save() as shape Answer
+source save() -> Answer:
   url "https://fixture.example/save"
-routes nav
-  home "/"
+routes nav:
+  home "/":
     entry "/entry"
     cover "/cover"
-component App
+component App:
   state started = false
   state ticks = 0
   state sends = 0
   resource answer = read() when {read_gate} as shape Answer else empty()
   mutation saved as shape Answer then savedAnswer
-  action savedAnswer
+  action savedAnswer:
     sends = sends + 1
-  action homeToEntry
+  action homeToEntry:
     nav = push(nav, path("entry"))
-  action entryToCover
+  action entryToCover:
     nav = push(nav, path("cover"))
-{clear_send}{stop_on_cover}  action popEntry
+{clear_send}{stop_on_cover}  action popEntry:
     nav = back(nav)
-{clear_send}  action start
+{clear_send}  action start:
     started = true
     send saved = save()
-  action tick
+  action tick:
     ticks = ticks + 1
-  task alarm when {task_gate} key={key}
+  task alarm when {task_gate} key={key}:
     after(5, tick)
-  view
-    column navigationBack="back"
-      for visit in stack(nav) key=visit.id
-        column navigationKey=`${{visit.id}}`
-          if visit.name == "home"
+  view:
+    column navigationBack="back":
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${{visit.id}}`:
+          if visit.name == "home":
             button "Entry" press=homeToEntry
-          if visit.name == "entry"
+          if visit.name == "entry":
             button "Start" press=start
             button "Cover" press=entryToCover
             button "Pop" press=popEntry
@@ -731,46 +732,47 @@ fn check_visit_gate(plan: &Plan, change: VisitChange) -> Result<(), String> {
 /// while the second tab is selected.
 fn tabbed_plan(tab_gated: bool) -> Plan {
     let gate = if tab_gated {
-        r#"started and nav.tab == "first""#
+        r#"started && nav.tab == "first""#
     } else {
         "started"
     };
     compile(&format!(
-        r#"shape Answer
-  enabled: bool
-source read() as shape Answer
+        r#"type Answer = {{
+  enabled: bool,
+}}
+source read() -> Answer:
   url "https://fixture.example/read"
-source keep() as shape Answer
+source keep() -> Answer:
   url "https://fixture.example/keep"
-routes nav
-  tab first "/"
+routes nav:
+  tab first "/":
     entry "/entry"
   tab second "/second"
-component App
+component App:
   state started = false
   state ticks = 0
   resource answer = read() when {gate} as shape Answer else empty()
   resource kept = keep() when started as shape Answer else empty()
-  action start
+  action start:
     started = true
-  action toEntry
+  action toEntry:
     nav = push(nav, path("entry"))
-  action toFirst
+  action toFirst:
     nav = select(nav, "first")
-  action toSecond
+  action toSecond:
     nav = select(nav, "second")
-  action tick
+  action tick:
     ticks = ticks + 1
-  task alarm when {gate} key=1
+  task alarm when {gate} key=1:
     after(5, tick)
-  view
-    column navigationBack="back"
+  view:
+    column navigationBack="back":
       button "Start" press=start
       button "Entry" press=toEntry
       button "First" press=toFirst
       button "Second" press=toSecond
-      for visit in stack(nav) key=visit.id
-        column navigationKey=`${{visit.id}}`
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${{visit.id}}`:
           text `${{visit.name}}:${{ticks}}/${{answer.enabled}}/${{kept.enabled}}`
 "#
     ))

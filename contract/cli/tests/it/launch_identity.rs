@@ -6,7 +6,7 @@ use super::warnings::warned;
 #[test]
 fn an_identifying_argument_of_the_launch_is_named_with_with() {
     let library = |call: &str| {
-        format!("shape Time\n  epochAtZero: number\n  seed: number\n  utcOffset: number\nshape Library\n  ready: bool\nfn start(t: Time): number = t.epochAtZero\ncomponent App\n  resource time = exactTime() as shape Time\n  resource recording = saved() as shape Time\n  derive origin = time.epochAtZero\n  derive clock = time\n  state minute = 0\n  derive now = time.epochAtZero + minute * 60000\n  state since = 0\n  resource lib = {call} as shape Library\n  action begin\n    if minute > 0\n      since = time.epochAtZero\n  view\n    button \"x\" press=begin\n")
+        format!("type Time = {{\n  epochAtZero: number,\n  seed: number,\n  utcOffset: number,\n}}\ntype Library = {{\n  ready: bool,\n}}\nfn start(t: Time) -> number = t.epochAtZero\ncomponent App\n  resource time = exactTime() as shape Time\n  resource recording = saved() as shape Time\n  derive origin = time.epochAtZero\n  derive clock = time\n  state minute = 0\n  derive now = time.epochAtZero + minute * 60000\n  state since = 0\n  resource lib = {call} as shape Library\n  action begin\n    if minute > 0\n      since = time.epochAtZero\n  view\n    button \"x\" press=begin\n")
     };
     const KEPT: &str = "the source receives it where it did";
     const MOVED: &str = "so change `library`'s parameters to that order too";
@@ -72,7 +72,7 @@ fn an_identifying_argument_of_the_launch_is_named_with_with() {
             .iter()
             .map(|w| (w.id.as_str(), w.span.line))
             .collect();
-        assert_eq!(ids, [("lower-resource-launch-identity", 16)], "{call}");
+        assert_eq!(ids, [("lower-resource-launch-identity", 18)], "{call}");
         let message = &warnings[0].message;
         assert!(
             message.contains(&format!("because `{said}` changes every launch"))
@@ -100,23 +100,18 @@ fn an_identifying_argument_of_the_launch_is_named_with_with() {
 
 #[test]
 fn keep_resource_gated_by_is_ok_or_not_pending_warns_1240_002() {
-    let with_is_ok = "shape Item {
-  title: string
+    let with_is_ok = "type Item = {
+  title: string,
 }
-api a {
+api a:
   url \"https://api.example/items\"
-  source list() -> Item[] {}
-}
-component App {
+  source list() -> Item[]
+component App:
   resource items = a.list() else empty() keep
-  view {
-    column {
-      if items is Ok {
-        text(\"ready\")
-      }
-    }
-  }
-}
+  view:
+    column:
+      if items is Ok:
+        text \"ready\"
 ";
     let (res, warnings) = contract::compile_warned(with_is_ok);
     res.unwrap();
@@ -127,23 +122,18 @@ component App {
         "expected lower-keep-gated-by-pending warning for `items is Ok`, got {warnings:?}"
     );
 
-    let with_data_check = "shape Item {
-  title: string
+    let with_data_check = "type Item = {
+  title: string,
 }
-api a {
+api a:
   url \"https://api.example/items\"
-  source list() -> Item[] {}
-}
-component App {
+  source list() -> Item[]
+component App:
   resource items = a.list() else empty() keep
-  view {
-    column {
-      if items.length > 0 {
-        text(\"ready\")
-      }
-    }
-  }
-}
+  view:
+    column:
+      if items.length > 0:
+        text \"ready\"
 ";
     let (res, warnings) = contract::compile_warned(with_data_check);
     res.unwrap();

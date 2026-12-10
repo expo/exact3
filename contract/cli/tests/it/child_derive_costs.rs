@@ -1,6 +1,6 @@
 use super::diagnostics::App;
 
-const FILTER: &str = "items.filter(i => i.length > 2 and i.length < 100 and i != \"hidden\")";
+const FILTER: &str = "items.filter(i => i.length > 2 && i.length < 100 && i != \"hidden\")";
 
 fn source(reads: usize, uses: usize, root: bool, alias: bool) -> String {
     let declaration = if root {
@@ -85,7 +85,7 @@ fn build_names_component_code_with_a_site_for_every_region_of_each_app() {
             let source = std::fs::read_to_string(&path).unwrap();
             let line = 1 + source
                 .lines()
-                .position(|l| l.trim() == "match productRaw {")
+                .position(|l| l.trim() == "match productRaw:")
                 .unwrap() as u32;
             let at_match = (0..regions)
                 .filter(|r| {

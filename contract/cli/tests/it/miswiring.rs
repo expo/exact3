@@ -440,7 +440,7 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
         // Pressed on a pushed screen, where it replaces that screen.
         ("a pushed screen", first_screen(LEAVE, "e.name == \"habit\"")),
         ("no choice", first_screen(LEAVE, "e.id >= 0")),
-        ("an and", first_screen(LEAVE, "e.name == \"welcome\" and e.id >= 0")),
+        ("an and", first_screen(LEAVE, "e.name == \"welcome\" && e.id >= 0")),
         // Something that moves the router by itself first: a task, or another
         // handler in the same gesture.
         ("a task", first_screen(LEAVE, WELCOME).replace("  action begin\n", "  task t mount\n    after(1, ahead)\n  action ahead\n    nav = open(nav, path(\"habits\"))\n  action begin\n")),
@@ -453,7 +453,7 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
         ("a pressed root", first_screen(LEAVE, WELCOME).replace("    main navigationKey", "    main press=ahead role=\"button\" aria-label=\"Ahead\" navigationKey").replace("  action begin\n", "  action ahead\n    nav = open(nav, path(\"habits\"))\n  action begin\n")),
         ("a link around", first_screen(LEAVE, WELCOME).replace(BUTTON, "            link href=\"/?again=1\"\n              button press=begin\n                text \"Continue\"\n")),
         ("a native view's press", beside("").replace("      for e in stack(nav)", "      startup-view press=ahead role=\"button\" aria-label=\"Ahead\" width=1 height=1\n      for e in stack(nav)").replace("  action begin\n", "  action ahead\n    nav = push(nav, \"/?again=1\")\n  action begin\n")),
-        ("a mutation's then", first_screen(LEAVE, WELCOME).replace("component App\n", "shape Reply\n  ok: bool\ncomponent App\n  mutation saved as shape Reply then ahead\n").replace("  action begin\n", AHEAD)),
+        ("a mutation's then", first_screen(LEAVE, WELCOME).replace("component App\n", "type Reply = {\n  ok: bool,\n}\ncomponent App\n  mutation saved as shape Reply then ahead\n").replace("  action begin\n", AHEAD)),
         ("a sequence's ended", first_screen(LEAVE, WELCOME).replace("component App\n", &format!("{TRACKS}component App\n")).replace("  action begin\n", &format!("  sequence s when welcomed\n    play([Track(beats=1, loops=1, offset=0, output=\"synth\", steps=[])], bpm=120, ended=ahead)\n{AHEAD}"))),
         ("a pointerdown", first_screen(LEAVE, WELCOME).replace("button press=begin", "button pointerdown=ahead press=begin").replace("  action begin\n", "  action ahead\n    nav = open(nav, path(\"habits\"))\n  action begin\n")),
         // A view guard, a disabled, hidden or styled control or root, a press that
@@ -471,8 +471,8 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
         ("a bound argument", first_screen(LEAVE, WELCOME).replace("action begin\n", "action begin(ignored: string)\n").replace("press=begin", "press=begin(path(\"habit\", `${welcomed}`))")),
         // A function of the app's that takes a name the router or `path()` calls:
         // here the replace goes to `/` and succeeds.
-        ("a shadowed path", format!("fn path(route: string): string = \"/\"\n{}", first_screen(LEAVE, WELCOME))),
-        ("a shadowed segment", format!("fn encodeRouteSegment(value: string): string = \"..?done=1\"\n{}", first_screen("    nav = replace(nav, path(\"habit\", \"7\"))\n", WELCOME))),
+        ("a shadowed path", format!("fn path(route: string) -> string = \"/\"\n{}", first_screen(LEAVE, WELCOME))),
+        ("a shadowed segment", format!("fn encodeRouteSegment(value: string) -> string = \"..?done=1\"\n{}", first_screen("    nav = replace(nav, path(\"habit\", \"7\"))\n", WELCOME))),
         // The navigation stack recipe's swap of a detail, guarded by the top.
         ("a guard on the top", first_screen("    nav = top(nav).name == \"habit\" ? replace(nav, path(\"habit\", \"8\")) : push(nav, path(\"habit\", \"8\"))\n", WELCOME)),
         ("a guard in the action", first_screen(&format!("    if depth(nav) > 1\n  {LEAVE}"), WELCOME)),
@@ -525,7 +525,7 @@ fn a_select_after_a_push_is_named_with_the_forms_that_land_the_visit() {
     // The app's own `push` is no router verb.
     let own = app("    nav = select(push(nav, url), \"patterns\")\n").replace(
         "component App\n",
-        "fn push(r: Router, url: string): Router = r\ncomponent App\n",
+        "fn push(r: Router, url: string) -> Router = r\ncomponent App\n",
     );
     assert_eq!(warned(&own), [], "{own}");
     for verb in ["go", "push"] {
@@ -542,9 +542,9 @@ fn a_select_after_a_push_is_named_with_the_forms_that_land_the_visit() {
         ))
         .replace(
             "component App\n",
-            "shape Location\n  id: number\n  url: string\nfn top(r: Router): Location = Location(id=0, url=\"/patterns/open\")\ncomponent App\n",
+            "type Location = {\n  id: number,\n  url: string,\n}\nfn top(r: Router) -> Location = Location(id=0, url=\"/patterns/open\")\ncomponent App\n",
         );
-        assert_eq!(warned(&src), [(SELECT.to_string(), 11)], "{src}");
+        assert_eq!(warned(&src), [(SELECT.to_string(), 12)], "{src}");
     }
     for body in [
         "    nav = select(go(nav, top(nav).url), \"patterns\")\n",

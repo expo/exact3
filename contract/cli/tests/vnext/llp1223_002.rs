@@ -409,7 +409,7 @@ component App:
 /// `1223.002/sealed-enforcement-seams` (D4):
 /// `lower_with_collection_port` blocks `?` holes, `"submit"` arity is `0`, `"scroll"` arity is `2`,
 /// `Bare`/dynamic/relative URLs and `AppCapability::Named` (with UI-local command exemption & unknown
-/// cap refusal) are enforced, non-root `app` header is rejected, and `apps/hello == 442 B`.
+/// cap refusal) are enforced, non-root `app` header is rejected, and `apps/hello == 257 B` (Format-7).
 #[test]
 fn llp1223_sealed_enforcement_seams() {
     // 1. Typed hole `?` rejected on `contract_lower::lower_with_collection_port`.
@@ -635,10 +635,10 @@ component App:
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(multi_err.id, "analyze-app-not-root", "{multi_err}");
 
-    // 6. `apps/hello` stays strictly at 442 B (`P9`).
+    // 6. `apps/hello` stays strictly at 257 B on Format-7 (`P9`).
     let hello_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     let hello_plan = contract::compile_path(&hello_path).expect("compile apps/hello");
-    assert_eq!(hello_plan.encode().len(), 442, "apps/hello must stay 442 B");
+    assert_eq!(hello_plan.encode().len(), 257, "apps/hello must stay 257 B");
 }
 
 /// `1223.002/pure-component-state-asserts` (D2):

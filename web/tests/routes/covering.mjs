@@ -47,62 +47,61 @@ function stackFixture(f) {
 
 function pair({navigate = false, split = false, scalar = false} = {}) {
   return [
-    'routes nav', `  ${split ? 'tab ' : ''}home "/" render=build`,
+    'routes nav:', `  ${split ? 'tab ' : ''}home "/" render=build:`,
     `    detail "/detail" render=${navigate ? 'request' : 'build'}`,
     ...(split ? ['  tab other "/other" render=request'] : []),
-    'component App',
+    'component App:',
     ...(split && !scalar ? ['  state spare = 0'] : []),
-    ...(scalar ? ['  state count = 0', '  action add', '    count = 1 - count'] : []),
-    ...(navigate ? ['  action follow(url: string)', '    nav = go(nav, url)'] : []),
-    '  view',
-    '    main navigationKey=`${top(nav).id}`' + (navigate ? ' navigate=follow' : ''),
-    '      link href="/" testId="home-link"',
+    ...(scalar ? ['  state count = 0', '  action add:', '    count = 1 - count'] : []),
+    ...(navigate ? ['  action follow(url: string):', '    nav = go(nav, url)'] : []),
+    '  view:',
+    '    main navigationKey=`${top(nav).id}`' + (navigate ? ' navigate=follow:' : ':'),
+    '      link href="/" testId="home-link":',
     '        text "Home"',
-    '      link href="/detail" testId="detail-link"',
+    '      link href="/detail" testId="detail-link":',
     '        text "Detail"',
-    ...(split ? ['      link href="/other" testId="other-link"', '        text "Other"'] : []),
+    ...(split ? ['      link href="/other" testId="other-link":', '        text "Other"'] : []),
     '      column navigationKey="0" testId="visit-home"' +
-      (navigate && !split ? ' display=(top(nav).name == "home" ? "flex" : "none")' : ''),
+      (navigate && !split ? ' display=(top(nav).name == "home" ? "flex" : "none"):' : ':'),
     '        input aria-label="Home control" testId="home-control"',
     '      column navigationKey=(top(nav).name == "detail" ? `${top(nav).id}` : "detail") testId="visit-detail"' +
-      (navigate && !split ? ' display=(top(nav).name == "detail" ? "flex" : "none")' : ''),
+      (navigate && !split ? ' display=(top(nav).name == "detail" ? "flex" : "none"):' : ':'),
     '        text "Detail pane"',
     ...(scalar ? [
-      '      button press=add testId="add"', '        text "Add"', '      text `${count}` testId="count"',
+      '      button press=add testId="add":', '        text "Add"', '      text `${count}` testId="count"',
     ] : []),
   ].join('\n') + '\n';
 }
 
-const literalResources = `routes nav
-  home "/" render=build
+const literalResources = `routes nav:
+  home "/" render=build:
     detail "/detail" render=build
-shape Item
-  label: string
-source items() as shape Item[]
+type Item = { label: string }
+source items() -> Item[]:
   url "https://covering.invalid/items"
-source item() as shape Item
+source item() -> Item:
   url "https://covering.invalid/item"
-source save() as shape Item
+source save() -> Item:
   url "https://covering.invalid/save"
   method "POST"
-component App
+component App:
   state count = 0
   resource rows = items() when count == -1 as shape Item[] else empty()
   resource detail = item() when count == -1 as shape Item else empty()
   mutation saved as shape Item
-  action add
+  action add:
     count = 1 - count
-  action store
+  action store:
     send saved = save()
-  view
-    main navigationKey="1"
-      column navigationKey="0" testId="visit-home"
+  view:
+    main navigationKey="1":
+      column navigationKey="0" testId="visit-home":
         text \`\${rows.length}\`
-      column navigationKey="1" testId="visit-detail"
+      column navigationKey="1" testId="visit-detail":
         text detail.label
-      button press=add testId="add"
+      button press=add testId="add":
         text "Add"
-      button press=store
+      button press=store:
         text "Save"
       text \`\${count}\` testId="count"
 `;
@@ -152,19 +151,19 @@ export function coveringTests({ test, tab, afterAll }) {
     assert.equal(bases.length, 2);
     const sources = bases.map(f => ({...f,id:'stack-'+f.tabs,source:stackFixture(f)}));
     const html = sources[0].source;
-    const pushOnly = once(once(html, '  action back\n    nav = back(nav)\n', ''),
-      '      button press=back testId="back"\n        text "Back"\n', '');
+    const pushOnly = once(once(html, '  action back:\n    nav = back(nav)\n', ''),
+      '      button press=back testId="back":\n        text "Back"\n', '');
     sources.push({...sources[0],id:'push-only',source:pushOnly});
-    sources.push({id:'push-depth',entries:['/','/detail'],source:`routes nav
-  home "/"
+    sources.push({id:'push-depth',entries:['/','/detail'],source:`routes nav:
+  home "/":
     detail "/detail"
-component App
+component App:
   state count = 0
-  action open
+  action open:
     nav = push(nav, top(nav).name == "home" ? "/detail" : "/")
-  view
-    main
-      button press=open testId="push"
+  view:
+    main:
+      button press=open testId="push":
         text "Push"
       text top(nav).url testId="address"
       text \`\${count}\`
@@ -173,54 +172,54 @@ component App
     sources.push({id:'private-visit',entries:['/','/items/a'],source:privateVisit});
     const scalarVisit = readFileSync(new URL('./history-commits-scalar.contract',import.meta.url),'utf8');
     sources.push({id:'scalar-visit',entries:['/','/items/a','/items/b','/items/c'],source:scalarVisit});
-    sources.push({id:'slot-free',entries:['/','/detail','/other'],source:`routes nav
-  tab home "/"
+    sources.push({id:'slot-free',entries:['/','/detail','/other'],source:`routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
-component SlotFree
-  action pushDetail
+component SlotFree:
+  action pushDetail:
     nav = push(nav, "/detail")
-  action previous
+  action previous:
     nav = back(nav)
-  view
-    column
+  view:
+    column:
       text top(nav).url testId="slot-free-url"
-      button press=pushDetail testId="slot-free-push"
+      button press=pushDetail testId="slot-free-push":
         text "Detail"
-      button press=previous testId="slot-free-back"
+      button press=previous testId="slot-free-back":
         text "Back"
 `});
-    const anchor = '        column navigationKey=`${entry.id}` testId=`visit-${entry.name}`';
+    const anchor = '        column navigationKey=`${entry.id}` testId=`visit-${entry.name}`:';
     const parts = html.split(anchor);
     assert.equal(parts.length, 2);
-    const end = parts[1].indexOf('\n\ncomponent Visit');
+    const end = parts[1].indexOf('\n\ncomponent Visit:');
     assert.ok(end > 0);
     const body = parts[1].slice(0,end).replaceAll('\n','\n  ');
-    const svg = parts[0] + '        if entry.name == "home"\n' +
-      '          svg navigationKey=`${entry.id}` testId="visit-home" width=32 height=32\n' +
+    const svg = parts[0] + '        if entry.name == "home":\n' +
+      '          svg navigationKey=`${entry.id}` testId="visit-home" width=32 height=32:\n' +
       '            rect width=32 height=32 fill="blue"\n' +
-      '        else\n  ' + anchor + body + parts[1].slice(end);
+      '        else:\n  ' + anchor + body + parts[1].slice(end);
     sources.push({...sources[0],id:'svg',source:svg});
     const tabs = sources[1];
-    const loop = '        for entry in t.stack key=entry.id';
+    const loop = '        for entry in t.stack key=entry.id:';
     const [beforePanel, bodyWithComponent, ...extra] = tabs.source.split(loop);
     assert.equal(extra.length,0);
-    const endOfPanes = bodyWithComponent.indexOf('\n\ncomponent Visit');
+    const endOfPanes = bodyWithComponent.indexOf('\n\ncomponent Visit:');
     assert.ok(endOfPanes > 0);
     const bodyInPanel = bodyWithComponent.slice(0,endOfPanes).replaceAll('\n','\n  ');
     const tabButtons = '      button press=pick("home")';
     const [beforeTabs, buttons, ...more] = beforePanel.split(tabButtons);
     assert.equal(more.length,0);
     const linked = ['home','other'].reduce((html,name)=>once(html,`testId="tab-${name}"`,
-      `aria-controls="panel-${name}" testId="tab-${name}"`),tabButtons+buttons.split('      for t in nav.tabs key=t.name')[0]);
-    const prefix = beforeTabs + '      row role="tablist"\n' + linked.trimEnd().split('\n')
-      .map(line=>'  '+line).join('\n') + '\n      for t in nav.tabs key=t.name\n';
-    const panels = prefix + '        column role="tabpanel" id=`panel-${t.name}` height=64 background-color="#345678" testId=`panel-${t.name}`\n  '
+      `aria-controls="panel-${name}" testId="tab-${name}"`),tabButtons+buttons.split('      for t in nav.tabs key=t.name:')[0]);
+    const prefix = beforeTabs + '      row role="tablist":\n' + linked.trimEnd().split('\n')
+      .map(line=>'  '+line).join('\n') + '\n      for t in nav.tabs key=t.name:\n';
+    const panels = prefix + '        column role="tabpanel" id=`panel-${t.name}` height=64 background-color="#345678" testId=`panel-${t.name}`:\n  '
       + loop + bodyInPanel + bodyWithComponent.slice(endOfPanes);
     const preview = '              Visit(name=entry.name, param=entry.params.id)';
     sources.push({...tabs,id:'awaited',source:once(panels,preview,`${preview}
-              if entry.name == "homeMore"
-                column inert=true testId="authored-inert"
+              if entry.name == "homeMore":
+                column inert=true testId="authored-inert":
                   text "Preview"`)});
     for (const [id, options] of [
       ['literal',{}], ['navigate',{navigate:true}],

@@ -506,10 +506,10 @@ fn seeded_standalone_component_failures_and_refusals_are_reported() {
 #[test]
 fn seeded_standalone_refusals_outside_an_app_name_their_own_cause() {
     let props = "  state id = \"a\"\n";
-    let with_props = CARD.replace(props, "  props\n    id: string\n");
-    let view = "  view\n    column\n";
+    let with_props = CARD.replace(props, "  props:\n    id: string\n");
+    let view = "  view:\n    column:\n";
     assert_eq!(CARD.matches(view).count(), 1, "the seed's anchor");
-    let broken = CARD.replace(view, "  view\n    column(\n");
+    let broken = CARD.replace(view, "  view:\n    column(\n");
     for (card, file, says) in [
         (
             with_props.as_str(),
@@ -559,7 +559,7 @@ fn seeded_standalone_refusals_outside_an_app_name_their_own_cause() {
 /// it: `use Item from "../shared/Types.contract"` resolves standalone.
 #[test]
 fn a_component_file_imports_from_its_app_when_run_standalone() {
-    let shape = "shape Item\n  id: string\n  title: string\n\n";
+    let shape = "type Item = {\n  id: string,\n  title: string,\n}\n\n";
     assert_eq!(CARD.matches(shape).count(), 1, "the shape moved");
     let card = CARD.replace(shape, "use Item from \"../shared/Types.contract\"\n\n");
     let dir = card_app(&card);

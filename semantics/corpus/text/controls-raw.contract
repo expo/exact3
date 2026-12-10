@@ -1,16 +1,16 @@
 // Raw control characters (U+0001, U+001F, DEL, U+0085, U+2028) inside a
 // typed string: both sides must quote them identically.
-component App
+component App:
   state s = ""
   derive n = s.length
-  action set(v: string)
+  action set(v: string):
     s = v
-  view
-    column
+  view:
+    column:
       input value=s change=set testId="in" aria-label="Text"
       text s testId="echo"
 
-test "raw controls"
+test "raw controls":
   type "in" "ab"
   expect state n == 3
   type "in" ""

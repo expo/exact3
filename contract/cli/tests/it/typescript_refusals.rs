@@ -4,7 +4,7 @@
 /// A component whose derive `c` is `expr`, over a few states.
 fn app(expr: &str) -> String {
     format!(
-        "shape User\n  id: string\n  name: string\ncomponent App\n  state xs = [1, 2]\n  state s = \"ab\"\n  state a = \"x\"\n  state b = \"y\"\n  state n = 3\n  state label: enum<\"Total: \", \"Count: \"> = \"Total: \"\n  state picked: option<number> = none\n  state users = [User(id=\"1\", name=\"One\")]\n  derive c = {expr}\n  view\n    text \"x\"\n"
+        "type User = {{\n  id: string,\n  name: string,\n}}\ncomponent App\n  state xs = [1, 2]\n  state s = \"ab\"\n  state a = \"x\"\n  state b = \"y\"\n  state n = 3\n  state label: enum<\"Total: \", \"Count: \"> = \"Total: \"\n  state picked: option<number> = none\n  state users = [User(id=\"1\", name=\"One\")]\n  derive c = {expr}\n  view\n    text \"x\"\n"
     )
 }
 

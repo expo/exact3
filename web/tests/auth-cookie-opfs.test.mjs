@@ -34,27 +34,20 @@ let tabs = [];
 
 // Pages beside the fixture, each with the fixture's runtime: one that only reads who is
 // signed in, one that only signs out (no reader), and the fixture under another issuer.
-const READING = `shape Account
-  state: string
-  subject: string
-  error: string
-component Reader
+const READING = `type Account = { state: string, subject: string, error: string }
+component Reader:
   resource account = exactAccount() as shape Account
-  view
-    column
+  view:
+    column:
       text account.state testId="state"
       text account.subject testId="subject"
 `;
-const LEAVING = `shape AuthOutcome
-  ok: bool
-  code: string
-  message: string
-  retryable: bool
-component Leaver
+const LEAVING = `type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+component Leaver:
   mutation signOutAttempt as shape AuthOutcome
-  action signOut
+  action signOut:
     send signOutAttempt = exactSignOut()
-  view
+  view:
     button "Sign out" press=signOut testId="sign-out"
 `;
 
