@@ -368,7 +368,7 @@ pub fn rust_case(line: &str) -> RecordedCase {
     }
     if matches!(c.extra.as_str(), "host-block" | "top-layer") {
         for (&id, n) in &native {
-            if n.properties().str(exact_kernel::PropId::Popover).is_some() {
+            if n.properties().str(exact_kernel_style::PropId::Popover).is_some() {
                 c.hosts.top_layer.insert(id, 0);
             }
         }

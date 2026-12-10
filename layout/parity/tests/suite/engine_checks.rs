@@ -74,31 +74,22 @@ fn line_origin_reads_the_published_block_coordinate() {
 
 #[test]
 fn reference_and_candidate_metrics_use_font_size_for_x_height() {
-    use exact_kernel::text::Paragraph;
-    use exact_kernel::{
-        AxisOffer, FromStyleRows as _, LineHeight, MonospaceMeasurer, StyleProps, TextBoxEdge,
-        TextBoxTrim, TextMeasureRequest, TextMeasurer, TextRun,
+    use exact_kernel_style::mono_text::{
+        AxisOffer, FromStyleRows as _, Monospace, Paragraph, TextRun,
     };
+    use exact_kernel_style::{LineHeight, StyleProps, TextBoxEdge, TextBoxTrim};
 
     for (font_size, expected) in [(16., 8.), (20., 10.)] {
         let mut style = StyleProps::default();
         style.font_size = font_size;
         style.line_height = LineHeight::Length(18.);
-        let paragraph = Paragraph::from_style(&style);
+        let mut paragraph = Paragraph::from_style(&style);
         let runs = [TextRun::new("x", paragraph.strut)];
-        let mut request = TextMeasureRequest {
-            runs: &runs,
-            paragraph,
-            width: AxisOffer::MaxContent,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        };
-        let mut reference = MonospaceMeasurer::default();
-        let untrimmed = reference.measure(&request);
-        request.paragraph.text_box_trim = TextBoxTrim::TrimBoth;
-        request.paragraph.text_box_edge = TextBoxEdge::ExAlphabetic;
-        let trimmed = reference.measure(&request);
+        let reference = Monospace::default();
+        let untrimmed = reference.measure(&runs, &paragraph, AxisOffer::MaxContent);
+        paragraph.text_box_trim = TextBoxTrim::TrimBoth;
+        paragraph.text_box_edge = TextBoxEdge::ExAlphabetic;
+        let trimmed = reference.measure(&runs, &paragraph, AxisOffer::MaxContent);
         assert_eq!(trimmed.first_baseline, Some(expected));
         let faces = vec![Face {
             size: font_size,

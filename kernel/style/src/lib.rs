@@ -33,6 +33,7 @@ pub mod decorations;
 pub mod error;
 pub mod generated;
 pub mod gradient;
+pub mod mono_text;
 pub mod position_try;
 pub mod props;
 pub mod ratio;

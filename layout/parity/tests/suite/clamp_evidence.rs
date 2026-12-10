@@ -500,25 +500,21 @@ fn every_recording_comparison_has_a_line_removed_at_its_difference() {
 #[test]
 fn intrinsic_paragraph_width_comes_from_the_kept_lines() {
     use super::Node;
-    use exact_kernel::{
-        AxisOffer, FromStyleRows as _, MonospaceMeasurer, StyleProps, TextMeasureRequest,
-        TextMeasurer, TextRun, TextStyle, WhiteSpace,
+    use exact_kernel_style::mono_text::{
+        AxisOffer, FromStyleRows as _, Monospace, Paragraph, TextRun, TextStyle,
     };
+    use exact_kernel_style::{StyleProps, WhiteSpace};
     let recorded = |limit| {
         let mut style = StyleProps::default();
         style.font_size = 10.;
         style.white_space = WhiteSpace::Pre;
         style.line_clamp = limit;
         let runs = [TextRun::new("xx\nxxxxxxxx", TextStyle::from_style(&style))];
-        let request = TextMeasureRequest {
-            runs: &runs,
-            paragraph: exact_kernel::text::Paragraph::from_style(&style),
-            width: AxisOffer::MaxContent,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        };
-        f64::from(MonospaceMeasurer::default().measure(&request).width)
+        f64::from(
+            Monospace::default()
+                .measure(&runs, &Paragraph::from_style(&style), AxisOffer::MaxContent)
+                .width,
+        )
     };
     let expected = (recorded(1), recorded(0));
     assert_eq!(expected, (12., 48.));

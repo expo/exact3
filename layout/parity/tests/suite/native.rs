@@ -1,6 +1,6 @@
 //! The native inputs retained by the kernel browser-test ports.
 use super::super::{style::unit, Node};
-use exact_kernel::{ControlKind, NodeType, PropId, PropList, PropValue};
+use exact_kernel_style::{ControlKind, NodeType, PropId, PropList, PropValue};
 use exact_layout::*;
 use std::collections::HashMap;
 
@@ -98,7 +98,7 @@ impl Host {
         let fixed = |size: [f32; 2]| LeafMetrics::fixed(size.map(unit));
         let leaf = match ty {
             NodeType::Control => {
-                let kind = ControlKind::of(ty, &props).unwrap();
+                let kind = exact_kernel_style::control::control_kind(ty, &props).unwrap();
                 let native = declared("appearance") != Some("none");
                 let mark = native
                     && matches!(
@@ -113,7 +113,7 @@ impl Host {
                     .intrinsic
                     .or_else(|| mark.then(|| self.marks.get(&mark_key).copied()).flatten())
                     .unwrap_or_else(|| {
-                        let (w, h) = kind.default_size(em);
+                        let (w, h) = exact_kernel_style::control::default_control_size(kind, em);
                         [w, h]
                     });
                 match kind {

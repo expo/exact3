@@ -50,7 +50,7 @@ fn input(case: &RecordedCase) -> String {
         let native = case.native.get(&n.id);
         let props = native.map(|s| s.properties()).unwrap_or_default();
         serde_json::json!({"id":n.id,"parent":n.parent,"kind":n.kind,"css":n.css,"text":n.text,
-            "intrinsic":native.and_then(|s|s.intrinsic),"viewBox":props.str(exact_kernel::PropId::ViewBox),
+            "intrinsic":native.and_then(|s|s.intrinsic),"viewBox":props.str(exact_kernel_style::PropId::ViewBox),
             "popover":case.hosts.top_layer.contains_key(&n.id)})
     }).collect();
     serde_json::json!({"nodes":nodes,"offer":offer}).to_string()

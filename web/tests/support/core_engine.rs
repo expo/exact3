@@ -24,9 +24,7 @@ impl DataSource for Declared {
 pub struct Mono;
 impl StyledPlatform for Mono {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        use exact_kernel::{
-            AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun, TextStyle,
-        };
+        use exact_kernel_style::mono_text::{AxisOffer, FromStyleRows as _, Monospace, Paragraph, TextRun, TextStyle};
         let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
         let size = r.runs[0].style.font_size;
         let runs = [TextRun::new(
@@ -36,14 +34,11 @@ impl StyledPlatform for Mono {
                 ..TextStyle::from_style(&Default::default())
             },
         )];
-        let m = exact_kernel::MonospaceMeasurer::default().measure(&TextMeasureRequest {
-            runs: &runs,
-            paragraph: exact_kernel::text::Paragraph::from_style(&Default::default()),
-            width: r.width,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        });
+        let m = Monospace::default().measure(
+            &runs,
+            &Paragraph::from_style(&Default::default()),
+            r.width,
+        );
         Metrics::new(m.width, m.height, m.first_baseline.unwrap_or(0.))
     }
 }

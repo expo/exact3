@@ -2254,6 +2254,7 @@ name = "exact-layout-parity"
 version = "0.1.0"
 dependencies = [
  "exact-kernel",
+ "exact-kernel-style",
  "exact-layout",
  "exact-layout-block",
  "exact-layout-columns",

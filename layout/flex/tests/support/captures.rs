@@ -72,8 +72,8 @@ fn captured_wrap_and_margin_rectangles() {
     let mut checked = 0;
     let mut errors = Vec::new();
     for fixture in [
-        include_str!("../../../../kernel/tests/it/fixtures/browser_flex_wrap_reverse.tsv"),
-        include_str!("../../../../kernel/tests/it/fixtures/browser_flex_auto_margins.tsv"),
+        include_str!("../fixtures/browser_flex_wrap_reverse.tsv"),
+        include_str!("../fixtures/browser_flex_auto_margins.tsv"),
     ] {
         for (row, line) in fixture.lines().enumerate() {
             let fields: Vec<_> = line.split('\t').collect();
