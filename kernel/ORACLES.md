@@ -27,11 +27,10 @@ cargo test -p exact-kernel --no-fail-fast -- --ignored --skip table_publication_
 ```
 
 This selects ten tests in total, including the diagnostic multicolumn probe.
-The four excluded tests are measurements, not correctness checks. The same
-command qualifies changes to vendored Taffy. Both hourly registrations in
-`copied/kernel.toml` have `gate = false`. The ordinary crate commands do not
-run ignored tests. The loop lane must schedule these commands; no scheduler
-is provided by this crate.
+The four excluded tests are measurements, not correctness checks. The hourly
+registration in `copied/kernel.toml` has `gate = false`. The ordinary crate
+commands do not run ignored tests. The loop lane must schedule these commands;
+no scheduler is provided by this crate.
 
 `tests/it/fixtures/browser_paint_order.mjs` recaptures paint-order probes
 through Chrome DevTools Protocol. It requires Bun, Chrome, and the browser
@@ -69,9 +68,7 @@ The motion suite checks recorded UIKit/Core Animation spring responses from
 and an iOS simulator; `fit.mjs` inspects the recorded parameter fits. The
 numeric and color suites check parsing, printing and CSS arithmetic. The SVG
 filter crate has no standalone tests; kernel SVG tests exercise its chain
-and wire types. Taffy’s standalone suite with `--features parse` also exercises
-its default layout features and CSS parser. All build output stays in this
-worktree’s `target/`.
+and wire types. All build output stays in this worktree’s `target/`.
 
 ## Limits of the inherited oracle
 
@@ -88,8 +85,8 @@ modes. These are inherited expectations, not zero-difference E1 qualification.
 ## External oracle inputs and handoff
 
 The default Rust suites read only files owned by this lane. Build scripts
-read the schema, local codec sources, vendored Taffy codec sources, and
-`tables/scale-measured.md`; runtime tests use retained local fixtures.
+read the schema, local codec sources, and `tables/scale-measured.md`; runtime
+tests use retained local fixtures.
 The following exact2 paths are needed to reproduce or schedule the broader
 oracles. They are provenance and handoff requirements, not hidden inputs to
 `cargo test`:

@@ -358,7 +358,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             0,
         ),
         (
-            &["copied/runner.toml#copy[5].verification[1]", "copied/semantics.toml#copy[0]", "copied/semantics.toml#check[1]"],
+            &["copied/semantics.toml#copy[0]", "copied/semantics.toml#check[1]"],
             r#"CARGO_TARGET_DIR="$PWD/target/vm-extract.fixture/target" cargo build --help"#,
             0,
         ),

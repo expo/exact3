@@ -29,7 +29,6 @@ No `exact-web`, `exact-web-js` or scene crate occurs in the closure.
 | `exact-svg-file` | Compiler SVG asset parsing. |
 | `exact-svg-filter` | Kernel filter vocabulary. |
 | `exact-textflow` | Kernel text-flow vocabulary. |
-| `taffy` | Copied kernel layout solver; emitter never calls layout. |
 
 Direct dependencies are `contract`, `exact-diag`, `exact-op`, `exact-kernel`,
 `exact-plan`, `exact-route` (canonical URLs), `exact-core-engine`, `serde` (provenance records), `serde_json`
