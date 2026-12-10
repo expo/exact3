@@ -932,10 +932,10 @@ fn is_live_time_node(plan: &Plan, node: exact_plan::NodesId) -> bool {
     for bid in row.bindings.iter() {
         let b = plan.binding(bid);
         if b.kind == exact_plan::BindingKind::Prop {
-            if b.id == exact_kernel::PropId::Datetime as u16 {
+            if b.id == exact_schema::PropId::Datetime as u16 {
                 has_dt = true;
             }
-            if b.id == exact_kernel::PropId::SemanticTag as u16 {
+            if b.id == exact_schema::PropId::SemanticTag as u16 {
                 if let Ok(steps) = exact_core_eval::lower(plan.code(b.expr)) {
                     if steps.len() == 2 {
                         let code = plan.code(b.expr);

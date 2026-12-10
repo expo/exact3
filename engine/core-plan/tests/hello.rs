@@ -462,7 +462,7 @@ fn review_duplicate_computed_placeholder_colours_are_refused() {
     let field = p
         .nodes
         .iter()
-        .position(|n| n.node_type == exact_kernel::NodeType::TextInput as u8)
+        .position(|n| n.node_type == exact_kernel_style::NodeType::TextInput as u8)
         .unwrap();
     let node = p.node(exact_plan::NodesId(field as u32));
     let mut bindings: Vec<_> = node.bindings.iter().map(|id| p.binding(id)).collect();
@@ -471,7 +471,7 @@ fn review_duplicate_computed_placeholder_colours_are_refused() {
         .iter()
         .filter(|b| {
             b.kind == exact_plan::BindingKind::Style
-                && b.id == exact_kernel::StyleId::PlaceholderColor as u16
+                && b.id == exact_kernel_style::StyleId::PlaceholderColor as u16
         })
         .collect();
     assert_eq!(colours.len(), 2);
@@ -522,7 +522,7 @@ fn review_grid_track_limit_counts_axes_separately() {
 #[cfg(all(exact_native, exact_scene_admission))]
 #[test]
 fn styled_head_does_not_count_as_a_grid_child() {
-    use exact_kernel::{NodeType, StyleId};
+    use exact_kernel_style::{NodeType, StyleId};
     use exact_plan::{BindingKind, BindingsRange};
     let limit = exact_core::layout_seam::GRID_TRACK_LIMIT;
     let source = format!(

@@ -75,7 +75,7 @@ fn notes_in_viewports_its_columns_overflow_runs_consistently() {
             let host = exact_core_engine::HostInputs {
                 viewport,
                 platform: Box::new(Font),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             };
             exact_core_engine::CoreEngine::new(&plan, 7, host).unwrap()
         };
@@ -83,7 +83,7 @@ fn notes_in_viewports_its_columns_overflow_runs_consistently() {
             let host = exact_core_engine::HostInputs {
                 viewport,
                 platform: Box::new(Font),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             };
             product::notes::Core::product(&plan, 7, host, product::notes::LINKS).unwrap()
         };

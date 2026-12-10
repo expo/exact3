@@ -119,8 +119,8 @@ fn row(producer: &'static str, point: Point, turn: Turn, commits: Option<(f32, i
 /// range's end, one at which a style's size is the end, and the body at which a style's
 /// size is the smallest past it, each body inside the range, by the kernel's reading.
 fn named_ends() -> [(u16, f32, f32); 3] {
-    use exact_kernel::style::relative::text_style_size;
-    let styles = 0..exact_kernel::TEXT_STYLES.len() as u8;
+    use exact_kernel_style::style::relative::text_style_size;
+    let styles = 0..exact_kernel_style::TEXT_STYLES.len() as u8;
     let bodies = || (1..=END_UNITS / 16).rev().map(|n| n as f32 * STEP);
     let near = |id: u8| bodies().take_while(move |&b| text_style_size(id, b) > END - 64.);
     let read = |id: u8| near(id).map(move |b| (u16::from(id), b, text_style_size(id, b)));

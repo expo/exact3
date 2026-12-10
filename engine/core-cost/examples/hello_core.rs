@@ -24,7 +24,7 @@ pub fn main() {
     let host = HostInputs {
         viewport,
         platform: Box::new(Fixed),
-        column: exact_kernel::style::metrics::Column::Web,
+        column: exact_kernel_style::style::metrics::Column::Web,
     };
     const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     let mut engine = CoreEngine::<
@@ -55,7 +55,7 @@ pub fn open() -> impl Sized {
             font: 16.,
         },
         platform: Box::new(Fixed),
-        column: exact_kernel::style::metrics::Column::Web,
+        column: exact_kernel_style::style::metrics::Column::Web,
     };
     const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     let mut engine = CoreEngine::<

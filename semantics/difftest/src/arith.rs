@@ -85,7 +85,7 @@ fn expected(c: &Case) -> String {
     let opt = |v: Option<String>| v.unwrap_or_else(|| "none".into());
     let diff = |months| opt(stdtime::calendar_diff(&c.from, &c.to, months).map(|n| n.to_string()));
     // `toFixed` and `formatDecimal` read no table: a plan with none serves.
-    let plan = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1)
+    let plan = exact_plan::builder::PlanBuilder::new(exact_schema::SCHEMA_DIGEST, 1)
         .finish()
         .expect("an empty plan");
     let fmt = |f, x: f64, d: u32| match formatting(

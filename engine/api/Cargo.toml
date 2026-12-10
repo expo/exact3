@@ -29,5 +29,4 @@ exact-core-link = { path = "../core-link" }
 exact-image-api = { path = "images" }
 exact-scene-images = { path = "../../scene/images" }
 exact-plan = { path = "../../plan" }
-exact-kernel = { path = "../../kernel" }
 contract = { path = "../../contract/cli" }

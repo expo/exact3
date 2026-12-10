@@ -1,13 +1,13 @@
 //! A session booted without a host is in the column its caller gives it (LLP 1190 C7;
 //! `rules/RULES.md` P12): its style links and its layout read that one column, and
-//! nothing reads the process's switch (`exact_kernel::style::metrics::set_column`). This
+//! nothing reads the process's switch (`exact_kernel_style::style::metrics::set_column`). This
 //! target holds this test alone: the switch is the process's, and another test here
 //! would see it move.
 use exact_core::layout_seam::{Constraints, SessionInputs};
 use exact_core::style_ir::{named::FontStart, StyleValue};
 use exact_core_plan::{Session, StyleColumn as Column};
-use exact_kernel::style::metrics::set_column;
-use exact_kernel::style::relative::column_index;
+use exact_kernel_style::style::metrics::set_column;
+use exact_kernel_style::style::relative::column_index;
 
 /// A heading, whose weight and leading a column decides (the web's starts it at 700 and a
 /// Mac's at 400 with a leading of its own), and a box whose left margin is a base length

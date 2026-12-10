@@ -5,9 +5,9 @@ use exact_engine_api::{
     Calls, Engine, Event, Measurement, Metrics, StyledPlatform, Verdict, Viewport,
 };
 use exact_engine_carrier::Adapter;
-use exact_kernel::PropId;
 use exact_plan::Plan;
 use exact_scene::Acknowledgement;
+use exact_schema::PropId;
 use std::path::PathBuf;
 
 pub fn apps() -> PathBuf {

@@ -30,7 +30,7 @@ exact-core-regions = { path = "../../engine/core-regions" }
 exact-data-seam = { path = "../../data/seam" }
 exact-motion = { path = "../../motion" }
 exact-origin-state = { path = "../../engine/origin-state" }
-exact-kernel = { path = "../../kernel" }
+exact-schema = { path = "../../kernel/schema" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
 exact-plan-observe = { path = "../../plan/observe" }

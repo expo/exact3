@@ -4,7 +4,7 @@ mod legacy;
 mod press;
 
 use contract_lower::{LowerError, Profile, Sites};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 
@@ -306,7 +306,7 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
                 .map(|id| plan.binding(id))
                 .find(|row| {
                     row.kind == exact_plan::BindingKind::Prop
-                        && row.id == exact_kernel::PropId::ListStyle as u16
+                        && row.id == exact_kernel_style::PropId::ListStyle as u16
                 })
                 .unwrap();
             assert!(row.written, "{style}");
@@ -350,7 +350,7 @@ fn a_lists_projection_is_its_list_style() {
             .map(|id| plan.binding(id))
             .any(|row| {
                 row.kind == exact_plan::BindingKind::Prop
-                    && row.id == exact_kernel::PropId::ListRows as u16
+                    && row.id == exact_kernel_style::PropId::ListRows as u16
             })
     };
     let own = "list listStyle=\"none\" testId=\"feed\"\n      text \"Row\"\n      text \"Row\"";

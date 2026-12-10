@@ -1,7 +1,7 @@
 //! Every schema row uses the same development resolution path, including defaults.
 use exact_core_engine::CoreEngine;
 use exact_engine_api::Engine;
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_style::StyleRead;
 use exact_style_api::{StyleOrigin, StyleTrace};
 

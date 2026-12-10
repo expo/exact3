@@ -12,6 +12,7 @@ exact-schema = { path = "../../kernel/schema" }
 
 [dev-dependencies]
 exact-core-layout = { path = "../core-layout" }
-exact-kernel = { path = "../../kernel" }
+exact-kernel-style = { path = "../../kernel/style" }
+exact-schema = { path = "../../kernel/schema" }
 exact-model = { path = "../../model" }
 tempfile = "3"

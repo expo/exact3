@@ -39,11 +39,11 @@ Without one of the two, a reviewer refuses the change.
 
 ## Substrates
 
-- **A second shipping UI engine.** One `Engine` implementation ships. Exact 3 is moving forward with
-  `engine/core` (LLP 1190) and its coupled `layout/`/`text/` solvers (LLP 1186) as that single
-  engine (LLP 1207 D2, Q1). Add no new long-term substrate investment to `engine/interim`, which
-  stays only until `engine/core` finishes its cutover checklist and deletes `engine/interim`, copied
-  `runner/`, `kernel/`, and `vendor/taffy/`.
+- **A second shipping UI engine.** One `Engine` implementation ships. Exact 3 ships `engine/core`
+  (LLP 1190) and its coupled `layout/`/`text/` solvers (LLP 1186) as that single engine (LLP 1207
+  D2, Q1). `engine/interim`, `engine/calls`, `engine/images` (last commit: `3b1af2b9c~1`), and
+  copied `runner/` (`exact-runner`, last commit: `2f5908b85~1`, LLP 1230) are deleted; copied
+  `kernel/` and `vendor/taffy/` remain only until their final test and compiler cutovers finish.
 - **A second shipping Web host.** `web/` (`exact-static-web`) is the single shipping Web compiler
   and runtime (`LLP 1241`). Last commit holding the retired copied exact2 web stack (`host/web-js/`,
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
@@ -185,6 +185,3 @@ decision record.
   (LLP 1177 section 5; `explore-engine/findings.toml`).
 - Durable carriers: reload with pending durable work, and restore from a durable checkpoint
   (LLP 1177 section 5).
-- The two copied-code costs in `engine/interim`: a list reply applied by walking every row, and one
-  changed row re-solving the list's flex container. They are retired when `engine/core` replaces
-  `engine/interim` (LLP 1207 D2).

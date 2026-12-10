@@ -685,9 +685,9 @@ fn inherited_font_changes_within_one_grid_unit_remeasure_and_rollback() {
 /// rows on the 1/64-point grid and one off each end of the ramp.
 #[test]
 fn a_named_style_is_measured_at_the_kernels_row_for_the_sessions_body() {
-    use exact_kernel::style::{metrics::Column, relative};
+    use exact_kernel_style::style::{metrics::Column, relative};
     use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
-    let mut bodies = exact_kernel::TEXT_STYLE_BODIES.to_vec();
+    let mut bodies = exact_kernel_style::TEXT_STYLE_BODIES.to_vec();
     bodies.extend([20., 17.515625, 6.5, 106.]);
     let size = |value| {
         StyleSite::new(StyleIr::compile(&[property(StylePropId::FONT_SIZE, value)]).unwrap())
@@ -695,13 +695,13 @@ fn a_named_style_is_measured_at_the_kernels_row_for_the_sessions_body() {
     let space = Constraints::new(320 * 64, 640 * 64);
     let mut failures = Vec::new();
     for column in [Column::Web, Column::Ios, Column::Mac, Column::Neutral] {
-        for id in 0..exact_kernel::TEXT_STYLES.len() as u8 {
-            let name = exact_kernel::TEXT_STYLES[usize::from(id)].name;
+        for id in 0..exact_kernel_style::TEXT_STYLES.len() as u8 {
+            let name = exact_kernel_style::TEXT_STYLES[usize::from(id)].name;
             // What the kernel gives the style at a body: its size, weight and line height.
             let row = |body: f32| {
                 let size = relative::text_style_size(id, body);
                 let leading = match relative::text_style_leading(id, column) {
-                    exact_kernel::LineHeight::Number(n) => Some(n * size),
+                    exact_kernel_style::LineHeight::Number(n) => Some(n * size),
                     _ => None,
                 };
                 (size, relative::text_style_weight(id, column), leading)
@@ -823,7 +823,7 @@ fn a_body_change_visits_the_roots_and_the_named_boxes_alone() {
             let style = s.computed_style(title).unwrap();
             style.text.size(style.font_size)
         };
-        let row = |points| exact_kernel::style::relative::text_style_size(0, points);
+        let row = |points| exact_kernel_style::style::relative::text_style_size(0, points);
         assert_eq!(sized(&s), row(16.));
         let visits = |s: &CoreSession, expected: u64, turn: &str| {
             let visits = s.layout_counters().restyle_visits;
@@ -881,8 +881,8 @@ fn a_body_change_visits_the_roots_and_the_named_boxes_alone() {
 /// size to the bit, over every body on the 1/64-point grid to 128 points: below the
 /// first row, at each row, between each two and above the last.
 fn departs(read: impl Fn(u8, f32) -> f32) -> Option<(&'static str, f32)> {
-    use exact_kernel::style::relative::text_style_size;
-    let styles = exact_kernel::TEXT_STYLES.iter().enumerate();
+    use exact_kernel_style::style::relative::text_style_size;
+    let styles = exact_kernel_style::TEXT_STYLES.iter().enumerate();
     styles.into_iter().find_map(|(id, row)| {
         let unlike = |body: &f32| {
             read(id as u8, *body).to_bits() != text_style_size(id as u8, *body).to_bits()
@@ -904,10 +904,10 @@ fn a_named_size_is_the_kernels_at_every_body_on_the_grid() {
     let core = |id: u8, body: f32| {
         named::size(u16::from(id), BodyFont::from_points(body).unwrap()).unwrap()
     };
-    let rows = exact_kernel::TEXT_STYLES;
+    let rows = exact_kernel_style::TEXT_STYLES;
     assert_eq!(named::size(rows.len() as u16, BodyFont::default()), None);
     assert_eq!(departs(core), None);
-    let bodies = exact_kernel::TEXT_STYLE_BODIES;
+    let bodies = exact_kernel_style::TEXT_STYLE_BODIES;
     let last = bodies.len() - 1;
     for (id, row) in rows.iter().enumerate() {
         let at = |i: usize| core(id as u8, bodies[i]);

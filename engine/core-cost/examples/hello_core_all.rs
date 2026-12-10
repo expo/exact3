@@ -21,7 +21,7 @@ pub fn main() {
             font: 16.,
         },
         platform: Box::new(Fixed),
-        column: exact_kernel::style::metrics::Column::Web,
+        column: exact_kernel_style::style::metrics::Column::Web,
     };
     const BASE: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     const LINKS: exact_core_plan::Links = exact_core_plan::Links {

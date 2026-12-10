@@ -1,5 +1,5 @@
 use super::{compile, lower};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, Opcode, Plan};
 
 /// Every press scale row the plan writes, as the number its code pushes.

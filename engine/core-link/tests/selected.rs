@@ -759,7 +759,7 @@ fn a_product_carries_an_answer_for_each_column_and_refuses_what_it_cannot() {
         contract::compile(&source).unwrap()
     };
     let links = exact_core_link::emit(&app("view margin-left=\"space.xs\"")).unwrap();
-    let row = exact_kernel::StyleId::MarginLeft as u16;
+    let row = exact_kernel_style::StyleId::MarginLeft as u16;
     for (column, points) in [
         ("Web", 4),
         ("Ios", 5),

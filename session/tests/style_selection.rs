@@ -347,7 +347,7 @@ fn development_choices_keep_condition_and_mode_setting_ranges_out_of_the_plan() 
     let mut conditions = 0;
     let mut pins = 0;
     for site in 0..plan.nodes.len() {
-        let key = ((site as u64) << 32) | exact_kernel::StyleId::Opacity as u64;
+        let key = ((site as u64) << 32) | exact_kernel_style::StyleId::Opacity as u64;
         if let Some(record) = table.selection(key) {
             let range = &record["inputs"][0]["range"];
             assert_eq!(
@@ -357,7 +357,7 @@ fn development_choices_keep_condition_and_mode_setting_ranges_out_of_the_plan() 
             );
             conditions += 1;
         }
-        let key = ((site as u64) << 32) | exact_kernel::StyleId::Mode as u64;
+        let key = ((site as u64) << 32) | exact_kernel_style::StyleId::Mode as u64;
         if let Some(range) = table.get(3, key) {
             assert_eq!(
                 &source[range.range[0] as usize..range.range[1] as usize],
@@ -416,7 +416,7 @@ fn every_mounted_style_writer_in_the_selection_trace_has_a_record() {
             }
         }
         for (node, id) in writers {
-            let row = exact_kernel::StyleId::from_bit(id as u32).unwrap();
+            let row = exact_kernel_style::StyleId::from_bit(id as u32).unwrap();
             let trace = engine.style_trace_from(node, row.name(), &bytes).unwrap();
             assert_eq!(trace[0].node, node);
             assert_eq!(trace[0].property, row.name());
@@ -504,7 +504,7 @@ fn hourly_runtime_style_writers_on_notes_and_feed() {
         let planned = writers.len();
         let mut read = 0;
         for (node, id) in writers {
-            let row = exact_kernel::StyleId::from_bit(id as u32).unwrap();
+            let row = exact_kernel_style::StyleId::from_bit(id as u32).unwrap();
             match engine.style_trace_from(node, row.name(), &bytes) {
                 Ok(trace)
                     if trace
@@ -566,8 +566,8 @@ fn seeded_losing_declaration_is_refused_by_the_real_reader() {
                 payload["tokens"][&token]["tuples"][tuple][0]["winner"] = json!(loser);
             } else {
                 let site = engine.style_snapshot().unwrap().site_of(n).unwrap().0;
-                let key =
-                    (((site as u64) << 32) | exact_kernel::StyleId::Opacity as u64).to_string();
+                let key = (((site as u64) << 32) | exact_kernel_style::StyleId::Opacity as u64)
+                    .to_string();
                 let program: Vec<u8> = serde_json::from_value(payload["program"].clone()).unwrap();
                 let mut builder =
                     PlanBuilder::from_plan(exact_plan::Plan::decode(&program).unwrap());

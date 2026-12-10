@@ -3,7 +3,7 @@ use super::support::Scratch;
 use contract_lower::CaptureSites;
 use exact_core_engine::DevStyleSnapshot;
 use exact_engine_api::{Engine, Event, Verdict};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::{Code, Plan};
 use exact_style::StyleRead;
 use serde_json::{json, Value as Json};

@@ -3,8 +3,8 @@
 //! and every value the corpus folds parses in the kernel.
 
 use exact_forma::{check, Kind, Vocab};
-use exact_kernel::style::StyleValue;
-use exact_kernel::{Color, ColorValue, StyleId, StyleProps};
+use exact_kernel_style::style::StyleValue;
+use exact_kernel_style::{Color, ColorValue, StyleId, StyleProps};
 
 use crate::common;
 
@@ -78,8 +78,8 @@ fn every_corpus_value_parses_in_the_kernel() {
                     Kind::Number => text.parse::<f64>().is_ok(),
                     // Each part in its row, the family as a stack's id
                     // stands in a bound table (`typeface::entry`).
-                    Kind::Type => exact_kernel::style::theme::typeface::entry(
-                        exact_kernel::style::theme::Kind::Type,
+                    Kind::Type => exact_kernel_style::style::theme::typeface::entry(
+                        exact_kernel_style::style::theme::Kind::Type,
                         &text,
                         |_| Some(0),
                     )
@@ -93,13 +93,13 @@ fn every_corpus_value_parses_in_the_kernel() {
                         ]
                         .iter()
                         .all(|row| {
-                            exact_kernel::style::theme::typeface::part(*row, &entry)
+                            exact_kernel_style::style::theme::typeface::part(*row, &entry)
                                 .is_none_or(|v| StyleProps::default().set_dynamic(*row, &v).is_ok())
                         })
                     }),
                     Kind::Family => !text.trim().is_empty(),
-                    Kind::BoxShadow => exact_kernel::style::BoxShadows::check(&text).is_ok(),
-                    Kind::TextShadow => exact_kernel::style::TextShadow::check(&text).is_ok(),
+                    Kind::BoxShadow => exact_kernel_style::style::BoxShadows::check(&text).is_ok(),
+                    Kind::TextShadow => exact_kernel_style::style::TextShadow::check(&text).is_ok(),
                     // A component of a transition, as the build writes it in.
                     // (A spring is its own timing: no duration beside it.)
                     Kind::Duration | Kind::Easing => {
