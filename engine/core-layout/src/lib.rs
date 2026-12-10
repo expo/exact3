@@ -692,6 +692,7 @@ impl CoreLayoutDriver {
             LayoutKind::Button
                 | LayoutKind::Svg
                 | LayoutKind::WebView
+                | LayoutKind::Video
                 | LayoutKind::Text
                 | LayoutKind::AbsentText
         ) {
@@ -870,7 +871,10 @@ impl LayoutDriver for CoreLayoutDriver {
                 .is_some_and(|p| {
                     matches!(
                         p.kind,
-                        LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView
+                        LayoutKind::Button
+                            | LayoutKind::Svg
+                            | LayoutKind::WebView
+                            | LayoutKind::Video
                     ) || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
                         && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText))
                         || p.is_caption

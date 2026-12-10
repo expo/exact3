@@ -309,6 +309,11 @@ class ExactCanvasView(
 
     var isDarkMode: Boolean = false
     var passThroughUnclaimedTouches: Boolean = false
+    var videoAncestorCheck: ((Int) -> Boolean)? = null
+    private var clearVideoPaint: Paint? = null
+    private fun videoClearPaint(): Paint = clearVideoPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
+    }.also { clearVideoPaint = it }
 
     override fun onDraw(canvas: Canvas) {
         ax.stale = true
@@ -422,6 +427,8 @@ class ExactCanvasView(
             !node.isScrollable &&
             !scene.scrollAncestors.contains(node.id) &&
             !scene.gestureAncestors.contains(node.id) &&
+            node.kind != KIND_VIDEO &&
+            videoAncestorCheck?.invoke(node.id) != true &&
             node.children.isNotEmpty() &&
             wPx >= 1f &&
             hPx >= 1f &&
@@ -509,14 +516,29 @@ class ExactCanvasView(
         clipTopDp: Float = Float.NEGATIVE_INFINITY,
         clipBottomDp: Float = Float.POSITIVE_INFINITY,
     ) {
-        val alphaSave = if (node.opacity < 0.999f) {
+        // Avoid isolating KIND_VIDEO inside saveLayerAlpha; TextureView applies effective opacity
+        // directly so PorterDuff.Mode.CLEAR always punches through to ExactCanvasView's root layer.
+        val alphaSave = if (node.opacity < 0.999f && node.kind != KIND_VIDEO) {
             canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (node.opacity * 255f).roundToInt().coerceIn(0, 255))
         } else {
             -1
         }
 
         val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
-        if (node.bgColor != 0 && wPx > 0f && hPx > 0f && !isOccludedByOpaqueChild(node, hasRadius)) {
+        if (node.kind == KIND_VIDEO && wPx > 0f && hPx > 0f) {
+            val clear = videoClearPaint()
+            if (hasRadius) {
+                if (uniformRadius(node)) {
+                    val r = node.radiusTL * density
+                    canvas.drawRoundRect(0f, 0f, wPx, hPx, r, r, clear)
+                } else {
+                    fillRoundPath(node, wPx, hPx)
+                    canvas.drawPath(tmpPath, clear)
+                }
+            } else {
+                canvas.drawRect(0f, 0f, wPx, hPx, clear)
+            }
+        } else if (node.bgColor != 0 && wPx > 0f && hPx > 0f && !isOccludedByOpaqueChild(node, hasRadius)) {
             if (hasRadius) {
                 fillPaint.color = node.bgColor
                 if (uniformRadius(node)) {

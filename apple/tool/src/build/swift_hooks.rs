@@ -237,6 +237,7 @@ pub(super) struct SwiftHooks {
     pub vectors: bool,
     pub hrefs: bool,
     pub images: bool,
+    pub video: bool,
     pub hover: bool,
     pub visual_effects: bool,
     pub document_head: bool,
@@ -955,6 +956,17 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func retireTextArea(_ view: SessionView, _ id: UInt32, _ child: UIView) { if let area = child as? SceneTextArea { view.retireTextInput(id, area) } }\n\
                  @MainActor @inline(__always) func disposeTextArea(_ view: SessionView, _ id: UInt32, _ child: UIView) { if let area = child as? SceneTextArea { area.textInputRetireDelegate(); view.retireTextInput(id, area) } }\n\
                  @MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n",
+            );
+        }
+        if self.video {
+            out.push_str(
+                "@MainActor @inline(__always) func videoViewType(_ view: SessionView) -> UIView.Type? { SceneVideoView.self }\n\
+                 @MainActor @inline(__always) func videoFace(_ view: SessionView, _ id: UInt32) { view.syncVideoFace(id) }\n\
+                 @MainActor @inline(__always) func clipVideoCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipVideoCorners(id, layer) }\n\
+                 @MainActor @inline(__always) func isVideoViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVideoView }\n\
+                 @MainActor @inline(__always) func retireVideo(_ view: SessionView, _ child: UIView) { view.retireVideoView(child) }\n\
+                 @MainActor @inline(__always) func disposeVideoViews(_ view: SessionView) { view.disposeAllVideoViews() }\n\
+                 @MainActor @inline(__always) func resetRecycledVideo(_ view: SessionView, _ child: UIView) { view.resetRecycledVideoView(child) }\n",
             );
         }
         if self.fold_env {

@@ -566,6 +566,7 @@ final class SessionView: UIView {
     closeDeliveryHost(self)
     closeRowRasterHost(self)
     closeFoldHost(self)
+    disposeVideoViews(self)
     #if FIELD
       for (id, view) in views {
         if let field = view as? UITextField {
@@ -648,3 +649,5 @@ private func disposeAccess<T: UIView>(_: T) {}
 // Multiline textarea teardown for an app that does not link `TextArea.swift` (LLP 1245.000 S2).
 @inline(__always)
 private func disposeTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
+@inline(__always)
+private func disposeVideoViews<T: UIView>(_: T) {}

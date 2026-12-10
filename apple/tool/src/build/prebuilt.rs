@@ -300,11 +300,19 @@ impl Recipe {
     }
 
     fn ordinary_swift_selection(&self) -> String {
-        let flags: Vec<_> = self
+        let mut flags: Vec<_> = self
             .ordinary_swift_flags()
             .chain(strings(SWIFT_OBSERVATION))
             .chain(strings(SWIFT_FRAMEWORKS))
             .collect();
+        if !self.kind.draws() {
+            flags.extend(strings(&[
+                "-framework",
+                "AVFoundation",
+                "-framework",
+                "CoreMedia",
+            ]));
+        }
         swift_flag_selection(&flags)
     }
 

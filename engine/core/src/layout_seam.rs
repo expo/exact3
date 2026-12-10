@@ -297,10 +297,12 @@ pub enum LayoutKind {
     Popover,
     WebView,
     Canvas,
+    /// A replaced video box (`<video>`) with HTML default object size 300×150.
+    Video,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -326,6 +328,7 @@ impl LayoutKind {
         Self::Popover,
         Self::WebView,
         Self::Canvas,
+        Self::Video,
     ];
     pub fn is_top_layer(self) -> bool {
         matches!(self, Self::Dialog | Self::Popover)
@@ -354,7 +357,7 @@ impl LayoutKind {
         self.is_text()
             || matches!(
                 self,
-                Self::Progress | Self::ProgressBar | Self::Image | Self::WebView
+                Self::Progress | Self::ProgressBar | Self::Image | Self::WebView | Self::Video
             )
     }
     /// Whether `self` can hold `child` in the layout tree: any non-leaf container, or

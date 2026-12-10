@@ -4,7 +4,8 @@
 # Multiline textarea (`TextArea.swift` + shared `TextInputView` protocol in `Field.swift`, LLP 1245.000 S2) is honestly counted in applier lines, taking the documented +500 step from 8,000 to 8,500.
 applier_lines = 8500
 # Opt-in native drag-to-reorder in GestureBridge.swift (LLP 1215.004), multi-window/split host Swift (LLP 1212.003), and opt-in Tier-2 CoreText glyph rendering + on-device Stress Lab in GlyphTextView.swift and Tier2StressLab.swift (LLP 1186.003 D4) take total Swift lines to 12,753 while applier_lines stays under 8,000.
-swift_lines = 13000
+# Opt-in Links.swift video hooks in Applier/ApplierApply/RowRecycle (LLP 1042, P9; implementation in apple/video/VideoView.swift) take swift_lines past 13,000, taking the documented +500 step to 13,500 while applier_lines stays under 8,500.
+swift_lines = 13500
 
 [device.hello]
 owed = 3781968

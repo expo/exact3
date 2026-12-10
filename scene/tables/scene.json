@@ -1284,7 +1284,8 @@
         "painted": "Layer",
         "android": "Nothing"
       },
-      "presented": []
+      "presented": ["uikit"],
+      "uikit_catalogue": "native"
     },
     {
       "name": "Head",
@@ -2528,6 +2529,41 @@
       }
     },
     {
+      "name": "VideoMedia",
+      "rows": "videos",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "fit",
+          "u32",
+          [
+            0,
+            5
+          ],
+          "0 platform default, otherwise kernel ObjectFit discriminant plus one"
+        ],
+        [
+          "src",
+          "str"
+        ]
+      ],
+      "rules": {
+        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL)"
+      }
+    },
+    {
       "name": "DocumentTitle",
       "rows": "titles",
       "feature": "admission",
@@ -3139,8 +3175,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 23,
-  "admission_version": 24,
+  "native_version": 25,
+  "admission_version": 26,
   "field_traits": {
     "content": [
       [
@@ -3516,8 +3552,8 @@
   },
   "vector_version": 107,
   "typography_vector_version": 108,
-  "native_vector_version": 109,
-  "admission_vector_version": 110,
+  "native_vector_version": 111,
+  "admission_vector_version": 112,
   "vector_kinds": [
     {
       "name": "Svg",

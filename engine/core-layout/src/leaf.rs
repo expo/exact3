@@ -157,7 +157,7 @@ impl CoreLeaf {
                 };
                 return Ok(m);
             }
-            LayoutKind::Svg | LayoutKind::WebView => {
+            LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video => {
                 let iw = u(300 * 64);
                 let ih = u(150 * 64);
                 let mut m = LeafMetrics::fixed([known[0].unwrap_or(iw), known[1].unwrap_or(ih)]);
@@ -375,7 +375,7 @@ impl MeasureLeaf for CoreLeaf {
     fn natural_block_is_final(&self) -> bool {
         !matches!(
             self.kind,
-            LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView
+            LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video
         ) && !self.measurer.borrow().uses_custom_measurer()
     }
 
@@ -401,6 +401,7 @@ impl super::CoreLayoutDriver {
                     | LayoutKind::Image
                     | LayoutKind::Svg
                     | LayoutKind::WebView
+                    | LayoutKind::Video
             )
     }
 

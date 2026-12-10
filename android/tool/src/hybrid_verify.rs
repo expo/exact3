@@ -35,6 +35,10 @@ const HYBRID_MAX_ENTRIES: usize = 512;
 const BUNDLED_IMAGE_EXTS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
 ];
+const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
+/// Maximum size of one bundled video clip (10 MiB) and total bundled video payload (32 MiB).
+const BUNDLED_VIDEO_MAX_CLIP_BYTES: u64 = 10 * 1024 * 1024;
+const BUNDLED_VIDEO_MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 /// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
 const ORIGIN_ASSET: &str = "assets/exact-origin.txt";
 const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
@@ -414,10 +418,8 @@ fn is_dex_entry(name: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn is_bundled_image_asset(name: &str) -> bool {
-    let Some(rel) = name.strip_prefix(BUNDLED_ASSET_PREFIX) else {
-        return false;
-    };
+fn valid_bundled_asset_rel(name: &str) -> Option<&str> {
+    let rel = name.strip_prefix(BUNDLED_ASSET_PREFIX)?;
     if rel.is_empty()
         || rel.starts_with('/')
         || rel.contains('\\')
@@ -425,10 +427,25 @@ fn is_bundled_image_asset(name: &str) -> bool {
             .split('/')
             .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
     {
-        return false;
+        return None;
     }
+    Some(rel)
+}
+
+fn is_bundled_image_asset(name: &str) -> bool {
+    let Some(rel) = valid_bundled_asset_rel(name) else {
+        return false;
+    };
     let lower = rel.to_ascii_lowercase();
     BUNDLED_IMAGE_EXTS.iter().any(|ext| lower.ends_with(ext))
+}
+
+fn is_bundled_video_asset(name: &str) -> bool {
+    let Some(rel) = valid_bundled_asset_rel(name) else {
+        return false;
+    };
+    let lower = rel.to_ascii_lowercase();
+    BUNDLED_VIDEO_EXTS.iter().any(|ext| lower.ends_with(ext))
 }
 
 /// Verify a hybrid or embedded-world APK end to end using live SDK tools.
@@ -483,6 +500,7 @@ pub(crate) fn verify_hybrid_with(
 
     let mut seen = HashSet::with_capacity(count);
     let mut core_entries = 0usize;
+    let mut bundled_video_total_bytes = 0u64;
     let mut sizes = HybridSizes {
         apk: bytes.len() as u64,
         signature: block as u64,
@@ -634,6 +652,29 @@ pub(crate) fn verify_hybrid_with(
             name if is_bundled_image_asset(name) => {
                 if item.data.is_empty() || item.uncompressed_len == 0 {
                     return Err(format!("bundled image asset {name} is empty"));
+                }
+                sizes.resources += len;
+                continue;
+            }
+            name if is_bundled_video_asset(name) => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "bundled video asset {name} must be stored uncompressed (aapt2 -0 .mp4 -0 .m4v)"
+                    ));
+                }
+                if item.data.is_empty() || item.uncompressed_len == 0 {
+                    return Err(format!("bundled video asset {name} is empty"));
+                }
+                if len > BUNDLED_VIDEO_MAX_CLIP_BYTES {
+                    return Err(format!(
+                        "bundled video asset {name} ({len} bytes) exceeds per-clip limit ({BUNDLED_VIDEO_MAX_CLIP_BYTES} bytes)"
+                    ));
+                }
+                bundled_video_total_bytes = bundled_video_total_bytes.saturating_add(len);
+                if bundled_video_total_bytes > BUNDLED_VIDEO_MAX_TOTAL_BYTES {
+                    return Err(format!(
+                        "bundled video assets total ({bundled_video_total_bytes} bytes) exceeds limit ({BUNDLED_VIDEO_MAX_TOTAL_BYTES} bytes)"
+                    ));
                 }
                 sizes.resources += len;
                 continue;

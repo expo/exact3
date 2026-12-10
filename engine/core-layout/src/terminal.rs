@@ -120,6 +120,7 @@ fn terminal_kind(kind: LayoutKind) -> LayoutKind {
         | LayoutKind::Dialog
         | LayoutKind::Popover
         | LayoutKind::WebView
+        | LayoutKind::Video
         | LayoutKind::Canvas
         | LayoutKind::Svg => LayoutKind::Container,
         other => other,

@@ -64,6 +64,7 @@ class ExactActivity : Activity() {
     private lateinit var rootLayout: FrameLayout
     private lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
+    private lateinit var videoHost: ExactVideoHost
     private lateinit var measurer: TextMeasurer
     private lateinit var images: ImageStore
     private val scene = SceneState()
@@ -395,6 +396,7 @@ class ExactActivity : Activity() {
             onLocalScroll = {
                 syncNativeFields()
                 syncSceneImages()
+                if (::videoHost.isInitialized) videoHost.sync()
             },
         )
         canvasView.isDarkMode = darkMode
@@ -522,6 +524,12 @@ class ExactActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, ::rewriteOrigin)
+        scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
+        scene.videoClearHook = { videoHost.clear() }
+        if (videoHost.enabled) {
+            canvasView.videoAncestorCheck = { id -> videoHost.isVideoAncestor(id) }
+        }
         setContentView(rootLayout)
         canvasView.requestFocus()
 
@@ -608,12 +616,14 @@ class ExactActivity : Activity() {
 
     override fun onPause() {
         deadlineWake.onPause()
+        if (::videoHost.isInitialized) videoHost.onPause()
         worldHost.onPause()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        if (::videoHost.isInitialized) videoHost.onResume()
         worldHost.onResume()
         deadlineWake.onResume()
         syncAuthFenceAsync()
@@ -1077,6 +1087,9 @@ class ExactActivity : Activity() {
                     if (scene.editableChanged) {
                         syncNativeFields()
                     }
+                    if (::videoHost.isInitialized) {
+                        videoHost.sync()
+                    }
                     if (!windowBgCleared && scene.roots.isNotEmpty()) {
                         windowBgCleared = true
                         window.setBackgroundDrawable(null)
@@ -1326,6 +1339,7 @@ class ExactActivity : Activity() {
 
     override fun onDestroy() {
         deadlineWake.onDestroy()
+        if (::videoHost.isInitialized) videoHost.onDestroy()
         worldHost.onDestroy()
         foldBridge?.stop()
         foldBridge = null

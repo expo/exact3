@@ -400,6 +400,25 @@ pub fn plan_uses_images(p: &Plan) -> bool {
         .any(|n| n.node_type == exact_kernel_style::generated::NodeType::Image as u8)
 }
 
+/// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
+pub fn plan_uses_video(p: &Plan) -> bool {
+    let video_type = exact_kernel_style::generated::NodeType::Video as u8;
+    let semantic_tag = exact_kernel_style::generated::PropId::SemanticTag as u16;
+    p.nodes.iter().any(|n| {
+        if n.node_type != video_type {
+            return false;
+        }
+        let is_audio = n.bindings.iter().any(|id| {
+            let b = p.binding(id);
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == semantic_tag
+                && exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str)
+                    .is_some_and(|s| p.str(exact_plan::StrId(s)) == "audio")
+        });
+        !is_audio
+    })
+}
+
 pub fn emit(p: &Plan) -> Result<String, String> {
     emit_for(p, false, exact_core_plan::IMAGE_NODES, false, None).map(|(src, _)| src)
 }

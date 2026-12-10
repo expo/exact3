@@ -70,6 +70,71 @@ pub(super) fn button_policy(properties: &exact_core::scene_delta::Properties) ->
     style.with_str(|word| exact_schema::paint_order::button_policy(word, disabled))
 }
 
+/// Carried video media state for `<video>` nodes (`LLP 1042`).
+#[cfg(exact_native)]
+pub(super) struct VideoRow {
+    pub(super) flags: u32,
+    pub(super) src: String,
+}
+
+/// Read `<video>` playback attributes from carried columns (skipping `<audio>` nodes).
+#[cfg(exact_native)]
+pub(super) fn video_props(properties: &exact_core::scene_delta::Properties) -> Option<VideoRow> {
+    use exact_core::scene_delta::{columns::Value, StringProperty};
+    use exact_core_plan::vocab::PropId;
+    if properties
+        .owned(StringProperty::SemanticTag)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("audio")
+    {
+        return None;
+    }
+    let set = properties.carried()?;
+    let src = match set.get(PropId::Src as u16) {
+        Some(Value::Str(s)) => s.try_string().ok()?,
+        _ => String::new(),
+    };
+    let flag = |id: PropId, bit: u32| -> u32 {
+        if matches!(set.get(id as u16), Some(Value::Bool(true))) {
+            bit
+        } else {
+            0
+        }
+    };
+    let is_url = src.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    });
+    let has_other_scheme = !is_url
+        && src.split_once(':').is_some_and(|(scheme, _)| {
+            !scheme.is_empty()
+                && !scheme.contains('/')
+                && scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        });
+    let bundled = if !src.is_empty() && !is_url && !has_other_scheme {
+        1 << 4
+    } else {
+        0
+    };
+    let paused = match set.get(PropId::Paused as u16) {
+        Some(Value::Bool(v)) => *v,
+        _ => match set.get(PropId::Autoplay as u16) {
+            Some(Value::Bool(v)) => !*v,
+            // Match HTML <video> default: paused unless playback is requested via `paused=false` or `autoplay=true`.
+            _ => true,
+        },
+    };
+    let flags = if paused { 1 << 0 } else { 0 }
+        | flag(PropId::Loop, 1 << 1)
+        | flag(PropId::Muted, 1 << 2)
+        | flag(PropId::Playsinline, 1 << 3)
+        | bundled;
+    Some(VideoRow { flags, src })
+}
+
 /// Carried `PropId::Target` string on a link node (`LLP 1212.002` D3).
 pub(super) fn target_prop(properties: &exact_core::scene_delta::Properties) -> Option<String> {
     use exact_core::scene_delta::columns::Value;

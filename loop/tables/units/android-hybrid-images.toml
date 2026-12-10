@@ -1,5 +1,5 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_images' cargo test -p exact-android"
-builds = "Compiles exact-android and its CoreEngine/scene/kernel dependencies with exact_native, exact_typography, and exact_canvas_images enabled."
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_images --cfg exact_video' cargo test -p exact-android"
+builds = "Compiles exact-android and its CoreEngine/scene/kernel dependencies with exact_native, exact_typography, exact_canvas_images, and exact_video enabled."
 exclusive = ["build-directory"]
 gate = false
 package = "exact-android"
@@ -12,4 +12,4 @@ paths = [
     "engine/core/src/scene_delta_properties.rs",
     "kernel",
 ]
-reason = "Verifies Android hybrid symbol publication, SymbolSet::Material and app.forma icon path resolution, ImageStyle tint forwarding, plant-life HUD round trips, and W1 portable_symbols seeds (LLP 1224.000 D2)."
+reason = "Verifies Android hybrid symbol publication, SymbolSet::Material and app.forma icon path resolution, ImageStyle tint forwarding, plant-life HUD round trips, W1 portable_symbols seeds (LLP 1224.000 D2), and native <video> EXVD delta projection (LLP 1042)."

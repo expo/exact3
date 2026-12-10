@@ -32,6 +32,18 @@ fn refuse_unlinked_images(plan: &exact_plan::Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// Non-product `android/hybrid` builds without `--cfg exact_video` compile out video tail
+/// wire projection, so fail closed (P13) when a plan contains `<video>`.
+#[cfg(all(not(exact_core_product), not(exact_video)))]
+fn refuse_unlinked_video(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_core_link::plan_uses_video(plan) {
+        return Err(
+            "plan uses node.Video, which requires --cfg exact_video on android/hybrid".into(),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn boot(
     bytes: &[u8],
     session_id: u64,
@@ -45,6 +57,8 @@ pub(crate) fn boot(
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
     #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
     refuse_unlinked_images(&plan)?;
+    #[cfg(all(not(exact_core_product), not(exact_video)))]
+    refuse_unlinked_video(&plan)?;
     let host = HostInputs {
         viewport,
         platform,
@@ -75,6 +89,8 @@ pub(crate) fn boot_in_app(
 ) -> Result<CoreEngine, String> {
     #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
     refuse_unlinked_images(app.plan())?;
+    #[cfg(all(not(exact_core_product), not(exact_video)))]
+    refuse_unlinked_video(app.plan())?;
     let host = HostInputs {
         viewport,
         platform,

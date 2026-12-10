@@ -99,9 +99,11 @@ impl CoreLayoutDriver {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
             }
-            LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView => LeafSizing::Replaced {
-                ratio_from_host: ar_auto || aspect_ratio.is_none(),
-            },
+            LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video => {
+                LeafSizing::Replaced {
+                    ratio_from_host: ar_auto || aspect_ratio.is_none(),
+                }
+            }
             _ => LeafSizing::Intrinsic,
         };
         let mut flex_item_keywords = FlexItemKeywords::default();

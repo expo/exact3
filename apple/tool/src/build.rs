@@ -445,6 +445,7 @@ fn build_at(
     );
     let (mut test_identifiers, mut accessibility_hidden, mut prompt_fields) = (false, false, false);
     let (mut vectors, mut delivery_json, mut sdui, mut auth) = (false, None, false, None);
+    let mut video = false;
     let (mut field_policy, mut field_input, mut field_keys, mut hover) =
         (false, false, false, false);
     let mut field_change = false;
@@ -531,6 +532,14 @@ fn build_at(
         }
         images = canvas_images
             || !canvas && (resident.is_some() || crate::selection::native(&plan, "Image"));
+        let uses_video = exact_core_link::plan_uses_video(&plan);
+        if canvas && uses_video {
+            return Err("plans combining Canvas and <video> are not yet supported on Apple".into());
+        }
+        video = !canvas && (resident.is_some() || uses_video);
+        if video {
+            sources.push(root().join("apple/video/VideoView.swift"));
+        }
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));
         accessibility =
@@ -641,7 +650,8 @@ fn build_at(
             || viewport
             || field_policy
             || hover
-            || gestures;
+            || gestures
+            || video;
         if alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
         }
@@ -958,6 +968,7 @@ fn build_at(
             vectors,
             hrefs,
             images,
+            video,
             hover,
             visual_effects,
             document_head,
@@ -1060,7 +1071,7 @@ fn build_at(
                 .map_err(|e| e.to_string())?;
             }
         }
-        images::refresh_assets(&bundle, app_dir, images || canvas)?;
+        images::refresh_assets(&bundle, app_dir, images || canvas || video)?;
         delivery::stage_bundle_assets(
             &bundle,
             app_dir,
@@ -1159,6 +1170,7 @@ fn build_at(
             auth: auth.as_deref(),
             own: &own,
             images,
+            video,
             vectors,
             sdui,
             canvas,

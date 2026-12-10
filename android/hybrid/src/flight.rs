@@ -69,6 +69,8 @@ impl Session {
         {
             self.tier2_delta = crate::tier2_text::Tier2DeltaState::default();
         }
+        #[cfg(all(exact_native, exact_video))]
+        self.live_videos.clear();
     }
 
     /// Acknowledge the currently in-flight delta once Kotlin has applied it on the UI thread (`LLP 1247.000` D1).

@@ -882,6 +882,157 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
 }
 
 #[test]
+fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_oversized() {
+    let so = elf(PAGE);
+    let dex = minimal_dex("Lexact/android/ExactActivity;");
+    let exp = HybridExpectation {
+        package: "com.exact.video".into(),
+        world: None,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+
+    // Valid uncompressed .mp4 and .m4v assets under assets/app_assets/ pass.
+    let ok_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            (
+                "assets/app_assets/videos/demo.mp4",
+                b"\x00\x00\x00\x18ftypmp42",
+                0,
+            ),
+            (
+                "assets/app_assets/videos/intro.m4v",
+                b"\x00\x00\x00\x18ftypM4V ",
+                0,
+            ),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let sizes = verify_hybrid_with(
+        &ok_apk,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.video", false),
+    )
+    .expect("uncompressed .mp4/.m4v bundled assets must pass verify-hybrid");
+    assert!(sizes.resources >= 24);
+
+    // Seed: compressed (method = 8) .mp4 fails closed (AssetManager.openFd requires stored).
+    let deflated = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app_assets/videos/demo.mp4", b"deflated-mp4", 8),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &deflated,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.video", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("stored uncompressed"), "{err}");
+
+    // Seed: empty .mp4 fails closed.
+    let empty_mp4 = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app_assets/videos/empty.mp4", b"", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &empty_mp4,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.video", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("is empty"), "{err}");
+
+    // Seed: path traversal .mp4 fails closed.
+    let traversal = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app_assets/../escape.mp4", b"mp4", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &traversal,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.video", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("unexpected hybrid APK entry"), "{err}");
+
+    // Seed: per-clip (> 10 MiB) and total (> 32 MiB) video bounds fail closed.
+    let too_big_clip = vec![0xAAu8; (10 * 1024 * 1024) + 1];
+    let clip_err = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app_assets/videos/huge.mp4", &too_big_clip, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &clip_err,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.video", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("exceeds per-clip limit"), "{err}");
+
+    let chunk = vec![0x55u8; 9 * 1024 * 1024];
+    let total_err = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app_assets/videos/a.mp4", &chunk, 0),
+            ("assets/app_assets/videos/b.mp4", &chunk, 0),
+            ("assets/app_assets/videos/c.mp4", &chunk, 0),
+            ("assets/app_assets/videos/d.mp4", &chunk, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &total_err,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.video", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("bundled video assets total"), "{err}");
+}
+
+#[test]
 fn seeded_hybrid_verify_validates_launch_exls_and_enforces_p9_1240_002() {
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");

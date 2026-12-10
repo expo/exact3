@@ -34,6 +34,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub auth: Option<&'a str>,
     pub own: &'a core_product::Selected,
     pub images: bool,
+    pub video: bool,
     pub vectors: bool,
     pub sdui: bool,
     pub canvas: bool,
@@ -474,6 +475,14 @@ fn link_and_finalize(
         }
     }
     args.extend(strings(SWIFT_FRAMEWORKS));
+    if ctx.video {
+        args.extend(strings(&[
+            "-framework",
+            "AVFoundation",
+            "-framework",
+            "CoreMedia",
+        ]));
+    }
     ctx.own.link_frameworks(ctx.canvas, !reference, &mut args);
     delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
@@ -524,6 +533,13 @@ fn link_and_finalize(
     let image_roots = crate::selection::image_roots(&symbols);
     if !ctx.images && !ctx.vectors && !image_roots.is_empty() {
         return Err(format!("an app without images reaches {image_roots:?}; select the image catalogue and Swift sources by use").into());
+    }
+    let video_roots: Vec<&str> = ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"]
+        .into_iter()
+        .filter(|name| symbols.contains(name))
+        .collect();
+    if !ctx.video && !video_roots.is_empty() {
+        return Err(format!("an app without video reaches {video_roots:?}; select VideoView.swift and AVFoundation only by use").into());
     }
     let sites_symbol = ctx.selected_inputs.map_or_else(
         || "exact_session_development_sites".to_owned(),

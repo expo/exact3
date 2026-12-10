@@ -169,6 +169,7 @@ fn swift_files_are_formatted() {
         "account-origin/swift",
         "row-raster",
         "image-pipeline",
+        "video",
     ]
     .into_iter()
     .flat_map(|dir| fs::read_dir(root.join(dir)).unwrap());

@@ -644,6 +644,7 @@ extension SessionView {
     if let view = views[id] {
       containerAccess.remove(ObjectIdentifier(view))
       detachGestureBridge(id)
+      retireVideo(self, view)
       worked("removed", id)
     }
     #if SCROLL && VIEWPORT
@@ -693,7 +694,7 @@ extension SessionView {
     view.accessibilityLabel =
       (role == .none || role == .list || role == .listitem) && !hasLabel ? "" : s.name(id)
     view.accessibilityTraits = role.traits.union(disabled ? .notEnabled : [])
-    if !(view is UIImageView) {
+    if !(view is UIImageView) && !isVideoViewHook(self, view) {
       view.isAccessibilityElement = role != .none && role != .list && role != .listitem
     }
     presentAccess(view, id, inert: inert)
@@ -732,6 +733,9 @@ extension SessionView {
       #endif
       if n.kind == SceneKind.canvas.rawValue, let canvasType = canvasViewType() {
         type = canvasType
+      }
+      if n.kind == SceneKind.video.rawValue, let videoType = videoViewType(self) {
+        type = videoType
       }
       if n.kind == SceneKind.text.rawValue, let glyphType = tier2TextViewType(id) {
         type = glyphType
@@ -818,6 +822,7 @@ extension SessionView {
     imageFace(id)
     worldFace(id)
     glyphTextFace(id)
+    videoFace(self, id)
     #if APPEARANCE
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
     #endif
@@ -1045,3 +1050,11 @@ private func installTextAreaView<T: UIView>(_: T, _: UIView) {}
 private func retireTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always)
 private func applyTextAreaGate<T: UIView>(_: T, _: UIView, enabled: Bool, node: ExactSceneNode) {}
+@inline(__always)
+private func videoViewType<T: UIView>(_: T) -> UIView.Type? { nil }
+@inline(__always)
+private func videoFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always)
+private func retireVideo<T: UIView>(_: T, _: UIView) {}
+@inline(__always)
+private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }

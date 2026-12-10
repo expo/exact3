@@ -1012,6 +1012,17 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
+        #[cfg(exact_native)]
+        if kind == Kind::Video {
+            if let Some(video) = crate::carried::video_props(&row.properties) {
+                let fit = paint.as_ref().map_or(0, |p| p.object_fit);
+                insert(
+                    sides,
+                    exact_scene::VideoMedia::new(node, video.flags, fit),
+                    video.src,
+                );
+            }
+        }
         #[cfg(exact_vectors)]
         if matches!(kind, Kind::Svg | Kind::SvgPart) {
             crate::border::project_vector_paint(

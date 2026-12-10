@@ -153,6 +153,7 @@ extension SessionView {
     )
     if let scroll, scroll.clipsToBounds != (r != nil) { scroll.clipsToBounds = r != nil }
     guard let r else {
+      if isVideoViewHook(self, view) { return }
       if view.layer.mask != nil { view.layer.mask = nil }
       if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
       scroll?.hasClipMask = false
@@ -286,6 +287,7 @@ extension SessionView {
       #if IMAGES
         (views[id] as? SceneImageView)?.clipCorners(from: nil)
       #endif
+      clipVideoCornersHook(self, id, nil)
       clipBoxCorners(id, nil)
       return
     }
@@ -334,6 +336,7 @@ extension SessionView {
     #if IMAGES
       (views[id] as? SceneImageView)?.clipCorners(from: layer)
     #endif
+    clipVideoCornersHook(self, id, layer)
     clipBoxCorners(id, layer)
   }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
@@ -560,3 +563,7 @@ private func roundedBoxPath(
   b.close()
   return b.cgPath
 }
+@inline(__always)
+private func clipVideoCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
+@inline(__always)
+private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }

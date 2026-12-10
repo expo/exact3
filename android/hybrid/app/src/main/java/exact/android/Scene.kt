@@ -16,6 +16,7 @@ const val KIND_BUTTON = 3
 const val KIND_FIELD = 4
 const val KIND_SCROLL = 5
 const val KIND_IMAGE = 6
+const val KIND_VIDEO = 7
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -271,6 +272,8 @@ class SceneState {
     var editableChanged: Boolean = true
     var gesturesChanged: Boolean = true
     var entriesChanged: Boolean = true
+    var videoTailHook: ((ByteBuffer) -> Unit)? = null
+    var videoClearHook: (() -> Unit)? = null
 
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
@@ -310,6 +313,7 @@ class SceneState {
         dirtyVisual.clear()
         dirtyPos.clear()
         tier2.clear()
+        videoClearHook?.invoke()
         editableChanged = true
         gesturesChanged = true
         entriesChanged = true
@@ -346,6 +350,7 @@ class SceneState {
             reorderLists.clear()
             reorderHandles.clear()
             tier2.clear()
+        videoClearHook?.invoke()
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
@@ -794,6 +799,7 @@ class SceneState {
         }
         entriesChanged = true
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
+        videoTailHook?.invoke(buf)
     }
 
     private fun rebuildGestureAncestors() {

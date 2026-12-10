@@ -947,6 +947,25 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let key = ordinal("node", catalog::NODES, n.node_type.into());
         let text = matches!(lookup(&key), Some(Lower::Node(k)) if k.is_text());
         let name = catalog::name(catalog::NODES, n.node_type.into());
+        if name == Some("Video") {
+            for id in n.bindings.iter() {
+                let b = p.binding(id);
+                if b.kind != BindingKind::Prop {
+                    continue;
+                }
+                if b.id == crate::vocab::PropId::SemanticTag as u16
+                    && direct(p.code(b.expr), Opcode::Str)
+                        .is_some_and(|s| p.str(exact_plan::StrId(s)) == "audio")
+                {
+                    mapped("node.Audio".into(), 1);
+                }
+                if b.id == crate::vocab::PropId::Controls as u16
+                    && literal_value(p, &b) != Some(exact_plan::Value::Bool(false))
+                {
+                    mapped("value.prop.controls".into(), 1);
+                }
+            }
+        }
         #[cfg(exact_native)]
         if SELECT & PROPERTY_WORDS != 0 && name == Some("TextInput") {
             for id in n.bindings.iter() {

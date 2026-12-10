@@ -41,6 +41,8 @@ mod jni_measure;
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub mod tier2_text;
+#[cfg(all(exact_native, exact_video))]
+pub mod video;
 pub mod window;
 
 #[cfg(any(not(exact_core_product), exact_clock))]
@@ -180,6 +182,7 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
 }
 
 const MASK_GEOM: u8 = 1 << 0;
+const KIND_VIDEO: u8 = 7;
 const MASK_PAINT: u8 = 1 << 1;
 const MASK_TEXT_STYLE: u8 = 1 << 2;
 const MASK_CLIP: u8 = 1 << 3;
@@ -220,6 +223,8 @@ pub struct Session {
     pub(crate) error: String,
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
+    #[cfg(all(exact_native, exact_video))]
+    pub(crate) live_videos: BTreeSet<u32>,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -356,6 +361,8 @@ impl Session {
             error: String::new(),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),
+            #[cfg(all(exact_native, exact_video))]
+            live_videos: BTreeSet::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]
@@ -1092,8 +1099,23 @@ impl Session {
                     | (u32::from(ax & state::PRESSED != 0) << 22)
                     | (u32::from(ax & state::EXPANDED != 0) << 23)
                     | (u32::from(ax & state::HIDDEN != 0) << 24);
+                let wire_kind = if n.kind == Kind::Video as u32 {
+                    KIND_VIDEO
+                } else {
+                    match n.kind {
+                        k if k == Kind::Box as u32 => 0,
+                        k if k == Kind::Text as u32 => 1,
+                        k if k == Kind::Pressable as u32 => 2,
+                        k if k == Kind::Button as u32 => 3,
+                        k if k == Kind::Field as u32 => 4,
+                        k if k == Kind::Scroll as u32 => 5,
+                        #[cfg(exact_canvas_images)]
+                        k if k == Kind::Image as u32 => 6,
+                        _ => 0,
+                    }
+                };
                 push_u32(&mut buf, n.generation);
-                buf.push(n.kind as u8);
+                buf.push(wire_kind);
                 buf.push(role);
                 push_u32(&mut buf, wire_flags);
                 push_u32(&mut buf, parent);
@@ -1329,6 +1351,15 @@ impl Session {
             &self.engine,
             &node_entries,
             &mut self.tier2_delta,
+        );
+        #[cfg(all(exact_native, exact_video))]
+        crate::video::encode_video_tail(
+            &mut buf,
+            whole,
+            _rev,
+            &self.snapshot,
+            &node_entries,
+            &mut self.live_videos,
         );
 
         self.delta_buf = buf;

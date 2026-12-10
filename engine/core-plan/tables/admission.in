@@ -157,6 +157,7 @@ admission! {
         ("node.Image", Node(LayoutKind::Image)),
         ("node.Canvas", Node(LayoutKind::Canvas)),
         ("node.WebView", Node(LayoutKind::WebView)),
+        ("node.Video", Node(LayoutKind::Video)),
         ("node.Svg", Node(LayoutKind::Svg)),
         ("node.SvgCircle", Node(LayoutKind::Metadata)),
         ("node.SvgPath", Node(LayoutKind::Metadata)),

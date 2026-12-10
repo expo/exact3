@@ -556,6 +556,21 @@ fn classify_plan(
             None,
         );
     }
+    if exact_core_link::plan_uses_video(plan)
+        && template.engine == "core"
+        && !template.supports_surface("exact/video", "video")
+    {
+        push(
+            reasons,
+            "video_unsupported",
+            format!(
+                "host `{}` does not yet link native video playback",
+                template.id
+            ),
+            Some("app.contract"),
+            None,
+        );
+    }
     for h in &plan.hatches {
         push(
             reasons,
