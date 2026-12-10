@@ -1,6 +1,6 @@
 //! Focus uses the same site and row identities as the DOM projection.
 use crate::{expr, plan::Plan, projection::props};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::bytecode::{instructions, MAX_LIST_STEPS};
 use exact_plan::{Opcode, RegionKind, RegionsId, Stdlib, Value};
 

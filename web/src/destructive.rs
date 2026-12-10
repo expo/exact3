@@ -1,7 +1,7 @@
 //! The neutral destructive ink for buttons with no authored or grouped ink.
 use super::{binding, literal};
 use crate::plan::Plan;
-use exact_kernel::{style::roles, PropId, StyleId};
+use exact_kernel_style::{style::roles, PropId, StyleId};
 use exact_plan::{BindingKind, NodesId};
 use std::collections::BTreeSet;
 
@@ -112,7 +112,7 @@ pub(crate) fn stylesheet(scheme: Option<&str>) -> String {
         css.push(';');
     }
     css.push_str("color:var(--exact-system-red,");
-    exact_kernel::gradient::color_css(&mut css, roles::role_pair(id, roles::Column::Neutral));
+    exact_kernel_style::gradient::color_css(&mut css, roles::role_pair(id, roles::Column::Neutral));
     // The button's inline reset supplies inherited color. Only nodes with no
     // authored color receive the marker, so this rule only overrides the reset.
     css.push_str(")!important}");

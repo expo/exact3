@@ -26,6 +26,7 @@ exact-core-route = { path = "../engine/core-route" }
 exact-data-seam = { path = "../data/seam" }
 exact-engine-api = { path = "../engine/api", features = ["kernel"] }
 exact-kernel = { path = "../kernel" }
+exact-kernel-style = { path = "../kernel/style" }
 exact-motion = { path = "../motion" }
 exact-plan = { path = "../plan" }
 exact-plan-analysis = { path = "../plan/analysis" }

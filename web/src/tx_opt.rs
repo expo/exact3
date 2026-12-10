@@ -595,7 +595,7 @@ fn arm_static_pure(plan: &Plan, arm: exact_plan::ArmsId, allow_local_item: bool)
 }
 
 fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
-    use exact_kernel::NodeType;
+    use exact_kernel_style::NodeType;
     let node = plan.node(exact_plan::NodesId(id as u32));
     let node_id = exact_plan::NodesId(id as u32);
     if matches!(

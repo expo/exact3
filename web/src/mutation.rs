@@ -844,7 +844,7 @@ pub(crate) fn script(
     row_hooks.unbound_multi_input = !routed
         && multi
         && plan.view_nodes().any(|(_, node)| {
-            node.node_type == exact_kernel::NodeType::TextInput as u8
+            node.node_type == exact_kernel_style::NodeType::TextInput as u8
                 && node
                     .handlers
                     .iter()
@@ -1104,18 +1104,18 @@ pub(crate) fn script(
         let css_names: std::collections::BTreeMap<_, _> = crate::projection::STYLES
             .iter()
             .filter(|(id, ..)| match id {
-                exact_kernel::StyleId::BoxShadow => false,
-                exact_kernel::StyleId::Transition => plan.facts.transition_css.get(),
+                exact_kernel_style::StyleId::BoxShadow => false,
+                exact_kernel_style::StyleId::Transition => plan.facts.transition_css.get(),
                 _ => true,
             })
             .map(|(id, css, _)| (id.name(), *css))
             .collect();
-        let defaults = exact_kernel::StyleProps::default();
-        let schema = exact_kernel::StyleId::ALL
+        let defaults = exact_kernel_style::StyleProps::default();
+        let schema = exact_kernel_style::StyleId::ALL
             .into_iter()
             .map(|id| {
                 let mut value = String::new();
-                exact_kernel::row_json::row_json(id, defaults.get(id), &mut value);
+                exact_kernel_style::row_json::row_json(id, defaults.get(id), &mut value);
                 let value: serde_json::Value =
                     serde_json::from_str(&value).expect("the schema default prints JSON");
                 let css = css_names.get(id.name());

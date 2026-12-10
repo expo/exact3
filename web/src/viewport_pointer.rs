@@ -1,7 +1,7 @@
 //! Primary pointer presentation is a stylesheet; executable reads use the viewport carrier.
 use crate::{plan::Plan, projection::styles};
 use exact_core_eval::{lower as lower_eval, run, Scope, Step, Trap};
-use exact_kernel::{NodeType, PropId, StyleId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::{
     ArmsId, BindingKind, Code, NodesId, Opcode as Op, RegionKind, SlotsId, TypeKind, Value,
@@ -283,8 +283,8 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
                 continue;
             };
             let render = |value: &Value| {
-                let mut patch = exact_kernel::StyleProps::default();
-                let (applied, names) = exact_kernel::style::theme::recorded(|| {
+                let mut patch = exact_kernel_style::StyleProps::default();
+                let (applied, names) = exact_kernel_style::style::theme::recorded(|| {
                     exact_plan_kernel_helpers::bridge::set_binding_style(
                         &mut patch, &binding, value, plan,
                     )

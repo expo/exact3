@@ -1,6 +1,6 @@
 //! Heading tag validation for resource-backed static-web projection.
 
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{ArmsId, BindingKind, Code, NodesId};
 
 use crate::active;
@@ -14,7 +14,7 @@ pub(crate) fn heading_tag(
     node: &exact_plan::NodesRow,
     scope: &Scope,
 ) -> Checked<Option<String>> {
-    let mut props = exact_kernel::PropList::default();
+    let mut props = exact_kernel_style::PropList::default();
     for id in node.bindings.iter() {
         let b = plan.binding(id);
         if b.kind != BindingKind::Prop

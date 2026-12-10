@@ -1,6 +1,6 @@
 //! Build-time intrinsic `<img>` dimension decoding and geometry-preserving axis policy.
 use crate::plan::Plan;
-use exact_kernel::{PropId, StyleId};
+use exact_kernel_style::{PropId, StyleId};
 use exact_plan::{BindingKind, NodesId};
 
 const MAX_DIM: u32 = 65_535;

@@ -34,7 +34,7 @@ pub(crate) fn open_engine(plan: &exact_plan::Plan, url: &str) -> Result<CoreEngi
         HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(MonospacePlatform),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
         false,
     )?;
@@ -143,7 +143,7 @@ pub(crate) fn navigation(plan: &Plan, site: NodesId, anchor: bool) -> bool {
         exact_plan::EventKind::Press if handler.args.len == 1 && anchor => {
             let Some(href) =
                 node.bindings.iter().map(|id| plan.binding(id)).find(|b| {
-                    b.kind == BindingKind::Prop && b.id == exact_kernel::PropId::Href as u16
+                    b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::Href as u16
                 })
             else {
                 return false;

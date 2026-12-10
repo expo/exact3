@@ -449,7 +449,7 @@ impl SourceMap {
     pub fn written_style(
         &self,
         node: usize,
-        row: exact_kernel::StyleId,
+        row: exact_kernel_style::StyleId,
     ) -> Option<&contract_lower::Written> {
         let (_, origin) = self
             .sites
@@ -698,7 +698,7 @@ impl SourceMap {
             // (none for a row only a state part writes, a press row among them), and each
             // state part that writes it, `:active`'s press paint and the looks' rows, keyed
             // by (row, state), never by row alone.
-            let mut rows: Vec<(exact_kernel::StyleId, Option<&Origin>, Vec<&Origin>)> = Vec::new();
+            let mut rows: Vec<(exact_kernel_style::StyleId, Option<&Origin>, Vec<&Origin>)> = Vec::new();
             for (row, origin) in &node.rows {
                 match origin {
                     Origin::State { .. } => rows.push((*row, None, vec![origin])),

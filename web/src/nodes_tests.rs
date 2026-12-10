@@ -1,7 +1,7 @@
 //! Table-wide cases use the real static projector and live row writer, with
 //! literal HTML/SVG references. The blocking slice pins the browser's verdicts.
 use super::{nodes, props};
-use exact_kernel::{NodeType as N, PropId as P};
+use exact_kernel_style::{NodeType as N, PropId as P};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -554,7 +554,7 @@ fn seeded_viewport_metadata_refuses_conflicting_values() {
 }
 #[test]
 fn image_sources_refuse_unsafe_constant_urls_by_name() {
-    use exact_kernel::{PropId, PropValue};
+    use exact_kernel_style::{PropId, PropValue};
     for source in [
         "javascript:alert(1)",
         "data:image/svg+xml,x",
@@ -668,7 +668,7 @@ fn seeded_email_selection_hook_refuses_missing_and_duplicate_anchors() {
 
 #[test]
 fn href_refuses_unsafe_constant_and_svg_urls_by_name() {
-    use exact_kernel::{PropId, PropValue};
+    use exact_kernel_style::{PropId, PropValue};
     for bad in [
         "javascript:alert(1)",
         "  JaVaScRiPt:alert(1)",
@@ -731,7 +731,7 @@ fn chrome_properties_without_a_presenter_refuse_with_the_mechanism_and_fix() {
         );
         let result = props::attribute(
             id,
-            &exact_kernel::PropValue::Bool(true),
+            &exact_kernel_style::PropValue::Bool(true),
             "button",
             nodes::HTML,
             &[],
@@ -749,7 +749,7 @@ fn chrome_properties_without_a_presenter_refuse_with_the_mechanism_and_fix() {
 fn grouped_separator_uses_its_site_presentation() {
     let emission = props::attribute(
         P::GroupedRowSeparator,
-        &exact_kernel::PropValue::Bool(true),
+        &exact_kernel_style::PropValue::Bool(true),
         "div",
         nodes::HTML,
         &[],

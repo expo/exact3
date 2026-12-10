@@ -6,7 +6,7 @@ use crate::{
     plan::Plan,
     resource::{quote, shadow_binding},
 };
-use exact_kernel::{StyleId, StyleMask};
+use exact_kernel_style::{StyleId, StyleMask};
 use exact_plan::{BindingsId, BindingsRow};
 use std::collections::BTreeMap;
 
@@ -153,7 +153,7 @@ impl Site<'_> {
             census.paired_paint |=
                 css.paired && (!shadow_binding(b) || census.mounted_shadows.contains(&node_site));
             if themed {
-                let name = exact_kernel::StyleId::from_bit(b.id as u32).unwrap().name();
+                let name = exact_kernel_style::StyleId::from_bit(b.id as u32).unwrap().name();
                 tokens.insert(name, value.text().to_string());
             }
             let css = if b.id == StyleId::TextColor as u16 {
@@ -179,7 +179,7 @@ impl Site<'_> {
             }
         };
         if declares_defaults {
-            declared.set(exact_kernel::StyleId::from_bit(b.id as u32).expect("validated style"));
+            declared.set(exact_kernel_style::StyleId::from_bit(b.id as u32).expect("validated style"));
         }
         let literal = serde_json::from_str::<String>(&css).is_ok();
         if let Some(edit) = &mut census.shadow_edit {

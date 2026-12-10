@@ -56,7 +56,7 @@ fn conditional_dependencies_do_not_pull_an_unread_trap() {
         exact_core_engine::HostInputs {
             viewport: exact_engine_api::DEFAULT_VIEWPORT,
             platform: Box::new(Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();
@@ -93,7 +93,7 @@ fn unread_root_refusals_keep_the_copied_runners_turn_boundary() {
         exact_core_engine::HostInputs {
             viewport: exact_engine_api::DEFAULT_VIEWPORT,
             platform: Box::new(Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();

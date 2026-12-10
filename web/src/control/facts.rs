@@ -3,7 +3,7 @@
 //! reference writer read the one rule here.
 use super::{pick, textarea, ColdControls, Hooks};
 use crate::plan::Plan;
-use exact_kernel::NodeType;
+use exact_kernel_style::NodeType;
 use exact_plan::EventKind::{Change, Input};
 
 /// Whether a node is mounted once and for the page's life: no region arm (`if`, `match`, `for`,

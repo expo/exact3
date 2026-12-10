@@ -22,7 +22,7 @@ pub(super) struct Membership {
 
 pub(super) fn visit(plan: &Plan, node: &NodesRow, scope: &Scope) -> Option<(RegionsId, u64)> {
     let key = node.bindings.iter().map(|id| plan.binding(id)).find(|b| {
-        b.kind == BindingKind::Prop && b.id == exact_kernel::PropId::NavigationKey as u16
+        b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::NavigationKey as u16
     })?;
     let depth = crate::route_scroll::entry_depth(plan, key.expr)?;
     let region = scope.frame_region(depth)?;

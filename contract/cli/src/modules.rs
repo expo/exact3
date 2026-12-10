@@ -490,7 +490,7 @@ fn bounded(
         Expr::Str(text, at)
             if (sub["colorOptions"].as_array().into_iter().flatten()).any(|o| o == option) =>
         {
-            exact_kernel::Color::parse(text).is_none().then(|| {
+            exact_kernel_style::Color::parse(text).is_none().then(|| {
                 error(
                     "contract-module-color",
                     format!(

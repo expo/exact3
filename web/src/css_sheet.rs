@@ -1,7 +1,7 @@
 //! Build-time CSS normalization, shorthand collapsing, JS style literal folding,
 //! and publication-wide static CSS class deduplication.
 use crate::{plan::Plan, projection::styles, viewport_pointer};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
 

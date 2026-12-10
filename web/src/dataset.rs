@@ -339,7 +339,7 @@ fn infallible_status_recovery(plan: &Plan) -> bool {
         .view_bindings()
         .filter(|b| {
             b.kind != exact_plan::BindingKind::Prop
-                || b.id != exact_kernel::PropId::Text as u16
+                || b.id != exact_kernel_style::PropId::Text as u16
                 || !status_text(plan, b.expr)
         })
         .map(|b| b.expr)

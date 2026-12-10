@@ -24,7 +24,7 @@ pub(crate) fn push_surface_attr(
     attrs: &mut Vec<String>,
 ) {
     if let Some(surface) =
-        match crate::projection::props::literal(plan, site, exact_kernel::PropId::SemanticTag)
+        match crate::projection::props::literal(plan, site, exact_kernel_style::PropId::SemanticTag)
             .as_deref()
         {
             Some("remote-surface") => Some("remote"),
@@ -45,7 +45,7 @@ pub(crate) fn plan_uses_sdui(plan: &crate::plan::Plan<'_>) -> bool {
     has_x3rs_fetch
         || (0..plan.nodes.len()).any(|site| {
             matches!(
-                crate::projection::props::literal(plan, site, exact_kernel::PropId::SemanticTag)
+                crate::projection::props::literal(plan, site, exact_kernel_style::PropId::SemanticTag)
                     .as_deref(),
                 Some("remote-surface" | "widget-surface")
             )

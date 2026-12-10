@@ -4,7 +4,7 @@ use crate::{
     plan::Plan,
     projection::props,
 };
-use exact_kernel::{NodeType, PropId};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::bytecode::instructions;
 use exact_plan::{Code, Opcode, RegionKind, Stdlib, StrId};
 use std::{

@@ -1,6 +1,6 @@
 //! The document owns metadata; embedded mounts never write it (LLP 1172.011 E14).
 use crate::plan::Plan;
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use std::collections::BTreeSet;
 
 pub(crate) fn field(id: PropId) -> Option<&'static str> {
@@ -14,7 +14,7 @@ pub(crate) fn field(id: PropId) -> Option<&'static str> {
 pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.nodes
         .iter()
-        .any(|n| n.node_type == exact_kernel::NodeType::Head as u8)
+        .any(|n| n.node_type == exact_kernel_style::NodeType::Head as u8)
 }
 pub(crate) fn helper(plan: &Plan, census: &crate::census::Census) -> String {
     if patch_end(plan, census).is_empty() {
@@ -54,7 +54,7 @@ fn query_independent(plan: &Plan) -> bool {
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.node_type == exact_kernel::NodeType::Head as u8)
+        .filter(|(_, n)| n.node_type == exact_kernel_style::NodeType::Head as u8)
     {
         let mut codes = node
             .bindings

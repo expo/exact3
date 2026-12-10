@@ -4,7 +4,7 @@ use crate::expr::{lower, Scope};
 use crate::mode;
 use crate::projection::props;
 use crate::{active, census::Census, plan::Plan, projection::Page};
-use exact_kernel::{NodeType, PropId, StyleId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, Code, NodesId, RegionKind};
 type Checked<T> = Result<T, String>;
 #[path = "view-arms.rs"]
@@ -13,7 +13,7 @@ pub(crate) fn quote(s: &str) -> String {
     crate::sanitize::escape_inline_script(&serde_json::to_string(s).unwrap())
 }
 pub(crate) fn link_color(plan: &Plan, b: &exact_plan::BindingsRow, tag: &str) -> bool {
-    b.id == exact_kernel::StyleId::TextColor as u16
+    b.id == exact_kernel_style::StyleId::TextColor as u16
         && tag == "a"
         && !matches!(
             crate::lowering::lower(plan, b.expr).map(|e| e.value),
@@ -76,7 +76,7 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
         .get_or_init(|| transactional_fact(plan))
 }
 pub(crate) fn shadow_binding(b: &exact_plan::BindingsRow) -> bool {
-    b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::BoxShadow as u16
+    b.kind == BindingKind::Style && b.id == exact_kernel_style::StyleId::BoxShadow as u16
 }
 pub(crate) fn live_shadow_binding(plan: &Plan, b: &exact_plan::BindingsRow) -> bool {
     shadow_binding(b) && crate::active::reads_state(plan, b.expr)

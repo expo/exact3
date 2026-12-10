@@ -3,7 +3,7 @@
 pub(crate) mod events;
 use crate::lowering::{lower, parameters, Expr, Stage};
 use crate::plan::Plan;
-use exact_kernel::{NodeType, PropId};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, HandlersId, NodesId, Opcode, TypeKind, TypesId};
 use std::{
     collections::{BTreeMap, BTreeSet},

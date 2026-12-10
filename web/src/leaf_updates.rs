@@ -16,7 +16,7 @@ pub(crate) fn flat_controls(plan: &Plan) -> bool {
             .any(|r| r.kind == exact_plan::RegionKind::Each)
         && crate::projection::nodes::controlled(plan)
         && plan.nodes.iter().enumerate().any(|(site, node)| {
-            node.node_type == exact_kernel::NodeType::Control as u8
+            node.node_type == exact_kernel_style::NodeType::Control as u8
                 && !crate::projection::nodes::needs_control(plan, site, &node)
         })
 }
@@ -42,7 +42,7 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
             // List styling copies each immediate row before the DOM attaches it.
             let copied = flat
                 && node.parent.is_some_and(|parent| {
-                    props::has_prop(plan, parent.0 as usize, exact_kernel::PropId::Virtualized)
+                    props::has_prop(plan, parent.0 as usize, exact_kernel_style::PropId::Virtualized)
                 });
             let leaf = plan
                 .nodes_at(Some(NodesId(id as u32)), node.arm)
@@ -92,17 +92,17 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                             && body[1].args[0] == exact_plan::Stdlib::ToString as u64);
                 let plain = binding.kind == BindingKind::Prop
                     && [
-                        exact_kernel::PropId::Text as u16,
-                        exact_kernel::PropId::Value as u16,
+                        exact_kernel_style::PropId::Text as u16,
+                        exact_kernel_style::PropId::Value as u16,
                     ]
                     .contains(&binding.id)
                     || flat
                         && binding.kind == BindingKind::Prop
                         && matches!(
-                            exact_kernel::PropId::from_wire(binding.id),
+                            exact_kernel_style::PropId::from_wire(binding.id),
                             Some(
-                                exact_kernel::PropId::Checked
-                                    | exact_kernel::PropId::AccessibilityChecked
+                                exact_kernel_style::PropId::Checked
+                                    | exact_kernel_style::PropId::AccessibilityChecked
                             )
                         );
                 if copied || !leaf || !direct || !plain {

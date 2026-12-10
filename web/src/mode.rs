@@ -6,7 +6,7 @@ use crate::{
     projection::styles,
     resource::quote,
 };
-use exact_kernel::{StyleId, StyleProps};
+use exact_kernel_style::{StyleId, StyleProps};
 use exact_plan::{ArmsId, BindingKind, BindingsRow, Code, NodesId, Value};
 use exact_plan_kernel_helpers::bridge;
 use std::collections::BTreeSet;
@@ -206,15 +206,15 @@ pub(crate) fn read(
         return Ok((style, Vec::new()));
     }
     let previous = bridge::set_tuple(tuple);
-    let (result, names) = exact_kernel::style::theme::recorded(|| {
+    let (result, names) = exact_kernel_style::style::theme::recorded(|| {
         bridge::set_binding_style(&mut style, b, value, plan)
     });
     bridge::set_tuple(previous);
     result.map(|_| (style, names)).map_err(|e| match e {
-        bridge::BridgeError::Style(exact_kernel::StyleValueError::BadEnv { style, refusal }) => {
+        bridge::BridgeError::Style(exact_kernel_style::StyleValueError::BadEnv { style, refusal }) => {
             format!("{}={:?}: {}", style.name(), value.text(), refusal.reason())
         }
-        bridge::BridgeError::Style(exact_kernel::StyleValueError::BadComparison {
+        bridge::BridgeError::Style(exact_kernel_style::StyleValueError::BadComparison {
             style,
             reason,
         }) => {

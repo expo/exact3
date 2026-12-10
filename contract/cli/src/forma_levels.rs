@@ -227,7 +227,7 @@ impl<'a> Designs<'a> {
             && (self.param(r).is_some()
                 || self.app_token(r).is_some()
                 || self.package_token(r).is_some()
-                || exact_kernel::style::scale::is_base(r)
+                || exact_kernel_style::style::scale::is_base(r)
                 || self.row(r).is_some())
     }
 
@@ -292,7 +292,7 @@ impl<'a> Designs<'a> {
                 );
             } else if let Some((_, t)) = self.package_token(&r) {
                 (level, name, value) = ("package", r, self.value_in(t, tuple, dark).to_string());
-            } else if exact_kernel::style::scale::is_base(&r) {
+            } else if exact_kernel_style::style::scale::is_base(&r) {
                 return Step {
                     level: "base",
                     name: r,

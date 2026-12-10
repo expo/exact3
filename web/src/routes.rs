@@ -37,7 +37,7 @@ pub(crate) fn input(plan: &Plan) -> bool {
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Navigate)
             || plan.bindings.iter().any(|b| {
-                b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Href as u16
+                b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Href as u16
             }))
 }
 #[path = "route_locations.rs"]
@@ -271,7 +271,7 @@ fn navigation_helpers(
     if plan.facts.route_href.get()
         || (plan.facts.tx_split
             && plan.bindings.iter().any(|b| {
-                b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Href as u16
+                b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Href as u16
             }))
     {
         js = href_helper(plan)? + &js;
@@ -532,7 +532,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool) -> DocumentResult {
     Ok((documents, serde_json::to_vec(&rows).unwrap(), shells))
 }
 pub(crate) fn pane_attr(plan: &Plan, site: usize, covered: &str) -> String {
-    if crate::projection::props::has_prop(plan, site, exact_kernel::PropId::Inert) {
+    if crate::projection::props::has_prop(plan, site, exact_kernel_style::PropId::Inert) {
         format!("'data-route-pane':({covered}?'':null)")
     } else {
         "'data-route-pane':''".into()
@@ -786,7 +786,7 @@ pub(crate) fn lowered_inputs(plan: &Plan, development: bool) -> BTreeSet<usize> 
         let mut excluded = std::collections::HashSet::new();
         for n in plan.nodes.iter() {
             if n.handlers.len > 1
-                || !ordinary && n.node_type == exact_kernel::NodeType::Control as u8
+                || !ordinary && n.node_type == exact_kernel_style::NodeType::Control as u8
             {
                 for h in n.handlers.iter() {
                     excluded.insert(h.0 as usize);
@@ -1041,7 +1041,7 @@ pub(crate) fn session(
     startup: bool,
     kept_windows: (bool, bool),
 ) -> Result<String, String> {
-    use exact_kernel::PropId;
+    use exact_kernel_style::PropId;
     use exact_plan::{BindingKind, Opcode, RoutesRow, Stdlib};
     let (root, _) = plan
         .nodes_at(None, None)
@@ -1268,7 +1268,7 @@ pub(crate) fn wrap_direct_handlers(plan: &Plan, development: bool) -> bool {
 pub(crate) fn entry_frame(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
         b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel::PropId::NavigationKey as u16
+            && b.id == exact_kernel_style::PropId::NavigationKey as u16
             && exact_plan::bytecode::instructions(plan.code(b.expr))
                 .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::LoadItem && i.args[0] == 0))
     })
