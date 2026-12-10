@@ -1,12 +1,15 @@
 use super::{Active, Expr};
 use crate::{census::Census, plan::Plan};
-use exact_kernel::{Kernel, PropId};
+use exact_kernel::PropId;
 use exact_plan::{
     asm::Asm, builder::PlanBuilder, ActionsId, DerivesId, NodesId, Opcode, SlotsId, Stdlib, Value,
 };
-use exact_runner::{Event, Runner};
 use serde_json::{json, Value as Json};
 use std::{fs, path::Path, process::Command};
+
+#[path = "core_engine.rs"]
+mod core_engine;
+use core_engine::{TestEvent as Event, TestRunner as Runner};
 
 const SEED: u64 = 0x9e3779b97f4a7c15;
 const COUNT: usize = 2048;
@@ -295,13 +298,13 @@ fn program(builder: &mut PlanBuilder, i: usize, random: &mut Random) -> (&'stati
     (kind, input_len, body)
 }
 
-fn reason(error: &exact_runner::RunnerError) -> Json {
-    use exact_runner::{vm::Trap, RunnerError};
-    match error {
-        RunnerError::NonFiniteValue { name } => json!({"reason":"NonFiniteValue","name":name}),
-        RunnerError::Trap(Trap::StringTooLong { .. }) => json!({"reason":"StringTooLong"}),
-        RunnerError::Evaluation { error, .. } => reason(error),
-        other => json!({"reason":format!("{other:?}")}),
+fn reason(error: &str) -> Json {
+    if error.contains("NonFiniteValue") {
+        json!({"reason":"NonFiniteValue"})
+    } else if error.contains("StringTooLong") {
+        json!({"reason":"StringTooLong"})
+    } else {
+        json!({"reason":error})
     }
 }
 
@@ -379,7 +382,7 @@ fn generated_standalone_handlers_match_the_runner() {
         builder.set_action_body(ActionsId(0), body);
         let raw = builder.finish().unwrap();
         let plan = Plan::new(&raw);
-        let code: Vec<_> = exact_runner::vm::instructions(plan.code(body))
+        let code: Vec<_> = exact_plan::bytecode::instructions(plan.code(body))
             .map(|i| {
                 let i = i.unwrap();
                 match i.op {
@@ -388,14 +391,7 @@ fn generated_standalone_handlers_match_the_runner() {
                 }
             })
             .collect();
-        let mut runner = Runner::boot(
-            raw.clone(),
-            (),
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let mut runner = Runner::boot(raw.clone(), (), Default::default(), "/").unwrap();
         let before = values(&runner);
         let key = runner.kernel().find_first_by_test_id("run").unwrap();
         let view = runner.kernel().node_by_key(key).unwrap().id;
@@ -443,7 +439,7 @@ fn generated_standalone_handlers_match_the_runner() {
         };
         rows.push(json!({
             "i":i,"kind":kind,"code":code,"inputLen":input_len,"inputNode":input_node,"probes":probes,
-            "before":before,"want":want,"reason":verdict.as_ref().err().map(reason),"runnerRefusal":verdict.err().map(|e|format!("{e:?}")),
+            "before":before,"want":want,"reason":verdict.as_ref().err().map(|e| reason(e)),"runnerRefusal":verdict.err().map(|e|format!("{e:?}")),
             "script":script,"input":input,
             "fieldBefore":bound.then(|| before[1][1].clone()),
             "fieldWant":bound.then(|| want[1][1].clone()),

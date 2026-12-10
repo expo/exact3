@@ -277,7 +277,9 @@ fn seeded_matrix_coverage_refuses_a_missing_pair_and_repeated_publication() {
 }
 #[test]
 fn repaired_scalar_visit_handlers_match_the_copied_runner() {
-    use exact_runner::{ControlValue as C, Event as E, KeyboardEvent as K};
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    use core_engine::{ControlValue as C, KeyboardEvent as K, TestEvent as E};
     let rows = mechanisms();
     let href = rows.iter().position(|r| r.name == "routed-href").unwrap();
     let mut frames = vec![];
@@ -311,10 +313,9 @@ fn repaired_scalar_visit_handlers_match_the_copied_runner() {
                 }
             })
             .collect::<String>();
-        let mut runner = exact_runner::Runner::boot(
+        let mut runner = core_engine::TestRunner::boot(
             contract::compile(&source).unwrap(),
             (),
-            exact_kernel::Kernel::with_monospace(),
             Default::default(),
             "/",
         )

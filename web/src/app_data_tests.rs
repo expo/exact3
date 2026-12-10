@@ -1,6 +1,15 @@
 use super::*;
-use exact_runner::Runner;
+use exact_engine_api::{Calls as _, Engine as _, Reply};
 use std::{cell::Cell, rc::Rc, time::Instant};
+
+struct Mono;
+impl exact_engine_api::StyledPlatform for Mono {
+    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
+        exact_engine_api::Metrics::new(len as f32 * size / 2., size, size * 0.8)
+    }
+}
 
 const SCRIPT: &[u8] = include_bytes!("../../apps/web-fixture/data/app.ts");
 
@@ -27,15 +36,40 @@ impl Count {
     }
 }
 
-fn open(plan: exact_plan::Plan, data: Count, url: &str) -> Runner<Count> {
-    Runner::boot(
+fn open(plan: exact_plan::Plan, mut data: Count, url: &str) -> exact_core_engine::CoreEngine {
+    let column = exact_kernel::style::metrics::column();
+    let mut links = exact_core_link::dynamic(column);
+    links.property_mask = (links.property_mask & !exact_core_plan::TABS)
+        | exact_core_plan::tabs(&plan)
+        | exact_core_plan::IMAGES;
+    let mut engine = exact_core_engine::CoreEngine::selected(
         plan,
-        data,
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        url,
+        1,
+        exact_core_engine::HostInputs {
+            viewport: exact_engine_api::DEFAULT_VIEWPORT,
+            platform: Box::new(Mono),
+            column,
+        },
+        links,
     )
-    .unwrap()
+    .unwrap();
+    engine.open(url).unwrap();
+    let mut store = exact_data_seam::Store::new(data.grants(), []);
+    for call in engine.take_calls() {
+        let args = match exact_plan::Value::from_bytes(&call.args) {
+            Ok(exact_plan::Value::List(items)) => items.to_vec(),
+            _ => Vec::new(),
+        };
+        let reply = match data.answer(&mut store, &call.source, &args) {
+            Ok(exact_data_seam::Answer::Now(v)) => Reply::Called(Ok(v.to_bytes())),
+            other => panic!("unexpected app_data answer: {other:?}"),
+        };
+        assert_eq!(
+            engine.deliver(&call.capability, reply),
+            exact_engine_api::Verdict::Accepted
+        );
+    }
+    engine
 }
 
 fn baked_guard_fixture(app: &std::path::Path, development: bool) -> crate::Compiled {
@@ -175,7 +209,7 @@ fn app_data_bake_and_launch_work() {
         let same = open(baked.clone(), module.clone(), "/answer");
         let equal_us = start.elapsed().as_micros();
         assert_eq!(
-            same.resource("answer"),
+            same.resource_by_name("answer"),
             Some(&Value::Number((size * 3 / 4) as f64))
         );
         assert_eq!(work.get(), (0, 0));
@@ -188,7 +222,7 @@ fn app_data_bake_and_launch_work() {
         );
         let changed_us = start.elapsed().as_micros();
         assert_eq!(
-            new.resource("answer"),
+            new.resource_by_name("answer"),
             Some(&Value::Number((size / 2) as f64))
         );
         assert_eq!(work.replace((0, 0)), (1, size));

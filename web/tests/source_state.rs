@@ -552,21 +552,16 @@ fn initializer_activation_order_retention_and_retirement_match_engine() {
 fn dialog_commands_release_only_after_the_runner_accepts() {
     let source = include_str!("../../apps/web-fixture/dialog-command/app.contract");
     let plan = contract::compile(source).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let mut expected_effects = vec![0];
     let mut expected_counts = vec!["0".to_string()];
     let mut effects = 0;
     for id in ["refuse", "reveal"] {
         let key = runner.kernel().find_first_by_test_id(id).unwrap();
         let node = runner.kernel().node_by_key(key).unwrap().id;
-        let result = runner.dispatch(node, exact_runner::Event::Press);
+        let result = runner.dispatch(node, core_engine::TestEvent::Press);
         assert_eq!(result.is_ok(), id == "reveal");
         effects += runner.take_commands().len();
         expected_effects.push(effects);

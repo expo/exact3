@@ -57,7 +57,7 @@ edition = "2021"
 crate-type = ["cdylib"]
 [dependencies]
 exact-logic-abi = {path = ${JSON.stringify(join(root, 'logic/abi'))}}
-exact-runner = {path = ${JSON.stringify(join(root, 'runner'))}}
+exact-data-seam = {path = ${JSON.stringify(join(root, 'data/seam'))}}
 [workspace]
 `);
     writeFileSync(join(app, 'rust/src/lib.rs'), data);
@@ -147,7 +147,7 @@ const extraSecret = 'UNREAD_ROW_EXTRA_A101';
 const answerSecret = 'UNREAD_ANSWER_C30F';
 const title = 'Baked title';
 function answer(rows) {
-  return `use exact_runner::{DataError, DataSource, Value};
+  return `use exact_data_seam::{DataError, DataSource, Value};
 struct Reader;
 impl DataSource for Reader {
     fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {

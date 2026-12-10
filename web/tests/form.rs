@@ -109,8 +109,10 @@ fn form_uses_the_runner_answers_in_chromium() {
     );
 }
 
-use exact_kernel::{Kernel, PropId, ViewId};
-use exact_runner::{Event, Runner};
+#[path = "support/core_engine.rs"]
+mod core_engine;
+use core_engine::{TestEvent as Event, TestRunner as Runner};
+use exact_kernel::{PropId, ViewId};
 use serde_json::{json, Value};
 
 fn node(runner: &Runner<()>, id: &str) -> ViewId {
@@ -145,7 +147,6 @@ fn boot(app: &Path) -> Runner<()> {
     Runner::boot(
         contract::compile_path(&app.join("app.contract")).unwrap(),
         (),
-        Kernel::with_monospace(),
         Default::default(),
         "/",
     )

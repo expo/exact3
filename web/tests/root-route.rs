@@ -39,14 +39,9 @@ fn independent_route_roots_share_the_existing_transaction() {
         return;
     }
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let mut frames = vec![];
     for (op, arg) in [
         ("entry", "/"),
@@ -65,9 +60,9 @@ fn independent_route_roots_share_the_existing_transaction() {
                 .dispatch(
                     view,
                     if op == "press" {
-                        exact_runner::Event::Press
+                        core_engine::TestEvent::Press
                     } else {
-                        exact_runner::Event::Navigate(arg.into())
+                        core_engine::TestEvent::Navigate(arg.into())
                     },
                 )
                 .unwrap();

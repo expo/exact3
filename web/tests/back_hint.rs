@@ -70,14 +70,7 @@ fn focus_guide_keeps_the_native_hint_and_emits_no_web_bytes() {
         );
         if !hint.is_empty() {
             let plan = contract::compile(&source).unwrap();
-            let native = exact_runner::Runner::boot(
-                plan,
-                (),
-                exact_kernel::Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            )
-            .unwrap();
+            let native = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
             let kernel = native.kernel();
             let node = kernel
                 .node_by_key(kernel.find_by_test_id("container")[0])

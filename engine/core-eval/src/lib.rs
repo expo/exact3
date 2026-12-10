@@ -21,7 +21,7 @@ mod bounds;
 mod callback;
 pub mod calls;
 mod expressions;
-mod native_props;
+pub mod native_props;
 mod record;
 pub use record::untyped;
 /// The `en-US` and localized formatters, owned by `exact-core-eval`.

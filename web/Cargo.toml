@@ -70,7 +70,7 @@ name = "wprops"
 path = "tests/support/wprops-test.rs"
 
 [dev-dependencies]
-exact-runner = { path = "../runner" }
+exact-canvas = { path = "../canvas" }
 exact-scene = { path = "../scene" }
 exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
 exact-core-link = { path = "../engine/core-link" }

@@ -426,24 +426,26 @@ fn events_paging_fixture_publishes_its_list_edge() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
 }
 
+#[path = "support/core_engine.rs"]
+mod core_engine;
 #[derive(Default)]
 struct Held;
-impl exact_runner::DataSource for Held {
+impl exact_data_seam::DataSource for Held {
     fn query(
         &mut self,
         _: &str,
         _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, exact_runner::DataError> {
+    ) -> Result<exact_plan::Value, exact_data_seam::DataError> {
         Ok(exact_plan::Value::list(vec![]))
     }
 }
-fn runner_state(r: &exact_runner::Runner<Held>) -> String {
+fn runner_state(r: &core_engine::TestRunner<Held>) -> String {
     let k = r.kernel();
     let node = k.node_by_key(k.find_by_test_id("state")[0]).unwrap();
     node.props.str(exact_kernel::PropId::Text).unwrap().into()
 }
 fn cases() -> serde_json::Value {
-    use exact_runner::{ControlValue as C, Event as V, KeyboardEvent as K, ScrollEvent};
+    use core_engine::{ControlValue as C, KeyboardEvent as K, ScrollEvent, TestEvent as V};
     let source = include_str!("../../apps/web-fixture/events/app.contract");
     let plan =
         contract::compile_path(&root().join("apps/web-fixture/events/app.contract")).unwrap();
@@ -538,14 +540,8 @@ fn cases() -> serde_json::Value {
         actual, expected,
         "every lowered kind must reach the real emitter fixture"
     );
-    let mut active_runner = exact_runner::Runner::boot(
-        plan.clone(),
-        Held,
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let mut active_runner =
+        core_engine::TestRunner::boot(plan.clone(), Held, Default::default(), "/").unwrap();
     let mut active_states = vec![runner_state(&active_runner)];
     for (id, event) in [
         ("press", V::Press),
@@ -575,14 +571,7 @@ fn cases() -> serde_json::Value {
         active_runner.dispatch(view, event).unwrap();
         active_states.push(runner_state(&active_runner));
     }
-    let mut r = exact_runner::Runner::boot(
-        plan,
-        Held,
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let mut r = core_engine::TestRunner::boot(plan, Held, Default::default(), "/").unwrap();
     let mut states = vec![runner_state(&r)];
     for (id, event) in [
         ("press", V::Press),
@@ -1095,7 +1084,7 @@ fn control_free_apps_keep_current_main_artifacts() {
                     let b = plan.binding(id);
                     b.kind == exact_plan::BindingKind::Prop
                         && b.id == exact_kernel::PropId::Type as u16
-                        && exact_runner::vm::instructions(plan.code(b.expr)).any(|op| {
+                        && exact_plan::bytecode::instructions(plan.code(b.expr)).any(|op| {
                             op.is_ok_and(|op| {
                                 op.op == exact_plan::Opcode::Str
                                     && matches!(

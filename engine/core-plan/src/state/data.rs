@@ -480,6 +480,19 @@ impl<const SELECT: u32> Session<true, SELECT> {
         })
     }
 
+    /// Settle a reply without automatically draining `Due::Then` / `Due::Queue` continuations
+    /// (used by explicit-landing differential harnesses).
+    pub fn deliver_answer_unlanded(
+        &mut self,
+        cap: Capability,
+        value: exact_core_data::Answer,
+        now: Option<f64>,
+    ) -> Result<Delivered, ActionError> {
+        self.sampled(now, ActionError::MissingRouter, |s| {
+            s.settle_reply(cap, value, |_, _| Ok(()))
+        })
+    }
+
     /// A delivery's outcome. A host recording writes on a refused continuation also reads
     /// the committed answer from `deliver_at`.
     pub fn settle_work(
@@ -609,6 +622,54 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         !exhausted
+    }
+
+    /// Mark a mutation's queued head as deferred (stalled) or ready again.
+    pub fn defer_due_mutation(&mut self, index: usize, deferred: bool) -> bool {
+        if !DATA {
+            return false;
+        }
+        self.state
+            .as_mut()
+            .and_then(|s| s.data.as_mut())
+            .is_some_and(|book| book.defer(index, deferred))
+    }
+
+    /// Snapshot of root slots, derives, and resources used to detect whether a
+    /// standing commit changed state since a stalled queue head refused.
+    pub fn queue_stall_basis(&self) -> Vec<Value> {
+        let Some(state) = self.state.as_ref() else {
+            return Vec::new();
+        };
+        let mut basis = Vec::new();
+        for (i, slot) in self.plan.slots.iter().enumerate() {
+            if slot.owner.is_none() {
+                if let Some(v) = self.slot(SlotsId(i as u32)) {
+                    basis.push(v.clone());
+                }
+            }
+        }
+        for i in 0..self.plan.derives.len() {
+            if let Some(v) = self.derive(exact_plan::DerivesId(i as u32)) {
+                basis.push(v.clone());
+            }
+        }
+        if DATA {
+            if let Some(data) = state.data.as_ref() {
+                for i in 0..self.plan.resources.len() {
+                    if let Some(v) = data.aggregate(i, None) {
+                        basis.push(v.clone());
+                    } else {
+                        basis.push(
+                            state.graph.slots[cell(&self.plan, i, ResourcePart::Value)]
+                                .value
+                                .clone(),
+                        );
+                    }
+                }
+            }
+        }
+        basis
     }
 
     /// Run the first due action, queue head, or timer in its own transaction.

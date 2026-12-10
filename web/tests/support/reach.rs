@@ -1,6 +1,5 @@
 const _: &str = include_str!("../../ratchets/reach_helper.toml");
 use super::*;
-use exact_runner::{CollectionFeedback, RowMeasurement, Runner};
 use serde_json::json;
 const REACH: &str = include_str!("../../../apps/web-fixture/reach/app.contract");
 
@@ -47,32 +46,8 @@ fn reach_document(source: &str) -> String {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     std::fs::read_to_string(temp.path().join("site/index.html")).unwrap()
 }
-fn send(r: &mut Runner<Held>, offset: f64) {
-    let c = r.collections().remove(0);
-    let result = r
-        .collection_feedback(CollectionFeedback {
-            view: c.view,
-            revision: c.revision,
-            scroll_sequence: c.scroll_sequence + 1,
-            offset,
-            port_main: 320.,
-            port_cross: 640.,
-            cross: 640.,
-            padding: [0.; 2],
-            measurements: c
-                .rows
-                .iter()
-                .map(|row| RowMeasurement {
-                    view: row.view,
-                    epoch: row.epoch,
-                    size: 32.,
-                })
-                .collect(),
-            focus_view: None,
-            interaction_view: None,
-        })
-        .unwrap();
-    assert!(result.error.is_none(), "{:?}", result.error);
+fn send(r: &mut core_engine::TestRunner<Held>, offset: f64) {
+    r.scroll_to("pages", offset).unwrap();
 }
 #[test]
 fn reach_boundary_and_growth_cases() {
@@ -84,10 +59,9 @@ fn reach_boundary_and_growth_cases() {
         ("0px 160px", 5888.),
     ] {
         let source = boundary_source(margin);
-        let mut r = Runner::boot(
+        let mut r = core_engine::TestRunner::boot(
             contract::compile(&source).unwrap(),
             Held,
-            exact_kernel::Kernel::with_monospace(),
             Default::default(),
             "/",
         )
@@ -194,34 +168,13 @@ fn page_rows(count: usize) -> serde_json::Value {
         .map(|i| json!({"id":i.to_string(),"title":format!("Row {i}"),"final":count==60}))
         .collect::<Vec<_>>())
 }
-fn journey_feedback<D: exact_runner::DataSource>(r: &mut Runner<D>, offset: f64) {
-    let c = r.collections().remove(0);
-    let result = r
-        .collection_feedback(CollectionFeedback {
-            view: c.view,
-            revision: c.revision,
-            scroll_sequence: c.scroll_sequence + 1,
-            offset,
-            port_main: 200.,
-            port_cross: 320.,
-            cross: 320.,
-            padding: [0.; 2],
-            measurements: c
-                .rows
-                .iter()
-                .map(|row| RowMeasurement {
-                    view: row.view,
-                    epoch: row.epoch,
-                    size: 40.,
-                })
-                .collect(),
-            focus_view: None,
-            interaction_view: None,
-        })
-        .unwrap();
-    assert!(result.error.is_none(), "{:?}", result.error);
+fn journey_feedback<D: exact_data_seam::DataSource>(
+    r: &mut core_engine::TestRunner<D>,
+    offset: f64,
+) {
+    r.scroll_to("pages", offset).unwrap();
 }
-fn journey_state<D: exact_runner::DataSource>(r: &Runner<D>) -> String {
+fn journey_state<D: exact_data_seam::DataSource>(r: &core_engine::TestRunner<D>) -> String {
     let k = r.kernel();
     let id = k.find_by_test_id("state")[0];
     k.node_by_key(id)
@@ -234,19 +187,18 @@ fn journey_state<D: exact_runner::DataSource>(r: &Runner<D>) -> String {
 #[test]
 fn reach_served_journey_cases() {
     struct Declared;
-    impl exact_runner::DataSource for Declared {
+    impl exact_data_seam::DataSource for Declared {
         fn query(
             &mut self,
             name: &str,
             _: &[exact_plan::Value],
-        ) -> Result<exact_plan::Value, exact_runner::DataError> {
-            Err(exact_runner::DataError::UnknownSource(name.into()))
+        ) -> Result<exact_plan::Value, exact_data_seam::DataError> {
+            Err(exact_data_seam::DataError::UnknownSource(name.into()))
         }
     }
-    let mut r = Runner::boot(
+    let mut r = core_engine::TestRunner::boot(
         contract::compile(REACH).unwrap(),
         Declared,
-        exact_kernel::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
@@ -269,7 +221,7 @@ fn reach_served_journey_cases() {
             let request = requests.remove(0);
             r.fulfill(
                 request.ticket,
-                exact_runner::Outcome::Response(exact_runner::Response {
+                exact_data_seam::Outcome::Response(exact_data_seam::Response {
                     status: step["status"].as_u64().unwrap_or(200) as u16,
                     headers: vec![],
                     body: serde_json::to_vec(&page_rows(

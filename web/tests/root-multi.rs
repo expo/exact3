@@ -34,23 +34,18 @@ fn multiple_events_keep_separate_current_handlers() {
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let mut frames = vec![];
     for event in [
         None,
-        Some(exact_runner::Event::Focus),
-        Some(exact_runner::Event::Input("a".into())),
-        Some(exact_runner::Event::Input("ab".into())),
-        Some(exact_runner::Event::Blur),
-        Some(exact_runner::Event::Focus),
-        Some(exact_runner::Event::Input("c".into())),
+        Some(core_engine::TestEvent::Focus),
+        Some(core_engine::TestEvent::Input("a".into())),
+        Some(core_engine::TestEvent::Input("ab".into())),
+        Some(core_engine::TestEvent::Blur),
+        Some(core_engine::TestEvent::Focus),
+        Some(core_engine::TestEvent::Input("c".into())),
     ] {
         if let Some(event) = event {
             let k = runner.kernel().find_by_test_id("field")[0];

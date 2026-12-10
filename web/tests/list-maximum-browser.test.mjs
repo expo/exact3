@@ -209,7 +209,7 @@ for (const dev of [false, true]) {
     const inputs = {
       'app.json': readFileSync(join(fixture, 'app.rust.json')),
       'rust/Cargo.toml': readFileSync(join(fixture, 'rust/Cargo.toml'), 'utf8').replaceAll('../../../../', root + '/'),
-      'rust/src/lib.rs': `use exact_runner::{DataError, DataSource, Value};
+      'rust/src/lib.rs': `use exact_data_seam::{DataError, DataSource, Value};
 struct Rows;
 impl DataSource for Rows {
     fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {

@@ -26,7 +26,7 @@ fn quote(s: &str, out: &mut String) {
     out.push('"');
 }
 
-pub(crate) fn serialize(pairs: &[Value]) -> Option<String> {
+pub fn serialize(pairs: &[Value]) -> Option<String> {
     let mut out = String::from("{");
     for pair in pairs.chunks(2) {
         let [key, value] = pair else { return None };
