@@ -71,7 +71,7 @@ fn scroll(source: &str, presses: &[&str], verdict: Verdict) -> usize {
             font: 16.,
         },
         platform: Box::new(Fixed),
-        column: exact_kernel::style::metrics::Column::Web,
+        column: exact_kernel_style::style::metrics::Column::Web,
     };
     let mut engine = CoreEngine::new(&plan, 7, host).unwrap();
     engine.open("/").unwrap();

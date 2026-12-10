@@ -1,7 +1,7 @@
 //! A core engine's metric column is its own (LLP 1190, the Apple host's third piece;
 //! `rules/RULES.md` P12). Two engines alive in one process, each given a column by its
 //! host, show a plan in their own while the process's one switch
-//! (`exact_kernel::style::metrics::set_column`), which the current engine reads, is thrown
+//! (`exact_kernel_style::style::metrics::set_column`), which the current engine reads, is thrown
 //! through every column. Each case is one way a value takes its meaning from a column: a
 //! metric the compiler names, on a box, a font and a colour; a base length an author
 //! names, on a box and a corner, chosen by state, and through a design's own entry. This
@@ -9,8 +9,8 @@
 //! see it move.
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_kernel::style::metrics::{self, set_column, Column};
-use exact_kernel::StyleId;
+use exact_kernel_style::style::metrics::{self, set_column, Column};
+use exact_kernel_style::StyleId;
 use exact_plan::{asm::Asm, BindingKind, Plan};
 use exact_scene::Snapshot;
 use std::rc::Rc;
@@ -130,7 +130,7 @@ fn plan(case: &Case) -> Plan {
 /// The metric's value in a column, in points.
 fn inset(column: Column) -> f32 {
     match metrics::value(metrics::named(METRIC).unwrap(), column) {
-        exact_kernel::generated::MetricValue::Number(n) => n as f32,
+        exact_kernel_style::generated::MetricValue::Number(n) => n as f32,
         other => panic!("{METRIC} is {other:?}, not a length"),
     }
 }

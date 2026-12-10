@@ -55,6 +55,11 @@ pub(crate) fn boot(
     #[cfg(not(exact_core_product))]
     let mut engine = CoreEngine::new(plan, session_id, host)?;
     engine.set_portable_symbols(true);
+    #[cfg(exact_native)]
+    {
+        engine.install_field_policy();
+        engine.install_field_submit();
+    }
     Ok(engine)
 }
 
@@ -80,6 +85,11 @@ pub(crate) fn boot_in_app(
     #[cfg(not(exact_core_product))]
     let mut engine = CoreEngine::new(app.plan().clone(), session_id, host)?;
     engine.set_portable_symbols(true);
+    #[cfg(exact_native)]
+    {
+        engine.install_field_policy();
+        engine.install_field_submit();
+    }
     engine.set_rooted(rooted);
     engine.attach_app(app, is_primary, wake);
     Ok(engine)

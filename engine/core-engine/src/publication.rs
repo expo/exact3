@@ -768,15 +768,16 @@ impl<const SELECT: u32> Sites<SELECT> {
             let mut site = site;
             site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
             let linked = self.native.copied();
-            crate::native::field(
-                sides,
-                node,
-                kind,
-                site,
-                site.control(&self.plan),
-                row,
-                linked,
-            )?;
+            let dynamic_type = row.properties.carried().and_then(|set| {
+                match set.get(exact_core_plan::vocab::PropId::Type as u16) {
+                    Some(exact_core::scene_delta::columns::Value::Str(text)) => {
+                        text.try_string().ok()
+                    }
+                    _ => None,
+                }
+            });
+            let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
+            crate::native::field(sides, node, kind, site, control, row, linked)?;
             if let Some(tables) = linked {
                 if let Some(viewport) = tables.viewport {
                     viewport(&row.properties, node, sides)?;

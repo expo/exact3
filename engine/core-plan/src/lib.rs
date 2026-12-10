@@ -793,7 +793,12 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         && SELECT & BOUND_STYLE != 0
                         && (rule.style().is_some() && (closed || links.product.is_none()) || paint)
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
+                    let dynamic_field_type = matches!(rule, Lower::ControlType)
+                        && SELECT & PROPERTY_WORDS != 0
+                        && links.selected_columns::<SELECT>().is_some()
+                        && theme::dynamic_text_input_type(p, &b);
                     if !computed_style
+                        && !dynamic_field_type
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style

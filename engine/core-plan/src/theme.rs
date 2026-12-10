@@ -175,7 +175,7 @@ pub(crate) fn font_family_stack(plan: &Plan, text: &str) -> Option<u16> {
     None
 }
 
-/// Carried string column for dynamic `prop.type` on text inputs under contextual hosts.
+/// Carried string column for dynamic `prop.type` on text inputs.
 pub(crate) fn dynamic_control_field(
     p: &Plan,
     b: &exact_plan::BindingsRow,
@@ -187,6 +187,23 @@ pub(crate) fn dynamic_control_field(
             crate::vocab::PropId::Type as u16,
             exact_core::scene_delta::columns::Kind::Str,
         ))
+}
+
+/// Whether `b` is a non-literal `prop.type` binding attached to a `NodeType::TextInput`
+/// (excluding `textarea`) whose values stay inside text-field keyboard/password kinds (`LLP 1246.000` D1).
+pub(crate) fn dynamic_text_input_type(p: &Plan, b: &exact_plan::BindingsRow) -> bool {
+    b.kind == exact_plan::BindingKind::Prop
+        && b.id == crate::vocab::PropId::Type as u16
+        && crate::code::Scan::default()
+            .literal(p.code(b.expr))
+            .is_err()
+        && p.nodes.iter().any(|n| {
+            n.node_type == crate::vocab::NodeType::TextInput as u8
+                && n.bindings.iter().any(|id| {
+                    let row = p.binding(id);
+                    row.kind == b.kind && row.id == b.id && row.expr == b.expr
+                })
+        })
 }
 
 pub(crate) fn skips_table(links: crate::Links, key: &str) -> bool {
