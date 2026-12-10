@@ -8,8 +8,8 @@
 
 use crate::css;
 use crate::xml::Event;
-use crate::{Document, Error, Natural};
-use exact_kernel::{NodeType, Op, PropId, PropKind, PropValue, StyleId, StyleProps, StyleValue};
+use crate::{Document, Error, Natural, SvgOp as Op};
+use exact_kernel_style::{NodeType, PropId, PropKind, PropValue, StyleId, StyleProps, StyleValue};
 use std::collections::HashMap;
 
 /// Elements past this count are a file no picture needs (D2's bound).

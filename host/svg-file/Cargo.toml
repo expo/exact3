@@ -14,8 +14,17 @@ publish = false
 [lib]
 name = "exact_svg_file"
 
+[features]
+default = []
+kernel-scene = ["dep:exact-kernel", "dep:exact-motion"]
+
 [dependencies]
-exact-kernel = { path = "../../kernel" }
-exact-motion = { path = "../../motion" }
+exact-kernel-style = { path = "../../kernel/style" }
+exact-kernel = { path = "../../kernel", optional = true }
+exact-motion = { path = "../../motion", optional = true }
 exact-num = { path = "../../num" }
 cssparser = { version = "0.37.0", default-features = false }
+
+[dev-dependencies]
+exact-kernel = { path = "../../kernel" }
+exact-motion = { path = "../../motion" }

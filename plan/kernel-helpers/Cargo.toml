@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Bounded exact-kernel-coupled static plan helpers isolated for exact-runner retirement (LLP 1230 D2)"
+description = "Bounded static plan helpers over exact-kernel-style (LLP 1230 D2)"
 
 [dependencies]
 exact-plan = { path = ".." }
@@ -12,7 +12,7 @@ exact-plan-analysis = { path = "../analysis" }
 exact-core-eval = { path = "../../engine/core-eval" }
 exact-data-seam = { path = "../../data/seam" }
 exact-grants = { path = "../../grants" }
-exact-kernel = { path = "../../kernel" }
+exact-kernel-style = { path = "../../kernel/style" }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 serde_json = "1.0"

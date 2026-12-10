@@ -483,6 +483,7 @@ grow = [
   [30, "Admit and carry dynamic TextInput PropId::Type bindings in engine/core-plan and resolve live FieldHints.secure and keyboard traits in engine/core-engine publication (LLP 1246.000 D1)."],
   [7, "Skip stale entries in CoreEngine batched apply_image_sizes, preserve Position::Sticky and authored sticky insets in CoreLayoutDriver, and resolve sibling/nested list ids in seek_window_by_id (LLP 1245 Wave 2)."],
   [9, "Support Tier-2 single-line white-space:nowrap + overflow-x:hidden + text-overflow:ellipsis truncation in engine/core-layout/src/inline.rs."],
+  [21, "Pass tree callbacks from DevStyleSnapshot into exact_plan_kernel_helpers::head so exact-plan-kernel-helpers drops its exact-kernel dependency."],
 ]
 
 [[piece]]

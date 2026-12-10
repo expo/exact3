@@ -1,4 +1,4 @@
-//! Bounded `exact-kernel`-coupled static plan helpers isolated from
+//! Static plan helpers over `exact-kernel-style` isolated from
 //! `exact-plan-analysis` during `exact-runner` retirement (LLP 1230 D2).
 
 #![forbid(unsafe_code)]
@@ -11,7 +11,7 @@ pub mod head;
 pub mod uses;
 
 /// Whether any node of `plan` binds `prop`.
-pub fn bound_prop(plan: &exact_plan::Plan, prop: exact_kernel::PropId) -> bool {
+pub fn bound_prop(plan: &exact_plan::Plan, prop: exact_kernel_style::PropId) -> bool {
     plan.nodes.iter().any(|node| {
         node.bindings
             .iter()
@@ -22,14 +22,14 @@ pub fn bound_prop(plan: &exact_plan::Plan, prop: exact_kernel::PropId) -> bool {
 
 /// Whether any node of `plan` binds `wakelock`.
 pub fn wakelock_bound(plan: &exact_plan::Plan) -> bool {
-    bound_prop(plan, exact_kernel::PropId::Wakelock)
+    bound_prop(plan, exact_kernel_style::PropId::Wakelock)
 }
 
 /// The plan's tab panels, sorted: each node whose `role` is the literal
 /// `"tabpanel"` and whose nearest ancestor with a `navigationKey` binding is
 /// a navigation root (binds `navigationBack` too).
 pub fn panel_sites(plan: &exact_plan::Plan) -> Vec<exact_plan::NodesId> {
-    use exact_kernel::PropId;
+    use exact_kernel_style::PropId;
     use exact_plan::{BindingKind, NodesId, Opcode, StrId};
     let literal_str = |node: NodesId, prop: PropId| -> Option<&str> {
         let binding = plan

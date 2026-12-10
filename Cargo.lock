@@ -2189,6 +2189,7 @@ dependencies = [
  "exact-svg-parse",
  "serde",
  "serde_json",
+ "smol_str",
 ]
 
 [[package]]
@@ -2755,7 +2756,7 @@ dependencies = [
  "exact-core-eval",
  "exact-data-seam",
  "exact-grants",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-motion",
  "exact-num",
  "exact-plan",
@@ -3306,6 +3307,7 @@ version = "0.1.0"
 dependencies = [
  "cssparser 0.37.0",
  "exact-kernel",
+ "exact-kernel-style",
  "exact-motion",
  "exact-num",
 ]

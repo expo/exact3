@@ -11,7 +11,7 @@
 
 extern crate alloc;
 
-pub use exact_schema::{bars, confirmation};
+pub use exact_schema::{bars, confirmation, Icon};
 
 /// Grouped-list row box predicates re-exported from `exact-schema`.
 pub mod grouped {
@@ -25,10 +25,12 @@ pub mod time {
 
 pub mod clip;
 pub mod corner;
+pub mod decorations;
 pub mod error;
 pub mod generated;
 pub mod gradient;
 pub mod position_try;
+pub mod props;
 pub mod ratio;
 pub mod row_json;
 pub mod shape;
@@ -39,6 +41,7 @@ pub mod wire;
 
 pub use error::{DecodeError, StyleDomainError, StyleValueError};
 pub use generated::*;
+pub use props::{PropList, PropValue};
 pub use shape::ShapeOutside;
 pub use style::{
     link_segments, uses_env, BoxShadow, Color, ColorValue, Dimension, Edge, Env, EnvRefusal,
