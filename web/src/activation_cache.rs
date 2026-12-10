@@ -438,10 +438,7 @@ mod tests {
         }
         let src = format!(
             concat!(
-                "type Doc = {{\n",
-                "  slug: string,\n",
-                "  title: string,\n",
-                "  body: string,\n}}\n",
+                "type Doc = {{ slug: string, title: string, body: string }}\n",
                 "fn allDocs() -> Doc[] = [\n",
                 "{items}",
                 "]\n",

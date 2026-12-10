@@ -264,15 +264,8 @@ mod publication;
 
 #[test]
 fn rust_bake_preserves_nested_record_answers_when_folding_resources() {
-    let source = r#"type Departure = {
-  at: number,
-  train: string,
-}
-type Station = {
-  north: Departure[],
-  south: Departure[],
-  platform: number?,
-}
+    let source = r#"type Departure = { at: number, train: string }
+type Station = { north: Departure[], south: Departure[], platform: number? }
 
 component App:
   resource stations = timetable() as shape Station[]

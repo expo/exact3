@@ -4,17 +4,12 @@ use std::process::Command;
 #[test]
 fn release_request_retirement_bounds_book_size() {
     let source = r#"
-type Item = {
-  value: string,
-}
-
+type Item = { value: string }
 source read() -> Item:
   url "https://retire.example/item"
-
 source save(n: number) -> Item:
   url "https://retire.example/save/{n}"
   method "POST"
-
 component App:
   state count = 0
   resource item = read() as shape Item
@@ -30,21 +25,13 @@ component App:
 "#;
 
     let viewport_source = r#"
-type Window = {
-  width: number,
-}
-
-type Item = {
-  value: string,
-}
-
+type Window = { width: number }
+type Item = { value: string }
 source read() -> Item:
   url "https://retire.example/item"
-
 source save(n: number) -> Item:
   url "https://retire.example/save/{n}"
   method "POST"
-
 component App:
   state count = 0
   resource vp = exactViewport() as shape Window

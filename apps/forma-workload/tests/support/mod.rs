@@ -208,13 +208,13 @@ pub fn advance(engine: &mut CoreEngine, by_ms: f64) {
 }
 
 pub fn view(s: &DevStyleSnapshot, target: &str) -> u32 {
-    let keys = s.kernel().find_by_test_id(target);
-    assert_eq!(keys.len(), 1, "target {target}: {} matches", keys.len());
-    s.kernel().node_by_key(keys[0]).unwrap().id
+    let ids = s.tree().find_by_test_id(target);
+    assert_eq!(ids.len(), 1, "target {target}: {} matches", ids.len());
+    ids[0]
 }
 
 pub fn text(s: &DevStyleSnapshot, target: &str) -> String {
-    s.kernel()
+    s.tree()
         .node(view(s, target))
         .unwrap()
         .props

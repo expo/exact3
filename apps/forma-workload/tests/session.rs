@@ -32,7 +32,7 @@ fn every_session_target_is_in_the_selected_compiled_route() {
             other => panic!("undeclared session URL {other}"),
         };
         let in_selected_panel = |id: u32| {
-            let mut node = r.kernel().node(id).unwrap();
+            let mut node = r.tree().node(id).unwrap();
             loop {
                 if let Some(panel) = node
                     .props
@@ -44,7 +44,7 @@ fn every_session_target_is_in_the_selected_compiled_route() {
                 let Some(parent) = node.parent else {
                     return true;
                 };
-                node = r.kernel().node(parent).unwrap();
+                node = r.tree().node(parent).unwrap();
             }
         };
         if let Some(target) = row.get("reader").and_then(toml::Value::as_str) {
@@ -67,10 +67,10 @@ fn every_session_target_is_in_the_selected_compiled_route() {
             }
         }
         if let Some(component) = row.get("component").and_then(toml::Value::as_str) {
-            let mut pending = r.kernel().roots();
+            let mut pending = r.tree().roots();
             let mut found = false;
             while let Some(id) = pending.pop() {
-                let node = r.kernel().node(id).unwrap();
+                let node = r.tree().node(id).unwrap();
                 pending.extend(node.children());
                 let Some(site) = r.view_site(node.id) else {
                     continue;
@@ -122,7 +122,7 @@ fn the_unnamed_icon_brief_introduces_a_new_compiled_name_and_keeps_activation() 
     let r = snap(&e);
     let id = view(&r, target);
     assert_eq!(
-        r.kernel()
+        r.tree()
             .node(id)
             .unwrap()
             .props

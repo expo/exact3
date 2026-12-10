@@ -303,10 +303,7 @@ routes nav:
   tab other "/other"
   notfound
 
-type Item = {
-  id: string,
-  title: string,
-}
+type Item = { id: string, title: string }
 
 source fetchItems() -> Item[100]:
   url "http://127.0.0.1:8787/items"

@@ -138,7 +138,7 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
                         let s = snap(&r);
                         view(&s, &target);
                         if predicate.contains("before live-item-4 appears") {
-                            assert!(s.kernel().find_by_test_id("live-item-4").is_empty());
+                            assert!(s.tree().find_by_test_id("live-item-4").is_empty());
                         }
                         if let Some(expected) = predicate
                             .strip_prefix("text=")
@@ -149,7 +149,7 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
                         if let Some(expected) = predicate.split("href=").nth(1) {
                             let id = view(&s, &target);
                             assert_eq!(
-                                s.kernel().node(id).unwrap().props.str(PropId::Href),
+                                s.tree().node(id).unwrap().props.str(PropId::Href),
                                 Some(expected.split(';').next().unwrap())
                             );
                         }
@@ -164,7 +164,7 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
                         let s = snap(&r);
                         let id = view(&s, target);
                         assert_eq!(
-                            s.kernel().node(id).unwrap().props.str(PropId::Value),
+                            s.tree().node(id).unwrap().props.str(PropId::Value),
                             Some(value)
                         );
                     }
@@ -173,7 +173,7 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
                         let s = snap(&r);
                         let id = view(&s, target);
                         if let Some(href) = s
-                            .kernel()
+                            .tree()
                             .node(id)
                             .unwrap()
                             .props
