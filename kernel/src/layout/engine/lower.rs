@@ -42,10 +42,22 @@ fn lower_calc_ptr(ptr: *const (), calc: &mut el::CalcTable) -> el::LengthValue {
     el::LengthValue::Px(0.0)
 }
 
+fn lower_percent(p: f32) -> el::LengthValue {
+    if p.is_finite() {
+        let bp = (f64::from(p) * 10_000.0).round();
+        if bp.abs() <= f64::from(i32::MAX) && (f64::from(p) - bp / 10_000.0).abs() <= 1e-6 {
+            return el::LengthValue::AuthoredPercent(el::AuthoredPercentage::from_basis_points(
+                bp as i32,
+            ));
+        }
+    }
+    el::LengthValue::Percent(p)
+}
+
 fn lower_lp(v: LengthPercentage, calc: &mut el::CalcTable) -> el::LengthValue {
     match v.expand() {
         ExpandedLengthPercentage::Length(px) => el::LengthValue::Px(px),
-        ExpandedLengthPercentage::Percent(p) => el::LengthValue::Percent(p),
+        ExpandedLengthPercentage::Percent(p) => lower_percent(p),
         ExpandedLengthPercentage::Calc(ptr) => lower_calc_ptr(ptr, calc),
     }
 }
@@ -54,7 +66,7 @@ fn lower_lpa(v: LengthPercentageAuto, calc: &mut el::CalcTable) -> el::LengthVal
     match v.expand() {
         ExpandedLengthPercentageAuto::Auto => el::LengthValue::Auto,
         ExpandedLengthPercentageAuto::Length(px) => el::LengthValue::Px(px),
-        ExpandedLengthPercentageAuto::Percent(p) => el::LengthValue::Percent(p),
+        ExpandedLengthPercentageAuto::Percent(p) => lower_percent(p),
         ExpandedLengthPercentageAuto::Calc(ptr) => lower_calc_ptr(ptr, calc),
     }
 }
@@ -63,7 +75,7 @@ fn lower_dim(v: Dimension, calc: &mut el::CalcTable) -> el::LengthValue {
     match v.expand() {
         ExpandedDimension::Auto => el::LengthValue::Auto,
         ExpandedDimension::Length(px) => el::LengthValue::Px(px),
-        ExpandedDimension::Percent(p) => el::LengthValue::Percent(p),
+        ExpandedDimension::Percent(p) => lower_percent(p),
         ExpandedDimension::MinContent => el::LengthValue::Keyword(el::SizeKeyword::MinContent),
         ExpandedDimension::MaxContent => el::LengthValue::Keyword(el::SizeKeyword::MaxContent),
         ExpandedDimension::Calc(ptr) => lower_calc_ptr(ptr, calc),

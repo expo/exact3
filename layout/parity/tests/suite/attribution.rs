@@ -1183,6 +1183,7 @@ pub fn differing_turns(states: &[&str]) -> Vec<Drawn> {
 /// Why a generated case's stored attribution is not current, if it is not:
 /// a differing or departing case needs a row with its difference and page,
 /// classed `departs` exactly when the ledger counts it so.
+#[allow(dead_code)]
 pub fn stale(
     rows: &BTreeMap<String, Row>,
     id: &str,

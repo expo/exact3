@@ -336,6 +336,9 @@ impl<C> Tree<C> {
                         outer_h_override: None,
                         bounds_sink: bounds_for_cfg.clone(),
                         node_id: *node_id,
+                        deferred_frag: None,
+                        pending_oof: std::collections::VecDeque::new(),
+                        active_pos: None,
                     })));
                 }
             }
