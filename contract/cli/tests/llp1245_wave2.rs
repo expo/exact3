@@ -346,3 +346,252 @@ fn lifted_call_preserves_enum_narrowing_and_checks_curried_enum_literals() {
         "\"hello\"",
     );
 }
+
+#[test]
+fn snapshot_viewport_shape_preserves_runtime_types_for_insets_dpr_and_segments() {
+    let widget = contract::Widget {
+        requires_secrets: false,
+        kind: "next-trains".into(),
+        title: None,
+        description: None,
+        families: vec!["systemSmall".into()],
+        watch_families: vec![],
+        component: "Card".into(),
+        props: "Props".into(),
+        refresh: "refreshCard".into(),
+        preview: serde_json::json!({"title":"Next train"}),
+        configuration: None,
+    };
+    let compile_vp = |fields: &str, extra_shapes: &str| {
+        let src = format!(
+            "\
+shape Props
+  title: string
+shape Viewport
+{fields}
+{extra_shapes}
+component App
+  view
+    text \"app\"
+component Card
+  props
+    title: string
+  inject
+    snapshot_viewport: Viewport
+  view
+    text title
+"
+        );
+        contract::snapshot::compile(&src, &widget)
+    };
+
+    // Safe-area insets are numeric.
+    for field in [
+        "safeAreaTop",
+        "safeAreaRight",
+        "safeAreaBottom",
+        "safeAreaLeft",
+    ] {
+        compile_vp(&format!("  {field}: number"), "")
+            .unwrap_or_else(|e| panic!("{field}: number was refused: {e:?}"));
+        let errs = compile_vp(&format!("  {field}: string"), "")
+            .expect_err(&format!("{field}: string must be refused"));
+        assert!(
+            errs.iter().any(|e| e.id == "snapshot-viewport"
+                && e.message.contains(&format!("declare it `{field}: number`"))),
+            "{field}: {errs:?}"
+        );
+    }
+
+    // devicePixelRatio is option<number>.
+    compile_vp("  devicePixelRatio: option<number>", "")
+        .unwrap_or_else(|e| panic!("devicePixelRatio: option<number> refused: {e:?}"));
+    for bad_ty in ["number", "string", "option<string>", "number[]"] {
+        let errs = compile_vp(&format!("  devicePixelRatio: {bad_ty}"), "")
+            .expect_err(&format!("devicePixelRatio: {bad_ty} must be refused"));
+        assert!(
+            errs.iter().any(|e| e.id == "snapshot-viewport"
+                && e.message
+                    .contains("declare it `devicePixelRatio: option<number>`")),
+            "{bad_ty}: {errs:?}"
+        );
+    }
+
+    // segments is a list of declared rectangle records with numeric x/y/width/height fields.
+    for fields in [
+        "  x: number\n  y: number\n  width: number\n  height: number",
+        "  height: number\n  x: number",
+    ] {
+        compile_vp("  segments: Segment[]", &format!("shape Segment\n{fields}"))
+            .unwrap_or_else(|e| panic!("segments: Segment[] with {fields} refused: {e:?}"));
+    }
+    for (ty, fields, repair) in [
+        ("string", "  width: number", "segments: Segment[]"),
+        ("Segment", "  width: number", "segments: Segment[]"),
+        ("number[]", "  width: number", "segments: Segment[]"),
+        (
+            "option<Segment[]>",
+            "  width: number",
+            "segments: Segment[]",
+        ),
+        ("Segment[][]", "  width: number", "segments: Segment[]"),
+        ("Missing[]", "  width: number", "segments: Segment[]"),
+        ("Segment[]", "  x: string", "declare it `x: number`"),
+        (
+            "Segment[]",
+            "  width: option<number>",
+            "declare it `width: number`",
+        ),
+        (
+            "Segment[]",
+            "  left: number",
+            "use only `x`, `y`, `width` and `height`",
+        ),
+    ] {
+        let errs = compile_vp(
+            &format!("  segments: {ty}"),
+            &format!("shape Segment\n{fields}"),
+        )
+        .expect_err(&format!("segments: {ty} with {fields} must be refused"));
+        assert!(
+            errs.iter()
+                .any(|e| e.id == "snapshot-viewport" && e.message.contains(repair)),
+            "{ty} with {fields}: {errs:?}"
+        );
+    }
+}
+
+#[test]
+fn undeclared_data_words_do_not_hide_later_type_or_lower_or_manifest_refusals() {
+    let dir = TempDir::new("data-words-alongside-errors");
+    dir.write("app.json", r#"{"app":{"id":"com.example.d","name":"D"}}"#);
+    let path = dir.write(
+        "app.contract",
+        "\
+component App
+  view
+    column data-state=\"on\"
+      text missingName
+      text \"bad\" color=\"notacolor\"
+",
+    );
+
+    // Library API reports `bake-undeclared-data` first alongside typechecking/lowering errors.
+    let errs = contract::compile_path_all(&path, false)
+        .err()
+        .expect("undeclared data word + unknown name must fail");
+    let ids: Vec<&str> = errs.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        ids[0], "bake-undeclared-data",
+        "expected bake-undeclared-data first, got {errs:?}"
+    );
+    assert!(
+        ids.contains(&"type-unknown-name"),
+        "expected type-unknown-name alongside bake-undeclared-data, got {errs:?}"
+    );
+
+    // Lowering errors also surface when typechecking succeeds.
+    let path2 = dir.write(
+        "app_lower.contract",
+        "\
+component App
+  view
+    column data-state=\"on\" data-role=\"card\"
+      text \"bad\" color=\"notacolor\"
+",
+    );
+    let errs2 = contract::compile_path_all(&path2, false)
+        .err()
+        .expect("undeclared data words + lowering error must fail");
+    let ids2: Vec<&str> = errs2.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        ids2,
+        vec![
+            "bake-undeclared-data",
+            "bake-undeclared-data",
+            "lower-attr-value"
+        ],
+        "got {errs2:?}"
+    );
+
+    // Independent `bake-undeclared-hatch` also surfaces alongside `bake-undeclared-data`.
+    let path3 = dir.write(
+        "app_hatch.contract",
+        "\
+component App
+  view
+    column data-state=\"on\" hatch=\"missing\"
+",
+    );
+    let errs3 = contract::compile_path_all(&path3, false)
+        .err()
+        .expect("undeclared data + undeclared hatch must fail");
+    let ids3: Vec<&str> = errs3.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        ids3,
+        vec!["bake-undeclared-data", "bake-undeclared-hatch"],
+        "got {errs3:?}"
+    );
+
+    // `compile_path_advised` / `compile_path_for_build` also preserve both undeclared data words
+    // and later errors without dropping undeclared data words.
+    let advised = contract::compile_path_advised(&path2, false, contract_lower::Profile::Web);
+    let adv_errs = advised.compiled.0.err().expect("advised compile must fail");
+    let adv_ids: Vec<&str> = adv_errs.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        adv_ids,
+        vec![
+            "bake-undeclared-data",
+            "bake-undeclared-data",
+            "lower-attr-value"
+        ],
+        "advised got {adv_errs:?}"
+    );
+
+    // CLI `contract build` text and `--json` also report `bake-undeclared-data` first
+    // alongside other errors without counting `bake-undeclared-data` against MAX_DIAGNOSTICS.
+    let bin = env!("CARGO_BIN_EXE_contract");
+    let json_out = std::process::Command::new(bin)
+        .args(["build", path2.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run contract build --json");
+    assert_eq!(json_out.status.code(), Some(1));
+    assert!(
+        json_out.stderr.is_empty(),
+        "{:?}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let json_text = String::from_utf8(json_out.stdout).unwrap();
+    let parsed: Vec<serde_json::Value> = serde_json::from_str(&json_text).unwrap();
+    let json_ids: Vec<&str> = parsed
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        json_ids,
+        vec![
+            "bake-undeclared-data",
+            "bake-undeclared-data",
+            "lower-attr-value"
+        ],
+        "json output: {json_text}"
+    );
+
+    let text_out = std::process::Command::new(bin)
+        .args(["build", path2.to_str().unwrap()])
+        .output()
+        .expect("run contract build");
+    assert_eq!(text_out.status.code(), Some(1));
+    assert!(
+        text_out.stdout.is_empty(),
+        "{:?}",
+        String::from_utf8_lossy(&text_out.stdout)
+    );
+    let stderr_text = String::from_utf8(text_out.stderr).unwrap();
+    let data_pos = stderr_text.find("[bake-undeclared-data]").unwrap();
+    let lower_pos = stderr_text.find("[lower-attr-value]").unwrap();
+    assert!(
+        data_pos < lower_pos,
+        "expected bake-undeclared-data before lower-attr-value:\n{stderr_text}"
+    );
+}

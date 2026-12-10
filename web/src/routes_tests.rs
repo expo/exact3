@@ -463,3 +463,31 @@ fn search_param_lowering_preserves_embedded_question_and_equals() {
         "routeQ must use indexOf('?')"
     );
 }
+
+/// `routeAncestor` validates synthesized ancestor URLs against `routeURL` so literal sibling
+/// routes shadowing a parameterized parent are never fabricated on the stack, embedded `routeArrive`
+/// respects host top-layer `dialog:modal` overlays, and `queueHover` ignores touch pointer taps
+/// (LLP 1245 Wave 3).
+#[test]
+fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
+    let session_js = include_str!("route-session.js");
+    assert!(
+        session_js.contains("routeURL(url).row!==row"),
+        "routeAncestor must skip shadowed parameterized ancestors"
+    );
+    let hover_js = include_str!("hover.js");
+    assert!(
+        hover_js.contains("event.pointerType==='touch'"),
+        "queueHover must guard against spurious touch hover transitions"
+    );
+    let modules_rs = include_str!("modules.rs");
+    assert!(
+        modules_rs.contains("$modReady.then(h=>h?.command(ext,op,args),()=>{{}})"),
+        "moduleCommand must attach a rejection handler to $modReady"
+    );
+    let routes_rs = include_str!("routes.rs");
+    assert!(
+        routes_rs.contains("document.querySelector?.('dialog:modal')&&!r.closest?.('dialog:modal')"),
+        "embedded routeArrive must check host top-layer dialog:modal before focusing background pane"
+    );
+}

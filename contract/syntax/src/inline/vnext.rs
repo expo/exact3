@@ -3,11 +3,69 @@
 //! within small debug-thread stack budgets (`stack_depth`).
 
 use super::{
-    inline_nodes, map_attr_value, rename_nodes, renamed_locals, subst_expr, Ctx, Instance, Subst,
+    ascribe_use_args, calls, expand_prepared, inline_nodes, map_attr_value, rename_nodes,
+    renamed_locals, subst_expr, Ctx, Instance, Subst,
 };
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
-use crate::{Attr, Expr, Node, Span, SyntaxError};
+use crate::{Attr, Expr, File, Node, Span, SyntaxError, TypeExpr};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Expand any non-compiled `Node::Use` inside compiled component bodies (e.g., an inline
+/// conditional `<svg>` icon like `Icon` inside `ErrorState`) while preserving nested uses of
+/// other compiled components and `Node::Children` (`slot`) yields untouched.
+#[inline(never)]
+pub(super) fn inline_non_compiled_body_uses(
+    called: &mut File,
+    compiled: &BTreeSet<String>,
+    sites: Option<&BTreeSet<(String, Span)>>,
+    prop_tys: &BTreeMap<String, Vec<(String, Option<TypeExpr>)>>,
+    records: &BTreeSet<String>,
+    capture_callers: bool,
+) -> Vec<SyntaxError> {
+    let mut errors = Vec::new();
+    let targets: Vec<usize> = called
+        .components
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, c)| {
+            compiled.contains(&c.name)
+                && !Node::walk(&c.view)
+                    .any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. }))
+                && Node::walk(&c.view)
+                    .any(|n| matches!(n, Node::Use { name, .. } if !compiled.contains(name)))
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+    for idx in targets {
+        let mut sub_file = called.clone();
+        // Drop root routes so `expand_prepared` does not inject a synthetic router slot into the
+        // body component's standalone expansion.
+        sub_file.routes = None;
+        sub_file.components[0] = called.components[idx].clone();
+        let (mut sub_ex, mut sub_err) =
+            expand_prepared(&sub_file, capture_callers, false, Some(compiled), sites);
+        let c = &mut called.components[idx];
+        if sub_err.is_empty()
+            && sub_ex.root.states.len() == c.states.len()
+            && sub_ex.root.actions.len() == c.actions.len()
+            && sub_ex.root.resources.len() == c.resources.len()
+            && sub_ex.root.mutations.len() == c.mutations.len()
+        {
+            ascribe_use_args(&mut sub_ex.root.view, prop_tys);
+            c.view = sub_ex.root.view;
+        } else {
+            errors.append(&mut sub_err);
+        }
+    }
+    for c in called.components.iter_mut().skip(1) {
+        if compiled.contains(&c.name) {
+            calls::hygiene(&mut c.actions, records);
+            ascribe_use_args(&mut c.view, prop_tys);
+        }
+    }
+    errors
+}
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]

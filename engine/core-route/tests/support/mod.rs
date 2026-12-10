@@ -1,4 +1,4 @@
-use exact_engine_host::{canonical_url, web_entry_url};
+use exact_core_route::{canonical_url, web_entry_url};
 use exact_location::Refusal;
 use exact_plan::Plan;
 

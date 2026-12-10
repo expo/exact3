@@ -1,6 +1,6 @@
 use crate::{census::Census, plan::Plan, projection::props};
-use exact_core_engine::DevStyleSnapshot;
-use exact_kernel::{NodeRef, PropId};
+use exact_core_engine::{DevStyleSnapshot, SsrNode};
+use exact_kernel_style::PropId;
 use exact_plan::Value;
 use exact_plan::{Opcode, StrId};
 
@@ -90,9 +90,9 @@ pub(crate) fn unwitnessed(
             break;
         }
         let runner = crate::projection::boot(exact_plan::Plan::clone(plan), url)?;
-        let mut nodes = runner.kernel().roots().to_vec();
+        let mut nodes = runner.roots();
         while let Some(id) = nodes.pop() {
-            let node = runner.kernel().node(id).expect("a mounted node");
+            let node = runner.view_node(id).expect("a mounted node");
             nodes.extend(node.child_nodes().map(|child| child.id));
             if let Some(site) = runner.view_site(id) {
                 let site = site.0 as usize;
@@ -371,13 +371,13 @@ pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String
     visit_key(selected_stack(plan, runner)?.first()?)
 }
 
-pub(crate) fn cold_modal(plan: &Plan, node: &NodeRef<'_>, runner: &DevStyleSnapshot) -> bool {
+pub(crate) fn cold_modal(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {
     let Some(stack) = selected_stack(plan, runner) else {
         return false;
     };
     let above: std::collections::HashSet<_> = stack.iter().skip(1).filter_map(visit_key).collect();
     node.parent
-        .and_then(|id| runner.kernel().node(id))
+        .and_then(|id| runner.view_node(id))
         .is_some_and(|parent| {
             parent.child_nodes().any(|pane| {
                 pane.props.str(PropId::NavigationPresentation) == Some("modal")
@@ -389,7 +389,7 @@ pub(crate) fn cold_modal(plan: &Plan, node: &NodeRef<'_>, runner: &DevStyleSnaps
         })
 }
 
-pub(crate) fn stack_root(node: &NodeRef<'_>, runner: &DevStyleSnapshot) -> bool {
+pub(crate) fn stack_root(node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {
     node.props
         .str(PropId::NavigationKey)
         .and_then(|key| key.parse().ok())

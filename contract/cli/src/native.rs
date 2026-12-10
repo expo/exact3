@@ -612,21 +612,26 @@ fn words(manifest: &Manifest, kind: &Words) -> Result<Vec<String>, String> {
 
 /// Every module tag, `data-` word and `hatch` word in `file` against what the
 /// app at `app_root` declares; the package views the file places, for the
-/// plan's `views` table.
+/// plan's `views` table. Lowering uses the authored data names directly, so
+/// undeclared words do not block access to the package view declarations.
 pub(super) fn check(
     file: &File,
     manifest: &Manifest,
     packages: &std::collections::BTreeMap<String, PackageView>,
+    sources: &crate::sources::Sources,
+    undeclared: &mut Vec<CompileError>,
 ) -> Result<Vec<PackageView>, Vec<CompileError>> {
     let (views, mut errors) = match check_modules(file, manifest, packages) {
         Ok(views) => (views, Vec::new()),
         Err(errors) => (Vec::new(), errors),
     };
-    errors.extend(check_words(
-        contract_lower::data_words(file),
-        &Words::DATA,
-        manifest,
-    ));
+    for error in check_words(contract_lower::data_words(file), &Words::DATA, manifest) {
+        if error.id == Words::DATA.refusal {
+            undeclared.push(sources.resolve(error));
+        } else {
+            errors.push(error);
+        }
+    }
     errors.extend(check_words(
         contract_lower::hatch_words(file),
         &Words::HATCHES,
@@ -635,7 +640,10 @@ pub(super) fn check(
     if errors.is_empty() {
         Ok(views)
     } else {
-        Err(errors)
+        Err(errors
+            .into_iter()
+            .map(|error| sources.resolve(error))
+            .collect())
     }
 }
 

@@ -45,7 +45,7 @@ function hoverFrame(){
   });
 }
 function queueHover(node,deliver,event){
-  if(node._retired||!r.contains(node))return;
+  if(node._retired||!r.contains(node)||event.pointerType==='touch'&&(event.type!=='pointerleave'||hover.hot?.node!==node))return;
   hover.latest={node,deliver,event};
   if(event.type==='pointerleave'&&hover.hot?.node===node)hover.exit=hover.latest;
   hoverFrame();

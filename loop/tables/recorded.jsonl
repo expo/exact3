@@ -47,7 +47,6 @@
 {"command":"cargo test -p exact-apple-tool --test list -- --ignored","seconds":153.244496375,"build_seconds":0.106711125}
 {"command":"cargo test -p exact-apple-tool --test accessibility -- --ignored","seconds":126.7257365,"build_seconds":0.09973975}
 {"command":"prepare: bun install --frozen-lockfile\ncheck: cargo test -p exact-painted --test browser padding_boxes_match_chromium -- --ignored --nocapture","seconds":2.298367875,"build_seconds":0.082083542}
-{"command":"cargo test -p exact-engine-host","seconds":377.621468958,"build_seconds":2.1292275}
 {"command":"cargo test -p exact-engine-shell --test linking -- --ignored --nocapture","seconds":61.50717,"build_seconds":0.083299916}
 {"command":"cargo test -p contract --release --lib portable_","seconds":1.202000375,"build_seconds":102.588969125}
 {"command":"cargo test -p exact-engine-interim --test requirements --test presenter","seconds":6.478078083,"build_seconds":0.264885875}

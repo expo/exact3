@@ -63,7 +63,7 @@ fn generated_urls_agree_with_location() {
                 font: 17.,
             },
             platform: Box::new(Fixed),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();

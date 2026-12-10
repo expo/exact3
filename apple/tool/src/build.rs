@@ -589,6 +589,8 @@ fn build_at(
         alerts |= dialog_commands || crate::selection::alerts(&plan);
         accessibility |= alerts;
         field = resident.is_some() || dynamic_core || crate::selection::native(&plan, "Field");
+        let textarea =
+            field && (resident.is_some() || dynamic_core || crate::selection::textarea(&plan));
         field_policy = resident.is_some() || crate::selection::field_policy(&plan);
         let resident_submit = resident.is_some() && !canvas;
         let field_submit = resident_submit
@@ -861,6 +863,9 @@ fn build_at(
                         || canvas_field_events,
                 },
             );
+            if textarea {
+                sources.push(root().join("apple/swift/TextArea.swift"));
+            }
         }
         if field_keys {
             sources.push(root().join("apple/swift/FieldKeys.swift"));
@@ -939,6 +944,9 @@ fn build_at(
             button,
             field,
             field_input: field_input || resident.is_some_and(|(_, _, kind)| kind.draws()),
+            field_keys,
+            textarea,
+            native_hints,
             vectors,
             hrefs,
             images,

@@ -261,8 +261,12 @@ pub(crate) fn easing(s: &str) -> Result<TimingFunction, ParseError> {
     ))
 }
 
-/// `linear()`'s stops, `None` when an argument is not one.
+/// `linear()`'s stops, `None` when an argument is not one, or when fewer
+/// than two are written (a stop with two positions is still one).
 fn linear_stops(args: &[String]) -> Option<Vec<LinearStop>> {
+    if args.len() < 2 {
+        return None;
+    }
     let mut stops: Vec<(Option<f64>, f64)> = Vec::new();
     for arg in args {
         let fields: Vec<&str> = arg.split_whitespace().collect();
@@ -355,7 +359,9 @@ fn numbers(args: &[String]) -> Option<Vec<f64>> {
     args.iter().map(|a| word::number(a)).collect()
 }
 
-/// Split on `sep` outside parentheses.
+/// Split on `sep` outside parentheses. A space stands for any CSS white
+/// space (CSS Syntax 3 §4.2): a tab, a line feed, a carriage return or a form
+/// feed separates words as a space does.
 pub(crate) fn split_top_level(s: &str, sep: char) -> Vec<&str> {
     let mut out = Vec::new();
     let mut depth = 0;
@@ -364,7 +370,9 @@ pub(crate) fn split_top_level(s: &str, sep: char) -> Vec<&str> {
         match c {
             '(' => depth += 1,
             ')' => depth -= 1,
-            c if c == sep && depth == 0 => {
+            c if depth == 0
+                && (c == sep || (sep == ' ' && matches!(c, '\t' | '\n' | '\r' | '\u{c}'))) =>
+            {
                 out.push(&s[start..i]);
                 start = i + c.len_utf8();
             }
@@ -625,5 +633,60 @@ mod tests {
             .unwrap_err()
             .to_string()
             .starts_with("`STEPS(4, Sideways)`: `steps()` takes"));
+    }
+
+    /// `linear()` takes at least two stops as written, before a stop with two
+    /// positions is split in two (CSS Easing 2): `linear(0 0% 100%)` is one
+    /// stop and must be refused.
+    #[test]
+    fn linear_takes_two_stops_as_written() {
+        for text in [
+            "opacity 1s linear(0 0% 100%)",
+            "opacity 1s linear(0.5 25% 75%)",
+        ] {
+            assert!(
+                matches!(
+                    Transitions::parse(text),
+                    Err(ParseError::BadArguments {
+                        function: "linear",
+                        ..
+                    })
+                ),
+                "{text}: {:?}",
+                Transitions::parse(text)
+            );
+            assert!(
+                crate::Animations::parse(&text.replace("opacity", "fade")).is_err(),
+                "{text}"
+            );
+        }
+        assert!(Transitions::parse("opacity 1s linear(0 0% 50%, 1 50% 100%)").is_ok());
+    }
+
+    /// CSS white space (CSS Syntax 3 §4.2) separates a shorthand's words: a
+    /// tab, a line feed, a carriage return or a form feed reads as a space.
+    #[test]
+    fn any_css_white_space_separates_a_shorthands_words() {
+        let spaced = Transitions::parse("opacity 1s cubic-bezier(0.4, 0, 0.2, 1) 2s").unwrap();
+        for text in [
+            "opacity\t1s cubic-bezier(0.4, 0, 0.2, 1) 2s",
+            "opacity 1s\ncubic-bezier(0.4, 0, 0.2, 1)\r\n2s",
+            "opacity\u{c}1s cubic-bezier(\n  0.4,\n  0,\n  0.2,\n  1\n) 2s",
+        ] {
+            assert_eq!(Transitions::parse(text), Ok(spaced.clone()), "{text:?}");
+        }
+        let spaced =
+            crate::Animations::parse("spin 1s cubic-bezier(0.4, 0, 0.2, 1) infinite, fade 2s")
+                .unwrap();
+        for text in [
+            "spin\t1s cubic-bezier(0.4, 0, 0.2, 1)\tinfinite,\nfade 2s",
+            "spin\n1s\ncubic-bezier(\n0.4,\n0,\n0.2,\n1\n)\ninfinite,\r\nfade\u{c}2s",
+        ] {
+            assert_eq!(
+                crate::Animations::parse(text),
+                Ok(spaced.clone()),
+                "{text:?}"
+            );
+        }
     }
 }

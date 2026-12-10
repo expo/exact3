@@ -129,9 +129,10 @@ pub(crate) fn compile_in(
             false,
             profile,
             false,
-            contract_lower::ComponentTier::Defs,
+            contract_lower::ComponentTier::Frames,
         ),
         Some(&mut warnings),
+        &mut refused,
     )
     .map(crate::lowered::ordinary);
     if !refused.errors.is_empty() {

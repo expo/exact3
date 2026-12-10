@@ -185,7 +185,7 @@ pub fn lower_admitted(
     finalize_account: Option<&mut dyn FnMut(&mut Plan) -> Result<(), LowerError>>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     let tier = if compile_components {
-        ComponentTier::Defs
+        ComponentTier::Frames
     } else {
         ComponentTier::Inline
     };
@@ -294,7 +294,7 @@ fn lower_for_port(
     compile_components: bool,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let tier = if compile_components {
-        ComponentTier::Defs
+        ComponentTier::Frames
     } else {
         ComponentTier::Inline
     };

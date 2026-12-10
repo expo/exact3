@@ -100,7 +100,7 @@ pub enum StaticClass {
 }
 
 /// Closed inventory of every non-test `static` and `thread_local!` item across
-/// the Core runtime crates, `engine/host/src`, `scene/src`, and `kernel/src`.
+/// the Core runtime crates, `scene/src`, and `kernel/src`.
 pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     // engine/core-*
     ("engine/core-engine/src/origin_hooks.rs", "ACCOUNT_SOURCES", StaticClass::Fixed),
@@ -135,6 +135,8 @@ pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     ("kernel/src/arena/defaults.rs", "SEGMENTED", StaticClass::Fixed),
     ("kernel/src/arena/defaults.rs", "TAB_BAR", StaticClass::Fixed),
     ("kernel/src/arena/text_style.rs", "STARTS", StaticClass::Fixed),
+    ("kernel/src/layout/engine/style.rs", "DEFAULT_RARE", StaticClass::Fixed),
+    ("kernel/src/layout/engine/tree.rs", "ZERO", StaticClass::Fixed),
     ("kernel/style/src/corner.rs", "LINKED", StaticClass::Fixed),
     ("kernel/style/src/gradient.rs", "LINKED", StaticClass::Fixed),
     ("kernel/src/motion/paint.rs", "STILL", StaticClass::Diagnostic),
@@ -240,7 +242,7 @@ pub fn scan_rust_statics_in_source(rel_path: &str, source: &str) -> Vec<(String,
 /// Verify that every non-test `static` and `thread_local!` item in the runtime crates
 /// is present in [`CLOSED_STATICS`]. Returns `Err(unlisted)` if any item is missing.
 pub fn verify_closed_statics_inventory(repo_root: &Path) -> Result<usize, Vec<String>> {
-    const ROOTS: [&str; 13] = [
+    const ROOTS: [&str; 12] = [
         "engine/core/src",
         "engine/core-eval/src",
         "engine/core-data/src",
@@ -250,7 +252,6 @@ pub fn verify_closed_statics_inventory(repo_root: &Path) -> Result<usize, Vec<St
         "engine/core-regions/src",
         "engine/core-engine/src",
         "engine/core-link/src",
-        "engine/host/src",
         "scene/src",
         "kernel/src",
         "kernel/style/src",

@@ -1,7 +1,7 @@
 //! The retained producer is judged by the whole-walk definition after every kernel turn.
 #[path = "receipts/product.rs"]
 mod product;
-#[path = "../../engine/host/tests/support/receipt_reference.rs"]
+#[path = "support/receipt_reference.rs"]
 mod reference;
 use exact_kernel::{Kernel, NodeType, Offer, Op, PropId, StyleId, StyleProps, StyleValue};
 use exact_scene::*;

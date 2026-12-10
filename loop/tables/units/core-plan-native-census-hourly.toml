@@ -24,7 +24,6 @@ paths = [
     "engine/core-route",
     "engine/cost/fixtures/rows.contract",
     "engine/cost/src/rows.contract",
-    "engine/host",
     "forma",
     "grants",
     "host/svg-file",

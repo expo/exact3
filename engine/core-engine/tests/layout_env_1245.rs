@@ -790,3 +790,67 @@ component NotFound
     assert_eq!(node_text(&mut engine, &scene, "facts"), "folded:2:44:260");
     assert_eq!(node_frame(&mut engine, &scene, "inner").1, 11.0);
 }
+
+#[test]
+fn textarea_publishes_field_multiline_flag_while_input_clears_it_1245_s2() {
+    let src = r#"
+component App
+  state single = "hello"
+  state body = "line 1\nline 2"
+  action onSingle(v: string)
+    single = v
+  action onBody(v: string)
+    body = v
+  view
+    column width="100%" height="100%"
+      input value=single input=onSingle aria-label="Title" testId="single"
+      textarea value=body input=onBody aria-label="Body" testId="multi"
+"#;
+    let plan = compile(src);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390.0, 844.0).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+
+    let find = |eng: &mut CoreEngine, id: &str| match eng
+        .sync(Question::Find { test_id: id.into() })
+        .unwrap()
+    {
+        Answered::Node(Some(n)) => n,
+        other => panic!("missing {id}: {other:?}"),
+    };
+    let single = find(&mut engine, "single");
+    let multi = find(&mut engine, "multi");
+
+    let single_flags = scene.item(single).unwrap().node.flags;
+    let multi_flags = scene.item(multi).unwrap().node.flags;
+    assert_ne!(single_flags & exact_scene::flag::EDITABLE, 0);
+    assert_eq!(
+        single_flags & exact_scene::flag::FIELDMULTILINE,
+        0,
+        "single-line input must not set flag::FIELDMULTILINE"
+    );
+    assert_ne!(multi_flags & exact_scene::flag::EDITABLE, 0);
+    assert_ne!(
+        multi_flags & exact_scene::flag::FIELDMULTILINE,
+        0,
+        "textarea must set flag::FIELDMULTILINE"
+    );
+    // Multiline text value with embedded newline round-trips through Event::Text.
+    assert_eq!(node_text(&mut engine, &scene, "multi"), "line 1\nline 2");
+    assert_eq!(
+        engine.post(exact_engine_api::Event::Text {
+            node: multi,
+            text: "a\nb\nc".into(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "multi"), "a\nb\nc");
+    assert_ne!(
+        scene.item(multi).unwrap().node.flags & exact_scene::flag::FIELDMULTILINE,
+        0,
+        "flag::FIELDMULTILINE must persist across incremental text updates"
+    );
+}

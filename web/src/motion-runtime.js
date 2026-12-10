@@ -73,6 +73,20 @@ function defaultController(views) {
   };
 }
 
+async function fetchMotionWasm(wasmUrl) {
+  const url = new URL(wasmUrl, typeof document === 'object' ? document.baseURI : 'http://localhost/');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.arrayBuffer();
+      if (res.status < 500 || attempt === 2) throw Error(`motion: wasm fetch HTTP ${res.status}`);
+    } catch (err) {
+      if (attempt === 2 || /^motion: wasm fetch HTTP 4/.test(err?.message)) throw err;
+    }
+    await new Promise((r) => setTimeout(r, 10 * (attempt + 1)));
+  }
+}
+
 /** Instantiate the `exact-web-motion` WASM runtime (`motion.wasm`) over a session's view registry. */
 export async function engine({
   clock = { agent: false, now: 0 },
@@ -85,9 +99,7 @@ export async function engine({
   inertAncestor = defaultInertAncestor,
   wasmUrl = 'motion.wasm',
 } = {}) {
-  const bytes = globalThis.__files
-    ? globalThis.__files('motion.wasm')
-    : await fetch(new URL(wasmUrl, typeof document === 'object' ? document.baseURI : 'http://localhost/')).then((r) => r.arrayBuffer());
+  const bytes = globalThis.__files ? globalThis.__files('motion.wasm') : await fetchMotionWasm(wasmUrl);
   const made = await WebAssembly.instantiate(bytes, {});
   const w = (made.instance ?? made).exports;
   const enc = new TextEncoder();

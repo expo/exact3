@@ -111,6 +111,7 @@ internal class ExactFieldHost(
         var acceptsSubmit: Boolean = false
         var isDisabled: Boolean = false
         var isReadonly: Boolean = false
+        var isMultiline: Boolean = false
         var changeOnlyMode: Boolean = false
         var isSecure: Boolean = false
         var suppressWatch: Boolean = false
@@ -211,12 +212,16 @@ internal class ExactFieldHost(
                     if (testId.isNotEmpty()) info.viewIdResourceName = "$packageName:id/$testId"
                 }
             }
-            // Apply single-line BEFORE password/inputType configuration (`LLP 1246.000` D4).
-            isSingleLine = true
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((10 * density).roundToInt(), 0, (10 * density).roundToInt(), 0)
+            // Apply single/multiline geometry BEFORE password/inputType configuration (`LLP 1246.000` D4, `LLP 1245.000` S2).
+            val multiline = node.isFieldMultiline
+            isSingleLine = !multiline
+            gravity = if (multiline) Gravity.TOP or Gravity.START else Gravity.CENTER_VERTICAL
+            val padH = (10 * density).roundToInt()
+            val padV = if (multiline) (8 * density).roundToInt() else 0
+            setPadding(padH, padV, padH, padV)
         }
         val binding = FieldBinding(edit, edit.keyListener)
+        binding.isMultiline = node.isFieldMultiline
         binding.generation = node.generation
         binding.lastAppliedEngineText = node.text
         binding.lastDispatchedText = node.text
@@ -484,12 +489,24 @@ internal class ExactFieldHost(
         val edit = binding.view
         val disabled = node.isDisabled
         val readonly = node.isReadonlyField
-        val acceptsSubmit = node.acceptsSubmit
+        val multiline = node.isFieldMultiline
+        val acceptsSubmit = node.acceptsSubmit && !multiline
         val policy = (node.flags and FLAG_FIELD_POLICY) != 0
         val hasInput = (node.flags and FLAG_FIELD_INPUT) != 0
         val hasChange = (node.flags and FLAG_FIELD_CHANGE) != 0
         binding.changeOnlyMode = policy && !hasInput && hasChange
         binding.acceptsSubmit = acceptsSubmit
+
+        val multilineChanged = binding.isMultiline != multiline
+        if (forceApply || multilineChanged) {
+            binding.isMultiline = multiline
+            edit.isSingleLine = !multiline
+            edit.gravity = if (multiline) Gravity.TOP or Gravity.START else Gravity.CENTER_VERTICAL
+            val density = context.resources.displayMetrics.density
+            val padH = (10 * density).roundToInt()
+            val padV = if (multiline) (8 * density).roundToInt() else 0
+            edit.setPadding(padH, padV, padH, padV)
+        }
 
         if (forceApply || binding.isDisabled != disabled) {
             binding.isDisabled = disabled
@@ -511,7 +528,7 @@ internal class ExactFieldHost(
 
         val hints = if (node.hasFieldHints) node.fieldHints else 0
         val nextSecure = node.hasFieldHints && (hints and SECURE_BIT) != 0
-        val hintsChanged = forceApply || binding.hasHints != node.hasFieldHints || binding.fieldHints != hints
+        val hintsChanged = forceApply || multilineChanged || binding.hasHints != node.hasFieldHints || binding.fieldHints != hints
         if (hintsChanged) {
             val secureChanged = binding.isSecure != nextSecure
             binding.hasHints = node.hasFieldHints
@@ -567,6 +584,9 @@ internal class ExactFieldHost(
             }
             if (corrOff || spellOff) {
                 inputType = inputType or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            }
+            if (binding.isMultiline) {
+                inputType = inputType or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             }
         }
 

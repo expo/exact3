@@ -216,3 +216,42 @@ fn node_record_keeps_its_wire_layout() {
     assert_eq!(std::mem::offset_of!(Node, flags), 12);
     assert_eq!(std::mem::offset_of!(Node, children_count), 36);
 }
+
+#[test]
+fn field_multiline_flag_projects_for_textarea_only_and_refuses_seed() {
+    assert_eq!(flag::FIELDMULTILINE, 1 << 19);
+    assert_eq!(flag::FIELDMULTILINE & flag::LAYOUTRTL, 0);
+    assert!(SWIFT.contains("static let fieldMultiline: UInt32 = 1 << 19"));
+
+    let plan = contract::compile(
+        r#"component App
+  state a = ""
+  state b = ""
+  view
+    column
+      input value=a aria-label="Single" testId="single"
+      textarea value=b aria-label="Multi" testId="multi"
+"#,
+    )
+    .unwrap();
+    let kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    let tables = walk(&kernel, &Facts::default()).unwrap();
+    let fields: Vec<&Node> =
+        tables.items.iter().map(|i| &i.node).filter(|n| n.kind == Kind::Field as u32).collect();
+    assert_eq!(fields.len(), 2);
+    let multiline_count = fields.iter().filter(|n| n.flags & flag::FIELDMULTILINE != 0).count();
+    assert_eq!(
+        multiline_count, 1,
+        "exactly the textarea field must set flag::FIELDMULTILINE (input must keep it clear)"
+    );
+    let check_distinct = |nodes: &[&Node]| {
+        nodes.iter().filter(|n| n.flags & flag::FIELDMULTILINE != 0).count() == 1
+            && nodes.iter().filter(|n| n.flags & flag::FIELDMULTILINE == 0).count() == 1
+    };
+    assert!(check_distinct(&fields));
+    // W1 negative control: stripping FIELDMULTILINE fails the invariant.
+    let stripped: Vec<Node> =
+        fields.iter().map(|n| Node { flags: n.flags & !flag::FIELDMULTILINE, ..**n }).collect();
+    let refs: Vec<&Node> = stripped.iter().collect();
+    assert!(!check_distinct(&refs));
+}

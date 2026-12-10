@@ -17,7 +17,6 @@ paths = [
     "engine/core-products",
     "engine/core-regions",
     "engine/core-route",
-    "engine/host",
     "forma",
     "kernel",
     "layout/api",

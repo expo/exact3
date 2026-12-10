@@ -1,6 +1,6 @@
 //! A scheduled pass has the same publication bytes as an unconditional pass.
 #[allow(dead_code)]
-#[path = "../../engine/host/tests/support/receipt_reference.rs"]
+#[path = "support/receipt_reference.rs"]
 mod reference;
 use exact_kernel::{Kernel, NodeType, Offer, Op, PropId};
 use exact_scene::{Acknowledgement, Facts, Producer};

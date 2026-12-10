@@ -1,5 +1,66 @@
 import UIKit
 
+/// Shared controlled-input surface implemented by `UITextField` and `SceneTextArea` (`UITextView`)
+/// so IME composition guards, controlled-value sync, styling, and input/change/blur posting obey
+/// one semantics (`LLP 1245.000` S2, `P11`).
+@MainActor
+protocol TextInputView: UIView, UITextInput {
+  var textInputText: String { get set }
+  var textInputIsEditing: Bool { get }
+  func textInputApplyStyle(
+    font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
+  )
+  func textInputSetPlaceholder(_ text: String, colour: UIColor?)
+  func textInputApplyTraits(
+    _ cap: UITextAutocapitalizationType, _ inputView: UIView?, _ kb: UIKeyboardType,
+    _ ret: UIReturnKeyType, _ content: UITextContentType?, _ corr: UITextAutocorrectionType,
+    _ spell: UITextSpellCheckingType, _ secure: Bool
+  ) -> Bool
+  func textInputApplyEnabled(_ enabled: Bool, editable: Bool, readonly: Bool)
+  func textInputRetireDelegate()
+}
+extension UITextField: TextInputView {
+  var textInputText: String {
+    get { text ?? "" }
+    set { text = newValue }
+  }
+  var textInputIsEditing: Bool { isEditing }
+  func textInputApplyStyle(
+    font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
+  ) {
+    (adjustsFontForContentSizeCategory, self.font, textColor) = (adjustsFont, font, color)
+    if let alignment { textAlignment = alignment }
+  }
+  func textInputSetPlaceholder(_ value: String, colour: UIColor?) {
+    (attributedPlaceholder, placeholder) = (nil, value)
+    if let colour {
+      attributedPlaceholder = NSAttributedString(
+        string: value, attributes: [.foregroundColor: colour])
+    }
+  }
+  func textInputApplyTraits(
+    _ cap: UITextAutocapitalizationType, _ inputView: UIView?, _ kb: UIKeyboardType,
+    _ ret: UIReturnKeyType, _ content: UITextContentType?, _ corr: UITextAutocorrectionType,
+    _ spell: UITextSpellCheckingType, _ secure: Bool
+  ) -> Bool {
+    let changed =
+      isFirstResponder
+      && (textContentType != content || isSecureTextEntry != secure || keyboardType != kb
+        || returnKeyType != ret || autocapitalizationType != cap || autocorrectionType != corr
+        || spellCheckingType != spell)
+    (autocapitalizationType, self.inputView, keyboardType, returnKeyType, textContentType) = (
+      cap, inputView, kb, ret, content
+    )
+    (autocorrectionType, spellCheckingType, isSecureTextEntry) = (corr, spell, secure)
+    return changed
+  }
+  func textInputApplyEnabled(_ enabled: Bool, editable: Bool, readonly _: Bool) {
+    let fieldOn = enabled && editable
+    if isUserInteractionEnabled != fieldOn { isUserInteractionEnabled = fieldOn }
+  }
+  func textInputRetireDelegate() { delegate = nil }
+}
+
 #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
   struct FieldChangeDraft {
     let original: String?
@@ -23,6 +84,26 @@ extension SessionView {
   func fieldCompletionInputsDrained<T>(_ remaining: T) {}
   @inline(__always)
   func fieldCompletionInputSettled<T>(_ id: T) {}
+  @inline(__always) func textInputListensFocus<T>(_ flags: T, _ kind: SceneNativeEvent) -> Bool {
+    true
+  }
+  @inline(__always) func textInputReadsValue<T>(_ flags: T) -> Bool { true }
+  @inline(__always) func textInputPermitsPolicyEdit<T>(_ flags: T) -> Bool { true }
+  @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }
+  @inline(__always) func beginTextInputChange<T>(_ id: T, _ input: TextInputView) {}
+  @inline(__always) func finishTextInputChange<T>(_ id: T, _ input: TextInputView) {}
+  @inline(__always) func recordTextInputChangeDraft<T>(
+    _ id: T, _ input: TextInputView, _ target: ExactSceneTarget, _ flags: UInt32
+  ) {}
+  @inline(__always) func clearTextInputChange<T>(_ id: T) {}
+  @inline(__always) func textInputChangeDraftPending<T>(_ id: T) -> Bool { false }
+  @inline(__always) func textInputFocus<T>(_ input: T, _ kind: SceneNativeEvent) {}
+  @inline(__always) func clearTextInputHeldKeys<T>(_ id: T) {}
+  @inline(__always) func clearTextInputPrivateCapture<T>(_ id: T) {}
+  @inline(__always) func recordTextInputSink<T>(_ target: T) {}
+  @inline(__always) func applyTextInputHints<T>(_ id: T, _ input: TextInputView) -> Bool { false }
+  @inline(__always) func textInputAlignmentFor<T>(_ id: T) -> NSTextAlignment? { nil }
+  @inline(__always) func applyTextInputDirection<T>(_ id: T, _ input: TextInputView) {}
 }
 extension SessionView: UITextFieldDelegate {
   #if CANVAS_FIELD_EVENTS || FIELD_KEYS || (FIELD_CHANGE && CAPTURED_SHOWN)
@@ -63,6 +144,14 @@ extension SessionView: UITextFieldDelegate {
         if node.flags & SceneFlag.fieldPolicy != 0 && node.flags & listener == 0 { return }
       #endif
       if let target = snapshot.nativeTarget(id) { nativeInput(target, kind) }
+    }
+    func textInputFocus(_ input: TextInputView, _ kind: SceneNativeEvent) {
+      let id = UInt32(clamping: input.tag)
+      guard views[id] === input, let snapshot, let node = snapshot.node(id),
+        !snapshot.inert(id), node.flags & SceneFlag.disabled == 0,
+        textInputListensFocus(node.flags, kind), let target = snapshot.nativeTarget(id)
+      else { return }
+      nativeInput(target, kind)
     }
   #endif
   func installField(_ field: UITextField) {
@@ -113,12 +202,65 @@ extension SessionView: UITextFieldDelegate {
         retainCompositionCapture(id, capture)
       }
     }
+    func beginTextInputChange(_ id: UInt32, _ input: TextInputView) {
+      guard views[id] === input, let node = snapshot?.node(id),
+        node.flags & SceneFlag.fieldChange != 0, node.flags & SceneFlag.fieldInput == 0
+      else { return }
+      changeDrafts[id] = FieldChangeDraft(original: readTextInput(id, input), owner: nil)
+    }
+    func finishTextInputChange(_ id: UInt32, _ input: TextInputView) {
+      guard views[id] === input, let draft = changeDrafts.removeValue(forKey: id),
+        let owner = draft.owner
+      else { return }
+      let value = readTextInput(id, input)
+      if draft.original?.utf8.elementsEqual(value.utf8) == true {
+        settleFields()
+        return
+      }
+      dirtyFields[id] = value
+      deliverText(owner, value, capture: draft.capture)
+    }
+    func recordTextInputChangeDraft(
+      _ id: UInt32, _ input: TextInputView, _ target: ExactSceneTarget, _ flags: UInt32
+    ) {
+      guard let snapshot, flags & SceneFlag.fieldChange != 0 else { return }
+      if let atAssignment = composingFields[id]?.atAssignment {
+        if atAssignment.utf8.elementsEqual(readTextInput(id, input).utf8) {
+          if input.markedTextRange == nil { textInputDidChangeSelection(input) }
+          return
+        }
+        composingFields[id] = nil
+      }
+      if !input.textInputIsEditing, let owner = snapshot.shown(target) {
+        let value = readTextInput(id, input)
+        _ = changeDrafts.removeValue(forKey: id)
+        dirtyFields[id] = value
+        deliverText(owner, value, capture: FieldCapture())
+      } else if changeDrafts[id]?.owner == nil, let owner = snapshot.shown(target) {
+        changeDrafts[id] = FieldChangeDraft(
+          original: changeDrafts[id]?.original ?? fieldValues[id], owner: owner)
+      }
+    }
+    func clearTextInputChange(_ id: UInt32) { changeDrafts[id] = nil }
+    func textInputChangeDraftPending(_ id: UInt32) -> Bool { changeDrafts[id]?.owner != nil }
   #endif
   #if FIELD_POLICY
     private func permitsEdit(_ flags: UInt32) -> Bool {
       if flags & SceneFlag.fieldPolicy == 0 { return true }
       return flags & SceneFlag.fieldReadonly == 0
         && flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
+    }
+    func textInputListensFocus(_ flags: UInt32, _ kind: SceneNativeEvent) -> Bool {
+      flags & SceneFlag.fieldPolicy == 0
+        || flags & (kind == .focus ? SceneFlag.fieldFocus : SceneFlag.fieldBlur) != 0
+    }
+    func textInputReadsValue(_ flags: UInt32) -> Bool {
+      flags & SceneFlag.fieldPolicy == 0
+        || flags & (SceneFlag.fieldLiteral | SceneFlag.fieldComputed) != 0
+    }
+    func textInputPermitsPolicyEdit(_ flags: UInt32) -> Bool { permitsEdit(flags) }
+    func textInputIsChangeOnly(_ flags: UInt32) -> Bool {
+      flags & SceneFlag.fieldPolicy != 0 && flags & SceneFlag.fieldInput == 0
     }
     func permitsFieldEdit(_ field: UITextField, continuingComposition: Bool = false) -> Bool {
       let id = UInt32(clamping: field.tag)
@@ -151,10 +293,136 @@ extension SessionView: UITextFieldDelegate {
     if field.isSecureTextEntry { field.text = nil }
   }
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {
-    guard let field = view as? UITextField else { return }
-    let composing = field.markedTextRange != nil
-    retireField(id, field)
-    if !composing { field.text = nil }
+    if let field = view as? UITextField {
+      let composing = field.markedTextRange != nil
+      retireField(id, field)
+      if !composing { field.text = nil }
+    } else if let input = view as? TextInputView {
+      let composing = input.markedTextRange != nil
+      retireTextInput(id, input)
+      if !composing { input.textInputText = "" }
+    }
+  }
+  func retireTextInput(_ id: UInt32, _ input: TextInputView) {
+    (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
+    clearTextInputChange(id)
+    clearTextInputHeldKeys(id)
+    clearTextInputPrivateCapture(id)
+    if input.isSecureTextEntry == true { input.textInputText = "" }
+  }
+  func readTextInput(_ id: UInt32, _ input: TextInputView) -> String {
+    worked("field-read", id)
+    return input.textInputText
+  }
+  func writeTextInput(_ id: UInt32, _ input: TextInputView, _ live: String, _ value: String) {
+    guard live != value else { return }
+    worked("field-write", id)
+    input.textInputText = value
+    clearTextInputPrivateCapture(id)
+  }
+  func textInputPermitsEdit(_ input: TextInputView, continuingComposition: Bool = false) -> Bool {
+    let id = UInt32(clamping: input.tag)
+    guard views[id] === input, let snapshot, let node = snapshot.node(id),
+      !snapshot.inert(id), node.flags & SceneFlag.disabled == 0,
+      node.flags & SceneFlag.editable != 0
+    else { return false }
+    return (continuingComposition && input.markedTextRange != nil)
+      || textInputPermitsPolicyEdit(node.flags)
+  }
+  func textInputDidBegin(_ input: TextInputView) {
+    beginTextInputChange(UInt32(clamping: input.tag), input)
+    textInputFocus(input, .focus)
+  }
+  func textInputDidEnd(_ input: TextInputView) {
+    let id = UInt32(clamping: input.tag)
+    finishTextInputChange(id, input)
+    clearTextInputHeldKeys(id)
+    textInputFocus(input, .blur)
+  }
+  func textInputDidChangeSelection(_ input: TextInputView) {
+    let id = UInt32(clamping: input.tag)
+    guard composingFields[id] != nil, views[id] === input, input.markedTextRange == nil else {
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.views[id] === input, input.markedTextRange == nil,
+        let composition = self.composingFields.removeValue(forKey: id)
+      else { return }
+      self.settleTextInputComposition(id, composition)
+    }
+  }
+  private func settleTextInputComposition(_ id: UInt32, _ composition: FieldComposition) {
+    if dirtyFields[id] == nil { dirtyFields[id] = .some(composition.settlementText) }
+    settleFields()
+  }
+  func textInputFace(_ id: UInt32, _ input: TextInputView, _ node: ExactSceneNode) {
+    guard let snapshot else { return }
+    if applyTextInputHints(id, input) { input.reloadInputViews() }
+    let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
+    input.textInputApplyStyle(
+      font: platformFont(id), adjustsFont: snapshot.font(id) == nil,
+      color: ink.map { packedControlColour($0.light, $0.dark) } ?? .label,
+      alignment: textInputAlignmentFor(id))
+    applyTextInputDirection(id, input)
+    guard textInputReadsValue(node.flags) else { return }
+    let value = snapshot.text(id)
+    guard fieldValues[id]?.utf8.elementsEqual(value.utf8) != true else { return }
+    fieldValues[id] = value
+    if input.markedTextRange != nil {
+      if composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true {
+        composingFields[id, default: FieldComposition()].atAssignment = readTextInput(id, input)
+      }
+      discardFieldDraft(id, retainingCapture: false)
+      return
+    }
+    discardFieldDraft(id, retainingCapture: false)
+    if dirtyFields[id] != nil {
+      dirtyFields[id] = .some(nil)
+      return
+    }
+    writeTextInput(id, input, readTextInput(id, input), value)
+  }
+  func textInputDidEdit(_ input: TextInputView) {
+    let id = UInt32(clamping: input.tag)
+    guard let snapshot, views[id] === input, let n = snapshot.node(id) else { return }
+    let allowed =
+      !snapshot.inert(id) && n.flags & SceneFlag.disabled == 0 && n.flags & SceneFlag.editable != 0
+      && textInputPermitsPolicyEdit(n.flags)
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: id, generation: n.generation)
+    guard let session else {
+      if allowed { recordTextInputSink(target) }
+      return
+    }
+    if allowed && textInputIsChangeOnly(n.flags) {
+      recordTextInputChangeDraft(id, input, target, n.flags)
+      return
+    }
+    worked("field-edit-read", id)
+    let (marked, delivered, capture) = (
+      input.markedTextRange != nil, input.textInputText, FieldCapture()
+    )
+    if marked || composingFields[id] != nil {
+      let repeated = composingFields[id]?.settlementText?.utf8.elementsEqual(delivered.utf8) == true
+      if !repeated { composingFields[id] = fieldComposition(delivered, capture) }
+      if !marked { textInputDidChangeSelection(input) }
+      if repeated { return }
+    }
+    if !marked || fieldValues[id] != nil { dirtyFields[id] = delivered }
+    guard allowed else { return settleFields() }
+    recordTextInputSink(target)
+    deliverFieldInput(session, target, delivered, capture)
+  }
+  private func settleTextInput(_ id: UInt32, _ input: TextInputView, _ delivered: String?) {
+    if input.markedTextRange != nil {
+      if delivered != nil { dirtyFields[id] = nil }
+      return
+    }
+    guard !textInputChangeDraftPending(id) else { return }
+    dirtyFields[id] = nil
+    guard let value = fieldValues[id] else { return }
+    let live = readTextInput(id, input)
+    if delivered?.utf8.elementsEqual(live.utf8) != false { writeTextInput(id, input, live, value) }
   }
   private func readField(_ id: UInt32, _ field: UITextField) -> String {
     worked("field-read", id)
@@ -194,7 +462,10 @@ extension SessionView: UITextFieldDelegate {
   }
   private func settleField(_ id: UInt32, _ delivered: String?) {
     worked("field-settle", id)
-    guard let field = views[id] as? UITextField else { return }
+    guard let field = views[id] as? UITextField else {
+      if let input = views[id] as? TextInputView { settleTextInput(id, input, delivered) }
+      return
+    }
     if field.markedTextRange != nil {
       if delivered != nil { dirtyFields[id] = nil }
       return
@@ -234,9 +505,11 @@ extension SessionView: UITextFieldDelegate {
     false
   }
   func fieldFace(_ id: UInt32) {
-    guard let snapshot = snapshot, let node = snapshot.node(id),
-      let field = views[id] as? UITextField
-    else { return }
+    guard let snapshot = snapshot, let node = snapshot.node(id) else { return }
+    guard let field = views[id] as? UITextField else {
+      if let input = views[id] as? TextInputView { textInputFace(id, input, node) }
+      return
+    }
     var traitsChanged = false
     #if NATIVE_HINTS
       if let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) {

@@ -246,7 +246,6 @@ fn llp1230_shipping_product_graphs_are_runner_free() {
     // Unconditional `exact-runner` normal-edge denial across shipping native hosts & link.
     for pkg in [
         "exact-core-link",
-        "exact-engine-host",
         "exact-core-engine",
         "exact-apple-session",
         "exact-android",
@@ -268,7 +267,6 @@ fn llp1230_shipping_product_graphs_are_runner_free() {
         "exact-plan",
         "exact-core-eval",
         "exact-core-plan",
-        "exact-engine-host",
         "exact-core-engine",
     ] {
         assert_denied(root, pkg, &no_std_denied, Some("--cfg exact_core_no_std"));
@@ -283,6 +281,11 @@ fn llp1230_shipping_product_graphs_are_runner_free() {
     assert!(
         !ws.join("vendor/taffy").exists(),
         "vendor/taffy/ directory must stay deleted"
+    );
+    // Verify `engine/host/` is completely deleted (retired legacy Kernel host bridge).
+    assert!(
+        !ws.join("engine/host").exists(),
+        "engine/host/ directory must stay deleted"
     );
     let root_lock = fs::read_to_string(ws.join("Cargo.lock")).unwrap();
     assert!(
@@ -336,8 +339,6 @@ fn llp1230_core_graph_checks_under_exact_core_no_std() {
             "exact-core-eval",
             "-p",
             "exact-core-plan",
-            "-p",
-            "exact-engine-host",
             "-p",
             "exact-core-engine",
         ]);

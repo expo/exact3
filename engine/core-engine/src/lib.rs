@@ -47,7 +47,7 @@ pub mod style_snapshot;
 pub use style_snapshot::{
     project_static_kernel, project_static_snapshot, project_static_snapshot_at,
     project_static_snapshot_indexed, DevStyleSnapshot, PlanIndex, SsrCollection, SsrCollectionRow,
-    SsrEvalOutcome, SsrInstanceStep,
+    SsrEvalOutcome, SsrInstanceStep, SsrNode, SsrViewId,
 };
 #[cfg(all(
     feature = "development",

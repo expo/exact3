@@ -297,6 +297,9 @@ pub(crate) fn record_node<S: Sink>(
     {
         flags |= flag::LAYOUTRTL;
     }
+    if kind == Kind::Field && props.str(PropId::SemanticTag) == Some("textarea") {
+        flags |= flag::FIELDMULTILINE;
+    }
     let role = props.str(PropId::AccessibilityRole).map(Role::authored).transpose()?.flatten();
     #[cfg(exact_native)]
     let role = role.or_else(|| props.link().map(|_| Role::Link));

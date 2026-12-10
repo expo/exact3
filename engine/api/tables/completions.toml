@@ -228,7 +228,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "scroll observation"
-evidence = "engine/host/src/lib.rs: Host::observed; apple/src/inputs.rs"
+evidence = "engine/core-engine/src/submit.rs; apple/src/inputs.rs"
 scope = "Scroll observation checks session, UI generation, displayed revision and current node generation."
 finding = []
 
@@ -243,7 +243,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "captured shown and legacy shown"
-evidence = "engine/core-engine/src/submit.rs: queue_shown; engine/host/src/lib.rs: Host::shown; apple/inputs/captured.rs: post_shown; apple/images/src/scene_bridge.rs: dispatch_shown"
+evidence = "engine/core-engine/src/submit.rs: queue_shown; apple/inputs/captured.rs: post_shown; apple/images/src/scene_bridge.rs: dispatch_shown"
 scope = "The interim captured door compares the session and construction before checking the displayed revision and node generations. The selected Apple publisher holds the construction with the snapshot. The core and image companion compare the construction and resolve against the issuing publication and live node. Node generation is not construction generation."
 finding = []
 
@@ -272,7 +272,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "interface"
 interim = "value observation"
-evidence = "engine/host/src/lib.rs: Host::observed"
+evidence = "engine/core-engine/src/submit.rs"
 scope = "The typed observation entry accepts value and composition, converts completed navigation to Back and validates focus without dispatching a handler. No platform host currently posts these kinds; Apple text posts Shown(Text)."
 finding = []
 
@@ -388,7 +388,7 @@ compares = { session = false, generation = true, owner = true }
 in_turn = "queued"
 status = "interface"
 interim = "shown"
-evidence = "engine/host/src/lib.rs: Host::shown"
+evidence = "engine/core-engine/src/submit.rs: queue_shown"
 scope = "A browser can address displayed input with this record, but its current JS host does not drive the Rust engine. Observer subscriptions and arbitrary DOM events have no entry."
 finding = ["shown-session"]
 

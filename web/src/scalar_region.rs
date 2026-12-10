@@ -1,6 +1,7 @@
 //! A scalar region has no structural dependency on a write it can make.
 use super::*;
-use exact_kernel::{PropId, ViewId};
+use exact_core_engine::SsrViewId;
+use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, EventKind, NodesId, SlotsId};
 
 fn reads_frame(op: &exact_plan::bytecode::Instruction) -> bool {
@@ -10,14 +11,14 @@ fn reads_frame(op: &exact_plan::bytecode::Instruction) -> bool {
     )
 }
 
-fn visible(runner: &DevStyleSnapshot) -> Vec<ViewId> {
-    let mut pending = runner.kernel().roots().to_vec();
+fn visible(runner: &DevStyleSnapshot) -> Vec<SsrViewId> {
+    let mut pending = runner.roots();
     let mut nodes = vec![];
     while let Some(id) = pending.pop() {
         if runner.inactive(id) {
             continue;
         }
-        let n = runner.kernel().node(id).unwrap();
+        let n = runner.view_node(id).unwrap();
         pending.extend(n.child_nodes().map(|c| c.id));
         nodes.push(id);
     }
@@ -51,8 +52,7 @@ pub(super) fn script(
                     plan,
                     site,
                     runner
-                        .kernel()
-                        .node(view)
+                        .view_node(view)
                         .unwrap()
                         .props
                         .str(PropId::Href)

@@ -48,7 +48,6 @@ paths = [
   "engine/core-regions/Cargo.toml",
   "engine/core-route/Cargo.toml",
   "engine/core/Cargo.toml",
-  "engine/host/Cargo.toml",
   "engine/origin/development/Cargo.toml",
   "engine/partition-writer/Cargo.toml",
   "engine/stdlib/Cargo.toml",
