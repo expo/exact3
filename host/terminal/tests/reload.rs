@@ -374,21 +374,21 @@ fn inline_reload_preserves_scrollback_no_spurious_fullscreen_call_and_arms_new_b
     );
 
     let mut inline = Inline::new(host.image_protocol);
-    let mut parser = vt100::Parser::new(14, 60, 200);
+    let mut parser = vt100::Parser::new(14.try_into().unwrap(), 60.try_into().unwrap(), 200);
     let read_all = |p: &mut vt100::Parser| -> String {
         let mut lines = Vec::new();
         let max_scroll = {
-            p.set_scrollback(usize::MAX);
+            p.screen_mut().set_scrollback(usize::MAX);
             let s = p.screen().scrollback();
-            p.set_scrollback(0);
+            p.screen_mut().set_scrollback(0);
             s
         };
         if max_scroll > 0 {
-            p.set_scrollback(max_scroll);
+            p.screen_mut().set_scrollback(max_scroll);
             for r in 0..max_scroll.min(200) {
                 lines.push(p.screen().contents_between(r as u16, 0, r as u16, 60));
             }
-            p.set_scrollback(0);
+            p.screen_mut().set_scrollback(0);
         }
         lines.push(p.screen().contents());
         lines.join("\n")

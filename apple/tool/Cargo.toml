@@ -43,7 +43,7 @@ exact-core-layout = { path = "../../engine/core-layout" }
 exact-apple-session = { path = ".." }
 exact-apple-images = { path = "../images" }
 exact-apple-images-shown = { path = "../images-shown" }
-png = "0.17"
+png = "0.18"
 ring = "0.17"
 tempfile = "3"
 exact-engine-slice = { path = "../../engine/slice" }

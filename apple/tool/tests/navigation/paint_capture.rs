@@ -146,7 +146,7 @@ impl Screenshot {
     pub(super) fn open(path: &Path) -> Self {
         let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));
         let mut reader = decoder.read_info().unwrap();
-        let mut pixels = vec![0; reader.output_buffer_size()];
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut pixels).unwrap();
         let channels = match info.color_type {
             png::ColorType::Rgb => 3,

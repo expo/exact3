@@ -601,7 +601,17 @@ pub fn example(name: &str) -> PathBuf {
         .parent()
         .unwrap()
         .to_path_buf();
-    let path = deps.parent().unwrap().join("examples").join(name);
+    let profile = if deps.ends_with("out")
+        && deps
+            .ancestors()
+            .nth(3)
+            .is_some_and(|p| p.ends_with("build"))
+    {
+        deps.ancestors().nth(4).unwrap()
+    } else {
+        deps.parent().unwrap()
+    };
+    let path = profile.join("examples").join(name);
     assert!(
         path.exists(),
         "{} is not built; fix: run `cargo test -p exact-game-native`, which builds the examples",

@@ -1,3 +1,5 @@
+import { assertBunVersion } from '../web/bun-pin.mjs';
+assertBunVersion();
 // Single-command resident control client for `/tune/` endpoints (LLP 1183.015 Rank #4).
 // Usage: `bun game/dev/control.mjs --url http://127.0.0.1:8000 [--token TOK] <status|describe|changed|set|revert|save|command|watch> [args...]`
 

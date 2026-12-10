@@ -1,4 +1,8 @@
-check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test selection_parity && cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --test baked_warnings -- --include-ignored"
+check = """
+set -e
+cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test selection_parity
+cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --test baked_warnings -- --include-ignored
+"""
 builds = "Runs normal-build golden Selection parity across all nine game render and environment crates, compiles all nine crates plus Storm and Plant Life under --cfg exact_baked_shaders -D warnings, links a no-wgpu release probe binary, scans its pre-strip link map, all nine .rlib object archives, and the probe executable for forbidden WGSL/naga markers, and verifies baked-mode Selection parity against golden_selections.txt."
 exclusive = ["build-directory"]
 gate = false

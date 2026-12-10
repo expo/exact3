@@ -323,4 +323,33 @@ mod tests {
         assert_eq!(inbox.try_push(3, "after-close".into()), PostStatus::Closed);
         assert_eq!(inbox.occupied(), 0);
     }
+
+    /// Regression (LLP 1239): only the `close(...)` lifecycle adapter (`nativeDestroy`)
+    /// may close `activity.posts`; `stamp(...)` (`nativeStart`/`nativeResume`/`nativeWindowFocus`)
+    /// must never close `activity.posts` on startup or focus changes.
+    #[test]
+    fn android_stamp_adapter_never_closes_post_inbox() {
+        let src = include_str!("android.rs");
+        let stamp_start = src
+            .find("($name:ident, stamp(")
+            .expect("stamp macro arm in android.rs");
+        let close_start = src
+            .find("($name:ident, close(")
+            .expect("close macro arm in android.rs");
+        assert!(stamp_start < close_start);
+        let stamp_arm = &src[stamp_start..close_start];
+        assert!(
+            !stamp_arm.contains("posts.close()"),
+            "stamp(...) lifecycle arm must not close PostInbox; only close(...) / nativeDestroy may"
+        );
+        let close_end = src[close_start..]
+            .find("($name:ident, event(")
+            .map(|rel| close_start + rel)
+            .unwrap_or(src.len());
+        let close_arm = &src[close_start..close_end];
+        assert!(
+            close_arm.contains("posts.close()"),
+            "close(...) / nativeDestroy arm must close PostInbox"
+        );
+    }
 }

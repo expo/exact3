@@ -615,7 +615,14 @@ fn prepared() -> &'static (PathBuf, Value) {
             assert!(built.success(), "`cargo build -p exact-cli --bins` failed");
         }
         let deps = std::env::current_exe().expect("the test's own path");
-        let profile = deps.parent().unwrap().parent().unwrap();
+        let dir = deps.parent().unwrap();
+        let profile = if dir.ends_with("out")
+            && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build"))
+        {
+            dir.ancestors().nth(4).unwrap()
+        } else {
+            dir.parent().unwrap()
+        };
         let dir = profile.join(format!("session-cli-{}", std::process::id()));
         if dir.exists() {
             std::fs::remove_dir_all(&dir).unwrap();

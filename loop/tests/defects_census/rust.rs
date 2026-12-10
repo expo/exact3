@@ -95,7 +95,11 @@ pub fn orphans<'a>(
             rust_sources.insert(path, parsed);
             continue;
         }
-        let Some((directory, file)) = path.split_once("/tests/") else { continue };
+        let Some((directory, file)) = path.split_once("/tests/") else {
+            // Keep listed non-test module sources reachable from `*/src/lib.rs` walks.
+            rust_sources.insert(path, parsed);
+            continue;
+        };
         for name in &parsed.ignored {
             tests.insert(
                 format!("{path}#{name}"),
@@ -144,7 +148,7 @@ pub fn orphans<'a>(
     });
     while let Some((directory, package, target, path, scope, module_dir)) = targets.pop() {
         let Some(parsed) = rust_sources.get(path.as_str()) else { continue };
-        if !visited.insert((directory, target.clone(), path.clone())) {
+        if !visited.insert((directory, target.clone(), path.clone(), scope.clone())) {
             continue;
         }
         let parent = path.rsplit_once('/').unwrap().0;

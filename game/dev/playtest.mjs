@@ -7,8 +7,11 @@
 // Live dev-host mode (freezes/steps a live browser via game/dev/serve.mjs `/tune/playtest`):
 //   bun game/dev/playtest.mjs --url http://127.0.0.1:8000 [--token TOK] <op> [args...]
 
+import { assertBunVersion } from '../web/bun-pin.mjs';
 import { readFileSync } from 'node:fs';
 import { callControl } from './control.mjs';
+
+assertBunVersion();
 
 const LIVE_SUPPORTED_OPS = new Set(['clock', 'step', 'observe', 'input', 'checkpoint', 'restore', 'batch']);
 

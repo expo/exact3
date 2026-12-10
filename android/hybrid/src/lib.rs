@@ -10,9 +10,7 @@ use exact_engine_api::{
     Acknowledgement, Engine, Event, FailureKind, Measurement, Metrics, Reply, SafeAreaInsets,
     ScrollMotion, StyledPlatform, Verdict, Viewport,
 };
-use exact_loader::{Exchange, Loader, Request, Transport};
-use exact_plan::launch_set::LaunchSet;
-use exact_plan::Plan;
+use exact_loader::Loader;
 use exact_scene::text::AxisOffer;
 #[cfg(exact_native)]
 use exact_scene::Gesture;
@@ -26,11 +24,12 @@ use exact_scene::{Effect, FieldHints};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 mod core_engine;
 pub mod entries_delta;
 pub mod gestures;
+pub mod http;
 #[cfg(target_os = "android")]
 mod jni;
 #[cfg(exact_canvas_images)]
@@ -39,8 +38,14 @@ pub mod symbols;
 pub mod tier2_text;
 pub mod window;
 
-/// Maximum accepted HTTP response body size (16 MiB).
-pub const BODY_CEILING: usize = 16 * 1024 * 1024;
+pub(crate) use http::QueueTransport;
+pub use http::{
+    decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
+    launch_requests, launch_urls, preload_stands_in, PendingHttp,
+};
+
+/// Maximum accepted HTTP API response body size (1 MiB, aligned with Apple per `LLP 1172.000` E16 / `LLP 1240.001` D4).
+pub const BODY_CEILING: usize = 1_048_576;
 
 /// Maximum cached styled text measurement entries per session.
 const MEASURE_CACHE_CAP: usize = 4096;
@@ -164,121 +169,6 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
         map.insert(key, metrics);
         metrics
     }
-}
-
-/// Outbound HTTP request emitted by the engine loader for Android's transport, with the
-/// headers and body the source declares (a JSON body, an API's content type).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingHttp {
-    pub id: u64,
-    pub method: String,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-struct QueueTransport {
-    next_id: u64,
-    exchanges: BTreeMap<u64, Exchange>,
-    started: Vec<PendingHttp>,
-    aborted: Vec<u64>,
-}
-
-impl QueueTransport {
-    fn new() -> Self {
-        Self {
-            next_id: 1,
-            exchanges: BTreeMap::new(),
-            started: Vec::new(),
-            aborted: Vec::new(),
-        }
-    }
-}
-
-impl Transport for QueueTransport {
-    fn start(&mut self, exchange: Exchange, request: &Request) {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.exchanges.insert(id, exchange);
-        self.started.push(PendingHttp {
-            id,
-            method: request.method.clone(),
-            url: request.url.clone(),
-            headers: request.headers.clone(),
-            body: request.body.clone(),
-        });
-    }
-
-    fn abort(&mut self, exchange: &Exchange) {
-        let ticket = exchange.info().ticket;
-        if let Some((&id, _)) = self
-            .exchanges
-            .iter()
-            .find(|(_, ex)| ex.info().ticket == ticket)
-        {
-            self.exchanges.remove(&id);
-            self.aborted.push(id);
-        }
-    }
-}
-
-/// Frame requests for the Android transport in one buffer `ExactActivity` reads: a count,
-/// then per request its id, method, URL, headers and body, little-endian, strings and the
-/// body each prefixed with their byte length. A count or length past `u32` is refused by
-/// name, never truncated.
-pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String> {
-    fn framed(buf: &mut Vec<u8>, what: &str, len: usize) -> Result<(), String> {
-        let n = u32::try_from(len).map_err(|_| format!("http.frame-overflow: {what} is {len}"))?;
-        push_u32(buf, n);
-        Ok(())
-    }
-    let mut buf = Vec::new();
-    framed(&mut buf, "the request count", requests.len())?;
-    for r in requests {
-        push_u64(&mut buf, r.id);
-        for (what, text) in [("a method", &r.method), ("a URL", &r.url)] {
-            framed(&mut buf, what, text.len())?;
-            buf.extend_from_slice(text.as_bytes());
-        }
-        framed(&mut buf, "a header count", r.headers.len())?;
-        for (name, value) in &r.headers {
-            for text in [name, value] {
-                framed(&mut buf, "a header", text.len())?;
-                buf.extend_from_slice(text.as_bytes());
-            }
-        }
-        framed(&mut buf, "a body", r.body.len())?;
-        buf.extend_from_slice(&r.body);
-    }
-    Ok(buf)
-}
-
-/// Whether a bare preload stands in for a request: a GET whose only header is the
-/// `Accept: application/json` every Android request sends. `ExactActivity.dispatchHttp`
-/// reuses a preload under the same rule.
-pub fn preload_stands_in(method: &str, headers: &[(String, String)]) -> bool {
-    let accept = |(name, value): &(String, String)| {
-        name.eq_ignore_ascii_case("accept") && value == "application/json"
-    };
-    method.eq_ignore_ascii_case("GET") && headers.iter().all(accept)
-}
-
-/// Derive unconditional launch `GET` URLs directly from a compiled plan before boot. A
-/// request that declares other headers is left to the session, which sends it with them.
-pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
-    let Ok(plan) = Plan::decode(plan_bytes) else {
-        return Vec::new();
-    };
-    let set = LaunchSet::derive(&plan);
-    let mut out = Vec::new();
-    for row in &set.rows {
-        if let Some(req) = exact_loader::launch::resolve(&plan, row, url) {
-            if preload_stands_in(&req.method, &req.headers) && !out.contains(&req.url) {
-                out.push(req.url);
-            }
-        }
-    }
-    out
 }
 
 const MASK_GEOM: u8 = 1 << 0;
@@ -495,6 +385,11 @@ impl Session {
         std::mem::take(&mut self.transport.started)
     }
 
+    /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).
+    pub fn take_aborted_http(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.transport.aborted)
+    }
+
     /// Deliver an HTTP response for a previously issued request.
     pub fn complete_http(
         &mut self,
@@ -522,17 +417,24 @@ impl Session {
 
     /// Deliver an HTTP transport failure for a previously issued request.
     pub fn fail_http(&mut self, id: u64, now_ms: u64) -> bool {
+        self.fail_http_with(id, FailureKind::Network, "network error".into(), now_ms)
+    }
+
+    /// Deliver a typed HTTP transport failure (`Network`, `Refused`, or `Timeout`) with detail
+    /// (`LLP 1240.001` D4).
+    pub fn fail_http_with(
+        &mut self,
+        id: u64,
+        kind: FailureKind,
+        message: String,
+        now_ms: u64,
+    ) -> bool {
         let Some(exchange) = self.transport.exchanges.remove(&id) else {
             return false;
         };
-        let verdict = self.loader.complete(
-            &exchange,
-            Reply::Failed {
-                kind: FailureKind::Network,
-                message: "network error".into(),
-            },
-            now_ms,
-        );
+        let verdict = self
+            .loader
+            .complete(&exchange, Reply::Failed { kind, message }, now_ms);
         self.pump_loader(now_ms);
         matches!(verdict, Verdict::Queued | Verdict::Accepted)
     }

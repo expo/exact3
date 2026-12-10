@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Static publication server for `exact --static-web build` (LLP 1172.011, LLP 1239 D1).
+// Static publication server for `exact --static-web build` (LLP 1172.011, LLP 1241 D1).
 // Usage: bun web/serve/serve.mjs --publication <dir> [--port <n>] [--loopback|--lan]
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';

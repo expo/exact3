@@ -1,22 +1,13 @@
 package exact.android
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.BitmapShader
 import android.graphics.RenderNode
 import android.text.StaticLayout
-import android.util.LruCache
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 const val KIND_BOX = 0
 const val KIND_TEXT = 1
@@ -283,7 +274,11 @@ class SceneState {
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
                 if (old != null) {
                     if (old.imageUrl.isNotEmpty()) {
-                        imageNodesByUrl[old.imageUrl]?.remove(id)
+                        val set = imageNodesByUrl[old.imageUrl]
+                        if (set != null) {
+                            set.remove(id)
+                            if (set.isEmpty()) imageNodesByUrl.remove(old.imageUrl)
+                        }
                     }
                     recycleNode(old)
                 }
@@ -462,7 +457,13 @@ class SceneState {
             }
 
             if (oldUrl != node.imageUrl) {
-                if (oldUrl.isNotEmpty()) imageNodesByUrl[oldUrl]?.remove(id)
+                if (oldUrl.isNotEmpty()) {
+                    val set = imageNodesByUrl[oldUrl]
+                    if (set != null) {
+                        set.remove(id)
+                        if (set.isEmpty()) imageNodesByUrl.remove(oldUrl)
+                    }
+                }
                 if (node.imageUrl.isNotEmpty()) {
                     imageNodesByUrl.getOrPut(node.imageUrl) { HashSet() }.add(id)
                 }
@@ -903,92 +904,5 @@ class SceneState {
         }
         buf.get(utf8Scratch, 0, len)
         return String(utf8Scratch, 0, len, StandardCharsets.UTF_8)
-    }
-}
-
-/**
- * Bounded async image loader with target-size downsampling, RGB_565 opaque decode,
- * background prepareToDraw(), and per-frame coalesced UI notifications.
- */
-class ImageStore(
-    // The address an image URL is fetched from: the URL itself, or a local-dev build's
-    // `--origin` rewrite of it. Images are cached under the URL the plan names.
-    private val address: (String) -> String,
-    private val onBatchReady: () -> Unit,
-) {
-    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
-    }
-    private val inFlight = ConcurrentHashMap.newKeySet<String>()
-    private val pendingUrls = ConcurrentLinkedQueue<String>()
-    private val notifyScheduled = AtomicBoolean(false)
-    private val pool = Executors.newFixedThreadPool(4)
-
-    fun drainReadyUrls(out: MutableList<String>) {
-        notifyScheduled.set(false)
-        while (true) {
-            val url = pendingUrls.poll() ?: break
-            out.add(url)
-        }
-    }
-
-    fun getOrFetch(url: String, reqWidthPx: Int, reqHeightPx: Int): Bitmap? {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
-        cache.get(url)?.let { return it }
-        if (!inFlight.add(url)) return null
-        val targetW = reqWidthPx.coerceIn(32, 1080)
-        val targetH = reqHeightPx.coerceIn(32, 1080)
-        pool.execute {
-            try {
-                val conn = URL(address(url)).openConnection() as HttpURLConnection
-                conn.connectTimeout = 4000
-                conn.readTimeout = 4000
-                conn.useCaches = true
-                val bytes = conn.inputStream.use { input ->
-                    val out = ByteArrayOutputStream(16 * 1024)
-                    val tmp = ByteArray(8192)
-                    while (true) {
-                        val n = input.read(tmp)
-                        if (n <= 0) break
-                        out.write(tmp, 0, n)
-                    }
-                    out.toByteArray()
-                }
-                conn.disconnect()
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                    while ((bounds.outWidth / (sample * 2)) >= targetW &&
-                        (bounds.outHeight / (sample * 2)) >= targetH
-                    ) {
-                        sample *= 2
-                    }
-                }
-                val isOpaqueJpeg = bounds.outMimeType == "image/jpeg"
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = if (isOpaqueJpeg) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-                }
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                if (bmp != null) {
-                    bmp.prepareToDraw()
-                    cache.put(url, bmp)
-                    pendingUrls.add(url)
-                    if (notifyScheduled.compareAndSet(false, true)) {
-                        onBatchReady()
-                    }
-                }
-            } catch (_: Throwable) {
-            } finally {
-                inFlight.remove(url)
-            }
-        }
-        return null
-    }
-
-    fun shutdown() {
-        pool.shutdownNow()
-        cache.evictAll()
     }
 }

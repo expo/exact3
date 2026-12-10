@@ -38,7 +38,7 @@ extension SessionView {
     (view.isAccessibilityElement, view.accessibilityTraits, view.semanticContentAttribute) = (
       isLabel, isLabel ? .staticText : [], .unspecified
     )
-    (view.layer.zPosition, view.layer.mask) = (0, nil)
+    (view.layer.zPosition, view.layer.mask, view.layer.backgroundColor) = (0, nil, nil)
     view.removeFromSuperview()
     pool.views[k, default: []].append(view)
     return true

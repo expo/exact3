@@ -29,7 +29,7 @@ impl Pixels {
         let mut decoder = png::Decoder::new(BufReader::new(file));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-        let mut bytes = vec![0; reader.output_buffer_size()];
+        let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
         let frame = reader.next_frame(&mut bytes).map_err(|e| e.to_string())?;
         let channels = match frame.color_type {
             png::ColorType::Rgb => 3,

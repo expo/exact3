@@ -29,4 +29,4 @@ wayland-protocols = { version = "0.32", features = ["client", "staging", "unstab
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
-png = "0.17"
+png = "0.18"

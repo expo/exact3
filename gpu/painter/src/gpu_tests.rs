@@ -104,7 +104,22 @@ fn shading_law(sizes: [u32; 2]) {
                     base: 16,
                     generation: 1,
                 };
-                encode(&mut frame, r, ATLAS_DIM, 0, &mut replay, &mut 0, false);
+                let mut pipes = 0u64;
+                let mut gcache = GlyphAtlasCache::default();
+                let mut enc = EncodeState {
+                    frame: &mut frame,
+                    r,
+                    dim: ATLAS_DIM,
+                    slot: 0,
+                    submission: 1,
+                    in_flight: &[],
+                    target_format: Format::Bgra8Unorm,
+                    pipelines: &mut pipes,
+                    scratch: false,
+                    glyph_ready: false,
+                    glyph_cache: &mut gcache,
+                };
+                encode(&mut enc, &mut replay);
                 for cmd in frame.commands {
                     if let Command::Draw(_, span) = cmd {
                         instances += span.end - span.start;
@@ -461,7 +476,22 @@ fn encoded(list: &PaintList, n: u32) -> Vec<Frame> {
             base: 16,
             generation: 1,
         };
-        encode(&mut frame, r, ATLAS_DIM, 0, &mut replay, &mut 0, true);
+        let mut pipes = 0u64;
+        let mut gcache = GlyphAtlasCache::default();
+        let mut enc = EncodeState {
+            frame: &mut frame,
+            r,
+            dim: ATLAS_DIM,
+            slot: 0,
+            submission: 1,
+            in_flight: &[],
+            target_format: Format::Bgra8Unorm,
+            pipelines: &mut pipes,
+            scratch: true,
+            glyph_ready: false,
+            glyph_cache: &mut gcache,
+        };
+        encode(&mut enc, &mut replay);
         frames.push(frame);
     }
     // What the list was charged before anything was submitted is what it
@@ -657,7 +687,22 @@ fn constant_law(sizes: [u32; 2]) {
             base: 16,
             generation: 1,
         };
-        encode(&mut frame, r, ATLAS_DIM, 0, &mut replay, &mut 0, false);
+        let mut pipes = 0u64;
+        let mut gcache = GlyphAtlasCache::default();
+        let mut enc = EncodeState {
+            frame: &mut frame,
+            r,
+            dim: ATLAS_DIM,
+            slot: 0,
+            submission: 1,
+            in_flight: &[],
+            target_format: Format::Bgra8Unorm,
+            pipelines: &mut pipes,
+            scratch: false,
+            glyph_ready: false,
+            glyph_cache: &mut gcache,
+        };
+        encode(&mut enc, &mut replay);
         assert!(replay.batches.is_empty(), "one submission");
         let sets = |f: &Frame| -> Vec<f32> {
             f.commands
@@ -782,7 +827,7 @@ fn seeded_exhausted_handle_base_preserves_submission_id_and_blocks_reuse() {
     assert!(d.submitted.is_empty());
     assert_eq!(p.next, 10, "refusal must not advance submission allocator");
     // Move base to the last admissible range; submission ID must still be 10 (not 11).
-    p.base = u32::MAX - crate::resources::PIPELINES;
+    p.base = u32::MAX - crate::resources::HANDLE_STRIDE;
     let first = p
         .step(&mut d, &mut replay)
         .expect("last admissible base succeeds");

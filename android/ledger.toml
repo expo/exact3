@@ -5,22 +5,22 @@
 # The scene catalogue export adds 80 library bytes and uses 80 fewer alignment bytes.
 
 [hello.measured]
-apk = 3928410
-library = 3903408
+apk = 1458522
+library = 1436784
 dex = 892
 resources = 1231
 plan = 442
 signature = 4096
-zip_overhead = 18341
+zip_overhead = 15077
 
 [hello.ceiling]
-apk = 3932160
-library = 3903488
+apk = 1462272
+library = 1437696
 dex = 4096
 resources = 4096
 plan = 4096
 signature = 4096
-zip_overhead = 20480
+zip_overhead = 16384
 
 [reference.measured]
 apk = 8396
@@ -47,19 +47,19 @@ zip_overhead = 4096
 # plain Hello's ceiling.
 
 [hello_delivery.measured]
-apk = 4161948
-library = 4136344
+apk = 1810844
+library = 1786344
 dex = 5236
 resources = 1231
 plan = 1625
 signature = 4096
-zip_overhead = 13416
+zip_overhead = 12312
 
 [hello_delivery.ceiling]
-apk = 4182016
-library = 4136960
+apk = 1822720
+library = 1789952
 dex = 8192
 resources = 4096
 plan = 12288
 signature = 4096
-zip_overhead = 20480
+zip_overhead = 16384

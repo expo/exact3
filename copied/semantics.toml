@@ -9,7 +9,7 @@ requires = ["command -v lake", 'test -n "${CHARON:-}" && test -x "$CHARON" || { 
 unavailable_exit = 77
 checks = ["lean", "vm-extract", "difftest", "difftest-corpus", "difftest-tests", "difftest-gate", "difftest-gate-record"]
 removed = ["semantics/Apps/*.lean", "semantics/Apps/Proofs/*.lean", "the fixed difftest apps command and registry", "semantics/difftest/src/js.rs", "semantics/difftest/js/drive.mjs", "semantics/difftest/js-differences.toml"]
-removal_reason = "The four app embeddings and proofs arrive with their absent source apps at M4 (LLP 1172.024 §6.4). Generic verify --prove remains available. The exact2 host/web-js --js driver was retired with host/web-js in LLP 1239 D5; exact-static-web parity runs under web/tests/."
+removal_reason = "The four app embeddings and proofs arrive with their absent source apps at M4 (LLP 1172.024 §6.4). Generic verify --prove remains available. The exact2 host/web-js --js driver was retired with host/web-js in LLP 1241 D5; exact-static-web parity runs under web/tests/."
 paths = ["semantics", "runner", "contract"]
 
 [measurement]

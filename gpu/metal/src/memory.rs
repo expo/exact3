@@ -52,7 +52,7 @@ impl MetalDevice {
             device: self.raw.currentAllocatedSize() as u64,
             textures,
             buffers,
-            belt_idle: self.belt.idle_bytes(),
+            belt_idle: self.belt.idle_bytes() + self.indirect.idle_bytes(),
             in_flight: self.flight.iter().map(|f| f.transfers.held_bytes()).sum(),
             retired: self
                 .retired

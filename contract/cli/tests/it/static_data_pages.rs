@@ -587,3 +587,369 @@ component App {
         );
     }
 }
+
+#[test]
+fn seeded_static_data_respects_workspace_policy_and_answers_contract_why() {
+    let dir = TempApp::new("policy-why");
+    let ws = dir.path().join("workspace");
+    let app = ws.join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        ws.join("outside.json"),
+        r#"[{"slug":"x","title":"Outside"}]"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("articles.json"),
+        r#"[{"slug":"intro","title":"Intro"}]"#,
+    )
+    .unwrap();
+    fs::write(app.join("huge.txt"), "x".repeat(2_048)).unwrap();
+
+    let src = r#"shape Article {
+  slug: string
+  title: string
+}
+
+data articles: Article[] from "./articles.json"
+
+routes nav {
+  home "/" render=build HomePage
+  article "/articles/:slug" render=build pages=articles.map(a => a.slug) ArticlePage
+  notfound render=build NotFoundPage
+}
+
+component App {
+  view {
+    column {
+      outlet
+    }
+  }
+}
+
+component HomePage {
+  view {
+    main {
+      for a in articles key=a.slug {
+        text(a.title)
+      }
+    }
+  }
+}
+
+component ArticlePage(slug: string) {
+  derive item = articles.find(a => a.slug == slug)
+  view {
+    text(slug)
+  }
+}
+
+component NotFoundPage {
+  view {
+    text("missing")
+  }
+}
+"#;
+    let app_file = app.join("app.contract");
+    fs::write(&app_file, src).unwrap();
+
+    // 1. `contract why` resolves `data` bindings and includes `data:` in `shape.usedBy`
+    //    and `route:<slot>.<name>.pages` in `data.readBy`.
+    let why_data = contract::why_path_json(&app_file, "articles", None);
+    let data_matches = why_data["matches"].as_array().unwrap();
+    assert_eq!(data_matches.len(), 1, "{why_data}");
+    assert_eq!(data_matches[0]["kind"], "data");
+    assert_eq!(data_matches[0]["path"], "./articles.json");
+    let read_by: Vec<&str> = data_matches[0]["readBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        read_by.contains(&"route:nav.article.pages")
+            && read_by.iter().any(|r| r.starts_with("HomePage."))
+            && read_by.iter().any(|r| r.starts_with("ArticlePage.")),
+        "expected route pages + component readers in readBy: {read_by:?}"
+    );
+
+    let why_shape = contract::why_path_json(&app_file, "Article", None);
+    let shape_users: Vec<&str> = why_shape["matches"][0]["usedBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        shape_users.contains(&"data:articles"),
+        "expected data:articles in Article usedBy: {shape_users:?}"
+    );
+
+    // 2. Under an active WorkspacePolicy (`LLP 1238.001`), static `data` obeys the policy's
+    //    per-file byte cap (refusing a 2 KiB file under a 512 B cap) and workspace root boundary.
+    let small_policy = contract::WorkspacePolicy::new(&app, 512, 4_096).unwrap();
+    let big_src = r#"data huge: string from "./huge.txt"
+component App {
+  view { text(huge) }
+}
+"#;
+    let rep = contract::check_path_source_with_policy(&app_file, big_src, &small_policy);
+    assert!(
+        !rep.ok,
+        "2 KiB data file must be refused under 512 B policy"
+    );
+    assert!(
+        rep.diagnostics
+            .iter()
+            .any(|d| d.error.id == "data-file-too-large"),
+        "expected data-file-too-large, got {:?}",
+        rep.diagnostics
+            .iter()
+            .map(|d| (&d.error.id, &d.error.message))
+            .collect::<Vec<_>>()
+    );
+
+    // Valid small data file inside policy root succeeds under the same policy.
+    let ok_rep = contract::check_path_source_with_policy(&app_file, src, &small_policy);
+    assert!(
+        ok_rep.ok,
+        "valid small data file must pass under policy: {:?}",
+        ok_rep.diagnostics
+    );
+
+    // A policy rooted at a subdirectory refuses reading a sibling data file outside policy root.
+    let sub = app.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let sub_policy = contract::WorkspacePolicy::new(&sub, 4_096, 16_384).unwrap();
+    let escape_src = r#"shape Article { slug: string; title: string }
+data articles: Article[] from "../articles.json"
+component App {
+  view { text(`${articles.length}`) }
+}
+"#;
+    let sub_file = sub.join("app.contract");
+    fs::write(&sub_file, escape_src).unwrap();
+    let esc_rep = contract::check_path_source_with_policy(&sub_file, escape_src, &sub_policy);
+    assert!(
+        !esc_rep.ok
+            && esc_rep
+                .diagnostics
+                .iter()
+                .any(|d| d.error.id == "data-path-outside-root"),
+        "expected data-path-outside-root for policy escape, got {:?}",
+        esc_rep.diagnostics
+    );
+}
+
+#[test]
+fn seeded_static_data_and_pages_symbols_editor_types_and_partial_recovery() {
+    let dir = TempApp::new("symbols-data-pages");
+    dir.write(
+        "articles.json",
+        r#"[{"slug":"intro","title":"Intro"},{"slug":"guide","title":"Guide"}]"#,
+    );
+    dir.write(
+        "data.contract",
+        r#"shape Article {
+  slug: string
+  title: string
+}
+
+data catalog: Article[] from "./articles.json"
+"#,
+    );
+    let app = dir.write(
+        "app.contract",
+        r#"use { Article, catalog } from "./data.contract"
+
+data localItems: Article[] from "./articles.json"
+
+routes nav {
+  home "/" render=build HomePage
+  article "/articles/:slug" render=build pages=catalog.map(a => a.slug) ArticlePage
+  local "/local/:slug" render=build pages=localItems.map(a => a.slug) LocalPage
+  legacy "/legacy/:id" render=build pages=legacySlugs("v1") LegacyPage
+  notfound render=build NotFoundPage
+}
+
+component App {
+  view {
+    column {
+      outlet
+    }
+  }
+}
+
+component HomePage {
+  view {
+    main {
+      for a in catalog key=a.slug {
+        text(a.title)
+      }
+    }
+  }
+}
+
+component ArticlePage(slug: string) {
+  view {
+    text(slug)
+  }
+}
+
+component LocalPage(slug: string) {
+  state localItems = "shadowed-member"
+  view {
+    text(localItems)
+  }
+}
+
+component LegacyPage(id: string) {
+  view {
+    text(id)
+  }
+}
+
+component NotFoundPage {
+  view {
+    text("missing")
+  }
+}
+"#,
+    );
+
+    let graph: serde_json::Value =
+        serde_json::from_str(&contract::editor_symbols_json(&app, None).unwrap()).unwrap();
+    let defs = graph["definitions"].as_array().unwrap();
+    let refs = graph["references"].as_array().unwrap();
+
+    // 1. `"kind": "data"` definitions exist with `--editor` TS type (`Article[]`).
+    let catalog_idx = defs
+        .iter()
+        .position(|d| d["kind"] == "data" && d["name"] == "catalog")
+        .expect("missing catalog data definition");
+    assert_eq!(defs[catalog_idx]["type"], "Article[]", "{graph}");
+    let local_data_idx = defs
+        .iter()
+        .position(|d| d["kind"] == "data" && d["name"] == "localItems")
+        .expect("missing localItems data definition");
+    assert_eq!(defs[local_data_idx]["type"], "Article[]", "{graph}");
+
+    // 2. Shape `Article` is referenced by `data catalog: Article[]` in `data.contract`.
+    let shape_idx = defs
+        .iter()
+        .position(|d| d["kind"] == "shape" && d["name"] == "Article")
+        .expect("missing Article shape");
+    assert!(
+        refs.iter().any(|r| {
+            r["to"].as_u64() == Some(shape_idx as u64)
+                && r["file"]
+                    .as_str()
+                    .is_some_and(|f| f.ends_with("data.contract"))
+        }),
+        "expected data declaration type ref to shape Article: {refs:?}"
+    );
+
+    // 3. `use { catalog }` import, `pages=catalog.map(...)`, and `HomePage`'s `for a in catalog`
+    //    all resolve to `data catalog`.
+    let catalog_refs: Vec<&serde_json::Value> = refs
+        .iter()
+        .filter(|r| r["to"].as_u64() == Some(catalog_idx as u64))
+        .collect();
+    assert_eq!(
+        catalog_refs.len(),
+        3,
+        "expected 3 refs to data catalog (use import, route pages=, HomePage for-loop): {catalog_refs:?}"
+    );
+    // `a.slug` inside `pages=catalog.map(a => a.slug)` resolves to field `Article.slug`.
+    let slug_field_idx = defs
+        .iter()
+        .position(|d| d["kind"] == "field" && d["name"] == "slug" && d["owner"] == "Article")
+        .expect("missing Article.slug field");
+    assert!(
+        refs.iter()
+            .any(|r| { r["to"].as_u64() == Some(slug_field_idx as u64) && r["line"] == 7 }),
+        "expected Article.slug field ref inside pages= callback on line 7: {refs:?}"
+    );
+
+    // 4. Same-file shadowing: `pages=localItems.map(...)` (pure scope) resolves to `data localItems`,
+    //    while `LocalPage`'s `text(localItems)` resolves to its shadowing `state localItems`.
+    assert!(
+        refs.iter()
+            .any(|r| r["to"].as_u64() == Some(local_data_idx as u64) && r["line"] == 8),
+        "route pages= must resolve to top-level data localItems in pure scope: {refs:?}"
+    );
+    let shadow_idx = defs
+        .iter()
+        .position(|d| {
+            d["kind"] == "state" && d["name"] == "localItems" && d["component"] == "LocalPage"
+        })
+        .expect("missing shadowing state localItems");
+    assert!(
+        refs.iter()
+            .any(|r| r["to"].as_u64() == Some(shadow_idx as u64)),
+        "shadowing component state must win over top-level data: {refs:?}"
+    );
+
+    // 5. Legacy `pages=legacySlugs("v1")` resolves to `"kind": "source"` (via `is_external_pages_call`).
+    assert!(
+        defs.iter()
+            .any(|d| d["kind"] == "source" && d["name"] == "legacySlugs"),
+        "expected external pages= source definition for legacySlugs: {defs:?}"
+    );
+
+    // 6. Partial recovery seed (`symbols/partial.rs::declared`): a single broken `data` JSON
+    //    file must NOT wipe out `--editor` types for unrelated `shape` and `fn` declarations!
+    dir.write("broken.json", r#"[{"label": 123}]"#);
+    let broken_app = dir.write(
+        "broken.contract",
+        r#"shape Good {
+  label: string
+}
+
+fn greet(g: Good): string = g.label
+
+data bad: Good[] from "./broken.json"
+
+component App {
+  view {
+    text("ok")
+  }
+}
+"#,
+    );
+    let partial = contract::editor_symbols_json(&broken_app, None)
+        .expect_err("broken JSON data must produce partial symbols with errors");
+    assert!(
+        partial.errors.iter().any(|e| e.id == "data-type-mismatch"),
+        "expected data-type-mismatch error, got {:?}",
+        partial.errors
+    );
+    let pgraph: serde_json::Value = serde_json::from_str(&partial.json).unwrap();
+    let pdefs = pgraph["definitions"].as_array().unwrap();
+    let good_shape = pdefs
+        .iter()
+        .find(|d| d["kind"] == "shape" && d["name"] == "Good")
+        .expect("Good shape definition preserved");
+    assert!(
+        good_shape["type"]
+            .as_str()
+            .is_some_and(|t| t.contains("label: string")),
+        "bad data must not wipe out Good shape editor type: {good_shape}"
+    );
+    let good_fn = pdefs
+        .iter()
+        .find(|d| d["kind"] == "fn" && d["name"] == "greet")
+        .expect("greet fn definition preserved");
+    assert_eq!(
+        good_fn["type"], "(g: Good) => string",
+        "bad data must not wipe out greet fn editor type: {good_fn}"
+    );
+    let bad_data = pdefs
+        .iter()
+        .find(|d| d["kind"] == "data" && d["name"] == "bad")
+        .expect("bad data definition still present");
+    assert!(
+        bad_data.get("type").is_none(),
+        "left-out bad data must not attach an unsound editor type: {bad_data}"
+    );
+}

@@ -34,7 +34,7 @@ function makeFakeElement(id) {
   };
 }
 
-describe('apps/apple-gestures on exact-static-web + exact-web-motion (LLP 1215.003, LLP 1239 D4)', () => {
+describe('apps/apple-gestures on exact-static-web + exact-web-motion (LLP 1215.003, LLP 1241 D4)', () => {
   test('builds apps/apple-gestures via exact --static-web build and drives all 5 gesture programs through unmocked motion.wasm', async () => {
     const repoRoot = resolve(import.meta.dir, '../..');
     const outDir = mkdtempSync(join(tmpdir(), 'exact-apple-gestures-static-web-'));

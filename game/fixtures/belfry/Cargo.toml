@@ -20,6 +20,8 @@ exact-game-render-core = { workspace = true }
 exact-game-spatial = { workspace = true }
 exact-game-tiles = { workspace = true }
 exact-game-web = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 exact-game-web-sound = { path = "../../web/sound" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

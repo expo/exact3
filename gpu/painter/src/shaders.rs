@@ -1,4 +1,5 @@
 use exact_gpu_device::*;
+#[cfg(not(exact_baked_shaders))]
 macro_rules! painter_wgsl {
     () => {
         r#"
@@ -31,10 +32,20 @@ struct V {
 "#
     };
 }
+#[cfg(not(exact_baked_shaders))]
 pub const PAINTER_WGSL: &str = painter_wgsl!();
 /// The painter's module with the entries that read the destination, which a
 /// host registers only for a painter made `with_destination`.
+#[cfg(not(exact_baked_shaders))]
 pub const DESTINATION_WGSL: &str = concat!(painter_wgsl!(), include_str!("destination.wgsl"));
+/// Dual-atlas glyph rendering module (`vs_glyph`, `fs_glyph_alpha`, `fs_glyph_color`),
+/// registered opt-in via `Painter::with_glyph_shader`.
+#[cfg(not(exact_baked_shaders))]
+pub const GLYPH_WGSL: &str = include_str!("glyph.wgsl");
+/// Two-pass separable Gaussian blur module (`vs_blur`, `fs_blur_h`, `fs_blur_v`),
+/// registered opt-in via `Painter::with_blur_shader`.
+#[cfg(not(exact_baked_shaders))]
+pub const BLUR_WGSL: &str = include_str!("blur.wgsl");
 pub(crate) const STRIDE: u32 = 36;
 pub fn vertex_layout() -> VertexLayout {
     VertexLayout {

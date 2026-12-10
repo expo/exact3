@@ -117,8 +117,10 @@ fn frames(out: &Path, shows: Shows, add: fn(&mut Renderer, &Shelf)) {
 /// What the check below runs as its child: frame 5 of the picture that never
 /// arrives, frame 1 of the sheet, and frame 2 of the sheet, past its last.
 #[test]
-#[ignore = "a child of a_frame_past_its_sheet_warns_once_naming_its_picture_and_frame"]
 fn child_frames_of_pictures_arrived_and_not() {
+    if std::env::var_os("EASEL_WARN_CHILD").is_none() {
+        return;
+    }
     let seeded = std::env::var_os("EASEL_WARN_SEED").is_some();
     let out = baked(&format!("child-{seeded}"));
     #[cfg(debug_assertions)]
@@ -133,13 +135,9 @@ fn child_frames_of_pictures_arrived_and_not() {
 fn warnings(seeded: bool) -> Vec<String> {
     let test = "child_frames_of_pictures_arrived_and_not";
     let mut child = std::process::Command::new(std::env::current_exe().expect("this test"));
-    child.args([
-        "--exact",
-        test,
-        "--ignored",
-        "--nocapture",
-        "--test-threads=1",
-    ]);
+    child
+        .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env("EASEL_WARN_CHILD", "1");
     if seeded {
         child.env("EASEL_WARN_SEED", "1");
     }

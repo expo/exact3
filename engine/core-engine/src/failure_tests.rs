@@ -641,6 +641,36 @@ component App
     assert!(texts[0].ends_with(" 50"), "{texts:?}");
 }
 
+#[test]
+fn open_samples_live_clock_lent_before_open() {
+    let plan = contract::compile(
+        r#"component App
+  state ticks = 0
+  action tick
+    ticks = ticks + 1
+  task pulse mount
+    every(100, tick)
+  view
+    text `${performanceNow().toString()}` testId="t"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    let now = std::rc::Rc::new(std::cell::Cell::new(1_000.));
+    let sample = now.clone();
+    assert_eq!(
+        host.engine.live_clock(Box::new(move || sample.get())),
+        Verdict::Accepted
+    );
+    assert_eq!(host.apply(&Op::Open("/")), "Ok(\"/\")");
+    let node = host.node("t");
+    let Ok(Answered::Texts(texts)) = host.engine.sync(Question::Text { node }) else {
+        panic!("expected text answer")
+    };
+    assert_eq!(texts, vec!["1000"]);
+    assert_eq!(host.engine.deadline().map(|d| d.at_ms), Some(1_100.));
+}
+
 /// A publication the scroll selector refuses must not consume host node numbers.
 #[cfg(exact_native)]
 #[test]

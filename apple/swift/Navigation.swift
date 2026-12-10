@@ -252,10 +252,15 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
         nav.modalPresentationStyle = .fullScreen
       default:
         nav.modalPresentationStyle = .pageSheet
-        if let sheet = nav.sheetPresentationController {
-          sheet.detents =
-            self.routeDetents[item.entries.first?.route ?? 0] ?? [.medium(), .large()]
-          sheet.prefersGrabberVisible = true
+        if let sheet = nav.sheetPresentationController, registered == nil {
+          let rootEntry = item.entries.first
+          let route = rootEntry?.route ?? 0
+          let detents =
+            self.routeDetents[route]
+            ?? self.declaredRouteDetents(route, visit: rootEntry?.visit ?? 0)
+            ?? [.medium(), .large()]
+          sheet.detents = detents
+          sheet.prefersGrabberVisible = detents.count > 1
         }
       }
       nav.presentationController?.delegate = self
@@ -521,7 +526,8 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
               ancestors.insert(id)
               at = navigationParent(snapshot, id)
               guard at >= 0, backing == nil,
-                let view = views[UInt32(at)], layers[UInt32(at)] != nil,
+                let view = views[UInt32(at)],
+                layers[UInt32(at)] != nil || view.layer.backgroundColor != nil,
                 !view.isDescendant(of: nav.view),
                 view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),
                 target.isDescendant(of: view) || view.isDescendant(of: target)
@@ -533,7 +539,10 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
             }
             navigationAncestors[outlet] = ancestors
           }
-          let clear = backing.flatMap { layers[UInt32($0.tag)]?.backgroundColor?.alpha } == 1
+          let clear =
+            backing.flatMap {
+              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha
+            } == 1
           let backingEntry = destination
           for entry in nav.viewControllers {
             #if BACK_GUARDS
@@ -567,6 +576,11 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
         #endif
       }
       nav.view.frame = convert(frame, to: target)
+      #if APPEARANCE
+        let outletZ = CGFloat(
+          (snapshot?.row(outlet, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
+        if nav.view.layer.zPosition != outletZ { nav.view.layer.zPosition = outletZ }
+      #endif
       nav.view.layoutIfNeeded()
     }
     #if NATIVE_HINTS

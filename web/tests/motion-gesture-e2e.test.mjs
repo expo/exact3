@@ -37,7 +37,7 @@ function makeFakeElement(id) {
   };
 }
 
-describe('Real exact-web-motion WASM + web/src/motion-runtime.js E2E (LLP 1215.001 / 1215.002 / 1239 D4)', () => {
+describe('Real exact-web-motion WASM + web/src/motion-runtime.js E2E (LLP 1215.001 / 1215.002 / 1241 D4)', () => {
   test('executes real Rust WASM detent sheet, haptic, spring lowering, swipe, and visibility wiring', async () => {
     const wasmBytes = loadRealMotionWasm();
     const animateOps = [];

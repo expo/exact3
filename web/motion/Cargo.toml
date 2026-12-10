@@ -1,4 +1,4 @@
-# The web target's motion capability (LLP 1071 §7, LLP 1239 D4): the same `exact_motion`
+# The web target's motion capability (LLP 1071 §7, LLP 1241 D4): the same `exact_motion`
 # Engine every host runs — springs, holds, composable gestures, and reorder — behind
 # a small numeric ABI, built to `motion.wasm` and fetched after first paint only by a
 # plan that uses motion (`0 B` on apps/hello).

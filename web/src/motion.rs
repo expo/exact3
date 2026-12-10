@@ -1,4 +1,4 @@
-//! Pay-for-use composable gesture, `motion.wasm`, and drag-to-reorder admission (`LLP 1239` D4, `LLP 1215.001`–`1215.004`).
+//! Pay-for-use composable gesture, `motion.wasm`, and drag-to-reorder admission (`LLP 1241` D4, `LLP 1215.001`–`1215.004`).
 //! Emits zero bytes and zero files on plans that declare no gestures, gesture events, or reorder props.
 use crate::plan::Plan;
 use exact_kernel::PropId;

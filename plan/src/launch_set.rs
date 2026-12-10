@@ -34,6 +34,22 @@ pub enum Launch<V = Value> {
     Not(Box<Launch<V>>),
     /// The second when the first holds, else the third.
     If(Box<Launch<V>>, Box<Launch<V>>, Box<Launch<V>>),
+    /// A record constructor whose field names were resolved from the plan's type table (`LLP 1240.002` D2).
+    Record(Vec<(String, Launch<V>)>),
+    /// An optional value (`Some(v)`).
+    OptSome(Box<Launch<V>>),
+}
+
+/// How a launch row's HTTP request body is encoded (`LLP 1240.002` D2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LaunchBody<S = String> {
+    /// No request body (`GET`).
+    #[default]
+    Empty,
+    /// JSON object of named source parameters (`body json`).
+    Json,
+    /// GraphQL envelope `{"query": document, "variables": { ... }}` (`body graphql`).
+    Graphql(S),
 }
 
 /// One request `Open` makes at every launch URL whose top route entry opens `gate`.
@@ -43,18 +59,20 @@ pub struct LaunchRow<S = String> {
     pub resource: S,
     /// The declared source.
     pub source: S,
-    /// `GET`.
+    /// `GET`, or verified read-only GraphQL `POST` (`LLP 1240.002` D2).
     pub method: S,
     /// The RFC 6570 level-1 template over the parameters `args` names.
     pub url: S,
     /// The literal origin, which is the request's grant.
     pub origin: S,
-    /// The headers it sends, none templated, `Accept` included.
+    /// The headers it sends, none templated, `Accept` (and `Content-Type` for JSON bodies) included.
     pub headers: Vec<(S, S)>,
+    /// How the request body is encoded (`Empty` for `GET`, `Json` or `Graphql` for read-only `POST`).
+    pub body: LaunchBody<S>,
     /// A boolean over the launch URL; true for a resource with no `when`.
     pub gate: Launch,
     /// Each source parameter's name and its argument: a literal, the route name, a path or
-    /// query parameter, or a branch on the URL between two of one kind.
+    /// query parameter, a record of those, or a branch on the URL between two of one kind.
     pub args: Vec<(S, Launch)>,
 }
 
@@ -198,8 +216,16 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
                 _ if !r.each.is_empty() || placeholder => "not a root resource",
                 _ if r.initial.len > 0 => "answered at build",
                 None => "not a declared source",
-                Some(f) if plan.str(f.method) != "GET" => "not a GET",
-                Some(f) if !plan.str(f.body).is_empty() => "sends a body",
+                Some(f) if plan.str(f.method) == "GET" && !plan.str(f.body).is_empty() => {
+                    "sends a body"
+                }
+                Some(f)
+                    if plan.str(f.method) != "GET"
+                        && !(plan.str(f.method) == "POST"
+                            && matches!(plan.str(f.body), "json" | "graphql")) =>
+                {
+                    "not a GET"
+                }
                 _ if asks[&r.source] > 1 => "another resource asks its source",
                 Some(f) => match (reads.headers(f), &mut lookup) {
                     (parts, _) if parts.iter().any(|(_, v)| v.contains("{secret:")) => {
@@ -210,18 +236,55 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
                     }
                     (parts, lookup) => match read(r, &mut gate, &parts, (&mut reads, lookup)) {
                         Err(why) => why,
-                        // The ninth row discards the set; none is built past it.
-                        Ok((gate, _)) if rows.len() == LAUNCH_ROWS || !over.is_empty() => {
-                            over.extend(rows.drain(..).map(|w| (w.resource, w.gate)));
-                            over.push((name.into(), gate));
-                            continue;
-                        }
                         Ok((gate, args)) => {
+                            let is_post = plan.str(f.method) == "POST";
+                            let names: Vec<&str> =
+                                plan.fetch_parts(f.params).map(|(n, _)| n).collect();
+                            let body_kind = if !is_post {
+                                LaunchBody::Empty
+                            } else if plan.str(f.body) == "graphql" {
+                                let doc = plan.str(f.document);
+                                if !is_readonly_graphql_document(doc) {
+                                    refused.push((
+                                        name.into(),
+                                        "not a read-only GraphQL query",
+                                        Some(gate),
+                                    ));
+                                    continue;
+                                }
+                                LaunchBody::Graphql(S::from(doc))
+                            } else {
+                                // `POST` with `body json`: admit ONLY verified query-only GraphQL JSON.
+                                let query_doc = names
+                                    .iter()
+                                    .zip(&args)
+                                    .find(|(n, _)| **n == "query")
+                                    .and_then(|(_, term)| match term {
+                                        Launch::Literal(v) => v.as_str(),
+                                        _ => None,
+                                    });
+                                if !query_doc.is_some_and(is_readonly_graphql_document) {
+                                    refused.push((name.into(), "not a GET", Some(gate)));
+                                    continue;
+                                }
+                                LaunchBody::Json
+                            };
+                            // The ninth row discards the set; none is built past it.
+                            if rows.len() == LAUNCH_ROWS || !over.is_empty() {
+                                over.extend(rows.drain(..).map(|w| (w.resource, w.gate)));
+                                over.push((name.into(), gate));
+                                continue;
+                            }
                             let text = |id| S::from(plan.str(id));
-                            let names = plan.fetch_parts(f.params).map(|(n, _)| S::from(n));
                             let accept =
                                 parts.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept"));
-                            let default = (!accept).then_some(("Accept", "application/json"));
+                            let content_type = parts
+                                .iter()
+                                .any(|(n, _)| n.eq_ignore_ascii_case("content-type"));
+                            let default_accept =
+                                (!accept).then_some(("Accept", "application/json"));
+                            let default_ct = (is_post && !content_type)
+                                .then_some(("Content-Type", "application/json"));
                             reads.visits[6] += 1;
                             rows.push(LaunchRow {
                                 resource: name.into(),
@@ -229,11 +292,15 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
                                 method: text(f.method),
                                 url: text(f.url),
                                 origin: text(f.origin),
-                                headers: (parts.into_iter().chain(default))
+                                headers: parts
+                                    .into_iter()
+                                    .chain(default_accept)
+                                    .chain(default_ct)
                                     .map(|(n, v)| (n.into(), v.into()))
                                     .collect(),
+                                body: body_kind,
                                 gate,
-                                args: names.zip(args).collect(),
+                                args: names.into_iter().map(S::from).zip(args).collect(),
                             });
                             continue;
                         }
@@ -278,6 +345,8 @@ fn read<'p, L: Lookup<'p>>(
             Launch::If(..) if kind(a).is_none() => Err("a branch whose ways are of two kinds"),
             Launch::If(_, a, b) => named(a).and(named(b)),
             Launch::Eq(..) | Launch::Not(_) => Err("an argument the launch URL does not name"),
+            Launch::Record(fields) => fields.iter().try_for_each(|(_, v)| named(v)),
+            Launch::OptSome(inner) => named(inner),
             _ => Ok(()),
         }
     }
@@ -329,6 +398,29 @@ fn body<'p, L: Lookup<'p>>(
         let pushed = match (op, op.operands()) {
             (O::Number, _) => literal(Value::Number(f64::from_bits(n))),
             (O::Bool, _) => literal(Value::Bool(n != 0)),
+            (O::None, _) => literal(Value::NONE),
+            (O::Some, _) => Abs::Term(Launch::OptSome(Box::new(term(&mut stack)?))),
+            (O::Record, _) => {
+                let ty = plan.types.get(n as usize).ok_or("computed")?;
+                let field_count = ty.fields.len as usize;
+                if stack.len() < field_count {
+                    return Err("computed");
+                }
+                let mut vals = Vec::with_capacity(field_count);
+                for _ in 0..field_count {
+                    vals.push(term(&mut stack)?);
+                }
+                vals.reverse();
+                let mut pairs = Vec::with_capacity(field_count);
+                let mut text_bytes = 0u32;
+                for (idx, val) in ty.fields.iter().zip(vals) {
+                    let fname = plan.str(plan.field(idx).name);
+                    text_bytes = text_bytes.saturating_add(fname.len() as u32);
+                    pairs.push((String::from(fname), val));
+                }
+                reads.spend([0, 0, text_bytes])?;
+                Abs::Term(Launch::Record(pairs))
+            }
             (O::Str, _) if lookup.token(reads, StrId(n as u32)) => {
                 return Err("reads a Forma token")
             }
@@ -483,6 +575,11 @@ fn nodes<'a>(a: impl IntoIterator<Item = &'a Abs>) -> [u32; 2] {
             Launch::Eq(a, b) => count(b, count(a, [n + 1, bytes])),
             Launch::Not(a) => count(a, [n + 1, bytes]),
             Launch::If(c, a, b) => count(b, count(a, count(c, [n + 1, bytes]))),
+            Launch::Record(fields) => fields.iter().fold([n + 1, bytes], |acc, (k, v)| {
+                let [cn, cb] = count(v, acc);
+                [cn, cb.saturating_add(k.len() as u32)]
+            }),
+            Launch::OptSome(inner) => count(inner, [n + 1, bytes]),
             _ => [n + 1, bytes],
         }
     }
@@ -498,10 +595,118 @@ fn kind(t: &Launch) -> Option<u8> {
     match t {
         Launch::Literal(Value::Number(_)) => Some(0),
         Launch::Literal(Value::Bool(_)) | Launch::Eq(..) | Launch::Not(_) => Some(1),
+        Launch::Literal(Value::Option(_)) | Launch::OptSome(_) => Some(4),
         Launch::Literal(v) => v.as_str().map(|_| 2),
         Launch::RouteName | Launch::Param(_) | Launch::Query(_) => Some(2),
+        Launch::Record(_) => Some(3),
         Launch::If(_, a, b) => kind(a).filter(|k| kind(b) == Some(*k)),
     }
+}
+
+/// Strictly verify that a GraphQL document contains at least one read-only `query` operation
+/// (or shorthand `{ ... }`) and ZERO top-level `mutation` or `subscription` definitions anywhere
+/// in the document (`LLP 1240.002` D2). `#![no_std]`-clean.
+pub fn is_readonly_graphql_document(doc: &str) -> bool {
+    let bytes = doc.as_bytes();
+    let mut i = if bytes.starts_with(b"\xEF\xBB\xBF") {
+        3
+    } else {
+        0
+    };
+    let mut depth = 0usize;
+    let mut has_query = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        // Whitespace and GraphQL insignificant commas.
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b',') {
+            i += 1;
+            continue;
+        }
+        // Comments `# ... \n`.
+        if b == b'#' {
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
+            continue;
+        }
+        // Block string `""" ... """` or quoted string `"..."`.
+        if b == b'"' {
+            if bytes[i..].starts_with(b"\"\"\"") {
+                i += 3;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' && bytes[i + 1..].starts_with(b"\"\"\"") {
+                        i += 4;
+                        continue;
+                    }
+                    if bytes[i..].starts_with(b"\"\"\"") {
+                        i += 3;
+                        break;
+                    }
+                    i += 1;
+                }
+            } else {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        i += 2;
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if b == b'{' {
+            if depth == 0 {
+                has_query = true;
+            }
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if b == b'}' {
+            if depth == 0 {
+                return false;
+            }
+            depth -= 1;
+            i += 1;
+            continue;
+        }
+        if b == b'(' || b == b'[' {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if b == b')' || b == b']' {
+            if depth == 0 {
+                return false;
+            }
+            depth -= 1;
+            i += 1;
+            continue;
+        }
+        // Identifier token.
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            if depth == 0 {
+                match &doc[start..i] {
+                    "query" => has_query = true,
+                    "mutation" | "subscription" => return false,
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    depth == 0 && has_query
 }
 
 /// The top of `stack` as what the launch URL decides.

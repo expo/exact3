@@ -95,6 +95,14 @@ pub const TIER2_IMAGES_HEADERS: [(&str, &str); 4] = [
     scene_header_pair!("-images-admission-tier2"),
 ];
 
+#[cfg(feature = "native_headers")]
+pub const TIER2_VECTORS_HEADERS: [(&str, &str); 4] = [
+    scene_header_pair!("-images-vectors-tier2"),
+    scene_header_pair!("-images-vectors-typography-tier2"),
+    scene_header_pair!("-images-vectors-native-tier2"),
+    scene_header_pair!("-images-vectors-admission-tier2"),
+];
+
 #[cfg(exact_native)]
 #[path = "presented_stack.rs"]
 mod presented_stack;

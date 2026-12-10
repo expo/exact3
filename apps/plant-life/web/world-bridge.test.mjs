@@ -63,7 +63,7 @@ function writeFakeWorldDist(dir, { development = false, corruptBridge = false } 
   }
 }
 
-describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1239 D2)', () => {
+describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1241 D2)', () => {
   test('builds apps/plant-life/app.contract on exact-static-web and wires exactSurface + postMessage', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'plant-life-static-web-'));
     const out = join(tmp, 'dist');

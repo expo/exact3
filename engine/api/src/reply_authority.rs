@@ -83,7 +83,7 @@ impl ReplyEpoch {
             None => {
                 static NEXT_CONSTRUCTION: AtomicU64 = AtomicU64::new(0);
                 let previous = NEXT_CONSTRUCTION
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |serial| {
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |serial| {
                         serial.checked_add(1)
                     })
                     .expect("reply construction identity space exhausted");

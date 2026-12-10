@@ -380,3 +380,65 @@ fn regions_under_separate_containers_keep_their_order_and_parent() {
         children(&rebuilt, rebuilt.reader().node_at(0).unwrap().id)
     );
 }
+
+#[test]
+fn each_with_index_updates_incrementally_on_reorder() {
+    let source = r#"component App
+  state rows = ["a", "b", "c", "d"]
+  action reorder
+    rows = ["c", "b", "a", "d"]
+  action splice
+    rows = ["x", "c", "a", "d"]
+  view
+    view
+      for item, i in rows key=item
+        text `${i}:${item}` testId="row"
+"#;
+    let p = compile(source);
+    let mut s = boot(
+        &p,
+        19,
+        Default::default(),
+        exact_core_plan::StyleColumn::Web,
+    )
+    .unwrap();
+    let parent = s.reader().node_at(0).unwrap().id;
+    let handles = |s: &exact_core_plan::Session| -> Vec<_> {
+        let r = s.reader();
+        let order = r.child_order(parent);
+        (0..order.len()).map(|i| order.get(i).unwrap()).collect()
+    };
+    let before = handles(&s);
+    assert_eq!(visible(&s), ["0:a", "1:b", "2:c", "3:d"]);
+
+    s.action(ActionsId(0), &[]).unwrap();
+    let after = handles(&s);
+    assert_eq!(visible(&s), ["0:c", "1:b", "2:a", "3:d"]);
+    // Incremental reorder preserves every surviving row's handle in its new slot.
+    assert_eq!(after[0], before[2]);
+    assert_eq!(after[1], before[1]);
+    assert_eq!(after[2], before[0]);
+    assert_eq!(after[3], before[3]);
+
+    // Insert + remove shifting indices also preserves surviving handles and matches cold boot.
+    s.action(ActionsId(1), &[]).unwrap();
+    let spliced = handles(&s);
+    assert_eq!(visible(&s), ["0:x", "1:c", "2:a", "3:d"]);
+    assert_ne!(spliced[0], before[0]);
+    assert_eq!(spliced[1], before[2]);
+    assert_eq!(spliced[2], before[0]);
+    assert_eq!(spliced[3], before[3]);
+
+    let cold = compile(&source.replace(
+        "state rows = [\"a\", \"b\", \"c\", \"d\"]",
+        "state rows = [\"x\", \"c\", \"a\", \"d\"]",
+    ));
+    let rebuilt = boot(
+        &cold,
+        20,
+        Default::default(),
+        exact_core_plan::StyleColumn::Web,
+    )
+    .unwrap();
+    assert_eq!(visible(&s), visible(&rebuilt));
+}

@@ -7,9 +7,9 @@ publish = false
 
 [dependencies]
 exact-layout-unit = { path = "../unit" }
+hashbrown = { version = "0.17", default-features = false, features = ["default-hasher"] }
 
 [target.'cfg(exact_core_no_std)'.dependencies]
-hashbrown = { version = "0.17", default-features = false, features = ["default-hasher"] }
 libm = "=0.2.16"
 
 [lints.rust]

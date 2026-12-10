@@ -1,4 +1,4 @@
-// Opt-in Web motion & composable gesture runtime for `exact-static-web` (`LLP 1239` D4, `LLP 1215.001`–`1215.004`).
+// Opt-in Web motion & composable gesture runtime for `exact-static-web` (`LLP 1241` D4, `LLP 1215.001`–`1215.004`).
 // Loaded dynamically only on documents that declare `gesture="..."`, gesture events, or reorder handles (`0 B` otherwise).
 
 const PROPS = ['translate', 'scale', 'rotate', 'opacity', 'height'];

@@ -39,7 +39,11 @@ impl Vt {
     {
         let (cols, rows) = host.size();
         Self {
-            parser: vt100::Parser::new(rows as u16, cols as u16, SCROLLBACK),
+            parser: vt100::Parser::new(
+                (rows.max(1) as u16).try_into().unwrap(),
+                (cols.max(1) as u16).try_into().unwrap(),
+                SCROLLBACK,
+            ),
             scrolled: Vec::new(),
             seen: 0,
             mode: host.mode,
@@ -90,8 +94,12 @@ impl Vt {
         CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
     {
         let (cols, rows) = host.size();
-        if self.parser.screen().size() != (rows as u16, cols as u16) {
-            self.parser.set_size(rows as u16, cols as u16);
+        let size = (
+            (rows.max(1) as u16).try_into().unwrap(),
+            (cols.max(1) as u16).try_into().unwrap(),
+        );
+        if self.parser.screen().size() != size {
+            self.parser.set_size(size.0, size.1);
             self.shown = None;
         }
         match self.mode {
@@ -156,21 +164,21 @@ impl Vt {
     }
 
     fn collect(&mut self) {
-        self.parser.set_scrollback(usize::MAX);
+        self.parser.screen_mut().set_scrollback(usize::MAX);
         let len = self.parser.screen().scrollback();
         let (rows, cols) = self.parser.screen().size();
         let new = len.saturating_sub(self.seen);
         if new > 0 {
-            let readable = new.min(rows as usize);
+            let readable = new.min(rows.get() as usize);
             if new > readable {
                 self.scrolled
                     .push(format!("[{} rows scrolled past unread]", new - readable));
             }
-            self.parser.set_scrollback(readable);
+            self.parser.screen_mut().set_scrollback(readable);
             self.scrolled
-                .extend(self.parser.screen().rows(0, cols).take(readable));
+                .extend(self.parser.screen().rows(0, cols.get()).take(readable));
         }
-        self.parser.set_scrollback(0);
+        self.parser.screen_mut().set_scrollback(0);
         self.seen = len;
     }
 
@@ -187,7 +195,7 @@ impl Vt {
     pub fn text_since(&self, from: usize) -> String {
         let (_, cols) = self.parser.screen().size();
         let mut out = String::new();
-        let screen = self.parser.screen().rows(0, cols);
+        let screen = self.parser.screen().rows(0, cols.get());
         for line in self.scrolled[from.min(self.scrolled.len())..]
             .iter()
             .cloned()
@@ -208,9 +216,7 @@ impl Vt {
     pub fn ansi(&self) -> String {
         match &self.shown {
             Some(grid) => grid.ansi(),
-            None => {
-                String::from_utf8_lossy(&self.parser.screen().contents_formatted()).into_owned()
-            }
+            None => self.parser.screen().contents_formatted(),
         }
     }
 }

@@ -1,0 +1,458 @@
+import CryptoKit
+import Foundation
+import ImageIO
+import UIKit
+
+/// Multi-session-safe persistent encoded image disk cache (`LLP 1240.003` D2, `P12`, `P13`).
+///
+/// Stores each image as one self-describing atomic file `<sha256(url)>.exic` with layout:
+/// `[magic "EXIC" (4B) | version=1 (2B) | metaLen (4B) | metaUTF8 | encodedBytes]`.
+/// Zero shared mutable index file prevents `--two` / multi-window corruption, supports >4 MiB
+/// images (avoiding `URLCache`'s 5% single-entry cap), and strictly enforces RFC 9111
+/// (`no-store`, `must-revalidate`, `no-cache`, `Vary: *`, `Age`, `ETag`/`304`,
+/// `stale-while-revalidate`).
+final class ImageDiskCache: @unchecked Sendable {
+  struct EntryMeta {
+    let url: String
+    let etag: String?
+    let lastModified: String?
+    let storedAtWallMs: Int64
+    let maxAgeMs: Int64
+    let swrMs: Int64
+    let mustRevalidate: Bool
+    let noCache: Bool
+    let immutable: Bool
+    let byteLen: Int
+  }
+
+  struct CachedEntry {
+    let meta: EntryMeta
+    let data: Data
+  }
+
+  enum Freshness {
+    case fresh
+    case staleWhileRevalidate
+    case revalidate
+    case expired
+  }
+
+  private let dir: URL
+  private let maxBytes: Int64
+  private let io = DispatchQueue(label: "exact.image.disk", qos: .utility)
+  private let lock = NSLock()
+  private var writeCount = 0
+
+  init(
+    partition: String = "public",
+    maxBytes: Int64 = 128 * 1024 * 1024,
+    baseDirectory: URL? = nil
+  ) {
+    let safePart = Self.sanitizePartition(partition)
+    let caches =
+      baseDirectory
+      ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+      ?? FileManager.default.temporaryDirectory
+    self.dir = caches.appendingPathComponent("exact-image-cache", isDirectory: true)
+      .appendingPathComponent(safePart, isDirectory: true)
+    self.maxBytes = max(1, maxBytes)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  }
+
+  func lookup(_ url: URL) -> CachedEntry? {
+    let file = entryURL(for: url.absoluteString)
+    guard let raw = try? Data(contentsOf: file),
+      let entry = Self.decodeExic(raw),
+      entry.meta.url == url.absoluteString
+    else { return nil }
+    // Touch mtime lazily (at most once per 60 s) to minimize flash writes.
+    if let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+      let mtime = attrs[.modificationDate] as? Date,
+      Date().timeIntervalSince(mtime) > 60
+    {
+      try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+    }
+    return entry
+  }
+
+  func cachedByteCount(for url: URL) -> Int? {
+    lookup(url)?.data.count
+  }
+
+  func freshness(_ meta: EntryMeta, nowWallMs: Int64, inSessionDelivered: Bool) -> Freshness {
+    if meta.immutable { return .fresh }
+    let rawDelta = nowWallMs - meta.storedAtWallMs
+    // Clamp against backward wall-clock jumps so TTL never extends past maxAgeMs.
+    let delta = rawDelta < 0 ? Int64.max : rawDelta
+    if !meta.noCache && delta < meta.maxAgeMs {
+      return .fresh
+    }
+    if inSessionDelivered && !meta.mustRevalidate && !meta.noCache {
+      return .fresh
+    }
+    if !meta.mustRevalidate && !meta.noCache && meta.swrMs > 0
+      && delta < meta.maxAgeMs.addingReportingOverflow(meta.swrMs).partialValue
+    {
+      return .staleWhileRevalidate
+    }
+    if meta.etag != nil || meta.lastModified != nil {
+      return .revalidate
+    }
+    return .expired
+  }
+
+  func store(
+    _ url: URL,
+    response: HTTPURLResponse?,
+    data: Data,
+    nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+  ) {
+    guard !data.isEmpty, data.count <= 16 * 1024 * 1024 else { return }
+    let headers = Self.extractHeaders(response)
+    guard
+      let meta = Self.parseMeta(
+        url: url.absoluteString, headers: headers, byteLen: data.count, nowWallMs: nowWallMs)
+    else { return }
+    let target = entryURL(for: url.absoluteString)
+    io.async { [self] in
+      writeAtomic(target: target, meta: meta, body: data)
+      lock.lock()
+      writeCount += 1
+      let shouldSweep = writeCount % 32 == 0
+      lock.unlock()
+      if shouldSweep { evictIfNeeded() }
+    }
+  }
+
+  func storeSync(
+    _ url: URL,
+    response: HTTPURLResponse?,
+    data: Data,
+    nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+  ) {
+    guard !data.isEmpty, data.count <= 16 * 1024 * 1024 else { return }
+    let headers = Self.extractHeaders(response)
+    guard
+      let meta = Self.parseMeta(
+        url: url.absoluteString, headers: headers, byteLen: data.count, nowWallMs: nowWallMs)
+    else { return }
+    writeAtomic(target: entryURL(for: url.absoluteString), meta: meta, body: data)
+  }
+
+  func refreshMetadata(
+    _ url: URL,
+    existing: CachedEntry,
+    response: HTTPURLResponse?,
+    nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+  ) {
+    let headers = Self.extractHeaders(response)
+    let target = entryURL(for: url.absoluteString)
+    guard
+      let merged = Self.parseMeta(
+        url: url.absoluteString,
+        headers: headers,
+        byteLen: existing.data.count,
+        nowWallMs: nowWallMs,
+        prior: existing.meta)
+    else {
+      io.async { try? FileManager.default.removeItem(at: target) }
+      return
+    }
+    io.async { [self] in
+      writeAtomic(target: target, meta: merged, body: existing.data)
+    }
+  }
+
+  func remove(_ url: URL) {
+    let target = entryURL(for: url.absoluteString)
+    io.async { try? FileManager.default.removeItem(at: target) }
+  }
+
+  func wipe() {
+    let directory = dir
+    io.async {
+      if let files = try? FileManager.default.contentsOfDirectory(
+        at: directory, includingPropertiesForKeys: nil)
+      {
+        for f in files { try? FileManager.default.removeItem(at: f) }
+      }
+    }
+  }
+
+  func currentDiskUsage() -> Int64 {
+    guard
+      let files = try? FileManager.default.contentsOfDirectory(
+        at: dir, includingPropertiesForKeys: [.fileSizeKey])
+    else { return 0 }
+    var total: Int64 = 0
+    for f in files where f.pathExtension == "exic" {
+      total += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+    return total
+  }
+
+  private func writeAtomic(target: URL, meta: EntryMeta, body: Data) {
+    let payload = Self.encodeExic(meta: meta, body: body)
+    let tmp = dir.appendingPathComponent(
+      "\(target.lastPathComponent).\(getpid()).\(UUID().uuidString).tmp")
+    do {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      try payload.write(to: tmp)
+      if rename(tmp.path, target.path) != 0 {
+        try? FileManager.default.removeItem(at: tmp)
+      }
+    } catch {
+      try? FileManager.default.removeItem(at: tmp)
+    }
+  }
+
+  private func evictIfNeeded() {
+    guard
+      let urls = try? FileManager.default.contentsOfDirectory(
+        at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])
+    else { return }
+    var items: [(URL, Int64, Date)] = []
+    var total: Int64 = 0
+    for u in urls where u.pathExtension == "exic" {
+      let rv = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+      let sz = Int64(rv?.fileSize ?? 0)
+      let dt = rv?.contentModificationDate ?? .distantPast
+      items.append((u, sz, dt))
+      total += sz
+    }
+    guard total > maxBytes else { return }
+    let target = (maxBytes * 4) / 5
+    items.sort { $0.2 < $1.2 }
+    for (u, sz, _) in items {
+      guard total > target else { break }
+      if (try? FileManager.default.removeItem(at: u)) != nil {
+        total -= sz
+      }
+    }
+  }
+
+  private func entryURL(for urlString: String) -> URL {
+    let digest = SHA256.hash(data: Data(urlString.utf8))
+    let hex = digest.map { String(format: "%02x", $0) }.joined()
+    return dir.appendingPathComponent("\(hex).exic")
+  }
+
+  static func sanitizePartition(_ raw: String) -> String {
+    let filtered = raw.lowercased().filter {
+      ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "_" || $0 == "-"
+    }
+    let trimmed = String(filtered.prefix(64))
+    return trimmed.isEmpty ? "public" : trimmed
+  }
+
+  private static func extractHeaders(_ response: HTTPURLResponse?) -> [(String, String)] {
+    guard let fields = response?.allHeaderFields else { return [] }
+    return fields.map { (String(describing: $0.key), String(describing: $0.value)) }
+  }
+
+  static func parseMeta(
+    url: String,
+    headers: [(String, String)],
+    byteLen: Int,
+    nowWallMs: Int64,
+    prior: EntryMeta? = nil
+  ) -> EntryMeta? {
+    var noStore = false
+    var noCache = false
+    var mustRevalidate = false
+    var immutable = false
+    var maxAgeMs: Int64 = 0
+    var swrMs: Int64 = 0
+    var ageMs: Int64 = 0
+    var etag = prior?.etag
+    var lastModified = prior?.lastModified
+
+    for (rawName, rawVal) in headers {
+      let k = rawName.lowercased()
+      if k == "vary" {
+        for tok in rawVal.split(separator: ",") {
+          let t = tok.trimmingCharacters(in: .whitespaces).lowercased()
+          if t == "*" || t == "authorization" || t == "cookie" {
+            return nil
+          }
+        }
+      } else if k == "cache-control" {
+        for part in rawVal.split(separator: ",") {
+          let d = part.trimmingCharacters(in: .whitespaces)
+          let dl = d.lowercased()
+          if dl == "no-store" {
+            noStore = true
+          } else if dl == "no-cache" {
+            noCache = true
+          } else if dl == "must-revalidate" {
+            mustRevalidate = true
+          } else if dl == "immutable" {
+            immutable = true
+          } else if let eq = d.firstIndex(of: "=") {
+            let dk = d[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
+            let dv = d[d.index(after: eq)...].trimmingCharacters(
+              in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"")))
+            if let secs = parseDeltaSeconds(dv) {
+              if dk == "max-age" {
+                maxAgeMs = secs * 1000
+              } else if dk == "stale-while-revalidate" {
+                swrMs = secs * 1000
+              }
+            }
+          }
+        }
+      } else if k == "age" {
+        if let secs = parseDeltaSeconds(rawVal.trimmingCharacters(in: .whitespaces)) {
+          ageMs = secs * 1000
+        }
+      } else if k == "etag" {
+        let t = rawVal.trimmingCharacters(in: .whitespaces)
+        if !t.isEmpty { etag = t }
+      } else if k == "last-modified" {
+        let t = rawVal.trimmingCharacters(in: .whitespaces)
+        if !t.isEmpty { lastModified = t }
+      }
+    }
+    if noStore { return nil }
+    let effectiveMaxAge = max(0, maxAgeMs - ageMs)
+    return EntryMeta(
+      url: url,
+      etag: etag,
+      lastModified: lastModified,
+      storedAtWallMs: nowWallMs,
+      maxAgeMs: effectiveMaxAge,
+      swrMs: (mustRevalidate || noCache) ? 0 : swrMs,
+      mustRevalidate: mustRevalidate,
+      noCache: noCache,
+      immutable: immutable,
+      byteLen: byteLen)
+  }
+
+  private static func parseDeltaSeconds(_ s: String) -> Int64? {
+    guard !s.isEmpty, s.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
+    return Int64(s)
+  }
+
+  private static func encodeExic(meta: EntryMeta, body: Data) -> Data {
+    let flags =
+      "\(meta.mustRevalidate ? "1" : "0")\(meta.noCache ? "1" : "0")\(meta.immutable ? "1" : "0")"
+    let metaStr =
+      "\(meta.url)\n\(meta.etag ?? "")\n\(meta.lastModified ?? "")\n\(meta.storedAtWallMs)\n\(meta.maxAgeMs)\n\(meta.swrMs)\n\(flags)"
+    let metaBytes = Data(metaStr.utf8)
+    var out = Data(capacity: 10 + metaBytes.count + body.count)
+    out.append(contentsOf: [0x45, 0x58, 0x49, 0x43])  // "EXIC"
+    var ver: UInt16 = 1
+    withUnsafeBytes(of: &ver) { out.append(contentsOf: $0) }
+    var mlen = UInt32(metaBytes.count).littleEndian
+    withUnsafeBytes(of: &mlen) { out.append(contentsOf: $0) }
+    out.append(metaBytes)
+    out.append(body)
+    return out
+  }
+
+  static func decodeImage(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
+    -> (image: UIImage, natural: CGSize, decodedOnMain: Bool)
+  {
+    guard
+      let source = CGImageSourceCreateWithData(
+        data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
+      let height = props[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0
+    else {
+      throw NSError(domain: "image header cannot be decoded", code: 1)
+    }
+    let orientation = (props[kCGImagePropertyOrientation] as? Int) ?? 1
+    let natural =
+      orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    let x = pixels.width / natural.width
+    let y = pixels.height / natural.height
+    let factor = fit == 4 ? 1 : min(1, fit == 2 || fit == 5 ? min(x, y) : max(x, y))
+    let longest = max(1, ceil(max(natural.width, natural.height) * factor))
+    guard
+      let cg = CGImageSourceCreateThumbnailAtIndex(
+        source, 0,
+        [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+          kCGImageSourceShouldCacheImmediately: true,
+          kCGImageSourceThumbnailMaxPixelSize: longest,
+        ] as CFDictionary)
+    else {
+      throw NSError(domain: "image pixels cannot be decoded", code: 1)
+    }
+    if fit == 4 {
+      let size = CGSize(
+        width: min(natural.width, pixels.width / scale),
+        height: min(natural.height, pixels.height / scale))
+      let rect = CGRect(
+        x: (natural.width - size.width) / 2, y: (natural.height - size.height) / 2,
+        width: size.width, height: size.height
+      ).integral
+      guard let crop = cg.cropping(to: rect),
+        let context = CGContext(
+          data: nil, width: max(1, Int(ceil(size.width * scale))),
+          height: max(1, Int(ceil(size.height * scale))), bitsPerComponent: 8, bytesPerRow: 0,
+          space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { throw NSError(domain: "image crop cannot be allocated", code: 1) }
+      context.draw(crop, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+      guard let visible = context.makeImage() else {
+        throw NSError(domain: "image crop cannot be retained", code: 1)
+      }
+      return (
+        UIImage(cgImage: visible, scale: scale, orientation: .up).withRenderingMode(
+          .alwaysOriginal), natural, Thread.isMainThread
+      )
+    }
+    let image = UIImage(cgImage: cg, scale: CGFloat(cg.width) / natural.width, orientation: .up)
+      .withRenderingMode(.alwaysOriginal)
+    return (image, natural, Thread.isMainThread)
+  }
+
+  static func makeRequest(_ url: URL, revalidating: CachedEntry? = nil) -> URLRequest {
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+    request.setValue(
+      "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8", forHTTPHeaderField: "Accept")
+    if let rev = revalidating {
+      if let etag = rev.meta.etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+      if let lm = rev.meta.lastModified {
+        request.setValue(lm, forHTTPHeaderField: "If-Modified-Since")
+      }
+    }
+    return request
+  }
+
+  static func decodeExic(_ raw: Data) -> CachedEntry? {
+    guard raw.count >= 10,
+      raw[0] == 0x45, raw[1] == 0x58, raw[2] == 0x49, raw[3] == 0x43
+    else { return nil }
+    let ver = UInt16(raw[4]) | (UInt16(raw[5]) << 8)
+    guard ver == 1 else { return nil }
+    let metaLen =
+      Int(raw[6]) | (Int(raw[7]) << 8) | (Int(raw[8]) << 16) | (Int(raw[9]) << 24)
+    guard metaLen > 0, 10 + metaLen <= raw.count else { return nil }
+    let metaData = raw.subdata(in: 10..<(10 + metaLen))
+    guard let metaStr = String(data: metaData, encoding: .utf8) else { return nil }
+    let lines = metaStr.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    guard lines.count >= 7, lines[6].count >= 3,
+      let storedAt = Int64(lines[3]),
+      let maxAge = Int64(lines[4]),
+      let swr = Int64(lines[5])
+    else { return nil }
+    let body = raw.subdata(in: (10 + metaLen)..<raw.count)
+    let flags = Array(lines[6])
+    let meta = EntryMeta(
+      url: lines[0],
+      etag: lines[1].isEmpty ? nil : lines[1],
+      lastModified: lines[2].isEmpty ? nil : lines[2],
+      storedAtWallMs: storedAt,
+      maxAgeMs: maxAge,
+      swrMs: swr,
+      mustRevalidate: flags[0] == "1",
+      noCache: flags[1] == "1",
+      immutable: flags[2] == "1",
+      byteLen: body.count)
+    return CachedEntry(meta: meta, data: body)
+  }
+}

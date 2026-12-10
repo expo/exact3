@@ -263,7 +263,7 @@ pub fn metadata(name: &str) -> bool {
 
 fn tag(element: ElementRef<'_>) -> Result<(), String> {
     let name = element.value().name();
-    if element.value().name.ns.as_ref() != "http://www.w3.org/1999/xhtml"
+    if &*element.value().name.ns != "http://www.w3.org/1999/xhtml"
         || default_display(name).is_none()
     {
         return Err(format!("element {name}"));

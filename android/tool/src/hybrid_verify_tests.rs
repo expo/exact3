@@ -654,3 +654,209 @@ fn seeded_hybrid_verify_refuses_non_world_key_and_cross_world_symbol_leaks() {
     let err = check_surface_world_isolation("plant-life", &leaked_apple).unwrap_err();
     assert!(err.contains("exact_apple_world"), "{err}");
 }
+
+#[test]
+fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_uppercase() {
+    let so = elf(PAGE);
+    let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
+    let plain_exp = HybridExpectation {
+        package: "com.exact.hello".into(),
+        world: None,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+
+    // Valid bundled image assets under assets/app_assets/ (including >16 total ZIP entries,
+    // deflated method=8 entries, and uppercase extension).
+    let mut entries: Vec<(String, Vec<u8>, u16)> = vec![
+        ("AndroidManifest.xml".into(), b"manifest".to_vec(), 0),
+        ("resources.arsc".into(), b"res".to_vec(), 0),
+        ("classes.dex".into(), dex_plain.clone(), 0),
+        ("assets/app.plan".into(), b"EXACTPLAN".to_vec(), 0),
+        ("lib/arm64-v8a/libexact_android.so".into(), so.clone(), 0),
+    ];
+    for i in 0..18 {
+        entries.push((
+            format!("assets/app_assets/images/photo-{i}.jpg"),
+            b"\xff\xd8\xff\xe0jpg".to_vec(),
+            0,
+        ));
+    }
+    entries.push((
+        "assets/app_assets/images/Hero.PNG".into(),
+        b"\x89PNG\r\n\x1a\n".to_vec(),
+        0,
+    ));
+    entries.push((
+        "assets/app_assets/images/icon.bmp".into(),
+        b"BM\x00\x00".to_vec(),
+        8,
+    ));
+    let refs: Vec<(&str, &[u8], u16)> = entries
+        .iter()
+        .map(|(n, b, m)| (n.as_str(), b.as_slice(), *m))
+        .collect();
+    let apk = build_zip(&refs, true);
+    let sizes = verify_hybrid_with(
+        &apk,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &MockTools::plain("com.exact.hello", false),
+    )
+    .expect("hybrid APK with 20 allowlisted bundled images under assets/app_assets/ must pass");
+    assert!(sizes.resources >= 18 * 7);
+}
+
+#[test]
+fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_overflow() {
+    let so = elf(PAGE);
+    let dex_plain = minimal_dex("Lexact/android/ExactActivity;");
+    let plain_exp = HybridExpectation {
+        package: "com.exact.hello".into(),
+        world: None,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+
+    // Seeded refusals: traversal, backslash, double slash, dot segment, dotfile/dotdir,
+    // non-image extension, wrong prefix, stored-empty and deflated-empty assets.
+    for (bad_name, payload, method, expected_err) in [
+        (
+            "assets/app_assets/../app.plan.png",
+            &b"png"[..],
+            0,
+            "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/app_assets/sub\\..\\evil.png",
+            &b"png"[..],
+            0,
+            "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/app_assets//photo.png",
+            &b"png"[..],
+            0,
+            "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/app_assets/./photo.png",
+            &b"png"[..],
+            0,
+            "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/app_assets/.git/photo.png",
+            &b"png"[..],
+            0,
+            "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/app_assets/.hidden.png",
+            &b"png"[..],
+            0,
+            "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/app_assets/script.sh",
+            &b"#!/bin/sh"[..],
+            0,
+            "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/app_assets/pic.avif",
+            &b"avif"[..],
+            0,
+            "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/images/photo.jpg",
+            &b"jpg"[..],
+            0,
+            "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/app_assets/images/empty.png",
+            &b""[..],
+            0,
+            "bundled image asset assets/app_assets/images/empty.png is empty",
+        ),
+        (
+            "assets/app_assets/images/empty-deflated.png",
+            &b""[..],
+            8,
+            "bundled image asset assets/app_assets/images/empty-deflated.png is empty",
+        ),
+    ] {
+        let bad_apk = build_zip(
+            &[
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                ("classes.dex", &dex_plain, 0),
+                ("assets/app.plan", b"EXACTPLAN", 0),
+                ("lib/arm64-v8a/libexact_android.so", &so, 0),
+                (bad_name, payload, method),
+            ],
+            true,
+        );
+        let err = verify_hybrid_with(
+            &bad_apk,
+            &HybridVerifyOptions::default(),
+            &plain_exp,
+            &MockTools::plain("com.exact.hello", false),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains(expected_err),
+            "bad entry {bad_name}: expected {expected_err:?}, got {err:?}"
+        );
+    }
+
+    // Seeded non-image entry overflow (> 16 non-image entries via extra classesN.dex).
+    let mut too_many_core: Vec<(String, Vec<u8>, u16)> = vec![
+        ("AndroidManifest.xml".into(), b"manifest".to_vec(), 0),
+        ("resources.arsc".into(), b"res".to_vec(), 0),
+        ("classes.dex".into(), dex_plain.clone(), 0),
+        ("assets/app.plan".into(), b"EXACTPLAN".to_vec(), 0),
+        ("lib/arm64-v8a/libexact_android.so".into(), so.clone(), 0),
+    ];
+    for i in 2..=14 {
+        too_many_core.push((format!("classes{i}.dex"), dex_plain.clone(), 0));
+    }
+    let core_refs: Vec<(&str, &[u8], u16)> = too_many_core
+        .iter()
+        .map(|(n, b, m)| (n.as_str(), b.as_slice(), *m))
+        .collect();
+    let err = verify_hybrid_with(
+        &build_zip(&core_refs, true),
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &MockTools::plain("com.exact.hello", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("more than 16 non-image entries"), "{err}");
+
+    // Seeded total ZIP entry overflow (> 512 total entries).
+    let mut too_many_total: Vec<(String, Vec<u8>, u16)> = vec![
+        ("AndroidManifest.xml".into(), b"manifest".to_vec(), 0),
+        ("resources.arsc".into(), b"res".to_vec(), 0),
+        ("classes.dex".into(), dex_plain.clone(), 0),
+        ("assets/app.plan".into(), b"EXACTPLAN".to_vec(), 0),
+        ("lib/arm64-v8a/libexact_android.so".into(), so.clone(), 0),
+    ];
+    for i in 0..508 {
+        too_many_total.push((format!("assets/app_assets/p{i}.png"), b"png".to_vec(), 0));
+    }
+    let total_refs: Vec<(&str, &[u8], u16)> = too_many_total
+        .iter()
+        .map(|(n, b, m)| (n.as_str(), b.as_slice(), *m))
+        .collect();
+    let err = verify_hybrid_with(
+        &build_zip(&total_refs, true),
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &MockTools::plain("com.exact.hello", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("ZIP directory is malformed"), "{err}");
+}

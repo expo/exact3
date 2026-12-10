@@ -81,9 +81,10 @@ fn recovered(path: &Path, strict: u32) {
 }
 
 #[test]
-#[ignore = "started by process_death"]
 fn writer_child() {
-    let path = std::env::var_os("EXACT_FILE_HOST_CHILD").unwrap();
+    let Ok(path) = std::env::var("EXACT_FILE_HOST_CHILD") else {
+        return;
+    };
     let mut store = directory().open(Path::new(&path), 1).unwrap();
     let mut stdout = std::io::stdout().lock();
     let mut record = |line: &str| {
@@ -124,7 +125,7 @@ fn process_death() {
     for attempt in 0..1_000 {
         let path = tmp.path().join(attempt.to_string());
         let mut child = Command::new(&executable)
-            .args(["--exact", "writer_child", "--ignored", "--nocapture"])
+            .args(["--exact", "writer_child", "--nocapture"])
             .env("EXACT_FILE_HOST_CHILD", &path)
             .stdout(Stdio::piped())
             .spawn()

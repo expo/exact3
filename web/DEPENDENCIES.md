@@ -98,7 +98,7 @@ serde_spanned v1.1.3
 sha2 v0.10.9
 slotmap v1.1.1
 smallvec v1.16.6
-smol_str v0.2.2
+smol_str v0.3.7
 stable_deref_trait v1.2.1
 syn v2.0.119
 syn v3.0.10

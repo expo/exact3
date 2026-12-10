@@ -33,7 +33,7 @@ fn saturated_pipe() -> (io::PipeReader, io::PipeWriter) {
 fn run_with_full_stderr(inline: bool) -> (bool, String) {
     let (_reader, writer) = saturated_pipe();
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", HOLDER, "--nocapture"])
+        .args(["--exact", HOLDER, "--nocapture"])
         .env(SEED, if inline { "yes" } else { "no" })
         .stdout(Stdio::piped())
         .stderr(writer)
@@ -55,14 +55,16 @@ fn run_with_full_stderr(inline: bool) -> (bool, String) {
 }
 
 #[test]
-#[ignore = "run in a child with a saturated stderr pipe"]
 fn holder_with_piped_stderr() {
+    let Some(seed) = std::env::var_os(SEED) else {
+        return;
+    };
     let (main, _frame, window, released) = held_window();
     let started = Instant::now();
     let outcome = main.surface_destroyed(&window.id(), 200);
     let elapsed = started.elapsed();
     println!("holder returned {outcome:?} in {elapsed:?}");
-    if std::env::var_os(SEED).as_deref() == Some("yes".as_ref()) {
+    if seed == "yes" {
         println!("writing the diagnostic inline");
         io::stderr()
             .write_all(b"Android surfaceDestroyed timed out\n")

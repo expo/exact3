@@ -22,7 +22,14 @@ fn exact() -> PathBuf {
         assert!(built.success(), "`cargo build -p exact-cli --bins` failed");
     }
     let deps = std::env::current_exe().unwrap();
-    deps.parent().unwrap().parent().unwrap().join("exact")
+    let dir = deps.parent().unwrap();
+    let profile =
+        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
+            dir.ancestors().nth(4).unwrap()
+        } else {
+            dir.parent().unwrap()
+        };
+    profile.join("exact")
 }
 
 fn run(dir: &Path, words: &[&str]) -> Value {

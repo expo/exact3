@@ -25,7 +25,6 @@ fn checkpoint(backend: &str, case: Case, path: &std::path::Path, stop: usize) {
         .args([
             "--exact",
             "sync_interrupt::first_sync_interrupted_writer",
-            "--ignored",
             "--nocapture",
         ])
         .env(
@@ -216,9 +215,10 @@ fn first_sync_interruptions() {
 }
 
 #[test]
-#[ignore = "launched at each interruption by first_sync_interruptions"]
 fn first_sync_interrupted_writer() {
-    let selection = std::env::var("EXACT_COLLECTION_FIRST_SYNC_STOP").unwrap();
+    let Ok(selection) = std::env::var("EXACT_COLLECTION_FIRST_SYNC_STOP") else {
+        return;
+    };
     let [backend, rows, stop]: [&str; 3] =
         selection.split(',').collect::<Vec<_>>().try_into().unwrap();
     let case = control(rows.parse().unwrap());

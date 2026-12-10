@@ -1,4 +1,4 @@
-// Session-scoped native-module host for `exact-static-web` (LLP 1239 D3, P9, P12).
+// Session-scoped native-module host for `exact-static-web` (LLP 1241 D3, P9, P12).
 // Loaded only by publications whose plan reaches a native package; 0 B otherwise.
 
 /**

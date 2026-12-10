@@ -23,7 +23,7 @@ exact-plan = { path = "../../plan" }
 exact-secrets = { path = "../../secrets" }
 exact-store-api = { path = "../../store/api" }
 exact-store-file-host = { path = "../../store/file-host" }
-getrandom = "0.3"
+getrandom = "0.4"
 url = "2"
 
 [dev-dependencies]

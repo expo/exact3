@@ -27,6 +27,7 @@ pub unsafe extern "C" fn exact_carrier_poll(
     abort: extern "C" fn(*mut c_void, u64),
 ) {
     let s = &mut *raw.cast::<Session>();
+    s.advance_live_clock();
     let e = s
         .engine()
         .expect("transport session did not boot; recreate it with a valid plan");
@@ -151,6 +152,7 @@ pub unsafe extern "C" fn exact_carrier_deliver(
     len: *mut usize,
 ) -> *const u8 {
     let s = &mut *raw.cast::<Session>();
+    s.advance_live_clock();
     let reply = *Box::from_raw(reply.cast::<Reply>());
     let value = match s.engine() {
         Ok(e) => format!(
@@ -164,8 +166,9 @@ pub unsafe extern "C" fn exact_carrier_deliver(
     bytes.as_ptr()
 }
 /// # Safety
-/// `plan` and `url` are readable for their lengths; `emit` borrows each resolved GET URL
-/// and NUL-delimited header pairs (`name\0value\0...`) for the duration of the call.
+/// `plan` and `url` are readable for their lengths; `emit` borrows each resolved method, URL,
+/// NUL-delimited header pairs (`name\0value\0...`), and body bytes for the duration of the call
+/// (`LLP 1240.002` D2).
 #[no_mangle]
 pub unsafe extern "C" fn exact_carrier_launch_requests(
     plan: *const u8,
@@ -173,7 +176,17 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
     url: *const u8,
     url_len: usize,
     context: *mut c_void,
-    emit: extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize),
+    emit: extern "C" fn(
+        *mut c_void,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+    ),
 ) {
     if plan.is_null() || plan_len == 0 || url.is_null() {
         return;
@@ -183,7 +196,7 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
         return;
     };
     for req in exact_loader::launch::requests(bytes, location) {
-        if req.method != "GET" || !req.body.is_empty() {
+        if req.method != "GET" && req.method != "POST" {
             continue;
         }
         let mut headers = Vec::new();
@@ -195,10 +208,14 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
         }
         emit(
             context,
+            req.method.as_ptr(),
+            req.method.len(),
             req.url.as_ptr(),
             req.url.len(),
             headers.as_ptr(),
             headers.len(),
+            req.body.as_ptr(),
+            req.body.len(),
         );
     }
 }

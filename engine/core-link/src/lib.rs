@@ -50,8 +50,12 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
 pub use exact_core_plan::{needs_tier2_text, tier2_carried_style, tier2_text_promotions};
 /// The current engine's rule for a binding written as a literal: a field's value policy.
 pub use exact_plan::is_literal;
+/// Lower a sequence of interned `StyleValue::Math` IDs into `#![no_std]` `MathTable` buffers.
+pub use style::math::build_table as build_math_table;
 /// Look up an interned CSS math / environment dimension by its `StyleValue::Math` id.
 pub use style::math::dimension as math_dimension;
+/// Dynamic `StyleValue::Math` evaluator (for parity tests against static `MathTable`).
+pub use style::math::resolve as resolve_math;
 /// The current engine's style parser for one declaration.
 pub use style::parse as parse_style;
 
@@ -734,6 +738,9 @@ fn style_entries(
     let mut arms = std::collections::BTreeSet::new();
     let mut templates = BTreeSet::new();
     let mut insets = false;
+    let mut math_ids: Vec<u32> = Vec::new();
+    let mut math_roots: Vec<u16> = Vec::new();
+    let mut math_ops: Vec<exact_core_layout::math::MathOp> = Vec::new();
     let mut metrics = BTreeSet::new();
     let mut styled = false;
     let mut borders = false;
@@ -761,7 +768,7 @@ fn style_entries(
             styled = true;
             continue;
         }
-        let mut arm = |guard: String, d: Declaration| {
+        let mut arm = |guard: String, d: Declaration| -> Option<()> {
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
                 Declaration::Set(StyleValue::FlexDirection(d)) => {
@@ -779,6 +786,19 @@ fn style_entries(
                 Declaration::Set(StyleValue::Inset(v)) => {
                     insets = true;
                     format!("Set(Inset(exact_core::style_ir::{v:?}))")
+                }
+                Declaration::Set(StyleValue::Math(orig_id)) => {
+                    let local_id = if let Some(pos) = math_ids.iter().position(|&id| id == orig_id)
+                    {
+                        (pos + 1) as u32
+                    } else {
+                        let dim = style::math::dimension(orig_id)?;
+                        let root = style::math::lower_dimension(&dim, &mut math_ops)?;
+                        math_ids.push(orig_id);
+                        math_roots.push(root);
+                        math_ids.len() as u32
+                    };
+                    format!("Set(Math({local_id}))")
                 }
                 Declaration::Set(v) => format!("Set({v:?})"),
                 Declaration::Paint(op) => {
@@ -865,6 +885,7 @@ fn style_entries(
                 "{} if b.written == {} && {guard} => Some({expr}),",
                 b.id, b.written
             ));
+            Some(())
         };
         let id = exact_kernel_style::StyleId::from_bit(u32::from(b.id))?;
         if exact_core_plan::unread_style(id) {
@@ -893,7 +914,7 @@ fn style_entries(
         }
         if let Some(value) = exact_core_plan::linked_literal(p, &b, base_links) {
             let v = exact_core_plan::literal_value(p, &b)?;
-            arm(style_guard(&v)?, Declaration::Set(value));
+            arm(style_guard(&v)?, Declaration::Set(value))?;
             baked = true;
             continue;
         }
@@ -901,7 +922,7 @@ fn style_entries(
             if let Some(v) = exact_core_plan::literal_value(p, &b) {
                 let declaration = parse_fn(p, &b, &v)?;
                 paints |= paint && !matches!(declaration, Declaration::EmptyShadow);
-                arm(style_guard(&v)?, declaration);
+                arm(style_guard(&v)?, declaration)?;
                 continue;
             }
             if !paint {
@@ -928,7 +949,7 @@ fn style_entries(
                 baked = true;
             }
             let guard = style_guard(&v)?;
-            arm(guard, d);
+            arm(guard, d)?;
         }
     }
     if !styled {
@@ -1049,6 +1070,19 @@ fn style_entries(
         )
         .unwrap();
     }
+    let math = if math_roots.is_empty() {
+        "None".to_owned()
+    } else {
+        let ops_src = math_ops
+            .iter()
+            .copied()
+            .map(style::math::format_op)
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "Some(|d| {{ const MATH_TABLE: &exact_core_layout::math::MathTable = &{{ use exact_core_layout::math::{{MathOp::*, ViewportAxis::*}}; exact_core_layout::math::MathTable {{ roots: &{math_roots:?}, ops: &[{ops_src}] }} }}; exact_core_layout::with_math(d, |id, safe, vp, signed, intern| exact_core_layout::math::eval_table(MATH_TABLE, id, safe, vp, signed, intern)) }})"
+        )
+    };
     let insets = if insets {
         "Some(exact_core::layout_seam::enable_insets)"
     } else {
@@ -1060,7 +1094,7 @@ fn style_entries(
     };
     write!(
         out,
-        ", math: None, insets: {insets}, typography: {typography} }})"
+        ", math: {math}, insets: {insets}, typography: {typography} }})"
     )
     .unwrap();
     Some(out)

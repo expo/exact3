@@ -16,11 +16,11 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn extract_measure_single_line_coretext(applier_swift: &str) -> String {
-    let start = applier_swift
-        .find("func measureSingleLineCoreText(")
-        .expect("apple/swift/Applier.swift must define measureSingleLineCoreText");
-    let tail = &applier_swift[start..];
+fn extract_swift_function(source: &str, signature: &str) -> String {
+    let start = source
+        .find(signature)
+        .unwrap_or_else(|| panic!("apple/swift/Applier.swift must define {signature}"));
+    let tail = &source[start..];
     let mut depth = 0i32;
     let mut seen_open = false;
     for (idx, ch) in tail.char_indices() {
@@ -38,7 +38,16 @@ fn extract_measure_single_line_coretext(applier_swift: &str) -> String {
             _ => {}
         }
     }
-    panic!("unbalanced braces while extracting measureSingleLineCoreText");
+    panic!("unbalanced braces while extracting {signature}");
+}
+
+fn extract_measure_single_line_coretext(applier_swift: &str) -> String {
+    format!(
+        "{}\n\n{}\n\n{}",
+        extract_swift_function(applier_swift, "func clampBaseline("),
+        extract_swift_function(applier_swift, "func measureSingleLineCoreText("),
+        extract_swift_function(applier_swift, "func measureText("),
+    )
 }
 
 fn build_harness_source(measure_fn: &str) -> String {
@@ -61,8 +70,9 @@ func refUILabel(_ text: String, _ font: UIFont, _ width: Float) -> ExactSceneMet
   label.numberOfLines = 0
   label.text = text
   let m = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
-  return ExactSceneMetrics(
-    width: Float(ceil(m.width)), height: Float(ceil(m.height)), baseline: Float(font.ascender))
+  let h = Float(ceil(m.height))
+  let b = h > 0 ? min(max(0, Float(font.ascender)), h) : 0
+  return ExactSceneMetrics(width: Float(ceil(m.width)), height: h, baseline: b)
 }}
 
 let categories: [UIContentSizeCategory] = [
@@ -124,6 +134,30 @@ if totalMismatched != 0 {{
 if totalMatched < 2000 {{
   fputs("CTLine fast path hit too few cases: \(totalMatched)\n", stderr)
   exit(3)
+}}
+// Empty text regression: measureText must return (0, 0, 0) for "" so 0 <= baseline <= height.
+for size in sizes {{
+  for width in widths {{
+    var emptyMetrics = ExactSceneMetrics(width: -1, height: -1, baseline: -1)
+    let dummy: [UInt8] = [0]
+    dummy.withUnsafeBufferPointer {{ buf in
+      measureText(buf.baseAddress, 0, size, width, &emptyMetrics)
+    }}
+    if emptyMetrics != ExactSceneMetrics(width: 0, height: 0, baseline: 0) {{
+      fputs("EMPTY_BASELINE_OUT_OF_BOUNDS size=\(size) w=\(width) metrics=\(emptyMetrics)\n", stderr)
+      exit(4)
+    }}
+  }}
+}}
+// Edge-case clamping checks: NaN, negative height, and -0.0 must normalize to +0.0.
+if clampBaseline(.nan, height: 10).bitPattern != Float(0).bitPattern
+  || clampBaseline(12, height: .nan).bitPattern != Float(0).bitPattern
+  || clampBaseline(12, height: -1).bitPattern != Float(0).bitPattern
+  || clampBaseline(-0.0, height: 0).bitPattern != Float(0).bitPattern
+  || clampBaseline(12, height: -0.0).bitPattern != Float(0).bitPattern
+{{
+  fputs("CLAMP_EDGE_CASE_FAILED\n", stderr)
+  exit(5)
 }}
 print("PARITY_VERIFIED_ZERO_MISMATCHES")
 "#
@@ -285,6 +319,41 @@ fn coretext_single_line_fast_path_matches_uilabel_across_adversarial_matrix() {
     assert!(
         stdout.contains("PARITY_VERIFIED_ZERO_MISMATCHES"),
         "expected PARITY_VERIFIED_ZERO_MISMATCHES in output:\n{stdout}"
+    );
+}
+
+#[test]
+fn seeded_empty_text_unclamped_baseline_is_refused() {
+    let applier = fs::read_to_string(repo_root().join("apple/swift/Applier.swift"))
+        .expect("read Applier.swift");
+    let measure_fn = extract_measure_single_line_coretext(&applier);
+    let seeded = measure_fn.replacen(
+        "  guard b.isFinite, height.isFinite, height > 0 else { return 0 }\n  return min(max(0, b), height)",
+        "  return b",
+        1,
+    );
+    assert_ne!(
+        seeded, measure_fn,
+        "seed must disable baseline clamping in clampBaseline"
+    );
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = compile_simulator_binary(tmp.path(), &build_harness_source(&seeded));
+
+    let Some(sim) = acquire_simulator() else {
+        return;
+    };
+    let run = Command::new("xcrun")
+        .args(["simctl", "spawn", &sim.udid, bin.to_str().unwrap()])
+        .output()
+        .expect("simctl spawn seeded empty-baseline parity_sim");
+    assert!(
+        !run.status.success(),
+        "seeded unclamped empty-text baseline MUST fail the parity harness"
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("EMPTY_BASELINE_OUT_OF_BOUNDS"),
+        "expected EMPTY_BASELINE_OUT_OF_BOUNDS in stderr, got:\n{stderr}"
     );
 }
 

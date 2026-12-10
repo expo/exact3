@@ -236,13 +236,6 @@ fn paragraph_limit_witness(browser: &mut attribution::Browser) {
         .is_empty());
 }
 
-#[test]
-#[ignore = "requires the pinned browser and font"]
-fn populated_static_column_in_the_first_track() {
-    let mut browser = attribution::Browser::start().unwrap();
-    check_populated_static_column(&corpus::inventory(), &mut browser);
-}
-
 fn check_populated_static_column(inventory: &[corpus::Entry], browser: &mut attribution::Browser) {
     let (mut required, mut refused, mut agrees) = (0, 0, 0);
     let mut differences = Vec::new();

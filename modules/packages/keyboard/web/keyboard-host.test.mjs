@@ -1,6 +1,6 @@
 // `@exact/keyboard` made by `exact-static-web`'s module host (`web/src/modules.js`):
 // two sessions in one document, each started by calling `$mounted(root)`, dismiss only
-// the input focused inside the element their own mount built into (LLP 1172.008 E12, LLP 1239 D3).
+// the input focused inside the element their own mount built into (LLP 1172.008 E12, LLP 1241 D3).
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

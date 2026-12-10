@@ -1,4 +1,4 @@
-//! Embedded game world surfaces (`"worlds"`, `exactSurface`, `postMessage`) on `web/` (LLP 1239 D2).
+//! Embedded game world surfaces (`"worlds"`, `exactSurface`, `postMessage`) on `web/` (LLP 1241 D2).
 //! Emits zero bytes on pages whose manifest declares no `"worlds"` surfaces.
 use crate::{plan::Plan, resource::quote};
 use exact_kernel::NodeType;

@@ -220,7 +220,15 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
         let (name, rows, r) = (s(t), s(&t["rows"]), &t["raises"]);
         let (low, up) = (name.to_lowercase(), s(&r["uikit"]).to_lowercase());
         let tier = lines(hosts, |h| format!("Host::{} => Tier::{},", camel(s(h)), s(&r[s(h)])));
-        w!(held, "if self.{rows}.contains_key(&u64::from(node)) {{ let r = match host {{ {tier} }}; if r as u32 > t as u32 {{ t = r; }} }}\n");
+        if name == "PaintOrder" {
+            // Only an isolating or non-level-0 PaintOrder row (|rank| > 1, e.g. explicit z-index,
+            // or isolated == 1) raises a transparent box to a view boundary; level-0 rank == 1
+            // positioned wrappers (such as routed columns) stay viewless so navigation containment
+            // and view budgets remain unchanged.
+            w!(held, "if self.{rows}.get(&u64::from(node)).is_some_and(|(row, _)| row.rank != 1 || row.isolated != 0) {{ let r = match host {{ {tier} }}; if r as u32 > t as u32 {{ t = r; }} }}\n");
+        } else {
+            w!(held, "if self.{rows}.contains_key(&u64::from(node)) {{ let r = match host {{ {tier} }}; if r as u32 > t as u32 {{ t = r; }} }}\n");
+        }
         w!(named, "n.extend(self.{rows}.iter().map(|r| r.node));\nn.extend(self.removals.iter().filter(|x| x.table == Table::{name} as u32).map(|x| x.key as u32));\n");
         w!(uikit, "if has(.{low}) && t.rawValue < SceneTier.{up}.rawValue {{ t = .{up} }}\n");
         w!(scope, "{rows}.map {{ $0.node }} + removals.filter {{ $0.table == SceneTable.{low}.rawValue }}.map {{ UInt32(truncatingIfNeeded: $0.key) }} + ");
@@ -777,6 +785,14 @@ fn generate_tier2_headers(source: &Value) {
     generate_pair(with_typography(&non_native, "typography"), "-typography-tier2");
     non_native["version"] = non_native["core_version"].clone();
     generate_pair(non_native, "-tier2");
+    for (flavor, suffix) in [
+        (0, "-images-vectors-tier2"),
+        (1, "-images-vectors-typography-tier2"),
+        (2, "-images-vectors-native-tier2"),
+        (3, "-images-vectors-admission-tier2"),
+    ] {
+        generate(&vector_build::headers(source, flavor), suffix);
+    }
 }
 
 fn generate_pair(mut table: Value, suffix: &str) {

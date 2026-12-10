@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderNode
 import android.graphics.Shader
+import exact.android.images.ImageStore
 import android.os.Build
 import android.os.SystemClock
 import android.text.Layout
@@ -471,7 +472,7 @@ class ExactCanvasView(
             if (node.imageUrl.startsWith("exact-vec:")) {
                 symbols.draw(canvas, node.imageUrl, node.textColor, wPx, hPx)
             } else {
-                val bmp = images.getOrFetch(node.imageUrl, ceil(wPx).toInt(), ceil(hPx).toInt())
+                val bmp = images.getOrFetch(node.imageUrl, ceil(wPx).toInt(), ceil(hPx).toInt(), node.objectFit)
                 if (bmp != null) {
                     drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 } else if (node.bgColor == 0) {

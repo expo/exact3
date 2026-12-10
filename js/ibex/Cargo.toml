@@ -13,6 +13,7 @@ intl = ["dep:exact-js-intl-catalogue"]
 [dependencies]
 exact-data-crypto = { path = "../../data/crypto" }
 exact-engine-api = { path = "../../engine/api" }
+exact-grants = { path = "../../grants" }
 exact-js-api = { path = "../api" }
 exact-js-intl-catalogue = { path = "../intl", optional = true }
 exact-js-value = { path = "../value" }
@@ -24,7 +25,7 @@ ibex-value.workspace = true
 ibex-vm = { workspace = true, features = ["web-apis"] }
 
 [target.'cfg(not(unix))'.dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 
 [dev-dependencies]
 ibex-compile.workspace = true

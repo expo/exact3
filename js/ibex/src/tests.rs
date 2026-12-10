@@ -4,6 +4,7 @@
 use super::*;
 use crate::web_events::install_web_events;
 use exact_js_ibex_compile::compile_module;
+use exact_js_value::Shape;
 use exact_plan::Value;
 use ibex_compile::CompileOptions;
 

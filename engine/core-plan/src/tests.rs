@@ -282,6 +282,11 @@ component App
         .position(|row| poll_plan.str(row.name) == "readClock")
         .unwrap();
     let mut poll_builder = exact_plan::builder::PlanBuilder::from_plan(poll_plan);
+    poll_builder.set_resource_initial(
+        exact_plan::generated::ResourcesId(0),
+        &exact_plan::Value::record(vec![exact_plan::Value::Number(0.0)]),
+    );
+    poll_builder.set_resource_initial_args(exact_plan::generated::ResourcesId(0), &[]);
     poll_builder.module(
         exact_plan::generated::SourcesId(source_index as u32),
         ("fixture", "@fixture/meters"),
@@ -649,4 +654,80 @@ component App
     assert!(vp_report.missing.is_empty(), "{:?}", vp_report.missing);
     let space = Constraints::new(640, 640);
     boot_linked::<true, { u32::MAX }>(&vp, 1, space, "/", 0., DYNAMIC).unwrap();
+}
+
+#[test]
+fn catalog_roles_match_scene_role_ordinals() {
+    let mut covered = std::collections::BTreeSet::new();
+    for &(token, ordinal) in catalog::ROLES {
+        let scene_role = exact_scene::Role::of(ordinal).unwrap_or_else(|| {
+            panic!("core-plan role {token:?} ordinal {ordinal} missing in exact_scene::Role")
+        });
+        let expected = exact_scene::Role::named(token)
+            .or_else(|| {
+                exact_scene::ROLE_ALIASES
+                    .iter()
+                    .find(|(alias, _)| alias.eq_ignore_ascii_case(token))
+                    .map(|(_, role)| *role)
+            })
+            .unwrap_or_else(|| panic!("core-plan role {token:?} is unknown to exact_scene::Role"));
+        assert_eq!(
+            scene_role, expected,
+            "role {token:?}: core-plan ordinal {ordinal} decoded as {scene_role:?}, expected {expected:?} ({})",
+            expected as u32
+        );
+        covered.insert(ordinal);
+    }
+    let mut expected_count = 0u32;
+    while let Some(role) = exact_scene::Role::of(expected_count) {
+        assert!(
+            covered.contains(&expected_count),
+            "exact_scene::Role::{role:?} (ordinal {expected_count}) missing from core-plan ROLES"
+        );
+        expected_count += 1;
+    }
+    assert_eq!(
+        catalog::ROLES
+            .iter()
+            .find(|(n, _)| *n == "table")
+            .map(|(_, i)| *i),
+        Some(exact_scene::Role::Table as u32)
+    );
+    assert_eq!(
+        catalog::ROLES
+            .iter()
+            .find(|(n, _)| *n == "tablist")
+            .map(|(_, i)| *i),
+        Some(exact_scene::Role::Tablist as u32)
+    );
+    assert_eq!(
+        catalog::ROLES
+            .iter()
+            .find(|(n, _)| *n == "tabpanel")
+            .map(|(_, i)| *i),
+        Some(exact_scene::Role::Tabpanel as u32)
+    );
+    #[cfg(any(exact_canvas_images, exact_vectors))]
+    {
+        assert_eq!(
+            catalog::ROLES
+                .iter()
+                .find(|(n, _)| *n == "image")
+                .map(|(_, i)| *i),
+            Some(exact_scene::Role::Image as u32)
+        );
+        assert_eq!(
+            catalog::ROLES
+                .iter()
+                .find(|(n, _)| *n == "img")
+                .map(|(_, i)| *i),
+            Some(exact_scene::Role::Image as u32)
+        );
+    }
+    #[cfg(not(any(exact_canvas_images, exact_vectors)))]
+    {
+        assert!(catalog::ROLES
+            .iter()
+            .all(|(n, _)| *n != "image" && *n != "img"));
+    }
 }

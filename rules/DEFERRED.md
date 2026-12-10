@@ -45,7 +45,7 @@ Without one of the two, a reviewer refuses the change.
   stays only until `engine/core` finishes its cutover checklist and deletes `engine/interim`, copied
   `runner/`, `kernel/`, and `vendor/taffy/`.
 - **A second shipping Web host.** `web/` (`exact-static-web`) is the single shipping Web compiler
-  and runtime (`LLP 1239`). Last commit holding the retired copied exact2 web stack (`host/web-js/`,
+  and runtime (`LLP 1241`). Last commit holding the retired copied exact2 web stack (`host/web-js/`,
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
   scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
   `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
@@ -148,6 +148,13 @@ Without one of the two, a reviewer refuses the change.
   compile-time `pages=` static-web prerendering with closed-domain routing parity and `--previous`
   URL continuity (`0 B` Plan/web cost when unused, `apps/hello == 442 B`, bit-identical Plan format
   digests).
+- **Metal bounded `DrawIndexedIndirect`, `gpu/painter` Slice 2 (EXGL glyph atlas + GPU Gaussian blur), and Vector Swarm trial game**
+  ([LLP 1239](../llp/1239-metal-indexed-indirect-painter-slice2-and-trial-game.rfc.md) D1–D3;
+  owner waiver 2026-12-09, amending LLP 1207 D9): adds safe MSL-clamped `DrawIndexedIndirect` in
+  `gpu/metal`, opt-in `EXGL` v1–v3 dual-atlas glyph cache and tiled two-pass separable Gaussian blur
+  in `gpu/painter` (`<= 12 MiB` real `MetalMemory`, zero WGSL under `--cfg exact_baked_shaders`),
+  and the in-tree `apps/vector-swarm` / `game/fixtures/vector-swarm` hardware trial consumer (`0 B`
+  in `apps/hello`, `gpu/` leaf boundary preserved).
 
 ## Named debt carried past M2
 

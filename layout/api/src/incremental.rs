@@ -730,6 +730,27 @@ impl LayoutJob {
         self.state.txn.mark_dirty(key);
     }
 
+    /// Update a node's paragraph line-clamp limit inside a turn, recording undo state.
+    pub fn txn_set_paragraph_limit(&mut self, key: NodeKey, limit: Option<core::num::NonZeroU32>) {
+        if self.tree.paragraph_limit(key) == limit {
+            return;
+        }
+        in_turn!(self, "txn_set_paragraph_limit");
+        self.state.bookmarks.remove(&self.state.arena, &key);
+        self.state.leaf_memos.remove(&key);
+        self.ensure_txn_turn();
+        if self.state.txn.active {
+            let snapshot = Box::new(self.tree.snapshot_fields(key));
+            self.state.txn.undo.push(TxnUndo::Fields {
+                key,
+                snapshot,
+                parent_epoch: None,
+            });
+        }
+        self.tree.set_paragraph_limit(key, limit);
+        self.state.txn.mark_dirty(key);
+    }
+
     /// Public for tests.
     pub fn txn_set_text(&mut self, key: NodeKey, text: String) {
         if self.tree.text(key) == text {

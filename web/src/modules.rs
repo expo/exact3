@@ -1,4 +1,4 @@
-//! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1239` D3, P9, P12).
+//! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 use crate::{plan::Plan, resource::quote};
 use exact_plan::{NodesRow, ResourcesRow};

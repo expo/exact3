@@ -1,13 +1,23 @@
 use super::*;
+pub(super) struct PassContext<'a> {
+    pub no_depth: Option<&'a ProtocolObject<dyn MTLDepthStencilState>>,
+    pub sample: Option<(&'a ProtocolObject<dyn MTLCounterSampleBuffer>, usize, usize)>,
+    pub indirect: Option<indirect::PassIndirect<'a>>,
+}
+
 pub(super) fn render(
     scope: &ffi::EncoderScope<'_>,
     pass: &PassDesc,
     commands: &[Command],
     r: &Resources,
-    no_depth: Option<&ProtocolObject<dyn MTLDepthStencilState>>,
-    sample: Option<(&ProtocolObject<dyn MTLCounterSampleBuffer>, usize, usize)>,
+    ctx: PassContext<'_>,
     count: &mut MetalCounters,
 ) -> Result<(), String> {
+    let PassContext {
+        no_depth,
+        sample,
+        indirect,
+    } = ctx;
     let d = ffi::pass_descriptor()?;
     for (index, a) in pass.colors.iter().enumerate() {
         let c = ffi::pass_color(&d, index)?;
@@ -91,6 +101,7 @@ pub(super) fn render(
     let mut stage_lengths = [[0u64; BUFFER_LIMIT as usize]; 2];
     let mut stage_sizes_valid = [false; 2];
     let mut index_buffer = None;
+    let mut indirect_index: usize = 0;
     for c in commands {
         match c {
             Command::SetPipeline(h) => {
@@ -173,7 +184,10 @@ pub(super) fn render(
                     height: (v.height as usize).min(height - y),
                 });
             }
-            Command::Draw(..) | Command::DrawIndexed(..) | Command::DrawIndirect(..) => {
+            Command::Draw(..)
+            | Command::DrawIndexed(..)
+            | Command::DrawIndirect(..)
+            | Command::DrawIndexedIndirect(..) => {
                 let (_, p, topology) = pipeline.expect("validated pipeline");
                 if pipeline_dirty || dirty_groups != 0 || dirty_vertices != 0 {
                     for s in &p.stages {
@@ -230,7 +244,20 @@ pub(super) fn render(
                     dirty_groups = 0;
                     dirty_vertices = 0;
                 }
-                ffi::draw(&enc, topology, c, index_buffer, r);
+                let clamped = if matches!(c, Command::DrawIndexedIndirect(..)) {
+                    let slot = indirect.as_ref().map(|p| {
+                        debug_assert!(indirect_index < p.count);
+                        (
+                            p.buffer,
+                            p.base_offset + indirect_index * indirect::INDIRECT_ARGS_BYTES,
+                        )
+                    });
+                    indirect_index += 1;
+                    slot
+                } else {
+                    None
+                };
+                ffi::draw(&enc, topology, c, index_buffer, clamped, r);
                 count.draws(1);
             }
             _ => unreachable!("validated pass"),

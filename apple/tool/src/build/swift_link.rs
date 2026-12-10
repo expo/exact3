@@ -1,0 +1,560 @@
+//! Swift compiler invocation assembly, linker flags, and executable verification
+//! helpers extracted from `build.rs`.
+use super::*;
+
+pub(super) struct SwiftLinkInputs<'a> {
+    pub app: &'a str,
+    pub app_dir: &'a Path,
+    pub out: &'a Path,
+    pub bundle: &'a Path,
+    pub executable: &'a Path,
+    pub identifier: &'a str,
+    pub sdk_name: &'a str,
+    pub sdk: &'a str,
+    pub triple: &'a str,
+    pub swift_cache_root: &'a Path,
+    pub archive_root: &'a Path,
+    pub options: Options,
+    pub platform: &'a str,
+    pub flavor: &'a str,
+    pub compile_only: bool,
+    pub unused: bool,
+    pub observed: bool,
+    pub launch_marks: bool,
+    pub launch_link: bool,
+    pub notes_checks: bool,
+    pub multiple_scenes: bool,
+    pub resident: Option<(&'a str, &'a Path, ResidentKind)>,
+    pub canvas_product: Option<&'a canvas::CanvasProduct>,
+    pub origin: Option<&'a origin::Origin>,
+    pub probe: Option<origin_product::Probe<'a>>,
+    pub selected_inputs: Option<captured_inputs::CapturedInputs>,
+    pub app_worlds: &'a BTreeMap<String, String>,
+    pub delivery_json: Option<&'a [u8]>,
+    pub auth: Option<&'a str>,
+    pub own: &'a core_product::Selected,
+    pub images: bool,
+    pub vectors: bool,
+    pub sdui: bool,
+    pub canvas: bool,
+    pub canvas_images: bool,
+    pub native_hints: bool,
+    pub scene_admission: bool,
+    pub field_change: bool,
+    pub has_acceptance: bool,
+    pub scroll: bool,
+    pub accessibility_hidden: bool,
+    pub reports: bool,
+    pub image_reports: bool,
+    pub clock: bool,
+    pub heading: bool,
+    pub button: bool,
+    pub field: bool,
+    pub field_policy: bool,
+    pub field_input: bool,
+    pub field_keys: bool,
+    pub hover: bool,
+    pub appearance: bool,
+    pub box_paint: bool,
+    pub text_styles: bool,
+    pub typography: bool,
+    pub alerts: bool,
+    pub dialog_commands: bool,
+    pub back_guards: bool,
+    pub prompt_fields: bool,
+    pub visual_effects: bool,
+    pub snap: bool,
+    pub nav_chrome: bool,
+    pub hrefs: bool,
+    pub viewport: bool,
+    pub document_head: bool,
+    pub landmarks: bool,
+    pub status_announcements: bool,
+    pub authored_inert: bool,
+    pub colour_scopes: bool,
+    pub image_control_hit: bool,
+    pub accessibility: bool,
+    pub test_identifiers: bool,
+    pub navigation: bool,
+    pub routed_paint: bool,
+    pub nested_paging_fixture: bool,
+    pub scene_admission_acceptance: bool,
+    pub dialog_access_fixture: bool,
+    pub nav_pop_acceptance: bool,
+    pub native_callback_acceptance: bool,
+    pub gestures: bool,
+    pub companion: bool,
+    pub input_catalogue: bool,
+    pub request_catalogue: bool,
+}
+
+pub(super) fn compile_and_link(
+    ctx: &SwiftLinkInputs<'_>,
+    mut sources: Vec<PathBuf>,
+    action: BuildAction<'_>,
+) -> Result<Option<Product>> {
+    let Options {
+        simulator,
+        development,
+        reference,
+    } = ctx.options;
+    let bridge = if reference {
+        "#include \"Clock.h\"\n"
+    } else {
+        "#include \"Session.h\"\n#include \"Links.h\"\n#include \"Clock.h\"\n"
+    };
+    let mut bridge = if ctx.resident.is_some() {
+        format!(
+            "{bridge}#include \"{}\"\n",
+            root().join("apple/development/Host.h").display()
+        )
+    } else {
+        bridge.into()
+    };
+    if ctx.resident.is_some_and(|(_, _, kind)| kind.calls()) {
+        sources.push(root().join("apple/development/AppCalls.swift"));
+        bridge += &format!(
+            "#include \"{}\"\n",
+            root().join("apple/development/AppCalls.h").display()
+        );
+    }
+    if ctx.canvas {
+        bridge += "#include \"Canvas.h\"\n";
+        bridge += &canvas::header();
+        if ctx.canvas_images {
+            bridge += "bool exact_canvas_waiting_on_mount(const void *);\n";
+            bridge += "bool exact_canvas_image_sizes(void *, const void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
+        }
+        sources.extend(
+            ["CanvasPublication", "CanvasView", "ResidentCanvas"]
+                .map(|name| root().join(format!("apple/canvas/swift/{name}.swift"))),
+        );
+    }
+    world::attach(
+        &root(),
+        ctx.app_worlds,
+        ctx.selected_inputs.is_some(),
+        &mut bridge,
+        &mut sources,
+    );
+    sdui::attach(&root(), ctx.sdui, &mut bridge, &mut sources);
+    fs::write(ctx.out.join("Bridge.h"), bridge).map_err(|e| e.to_string())?;
+    let mut args = strings(&[
+        "--sdk",
+        ctx.sdk_name,
+        "swiftc",
+        "-parse-as-library",
+        SWIFT_OPTIMIZATION,
+        "-whole-module-optimization",
+        "-swift-version",
+        "5",
+        "-module-name",
+        "ExactHello",
+        "-sdk",
+        ctx.sdk,
+        "-target",
+        ctx.triple,
+        "-import-objc-header",
+    ]);
+    args.push(ctx.out.join("Bridge.h").display().to_string());
+    source_paths(&mut args, ctx.out, ctx.sdk);
+    for directory in [ctx.out.to_path_buf(), root().join("apple/include")] {
+        args.extend(["-I".into(), directory.display().to_string()]);
+    }
+    let ordinary_resident = ctx.resident.filter(|(_, _, kind)| !kind.draws());
+    if let Some((_, _, kind)) = ordinary_resident {
+        args.extend(prebuilt::Recipe::new(kind).ordinary_swift_flags());
+    }
+    if let Some(canvas) = ctx.canvas_product {
+        args.extend(canvas.swift_input_flags());
+        if simulator && canvas.fixture {
+            args.extend(strings(&["-D", "CANVAS_ACCEPTANCE"]));
+            sources.push(root().join("apple/tool/tests/canvas/ResidentPixels.swift"));
+        }
+        args.extend(strings(&["-D", "CANVAS"]));
+        if development {
+            args.extend(strings(&["-D", "CANVAS_DEVELOPMENT"]));
+        }
+    }
+    if ctx.images && ordinary_resident.is_none() {
+        args.extend(strings(SWIFT_IMAGES));
+    }
+    if ctx.vectors || ctx.sdui {
+        if ctx.vectors && ordinary_resident.is_none() {
+            args.extend(strings(SWIFT_VECTORS));
+        }
+        let archive = vectors::swift(
+            ctx.out,
+            ctx.sdk,
+            ctx.triple,
+            development,
+            ctx.swift_cache_root,
+        )?;
+        if !ctx.compile_only {
+            args.push(archive.display().to_string());
+        }
+        args.extend(["-I".into(), ctx.out.display().to_string()]);
+    }
+    if ctx.native_hints && ordinary_resident.is_none() {
+        args.extend(strings(SWIFT_NATIVE_HINTS));
+    }
+    if ctx.scene_admission && ordinary_resident.is_none() {
+        args.extend(strings(SWIFT_SCENE_ADMISSION));
+    }
+    if ctx.field_change && ordinary_resident.is_none() {
+        args.extend(strings(&["-D", "FIELD_CHANGE"]));
+    }
+    if !development {
+        args.extend(strings(&["-Xfrontend", "-disable-reflection-metadata"]));
+        if !ctx.compile_only {
+            args.extend(strings(&["-Xlinker", "-no_function_starts"]));
+        }
+    }
+    if let Some((_, _, kind)) = ctx.resident.filter(|(_, _, kind)| kind.draws()) {
+        args.extend(
+            ctx.canvas_product
+                .expect("resident Canvas product")
+                .resident_swift_defines(kind),
+        );
+    } else if ordinary_resident.is_none() {
+        for (needed, flag) in [
+            (ctx.scroll, "SCROLL"),
+            (ctx.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
+            (ctx.reports, "REPORTS"),
+            (ctx.image_reports, "IMAGE_REPORTS"),
+            (ctx.clock, "CLOCK"),
+            (
+                sources.iter().any(|p| p.ends_with("TransportHost.swift")),
+                "TRANSPORT",
+            ),
+            (ctx.heading, "HEADING"),
+            (ctx.button, "BUTTON"),
+            (ctx.field, "FIELD"),
+            (ctx.field_policy, "FIELD_POLICY"),
+            (ctx.field_input, "FIELD_INPUT"),
+            (ctx.field_keys, "FIELD_KEYS"),
+            (ctx.hover, "HOVER"),
+            (ctx.appearance, "APPEARANCE"),
+            (ctx.box_paint, "BOX_PAINT"),
+            (ctx.text_styles, "TEXT_STYLES"),
+            (ctx.typography, "TYPOGRAPHY"),
+            (ctx.native_hints, "NATIVE_HINTS"),
+            (ctx.alerts, "ALERTS"),
+            (ctx.dialog_commands, "DIALOG_COMMANDS"),
+            (ctx.back_guards, "BACK_GUARDS"),
+            (ctx.prompt_fields, "PROMPT_FIELDS"),
+            (ctx.visual_effects, "VISUAL_STYLE"),
+            (ctx.snap, "SNAP"),
+            (ctx.nav_chrome, "NAV_CHROME"),
+            (ctx.hrefs, "HREFS"),
+            (ctx.viewport, "VIEWPORT"),
+            (ctx.document_head, "DOCUMENT_HEAD"),
+            (ctx.landmarks, "LANDMARKS"),
+            (ctx.status_announcements, "STATUS_ANNOUNCEMENTS"),
+            (ctx.authored_inert, "AUTHORED_INERT"),
+            (ctx.colour_scopes, "COLOUR_SCOPES"),
+            (development && ctx.app == "apple-tabs", "TABS_ACCEPTANCE"),
+            (ctx.images, "IMAGES"),
+            (ctx.image_control_hit, "IMAGE_CONTROL_HIT"),
+            (ctx.vectors, "VECTORS"),
+            (
+                ctx.vectors && development && ctx.app.starts_with("apple-vectors"),
+                "VECTOR_ACCEPTANCE",
+            ),
+            (ctx.accessibility, "ACCESSIBILITY"),
+            (ctx.test_identifiers, "TEST_IDENTIFIERS"),
+            (
+                ctx.probe.is_some_and(|p| p.name == "counted"),
+                "ORIGIN_ROW_REUSE",
+            ),
+            (ctx.navigation, "NAVIGATION"),
+            (ctx.routed_paint, "ROUTED_PAINT"),
+            (ctx.app == "notes", "NOTES"),
+            (reference, "REFERENCE"),
+            (development, "DEVELOPMENT"),
+        ] {
+            if needed {
+                args.extend(strings(&["-D", flag]));
+            }
+        }
+    }
+    if ordinary_resident.is_none() && ctx.has_acceptance {
+        args.extend(strings(&["-D", "ACCEPTANCE"]));
+    }
+    if let Some(selected) = ctx
+        .selected_inputs
+        .filter(|_| ordinary_resident.is_none() && ctx.origin.is_none())
+    {
+        args.extend(strings(&["-D", "CAPTURED_SESSION"]));
+        if selected.clock {
+            args.extend(strings(&["-D", "CAPTURED_CLOCK"]));
+        }
+        if selected.shown {
+            args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
+        }
+    }
+    if ctx.observed || ctx.notes_checks {
+        sources.push(root().join("apple/swift/Observation.swift"));
+    }
+    if simulator {
+        if ctx.nested_paging_fixture {
+            sources.extend(
+                ["Witness.swift", "PlacementWitness.swift"]
+                    .map(|file| root().join("apple/tool/tests/nested_paging").join(file)),
+            );
+        }
+        if ctx.app == "scene-admission" || (ctx.canvas && development) {
+            sources.push(root().join("apple/tool/tests/scene_admission/ScrollGeometry.swift"));
+        }
+        if ctx.scene_admission_acceptance {
+            sources.push(root().join("apple/tool/tests/scene_admission/Read.swift"));
+        }
+        if ctx.dialog_access_fixture {
+            sources.push(root().join("apple/tool/tests/dialog_access/Witness.swift"));
+        }
+        if ctx.navigation && ctx.resident.is_none() {
+            let walk = root().join("apple/tool/tests/navigation");
+            sources.extend([walk.join("Walk.swift"), walk.join("WalkFieldReturn.swift")]);
+        }
+        if ctx.nav_pop_acceptance {
+            args.extend(strings(&["-D", "NAV_POP_ACCEPTANCE"]));
+        }
+        if ctx.native_callback_acceptance {
+            sources.push(root().join("apple/tool/tests/navigation/NativeCallbacks.swift"));
+            args.extend(strings(&["-D", "NATIVE_CALLBACK_ACCEPTANCE"]));
+        }
+    }
+    if ctx.observed {
+        if !reference {
+            sources.push(root().join("apple/swift/AppliedTree.swift"));
+        }
+        args.extend(strings(SWIFT_OBSERVATION));
+    }
+    ctx.own.mark(&mut sources);
+    if ctx.observed || ctx.notes_checks || ctx.launch_marks {
+        prebuilt::compile_clock_object(
+            ctx.sdk_name,
+            ctx.triple,
+            ctx.sdk,
+            ctx.out,
+            ctx.compile_only,
+            &mut args,
+        )?;
+    }
+    prebuilt::status_observation(simulator, ctx.app, ctx.app_dir, &mut sources, &mut args);
+    seed_patches::stage_development_sources(development, &mut sources, ctx.out)?;
+    args.extend(
+        sources
+            .iter()
+            .filter(|path| {
+                !ctx.compile_only || path.extension().is_none_or(|extension| extension != "a")
+            })
+            .map(|path| path.display().to_string()),
+    );
+    let piece = select_piece(ctx);
+    if ctx.compile_only && !reference {
+        captured_inputs::check_clock(ctx.clock, ctx.selected_inputs, piece, &args)?;
+    }
+    if ctx.compile_only {
+        args.extend(strings(&["-emit-object", "-o"]));
+        args.push(ctx.out.join("ExactHello.o").display().to_string());
+        run_swift(&args, ctx.swift_cache_root)?;
+        return Ok(None);
+    }
+    link_and_finalize(ctx, piece, args, action)
+}
+
+fn select_piece(ctx: &SwiftLinkInputs<'_>) -> &'static str {
+    if ctx.image_reports {
+        "image_reports"
+    } else if ctx.vectors && ctx.clock && !ctx.own.is_core() {
+        "vectors"
+    } else if ctx.companion {
+        if ctx.clock {
+            "images"
+        } else {
+            "images_shown"
+        }
+    } else if ctx.input_catalogue {
+        if !ctx.clock {
+            "shown"
+        } else if ctx.typography && !ctx.native_hints && !ctx.own.is_core() {
+            "images"
+        } else {
+            "inputs"
+        }
+    } else if ctx.request_catalogue {
+        "transport"
+    } else {
+        "session"
+    }
+}
+
+fn link_and_finalize(
+    ctx: &SwiftLinkInputs<'_>,
+    piece: &str,
+    mut args: Vec<String>,
+    action: BuildAction<'_>,
+) -> Result<Option<Product>> {
+    let Options {
+        simulator,
+        development,
+        reference,
+    } = ctx.options;
+    if let Some(canvas) = ctx.canvas_product {
+        args.push(canvas.archive.display().to_string());
+    } else if ctx.resident.is_some() {
+        let BuildAction::RecordSwift {
+            archive: Some(archive),
+            ..
+        } = &action
+        else {
+            return Err(
+                "resident link needs its private archive; prepare the resident host".into(),
+            );
+        };
+        args.push(archive.display().to_string());
+    } else if !reference {
+        let target = catalogue::target(simulator);
+        let catalogue = swift_hooks::scene_catalogue(
+            ctx.vectors,
+            ctx.scene_admission,
+            ctx.native_hints,
+            ctx.typography,
+            ctx.images,
+        );
+        let archive = if ctx.gestures && !ctx.own.is_some() {
+            swift_hooks::gesture_session_archive(target, &catalogue, piece)?
+        } else if let Some(origin) = ctx.origin {
+            if !ctx.app_worlds.is_empty() {
+                return Err("worlds cannot combine with an origin archive".into());
+            }
+            let archive = origin_product::product_archive(
+                ctx.out,
+                target,
+                &catalogue,
+                piece,
+                (ctx.probe.is_some(), origin, ctx.clock),
+            )?;
+            origin_product::link(&mut args, (ctx.bundle, ctx.identifier, simulator), origin)?;
+            archive
+        } else {
+            ctx.own.archive(
+                ctx.out,
+                ctx.options,
+                ctx.archive_root,
+                (&catalogue, target, piece),
+            )?
+        };
+        if !archive.is_file() {
+            return Err(Failure::environment(format!(
+                "missing archive for {target}; run exact-apple-tool prebuild {}",
+                ctx.platform
+            )));
+        }
+        args.push(archive.display().to_string());
+        if ctx.unused {
+            args.extend(
+                [
+                    transport::archive(ctx.out, ctx.sdk, ctx.triple, development)?,
+                    archive.with_file_name("libexact_apple_transport.a"),
+                ]
+                .iter()
+                .map(|p| p.display().to_string()),
+            );
+        }
+    }
+    // The deferred registry entry is private to standalone app construction.
+    if !reference && ctx.resident.is_none() {
+        for argument in ["-unexported_symbol", "_exact_links_create_deferred"] {
+            args.extend(strings(&["-Xlinker", argument]));
+        }
+    }
+    args.extend(strings(SWIFT_FRAMEWORKS));
+    ctx.own.link_frameworks(ctx.canvas, !reference, &mut args);
+    delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
+    account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
+    world::link_if_selected(
+        &root(),
+        ctx.app_dir,
+        ctx.app_worlds,
+        simulator,
+        ctx.out,
+        &mut args,
+    )?;
+    sdui::link_if_selected(&root(), ctx.sdui, simulator, ctx.out, &mut args)?;
+    args.push("-liconv".into());
+    // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,
+    // above 5% unexplained first-commit image growth, or on changed byte/memory cost.
+    // Other Apple platforms get no argument: the reading is an iPhone's.
+    if ctx.launch_link {
+        for argument in ["-needed_framework", "SafariServices"] {
+            args.extend(strings(&["-Xlinker", argument]));
+        }
+    }
+    if simulator && ctx.navigation && ctx.field && ctx.resident.is_none() {
+        // The simulator field observer needs a generic stub for its optional delegate call.
+        // Small selector stubs share that stub's binding.
+        args.extend(strings(&["-Xlinker", "-objc_stubs_small"]));
+    }
+    // The linker's default UUID hashes the output, so it keeps the bytes reproducible;
+    // dyld refuses to launch an executable without LC_UUID, on a phone and in the simulator.
+    let staged_order_file =
+        crate::order_file::append_link_tail(ctx.out, ctx.executable, &mut args)?;
+    #[cfg(test)]
+    if let BuildAction::OriginLinkSeed { edit, .. } = &action {
+        edit(&mut args)?;
+    }
+    run_swift(&args, ctx.out)?;
+    if let Some(staged) = staged_order_file {
+        staged.verify_link_map(&ctx.out.join("link.map"))?;
+    }
+    if let BuildAction::RecordSwift { selection, .. } = action {
+        *selection = prebuilt::swift_flag_selection(&args);
+    }
+    let symbols = run(
+        "xcrun",
+        &["nm".into(), ctx.executable.display().to_string()],
+    )?;
+    fs::write(ctx.out.join("symbols.txt"), &symbols).map_err(|e| e.to_string())?;
+    let binary = fs::read(ctx.executable).map_err(|e| e.to_string())?;
+    let image_roots = crate::selection::image_roots(&symbols);
+    if !ctx.images && !ctx.vectors && !image_roots.is_empty() {
+        return Err(format!("an app without images reaches {image_roots:?}; select the image catalogue and Swift sources by use").into());
+    }
+    let sites_symbol = ctx.selected_inputs.map_or_else(
+        || "exact_session_development_sites".to_owned(),
+        |selected| format!("{}development_sites", selected.prefix()),
+    );
+    publication::verify_executable_markers(
+        &symbols,
+        &binary,
+        publication::MarkerExpectations {
+            flavor: ctx.flavor,
+            platform: ctx.platform,
+            development,
+            reference,
+            resident: ctx.resident.is_some(),
+            launch_marks: ctx.launch_marks,
+            notes_checks: ctx.notes_checks,
+            observed: ctx.observed,
+            own_observed: ctx.own.observed(),
+            admits_canvas: !reference && (ctx.canvas || !ctx.app_worlds.is_empty()),
+            sites_symbol: sites_symbol.as_str(),
+        },
+    )?;
+    let plist = ctx.own.named(publication::plist_for_app(
+        ctx.identifier,
+        ctx.images,
+        !ctx.app_worlds.is_empty(),
+        ctx.multiple_scenes,
+    ));
+    Ok(Some(publication::finalize_bundle(
+        ctx.out,
+        ctx.bundle.to_path_buf(),
+        ctx.executable.to_path_buf(),
+        ctx.identifier.to_owned(),
+        &plist,
+        simulator,
+    )?))
+}

@@ -23,4 +23,5 @@ void exact_links_router(void *);
 void exact_carrier_debug_free(uint8_t *, size_t);
 void exact_carrier_launch_requests(
     const uint8_t *, size_t, const uint8_t *, size_t, void *,
-    void (*)(void *, const uint8_t *, size_t, const uint8_t *, size_t));
+    void (*)(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t,
+             const uint8_t *, size_t));

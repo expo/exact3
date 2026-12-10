@@ -11,6 +11,63 @@ pub(super) fn route_split_specs(plan: &exact_plan::Plan) -> Vec<(u32, u32, u32, 
         .collect()
 }
 
+/// Extracts `(route_one_based, detent_words)` entries for modal routes declaring `detents="..."`
+/// (`LLP 1212` D3, P9/P18: build-generated per-route sheet detents table, zero bytes when unused).
+pub(super) fn route_detent_specs(plan: &exact_plan::Plan) -> Vec<(u32, Vec<String>)> {
+    plan.routes
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, route)| {
+            let raw = plan.str(route.detents).trim();
+            if raw.is_empty() {
+                return None;
+            }
+            let words: Vec<String> = raw
+                .split(|c: char| c == ',' || c.is_ascii_whitespace())
+                .filter(|w| !w.is_empty())
+                .map(str::to_owned)
+                .collect();
+            (!words.is_empty()).then_some((idx as u32 + 1, words))
+        })
+        .collect()
+}
+
+fn swift_detent_expr(word: &str, route: u32, idx: usize) -> Option<String> {
+    if word == "medium" {
+        return Some(".medium()".into());
+    }
+    if word == "large" {
+        return Some(".large()".into());
+    }
+    if word == "fit-content" {
+        return Some(format!(
+            ".custom(identifier: .init(\"exact.route.{route}.fit.{idx}\")) {{ [weak self] ctx in let n = self?.snapshot?.entries.first(where: {{ $0.visit == visit }})?.node ?? 0; let h = n != 0 ? (self?.snapshot?.node(n)?.height ?? 0) : 0; return h > 0 ? min(max(1, CGFloat(h).rounded(.up)), ctx.maximumDetentValue) : ctx.maximumDetentValue }}"
+        ));
+    }
+    if let Some(pct) = word.strip_suffix('%') {
+        if let Ok(v) = pct.parse::<f64>() {
+            if v.is_finite() && v > 0.0 && v <= 100.0 {
+                let frac = v / 100.0;
+                return Some(format!(
+                    ".custom(identifier: .init(\"exact.route.{route}.pct.{idx}\")) {{ ctx in max(1, ctx.maximumDetentValue * CGFloat({frac:e})) }}"
+                ));
+            }
+        }
+    }
+    if let Ok(h) = word.parse::<f64>() {
+        if h.is_finite() && h > 0.0 {
+            return Some(format!(
+                ".custom(identifier: .init(\"exact.route.{route}.pt.{idx}\")) {{ ctx in min(max(1, CGFloat({h:e})), ctx.maximumDetentValue) }}"
+            ));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[path = "window_hooks_tests.rs"]
+mod tests;
+
 /// Attaches `WindowHost.swift` (all routed apps), `SplitHost.swift` (split-route apps only, `P9`),
 /// and `WindowSplitChecks.swift` in development builds.
 pub(crate) fn attach_navigation_hosts(
@@ -85,8 +142,30 @@ pub(super) fn emit_session_hooks(
     resident: bool,
     route_split: bool,
     route_splits: &[(u32, u32, u32, u32)],
+    route_detents: &[(u32, Vec<String>)],
 ) {
     if window_host {
+        let cases: Vec<String> = route_detents
+            .iter()
+            .filter_map(|(route, words)| {
+                let exprs: Vec<String> = words
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, w)| swift_detent_expr(w, *route, i))
+                    .collect();
+                (!exprs.is_empty())
+                    .then(|| format!("    case {route}: return [{}]", exprs.join(", ")))
+            })
+            .collect();
+        if cases.is_empty() {
+            out.push_str("  @inline(__always) func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? { nil }\n");
+        } else {
+            out.push_str("  func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? {\n    switch route {\n");
+            for line in cases {
+                let _ = writeln!(out, "{line}");
+            }
+            out.push_str("    default: return nil\n    }\n  }\n");
+        }
         out.push_str("  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
         out.push_str(
             "  func publishWindowActivity() { ensureWindowHost().publishActivity(self) }\n",
@@ -97,6 +176,7 @@ pub(super) fn emit_session_hooks(
         out.push_str("  func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { ensureWindowHost().restoreActivity(self, activity) }\n");
         out.push_str("  func isWindowAtURL(_ url: String) -> Bool { ensureWindowHost().committedWebpageURL == url }\n");
     } else {
+        out.push_str("  @inline(__always) func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]? { nil }\n");
         out.push_str("  @inline(__always) func publishWindowActivity() {}\n");
         out.push_str("  @inline(__always) func drainWindowIntents() {}\n");
         out.push_str("  @inline(__always) func syncWindowAuthFence() {}\n");

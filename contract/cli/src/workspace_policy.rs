@@ -363,6 +363,69 @@ pub(crate) fn active_root() -> Option<PathBuf> {
     ACTIVE_POLICY.with(|cell| cell.borrow().as_ref().map(|p| p.root.clone()))
 }
 
+/// Reads raw bytes for `key` under `root` via handle-relative [`Directory`], enforcing both
+/// `max_bytes` (e.g. `16 MiB` static data limit) and any active [`WorkspacePolicy`] root
+/// containment and per-file / aggregate byte budgets (`LLP 1234` D2, `LLP 1238.001` D3).
+pub(crate) fn read_static_data_bytes(
+    root: &Path,
+    key: &Path,
+    max_bytes: usize,
+) -> Result<Vec<u8>, StaticDataReadError> {
+    let policy_limits = ACTIVE_POLICY.with(|cell| {
+        cell.borrow().as_ref().map(|p| {
+            (
+                p.root.clone(),
+                p.max_file_bytes,
+                p.max_total_read_bytes,
+                p.total_read_bytes,
+            )
+        })
+    });
+    let (effective_root, cap, under_policy) =
+        if let Some((policy_root, max_file, max_total, used)) = policy_limits {
+            if !key.starts_with(&policy_root) {
+                return Err(StaticDataReadError::OutsidePolicyRoot);
+            }
+            let remaining = max_total.saturating_sub(used);
+            (policy_root, max_bytes.min(max_file).min(remaining), true)
+        } else {
+            (root.to_path_buf(), max_bytes, false)
+        };
+    let root_str = utf8(&effective_root).map_err(StaticDataReadError::Io)?;
+    let relative = key.strip_prefix(&effective_root).map_err(|_| {
+        if under_policy {
+            StaticDataReadError::OutsidePolicyRoot
+        } else {
+            StaticDataReadError::Io(exact_filesystem::refuse(
+                "source leaves its authorized root",
+            ))
+        }
+    })?;
+    let directory = Directory::root(root_str, false).map_err(StaticDataReadError::Io)?;
+    let bytes = read_relative_bounded(directory, relative, cap).map_err(|err| {
+        if err.kind() == io::ErrorKind::Other && err.to_string().contains("-byte read limit") {
+            StaticDataReadError::TooLarge { limit: cap }
+        } else {
+            StaticDataReadError::Io(err)
+        }
+    })?;
+    if under_policy {
+        ACTIVE_POLICY.with(|cell| {
+            if let Some(active) = cell.borrow_mut().as_mut() {
+                active.total_read_bytes = active.total_read_bytes.saturating_add(bytes.len());
+            }
+        });
+    }
+    Ok(bytes)
+}
+
+/// Failure modes for bounded static-data reads under optional [`WorkspacePolicy`].
+pub(crate) enum StaticDataReadError {
+    OutsidePolicyRoot,
+    TooLarge { limit: usize },
+    Io(io::Error),
+}
+
 /// Reads `key` under `root` via handle-relative [`Directory`], enforcing the active
 /// [`WorkspacePolicy`] containment and per-file / aggregate byte budgets when active.
 pub(crate) fn read_bounded_under(
