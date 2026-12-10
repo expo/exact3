@@ -563,6 +563,11 @@ interface = "piece-table/src/lib.rs"
 ceiling = 400
 
 [[piece]]
+path = ".github"
+exception = "edges"
+reason = "GitHub Actions automation workflows."
+
+[[piece]]
 path = "scripts"
 check = "cargo test -p exact-loop"
 seeded = "cargo test -p exact-loop seeded_failure_fails_every_cargo_unit -- --ignored"

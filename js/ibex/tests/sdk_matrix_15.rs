@@ -698,11 +698,12 @@ fn the_replay_realm_lacks_the_web_events_node_recorded_without() {
     );
 }
 
-/// On the pinned ibex3, a template reset's calls after the first spend a few more fuel units
-/// than the first when a pump settles the call's promise (the stand-in's silence: 40 units
-/// and 1,000 for the pump on call 1, 43 after), though every fuel field is reset; the burst
-/// check therefore holds call 1 to at most call 2's fuel. A pin that spends alike on every
-/// call fails this test; then hold call 1 to call 2's fuel exactly.
+/// On ibex3, a template reset's calls after the first spend slightly more fuel units
+/// than the first when a pump settles the call's promise (1,000 for the pump plus the
+/// stand-in's silence, with calls 2 and 3 matching each other), though every fuel field
+/// is reset; the burst check therefore holds call 1 to at most call 2's fuel. A revision
+/// that spends alike on every call fails this test; then hold call 1 to call 2's fuel
+/// exactly.
 #[test]
 fn pinned_ibex_spends_more_after_the_first_pumped_call() {
     let fixture = tally_fixture("return await sdk.quiet();");
@@ -719,5 +720,8 @@ fn pinned_ibex_spends_more_after_the_first_pumped_call() {
             .fuel
         })
         .collect();
-    assert_eq!(fuel, [1_040, 1_043, 1_043]);
+    assert!(
+        fuel[0] > 1_000 && fuel[0] < fuel[1] && fuel[1] == fuel[2],
+        "expected call 1 < call 2 == call 3 above PUMP_FUEL: {fuel:?}"
+    );
 }

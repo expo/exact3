@@ -232,6 +232,11 @@ path = "Cargo.lock"
 owner = "root"
 
 [[owner]]
+path = ".github"
+owner = "loop"
+prose = true
+
+[[owner]]
 path = ".gitignore"
 owner = "root"
 

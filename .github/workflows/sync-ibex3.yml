@@ -1,0 +1,183 @@
+name: Sync ibex3
+
+on:
+  schedule:
+    # Check every 2 hours for new commits on expo/ibex3 main.
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      auto_merge:
+        description: "Squash-merge PR automatically if checks pass"
+        type: boolean
+        default: true
+
+concurrency:
+  group: sync-ibex3
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  sync-ibex3:
+    name: Update Cargo.lock to latest expo/ibex3 main
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Check latest expo/ibex3 main commit
+        id: ibex
+        run: |
+          remote_sha=$(git ls-remote https://github.com/expo/ibex3 refs/heads/main | awk '{print $1}')
+          current_sha=$(awk -F'#' '/git\+https:\/\/github\.com\/expo\/ibex3\?branch=main#/{gsub(/"/,"",$2); print $2; exit}' Cargo.lock)
+          test262_sha=$(awk -F'#' '/git\+https:\/\/github\.com\/expo\/ibex3\?branch=main#/{gsub(/"/,"",$2); print $2; exit}' js/test262/Cargo.lock)
+          echo "remote_sha=$remote_sha" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${remote_sha:0:10}" >> "$GITHUB_OUTPUT"
+          echo "current_sha=$current_sha" >> "$GITHUB_OUTPUT"
+          if [ -z "$remote_sha" ]; then
+            echo "::error::Failed to resolve expo/ibex3 refs/heads/main"
+            exit 1
+          fi
+          if [ "$remote_sha" = "$current_sha" ] && [ "$remote_sha" = "$test262_sha" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Already pinned at $remote_sha"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Advancing ibex3: ${current_sha:-unknown} -> $remote_sha"
+          fi
+
+      - name: Install Rust toolchain
+        if: steps.ibex.outputs.changed == 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Cache Cargo builds
+        if: steps.ibex.outputs.changed == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            js/test262 -> js/test262/target
+
+      - name: Update ibex3 entries in Cargo.lock and js/test262/Cargo.lock
+        if: steps.ibex.outputs.changed == 'true'
+        run: |
+          cargo update \
+            -p ibex-aot \
+            -p ibex-bc \
+            -p ibex-compile \
+            -p ibex-heap \
+            -p ibex-seam \
+            -p ibex-standalone \
+            -p ibex-ts \
+            -p ibex-value \
+            -p ibex-vm \
+            -p ibex-web-core \
+            -p ibex-web-data
+          cargo metadata --format-version 1 --locked >/dev/null
+
+          (
+            cd js/test262
+            cargo update \
+              -p ibex-bc \
+              -p ibex-compile \
+              -p ibex-heap \
+              -p ibex-value \
+              -p ibex-vm
+            cargo metadata --format-version 1 --locked >/dev/null
+          )
+
+          root_sha=$(awk -F'#' '/git\+https:\/\/github\.com\/expo\/ibex3\?branch=main#/{gsub(/"/,"",$2); print $2; exit}' Cargo.lock)
+          test262_sha=$(awk -F'#' '/git\+https:\/\/github\.com\/expo\/ibex3\?branch=main#/{gsub(/"/,"",$2); print $2; exit}' js/test262/Cargo.lock)
+          if [ "$root_sha" != "$test262_sha" ]; then
+            echo "::error::Lockfile mismatch: Cargo.lock=$root_sha js/test262/Cargo.lock=$test262_sha"
+            exit 1
+          fi
+          echo "resolved_sha=$root_sha" >> "$GITHUB_ENV"
+          echo "resolved_short=${root_sha:0:10}" >> "$GITHUB_ENV"
+
+      - name: Verify exact-js-ibex (default + intl)
+        if: steps.ibex.outputs.changed == 'true'
+        run: cargo test --locked -p exact-js-ibex --features intl --no-fail-fast
+
+      - name: Verify exact-js-ibex under IBEX_GC_STRESS=1 (release)
+        if: steps.ibex.outputs.changed == 'true'
+        env:
+          IBEX_GC_STRESS: "1"
+        run: |
+          cargo test --locked --release -p exact-js-ibex \
+            --test capsec_phase_b \
+            --test pair_c_and_containment \
+            --test carrier_direct_bytes \
+            --test fault_locations \
+            --test ibc_fuzz \
+            --no-fail-fast
+
+      - name: Verify js/test262
+        if: steps.ibex.outputs.changed == 'true'
+        working-directory: js/test262
+        run: cargo test --locked --test ibex3_realm --test sample_ibex3 --test pin --test rules --no-fail-fast
+
+      - name: Verify ibex3 downstream crates
+        if: steps.ibex.outputs.changed == 'true'
+        run: |
+          cargo test --locked -p exact-tui-stub --features "builder,net,sqlite" --no-fail-fast
+          cargo test --locked -p exact-js-ts-build --no-fail-fast
+          cargo test --locked -p exact-js-ibex-compile --no-fail-fast
+          cargo test --locked -p exact-terminal --no-fail-fast
+          cargo test --locked -p exact-vim --no-fail-fast
+          cargo test --locked -p exact-core-engine --features ibex-carrier --lib --no-fail-fast
+
+      - name: Open and auto-merge PR
+        if: steps.ibex.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTO_MERGE: ${{ inputs.auto_merge != false }}
+        run: |
+          if git diff --quiet Cargo.lock js/test262/Cargo.lock; then
+            echo "No lockfile changes."
+            exit 0
+          fi
+
+          branch="chore/sync-ibex3-${resolved_short}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add Cargo.lock js/test262/Cargo.lock
+          git commit -m "Sync ibex3 lockfiles to ${resolved_short} (LLP 1208)"
+          git push --force-with-lease origin "$branch"
+
+          body=$(cat <<EOF
+          Advances \`Cargo.lock\` and \`js/test262/Cargo.lock\` along \`expo/ibex3\` \`main\`:
+
+          - Previous: \`${{ steps.ibex.outputs.current_sha }}\`
+          - Updated:  \`${resolved_sha}\`
+
+          Verified in GitHub Actions:
+          - \`cargo test --locked -p exact-js-ibex --features intl\`
+          - \`IBEX_GC_STRESS=1 cargo test --locked --release -p exact-js-ibex\` (capsec, pair_c, direct_bytes, fault_locations, ibc_fuzz)
+          - \`js/test262\` (\`ibex3_realm\`, \`sample_ibex3\`, \`pin\`, \`rules\`)
+          - \`exact-tui-stub --features "builder,net,sqlite"\`, \`exact-js-ts-build\`, \`exact-js-ibex-compile\`, \`exact-terminal\`, \`exact-vim\`, \`exact-core-engine --features ibex-carrier --lib\`
+          EOF
+          )
+
+          pr_url=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url')
+          if [ -z "$pr_url" ]; then
+            pr_url=$(gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "Sync ibex3 lockfiles to ${resolved_short} (LLP 1208)" \
+              --body "$body")
+          fi
+          echo "PR: $pr_url"
+
+          if [ "$AUTO_MERGE" = "true" ]; then
+            gh pr merge "$pr_url" --squash --delete-branch
+          fi

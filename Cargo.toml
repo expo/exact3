@@ -216,7 +216,8 @@ edition = "2021"
 version = "0.1.0"
 license = "MIT"
 
-# Pinned ibex3 crates from https://github.com/expo/ibex3 (LLP 1208).
+# ibex3 crates tracking https://github.com/expo/ibex3 `main` (resolved SHA pinned
+# in Cargo.lock; LLP 1208). Update to latest HEAD with `cargo update`.
 # For local development against a sibling checkout (e.g. ../ibex3), add a
 # gitignored .cargo/config.toml with:
 #   [patch."https://github.com/expo/ibex3"]
@@ -224,17 +225,19 @@ license = "MIT"
 #   ibex-compile = { path = "../ibex3/crates/ibex-compile" }
 #   ibex-heap = { path = "../ibex3/crates/ibex-heap" }
 #   ibex-seam = { path = "../ibex3/crates/ibex-seam" }
+#   ibex-standalone = { path = "../ibex3/crates/ibex-standalone" }
+#   ibex-ts = { path = "../ibex3/crates/ibex-ts" }
 #   ibex-value = { path = "../ibex3/crates/ibex-value" }
 #   ibex-vm = { path = "../ibex3/crates/ibex-vm" }
 [workspace.dependencies]
-ibex-bc = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
-ibex-compile = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
-ibex-heap = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
-ibex-seam = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
-ibex-standalone = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115", default-features = false }
-ibex-ts = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
-ibex-value = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
-ibex-vm = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
+ibex-bc = { git = "https://github.com/expo/ibex3", branch = "main" }
+ibex-compile = { git = "https://github.com/expo/ibex3", branch = "main" }
+ibex-heap = { git = "https://github.com/expo/ibex3", branch = "main" }
+ibex-seam = { git = "https://github.com/expo/ibex3", branch = "main" }
+ibex-standalone = { git = "https://github.com/expo/ibex3", branch = "main", default-features = false }
+ibex-ts = { git = "https://github.com/expo/ibex3", branch = "main" }
+ibex-value = { git = "https://github.com/expo/ibex3", branch = "main" }
+ibex-vm = { git = "https://github.com/expo/ibex3", branch = "main" }
 oxc_allocator = "=0.158.0"
 oxc_ast = "=0.158.0"
 oxc_ast_visit = "=0.158.0"
