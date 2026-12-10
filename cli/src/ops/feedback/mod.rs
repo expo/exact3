@@ -28,8 +28,8 @@ use redact::{redact_text, sanitize_repro_url};
 use session::{
     append_ack, append_cli_telemetry, append_note, begin_session, evaluate_session_audit,
     feedback_root, format_utc_rfc3339, now_epoch_secs, now_rfc3339,
-    resolve_or_create_active_session, seal_session, AuditEvaluation, CliTelemetryLine,
-    FeedbackNote, NoteDetail, ReceiptAck,
+    resolve_or_create_active_session, seal_session, with_file_lock, write_atomic, AuditEvaluation,
+    CliTelemetryLine, FeedbackNote, NoteDetail, ReceiptAck,
 };
 use surface::{compute_exact3_surface_summary, Exact3SurfaceSummary};
 
@@ -677,17 +677,36 @@ fn act_preview(cwd: &Path, request: &Request) -> Outcome {
     )
 }
 
-fn write_staged(cwd: &Path, staged: &StagedEnvelope) -> Result<PathBuf, String> {
-    let dir = feedback_root(cwd).join("staged");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+fn write_staged_in(cwd: &Path, subdir: &str, staged: &StagedEnvelope) -> Result<PathBuf, String> {
+    let dir = feedback_root(cwd).join(subdir);
     let sid = staged.payload["sessionId"].as_str().unwrap_or("session");
     let path = dir.join(format!("{sid}.json"));
-    fs::write(
-        &path,
-        serde_json::to_vec_pretty(staged).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(staged).map_err(|e| e.to_string())?;
+    write_atomic(&path, &bytes)?;
     Ok(path)
+}
+
+fn read_sent_receipts(path: &Path) -> Result<Vec<SentReceipt>, String> {
+    match fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("read {}: {e}", path.display())),
+    }
+}
+
+fn update_sent_receipts<T>(
+    cwd: &Path,
+    update: impl FnOnce(&mut Vec<SentReceipt>) -> Result<T, String>,
+) -> Result<T, String> {
+    let root = feedback_root(cwd);
+    let sent_path = root.join("sent.json");
+    with_file_lock(&root.join(".sent.lock"), || {
+        let mut all = read_sent_receipts(&sent_path)?;
+        let res = update(&mut all)?;
+        let bytes = serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?;
+        write_atomic(&sent_path, &bytes)?;
+        Ok(res)
+    })
 }
 
 fn act_stage(cwd: &Path, request: &Request) -> Outcome {
@@ -713,7 +732,7 @@ fn act_stage(cwd: &Path, request: &Request) -> Outcome {
         Ok(s) => s,
         Err(e) => return malformed(e),
     };
-    let path = match write_staged(cwd, &staged) {
+    let path = match write_staged_in(cwd, "staged", &staged) {
         Ok(p) => p,
         Err(e) => return malformed(e),
     };
@@ -899,7 +918,7 @@ fn act_send(cwd: &Path, request: &Request) -> Outcome {
     };
 
     if let Some(reason) = stage_reason {
-        let p = match write_staged(cwd, &staged) {
+        let p = match write_staged_in(cwd, "staged", &staged) {
             Ok(p) => p,
             Err(e) => return malformed(e),
         };
@@ -916,7 +935,7 @@ fn act_send(cwd: &Path, request: &Request) -> Outcome {
         match prompt_dev_tty("Send this exact3 feedback payload to collector? [y/N] ") {
             Ok(true) => {}
             Ok(false) => {
-                let p = match write_staged(cwd, &staged) {
+                let p = match write_staged_in(cwd, "staged", &staged) {
                     Ok(p) => p,
                     Err(e) => return malformed(e),
                 };
@@ -929,10 +948,6 @@ fn act_send(cwd: &Path, request: &Request) -> Outcome {
         }
     }
 
-    if let Some(mut m) = maybe_meta {
-        let _ = seal_session(cwd, &mut m);
-    }
-
     let endpoint = collector_endpoint(request.string("endpoint"));
     let url = format!("{}/v2/diary", endpoint.trim_end_matches('/'));
     let body = serde_json::to_vec(&staged.payload).unwrap_or_default();
@@ -943,11 +958,13 @@ fn act_send(cwd: &Path, request: &Request) -> Outcome {
     let resp_body = match curl_request("POST", &url, &hdrs, Some(&body)) {
         Ok((200 | 201, b)) => b,
         Ok((s, _)) if s == 429 || s >= 500 => {
-            let outbox = feedback_root(cwd).join("outbox");
-            let _ = fs::create_dir_all(&outbox);
-            let sid = staged.payload["sessionId"].as_str().unwrap_or("session");
-            let p = outbox.join(format!("{sid}.json"));
-            let _ = fs::write(&p, serde_json::to_vec_pretty(&staged).unwrap_or_default());
+            let p = match write_staged_in(cwd, "outbox", &staged) {
+                Ok(p) => p,
+                Err(e) => return malformed(format!("queue outbox after HTTP {s}: {e}")),
+            };
+            if let Some(mut m) = maybe_meta {
+                let _ = seal_session(cwd, &mut m);
+            }
             return Outcome::new(
                 json!({ "action": "send", "ok": true, "data": { "queued": true, "path": p.display().to_string() } }),
                 format!(
@@ -969,12 +986,10 @@ fn act_send(cwd: &Path, request: &Request) -> Outcome {
     let Some(delete_token) = parsed["deleteToken"].as_str().map(str::to_owned) else {
         return malformed("collector response missing deleteToken");
     };
-    let sent_path = feedback_root(cwd).join("sent.json");
-    let mut all: Vec<SentReceipt> = fs::read_to_string(&sent_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    all.push(SentReceipt {
+    if let Some(mut m) = maybe_meta {
+        let _ = seal_session(cwd, &mut m);
+    }
+    let receipt = SentReceipt {
         id: id.clone(),
         delete_token,
         session_id: staged.payload["sessionId"]
@@ -983,11 +998,13 @@ fn act_send(cwd: &Path, request: &Request) -> Outcome {
             .to_owned(),
         sent_at: now_rfc3339(),
         endpoint,
-    });
-    let _ = fs::write(
-        &sent_path,
-        serde_json::to_vec_pretty(&all).unwrap_or_default(),
-    );
+    };
+    if let Err(e) = update_sent_receipts(cwd, |all| {
+        all.push(receipt);
+        Ok(())
+    }) {
+        return malformed(format!("record sent receipt `{id}`: {e}"));
+    }
     Outcome::new(
         json!({ "action": "send", "ok": true, "data": { "id": id, "sent": true } }),
         format!("Sent feedback diary {id} (delete anytime: exact feedback delete --id {id})"),
@@ -998,13 +1015,14 @@ fn act_delete(cwd: &Path, request: &Request) -> Outcome {
     let Some(id) = request.string("id") else {
         return malformed("`exact feedback delete` requires `--id <diary-id>`");
     };
-    let sent_path = feedback_root(cwd).join("sent.json");
-    let all: Vec<SentReceipt> = fs::read_to_string(&sent_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    let Some(rec) = all.iter().find(|r| r.id == id) else {
-        return malformed(format!("no stored receipt for `{id}`"));
+    let root = feedback_root(cwd);
+    let sent_path = root.join("sent.json");
+    let rec = match with_file_lock(&root.join(".sent.lock"), || read_sent_receipts(&sent_path)) {
+        Ok(all) => match all.into_iter().find(|r| r.id == id) {
+            Some(r) => r,
+            None => return malformed(format!("no stored receipt for `{id}`")),
+        },
+        Err(e) => return malformed(e),
     };
     let ep = request
         .string("endpoint")
@@ -1018,11 +1036,12 @@ fn act_delete(cwd: &Path, request: &Request) -> Outcome {
         None,
     ) {
         Ok((200 | 204, _)) => {
-            let rem: Vec<SentReceipt> = all.into_iter().filter(|r| r.id != id).collect();
-            let _ = fs::write(
-                &sent_path,
-                serde_json::to_vec_pretty(&rem).unwrap_or_default(),
-            );
+            if let Err(e) = update_sent_receipts(cwd, |all| {
+                all.retain(|r| r.id != id);
+                Ok(())
+            }) {
+                return malformed(format!("update sent receipts after deleting `{id}`: {e}"));
+            }
             Outcome::new(
                 json!({ "action": "delete", "ok": true, "data": { "deleted": true, "id": id } }),
                 format!("Deleted feedback diary `{id}`."),

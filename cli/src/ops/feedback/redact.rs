@@ -9,44 +9,19 @@ pub struct RedactReport {
 }
 
 pub fn redact_text(input: &str) -> RedactReport {
-    let mut s = input.to_owned();
-    let mut secret_matches = 0usize;
+    let (mut s, mut secret_matches) = redact_private_pem_blocks(input);
 
-    while let Some(start) = find_pem_start(&s) {
-        if let Some(end_rel) = s[start..].find("-----END ") {
-            let after_end = start + end_rel;
-            let end_line = s[after_end + 9..]
-                .find("-----")
-                .map(|k| after_end + 9 + k + 5)
-                .unwrap_or(s.len());
-            s.replace_range(start..end_line, "[redacted]");
-            secret_matches += 1;
-        } else {
-            s.replace_range(start..s.len(), "[redacted]");
-            secret_matches += 1;
-            break;
-        }
+    for pass in [
+        redact_auth_headers,
+        redact_url_userinfo,
+        redact_cli_secret_flags,
+        redact_kv_secrets,
+        redact_known_tokens,
+    ] {
+        let (next, n) = pass(&s);
+        s = next;
+        secret_matches += n;
     }
-
-    let (next, n) = redact_auth_headers(&s);
-    s = next;
-    secret_matches += n;
-
-    let (next, n) = redact_url_userinfo(&s);
-    s = next;
-    secret_matches += n;
-
-    let (next, n) = redact_cli_secret_flags(&s);
-    s = next;
-    secret_matches += n;
-
-    let (next, n) = redact_kv_secrets(&s);
-    s = next;
-    secret_matches += n;
-
-    let (next, n) = redact_known_tokens(&s);
-    s = next;
-    secret_matches += n;
 
     let high_entropy_hits = count_high_entropy_tokens(&s);
     RedactReport {
@@ -84,18 +59,67 @@ pub fn sanitize_repro_url(raw: &str) -> Option<String> {
     Some(format!("https://{host}{path}"))
 }
 
-fn find_pem_start(s: &str) -> Option<usize> {
-    let idx = s.find("-----BEGIN ")?;
-    let line_end = s[idx..].find('\n').map(|o| idx + o).unwrap_or(s.len());
-    let header = &s[idx..line_end];
-    if header.contains("PRIVATE KEY")
-        || header.contains("RSA PRIVATE")
-        || header.contains("EC PRIVATE")
-    {
-        Some(idx)
-    } else {
-        None
+fn is_private_pem_label(label: &str) -> bool {
+    let upper = label.to_ascii_uppercase();
+    upper.contains("PRIVATE KEY") || upper.contains("RSA PRIVATE") || upper.contains("EC PRIVATE")
+}
+
+fn redact_private_pem_blocks(input: &str) -> (String, usize) {
+    const BEGIN: &str = "-----BEGIN ";
+    let mut out = String::with_capacity(input.len());
+    let mut matches = 0usize;
+    let mut cursor = 0usize;
+
+    while let Some(rel) = input[cursor..].find(BEGIN) {
+        let start = cursor + rel;
+        let after_begin = start + BEGIN.len();
+        let line_end = input[after_begin..]
+            .find(['\n', '\r'])
+            .map(|o| after_begin + o)
+            .unwrap_or(input.len());
+        let Some(dashes) = input[after_begin..line_end].find("-----") else {
+            out.push_str(&input[cursor..after_begin]);
+            cursor = after_begin;
+            continue;
+        };
+        let label = &input[after_begin..after_begin + dashes];
+        let header_end = after_begin + dashes + 5;
+        if !is_private_pem_label(label) {
+            out.push_str(&input[cursor..header_end]);
+            cursor = header_end;
+            continue;
+        }
+        out.push_str(&input[cursor..start]);
+        out.push_str("[redacted]");
+        matches += 1;
+
+        let exact_end = format!("-----END {label}-----");
+        if let Some(end_rel) = input[header_end..].find(&exact_end) {
+            cursor = header_end + end_rel + exact_end.len();
+        } else {
+            let mut end_search = header_end;
+            cursor = input.len();
+            while let Some(end_rel) = input[end_search..].find("-----END ") {
+                let after_end = end_search + end_rel + 9;
+                let end_line = input[after_end..]
+                    .find(['\n', '\r'])
+                    .map(|o| after_end + o)
+                    .unwrap_or(input.len());
+                let Some(k) = input[after_end..end_line].find("-----") else {
+                    end_search = after_end;
+                    continue;
+                };
+                if is_private_pem_label(&input[after_end..after_end + k]) {
+                    cursor = after_end + k + 5;
+                    break;
+                }
+                end_search = after_end + k + 5;
+            }
+        }
     }
+
+    out.push_str(&input[cursor..]);
+    (out, matches)
 }
 
 fn redact_auth_headers(input: &str) -> (String, usize) {

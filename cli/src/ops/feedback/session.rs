@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -239,6 +239,44 @@ fn current_git_head(project_dir: &Path) -> Option<String> {
     }
 }
 
+pub fn with_file_lock<T>(
+    lock_path: &Path,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if let Some(parent) = lock_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    let res = f();
+    let _ = lock.unlock();
+    res
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = parent.join(format!(".{name}.tmp.{}", mint_uuid_v4()));
+    let write_res = (|| -> Result<(), String> {
+        let mut file = File::create(&tmp).map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        fs::rename(&tmp, path).map_err(|e| e.to_string())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_res
+}
+
 pub fn begin_session(
     project_dir: &Path,
     cohort_project_id: Option<String>,
@@ -264,11 +302,7 @@ pub fn begin_session(
     };
     save_session_meta(project_dir, &meta)?;
     if env::var("EXACT3_FEEDBACK_SESSION").is_err() {
-        let ptr = active_pointer_path(project_dir);
-        if let Some(p) = ptr.parent() {
-            fs::create_dir_all(p).map_err(|e| e.to_string())?;
-        }
-        fs::write(&ptr, &sid).map_err(|e| e.to_string())?;
+        write_atomic(&active_pointer_path(project_dir), sid.as_bytes())?;
     }
     Ok(meta)
 }
@@ -281,12 +315,8 @@ pub fn load_session_meta(project_dir: &Path, sid: &str) -> Option<SessionMeta> {
 
 pub fn save_session_meta(project_dir: &Path, meta: &SessionMeta) -> Result<(), String> {
     let dir = session_dir(project_dir, &meta.session_id);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::write(
-        dir.join("meta.json"),
-        serde_json::to_vec_pretty(meta).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())
+    let bytes = serde_json::to_vec_pretty(meta).map_err(|e| e.to_string())?;
+    write_atomic(&dir.join("meta.json"), &bytes)
 }
 
 pub fn resolve_or_create_active_session(
@@ -363,30 +393,47 @@ fn append_single_jsonl<T: Serialize>(path: &Path, item: &T) -> Result<(), String
     writeln!(f, "{line}").map_err(|e| e.to_string())
 }
 
+fn parse_seq_id(id: &str, prefix: &str) -> Option<u64> {
+    id.strip_prefix(prefix)?.parse::<u64>().ok()
+}
+
 pub fn append_cli_telemetry(
     project_dir: &Path,
     sid: &str,
     mut line: CliTelemetryLine,
 ) -> Result<(), String> {
     let dir = session_dir(project_dir, sid);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join("telemetry.jsonl");
-    let mut all = read_jsonl::<CliTelemetryLine>(&path);
-    line.id = format!("r-{:03}", all.len() + 1);
-    all.push(line);
-    while all.len() > MAX_CLI_TELEMETRY_LINES {
-        if let Some(pos) = all.iter().position(|e| e.exit == 0) {
-            all.remove(pos);
-        } else {
-            all.remove(0);
+    with_file_lock(&dir.join(".telemetry.lock"), || {
+        let path = dir.join("telemetry.jsonl");
+        let seq_path = dir.join("telemetry.seq");
+        let mut all = read_jsonl::<CliTelemetryLine>(&path);
+        let stored_seq = fs::read_to_string(&seq_path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let max_existing = all
+            .iter()
+            .filter_map(|e| parse_seq_id(&e.id, "r-"))
+            .max()
+            .unwrap_or(0);
+        let next_seq = stored_seq.max(max_existing).max(all.len() as u64) + 1;
+        line.id = format!("r-{next_seq:03}");
+        all.push(line);
+        while all.len() > MAX_CLI_TELEMETRY_LINES {
+            if let Some(pos) = all.iter().position(|e| e.exit == 0) {
+                all.remove(pos);
+            } else {
+                all.remove(0);
+            }
         }
-    }
-    let mut out = String::new();
-    for item in &all {
-        out.push_str(&serde_json::to_string(item).map_err(|e| e.to_string())?);
-        out.push('\n');
-    }
-    fs::write(&path, out).map_err(|e| e.to_string())
+        let mut out = String::new();
+        for item in &all {
+            out.push_str(&serde_json::to_string(item).map_err(|e| e.to_string())?);
+            out.push('\n');
+        }
+        write_atomic(&seq_path, next_seq.to_string().as_bytes())?;
+        write_atomic(&path, out.as_bytes())
+    })
 }
 
 pub fn append_note(
@@ -395,53 +442,73 @@ pub fn append_note(
     mut note: FeedbackNote,
 ) -> Result<FeedbackNote, String> {
     let dir = session_dir(project_dir, sid);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join("notes.jsonl");
-    let existing = read_jsonl::<FeedbackNote>(&path);
-    note.id = format!("n-{:03}", existing.len() + 1);
-    append_single_jsonl(&path, &note)?;
-    Ok(note)
+    with_file_lock(&dir.join(".notes.lock"), || {
+        let path = dir.join("notes.jsonl");
+        let existing = read_jsonl::<FeedbackNote>(&path);
+        let max_existing = existing
+            .iter()
+            .filter_map(|n| parse_seq_id(&n.id, "n-"))
+            .max()
+            .unwrap_or(0);
+        note.id = format!("n-{:03}", max_existing.max(existing.len() as u64) + 1);
+        append_single_jsonl(&path, &note)?;
+        Ok(note)
+    })
 }
 
 pub fn append_ack(project_dir: &Path, sid: &str, ack: &ReceiptAck) -> Result<(), String> {
     let dir = session_dir(project_dir, sid);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    append_single_jsonl(&dir.join("acks.jsonl"), ack)
+    with_file_lock(&dir.join(".acks.lock"), || {
+        append_single_jsonl(&dir.join("acks.jsonl"), ack)
+    })
+}
+
+fn parse_git_status_porcelain_z(stdout: &[u8]) -> BTreeSet<String> {
+    let mut files = BTreeSet::new();
+    let mut iter = stdout.split(|&b| b == 0);
+    while let Some(entry) = iter.next() {
+        if entry.len() < 4 || entry[2] != b' ' {
+            continue;
+        }
+        let x = entry[0];
+        let y = entry[1];
+        let path = String::from_utf8_lossy(&entry[3..]);
+        if !path.is_empty() && !path.starts_with(".exact3/") {
+            files.insert(path.into_owned());
+        }
+        if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
+            let _ = iter.next();
+        }
+    }
+    files
 }
 
 fn local_git_changed_file_count(project_dir: &Path, base_head: Option<&str>) -> usize {
     if git_toplevel(project_dir).is_none() {
         return 0;
     }
-    let mut files: BTreeSet<String> = BTreeSet::new();
-    if let Ok(out) = Command::new("git")
-        .args(["status", "--porcelain", "--", "."])
+    let mut files = Command::new("git")
+        .args(["status", "--porcelain=v1", "-z", "--", "."])
         .current_dir(project_dir)
         .output()
-    {
-        if out.status.success() {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                let trimmed = line.trim();
-                if trimmed.len() >= 4 {
-                    let p = trimmed[3..].trim();
-                    if !p.starts_with(".exact3/") {
-                        files.insert(p.to_owned());
-                    }
-                }
-            }
-        }
-    }
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| parse_git_status_porcelain_z(&out.stdout))
+        .unwrap_or_default();
     if let Some(base) = base_head {
         if let Ok(out) = Command::new("git")
-            .args(["diff", "--name-only", base, "HEAD", "--", "."])
+            .args(["diff", "--name-only", "-z", base, "HEAD", "--", "."])
             .current_dir(project_dir)
             .output()
         {
             if out.status.success() {
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    let p = line.trim();
-                    if !p.is_empty() && !p.starts_with(".exact3/") {
-                        files.insert(p.to_owned());
+                for entry in out.stdout.split(|&b| b == 0) {
+                    if entry.is_empty() {
+                        continue;
+                    }
+                    let path = String::from_utf8_lossy(entry);
+                    if !path.starts_with(".exact3/") {
+                        files.insert(path.into_owned());
                     }
                 }
             }
