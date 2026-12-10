@@ -2,9 +2,10 @@
 //! kernel scene resolution and shape geometry.
 
 pub use exact_kernel_style::svg::{
-    length, parse_d, parse_d_motion, parse_d_whole, parse_points, path, transform, Affine,
-    DashArray, Length, MarkerRef, Paint, PaintFallback, PaintOrder, Path, Seg, TransformList,
-    TransformOrigin, Viewport,
+    circle, dash_scale, ellipse, geometry, length, parse_d, parse_d_motion, parse_d_whole,
+    parse_points, path, shape, transform, view_box, view_box_transform, Affine, DashArray, Length,
+    MarkerRef, Paint, PaintFallback, PaintOrder, Path, Seg, TransformList, TransformOrigin,
+    ViewBox, Viewport,
 };
 
 mod filter_chain;
@@ -23,10 +24,8 @@ use crate::generated::NodeType;
 pub mod refs;
 pub mod scene;
 pub mod server;
-mod shape;
 
 pub use scene::{Item, Kind, Scene, Shape, Transform};
-pub use shape::{circle, dash_scale, ellipse, geometry, view_box, view_box_transform, ViewBox};
 
 /// An `svg` box's natural aspect ratio, width over height, from a view box
 /// with area (LLP 1055.000 D4); `None` for any other node.

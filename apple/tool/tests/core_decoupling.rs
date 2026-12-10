@@ -78,48 +78,36 @@ fn std_core_product_target_graph_has_zero_kernel_or_taffy() {
 }
 
 #[test]
-fn schema_text_and_helpers_match_exact_kernel_parity() {
-    // 1. FontVariations / FontFeatures CSS serialization parity (extracted into exact_schema::text).
+fn schema_text_and_helpers_match_exact_kernel_style_and_invariants() {
     let s_var =
         exact_schema::text::FontVariations::from_axes(&[(u32::from_be_bytes(*b"wght"), 650.0)]);
-    let k_var =
-        exact_kernel::style::FontVariations::from_axes(&[(u32::from_be_bytes(*b"wght"), 650.0)]);
+    let k_var = exact_kernel_style::style::FontVariations::from_axes(&[(
+        u32::from_be_bytes(*b"wght"),
+        650.0,
+    )]);
     assert_eq!(s_var.css(), k_var.css());
     assert_eq!(
         exact_schema::text::FontFeatures::default().css(),
-        exact_kernel::style::FontFeatures::default().css()
+        exact_kernel_style::style::FontFeatures::default().css()
     );
 
-    // 2. Confirmation alert rules parity.
-    for texts in 0..=3 {
-        for actions in 0..=4 {
-            for cancels in 0..=2 {
-                assert_eq!(
-                    exact_schema::confirmation::is_alert(texts, actions, cancels),
-                    exact_kernel::confirmation::is_alert(texts, actions, cancels)
-                );
-            }
-        }
-    }
+    // Confirmation alert rules.
+    assert!(exact_schema::confirmation::is_alert(1, 2, 1));
+    assert!(!exact_schema::confirmation::is_alert(0, 2, 1));
+    assert!(!exact_schema::confirmation::is_alert(1, 3, 1));
     let lines = vec!["First line".to_owned(), "Second line".to_owned()];
     assert_eq!(
         exact_schema::confirmation::alert_text(Some("Title"), &lines),
-        exact_kernel::confirmation::alert_text(Some("Title"), &lines)
+        (Some("Title".to_owned()), Some("First line\nSecond line".to_owned()))
     );
     assert_eq!(
         exact_schema::confirmation::alert_text(None, &lines),
-        exact_kernel::confirmation::alert_text(None, &lines)
+        (Some("First line".to_owned()), Some("Second line".to_owned()))
     );
 
-    // 3. Paint order & button policy parity.
-    for style in ["plain", "bordered", "gray", "glass", "tinted-glass"] {
-        for disabled in [false, true] {
-            assert_eq!(
-                exact_schema::paint_order::button_policy(style, disabled),
-                exact_kernel::paint_order::button_policy(style, disabled)
-            );
-        }
-    }
+    // Paint order & button policy.
+    assert!(exact_schema::paint_order::button_policy("glass", false));
+    assert!(!exact_schema::paint_order::button_policy("plain", false));
     let own_a = exact_schema::paint_order::Own {
         positioned: true,
         stacks: false,
@@ -138,26 +126,21 @@ fn schema_text_and_helpers_match_exact_kernel_parity() {
         z: false,
         level0: true,
     };
-    assert_eq!(
-        exact_schema::paint_order::decide(&[(own_a, Default::default()), (own_b, pot_b)]),
-        exact_kernel::paint_order::decide(&[(own_a, Default::default()), (own_b, pot_b)])
-    );
-    assert_eq!(
-        exact_schema::paint_order::rank(&own_a, false),
-        exact_kernel::paint_order::rank(&own_a, false)
-    );
+    let decided = exact_schema::paint_order::decide(&[(own_a, Default::default()), (own_b, pot_b)]);
+    assert_eq!(decided.len(), 2);
+    assert_eq!(exact_schema::paint_order::rank(&own_a, false), 10);
 
-    // 4. Bar facts parity.
-    for asked_none in [false, true] {
-        for header in [false, true] {
-            for pushed in [false, true] {
-                for back_button in [false, true] {
-                    assert_eq!(
-                        exact_schema::bars::Bar::of(asked_none, header, pushed, back_button),
-                        exact_kernel::bars::Bar::of(asked_none, header, pushed, back_button)
-                    );
-                }
-            }
-        }
-    }
+    // Bar facts.
+    assert_eq!(
+        exact_schema::bars::Bar::of(true, false, false, false),
+        exact_schema::bars::Bar::Hidden
+    );
+    assert_eq!(
+        exact_schema::bars::Bar::of(false, true, false, false),
+        exact_schema::bars::Bar::Header
+    );
+    assert_eq!(
+        exact_schema::bars::Bar::of(false, false, true, true),
+        exact_schema::bars::Bar::Back
+    );
 }

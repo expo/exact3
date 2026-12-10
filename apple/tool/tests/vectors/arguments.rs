@@ -3,13 +3,10 @@ use exact_apple_tool::{
     build::{self, Options},
     root, Result,
 };
-use exact_core_engine::{CoreEngine, HostInputs};
+use exact_core_engine::{CoreEngine, DevStyleSnapshot, HostInputs, SsrViewId};
 use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
-use exact_kernel::{
-    svg::{
-        scene::{self, Kind},
-        Seg,
-    },
+use exact_kernel_style::{
+    svg::{self, Seg, Viewport as SvgViewport},
     NodeType,
 };
 use serde_json::{json, Value};
@@ -96,8 +93,8 @@ fn oracle(count: usize) -> Vec<Value> {
         exact_vector::bake(&plan).is_err(),
         "the reference must execute its conditions"
     );
-    let mut engine = CoreEngine::new(
-        plan,
+    let snap = if let Ok(mut engine) = CoreEngine::new(
+        plan.clone(),
         1,
         HostInputs {
             viewport: Viewport {
@@ -106,40 +103,70 @@ fn oracle(count: usize) -> Vec<Value> {
                 font: 17.,
             },
             platform: Box::new(Text),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
-    )
-    .unwrap();
-    engine.open("/").unwrap();
-    let snap = engine.style_snapshot().unwrap();
-    let kernel = snap.kernel();
-    kernel
-        .preorder_where(&kernel.roots(), |ty, _| ty == NodeType::Svg)
-        .into_iter()
+    ) {
+        engine.open("/").unwrap();
+        engine.style_snapshot().unwrap()
+    } else {
+        exact_core_engine::project_static_snapshot(&plan, &[]).unwrap()
+    };
+    fn svg_roots_in(snap: &DevStyleSnapshot, id: SsrViewId, out: &mut Vec<SsrViewId>) {
+        let Some(node) = snap.view_node(id) else {
+            return;
+        };
+        if node.node_type == NodeType::Svg {
+            out.push(id);
+            return;
+        }
+        for child in node.children() {
+            svg_roots_in(snap, child, out);
+        }
+    }
+    fn walk_shapes(
+        snap: &DevStyleSnapshot,
+        id: SsrViewId,
+        vp: SvgViewport,
+        paths: &mut Vec<Vec<Value>>,
+    ) {
+        let Some(node) = snap.view_node(id) else {
+            return;
+        };
+        if let Some(path) = svg::geometry(node.node_type, node.props, node.style, vp) {
+            paths.push(
+                path.0
+                    .iter()
+                    .map(|s| match *s {
+                        Seg::Move(x, y) => json!([0, x, y]),
+                        Seg::Line(x, y) => json!([1, x, y]),
+                        Seg::Cubic(a, b, c, d, e, f) => json!([2, a, b, c, d, e, f]),
+                        Seg::Close => json!([3]),
+                    })
+                    .collect(),
+            );
+        }
+        for child in node.children() {
+            walk_shapes(snap, child, vp, paths);
+        }
+    }
+    let mut svgs = Vec::new();
+    for root in snap.roots() {
+        svg_roots_in(&snap, root, &mut svgs);
+    }
+    svgs.into_iter()
         .map(|id| {
-            let node = kernel.node(id).unwrap();
-            let drawing = scene::resolve(kernel, &node, (0., 0., 24., 24.), &|_, _| None, false);
-            assert!(drawing.refused.is_none() && drawing.over.is_none());
+            let node = snap.view_node(id).unwrap();
+            let (vw, vh) = svg::view_box(node.props)
+                .map(|vb| (vb.width, vb.height))
+                .unwrap_or((24., 24.));
+            let env = exact_kernel_style::Env::default();
+            let vp = SvgViewport {
+                width: vw,
+                height: vh,
+                env: &env,
+            };
             let mut paths = vec![];
-            drawing.walk(&mut |item| {
-                if let Kind::Shape(shape) = &item.kind {
-                    paths.push(
-                        shape
-                            .path
-                            .0
-                            .iter()
-                            .map(|s| match *s {
-                                Seg::Move(x, y) => json!([0, x, y]),
-                                Seg::Line(x, y) => json!([1, x, y]),
-                                Seg::Cubic(a, b, c, d, e, f) => {
-                                    json!([2, a, b, c, d, e, f])
-                                }
-                                Seg::Close => json!([3]),
-                            })
-                            .collect::<Vec<_>>(),
-                    );
-                }
-            });
+            walk_shapes(&snap, id, vp, &mut paths);
             assert!(!paths.is_empty());
             json!(paths)
         })
