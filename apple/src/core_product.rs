@@ -11,9 +11,12 @@ use exact_core_plan::StyleColumn as Column;
 use exact_engine_api::{Metrics, Platform, Viewport};
 use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
 
-/// The links the tool generated for this product's plan.
-#[cfg(all(exact_core_product, not(exact_apple_world)))]
+/// The links the tool generated for this product's plan, or dynamic core links
+/// when building the stampable `dev-device` host (LLP 1242 D2.2) or world/non-product builds.
+#[cfg(all(exact_core_product, not(exact_apple_world), not(exact_core_dynamic)))]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
+#[cfg(all(exact_core_product, not(exact_apple_world), exact_core_dynamic))]
+const LINKS: exact_core_plan::Links = exact_core_link::dynamic(COLUMN);
 #[cfg(any(not(exact_core_product), exact_apple_world))]
 const LINKS: exact_core_plan::Links = exact_core_link::dynamic_images(COLUMN);
 
@@ -61,7 +64,10 @@ pub(super) fn engine(
     viewport: Viewport,
     column: Column,
 ) -> Result<Interim, String> {
+    #[cfg(not(exact_core_dynamic))]
     let plan = exact_plan::Plan::decode_linked(bytes, None).map_err(|e| e.to_string())?;
+    #[cfg(exact_core_dynamic)]
+    let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
     let host = HostInputs {
         viewport,
         platform: Box::new(Plain(measure)),

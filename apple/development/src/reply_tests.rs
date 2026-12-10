@@ -765,3 +765,50 @@ fn resident_alert_checks_the_construction_before_running_a_turn() {
         Err("the retired alert action dispatched against the reopened session")
     );
 }
+
+#[test]
+fn plan_flags_derive_runtime_bits_without_info_plist() {
+    let dir = std::env::temp_dir().join(format!("exact-plan-flags-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rich = dir.join("rich.contract");
+    std::fs::write(
+        &rich,
+        concat!(
+            "component Rich\n",
+            "  state draft = \"\"\n",
+            "  state locked = false\n",
+            "  action edit(text: string)\n",
+            "    draft = text\n",
+            "  action submit\n",
+            "    draft = \"\"\n",
+            "  view\n",
+            "    column testId=\"root\" inert=locked\n",
+            "      input value=draft input=edit submit=submit aria-label=\"Name\"\n",
+            "      dialog id=\"dlg\"\n",
+            "        text \"Hi\"\n",
+        ),
+    )
+    .unwrap();
+    let rich_bytes = Compiled::new(&rich).unwrap().plan().encode();
+    let flags = unsafe { exact_session_plan_flags(rich_bytes.as_ptr(), rich_bytes.len()) };
+    assert_ne!(flags & PLAN_FLAG_TEST_IDENTIFIERS, 0);
+    assert_ne!(flags & PLAN_FLAG_AUTHORED_INERT, 0);
+    assert_ne!(flags & PLAN_FLAG_NATIVE_DIALOG_INVOKERS, 0);
+    assert_ne!(flags & PLAN_FLAG_FIELD_SUBMIT, 0);
+
+    let minimal = dir.join("min.contract");
+    std::fs::write(&minimal, "component Min\n  view\n    text \"Hello\"\n").unwrap();
+    let min_bytes = Compiled::new(&minimal).unwrap().plan().encode();
+    let min_flags = unsafe { exact_session_plan_flags(min_bytes.as_ptr(), min_bytes.len()) };
+    assert_eq!(min_flags, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn seeded_null_and_corrupt_plan_return_zero_flags() {
+    let null_flags = unsafe { exact_session_plan_flags(std::ptr::null(), 0) };
+    assert_eq!(null_flags, 0);
+    let garbage = b"not-a-valid-plan";
+    let bad_flags = unsafe { exact_session_plan_flags(garbage.as_ptr(), garbage.len()) };
+    assert_eq!(bad_flags, 0);
+}

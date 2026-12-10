@@ -74,3 +74,67 @@ fn exact_update_plans_rc1_to_rc2_codemods_manual_steps_and_refuses_downgrade() {
     )
     .is_ok());
 }
+
+#[test]
+fn resolve_cohort_release_finds_historical_pins_and_refuses_withdrawn() {
+    let mut parts = BTreeMap::new();
+    parts.insert(
+        "ios-dev-host".into(),
+        CatalogPartPin {
+            sha256: "c".repeat(64),
+            archive_bytes: 1_800_000,
+        },
+    );
+    let rows = vec![
+        CatalogReleasePin {
+            sequence: 1,
+            signed_at: 1000,
+            commit: "1".repeat(40),
+            version: Some("1.0.0-rc.1".into()),
+            status: CatalogReleaseStatus::Active,
+            record_sha256: "a".repeat(64),
+            core_sha256: "b".repeat(64),
+            core_bytes: 42_000,
+            parts: parts.clone(),
+        },
+        CatalogReleasePin {
+            sequence: 2,
+            signed_at: 2000,
+            commit: "2".repeat(40),
+            version: Some("1.0.0-rc.2".into()),
+            status: CatalogReleaseStatus::Withdrawn,
+            record_sha256: "d".repeat(64),
+            core_sha256: "e".repeat(64),
+            core_bytes: 43_000,
+            parts,
+        },
+    ];
+    let pin = resolve_cohort_release(&rows, "1.0.0-rc.1", false).unwrap();
+    assert_eq!(pin.sequence, 1);
+    assert_eq!(pin.parts["ios-dev-host"].sha256, "c".repeat(64));
+    assert_eq!(
+        resolve_cohort_release(&rows, &"1".repeat(40), false)
+            .unwrap()
+            .sequence,
+        1
+    );
+    assert_eq!(
+        resolve_cohort_release(&rows, "1.0.0-rc.2", false),
+        Err(CohortRefusal::WithdrawnRelease {
+            selector: "1.0.0-rc.2".into(),
+            sequence: 2,
+        })
+    );
+    assert_eq!(
+        resolve_cohort_release(&rows, "1.0.0-rc.2", true)
+            .unwrap()
+            .sequence,
+        2
+    );
+    assert_eq!(
+        resolve_cohort_release(&rows, "9.9.9", false),
+        Err(CohortRefusal::ReleaseNotFound {
+            selector: "9.9.9".into(),
+        })
+    );
+}

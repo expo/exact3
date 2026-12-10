@@ -66,6 +66,40 @@ fn run() -> Result<i32> {
         println!("{}", serde_json::to_string(&packed).unwrap());
         return Ok(0);
     }
+    if args.first().is_some_and(|s| s == "--releases") {
+        let mut all_pages = false;
+        let mut airgapped = false;
+        let mut as_json = false;
+        let mut positional = Vec::new();
+        for arg in &args[1..] {
+            match arg.as_str() {
+                "--all-pages" if !all_pages => all_pages = true,
+                "--airgapped-origin" if !airgapped => airgapped = true,
+                "--json" if !as_json => as_json = true,
+                other if other.starts_with('-') => {
+                    return Err(Refusal::new(
+                        "toolchain.usage",
+                        "use --releases [--all-pages] [--airgapped-origin] [--json] ORIGIN TRUST_ROOT_OR_APP",
+                    ));
+                }
+                _ => positional.push(arg.as_str()),
+            }
+        }
+        let [origin, anchor] = positional.as_slice() else {
+            return Err(Refusal::new(
+                "toolchain.usage",
+                "use --releases [--all-pages] [--airgapped-origin] [--json] ORIGIN TRUST_ROOT_OR_APP",
+            ));
+        };
+        let verified =
+            catalog::list_releases(Path::new(origin), Path::new(anchor), all_pages, airgapped)?;
+        if as_json {
+            println!("{}", serde_json::to_string_pretty(&verified).unwrap());
+        } else {
+            println!("{}", verified.text());
+        }
+        return Ok(0);
+    }
     if let [verb, app, root] = args.as_slice() {
         if verb == "trust-root" {
             let app = Path::new(app);
@@ -81,7 +115,7 @@ fn run() -> Result<i32> {
     let usage = || {
         Refusal::new(
             "toolchain.usage",
-            "use target, verify-payload COMPONENT TARGET DIRECTORY, trust-root APP ROOT_FILE, APP ORIGIN CACHE [--airgapped-origin] [--verify] -- ARGS, \
+            "use target, verify-payload COMPONENT TARGET DIRECTORY, trust-root APP ROOT_FILE, --releases [--all-pages] [--airgapped-origin] [--json] ORIGIN TRUST_ROOT_OR_APP, APP ORIGIN CACHE [--airgapped-origin] [--verify] -- ARGS, \
              or pack [--verify-payload] DIRECTORY COMMIT TARGET ORIGIN COMPONENT PARTS_JSON",
         )
     };

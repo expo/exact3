@@ -165,7 +165,81 @@ def copy_browser(root, browser, tracked):
                     raise SystemExit(f"toolchain.runtime-input: missing dependency {spec}")
                 pending.append(dependency)
 
-def pack(origin, hourly=False):
+EXTERNAL_PARTS_ALLOWED = frozenset({
+    "ios-host",
+    "ios-dev-host",
+    "ios-sim-host",
+    "android-host",
+    "debug-symbols",
+})
+
+def load_external_parts(external_dir, origin, core_dir):
+    """Verify external cross-host part descriptors, copy their verified archives into
+    `origin`, and embed compact `share/host-manifests/<part>.json` copies into `core_dir`
+    (LLP 1242 D1)."""
+    root = Path(external_dir)
+    if not root.is_dir():
+        raise SystemExit(f"toolchain.external-part-invalid: {root} is not a directory")
+    parts, pins = {}, {}
+    manifest_dir = core_dir / "share" / "host-manifests"
+    for descriptor_path in sorted(root.glob("*.json")):
+        try:
+            desc = json.loads(descriptor_path.read_text())
+            name = desc["name"]
+            digest = desc["hash"]
+            archive_bytes = desc["archive_bytes"]
+            manifest = desc.get("manifest")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise SystemExit(
+                f"toolchain.external-part-invalid: {descriptor_path.name}: {error}"
+            )
+        if name not in EXTERNAL_PARTS_ALLOWED or name in parts:
+            raise SystemExit(
+                f"toolchain.external-part-invalid: {descriptor_path.name}: unsupported or duplicate part {name!r}"
+            )
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise SystemExit(
+                f"toolchain.external-part-invalid: {descriptor_path.name}: invalid archive sha256"
+            )
+        if type(archive_bytes) is not int or archive_bytes < 1:
+            raise SystemExit(
+                f"toolchain.external-part-invalid: {descriptor_path.name}: invalid archive_bytes"
+            )
+        archive = root / f"{digest}.tar.gz"
+        if archive.is_symlink() or not archive.is_file():
+            raise SystemExit(
+                f"toolchain.external-part-invalid: {descriptor_path.name}: missing archive {archive.name}"
+            )
+        blob = archive.read_bytes()
+        if len(blob) != archive_bytes or hashlib.sha256(blob).hexdigest() != digest:
+            raise SystemExit(
+                f"toolchain.external-part-invalid: {descriptor_path.name}: archive bytes or sha256 mismatch"
+            )
+        destination = origin / f"{digest}.tar.gz"
+        if not destination.exists():
+            temporary = origin / f".{digest}.tar.gz.new"
+            temporary.write_bytes(blob)
+            temporary.replace(destination)
+        else:
+            existing = destination.read_bytes()
+            if len(existing) != archive_bytes or hashlib.sha256(existing).hexdigest() != digest:
+                raise SystemExit(
+                    f"toolchain.external-part-invalid: origin archive {destination.name} differs from verified hash"
+                )
+        parts[name] = {"hash": digest, "archive_bytes": archive_bytes}
+        pins[name] = {"sha256": digest, "archive_bytes": archive_bytes}
+        if manifest is not None:
+            if not isinstance(manifest, dict):
+                raise SystemExit(
+                    f"toolchain.external-part-invalid: {descriptor_path.name}: manifest must be a JSON object"
+                )
+            manifest_dir.mkdir(parents=True, exist_ok=True)
+            (manifest_dir / f"{name}.json").write_text(
+                json.dumps(manifest, sort_keys=True, indent=2) + "\n"
+            )
+    return parts, pins
+
+def pack(origin, hourly=False, external_parts=None, version=None):
     core_target, bootstrap_target = build_targets()
     executable, bootstrap = build_products(ROOT, core_target, bootstrap_target)
     build = ["cargo", "build", "--target-dir", str(ROOT / BUILD_DIRECTORY), "--locked", "--profile", BUILD_PROFILE]
@@ -188,9 +262,18 @@ def pack(origin, hourly=False):
     # Each run verifies, runs and archives its own copies of the three binaries, so another
     # pack or build in this checkout cannot replace one between its check and its use.
     with tempfile.TemporaryDirectory(prefix="toolchain-stage-", dir=ROOT / BUILD_DIRECTORY) as stage:
-        return pack_staged(origin, Path(stage), commit, core_target, executable, bootstrap)
+        return pack_staged(
+            origin,
+            Path(stage),
+            commit,
+            core_target,
+            executable,
+            bootstrap,
+            external_parts=external_parts,
+            version=version,
+        )
 
-def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap):
+def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, external_parts=None, version=None):
     bootstrap = stage / "exact-bootstrap"
     shutil.copyfile(built_bootstrap, bootstrap)
     bootstrap.chmod(0o755)
@@ -253,11 +336,17 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap)
         return first
     parts = {name: component(root, name, {}) for name, root in (("javascript", javascript), ("browser", browser))}
     pins = {name: {"sha256": p["hash"], "archive_bytes": p["archive_bytes"]} for name, p in parts.items()}
+    if external_parts is not None:
+        ext_parts, ext_pins = load_external_parts(external_parts, origin, core)
+        parts.update(ext_parts)
+        pins.update(ext_pins)
     packed = component(core, "core", pins)
     packed.update(commit=commit, tree=command("git", "rev-parse", commit + "^{tree}"),
                   committed_at=int(command("git", "show", "-s", "--format=%ct", commit)),
                   target=target, bootstrap_bytes=bootstrap.stat().st_size, bootstrap_sha256=bootstrap_sha256, parts=parts,
                   reproducible=True, rust=command("rustc", "--version"), bun=command(str(packed_bun), "--version"))
+    if version is not None:
+        packed["version"] = version
     packed["packed_sequence"] = max((r[1]["packed_sequence"] for r in old), default=0) + 1
     (origin / "commits").mkdir(exist_ok=True)
     record = origin / "commits" / f"{commit}.json"
@@ -301,17 +390,48 @@ def retain(origin, keep):
         if path.name.removesuffix(".tar.gz") not in hashes:
             path.unlink()
 
+def parse_cli(argv):
+    hourly = False
+    external_parts = os.environ.get("EXACT_TOOLCHAIN_EXTERNAL_PARTS") or None
+    version = None
+    positional = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--hourly":
+            hourly = True
+            i += 1
+        elif arg == "--external-parts":
+            if i + 1 >= len(argv):
+                raise SystemExit("Use pack.py LOCAL_ORIGIN_DIRECTORY [--external-parts DIR] [--version SEMVER] or --hourly [--external-parts DIR] [--version SEMVER]")
+            external_parts = argv[i + 1]
+            i += 2
+        elif arg == "--version":
+            if i + 1 >= len(argv):
+                raise SystemExit("Use pack.py LOCAL_ORIGIN_DIRECTORY [--external-parts DIR] [--version SEMVER] or --hourly [--external-parts DIR] [--version SEMVER]")
+            version = argv[i + 1]
+            if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", version):
+                raise SystemExit(f"toolchain.version-invalid: {version!r} is not a valid SemVer label")
+            i += 2
+        else:
+            positional.append(arg)
+            i += 1
+    if hourly and positional:
+        raise SystemExit("Use pack.py LOCAL_ORIGIN_DIRECTORY [--external-parts DIR] [--version SEMVER] or --hourly [--external-parts DIR] [--version SEMVER]")
+    if not hourly and len(positional) != 1:
+        raise SystemExit("Use pack.py LOCAL_ORIGIN_DIRECTORY [--external-parts DIR] [--version SEMVER] or --hourly [--external-parts DIR] [--version SEMVER]")
+    selected = os.environ.get("EXACT_TOOLCHAIN_PACK_ORIGIN") if hourly else positional[0]
+    return hourly, selected, external_parts, version
+
 def main():
-    hourly = sys.argv[1:] == ["--hourly"]
-    if not hourly and len(sys.argv) != 2:
-        raise SystemExit("Use pack.py LOCAL_ORIGIN_DIRECTORY or --hourly with EXACT_TOOLCHAIN_PACK_ORIGIN")
-    selected = os.environ.get("EXACT_TOOLCHAIN_PACK_ORIGIN") if hourly else sys.argv[1]
+    hourly, selected, external_parts, version = parse_cli(sys.argv[1:])
     if not selected:
         raise SystemExit("toolchain.origin-missing: set EXACT_TOOLCHAIN_PACK_ORIGIN under your home directory")
     origin = Path(selected).resolve()
     if not origin.is_relative_to(Path.home().resolve()):
         raise SystemExit("toolchain.origin-invalid: keep the local origin under your home directory")
     try:
+        # Local staging retention only; published origins keep objects per LLP 1172.025.001.
         keep = int(os.environ.get("EXACT_TOOLCHAIN_KEEP", "3"))
         if keep < 1:
             raise ValueError()
@@ -320,7 +440,7 @@ def main():
     origin.mkdir(parents=True, exist_ok=True)
     with (origin / ".pack.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        packed = pack(origin, hourly)
+        packed = pack(origin, hourly, external_parts=external_parts, version=version)
         retain(origin, keep)
     print(json.dumps(packed, indent=2))
 

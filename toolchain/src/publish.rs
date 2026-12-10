@@ -1,3 +1,4 @@
+use exact_toolchain::catalog::{self, PreparedCatalog};
 use exact_toolchain::local::{directory, separate, Places};
 use exact_toolchain::release::{
     blob_path, commit_path, observe, read, read_at, read_blob, read_record, signature_hex,
@@ -512,7 +513,7 @@ fn publish(
     // ledger or exposing head.json, while holding both signer and origin locks.
     let prepared_trust = bridge
         .map(|b| {
-            prepare_trust_bridge(
+            let trust = prepare_trust_bridge(
                 &lock,
                 &head,
                 record.len() as u64,
@@ -520,7 +521,9 @@ fn publish(
                 b,
                 signer.trust_ledger.floor(),
                 false,
-            )
+            )?;
+            let catalog = prepare_catalog_bridge(&signer, Some(&head), &record, &trust, b)?;
+            Ok::<_, Refusal>((trust, catalog))
         })
         .transpose()?;
     signer.keep(&head.record_sha256, &record)?;
@@ -530,7 +533,7 @@ fn publish(
     let durable = signer
         .ledger
         .append(&signer.path, &signer.directory, &bytes)?;
-    if let Some(trust) = prepared_trust {
+    if let Some((trust, catalog)) = prepared_trust {
         // Persist the signer-local monotonic trust floor BEFORE running backup and
         // exposing new trust metadata on the origin so backups always include `<key>.trust`.
         signer.trust_ledger.commit(
@@ -542,6 +545,7 @@ fn publish(
         )?;
         backup.run(&signer)?;
         trust.install(&lock)?;
+        catalog.install(&lock)?;
     } else {
         backup.run(&signer)?;
     }
@@ -690,6 +694,9 @@ fn repair(
         durable
     };
     if let Some(trust) = prepared_trust {
+        let catalog = bridge
+            .map(|b| prepare_catalog_bridge(&signer, None, &record, &trust, b))
+            .transpose()?;
         signer.trust_ledger.commit(
             &signer.trust_path,
             &signer.directory,
@@ -699,9 +706,47 @@ fn repair(
         )?;
         backup.run(&signer)?;
         trust.install(&lock)?;
+        if let Some(catalog) = catalog {
+            catalog.install(&lock)?;
+        }
     }
     expose(&lock, &bytes, durable)?;
     Ok(head)
+}
+
+fn prepare_catalog_bridge(
+    signer: &Signer,
+    pending_head: Option<&ReleaseHead>,
+    current_record: &[u8],
+    trust: &trust_publish::PreparedOriginTrust,
+    bridge: &TrustBridgeArgs<'_>,
+) -> Result<PreparedCatalog> {
+    let root_bytes = read(
+        bridge.root_path,
+        exact_trust::ROOT_LIMIT as u64,
+        "trust root",
+        "toolchain.trust-refused",
+    )?;
+    let (_, root_meta) = exact_trust::parse_root(&root_bytes).map_err(|e| {
+        refusal(
+            "toolchain.trust-refused",
+            format!("trust root invalid: {e}"),
+        )
+    })?;
+    let targets_key = load_ed25519_key(bridge.targets_key_path)?;
+    let mut heads = signer.ledger.heads.clone();
+    if let Some(head) = pending_head {
+        heads.push(head.clone());
+    }
+    let current_hash = digest(current_record);
+    let rows = catalog::derive_rows(&heads, |h| {
+        if h.record_sha256 == current_hash {
+            Ok(current_record.to_vec())
+        } else {
+            signer.record(h)
+        }
+    })?;
+    catalog::build_signed_catalog(&rows, &root_meta, trust.targets_bytes(), &[&targets_key])
 }
 
 fn load_ed25519_key(path: &Path) -> Result<Ed25519KeyPair> {

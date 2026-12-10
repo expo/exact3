@@ -123,3 +123,43 @@ impl Platform for Wide {
 fn a_session_measured_wider_presents_another_frame() {
     assert_ne!(on_core(Box::new(Wide))[1], on_interim()[1]);
 }
+
+/// The stampable `dev-device` dynamic-core host (`exact_core_dynamic`, `StyleColumn::Web`)
+/// boots `apps/notes` (including queuing its HTTPS `allNotes` fetch through `URLSession`)
+/// and `apps/apple-tabs` / `apps/product-tabs` cleanly without per-app link generation
+/// (`LLP 1242` D2.2, `P11`).
+#[cfg(exact_core_dynamic)]
+#[test]
+fn dev_device_dynamic_core_boots_admitted_apps_and_queues_https_fetches() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for app in ["hello", "notes", "apple-tabs", "product-tabs"] {
+        let source = manifest_dir.join(format!("../apps/{app}/app.contract"));
+        let bytes = contract::compile_path_mapped(&source).unwrap().0.encode();
+        let mut session =
+            Session::boot_core(&bytes, 1, viewport(390.), Box::new(Measured), false).unwrap();
+        let engine = session.engine().unwrap();
+        // Mirror `App.swift` + `Applier.swift`: lend the live clock before the first `open`.
+        assert_eq!(
+            engine.engine.live_clock(Box::new(|| 1000.0)),
+            Verdict::Accepted
+        );
+        assert_eq!(engine.open("/").unwrap(), "/");
+        let rev = engine
+            .take_revision()
+            .unwrap()
+            .expect("opening revision from dynamic core");
+        let mut scene = Snapshot::default();
+        scene.apply(&rev).unwrap();
+        assert!(
+            !scene.tables().roots.is_empty(),
+            "{app} rendered empty root"
+        );
+        if app == "notes" {
+            let work = engine.take_work();
+            assert!(
+                work.iter().any(|w| w.url == "https://notes.example/notes"),
+                "notes must queue its HTTPS fetch on dev-device: {work:?}"
+            );
+        }
+    }
+}

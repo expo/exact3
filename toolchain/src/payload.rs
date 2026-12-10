@@ -6,10 +6,20 @@ use std::{fs, path::Path};
 
 const PAGE_16K: u64 = 16_384;
 const CPU_TYPE_ARM64: u32 = 0x0100_000C;
+const LC_CODE_SIGNATURE: u32 = 0x1D;
 const LC_VERSION_MIN_MACOSX: u32 = 0x24;
 const LC_BUILD_VERSION: u32 = 0x32;
 const PLATFORM_IOS: u32 = 2;
+const PLATFORM_IOSSIMULATOR: u32 = 7;
 const MAX_FAT_ARCHES: usize = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MachoPolicy {
+    MacHost,
+    IosArchiveOrBinary,
+    IosDeviceUnsigned,
+    IosSimUnsigned,
+}
 
 const ANDROID_NDK_ALLOWED: &[&str] = &[
     "libc.so",
@@ -99,6 +109,20 @@ fn is_android_so_path(rel: &str) -> bool {
     name.ends_with(".so") || name.contains(".so.")
 }
 
+fn is_dev_host_metadata_path(rel: &str) -> bool {
+    is_metadata_path(rel)
+        || Path::new(rel)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "PkgInfo")
+}
+
+fn has_code_signature_component(rel: &str) -> bool {
+    Path::new(rel)
+        .components()
+        .any(|c| c.as_os_str() == "_CodeSignature")
+}
+
 /// Verifies every staged native binary in `directory` for `component` and `target`.
 pub fn verify_directory(
     component: Component,
@@ -106,7 +130,7 @@ pub fn verify_directory(
     target: &str,
     strict_host: bool,
 ) -> Result<()> {
-    Target::parse(target)?;
+    component.validate_pack_target(target)?;
     let mut verified_mobile = 0usize;
     verify_walk(
         component,
@@ -116,11 +140,15 @@ pub fn verify_directory(
         strict_host,
         &mut verified_mobile,
     )?;
-    if matches!(component, Component::AndroidHost | Component::IosHost) && verified_mobile == 0 {
+    if matches!(
+        component,
+        Component::AndroidHost | Component::IosHost | Component::IosDevHost | Component::IosSimHost
+    ) && verified_mobile == 0
+    {
         return Err(bad(
             &directory.display().to_string(),
             "mobile archive contains no verified native binary payload",
-            "stage the compiled native library or static archive before packing",
+            "stage the compiled native library, executable, or static archive before packing",
         ));
     }
     Ok(())
@@ -175,6 +203,15 @@ fn verify_walk(
             ));
         }
         if meta.is_dir() {
+            if matches!(component, Component::IosDevHost | Component::IosSimHost)
+                && has_code_signature_component(rel)
+            {
+                return Err(bad(
+                    rel,
+                    "prebuilt iOS host payload must not contain _CodeSignature",
+                    "pack unsigned prebuilt iOS hosts without code signature directories",
+                ));
+            }
             verify_walk(component, root, &path, target, strict_host, verified_mobile)?;
             continue;
         }
@@ -209,6 +246,32 @@ fn verify_walk(
                 if !is_metadata_path(rel) {
                     let is_ar = rel.ends_with(".a");
                     verify_ios_binary(&bytes, rel, is_ar)?;
+                    *verified_mobile += 1;
+                }
+            }
+            Component::IosDevHost => {
+                if has_code_signature_component(rel) {
+                    return Err(bad(
+                        rel,
+                        "prebuilt iOS host payload must not contain _CodeSignature",
+                        "pack unsigned prebuilt iOS hosts without code signature files",
+                    ));
+                }
+                if !is_dev_host_metadata_path(rel) {
+                    verify_ios_unsigned_binary(&bytes, rel, false)?;
+                    *verified_mobile += 1;
+                }
+            }
+            Component::IosSimHost => {
+                if has_code_signature_component(rel) {
+                    return Err(bad(
+                        rel,
+                        "prebuilt iOS simulator host payload must not contain _CodeSignature",
+                        "pack unsigned prebuilt iOS simulator hosts without code signature files",
+                    ));
+                }
+                if !is_dev_host_metadata_path(rel) {
+                    verify_ios_unsigned_binary(&bytes, rel, true)?;
                     *verified_mobile += 1;
                 }
             }
@@ -454,8 +517,8 @@ pub fn verify_android_so(bytes: &[u8], path: &str) -> Result<()> {
     Ok(())
 }
 
-fn verify_macho_thin(bytes: &[u8], path: &str, require_ios_platform: bool) -> Result<()> {
-    let fix = "rebuild the Mach-O binary for arm64 (iOS device for ios-arm64 packs)";
+fn verify_macho_thin(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()> {
+    let fix = "rebuild the Mach-O binary for arm64 with the matching Apple platform SDK";
     if bytes.len() < 32 {
         return Err(bad(path, "truncated 64-bit Mach-O header", fix));
     }
@@ -486,9 +549,19 @@ fn verify_macho_thin(bytes: &[u8], path: &str, require_ios_platform: bool) -> Re
         .checked_add(sizeofcmds)
         .filter(|&end| end <= bytes.len())
         .ok_or_else(|| bad(path, "Mach-O load commands exceed file bounds", fix))?;
-    if !require_ios_platform {
+    if policy == MachoPolicy::MacHost {
         return Ok(());
     }
+    let want_platform = match policy {
+        MachoPolicy::IosArchiveOrBinary | MachoPolicy::IosDeviceUnsigned => PLATFORM_IOS,
+        MachoPolicy::IosSimUnsigned => PLATFORM_IOSSIMULATOR,
+        MachoPolicy::MacHost => unreachable!(),
+    };
+    let reject_code_signature = matches!(
+        policy,
+        MachoPolicy::IosDeviceUnsigned | MachoPolicy::IosSimUnsigned
+    );
+    let mut found_build_version = false;
     let mut pos = 32usize;
     for _ in 0..ncmds {
         if pos + 8 > cmds_end {
@@ -503,7 +576,14 @@ fn verify_macho_thin(bytes: &[u8], path: &str, require_ios_platform: bool) -> Re
             return Err(bad(
                 path,
                 "iOS payload carries LC_VERSION_MIN_MACOSX instead of iOS platform",
-                "compile with the aarch64-apple-ios SDK and target triple",
+                "compile with the matching iOS SDK and target triple",
+            ));
+        }
+        if reject_code_signature && cmd == LC_CODE_SIGNATURE {
+            return Err(bad(
+                path,
+                "prebuilt iOS host binary carries LC_CODE_SIGNATURE",
+                "link prebuilt iOS host binaries unsigned with -no_adhoc_codesign and skip codesign before packing",
             ));
         }
         if cmd == LC_BUILD_VERSION {
@@ -511,17 +591,36 @@ fn verify_macho_thin(bytes: &[u8], path: &str, require_ios_platform: bool) -> Re
                 return Err(bad(path, "truncated LC_BUILD_VERSION command", fix));
             }
             let platform = r32(pos + 8).unwrap();
-            if platform != PLATFORM_IOS {
+            if platform != want_platform {
+                let (expected_label, remedy) = if want_platform == PLATFORM_IOS {
+                    (
+                        "iOS=2",
+                        "compile for iphoneos (aarch64-apple-ios), not macOS or iOS Simulator",
+                    )
+                } else {
+                    (
+                        "iOS Simulator=7",
+                        "compile for iphonesimulator (aarch64-apple-ios-sim), not macOS or iOS device",
+                    )
+                };
                 return Err(bad(
                     path,
                     format!(
-                        "iOS payload carries LC_BUILD_VERSION platform {platform} (expected iOS=2)"
+                        "iOS payload carries LC_BUILD_VERSION platform {platform} (expected {expected_label})"
                     ),
-                    "compile for iphoneos (aarch64-apple-ios), not macOS or iOS Simulator",
+                    remedy,
                 ));
             }
+            found_build_version = true;
         }
         pos += cmdsize;
+    }
+    if !found_build_version {
+        return Err(bad(
+            path,
+            "iOS Mach-O payload is missing required LC_BUILD_VERSION load command",
+            "rebuild with a modern Apple toolchain emitting LC_BUILD_VERSION for the target platform",
+        ));
     }
     Ok(())
 }
@@ -529,7 +628,7 @@ fn verify_macho_thin(bytes: &[u8], path: &str, require_ios_platform: bool) -> Re
 fn verify_macho_fat(
     bytes: &[u8],
     path: &str,
-    require_ios_platform: bool,
+    policy: MachoPolicy,
     allow_archive_slice: bool,
 ) -> Result<()> {
     let fix = "rebuild the universal Mach-O binary with a valid ARM64 slice";
@@ -613,9 +712,9 @@ fn verify_macho_fat(
         if cputype == CPU_TYPE_ARM64 {
             let slice = &bytes[off as usize..end as usize];
             if allow_archive_slice && slice.starts_with(b"!<arch>\n") {
-                verify_bsd_archive(slice, path, require_ios_platform)?;
+                verify_bsd_archive(slice, path, policy)?;
             } else {
-                verify_macho_thin(slice, path, require_ios_platform)?;
+                verify_macho_thin(slice, path, policy)?;
             }
             found_arm64 = true;
         }
@@ -626,7 +725,7 @@ fn verify_macho_fat(
     Ok(())
 }
 
-fn verify_bsd_archive(bytes: &[u8], path: &str, require_ios_platform: bool) -> Result<()> {
+fn verify_bsd_archive(bytes: &[u8], path: &str, policy: MachoPolicy) -> Result<()> {
     let fix = "rebuild the static archive with ARM64 Mach-O object members";
     if !bytes.starts_with(b"!<arch>\n") {
         return Err(bad(path, "not a BSD static archive", fix));
@@ -679,7 +778,7 @@ fn verify_bsd_archive(bytes: &[u8], path: &str, require_ios_platform: bool) -> R
             "__.SYMDEF" | "__.SYMDEF SORTED" | "/" | "/SYM64/" | "//"
         );
         if !is_meta {
-            verify_macho_thin(body, path, require_ios_platform)?;
+            verify_macho_thin(body, path, policy)?;
             members += 1;
         }
         pos = data_end;
@@ -699,14 +798,30 @@ fn verify_bsd_archive(bytes: &[u8], path: &str, require_ios_platform: bool) -> R
 /// Verifies an iOS ARM64 Mach-O binary, universal fat binary, or BSD/GNU static archive.
 pub fn verify_ios_binary(bytes: &[u8], path: &str, is_archive: bool) -> Result<()> {
     if bytes.starts_with(b"!<arch>\n") {
-        return verify_bsd_archive(bytes, path, true);
+        return verify_bsd_archive(bytes, path, MachoPolicy::IosArchiveOrBinary);
     }
     if let Some(magic) = u32_be(bytes, 0) {
         if matches!(magic, 0xCAFE_BABE | 0xBEBA_FECA | 0xCAFE_BABF | 0xBFBA_FECA) {
-            return verify_macho_fat(bytes, path, true, is_archive);
+            return verify_macho_fat(bytes, path, MachoPolicy::IosArchiveOrBinary, is_archive);
         }
     }
-    verify_macho_thin(bytes, path, true)
+    verify_macho_thin(bytes, path, MachoPolicy::IosArchiveOrBinary)
+}
+
+/// Verifies an unsigned prebuilt iOS device (`simulator == false`) or iOS Simulator
+/// (`simulator == true`) ARM64 Mach-O binary (`LLP 1242` D1).
+pub fn verify_ios_unsigned_binary(bytes: &[u8], path: &str, simulator: bool) -> Result<()> {
+    let policy = if simulator {
+        MachoPolicy::IosSimUnsigned
+    } else {
+        MachoPolicy::IosDeviceUnsigned
+    };
+    if let Some(magic) = u32_be(bytes, 0) {
+        if matches!(magic, 0xCAFE_BABE | 0xBEBA_FECA | 0xCAFE_BABF | 0xBFBA_FECA) {
+            return verify_macho_fat(bytes, path, policy, false);
+        }
+    }
+    verify_macho_thin(bytes, path, policy)
 }
 
 fn is_allowed_linux_runpath_entry(entry: &str) -> bool {
@@ -773,10 +888,10 @@ pub fn verify_host_executable(bytes: &[u8], target: &str, path: &str) -> Result<
         Target::MacArm64 => {
             if let Some(magic) = u32_be(bytes, 0) {
                 if matches!(magic, 0xCAFE_BABE | 0xBEBA_FECA | 0xCAFE_BABF | 0xBFBA_FECA) {
-                    return verify_macho_fat(bytes, path, false, false);
+                    return verify_macho_fat(bytes, path, MachoPolicy::MacHost, false);
                 }
             }
-            verify_macho_thin(bytes, path, false)
+            verify_macho_thin(bytes, path, MachoPolicy::MacHost)
         }
         Target::WindowsX64 => verify_windows_pe_x64(bytes, path),
     }

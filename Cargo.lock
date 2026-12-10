@@ -1120,6 +1120,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-apple-stamp"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-module-schema",
+ "exact-plan",
+ "exact-scene",
+ "exact-scene-images",
+ "exact-schema",
+ "exact-session-host",
+ "exact-toolchain-api",
+ "exact-vector",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-apple-tool"
 version = "0.1.0"
 dependencies = [
@@ -1127,6 +1150,7 @@ dependencies = [
  "exact-apple-images",
  "exact-apple-images-shown",
  "exact-apple-session",
+ "exact-apple-stamp",
  "exact-auth-test-idp",
  "exact-canvas",
  "exact-collection-api",
@@ -1294,6 +1318,7 @@ dependencies = [
  "contract",
  "contract-lower",
  "contract-syntax",
+ "exact-apple-stamp",
  "exact-apple-tool",
  "exact-delivery",
  "exact-diag",

@@ -187,6 +187,7 @@ fn build_target_transport_preserves_its_record_and_refuses_another_target() {
                             range: Some([6, 1, 6, 2]),
                         }],
                         reason: None,
+                        elapsed_ms: None,
                     }],
                 };
                 Ok(Box::new(RecordedHost {

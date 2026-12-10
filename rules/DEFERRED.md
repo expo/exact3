@@ -155,6 +155,14 @@ Without one of the two, a reviewer refuses the change.
   in `gpu/painter` (`<= 12 MiB` real `MetalMemory`, zero WGSL under `--cfg exact_baked_shaders`),
   and the in-tree `apps/vector-swarm` / `game/fixtures/vector-swarm` hardware trial consumer (`0 B`
   in `apps/hello`, `gpu/` leaf boundary preserved).
+- **Prebuilt stampable iOS development hosts, portable unsigned stamping, and signed release catalog**
+  ([LLP 1242](../llp/1242-prebuilt-stampable-ios-hosts-and-release-catalog.rfc.md) D1–D6, waived
+  2026-12-06): target-neutral `ios-dev-host` / `ios-sim-host` parts, clean-Linux/macOS development-flavor
+  unsigned stamping (`LocalStampPrebuiltHost`, amending `LLP 1209.002` D1) with an explicit `P9`
+  development-preview exception for Ad Hoc / AppDrop tester previews (keeping all `--release` builds on
+  per-app Mac catalogue linking), a thin Tier-1 + `URLSession` `dev-device` walking skeleton on
+  `engine/core`, and an immutable per-head hash-chained signed release catalog (`trust/catalog.txt`)
+  verified in `toolchain/src/catalog.rs`.
 
 ## Named debt carried past M2
 

@@ -17,6 +17,7 @@ members = [
     "apple/auth",
     "apple/account-origin",
     "apple/development",
+    "apple/stamp",
     "apple/tool",
     "apple/transport",
     "apps/caltrain",

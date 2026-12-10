@@ -10,6 +10,7 @@ name = "exact-apple-tool"
 path = "src/main.rs"
 
 [dependencies]
+exact-apple-stamp = { path = "../stamp" }
 exact-vector = { path = "../../vector" }
 exact-canvas = { path = "../../canvas" }
 exact-schema = { path = "../../kernel/schema" }

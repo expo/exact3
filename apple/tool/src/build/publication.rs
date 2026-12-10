@@ -151,17 +151,7 @@ pub(super) fn plist(identifier: &str, images: bool) -> String {
 }
 #[cfg(test)]
 pub(super) fn plist_for_world(identifier: &str, images: bool, high_refresh: bool) -> String {
-    plist_with_network(
-        identifier,
-        "Hello",
-        images,
-        false,
-        false,
-        None,
-        None,
-        high_refresh,
-        false,
-    )
+    plist_with_network(identifier, "Hello", images, high_refresh, false)
 }
 pub(super) fn plist_for_app(
     identifier: &str,
@@ -169,17 +159,7 @@ pub(super) fn plist_for_app(
     high_refresh: bool,
     multiple_scenes: bool,
 ) -> String {
-    plist_with_network(
-        identifier,
-        "Hello",
-        images,
-        false,
-        false,
-        None,
-        None,
-        high_refresh,
-        multiple_scenes,
-    )
+    plist_with_network(identifier, "Hello", images, high_refresh, multiple_scenes)
 }
 /// Derive a per-app RFC-3986 URL scheme from its bundle identifier so multiple
 /// installed `exact3` iOS apps do not collide on the global `exact3://` scheme
@@ -211,75 +191,19 @@ pub(super) fn app_url_scheme(identifier: &str) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn plist_with_network(
     identifier: &str,
     name: &str,
     images: bool,
-    identifiers: bool,
-    field_submit: bool,
-    dialog_features: Option<(bool, bool, bool)>,
-    authored_inert: Option<bool>,
     high_refresh: bool,
     multiple_scenes: bool,
 ) -> String {
-    let network = if images {
-        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>"
-    } else {
-        ""
-    };
-    let identifiers = if identifiers {
-        "<key>ExactTestIdentifiers</key><true/>"
-    } else {
-        ""
-    };
-    let submit = if field_submit {
-        format!("<key>{FIELD_SUBMIT_KEY}</key><true/>")
-    } else {
-        String::new()
-    };
-    let dialogs = dialog_features.map_or_else(String::new, |(commands, guards, invokers)| {
-        let flags = u8::from(commands) | (u8::from(guards) << 1) | (u8::from(invokers) << 2);
-        format!("<key>ExactDialogFeatures</key><integer>{flags}</integer>")
-    });
-    let inert = match authored_inert {
-        Some(true) => "<key>ExactAuthoredInert</key><true/>",
-        Some(false) => "<key>ExactAuthoredInert</key><false/>",
-        None => "",
-    };
-    let refresh = if high_refresh {
-        "<key>CADisableMinimumFrameDurationOnPhone</key><true/>"
-    } else {
-        ""
-    };
-    let name = name
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    let multiple_scenes = if multiple_scenes {
-        "<true/>"
-    } else {
-        "<false/>"
-    };
-    let app_scheme = app_url_scheme(identifier);
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>{identifier}</string>
-<key>CFBundleExecutable</key><string>Hello</string>
-<key>CFBundleName</key><string>{name}</string><key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>1.0</string>
-<key>MinimumOSVersion</key><string>16.0</string><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
-<key>UILaunchScreen</key><dict/><key>UIStatusBarHidden</key><true/><key>UIViewControllerBasedStatusBarAppearance</key><false/>
-<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>{app_scheme}</string><string>exact3</string></array></dict></array>
-<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key>{multiple_scenes}
-<key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict>
-<key>UISceneConfigurationName</key><string>Exact</string><key>UISceneClassName</key><string>UIWindowScene</string>
-<key>UISceneDelegateClassName</key><string>ExactHello.SceneDelegate</string></dict></array></dict></dict>
-{network}{identifiers}{submit}{dialogs}{inert}{refresh}</dict></plist>
-"#
-    )
+    let mut opts = exact_apple_stamp::plist::PlistOptions::minimal(identifier, name);
+    opts.url_schemes = vec![app_url_scheme(identifier), "exact3".into()];
+    opts.allows_local_networking = images;
+    opts.high_refresh = high_refresh;
+    opts.multiple_scenes = multiple_scenes;
+    exact_apple_stamp::plist::render_info_plist(&opts)
 }
 
 pub(super) fn worlds(

@@ -227,7 +227,7 @@ final class ScreenController: LaunchScreen {
         do { listener = try ResidentListener(first, path) } catch {
           first.refuse(String(describing: error))
         }
-      } else if let first = sessions.first, CommandLine.arguments.contains("--interactive") {
+      } else if let first = sessions.first {
         first.openInteractive(location)
       }
     #endif

@@ -2,7 +2,7 @@
 //! planner (`LLP 1209.008` D1, D3).
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Deployed store binary cohort pinned by its `toolchainRelease` receipt
 /// (`LLP 1209.008` D1).
@@ -35,6 +35,78 @@ pub enum CohortRefusal {
         binary_version: String,
         surface: String,
     },
+    ReleaseNotFound {
+        selector: String,
+    },
+    WithdrawnRelease {
+        selector: String,
+        sequence: u64,
+    },
+}
+
+/// Lifecycle status of a release row in the signed release catalog (`LLP 1242` D5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CatalogReleaseStatus {
+    Active,
+    Withdrawn,
+}
+
+impl CatalogReleaseStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Withdrawn => "withdrawn",
+        }
+    }
+}
+
+/// Content-addressed part pin inside one signed catalog row (`LLP 1242` D5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogPartPin {
+    pub sha256: String,
+    pub archive_bytes: u64,
+}
+
+/// One qualified release entry verified from `trust/catalog.txt` / `catalog/<sha256>.txt`
+/// (`LLP 1242` D5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogReleasePin {
+    pub sequence: u64,
+    pub signed_at: u64,
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    pub status: CatalogReleaseStatus,
+    pub record_sha256: String,
+    pub core_sha256: String,
+    pub core_bytes: u64,
+    #[serde(default)]
+    pub parts: BTreeMap<String, CatalogPartPin>,
+}
+
+/// Resolve a historical qualified `(core, parts)` release from verified signed catalog
+/// rows by exact 40-hex commit or SemVer version (`LLP 1242` D5, `LLP 1209.008` D1).
+/// Prefers the newest matching sequence and refuses withdrawn rows unless allowed.
+pub fn resolve_cohort_release<'a>(
+    releases: &'a [CatalogReleasePin],
+    selector: &str,
+    allow_withdrawn: bool,
+) -> Result<&'a CatalogReleasePin, CohortRefusal> {
+    let matched = releases
+        .iter()
+        .filter(|row| row.commit == selector || row.version.as_deref() == Some(selector))
+        .max_by_key(|row| row.sequence)
+        .ok_or_else(|| CohortRefusal::ReleaseNotFound {
+            selector: selector.to_string(),
+        })?;
+    if matched.status == CatalogReleaseStatus::Withdrawn && !allow_withdrawn {
+        return Err(CohortRefusal::WithdrawnRelease {
+            selector: selector.to_string(),
+            sequence: matched.sequence,
+        });
+    }
+    Ok(matched)
 }
 
 fn is_valid_sha256(s: &str) -> bool {

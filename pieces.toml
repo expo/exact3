@@ -111,6 +111,7 @@ grow = [
   [480, "Add pay-for-use Beta native-module web host binding (`web/src/modules.{rs,js}`) at 0 B default cost and migrate keyboard web-host suite off `host/web-js/` (LLP 1241 D3)."],
   [760, "Wire pay-for-use composable gestures, motion.wasm runtime, and drag-to-reorder into `exact-static-web` at 0 B default cost (LLP 1241 D4)."],
   [20, "Admit TransformDragFor and cover lowered gesture events in web/tests/events.rs; avoid hardcoded package-scope literals in web/src/modules.rs (LLP 1241 D5)."],
+  [10, "Record elapsed time for the Web build step alongside its input receipt (LLP 1242 D6)."],
 ]
 
 [[piece]]
@@ -132,6 +133,8 @@ grow = [
   [158, "Wire multi-file exact check --json structured holes and edits, exact fix - stdin pipeline, exact fmt --canonical, and end-to-end process tests (LLP 1223.003 D2)."],
   [43, "Add exact tui build/dev subcommand routing in cli/src/tui.rs (LLP 1211.001, LLP 1211.003)."],
   [54, "Add exact dev-preflight [workspace_root] sibling delegation in cli/src/dev_preflight.rs without linking MCP tooling into exact-cli (P9, LLP 1238.001)."],
+  [400, "Wire flavor-gated exact build ios --plan / --unsigned, lazy post-plan install_parts, and live stderr NDJSON step events (LLP 1242 D3/D4/D6)."],
+  [59, "Wire read-only app-less exact update --check --releases [--all-pages] [--trust-root] CLI flags and tests (LLP 1242 D5)."],
 ]
 
 [[piece]]
@@ -166,6 +169,13 @@ grow = [
   [10, "Generate TIER2_VECTORS_HEADERS (-images-vectors*-tier2) and fix RFC 4648 base64 sextet 56 typo in scene/codegen_exgl.rs."],
   [4, "Raise isolating or non-level-0 PaintOrder nodes (rank != 1 || isolated != 0) to UIKit View tier in scene/build.rs."],
 ]
+
+[[piece]]
+path = "apple/stamp"
+check = "cargo test -p exact-apple-stamp"
+seeded = "cargo test -p exact-apple-stamp seeded_"
+interface = "apple/stamp/src/lib.rs"
+ceiling = 2550
 
 [[piece]]
 path = "apple"
@@ -283,6 +293,10 @@ grow = [
   [6, "Negotiate optional Capabilities::INDIRECT_FIRST_INSTANCE in apple/world/src/host.rs (LLP 1239 D1)."],
   [815, "Add Apple live monotonic clock in carrier.rs/captured.rs, URLCarrier task priority & POST preloads, and opt-in apple/image-pipeline/{ImageDecodeScheduler,ImageDiskCache}.swift with true LRU, memory-warning purge, redirect/ceiling delegate, and self-describing atomic disk cache (LLP 1240.001 D3, 1240.002 D2, 1240.003 D1-D4)."],
   [386, "Add Apple TransportAppDelegate pre-UIKit EXLS dispatch, single-open DeliveryHost transfer, launch.exls staging/signing, CoreEngine KeptAnswers C ABI & primary atomic persistence, viewport image priority updates, RowRasterHost shared decoded budget coordination, and AccountOriginCarrier task priority (LLP 1240.001 S3, 1240.002 S2-S3, 1240.003 S3)."],
+  [32, "Record per-step elapsed_ms timings across prebuilt iOS host build steps (LLP 1242 D6)."],
+  [169, "Derive resident plan flags in Rust at boot via exact_session_plan_flags and add unsigned dev-sim host packing (LLP 1242 D2)."],
+  [263, "Add isolated exact_core_dynamic dev-device host build, unconditional URLSession transport, and pack-dev-device (LLP 1242 D2.2)."],
+  [1, "Enable accessibility and accessibility_hidden in dev-device dynamic-core host (LLP 1242)."],
 ]
 
 [[piece]]
@@ -316,6 +330,7 @@ grow = [
     [28, "Handle vNext typed AST variants in session/verify/src/symmetry.rs (LLP 1223.001 D1)."],
     [45, "Cut session/src/origin.rs over to CoreEngine-backed Collecting with temporary Provenance/Resolved bridges until Wave 5E-3 (Wave 5E-1c, LLP 1190 C10)."],
     [33, "Run a component file's own tests standalone with `exact test <file>` within its enclosing app, refusing what it cannot run for its own cause, with its end-to-end checks and refusal seeds (LLP 1191 S4b); 34 lines, one of them in main's unused line."],
+    [52, "Add gated BuildStep.elapsed_ms, BuildRecord::without_timings, and step-timing tests (LLP 1242 D6)."],
 ]
 
 [[piece]]
@@ -388,6 +403,7 @@ grow = [
   [905, "Add ExactApp multi-window handle, Arc PlanRef sharing, adaptive split column projection, WindowIntent drain, auth-fence broadcast, fenced NavSnapshot codec, and atomic Event::DismissModal (LLP 1212.000 D1-D4)."],
   [285, "Admit SVG viewports/shapes, vector fill/stroke paint, CSS aspect-ratio, and currentColor border sides in Core with Core-vs-Interim tests."],
   [394, "Add plan-selected gesture commit native event intake, pre-queue byte caps, finite domain validation, and CoreEngine multi-arg commit dispatch (LLP 1215.003)."],
+  [5, "Track CoreEngine retirement explicitly so live_clock accepts pre-open lends and refuses after retire_step (LLP 1242)."],
   [1253, "Admit HTML table layout (table, caption, thead, tbody, tfoot, tr, th, td, colspan, rowspan) in Core with Core-vs-Interim tests."],
   [582, "Add state/guards.rs two-phase boot/turn guard settlement, settled guard latch and @route_hold, whole-tab-set validation, fail-closed coercion, and land_reply/drive_due auth-fence parity (LLP 1212.001 D1-D2)."],
   [1095, "Admit NativeProps, CSS math/env(), inset-grouped list metrics, password inputs, top-layer popovers, overflow-wrap/hyphens, covered native route headers, and duo-lab/app with Core-vs-Interim tests."],
@@ -731,7 +747,11 @@ check = "cargo test -p exact-toolchain"
 seeded = "cargo test -p exact-toolchain seeded_"
 interface = "toolchain/api/src/lib.rs"
 ceiling = 10750
-grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."], [296, "Add four-host Beta matrix, E7 distribution profiles, PrivacyInfo.xcprivacy generator, and P15 1.0 stability inventory (LLP 1209.002/008)."], [176, "Add per-cohort OTA compilation planner and exact update codemod planner (LLP 1209.008 D1/D3)."], [75, "Read SSL_CERT_FILE PEM trust bundles on macOS under the fetch deadline and skip TLS bundle loading for plaintext loopback HTTP."], [23, "Open a CA bundle without blocking on the shared deadline reader, name the object in every bundle refusal with its fix, and check that a FIFO reader returns by its deadline."], [29, "Refuse fetch timeout overflow without panicking, reject embedded line breaks in otool output, and exercise macOS sandbox canaries without directory-wide .exact execution."], [821, "Add pure-Rust pack-time native binary ABI verifier for Android ELF64, iOS Mach-O/BSD archives, and host executables (LLP 1214.002)."], [62, "Refuse a TLS client that cannot be built as toolchain.origin-tls with its error kept, and give a Linux trust store that loads no certificate a remedy naming the variables that chose it."]]
+grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."], [296, "Add four-host Beta matrix, E7 distribution profiles, PrivacyInfo.xcprivacy generator, and P15 1.0 stability inventory (LLP 1209.002/008)."], [176, "Add per-cohort OTA compilation planner and exact update codemod planner (LLP 1209.008 D1/D3)."], [75, "Read SSL_CERT_FILE PEM trust bundles on macOS under the fetch deadline and skip TLS bundle loading for plaintext loopback HTTP."], [23, "Open a CA bundle without blocking on the shared deadline reader, name the object in every bundle refusal with its fix, and check that a FIFO reader returns by its deadline."], [29, "Refuse fetch timeout overflow without panicking, reject embedded line breaks in otool output, and exercise macOS sandbox canaries without directory-wide .exact execution."], [821, "Add pure-Rust pack-time native binary ABI verifier for Android ELF64, iOS Mach-O/BSD archives, and host executables (LLP 1214.002)."], [62, "Refuse a TLS client that cannot be built as toolchain.origin-tls with its error kept, and give a Linux trust store that loads no certificate a remedy naming the variables that chose it."],
+  [188, "Add ArtifactTarget, IosDevHost/IosSimHost parts, unsigned LC_CODE_SIGNATURE and required LC_BUILD_VERSION payload checks, pack.py --external-parts, and cross-host seeded tests (LLP 1242 D1)."],
+  [13, "Add HostBuildMode::LocalStampPrebuiltHost and plan_ios_build_mode (LLP 1242 D1)."],
+  [1331, "Add immutable per-head hash-chained signed release catalog, publish/withdraw derivation, exact-bootstrap --releases, cohort resolution, and W1 seeded tests (LLP 1242 D5)."],
+]
 
 [[piece]]
 path = "vector"
