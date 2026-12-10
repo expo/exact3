@@ -7,8 +7,8 @@
 #[cfg(exact_native)]
 use exact_engine_api::InsetViewport;
 use exact_engine_api::{
-    Acknowledgement, Engine, Event, FailureKind, Measurement, Metrics, Reply, SafeAreaInsets,
-    ScrollMotion, StyledPlatform, Verdict, Viewport,
+    Acknowledgement, Engine, Event, FailureKind, KeptAnswers, Measurement, Metrics, Reply,
+    SafeAreaInsets, ScrollMotion, StyledPlatform, Verdict, Viewport,
 };
 use exact_loader::Loader;
 use exact_scene::text::AxisOffer;
@@ -237,13 +237,25 @@ impl Session {
         insets: SafeAreaInsets,
         measure: M,
     ) -> Result<Self, String> {
+        Self::boot_with_kept(plan, session_id, viewport, insets, measure, None)
+    }
+
+    /// Boot a compiled plan with an optional persisted `EXKP` kept-answers image (`LLP 1240.002` D4).
+    pub fn boot_with_kept<M: AndroidMeasure>(
+        plan: &[u8],
+        session_id: u64,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        kept: Option<&[u8]>,
+    ) -> Result<Self, String> {
         let engine = core_engine::boot(
             plan,
             session_id,
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
-        Self::finish_boot(engine, viewport, insets)
+        Self::finish_boot(engine, viewport, insets, kept)
     }
 
     /// Boot a compiled plan with an explicit Tier-2 Android shaper bridge (`LLP 1186` Q6).
@@ -266,7 +278,7 @@ impl Session {
             viewport,
         )?;
         tier2_text::install_with_bridge(&mut engine, bridge);
-        Self::finish_boot(engine, viewport, insets)
+        Self::finish_boot(engine, viewport, insets, None)
     }
 
     /// Boot a compiled plan installing the live JNI `Tier2Shaper` bridge on Android.
@@ -289,7 +301,7 @@ impl Session {
         if !tier2_text::install_jni(&mut engine, vm, env) {
             return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
         }
-        Self::finish_boot(engine, viewport, insets)
+        Self::finish_boot(engine, viewport, insets, None)
     }
 
     /// Invalidate Tier-2 Android shaping caches and bump `EnvRevision`.
@@ -302,6 +314,7 @@ impl Session {
         mut engine: core_engine::CoreEngine,
         viewport: Viewport,
         insets: SafeAreaInsets,
+        kept: Option<&[u8]>,
     ) -> Result<Self, String> {
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
@@ -309,9 +322,14 @@ impl Session {
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
-        engine
-            .open("/")
-            .map_err(|error| format!("open /: {error:?}"))?;
+        match kept.filter(|b| !b.is_empty()) {
+            Some(bytes) => engine
+                .open_kept("/", bytes)
+                .map_err(|error| format!("open_kept /: {error:?}"))?,
+            None => engine
+                .open("/")
+                .map_err(|error| format!("open /: {error:?}"))?,
+        };
         let mut out = Self {
             engine,
             loader: Loader::new(BODY_CEILING),
@@ -388,6 +406,12 @@ impl Session {
     /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).
     pub fn take_aborted_http(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.transport.aborted)
+    }
+
+    /// Take the updated `EXKP` kept-answers image when a committed turn changed a `keep` resource
+    /// (`LLP 1240.002` D4); returns `None` on unrelated turns.
+    pub fn take_kept(&mut self) -> Option<Vec<u8>> {
+        self.engine.take_kept()
     }
 
     /// Deliver an HTTP response for a previously issued request.

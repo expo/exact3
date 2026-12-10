@@ -376,6 +376,64 @@ pub unsafe extern "C" fn Java_exact_android_Native_create(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_takeKept(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JByteArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &mut *(handle as *mut Session);
+    match session.take_kept() {
+        Some(bytes) => new_byte_array(env, &bytes),
+        None => ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_createWithKept(
+    env: JNIEnv,
+    _class: JClass,
+    plan_bytes: JByteArray,
+    kept_bytes: JByteArray,
+    width: JFloat,
+    height: JFloat,
+    font: JFloat,
+    inset_top: JFloat,
+    inset_right: JFloat,
+    inset_bottom: JFloat,
+    inset_left: JFloat,
+    measurer: JObject,
+) -> JLong {
+    let Some(plan) = read_byte_array(env, plan_bytes) else {
+        return 0;
+    };
+    let kept = read_byte_array(env, kept_bytes);
+    let Some(measure) = JniMeasure::new(env, measurer) else {
+        return 0;
+    };
+    let viewport = Viewport {
+        width,
+        height,
+        font,
+    };
+    let insets = SafeAreaInsets {
+        top: inset_top,
+        right: inset_right,
+        bottom: inset_bottom,
+        left: inset_left,
+    };
+    match Session::boot_with_kept(&plan, 1, viewport, insets, measure, kept.as_deref()) {
+        Ok(session) => Box::into_raw(Box::new(session)) as JLong,
+        Err(refusal) => {
+            throw_refusal(env, &format!("the session refused the plan: {refusal}"));
+            0
+        }
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_viewportCover(
     _env: JNIEnv,
     _class: JClass,

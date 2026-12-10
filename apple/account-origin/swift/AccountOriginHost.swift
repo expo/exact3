@@ -250,6 +250,10 @@ final class AccountOriginCarrier: @unchecked Sendable {
     guard let task = tasks.admit(id, done, make: { session.dataTask(with: request) }) else {
       return entries.answered(done, -3, Data(), Data("the session closed; send again".utf8))
     }
+    task.priority =
+      (method == "GET" || method == "HEAD")
+      ? 0.7
+      : 0.9
     task.resume()
   }
 

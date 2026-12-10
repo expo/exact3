@@ -860,3 +860,114 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
     .unwrap_err();
     assert!(err.contains("ZIP directory is malformed"), "{err}");
 }
+
+#[test]
+fn seeded_hybrid_verify_validates_launch_exls_and_enforces_p9_1240_002() {
+    let so = elf(PAGE);
+    let dex = minimal_dex("Lexact/android/ExactActivity;");
+    let plan = b"EXACTPLAN-SHOP-BYTES";
+    let exp = HybridExpectation {
+        package: "com.exact.shop".into(),
+        world: None,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+    let valid_exls = exact_loader::exls::encode(&exact_loader::exls::ExlsManifest {
+        flags: 0,
+        plan_sha256_prefix: exact_loader::exls::sha256_prefix_8(plan),
+        pre_url_rows: vec![exact_loader::exls::ExlsRow {
+            method: "POST".into(),
+            url: "https://shop.example/api".into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: br#"{"query":"query Home{id}"}"#.to_vec(),
+        }],
+    })
+    .unwrap();
+    let ok_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", plan, 0),
+            ("assets/launch.exls", &valid_exls, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    verify_hybrid_with(
+        &ok_apk,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.shop", false),
+    )
+    .expect("valid uncompressed EXLS matching app.plan must pass");
+
+    // Seed 1: mismatched plan digest (stale EXLS) refused!
+    let stale_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"OTHER-PLAN", 0),
+            ("assets/launch.exls", &valid_exls, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &stale_apk,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.shop", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("exls.plan-digest"), "{err}");
+
+    // Seed 2: empty EXLS (zero rows, P9 violation) refused!
+    let empty_exls = exact_loader::exls::encode(&exact_loader::exls::ExlsManifest {
+        flags: 0,
+        plan_sha256_prefix: exact_loader::exls::sha256_prefix_8(plan),
+        pre_url_rows: vec![],
+    })
+    .unwrap();
+    let empty_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", plan, 0),
+            ("assets/launch.exls", &empty_exls, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &empty_apk,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.shop", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("zero launch rows"), "{err}");
+
+    // Seed 3: compressed EXLS (method != 0) refused!
+    let comp_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", plan, 0),
+            ("assets/launch.exls", &valid_exls, 8),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &comp_apk,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.shop", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("uncompressed"), "{err}");
+}

@@ -60,6 +60,12 @@ extension SessionView {
       (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))
       ? n.frame.size : nil
     view.recycledImage = false
+    let visibleRect = contentRect.insetBy(dx: -40, dy: -40)
+    let onScreen =
+      view.window != nil
+      ? visibleRect.intersects(view.convert(view.bounds, to: self))
+      : visibleRect.intersects(n.frame)
+    view.setImagePriority(onScreen ? .visible : .lookahead)
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
       label: snapshot.name(id), loader: imageLoader, initialSize: initialSize

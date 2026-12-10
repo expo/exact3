@@ -4,6 +4,100 @@ use super::*;
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32>(
+    plan: &crate::PlanRef,
+    links: crate::Links,
+    used: &crate::Counts,
+    #[allow(unused_mut)] mut inputs: exact_core::layout_seam::SessionInputs,
+    space: Constraints,
+    location: &str,
+    now_ms: f64,
+    launch_rooted: Option<crate::LaunchRoute>,
+    split_geom: exact_core_eval::routes::ViewportGeometry,
+    host_facts: Option<exact_core_data::host_facts::HostFacts>,
+    kept_seed: Option<&exact_core_data::kept::KeptImage>,
+) -> Result<Session<DATA, SELECT>, String> {
+    let p = &**plan;
+    launchable(now_ms, links)?;
+    #[cfg(exact_tier2_text)]
+    let (override_driver, shaper_hook) =
+        (inputs.driver_instance.take(), inputs.shaper_attach.take());
+    #[cfg(not(exact_tier2_text))]
+    let override_driver: Option<Box<dyn exact_core::layout_seam::LayoutDriver>> = None;
+    let points = inputs
+        .viewport_points
+        .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
+    let insets = inputs.insets;
+    let mut session = Session {
+        plan: plan.clone(),
+        now_ms,
+        journal: Vec::new(),
+        core: inputs.with_links(
+            if SELECT & crate::BORDERS != 0 {
+                links.styles.and_then(|s| s.borders)
+            } else {
+                None
+            },
+            links.styles.and_then(|s| s.named),
+        ),
+        styles: None,
+        state: MountedState::default(),
+        mounted: Sites::default(),
+    };
+    let core = &mut session.core;
+    if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
+        enable(core, insets);
+    }
+    let driver = selection::build_layout_driver(
+        p,
+        links,
+        override_driver,
+        #[cfg(exact_tier2_text)]
+        shaper_hook,
+    )?;
+    core.set_layout_driver(driver);
+    let (order, marker) = translate::schedule(p, links.regions);
+    let stateful_flag = needs_session(p, used, links.opcodes);
+    if SELECT & crate::MOUNTED_STYLE != 0 {
+        session.styles = crate::baked::mount_operands(&session.plan, links, stateful_flag);
+    }
+    let layout = translate::scene::<SELECT>(
+        p,
+        space,
+        links.lookup::<SELECT>(),
+        &mut Default::default(),
+        links,
+        stateful_flag,
+        &order,
+    )?;
+    if SELECT & crate::STATEFUL == 0 || !stateful_flag {
+        session.mounted.names = core
+            .boot_named(&layout, |i| {
+                p.node(order[i])
+                    .bindings
+                    .iter()
+                    .any(|b| p.binding(b).kind == exact_plan::BindingKind::Prop)
+            })
+            .map_err(crate::boot_refused)?;
+        return Ok(session);
+    }
+    stateful(
+        session,
+        used,
+        &order,
+        marker,
+        &layout,
+        location,
+        points,
+        links,
+        launch_rooted,
+        split_geom,
+        host_facts,
+        kept_seed,
+    )
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
@@ -18,6 +112,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     launch_rooted: Option<crate::LaunchRoute>,
     split_geom: exact_core_eval::routes::ViewportGeometry,
     host_facts: Option<exact_core_data::host_facts::HostFacts>,
+    kept_seed: Option<&exact_core_data::kept::KeptImage>,
 ) -> Result<Session<DATA, SELECT>, String> {
     stateful_inner::<DATA, SELECT, false>(
         session,
@@ -32,6 +127,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         split_geom,
         host_facts,
         None,
+        kept_seed,
     )
 }
 
@@ -61,6 +157,7 @@ pub(super) fn stateful_with_carry<const DATA: bool, const SELECT: u32>(
         exact_core_eval::routes::ViewportGeometry::default(),
         None,
         Some(carry),
+        None,
     )
 }
 
@@ -79,6 +176,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     split_geom: exact_core_eval::routes::ViewportGeometry,
     host_facts: Option<exact_core_data::host_facts::HostFacts>,
     mut carry: Option<&mut terminal_reload::CarrySeed<'_>>,
+    kept_seed: Option<&exact_core_data::kept::KeptImage>,
 ) -> Result<Session<DATA, SELECT>, String> {
     let plan = session.plan.clone();
     let p = &*plan;
@@ -343,6 +441,20 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             if DATA && index >= p.derives.len() {
                 let res_idx = index - p.derives.len();
                 data::boot_question(p, &mut state, &changes, &mut questions, res_idx)?;
+                if let Some(kept) = kept_seed {
+                    if let Some(exact_core_data::Question::Ask { args, .. }) =
+                        questions.get(&res_idx)
+                    {
+                        if let Some(val) = kept.match_resource(p, res_idx, args) {
+                            let v_idx = exact_core_data::cell(
+                                p,
+                                res_idx,
+                                exact_core_eval::ResourcePart::Value,
+                            );
+                            state.graph.slots[v_idx].value = val;
+                        }
+                    }
+                }
                 if CARRY {
                     if let Some(seed) = carry.as_deref_mut() {
                         if let Some(exact_core_data::Question::Ask { args, .. }) =
@@ -387,6 +499,20 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 let res = index - p.derives.len();
                 if guard_res.contains(&res) {
                     data::boot_question(p, &mut state, &changes, &mut questions, res)?;
+                    if let Some(kept) = kept_seed {
+                        if let Some(exact_core_data::Question::Ask { args, .. }) =
+                            questions.get(&res)
+                        {
+                            if let Some(val) = kept.match_resource(p, res, args) {
+                                let v_idx = exact_core_data::cell(
+                                    p,
+                                    res,
+                                    exact_core_eval::ResourcePart::Value,
+                                );
+                                state.graph.slots[v_idx].value = val;
+                            }
+                        }
+                    }
                 } else {
                     deferred_order.push(index);
                 }
@@ -436,13 +562,17 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         // Phase 3: evaluate remaining router-dependent derives and lifted `each` resources.
         for index in deferred_order {
             if DATA && index >= p.derives.len() {
-                data::boot_question(
-                    p,
-                    &mut state,
-                    &changes,
-                    &mut questions,
-                    index - p.derives.len(),
-                )?;
+                let res = index - p.derives.len();
+                data::boot_question(p, &mut state, &changes, &mut questions, res)?;
+                if let Some(kept) = kept_seed {
+                    if let Some(exact_core_data::Question::Ask { args, .. }) = questions.get(&res) {
+                        if let Some(val) = kept.match_resource(p, res, args) {
+                            let v_idx =
+                                exact_core_data::cell(p, res, exact_core_eval::ResourcePart::Value);
+                            state.graph.slots[v_idx].value = val;
+                        }
+                    }
+                }
                 continue;
             }
             eval_root_derive(

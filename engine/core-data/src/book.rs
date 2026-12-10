@@ -75,6 +75,8 @@ pub trait Book: Any {
     /// The target of a live capability, from its issuing record.
     fn target(&self, cap: Capability) -> Option<Target>;
     fn is_http(&self, target: Target) -> bool;
+    /// The canonical asked arguments currently held for root resource `index`, if any.
+    fn resource_asked(&self, index: usize) -> Option<&[Value]>;
     /// The type a reply to this target settles: the resource's or the mutation's.
     fn reply_type(&self, plan: &Plan, target: Target) -> TypesId;
     /// The reply to `target`, decoded against `held`, the value a resource holds.
@@ -365,6 +367,10 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
 
     fn target(&self, cap: Capability) -> Option<Target> {
         Data::target(self, cap)
+    }
+
+    fn resource_asked(&self, index: usize) -> Option<&[Value]> {
+        self.resources.get(index)?.held.asked.as_deref()
     }
 
     fn reply_type(&self, plan: &Plan, target: Target) -> TypesId {

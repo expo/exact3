@@ -35,6 +35,19 @@ object Native {
         insetLeft: Float,
         measurer: TextMeasurer,
     ): Long
+    @JvmStatic external fun createWithKept(
+        planBytes: ByteArray,
+        keptBytes: ByteArray?,
+        width: Float,
+        height: Float,
+        font: Float,
+        insetTop: Float,
+        insetRight: Float,
+        insetBottom: Float,
+        insetLeft: Float,
+        measurer: TextMeasurer,
+    ): Long
+    @JvmStatic external fun takeKept(handle: Long): ByteArray?
 
     @JvmStatic external fun takeDelta(handle: Long): ByteArray?
     @JvmStatic external fun takeHttpRequests(handle: Long): ByteArray?
@@ -133,6 +146,7 @@ object Native {
         rooted: Boolean,
         initialUrl: String,
         savedNav: ByteArray?,
+        keptBytes: ByteArray?,
         width: Float,
         height: Float,
         font: Float,

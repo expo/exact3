@@ -31,6 +31,7 @@ use std::collections::HashMap;
 
 mod book;
 pub mod host_facts;
+pub mod kept;
 mod members;
 mod mutations;
 pub mod polls;

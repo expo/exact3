@@ -251,8 +251,9 @@ fn android_piece_ceilings_are_independent() {
         // Hybrid SDK 37+ platform fallback (+50), bundled local image asset verification (+40),
         // and capabilities = true world_table + vector-swarm bundle verification (+26, LLP 1239 D3) grow android/tool.
         // PostInbox close lifecycle fix + regression test grow android/shell (+22, LLP 1239 D3).
+        // EXLS v1 gen-launch-exls CLI & hybrid_verify validation grow android/tool (+37, LLP 1240.002 D3).
         ("android", 2852, false),
-        ("android/tool", 3411, false),
+        ("android/tool", 3448, false),
         ("android/hello", 85, true),
         ("android/shell", 4683, false),
     ] {

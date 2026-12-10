@@ -64,8 +64,22 @@ pub(super) fn stage_bundle_assets(
     ibex_carrier: bool,
 ) -> Result<()> {
     let ibc_src = ibex_carrier.then(|| app_dir.join("app.ibc"));
-    write_bundle(bundle, canonical, origin, plan, ibc_src.as_deref())?;
+    let exls = exact_loader::exls::encode_for_plan(plan);
+    write_bundle(
+        bundle,
+        canonical,
+        origin,
+        plan,
+        ibc_src.as_deref(),
+        exls.as_deref(),
+    )?;
     fs::write(bundle.join("hello.plan"), plan).map_err(|e| e.to_string())?;
+    let exls_path = bundle.join("launch.exls");
+    if let Some(exls_bytes) = &exls {
+        fs::write(&exls_path, exls_bytes).map_err(|e| e.to_string())?;
+    } else if exls_path.exists() {
+        let _ = fs::remove_file(&exls_path);
+    }
     if let Some(src) = &ibc_src {
         fs::copy(src, bundle.join("app.ibc")).map_err(|e| e.to_string())?;
     }
@@ -74,14 +88,14 @@ pub(super) fn stage_bundle_assets(
 
 /// Writes `delivery.json` and the digests of the assets the app launches from
 /// (`delivery-assets.json`): `hello.plan` (or an origin product's `origin.plan`), plus `app.ibc`
-/// when the app bundles an `ibex3` carrier. The host opens its store at launch without reading
-/// embedded assets to hash them.
+/// when the app bundles an `ibex3` carrier and `launch.exls` when the plan has launch rows.
 pub(super) fn write_bundle(
     bundle: &Path,
     canonical: Option<&[u8]>,
     origin: Option<&origin::Origin>,
     plan: &[u8],
     ibc_path: Option<&Path>,
+    exls: Option<&[u8]>,
 ) -> Result<()> {
     let ibc = ibc_path
         .map(|path| fs::read(path).map_err(|e| format!("read {}: {e}", path.display())))
@@ -93,8 +107,9 @@ pub(super) fn write_bundle(
             origin_product::RESOURCE,
             &origin.envelope,
             ibc.as_deref(),
+            None,
         ),
-        None => record(bundle, canonical, "hello.plan", plan, ibc.as_deref()),
+        None => record(bundle, canonical, "hello.plan", plan, ibc.as_deref(), exls),
     }
 }
 
@@ -104,6 +119,7 @@ fn record(
     name: &str,
     plan: &[u8],
     ibc: Option<&[u8]>,
+    exls: Option<&[u8]>,
 ) -> Result<()> {
     let Some(canonical) = canonical else {
         return Ok(());
@@ -116,6 +132,9 @@ fn record(
     let mut map = BTreeMap::from([(name, blob(plan))]);
     if let Some(ibc) = ibc {
         map.insert("app.ibc", blob(ibc));
+    }
+    if let Some(exls) = exls {
+        map.insert("launch.exls", blob(exls));
     }
     let assets =
         serde_json::to_vec(&map).map_err(|e| format!("serialize delivery-assets.json: {e}"))?;
@@ -253,10 +272,10 @@ mod tests {
     #[test]
     fn bundle_records_the_plan_digest_only_for_delivery_apps() {
         let tmp = tempfile::tempdir().unwrap();
-        write_bundle(tmp.path(), None, None, b"plan", None).unwrap();
+        write_bundle(tmp.path(), None, None, b"plan", None, None).unwrap();
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 
-        write_bundle(tmp.path(), Some(b"{}"), None, b"plan", None).unwrap();
+        write_bundle(tmp.path(), Some(b"{}"), None, b"plan", None, None).unwrap();
         let assets: BTreeMap<String, exact_delivery::Blob> =
             serde_json::from_slice(&fs::read(tmp.path().join("delivery-assets.json")).unwrap())
                 .unwrap();
@@ -266,17 +285,29 @@ mod tests {
         assert_eq!(plan.sha256, <[u8; 32]>::from(Sha256::digest(b"plan")));
         assert_eq!(fs::read(tmp.path().join("delivery.json")).unwrap(), b"{}");
 
-        // When an app bundles `app.ibc`, delivery-assets.json records both digests atomically.
+        // When an app bundles `app.ibc` and `launch.exls`, delivery-assets.json records all digests atomically.
         let with_ibc = tempfile::tempdir().unwrap();
         let ibc_file = with_ibc.path().join("src.ibc");
         fs::write(&ibc_file, b"IBC2-payload").unwrap();
-        write_bundle(with_ibc.path(), Some(b"{}"), None, b"plan", Some(&ibc_file)).unwrap();
+        write_bundle(
+            with_ibc.path(),
+            Some(b"{}"),
+            None,
+            b"plan",
+            Some(&ibc_file),
+            Some(b"EXLS-bytes"),
+        )
+        .unwrap();
         let assets: BTreeMap<String, exact_delivery::Blob> = serde_json::from_slice(
             &fs::read(with_ibc.path().join("delivery-assets.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(assets.keys().collect::<Vec<_>>(), ["app.ibc", "hello.plan"]);
+        assert_eq!(
+            assets.keys().collect::<Vec<_>>(),
+            ["app.ibc", "hello.plan", "launch.exls"]
+        );
         assert_eq!(assets["app.ibc"].bytes, 12);
+        assert_eq!(assets["launch.exls"].bytes, 10);
         assert_eq!(
             assets["app.ibc"].sha256,
             <[u8; 32]>::from(Sha256::digest(b"IBC2-payload"))
@@ -289,6 +320,7 @@ mod tests {
             Some(b"{}"),
             origin_product::RESOURCE,
             b"envelope",
+            None,
             None,
         )
         .unwrap();

@@ -25,3 +25,6 @@ void exact_carrier_launch_requests(
     const uint8_t *, size_t, const uint8_t *, size_t, void *,
     void (*)(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t,
              const uint8_t *, size_t));
+bool exact_carrier_open_kept(void *, const uint8_t *, size_t, const uint8_t *, size_t);
+const uint8_t *exact_carrier_take_kept(void *, size_t *);
+void exact_carrier_free_bytes(uint8_t *, size_t);

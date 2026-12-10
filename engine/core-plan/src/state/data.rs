@@ -345,6 +345,10 @@ impl<const SELECT: u32> Session<true, SELECT> {
         }
         Some(&state.graph.slots[cell(&self.plan, index, ResourcePart::Value)].value)
     }
+    /// The canonical asked arguments currently held for root resource `index`, if any.
+    pub fn resource_asked(&self, index: usize) -> Option<&[Value]> {
+        self.state.as_ref()?.data.as_ref()?.resource_asked(index)
+    }
     pub fn work_state(&self, cap: Capability) -> TicketState {
         self.state
             .as_ref()

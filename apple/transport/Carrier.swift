@@ -116,75 +116,155 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     public func preload(planURL: URL?, location: String) {
       guard let planURL else { return }
       wire.async { [self] in
-        guard !closed, let client, let data = try? Data(contentsOf: planURL), !data.isEmpty else {
+        guard !closed, let data = try? Data(contentsOf: planURL), !data.isEmpty else {
           return
         }
-        let collected = CollectedLaunchRequests()
-        let loc = Array(location.utf8)
-        data.withUnsafeBytes { rawPlan in
-          loc.withUnsafeBufferPointer { rawLoc in
-            exact_carrier_launch_requests(
-              rawPlan.bindMemory(to: UInt8.self).baseAddress, data.count, rawLoc.baseAddress,
-              rawLoc.count, Unmanaged.passUnretained(collected).toOpaque()
-            ) { ctx, m, mLen, u, uLen, h, hLen, b, bLen in
-              guard let ctx, let m, let u else { return }
-              let method = String(
-                decoding: UnsafeBufferPointer(start: m, count: mLen), as: UTF8.self)
-              let url = String(decoding: UnsafeBufferPointer(start: u, count: uLen), as: UTF8.self)
-              var pairs: [(String, String)] = []
-              if let h, hLen > 0 {
-                let parts = UnsafeBufferPointer(start: h, count: hLen).split(
-                  separator: 0, omittingEmptySubsequences: false)
-                var i = 0
-                while i + 1 < parts.count {
-                  let k = String(decoding: parts[i], as: UTF8.self)
-                  let v = String(decoding: parts[i + 1], as: UTF8.self)
-                  if !k.isEmpty { pairs.append((k, v)) }
-                  i += 2
-                }
-              }
-              let body = (b != nil && bLen > 0) ? Data(bytes: b!, count: bLen) : Data()
-              Unmanaged<CollectedLaunchRequests>.fromOpaque(ctx).takeUnretainedValue().items.append(
-                (method, url, pairs, body))
-            }
-          }
+        preloadPlanData(data, location: location)
+      }
+    }
+    public func preload(planData: Data, location: String) {
+      guard !planData.isEmpty else { return }
+      wire.async { [self] in
+        guard !closed else { return }
+        preloadPlanData(planData, location: location)
+      }
+    }
+    /// Fire pre-URL, guard-safe requests directly from baked `launch.exls` bytes (`LLP 1240.002` D3).
+    public func preload(exlsURL: URL?) {
+      guard let exlsURL else { return }
+      wire.async { [self] in
+        guard !closed, let client, let data = try? Data(contentsOf: exlsURL),
+          let rows = Self.decodeExls(data)
+        else { return }
+        for (method, address, hdrs, reqBody) in rows {
+          startPreload(
+            client: client, method: method, address: address, hdrs: hdrs, reqBody: reqBody)
         }
-        for (method, address, hdrs, reqBody) in collected.items {
-          guard let url = URL(string: address),
-            ["https", "http"].contains(url.scheme?.lowercased() ?? "")
-          else { continue }
-          let key = PreloadKey(
-            method: method,
-            url: address,
-            headers: hdrs.map { "\($0.0.lowercased()):\($0.1)" }.sorted(),
-            body: reqBody)
-          guard preloadsByKey[key] == nil else { continue }
-          var req = URLRequest(url: url)
-          req.httpMethod = method
-          for (k, v) in hdrs { req.addValue(v, forHTTPHeaderField: k) }
-          if !reqBody.isEmpty { req.httpBody = reqBody }
-          let task = client.dataTask(with: req)
-          task.priority = 0.3
-          let entry = PreloadEntry()
-          entry.task = task
-          preloadsByKey[key] = entry
-          preloadsByTask[task.taskIdentifier] = entry
-          bodies[task.taskIdentifier] = Data()
-          task.resume()
-          wire.asyncAfter(deadline: .now() + .seconds(10)) { [weak self, weak entry] in
-            guard let self, let entry, self.preloadsByKey[key] === entry else { return }
-            self.preloadsByKey.removeValue(forKey: key)
-            if let t = entry.task {
-              self.preloadsByTask.removeValue(forKey: t.taskIdentifier)
-              self.bodies.removeValue(forKey: t.taskIdentifier)
-              self.responses.removeValue(forKey: t.taskIdentifier)
-              self.refusals.removeValue(forKey: t.taskIdentifier)
-              t.cancel()
-              entry.task = nil
+      }
+    }
+    private func preloadPlanData(_ data: Data, location: String) {
+      guard !closed, let client else { return }
+      let collected = CollectedLaunchRequests()
+      let loc = Array(location.utf8)
+      data.withUnsafeBytes { rawPlan in
+        loc.withUnsafeBufferPointer { rawLoc in
+          exact_carrier_launch_requests(
+            rawPlan.bindMemory(to: UInt8.self).baseAddress, data.count, rawLoc.baseAddress,
+            rawLoc.count, Unmanaged.passUnretained(collected).toOpaque()
+          ) { ctx, m, mLen, u, uLen, h, hLen, b, bLen in
+            guard let ctx, let m, let u else { return }
+            let method = String(
+              decoding: UnsafeBufferPointer(start: m, count: mLen), as: UTF8.self)
+            let url = String(decoding: UnsafeBufferPointer(start: u, count: uLen), as: UTF8.self)
+            var pairs: [(String, String)] = []
+            if let h, hLen > 0 {
+              let parts = UnsafeBufferPointer(start: h, count: hLen).split(
+                separator: 0, omittingEmptySubsequences: false)
+              var i = 0
+              while i + 1 < parts.count {
+                let k = String(decoding: parts[i], as: UTF8.self)
+                let v = String(decoding: parts[i + 1], as: UTF8.self)
+                if !k.isEmpty { pairs.append((k, v)) }
+                i += 2
+              }
             }
+            let body = (b != nil && bLen > 0) ? Data(bytes: b!, count: bLen) : Data()
+            Unmanaged<CollectedLaunchRequests>.fromOpaque(ctx).takeUnretainedValue().items.append(
+              (method, url, pairs, body))
           }
         }
       }
+      for (method, address, hdrs, reqBody) in collected.items {
+        startPreload(client: client, method: method, address: address, hdrs: hdrs, reqBody: reqBody)
+      }
+    }
+    private func startPreload(
+      client: URLSession,
+      method: String,
+      address: String,
+      hdrs: [(String, String)],
+      reqBody: Data
+    ) {
+      guard let url = URL(string: address),
+        ["https", "http"].contains(url.scheme?.lowercased() ?? "")
+      else { return }
+      let key = PreloadKey(
+        method: method,
+        url: address,
+        headers: hdrs.map { "\($0.0.lowercased()):\($0.1)" }.sorted(),
+        body: reqBody)
+      guard preloadsByKey[key] == nil else { return }
+      var req = URLRequest(url: url)
+      req.httpMethod = method
+      for (k, v) in hdrs { req.addValue(v, forHTTPHeaderField: k) }
+      if !reqBody.isEmpty { req.httpBody = reqBody }
+      let task = client.dataTask(with: req)
+      task.priority = 0.3
+      let entry = PreloadEntry()
+      entry.task = task
+      preloadsByKey[key] = entry
+      preloadsByTask[task.taskIdentifier] = entry
+      bodies[task.taskIdentifier] = Data()
+      task.resume()
+      wire.asyncAfter(deadline: .now() + .seconds(10)) { [weak self, weak entry] in
+        guard let self, let entry, self.preloadsByKey[key] === entry else { return }
+        self.preloadsByKey.removeValue(forKey: key)
+        if let t = entry.task {
+          self.preloadsByTask.removeValue(forKey: t.taskIdentifier)
+          self.bodies.removeValue(forKey: t.taskIdentifier)
+          self.responses.removeValue(forKey: t.taskIdentifier)
+          self.refusals.removeValue(forKey: t.taskIdentifier)
+          t.cancel()
+          entry.task = nil
+        }
+      }
+    }
+    private static func decodeExls(_ data: Data) -> [(String, String, [(String, String)], Data)]? {
+      guard data.count >= 17, data.count <= 65_536,
+        data[0] == 0x45, data[1] == 0x58, data[2] == 0x4C, data[3] == 0x53
+      else { return nil }
+      let ver = UInt16(data[4]) | (UInt16(data[5]) << 8)
+      let flags = UInt16(data[6]) | (UInt16(data[7]) << 8)
+      guard ver == 1, (flags & ~3) == 0 else { return nil }
+      let count = Int(data[16])
+      guard count <= 8 else { return nil }
+      var pos = 17
+      func readStr() -> String? {
+        guard pos + 2 <= data.count else { return nil }
+        let len = Int(data[pos]) | (Int(data[pos + 1]) << 8)
+        pos += 2
+        guard pos + len <= data.count else { return nil }
+        let s = String(data: data[pos..<(pos + len)], encoding: .utf8)
+        pos += len
+        return s
+      }
+      var rows: [(String, String, [(String, String)], Data)] = []
+      for _ in 0..<count {
+        guard let method = readStr(), method == "GET" || method == "POST",
+          let url = readStr(), url.hasPrefix("https://"),
+          pos < data.count
+        else { return nil }
+        let hcount = Int(data[pos])
+        pos += 1
+        guard hcount <= 16 else { return nil }
+        var hdrs: [(String, String)] = []
+        for _ in 0..<hcount {
+          guard let k = readStr(), let v = readStr(), !k.isEmpty,
+            !v.contains("\r"), !v.contains("\n"), !v.contains("\0")
+          else { return nil }
+          hdrs.append((k, v))
+        }
+        guard pos + 4 <= data.count else { return nil }
+        let blen =
+          Int(data[pos]) | (Int(data[pos + 1]) << 8) | (Int(data[pos + 2]) << 16)
+          | (Int(data[pos + 3]) << 24)
+        pos += 4
+        guard blen <= 32_768, pos + blen <= data.count else { return nil }
+        let body = blen > 0 ? Data(data[pos..<(pos + blen)]) : Data()
+        pos += blen
+        rows.append((method, url, hdrs, body))
+      }
+      return pos == data.count ? rows : nil
     }
   #endif
   public func pump() {

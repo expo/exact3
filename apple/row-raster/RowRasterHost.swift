@@ -123,6 +123,11 @@ final class RowRasterHost {
     let screenWidth = owner.window?.windowScene?.screen.bounds.width ?? UIScreen.main.bounds.width
     let budget = screenWidth >= 700 ? 96 * 1024 * 1024 : 48 * 1024 * 1024
     self.shelf = RowRasterShelf(sessionId: owner.identity, maxBytes: budget)
+    // Coordinate shared memory budget with ImageLoader (`LLP 1240.003` D4): when RowRasterHost
+    // owns a 48 MiB phone shelf (96 MiB iPad), cap decoded image RAM to 16 MiB (32 MiB iPad) so
+    // the combined decoded image + row-raster memory footprint stays bounded.
+    coordinateImageDecodedBudget(
+      owner, limitBytes: screenWidth >= 700 ? 32 * 1024 * 1024 : 16 * 1024 * 1024)
     self.queue = DispatchQueue(
       label: "exact.row-raster.\(owner.identity)",
       qos: .userInitiated,
@@ -133,7 +138,9 @@ final class RowRasterHost {
       object: nil,
       queue: .main
     ) { [weak self] _ in
-      self?.shelf.handleMemoryWarning()
+      guard let self else { return }
+      self.shelf.handleMemoryWarning()
+      if let owner = self.owner { trimImageDecodedCache(owner, to: 0) }
     }
   }
 
@@ -647,3 +654,11 @@ final class RowRasterHost {
     }
   }
 }
+
+// Generic fallbacks when the product does not link `IMAGES` (`P9`). Concrete overloads in
+// `Links.swift` outrank these when both `row_raster` and `images` are enabled (`LLP 1240.003` D4).
+@inline(__always)
+private func coordinateImageDecodedBudget<T: UIView>(_: T, limitBytes: Int) {}
+
+@inline(__always)
+private func trimImageDecodedCache<T: UIView>(_: T, to targetBytes: Int) {}
