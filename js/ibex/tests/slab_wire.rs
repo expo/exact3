@@ -18,9 +18,9 @@ fn native_reader_opens_default_rust_and_web_writers() {
         ],
     )
     .unwrap();
-    let shape = Shape::Record(vec![
+    let shape = Shape::record(vec![
         ("number".into(), Shape::Number),
-        ("str".into(), Shape::Option(Box::new(Shape::String))),
+        ("str".into(), Shape::option(Shape::String)),
         ("bool".into(), Shape::Bool),
     ]);
     let layout = SlabLayout::compile(&shape).unwrap();

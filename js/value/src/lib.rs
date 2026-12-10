@@ -5,7 +5,10 @@
 //! has; the conversion never guesses.
 
 use exact_plan::{Plan, TypeKind, TypesId, Value};
+use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub mod declared;
 mod decode;
@@ -16,8 +19,116 @@ pub use decode::{
     from_json_text, reply_from_json_slice, reply_from_json_text, reply_reusing, Reply, Rows,
 };
 
+/// A record's declared fields, shared across repeated plan references.
+#[derive(Debug, Clone)]
+pub struct RecordFields(Arc<[(String, Shape)]>);
+
+impl RecordFields {
+    /// Wrap declared fields for sharing across `Shape` references.
+    pub fn new(fields: impl Into<Vec<(String, Shape)>>) -> Self {
+        Self(Arc::from(fields.into()))
+    }
+
+    /// Address of the shared field slice backing this record shape.
+    pub fn as_ptr(&self) -> *const (String, Shape) {
+        self.0.as_ptr()
+    }
+}
+
+impl PartialEq for RecordFields {
+    fn eq(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return true;
+        }
+        let mut seen = HashSet::new();
+        fields_eq(&self.0, &other.0, &mut seen)
+    }
+}
+
+fn shape_eq(a: &Shape, b: &Shape, seen: &mut HashSet<(usize, usize)>) -> bool {
+    match (a, b) {
+        (Shape::Number, Shape::Number)
+        | (Shape::Bool, Shape::Bool)
+        | (Shape::String, Shape::String)
+        | (Shape::Unit, Shape::Unit) => true,
+        (Shape::Option(x), Shape::Option(y)) | (Shape::List(x), Shape::List(y)) => {
+            if Arc::ptr_eq(x, y) {
+                return true;
+            }
+            let pair = (Arc::as_ptr(x) as usize, Arc::as_ptr(y) as usize);
+            if seen.contains(&pair) {
+                return true;
+            }
+            let eq = shape_eq(x, y, seen);
+            if eq {
+                seen.insert(pair);
+            }
+            eq
+        }
+        (Shape::Record(x), Shape::Record(y)) => {
+            if Arc::ptr_eq(&x.0, &y.0) {
+                return true;
+            }
+            let pair = (x.as_ptr() as usize, y.as_ptr() as usize);
+            if seen.contains(&pair) {
+                return true;
+            }
+            let eq = fields_eq(&x.0, &y.0, seen);
+            if eq {
+                seen.insert(pair);
+            }
+            eq
+        }
+        _ => false,
+    }
+}
+
+fn fields_eq(
+    a: &[(String, Shape)],
+    b: &[(String, Shape)],
+    seen: &mut HashSet<(usize, usize)>,
+) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|((na, sa), (nb, sb))| na == nb && shape_eq(sa, sb, seen))
+}
+
+impl Deref for RecordFields {
+    type Target = [(String, Shape)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<[(String, Shape)]> for RecordFields {
+    fn as_ref(&self) -> &[(String, Shape)] {
+        &self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a RecordFields {
+    type Item = &'a (String, Shape);
+    type IntoIter = std::slice::Iter<'a, (String, Shape)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl From<Vec<(String, Shape)>> for RecordFields {
+    fn from(fields: Vec<(String, Shape)>) -> Self {
+        Self(Arc::from(fields))
+    }
+}
+
 /// A declared shape, owned: what one `TypesId` in a plan denotes.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Composite children are reference-counted so a plan's type DAG stays
+/// proportional to its distinct type rows rather than expanding into an
+/// exponential tree.
+#[derive(Debug, Clone)]
 pub enum Shape {
     /// `number`.
     Number,
@@ -28,59 +139,158 @@ pub enum Shape {
     /// `unit`.
     Unit,
     /// `option<T>`.
-    Option(Box<Shape>),
+    Option(Arc<Shape>),
     /// `T[]`.
-    List(Box<Shape>),
+    List(Arc<Shape>),
     /// A record: named fields in declared order.
-    Record(Vec<(String, Shape)>),
+    Record(RecordFields),
+}
+
+impl PartialEq for Shape {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Shape::Number, Shape::Number)
+            | (Shape::Bool, Shape::Bool)
+            | (Shape::String, Shape::String)
+            | (Shape::Unit, Shape::Unit) => true,
+            (Shape::Option(x), Shape::Option(y)) | (Shape::List(x), Shape::List(y)) => {
+                if Arc::ptr_eq(x, y) {
+                    return true;
+                }
+                let mut seen = HashSet::new();
+                shape_eq(x, y, &mut seen)
+            }
+            (Shape::Record(x), Shape::Record(y)) => x == y,
+            _ => false,
+        }
+    }
 }
 
 const MAX_DEPTH: usize = 64;
 
-impl Shape {
-    /// The shape `ty` denotes in `plan`.
-    pub fn from_plan(plan: &Plan, ty: TypesId) -> Result<Shape, String> {
-        Shape::build(plan, ty, 0)
+/// Builds [`Shape`] values from one [`Plan`], memoizing each visited `TypesId`
+/// so repeated references across fields, parameters and sources share one
+/// allocation per plan type row.
+pub struct PlanShapes<'a> {
+    plan: &'a Plan,
+    built: HashMap<TypesId, Arc<Shape>>,
+    max_depth: HashMap<TypesId, usize>,
+    visiting: Vec<TypesId>,
+    constructions: usize,
+}
+
+impl<'a> PlanShapes<'a> {
+    /// Prepare a memoizing shape builder over `plan`.
+    pub fn new(plan: &'a Plan) -> Self {
+        Self {
+            plan,
+            built: HashMap::new(),
+            max_depth: HashMap::new(),
+            visiting: Vec::new(),
+            constructions: 0,
+        }
     }
 
-    fn build(plan: &Plan, ty: TypesId, depth: usize) -> Result<Shape, String> {
+    /// The shape `ty` denotes in the plan, sharing any already-built subshapes.
+    pub fn shape(&mut self, ty: TypesId) -> Result<Shape, String> {
+        let (shape, _) = self.build(ty, 0)?;
+        Ok((*shape).clone())
+    }
+
+    /// How many distinct plan type rows were constructed by this builder.
+    pub fn constructions(&self) -> usize {
+        self.constructions
+    }
+
+    fn build(&mut self, ty: TypesId, depth: usize) -> Result<(Arc<Shape>, usize), String> {
         if depth > MAX_DEPTH {
             return Err("a shape nests deeper than 64".into());
         }
-        let row = plan
+        if let Some(&sub_depth) = self.max_depth.get(&ty) {
+            if depth + sub_depth > MAX_DEPTH {
+                return Err("a shape nests deeper than 64".into());
+            }
+            return Ok((self.built[&ty].clone(), sub_depth));
+        }
+        if self.visiting.contains(&ty) {
+            return Err("a shape nests deeper than 64".into());
+        }
+        let row = self
+            .plan
             .types
             .get(ty.0 as usize)
             .ok_or_else(|| format!("no type row {}", ty.0))?;
-        let elem = |plan: &Plan| -> Result<Shape, String> {
-            let e = row
-                .elem
-                .ok_or("an option or list without an element type")?;
-            Shape::build(plan, e, depth + 1)
-        };
-        Ok(match row.kind {
-            TypeKind::Number => Shape::Number,
-            TypeKind::Bool => Shape::Bool,
-            TypeKind::String => Shape::String,
-            TypeKind::Unit => Shape::Unit,
-            TypeKind::Option => Shape::Option(Box::new(elem(plan)?)),
-            TypeKind::List => Shape::List(Box::new(elem(plan)?)),
+        self.visiting.push(ty);
+        let built = match row.kind {
+            TypeKind::Number => Ok((Shape::Number, 0)),
+            TypeKind::Bool => Ok((Shape::Bool, 0)),
+            TypeKind::String => Ok((Shape::String, 0)),
+            TypeKind::Unit => Ok((Shape::Unit, 0)),
+            TypeKind::Option | TypeKind::List => {
+                let elem_ty = row
+                    .elem
+                    .ok_or_else(|| "an option or list without an element type".to_string());
+                elem_ty.and_then(|e| {
+                    let (inner, child_depth) = self.build(e, depth + 1)?;
+                    let shape = match row.kind {
+                        TypeKind::Option => Shape::Option(inner),
+                        _ => Shape::List(inner),
+                    };
+                    Ok((shape, child_depth + 1))
+                })
+            }
             TypeKind::Record => {
                 let start = row.fields.start as usize;
                 let end = start + row.fields.len as usize;
-                let rows = plan
+                let rows = self
+                    .plan
                     .fields
                     .get(start..end)
-                    .ok_or("a record's fields run past the table")?;
-                let mut fields = Vec::with_capacity(rows.len());
-                for f in rows {
-                    fields.push((
-                        plan.str(f.name).to_string(),
-                        Shape::build(plan, f.ty, depth + 1)?,
-                    ));
-                }
-                Shape::Record(fields)
+                    .ok_or_else(|| "a record's fields run past the table".to_string());
+                rows.and_then(|rows| {
+                    let mut fields = Vec::with_capacity(rows.len());
+                    let mut max_child_depth = 0usize;
+                    for f in rows {
+                        let (field_shape, child_depth) = self.build(f.ty, depth + 1)?;
+                        max_child_depth = max_child_depth.max(child_depth + 1);
+                        let name = self.plan.strings.get(f.name.0 as usize).ok_or_else(|| {
+                            "a record's field name runs past the string table".to_string()
+                        })?;
+                        fields.push((name.to_string(), (*field_shape).clone()));
+                    }
+                    Ok((Shape::Record(RecordFields::from(fields)), max_child_depth))
+                })
             }
-        })
+        };
+        self.visiting.pop();
+        let (shape, sub_depth) = built?;
+        let shared = Arc::new(shape);
+        self.constructions += 1;
+        self.built.insert(ty, shared.clone());
+        self.max_depth.insert(ty, sub_depth);
+        Ok((shared, sub_depth))
+    }
+}
+
+impl Shape {
+    /// The shape `ty` denotes in `plan`.
+    pub fn from_plan(plan: &Plan, ty: TypesId) -> Result<Shape, String> {
+        PlanShapes::new(plan).shape(ty)
+    }
+
+    /// Wrap an `option<T>` shape.
+    pub fn option(inner: Shape) -> Shape {
+        Shape::Option(Arc::new(inner))
+    }
+
+    /// Wrap a `T[]` shape.
+    pub fn list(inner: Shape) -> Shape {
+        Shape::List(Arc::new(inner))
+    }
+
+    /// Wrap a record shape from declared `(name, shape)` pairs.
+    pub fn record(fields: impl Into<Vec<(String, Shape)>>) -> Shape {
+        Shape::Record(RecordFields::new(fields))
     }
 }
 

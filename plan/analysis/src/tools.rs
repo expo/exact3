@@ -80,10 +80,10 @@ mod tests {
 
     #[test]
     fn a_call_is_refused_at_its_first_bad_path() {
-        let shape = Shape::Record(vec![
+        let shape = Shape::record(vec![
             ("id".into(), Shape::String),
             ("page".into(), Shape::Number),
-            ("note".into(), Shape::Option(Box::new(Shape::String))),
+            ("note".into(), Shape::option(Shape::String)),
         ]);
         assert!(check(&json!({"id": "a", "page": 3, "note": null}), &shape, "").is_ok());
         assert_eq!(
@@ -107,7 +107,7 @@ mod tests {
             ),
             Err("no field `x`".into())
         );
-        let list = Shape::List(Box::new(Shape::Bool));
+        let list = Shape::list(Shape::Bool);
         assert_eq!(
             check(&json!([true, 1]), &list, "flags"),
             Err("flags[1]: true or false, not 1".into())

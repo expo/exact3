@@ -183,7 +183,7 @@ fn seam_parity_getter_exception_and_mutated_shape() {
     // 1. Throwing getter propagates cleanly through ordinary [[Get]] in seam reply encoding.
     let sig = CallSignature {
         args: vec![Shape::String],
-        result: Some(Shape::Record(vec![("value".into(), Shape::Number)])),
+        result: Some(Shape::record(vec![("value".into(), Shape::Number)])),
     };
     let err = engine
         .call_stateless(
@@ -201,7 +201,7 @@ fn seam_parity_getter_exception_and_mutated_shape() {
     // 2. Dictionary/mutated shape reads match declared fields accurately.
     let mut_sig = CallSignature {
         args: vec![Shape::String],
-        result: Some(Shape::Record(vec![
+        result: Some(Shape::record(vec![
             ("a".into(), Shape::Number),
             ("b".into(), Shape::String),
         ])),

@@ -279,15 +279,11 @@ fn absent_prototype_hole_indices_are_not_interned() {
 
     let opt_num_sig = CallSignature {
         args: vec![],
-        result: Some(Shape::List(Box::new(Shape::Option(Box::new(
-            Shape::Number,
-        ))))),
+        result: Some(Shape::list(Shape::option(Shape::Number))),
     };
     let opt_str_sig = CallSignature {
         args: vec![],
-        result: Some(Shape::List(Box::new(Shape::Option(Box::new(
-            Shape::String,
-        ))))),
+        result: Some(Shape::list(Shape::option(Shape::String))),
     };
 
     let mut exotic_eng = IbexEngine::new(EngineConfig {

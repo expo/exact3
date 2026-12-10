@@ -35,7 +35,7 @@ fn pair_c_realm_template_20_call_burst_has_zero_cross_call_leakage() {
 
     let sig = CallSignature {
         args: vec![Shape::Number],
-        result: Some(Shape::Record(vec![
+        result: Some(Shape::record(vec![
             ("value".into(), Shape::Number),
             ("uuid".into(), Shape::String),
             ("frozen".into(), Shape::Bool),
@@ -160,7 +160,7 @@ fn seam_ordinary_get_invokes_getters_proxies_and_refuses_non_finite() {
 
     let rec_sig = CallSignature {
         args: vec![],
-        result: Some(Shape::Record(vec![
+        result: Some(Shape::record(vec![
             ("a".into(), Shape::Number),
             ("b".into(), Shape::String),
         ])),
@@ -495,7 +495,7 @@ fn seeded_hostile_wire_counts_refused_without_retiring_vm_and_count_crossings() 
     sigs.insert(
         "echo".into(),
         CallSignature {
-            args: vec![Shape::List(Box::new(Shape::Number))],
+            args: vec![Shape::list(Shape::Number)],
             result: Some(Shape::Number),
         },
     );
@@ -1012,9 +1012,7 @@ fn sparse_reply_preserves_present_elements_and_holes() {
     .unwrap();
     let sig = CallSignature {
         args: vec![],
-        result: Some(Shape::List(Box::new(Shape::Option(Box::new(
-            Shape::Number,
-        ))))),
+        result: Some(Shape::list(Shape::option(Shape::Number))),
     };
     let out = engine
         .call_stateless(&module, "sparse", &[], Some(&sig))
@@ -1030,7 +1028,7 @@ fn sparse_reply_preserves_present_elements_and_holes() {
 
     let g_sig = CallSignature {
         args: vec![],
-        result: Some(Shape::List(Box::new(Shape::Number))),
+        result: Some(Shape::list(Shape::Number)),
     };
     let g_out = engine
         .call_stateless(&module, "withGetter", &[], Some(&g_sig))

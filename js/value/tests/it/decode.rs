@@ -20,10 +20,10 @@ fn equal(actual: Result<Value, String>, expected: Result<Value, String>, context
 }
 
 fn record() -> Shape {
-    Shape::Record(vec![
+    Shape::record(vec![
         ("name".into(), Shape::String),
         ("count".into(), Shape::Number),
-        ("enabled".into(), Shape::Option(Box::new(Shape::Bool))),
+        ("enabled".into(), Shape::option(Shape::Bool)),
     ])
 }
 
@@ -34,13 +34,13 @@ fn direct_decode_matches_the_existing_shape_and_json_rules() {
         Shape::Bool,
         Shape::Number,
         Shape::String,
-        Shape::Option(Box::new(Shape::Number)),
-        Shape::Option(Box::new(Shape::Option(Box::new(Shape::String)))),
-        Shape::List(Box::new(Shape::Option(Box::new(Shape::Number)))),
-        Shape::Record(vec![]),
+        Shape::option(Shape::Number),
+        Shape::option(Shape::option(Shape::String)),
+        Shape::list(Shape::option(Shape::Number)),
+        Shape::record(vec![]),
         record(),
-        Shape::List(Box::new(record())),
-        Shape::Record(vec![
+        Shape::list(record()),
+        Shape::record(vec![
             ("name".into(), Shape::String),
             ("name".into(), Shape::String),
         ]),
@@ -113,8 +113,8 @@ fn direct_decode_matches_the_existing_shape_and_json_rules() {
 
 #[test]
 fn nested_duplicate_errors_can_be_overwritten_and_error_order_is_declared_order() {
-    let shape = Shape::Record(vec![
-        ("first".into(), Shape::List(Box::new(record()))),
+    let shape = Shape::record(vec![
+        ("first".into(), Shape::list(record())),
         ("second".into(), Shape::Number),
     ]);
     for text in [
@@ -133,7 +133,7 @@ fn recursion_limit_also_applies_inside_discarded_values_and_envelopes() {
         let text = format!("{}0{}", "[".repeat(depth), "]".repeat(depth));
         let mut shape = Shape::Number;
         for _ in 0..depth {
-            shape = Shape::List(Box::new(shape));
+            shape = Shape::list(shape);
         }
         for shape in [&shape, &Shape::Bool] {
             equal(from_json_text(&text, shape), legacy(&text, shape), &text);
@@ -201,13 +201,13 @@ fn envelopes_keep_metadata_errors_missing_values_and_last_duplicate_values() {
 #[test]
 fn nested_hand_built_record_shapes_keep_the_json_oracle_behavior() {
     let records = [
-        Shape::Record(vec![]),
+        Shape::record(vec![]),
         record(),
-        Shape::Record(vec![
+        Shape::record(vec![
             ("name".into(), Shape::String),
             ("name".into(), Shape::String),
         ]),
-        Shape::Record(vec![
+        Shape::record(vec![
             ("name".into(), Shape::String),
             ("name".into(), Shape::Number),
         ]),
@@ -227,13 +227,10 @@ fn nested_hand_built_record_shapes_keep_the_json_oracle_behavior() {
         for text in texts {
             for (shape, text) in [
                 (shape.clone(), text.to_string()),
-                (Shape::Option(Box::new(shape.clone())), text.to_string()),
+                (Shape::option(shape.clone()), text.to_string()),
+                (Shape::list(shape.clone()), format!("[{text},{text}]")),
                 (
-                    Shape::List(Box::new(shape.clone())),
-                    format!("[{text},{text}]"),
-                ),
-                (
-                    Shape::Record(vec![
+                    Shape::record(vec![
                         ("child".into(), shape.clone()),
                         ("sibling".into(), record()),
                     ]),
@@ -252,7 +249,7 @@ fn nested_hand_built_record_shapes_keep_the_json_oracle_behavior() {
     for depth in [63, 64, 65, 128, 1024] {
         let mut shape = record();
         for _ in 0..depth {
-            shape = Shape::Option(Box::new(shape));
+            shape = Shape::option(shape);
         }
         for text in ["null", r#"{"name":"one","count":2,"enabled":true}"#] {
             equal(from_json_text(text, &shape), legacy(text, &shape), text);
@@ -272,11 +269,8 @@ fn tiny_answers_keep_wide_unused_shapes_and_missing_envelopes_compatible() {
                 fields[width - 1].0 = fields[0].0.clone();
             }
             for (shape, text) in [
-                (Shape::List(Box::new(Shape::Record(fields.clone()))), "[]"),
-                (
-                    Shape::Option(Box::new(Shape::Record(fields.clone()))),
-                    "null",
-                ),
+                (Shape::list(Shape::record(fields.clone())), "[]"),
+                (Shape::option(Shape::record(fields.clone())), "null"),
             ] {
                 equal(from_json_text(text, &shape), legacy(text, &shape), text);
                 for envelope in [
@@ -294,7 +288,7 @@ fn tiny_answers_keep_wide_unused_shapes_and_missing_envelopes_compatible() {
         .map(|i| (format!("field{i}"), Shape::Number))
         .collect();
     fields[127].0 = fields[126].0.clone();
-    let shape = Shape::Record(fields);
+    let shape = Shape::record(fields);
     let text = format!(
         "{{{}}}",
         (0..127)
@@ -304,4 +298,126 @@ fn tiny_answers_keep_wide_unused_shapes_and_missing_envelopes_compatible() {
     );
     equal(from_json_text(&text, &shape), legacy(&text, &shape), &text);
     compare_reply(&format!(r#"{{"tag":0,"value":{text}}}"#), &shape);
+}
+
+#[test]
+fn shared_plan_type_dag_builds_each_type_row_once_and_shares_subshapes() {
+    use exact_js_value::PlanShapes;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::TypeKind;
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    // 20 nested record levels where each level references the previous level twice:
+    // 2^20 = 1,048,576 unshared nodes, but only 21 distinct plan type rows.
+    const DEPTH: usize = 20;
+    let mut builder = PlanBuilder::new(0, 0);
+    let mut ty = builder.primitive(TypeKind::Number);
+    for level in 0..DEPTH {
+        let name = format!("Pair{level}");
+        ty = builder.record(&name, &[("left", ty), ("right", ty)]);
+    }
+    let opt_top = builder.option(ty);
+    let list_top = builder.list(ty);
+    let root = builder.record(
+        "Root",
+        &[("opt", opt_top), ("list", list_top), ("direct", ty)],
+    );
+    let plan = builder.finish().expect("valid DAG plan");
+
+    let mut shapes = PlanShapes::new(&plan);
+    let shape = shapes.shape(root).expect("DAG shape builds without blowup");
+    assert_eq!(
+        shapes.constructions(),
+        DEPTH + 4,
+        "each unique plan type row (1 primitive + {DEPTH} pairs + option + list + root) constructs once"
+    );
+    assert_eq!(Shape::from_plan(&plan, root).unwrap(), shape);
+
+    // Count unique composite allocations reachable from `shape`: each distinct record/option/list
+    // allocation appears once even though the tree expansion has > 3 * 2^20 paths.
+    fn collect_unique(shape: &Shape, records: &mut HashSet<usize>, wrappers: &mut HashSet<usize>) {
+        match shape {
+            Shape::Record(fields) => {
+                if records.insert(fields.as_ptr() as usize) {
+                    for (_, child) in fields {
+                        collect_unique(child, records, wrappers);
+                    }
+                }
+            }
+            Shape::Option(inner) | Shape::List(inner) => {
+                if wrappers.insert(Arc::as_ptr(inner) as usize) {
+                    collect_unique(inner, records, wrappers);
+                }
+            }
+            Shape::Number | Shape::Bool | Shape::String | Shape::Unit => {}
+        }
+    }
+    let mut records = HashSet::new();
+    let mut wrappers = HashSet::new();
+    collect_unique(&shape, &mut records, &mut wrappers);
+    assert_eq!(
+        records.len(),
+        DEPTH + 1,
+        "one shared field slice per record row"
+    );
+    assert_eq!(
+        wrappers.len(),
+        1,
+        "option(Pair19) and list(Pair19) share one Arc<Shape> for Pair19"
+    );
+
+    // Verify direct structural sharing between left and right at every level.
+    let mut cursor = match &shape {
+        Shape::Record(fields) => &fields[2].1,
+        other => panic!("expected root record, got {other:?}"),
+    };
+    for level in (0..DEPTH).rev() {
+        let Shape::Record(fields) = cursor else {
+            panic!("expected Pair{level} record");
+        };
+        assert_eq!(fields.len(), 2);
+        if level > 0 {
+            let (Shape::Record(left), Shape::Record(right)) = (&fields[0].1, &fields[1].1) else {
+                panic!("expected Pair{} children", level - 1);
+            };
+            assert_eq!(
+                left.as_ptr(),
+                right.as_ptr(),
+                "left and right fields at level {level} must share one RecordFields allocation"
+            );
+        }
+        cursor = &fields[0].1;
+    }
+
+    // Sharing across repeated sources/calls in one PlanShapes keeps total constructions linear.
+    let again = shapes.shape(ty).expect("cached type row");
+    assert_eq!(shapes.constructions(), DEPTH + 4);
+    assert_eq!(
+        &again,
+        match &shape {
+            Shape::Record(fields) => &fields[2].1,
+            _ => unreachable!(),
+        }
+    );
+
+    // Depth bound (> 64) still applies accurately even when a subshape was cached at shallow depth.
+    let mut deep_builder = PlanBuilder::new(0, 0);
+    let mut sub = deep_builder.primitive(TypeKind::Number);
+    for i in 0..40 {
+        sub = deep_builder.record(&format!("Sub{i}"), &[("a", sub), ("b", sub)]);
+    }
+    let mut deep_branch = sub;
+    for i in 0..25 {
+        deep_branch = deep_builder.record(&format!("Wrap{i}"), &[("next", deep_branch)]);
+    }
+    // `shallow` visits `sub` first at depth 1 (total 41 <= 64), then `deep` visits `sub` at depth
+    // 26 (total 66 > 64) and must still be refused.
+    let combined = deep_builder.record("Combined", &[("shallow", sub), ("deep", deep_branch)]);
+    let deep_plan = deep_builder.finish().expect("valid deep plan");
+    let err = Shape::from_plan(&deep_plan, combined).unwrap_err();
+    assert!(
+        err.contains("deeper than 64"),
+        "expected depth limit refusal, got {err}"
+    );
 }

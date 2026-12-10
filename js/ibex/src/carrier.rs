@@ -8,7 +8,7 @@
 use crate::{verify_ibc_bytes, IbexEngine};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
-use exact_js_value::Shape;
+use exact_js_value::PlanShapes;
 use exact_plan::{Plan, TypesId};
 use std::collections::BTreeMap;
 use std::sync::mpsc;
@@ -43,6 +43,7 @@ impl IbexAppCarrier {
     pub fn from_plan(plan: Plan, ibc_bytes: Vec<u8>, config: EngineConfig) -> Result<Self, String> {
         verify_ibc_bytes(&ibc_bytes).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
+        let mut shapes = PlanShapes::new(&plan);
         for row in &plan.sources {
             let name = plan.str(row.name);
             if exact_plan::host_owned_source(name)
@@ -62,9 +63,9 @@ impl IbexAppCarrier {
                 .collect();
             let args = params
                 .iter()
-                .map(|&ty| Shape::from_plan(&plan, ty))
+                .map(|&ty| shapes.shape(ty))
                 .collect::<Result<Vec<_>, _>>()?;
-            let result = Some(Shape::from_plan(&plan, row.ty)?);
+            let result = Some(shapes.shape(row.ty)?);
             sources.insert(
                 name.to_owned(),
                 SourceSpec {

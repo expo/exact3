@@ -522,6 +522,7 @@ grow = [
   [280, "Add native root role=\"tablist\" and navigationTabAccessory projection (engine/core-engine/src/tab_bar.rs, exact_core_link::plan_uses_native_tab_bar) per LLP 1059 and LLP 1212."],
   [230, "Expose mounted virtualized list slot IDs in core-plan, opt-in RowPairConfig function-pointer hook and single-walk companion snapshot in core-engine/origin, list-wrapper hover declaration guard in submit.rs, and reconcile engine slack absorbed by main (LLP 1251.000)."],
   [284, "Add revision.replaces virtual-list row pairing, walk_native direct structural delta publishing, directional velocity-adaptive overscan + compact jump landing, and tail-coalesced scroll worker submission across engine/{api,worker,core-plan,core-engine} (LLP 1250.000-1250.003)."],
+  [2, "Reuse shared PlanShapes memoization when preparing fetch request shapes in engine/core-fetch."],
 ]
 
 [[piece]]

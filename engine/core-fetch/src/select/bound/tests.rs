@@ -56,7 +56,7 @@ const LEXEMES: [(&str, Option<f64>); 13] = [
 
 /// What `P` hands over for each lexeme of the table that is not the lexeme itself.
 fn spelled_wrong<P: Numbers + Default>() -> Vec<String> {
-    let shape = Shape::Record(vec![("n".into(), Shape::Number)]);
+    let shape = Shape::record(vec![("n".into(), Shape::Number)]);
     let selection = Selection {
         pointer: &[],
         shape: &shape,
@@ -245,8 +245,8 @@ fn a_bound_reply_reads_each_byte_once_and_scans_each_number_once() {
         ("link", Shape::String),
         ("is_answered", Shape::Bool),
     ];
-    let row = Shape::Record(fields.map(|(n, s)| (n.to_owned(), s)).to_vec());
-    let shape = Shape::List(Box::new(row));
+    let row = Shape::record(fields.map(|(n, s)| (n.to_owned(), s)).to_vec());
+    let shape = Shape::list(row);
     let pointer = ["items".to_owned()];
     for rows in [100, 1_000, 10_000] {
         let (body, selected) = feed(rows);
@@ -287,7 +287,7 @@ fn a_bound_reply_reads_each_byte_once_and_scans_each_number_once() {
         assert_eq!((a.len(), b.len()), (rows, rows));
         let (_, seeded) = select::<Spelled>(body.as_bytes(), &selection(true));
         assert_ne!(seeded, law, "the seed's second traversal passes the law");
-        let page = Shape::Record(vec![("items".into(), shape.clone())]);
+        let page = Shape::record(vec![("items".into(), shape.clone())]);
         let graphql = Selection {
             pointer: &[],
             shape: &page,
@@ -316,11 +316,11 @@ fn a_bound_reply_reads_each_byte_once_and_scans_each_number_once() {
 /// the seed that converts and formats back converts each one and is refused.
 #[test]
 fn a_selected_number_is_scanned_once_and_never_converted() {
-    let row = Shape::Record(vec![
+    let row = Shape::record(vec![
         ("a".into(), Shape::Number),
         ("b".into(), Shape::Number),
     ]);
-    let shape = Shape::List(Box::new(row));
+    let shape = Shape::list(row);
     let selection = Selection {
         pointer: &[],
         shape: &shape,
@@ -381,7 +381,7 @@ impl Numbers for Lenient {
 
 /// Which of the GraphQL path's cases `P` gets wrong, read with the selector directly.
 fn graphql_wrong<P: Numbers + Default>() -> Vec<&'static str> {
-    let one = Shape::Record(vec![("n".into(), Shape::Number)]);
+    let one = Shape::record(vec![("n".into(), Shape::Number)]);
     let twice = |pointer: &[String], shape: &Shape, body: &str| {
         let selection = Selection {
             pointer,

@@ -62,11 +62,11 @@ pub fn encode(v: &Value, shape: &Shape) -> Result<Json, String> {
                     fields.len()
                 ));
             }
-            let mut object = Object::new();
+            let mut members = Vec::with_capacity(fields.len());
             for ((name, shape), value) in fields.iter().zip(values.iter()) {
-                object.insert(name.clone(), encode(value, shape)?);
+                members.push((name.clone(), encode(value, shape)?));
             }
-            Json::Object(object)
+            Json::Object(Object::of(members))
         }
         _ => return Err("a value outside its declared shape".into()),
     })
@@ -113,6 +113,9 @@ pub struct Object(Vec<(String, Json)>);
 
 static NULL: Json = Json::Null;
 
+#[cfg(test)]
+thread_local!(static INSERT_SHIFTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 impl Object {
     /// No members.
     pub const fn new() -> Self {
@@ -133,6 +136,8 @@ impl Object {
         match self.find(&key) {
             Ok(i) => Some(std::mem::replace(&mut self.0[i].1, value)),
             Err(i) => {
+                #[cfg(test)]
+                INSERT_SHIFTS.with(|shifts| shifts.set(shifts.get() + (self.0.len() - i)));
                 self.0.insert(i, (key, value));
                 None
             }
@@ -563,6 +568,51 @@ impl From<&serde_json::Value> for Json {
                     .map(|(k, v)| (k.clone(), Json::from(v)))
                     .collect(),
             ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoding_descending_records_avoids_quadratic_sorted_inserts() {
+        for n in [128usize, 1024] {
+            let ascending_fields: Vec<_> = (0..n)
+                .map(|i| (format!("k{i:06}"), Shape::Number))
+                .collect();
+            let descending_fields: Vec<_> = (0..n)
+                .rev()
+                .map(|i| (format!("k{i:06}"), Shape::Number))
+                .collect();
+            let ascending_values: Vec<_> = (0..n).map(|i| Value::Number(i as f64)).collect();
+            let descending_values: Vec<_> = (0..n).rev().map(|i| Value::Number(i as f64)).collect();
+            let ascending_shape = Shape::record(ascending_fields);
+            let descending_shape = Shape::record(descending_fields);
+
+            INSERT_SHIFTS.with(|shifts| shifts.set(0));
+            let ascending = encode(&Value::record(ascending_values), &ascending_shape).unwrap();
+            let descending = encode(&Value::record(descending_values), &descending_shape).unwrap();
+            let shifts = INSERT_SHIFTS.with(std::cell::Cell::get);
+
+            assert_eq!(
+                shifts, 0,
+                "record encoding must use bulk sort, not sorted inserts"
+            );
+            assert_eq!(descending, ascending);
+
+            // Seeded check: repeated sorted insertion on descending keys shifts N(N - 1) / 2 entries.
+            let mut seeded = Object::new();
+            for i in (0..n).rev() {
+                seeded.insert(format!("k{i:06}"), Json::from(i as f64));
+            }
+            assert_eq!(
+                INSERT_SHIFTS.with(std::cell::Cell::get),
+                n * (n - 1) / 2,
+                "seeded sorted insertion shifts quadratically"
+            );
+            assert_eq!(Json::Object(seeded), ascending);
         }
     }
 }

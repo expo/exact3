@@ -172,24 +172,40 @@ impl json::Reply {
 // at most one node/name comparison per input byte, capped at 4,096. Tiny answers
 // must not scan huge unused shapes. Exhaustion retains the tree decoder.
 fn unique_records(shape: &Shape, bytes: usize) -> bool {
-    fn visit(shape: &Shape, depth: usize, work: &mut usize) -> bool {
+    fn visit(
+        shape: &Shape,
+        depth: usize,
+        work: &mut usize,
+        checked: &mut std::collections::HashSet<usize>,
+    ) -> bool {
         if depth > crate::MAX_DEPTH || *work == 0 {
             return false;
         }
         *work -= 1;
         match shape {
-            Shape::Record(fields) => fields.iter().enumerate().all(|(i, (name, inner))| {
-                let Some(remaining) = work.checked_sub(i) else {
-                    return false;
-                };
-                *work = remaining;
-                !fields[..i].iter().any(|(other, _)| name == other) && visit(inner, depth + 1, work)
-            }),
-            Shape::Option(inner) | Shape::List(inner) => visit(inner, depth + 1, work),
+            Shape::Record(fields) => {
+                if checked.contains(&(fields.as_ptr() as usize)) {
+                    return true;
+                }
+                let unique = fields.iter().enumerate().all(|(i, (name, inner))| {
+                    let Some(remaining) = work.checked_sub(i) else {
+                        return false;
+                    };
+                    *work = remaining;
+                    !fields[..i].iter().any(|(other, _)| name == other)
+                        && visit(inner, depth + 1, work, checked)
+                });
+                if unique {
+                    checked.insert(fields.as_ptr() as usize);
+                }
+                unique
+            }
+            Shape::Option(inner) | Shape::List(inner) => visit(inner, depth + 1, work, checked),
             _ => true,
         }
     }
-    visit(shape, 0, &mut bytes.min(4096))
+    let mut checked = std::collections::HashSet::new();
+    visit(shape, 0, &mut bytes.min(4096), &mut checked)
 }
 
 // None validates and discards a subtree, including numeric overflow and depth.
@@ -454,11 +470,11 @@ mod tests {
 
     #[test]
     fn a_hash_collision_is_caught_by_comparing_the_bytes() {
-        let row = Shape::Record(vec![
+        let row = Shape::record(vec![
             ("id".into(), Shape::String),
             ("n".into(), Shape::Number),
         ]);
-        let shape = Shape::List(Box::new(row));
+        let shape = Shape::list(row);
         let rows = RefCell::new(Rows::default());
         let text = |n: u32| {
             format!(

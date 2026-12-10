@@ -90,7 +90,7 @@ fn seeded_web_events_refuse_frozen_intrinsic_mutation_and_dispatch() {
 
     let sig = CallSignature {
         args: vec![],
-        result: Some(Shape::Record(vec![
+        result: Some(Shape::record(vec![
             ("dispatchThrew".into(), Shape::Bool),
             ("objProtoTargetUndef".into(), Shape::Bool),
             ("abortThrew".into(), Shape::Bool),
@@ -198,7 +198,7 @@ fn array_hole_reads_walk_prototype_chain_without_interning() {
 
     let sig = CallSignature {
         args: vec![],
-        result: Some(Shape::List(Box::new(Shape::Number))),
+        result: Some(Shape::list(Shape::Number)),
     };
 
     let mut engine = IbexEngine::new(EngineConfig {
@@ -401,7 +401,7 @@ fn seeded_event_target_listener_storage_is_unforgeable_and_hidden() {
 
     let sig = CallSignature {
         args: vec![],
-        result: Some(Shape::Record(vec![
+        result: Some(Shape::record(vec![
             ("namesBefore".into(), Shape::Number),
             ("symsBefore".into(), Shape::Number),
             ("ownKeysBefore".into(), Shape::Number),

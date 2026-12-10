@@ -390,3 +390,84 @@ fn seeded_carrier_refuses_enum_and_list_bound_bypasses() {
         Err(RuntimeFault::BadArguments { .. })
     ));
 }
+
+#[test]
+fn carrier_and_signatures_share_reused_nested_record_dag_before_first_call() {
+    use exact_js_ibex::signatures_from_plan;
+    use exact_js_value::Shape;
+    use std::collections::HashSet;
+
+    // 20 nested record levels where each level references the previous level twice:
+    // 2^20 = 1,048,576 unshared nodes vs 21 shared nodes, across two sources and parameters.
+    const DEPTH: usize = 20;
+    let mut b = PlanBuilder::new(0, 0);
+    let mut ty = b.primitive(TypeKind::Number);
+    for level in 0..DEPTH {
+        let name = format!("Pair{level}");
+        ty = b.record(&name, &[("left", ty), ("right", ty)]);
+    }
+    let opt_top = b.option(ty);
+    b.source("first", &[opt_top, opt_top], opt_top);
+    b.source("second", &[opt_top], opt_top);
+    let plan = b.finish().expect("valid DAG plan");
+
+    let ibc = compile_module(
+        "dag_carrier.ts",
+        r#"
+        export function first(a: unknown, _b: unknown): unknown { return a; }
+        export function second(a: unknown): unknown { return a; }
+        "#,
+    )
+    .expect("compiles")
+    .bytes;
+
+    // 1. `signatures_from_plan` shares every plan type row across sources and parameters.
+    let sigs = signatures_from_plan(&plan).expect("signatures build without exponential blowup");
+    let first = &sigs["first"];
+    let second = &sigs["second"];
+    let mut unique_records = HashSet::new();
+    let mut collect_records = |shape: &Shape| {
+        fn walk(shape: &Shape, seen: &mut HashSet<usize>) {
+            match shape {
+                Shape::Record(fields) => {
+                    if seen.insert(fields.as_ptr() as usize) {
+                        for (_, child) in fields {
+                            walk(child, seen);
+                        }
+                    }
+                }
+                Shape::Option(inner) | Shape::List(inner) => walk(inner, seen),
+                _ => {}
+            }
+        }
+        walk(shape, &mut unique_records);
+    };
+    for shape in &first.args {
+        collect_records(shape);
+    }
+    collect_records(first.result.as_ref().unwrap());
+    for shape in &second.args {
+        collect_records(shape);
+    }
+    collect_records(second.result.as_ref().unwrap());
+    assert_eq!(
+        unique_records.len(),
+        DEPTH,
+        "all parameters and results across both sources share the {DEPTH} record shapes"
+    );
+
+    // 2. `IbexAppCarrier::from_plan` prepares signatures instantaneously before any call.
+    let mut carrier = IbexAppCarrier::from_plan(plan, ibc, EngineConfig::default())
+        .expect("carrier prepares DAG signatures without blowup");
+    assert_eq!(carrier.engine().live_vm_count(), 0);
+
+    // Calling with `None` exercises the prepared signature end-to-end.
+    let args = Value::list(vec![Value::Option(None), Value::Option(None)]).to_bytes();
+    let (reply_bytes, _) = carrier
+        .invoke_bytes("first", &args)
+        .expect("invocation succeeds");
+    assert_eq!(
+        Value::from_bytes(&reply_bytes).unwrap(),
+        Value::Option(None)
+    );
+}

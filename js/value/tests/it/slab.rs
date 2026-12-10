@@ -140,9 +140,9 @@ fn typed_slab_matches_native_wire_in_both_offset_modes() {
 
 #[test]
 fn typed_slab_empty_and_large_contract_batches() {
-    let shape = Shape::Record(vec![
+    let shape = Shape::record(vec![
         ("number".into(), Shape::Number),
-        ("str".into(), Shape::Option(Box::new(Shape::String))),
+        ("str".into(), Shape::option(Shape::String)),
         ("bool".into(), Shape::Bool),
     ]);
     let layout = SlabLayout::compile(&shape).unwrap();
@@ -228,7 +228,7 @@ fn typed_slab_refuses_named_corruptions() {
     assert!(encode_rows(&invalid, &layout, StringOffsetUnit::Utf8Bytes)
         .unwrap_err()
         .contains("timestamp"));
-    let nested = Shape::Record(vec![("items".into(), Shape::List(Box::new(Shape::Number)))]);
+    let nested = Shape::record(vec![("items".into(), Shape::list(Shape::Number))]);
     assert!(SlabLayout::compile(&nested).is_err());
 }
 
@@ -283,7 +283,7 @@ fn typed_slab_unit_occupies_no_cell() {
         ("marker".into(), Shape::Unit),
         ("2".into(), Shape::Bool),
     ];
-    let layout = SlabLayout::compile(&Shape::Record(fields)).unwrap();
+    let layout = SlabLayout::compile(&Shape::record(fields)).unwrap();
     assert_eq!(layout.schema_hash(), 0xa630_d3ae_771e_eb43);
     assert_eq!(layout.row_stride(), 16);
     assert_eq!(layout.columns()[2].byte_offset, 8);

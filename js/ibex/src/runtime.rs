@@ -3,13 +3,14 @@ use exact_engine_api::{Call, Reply};
 use exact_js_api::{
     BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault, StatelessDispatcher,
 };
-use exact_js_value::Shape;
+use exact_js_value::PlanShapes;
 use exact_plan::{Plan, Value as PlanValue};
 use std::collections::BTreeMap;
 
 /// Extracts typed [`CallSignature`]s for every declared source in `plan`.
 pub fn signatures_from_plan(plan: &Plan) -> Result<BTreeMap<String, CallSignature>, RuntimeFault> {
     let mut out = BTreeMap::new();
+    let mut shapes = PlanShapes::new(plan);
     for source in &plan.sources {
         let name = plan.str(source.name);
         if name.starts_with("exact") {
@@ -18,14 +19,16 @@ pub fn signatures_from_plan(plan: &Plan) -> Result<BTreeMap<String, CallSignatur
         let mut args = Vec::with_capacity(source.params.len as usize);
         for param_id in source.params.iter() {
             let ty = plan.source_param(param_id).ty;
-            let shape =
-                Shape::from_plan(plan, ty).map_err(|detail| RuntimeFault::RuntimeError {
+            let shape = shapes
+                .shape(ty)
+                .map_err(|detail| RuntimeFault::RuntimeError {
                     detail: format!("{name}: param shape: {detail}"),
                 })?;
             args.push(shape);
         }
-        let result =
-            Shape::from_plan(plan, source.ty).map_err(|detail| RuntimeFault::RuntimeError {
+        let result = shapes
+            .shape(source.ty)
+            .map_err(|detail| RuntimeFault::RuntimeError {
                 detail: format!("{name}: return shape: {detail}"),
             })?;
         out.insert(

@@ -40,7 +40,7 @@ pub fn terminal_contract_path() -> PathBuf {
 }
 
 fn modal_state_shape() -> Shape {
-    Shape::Record(vec![
+    Shape::record(vec![
         ("mode".into(), Shape::String),
         ("row".into(), Shape::Number),
         ("col".into(), Shape::Number),
@@ -55,7 +55,7 @@ fn modal_state_shape() -> Shape {
 }
 
 fn intent_shape() -> Shape {
-    Shape::Record(vec![
+    Shape::record(vec![
         ("kind".into(), Shape::String),
         ("text".into(), Shape::String),
         ("startRow".into(), Shape::Number),
@@ -78,9 +78,9 @@ fn step_signature() -> CallSignature {
             Shape::Number,
             Shape::Number,
         ],
-        result: Some(Shape::Record(vec![
+        result: Some(Shape::record(vec![
             ("state".into(), modal_state_shape()),
-            ("intents".into(), Shape::List(Box::new(intent_shape()))),
+            ("intents".into(), Shape::list(intent_shape())),
             ("message".into(), Shape::String),
         ])),
     }

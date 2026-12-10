@@ -22,10 +22,10 @@ fn body(k: usize) -> (Vec<u8>, usize) {
 /// inside the decode and fails the same bound.
 #[test]
 fn a_reply_is_read_converted_and_projected_once() {
-    let shape = Shape::List(Box::new(Shape::Record(vec![
+    let shape = Shape::list(Shape::record(vec![
         ("name".into(), Shape::String),
         ("n".into(), Shape::Number),
-    ])));
+    ]));
     let pointer = vec!["items".to_owned()];
     for k in [16, 128] {
         let (bytes, numbers) = body(k);
@@ -79,10 +79,10 @@ fn a_reply_is_read_converted_and_projected_once() {
 /// without the held list and builds every record again, which the same bound refuses.
 #[test]
 fn a_reply_decoded_against_the_held_list_builds_only_what_changed() {
-    let shape = Shape::List(Box::new(Shape::Record(vec![
+    let shape = Shape::list(Shape::record(vec![
         ("name".into(), Shape::String),
         ("n".into(), Shape::Number),
-    ])));
+    ]));
     let pointer = vec!["items".to_owned()];
     let decode = |bytes: &[u8], held: Option<&Value>| {
         let selection = Selection {
@@ -134,10 +134,7 @@ fn a_reply_decoded_against_the_held_list_builds_only_what_changed() {
 /// the equal-reply check refuses.
 #[test]
 fn an_equal_reply_copies_nothing() {
-    let shape = Shape::List(Box::new(Shape::Record(vec![(
-        "name".into(),
-        Shape::String,
-    )])));
+    let shape = Shape::list(Shape::record(vec![("name".into(), Shape::String)]));
     let pointer = vec!["items".to_owned()];
     for k in [16, 128] {
         let (bytes, _) = body(k);
@@ -174,8 +171,8 @@ fn an_empty_record_or_list_is_built_against_a_held_value_of_another_shape() {
         };
         select::<Converted>(bytes, &selection).0
     };
-    let empty = Shape::Record(vec![]);
-    let records = Shape::List(Box::new(empty.clone()));
+    let empty = Shape::record(vec![]);
+    let records = Shape::list(empty.clone());
     let held = Value::list(vec![]);
     let Some(Value::List(items)) = decode(b"[{}]", &records, Some(&held)) else {
         panic!("a list of one empty record")

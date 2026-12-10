@@ -71,7 +71,7 @@ fn module() -> CompiledModule {
 fn signatures() -> BTreeMap<String, CallSignature> {
     let step = CallSignature {
         args: vec![Shape::Number],
-        result: Some(Shape::Record(vec![
+        result: Some(Shape::record(vec![
             ("calls".into(), Shape::Number),
             ("size".into(), Shape::Number),
             ("leaked".into(), Shape::Bool),

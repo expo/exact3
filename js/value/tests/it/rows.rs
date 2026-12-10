@@ -8,22 +8,22 @@ use std::cell::RefCell;
 /// A transcript window: rows of a record shape with a nested list, an option
 /// and numbers, beside fields of the window's own.
 fn window() -> Shape {
-    let row = Shape::Record(vec![
+    let row = Shape::record(vec![
         ("id".into(), Shape::String),
         ("text".into(), Shape::String),
         ("at".into(), Shape::Number),
-        ("edited".into(), Shape::Option(Box::new(Shape::Number))),
+        ("edited".into(), Shape::option(Shape::Number)),
         (
             "reactions".into(),
-            Shape::List(Box::new(Shape::Record(vec![
+            Shape::list(Shape::record(vec![
                 ("emoji".into(), Shape::String),
                 ("count".into(), Shape::Number),
-            ]))),
+            ])),
         ),
         ("isNew".into(), Shape::Bool),
     ]);
-    Shape::Record(vec![
-        ("rows".into(), Shape::List(Box::new(row))),
+    Shape::record(vec![
+        ("rows".into(), Shape::list(row)),
         ("firstId".into(), Shape::String),
         ("hasBefore".into(), Shape::Bool),
     ])
@@ -257,23 +257,23 @@ fn a_reply_that_fails_keeps_nothing_and_the_next_decodes_in_full() {
 fn elements_alike_in_bytes_under_two_shapes_negative_zero_escapes_and_repeated_keys_decode_as_in_full(
 ) {
     // Two lists in one reply: the same element bytes under a record of a number and of an optional number.
-    let a = Shape::Record(vec![
+    let a = Shape::record(vec![
         ("n".into(), Shape::Number),
         ("s".into(), Shape::String),
     ]);
-    let b = Shape::Record(vec![
-        ("n".into(), Shape::Option(Box::new(Shape::Number))),
+    let b = Shape::record(vec![
+        ("n".into(), Shape::option(Shape::Number)),
         ("s".into(), Shape::String),
     ]);
-    let shape = Shape::Record(vec![
-        ("a".into(), Shape::List(Box::new(a))),
-        ("b".into(), Shape::List(Box::new(b))),
+    let shape = Shape::record(vec![
+        ("a".into(), Shape::list(a)),
+        ("b".into(), Shape::list(b)),
         (
             "c".into(),
-            Shape::List(Box::new(Shape::Option(Box::new(Shape::Record(vec![(
+            Shape::list(Shape::option(Shape::record(vec![(
                 "n".into(),
                 Shape::Number,
-            )]))))),
+            )]))),
         ),
     ]);
     // -0, \u escapes (one a quote), a repeated key (the last stands), and a list of optional records.
@@ -333,8 +333,8 @@ fn elements_alike_in_bytes_under_two_shapes_negative_zero_escapes_and_repeated_k
 
 #[test]
 fn an_element_under_64_bytes_is_not_kept() {
-    let row = Shape::Record(vec![("id".into(), Shape::String)]);
-    let shape = Shape::List(Box::new(row));
+    let row = Shape::record(vec![("id".into(), Shape::String)]);
+    let shape = Shape::list(row);
     let kept = RefCell::new(Rows::default());
     let short: Vec<String> = (0..20).map(|i| format!(r#"{{"id":"{i}"}}"#)).collect();
     let long: Vec<String> = (0..20)

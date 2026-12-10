@@ -4,7 +4,7 @@ use crate::failure::FailureCode;
 use crate::fetch_template::{self as template, Part};
 use crate::request::{Outcome, Request, Response};
 use crate::source::DataError;
-use exact_js_value::Shape;
+use exact_js_value::PlanShapes;
 use exact_plan::{FetchesRow, Plan, TypesId, Value};
 use serde_json::Value as Json;
 
@@ -127,10 +127,11 @@ pub fn request_of(
     let body = plan.str(row.body);
     if !body.is_empty() {
         let signature = &plan.sources[row.source.0 as usize];
+        let mut shapes = PlanShapes::new(plan);
         let mut variables = serde_json::Map::new();
         for (i, name) in names.iter().enumerate() {
             let ty = plan.source_params[(signature.params.start as usize) + i].ty;
-            let shape = Shape::from_plan(plan, ty).map_err(DataError::Unavailable)?;
+            let shape = shapes.shape(ty).map_err(DataError::Unavailable)?;
             let value = args.get(i).ok_or_else(|| {
                 DataError::BadArguments(format!("{source}: argument {} is missing", i + 1))
             })?;

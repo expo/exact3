@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use exact_core_data::{Failure, FetchLink, HttpRequest};
-use exact_js_value::Shape;
+use exact_js_value::{PlanShapes, Shape};
 
 mod select;
 use exact_plan::{FetchesRow, Plan, TypesId, Value};
@@ -104,9 +104,11 @@ fn request_with_secrets(
     let encoding = plan.str(row.body);
     if !encoding.is_empty() {
         let signature = &plan.sources[row.source.0 as usize];
+        let mut shapes = PlanShapes::new(plan);
         let mut variables = serde_json::Map::new();
         for ((name, arg), ty) in fields.into_iter().zip(args).zip(signature.params.iter()) {
-            let shape = Shape::from_plan(plan, plan.source_param(ty).ty)
+            let shape = shapes
+                .shape(plan.source_param(ty).ty)
                 .map_err(|why| Failure::new("error", &why, ""))?;
             variables.insert(
                 name.into(),
