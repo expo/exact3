@@ -227,7 +227,7 @@ impl NodeArena {
         &self,
         slot: u32,
         line: f32,
-        style: &mut taffy::style::Style,
+        style: &mut crate::taffy::style::Style,
     ) {
         let own = self.style(slot).mask.union(self.style(slot).written);
         // The web scales the 16px text-style row in rem. Its bar never
@@ -240,13 +240,13 @@ impl NodeArena {
             crate::style::relative::text_style_size(large, 16.) * self.root_font_size() / 16. * 1.2;
         let margin = ((large_line - line) / 2.).max(0.);
         if !own.has(StyleId::MinHeight) {
-            style.min_size.height = taffy::style::LengthPercentageAuto::length(line);
+            style.min_size.height = crate::taffy::style::LengthPercentageAuto::length(line);
         }
         if !own.has(StyleId::MarginTop) {
-            style.margin.top = taffy::style::LengthPercentageAuto::length(margin);
+            style.margin.top = crate::taffy::style::LengthPercentageAuto::length(margin);
         }
         if !own.has(StyleId::MarginBottom) {
-            style.margin.bottom = taffy::style::LengthPercentageAuto::length(margin);
+            style.margin.bottom = crate::taffy::style::LengthPercentageAuto::length(margin);
         }
     }
 

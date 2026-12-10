@@ -886,7 +886,7 @@ where
         let mut builder = Builder::new(&authored, &eval);
         builder.build_roots();
 
-        let mut kernel = Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
+        let mut kernel = Kernel::on_demand(Box::new(exact_kernel::MonospaceMeasurer::default()));
         if !builder.ops.is_empty() {
             let root = builder.roots.first().copied().unwrap_or(1);
             kernel
@@ -1070,7 +1070,7 @@ pub fn project_static_snapshot_at(
     }
     let mut builder = Builder::new(plan, &eval);
     builder.build_roots();
-    let mut kernel = Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
+    let mut kernel = Kernel::on_demand(Box::new(exact_kernel::MonospaceMeasurer::default()));
     if !builder.ops.is_empty() {
         let root = builder.roots.first().copied().unwrap_or(1);
         kernel

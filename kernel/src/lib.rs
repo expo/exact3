@@ -42,6 +42,8 @@ pub mod handoff;
 pub mod id;
 pub mod invocation;
 pub mod kernel;
+#[doc(hidden)]
+pub use layout::engine as taffy;
 pub mod layout;
 pub mod motion;
 pub mod node;

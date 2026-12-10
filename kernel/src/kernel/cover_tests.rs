@@ -10,26 +10,36 @@ use std::rc::Rc;
 /// The engine, recording the slots whose style is derived again.
 struct Restyles(Box<dyn LayoutMirror>, Rc<RefCell<Vec<u32>>>);
 impl LayoutMirror for Restyles {
-    fn new_leaf(&mut self, arena: &NodeArena, slot: u32, measured: bool) -> Option<taffy::NodeId> {
+    fn new_leaf(
+        &mut self,
+        arena: &NodeArena,
+        slot: u32,
+        measured: bool,
+    ) -> Option<crate::taffy::NodeId> {
         self.0.new_leaf(arena, slot, measured)
     }
-    fn new_leaf_unstyled(&mut self, slot: u32, measured: bool) -> Option<taffy::NodeId> {
+    fn new_leaf_unstyled(&mut self, slot: u32, measured: bool) -> Option<crate::taffy::NodeId> {
         self.0.new_leaf_unstyled(slot, measured)
     }
-    fn restyle(&mut self, arena: &NodeArena, slot: u32, node: taffy::NodeId) {
+    fn restyle(&mut self, arena: &NodeArena, slot: u32, node: crate::taffy::NodeId) {
         self.1.borrow_mut().push(slot);
         self.0.restyle(arena, slot, node)
     }
-    fn sync_children(&mut self, arena: &NodeArena, parent: u32, node: taffy::NodeId) -> usize {
+    fn sync_children(
+        &mut self,
+        arena: &NodeArena,
+        parent: u32,
+        node: crate::taffy::NodeId,
+    ) -> usize {
         self.0.sync_children(arena, parent, node)
     }
-    fn remove(&mut self, node: taffy::NodeId) {
+    fn remove(&mut self, node: crate::taffy::NodeId) {
         self.0.remove(node)
     }
-    fn mark_dirty(&mut self, node: taffy::NodeId) {
+    fn mark_dirty(&mut self, node: crate::taffy::NodeId) {
         self.0.mark_dirty(node)
     }
-    fn attached(&self, node: taffy::NodeId) -> bool {
+    fn attached(&self, node: crate::taffy::NodeId) -> bool {
         self.0.attached(node)
     }
     fn tree(&mut self) -> Option<&mut LayoutTree> {

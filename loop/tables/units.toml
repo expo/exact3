@@ -17,8 +17,6 @@ browser_limit = 4
 "(cd semantics && lake build) && sh semantics/vm-extract/check.sh && cargo test -p contract-difftest && cargo run -p contract-difftest -- quick && cargo run -p contract-difftest -- corpus && cargo run -p contract-difftest -- corpus --js" = "The shell command and its preparation retain Cargo build ownership."
 "cd semantics && lake build" = "The shell command and its preparation retain Cargo build ownership."
 "cargo test -p exact-svg-filter && cargo test -p exact-kernel --test it svg" = "The shell command and its preparation retain Cargo build ownership."
-"cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse && cargo test -p exact-kernel" = "The standalone workspace compiles its declared targets."
-"cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse" = "The standalone workspace compiles its declared targets."
 
 [settings.hourly_tools]
 "cargo run -p contract-difftest -- corpus --js" = "cargo build -p contract -p exact-web-js --bins"
@@ -51,8 +49,6 @@ browser_limit = 4
 "(cd semantics && lake build) && sh semantics/vm-extract/check.sh && cargo test -p contract-difftest && cargo run -p contract-difftest -- quick && cargo run -p contract-difftest -- corpus && cargo run -p contract-difftest -- corpus --js" = ["build-directory"]
 "cd semantics && lake build" = ["build-directory"]
 "cargo test -p exact-svg-filter && cargo test -p exact-kernel --test it svg" = ["build-directory"]
-"cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse && cargo test -p exact-kernel" = ["build:taffy"]
-"cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse" = ["build:taffy"]
 "cargo test -p exact-web-js --no-fail-fast" = ["bun-install"]
 "bun host/web/build.mjs caltrain --out target/caltrain-web-pass2" = ["build-directory","bun-install"]
 "bun test ./host/web-js/conform.test.mjs --timeout 15000" = ["build-directory","browser","bun-install"]

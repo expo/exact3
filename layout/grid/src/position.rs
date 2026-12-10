@@ -105,9 +105,16 @@ impl Positioned {
                 logical_sides(parent.writing, parent.border),
             )
         };
-        let origins = [0, 1].map(|a| track_edges[a][0].unwrap_or(borders[a][0]));
-        let bounds =
-            [0, 1].map(|a| track_edges[a][1].unwrap_or(size[a] - borders[a][1]) - origins[a]);
+        let cl_sides = if cb.is_some() {
+            LayoutSides::default()
+        } else {
+            container.absolute_clearance
+        };
+        let cl_logical = logical_sides(writing, cl_sides);
+        let origins = [0, 1].map(|a| track_edges[a][0].unwrap_or(borders[a][0] + cl_logical[a][0]));
+        let ends =
+            [0, 1].map(|a| track_edges[a][1].unwrap_or(size[a] - borders[a][1] - cl_logical[a][1]));
+        let bounds = [0, 1].map(|a| (ends[a] - origins[a]).max(ZERO));
         let physical = physical_size(writing, bounds);
         let area = physical_offset(writing, size, bounds, origins.map(|o| i64::from(o.raw())));
         let containing = PositioningContainer {
@@ -119,20 +126,46 @@ impl Positioned {
             },
             writing,
         };
-        let inset = logical_edges(
-            writing,
-            resolve_lengths(
-                style.inset,
+        let mut phys_insets = resolve_lengths(
+            style.inset,
+            [
+                physical.height,
+                physical.width,
+                physical.height,
+                physical.width,
+            ]
+            .map(Some),
+            calc,
+        )?;
+        let credit = style.inset_credit;
+        if credit != 0 && cb.is_none() {
+            // Credit clearance only on physical edges that used the cleared padding box
+            // (not explicit grid track lines, which are already inside the cover).
+            let cleared_phys = if writing.mode == WritingMode::HorizontalTb {
+                let (l_edge, r_edge) = if writing.direction == Direction::Rtl {
+                    (track_edges[0][1], track_edges[0][0])
+                } else {
+                    (track_edges[0][0], track_edges[0][1])
+                };
                 [
-                    physical.height,
-                    physical.width,
-                    physical.height,
-                    physical.width,
+                    track_edges[1][0].is_none(),
+                    r_edge.is_none(),
+                    track_edges[1][1].is_none(),
+                    l_edge.is_none(),
                 ]
-                .map(Some),
-                calc,
-            )?,
-        );
+            } else {
+                [false; 4]
+            };
+            let cl_arr = [cl_sides.top, cl_sides.right, cl_sides.bottom, cl_sides.left];
+            for i in 0..4 {
+                if cleared_phys[i] && (credit & (1 << i)) != 0 && cl_arr[i] > ZERO {
+                    if let Some(v) = phys_insets[i].as_mut() {
+                        *v = (*v - cl_arr[i]).max(ZERO);
+                    }
+                }
+            }
+        }
+        let inset = logical_edges(writing, phys_insets);
         let resolved_margins = resolve_lengths(style.margin, [Some(bounds[0]); 4], calc)?;
         let physical_margins = sides(resolved_margins.map(Option::unwrap_or_default));
         let margin = logical_edges(writing, resolved_margins);

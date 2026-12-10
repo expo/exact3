@@ -21,7 +21,7 @@ use crate::Dimension;
 #[derive(Debug, Default)]
 pub(crate) struct Cut {
     pub used_height: Option<f32>,
-    pub overflow: Option<taffy::Rect<f32>>,
+    pub overflow: Option<crate::taffy::Rect<f32>>,
     pub columns: Columns,
     pub placements: Vec<(u32, Placement)>,
     pub fragments: Vec<(u32, Vec<super::Fragment>)>,
@@ -681,8 +681,8 @@ struct Outer {
     width: f32,
     height: f32,
     scrolls: bool,
-    border: taffy::Rect<f32>,
-    padding: taffy::Rect<f32>,
+    border: crate::taffy::Rect<f32>,
+    padding: crate::taffy::Rect<f32>,
     /// The scrollbar gutters at the right and bottom edges, outside the client box
     gutter: (f32, f32),
 }
@@ -898,7 +898,7 @@ fn publish(
     };
     let right = (right + pr).max(outer.width - b.right - gr) - b.left;
     let bottom = (bottom + pb).max(outer.height - b.bottom - gb) - b.top;
-    cut.overflow = Some(taffy::Rect {
+    cut.overflow = Some(crate::taffy::Rect {
         left: (leftmost - b.left).min(0.0),
         right,
         top: 0.0,

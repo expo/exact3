@@ -30,8 +30,8 @@ use crate::error::{KernelError, LayoutError};
 use crate::id::{NodeFlags, Offer, ViewId};
 use crate::layout::{self, LayoutMirror, LayoutReceipt};
 use crate::style::resolve_calc;
-use taffy::style::{BoxSizing, LengthPercentageAuto as Lpa, Position};
-use taffy::util::{MaybeResolve, ResolveOrZero};
+use crate::taffy::style::{BoxSizing, LengthPercentageAuto as Lpa, Position};
+use crate::taffy::util::{MaybeResolve, ResolveOrZero};
 
 /// One axis of a host's containing block.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -253,12 +253,12 @@ pub(crate) fn publication_start(arena: &mut NodeArena, root: u32) -> (bool, bool
 /// A block in a box a host replaced whole (a tab not yet built, LLP
 /// 1075.003 §9.12) is `display: none` as that box is: none of its subtree
 /// is measured, and it is published hidden until the box is given back.
-pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
+pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut crate::taffy::style::Style) {
     let Some(block) = arena.blocks.get(slot) else {
         return;
     };
     if replaced_above(arena, slot) {
-        s.display = taffy::style::Display::None;
+        s.display = crate::taffy::style::Display::None;
         return;
     }
     use crate::position_try::BlockTacticApply as _;
@@ -851,7 +851,7 @@ pub struct BlockMeasure {
 /// A block root's used size from its engine layout: the given length where
 /// the block is the size, and where it is a maximum or a fit its border box
 /// and margins, clamped only for `AtMost`.
-fn used_in(block: HostBlock, l: &taffy::tree::Layout) -> (f32, f32) {
+fn used_in(block: HostBlock, l: &crate::taffy::tree::Layout) -> (f32, f32) {
     let axis = |axis: BlockAxis, end: f32| match axis {
         BlockAxis::Is(length) => length,
         BlockAxis::AtMost(most) => end.clamp(0.0, most),

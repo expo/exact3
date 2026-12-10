@@ -260,8 +260,6 @@ crate-type = ["cdylib"]
 [dependencies]
 exact-logic-abi = { path = ${JSON.stringify(join(root, 'logic/abi'))} }
 exact-runner = { path = ${JSON.stringify(join(root, 'runner'))} }
-[patch.crates-io]
-taffy = { path = ${JSON.stringify(join(root, 'vendor/taffy'))} }
 `);
   writeFileSync(join(logic, 'src/lib.rs'), `
 use exact_runner::{DataError, DataSource, Value};

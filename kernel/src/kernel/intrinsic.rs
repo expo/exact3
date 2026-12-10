@@ -5,8 +5,8 @@ use crate::arena::NodeArena;
 use crate::error::{KernelError, LayoutError};
 use crate::generated::PropId;
 use crate::id::ViewId;
+use crate::taffy::prelude::length;
 use crate::NodeType;
-use taffy::prelude::length;
 
 impl Kernel {
     pub(crate) fn replace_bar_symbols(&mut self, mut wanted: Vec<(u32, f32)>) {
@@ -321,7 +321,7 @@ fn covered_whole(arena: &NodeArena, slot: u32) -> bool {
 /// is its own: its automatic height is the measured one, so the hidden
 /// radios, whose text follows Dynamic Type where the control's does not, no
 /// longer make it taller (LLP 1116.019 D1).
-pub(crate) fn apply_projection(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
+pub(crate) fn apply_projection(arena: &NodeArena, slot: u32, s: &mut crate::taffy::style::Style) {
     if arena.node_type(slot).is_replaced()
         || matches!(
             arena.node_type(slot),

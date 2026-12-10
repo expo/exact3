@@ -27,7 +27,7 @@ impl LayoutTree {
                 visible &= self
                     .taffy
                     .style(n)
-                    .is_ok_and(|s| s.display != taffy::Display::None);
+                    .is_ok_and(|s| s.display != crate::taffy::Display::None);
                 if n == root {
                     break;
                 }

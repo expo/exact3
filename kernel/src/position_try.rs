@@ -4,11 +4,11 @@
 pub use exact_kernel_style::position_try::*;
 
 pub(crate) trait BlockTacticApply {
-    fn apply(self, style: &mut taffy::style::Style);
+    fn apply(self, style: &mut crate::taffy::style::Style);
 }
 
 impl BlockTacticApply for BlockTactic {
-    fn apply(self, style: &mut taffy::style::Style) {
+    fn apply(self, style: &mut crate::taffy::style::Style) {
         let sides = self.sides();
         let m = style.margin;
         let margins = [m.top, m.right, m.bottom, m.left];

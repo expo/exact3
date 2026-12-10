@@ -4,10 +4,10 @@
 //! but the scrollbar case's is headless Chrome 151's for the same CSS; Chrome
 //! on macOS overlays its scrollbars, so that one follows Taffy's reserved gutter.
 
-use taffy::compute_leaf_layout;
-use taffy::prelude::*;
-use taffy::tree::{LayoutInput, LayoutOutput};
-use taffy::{Overflow, Point};
+use exact_kernel::taffy::compute_leaf_layout;
+use exact_kernel::taffy::prelude::*;
+use exact_kernel::taffy::tree::{LayoutInput, LayoutOutput};
+use exact_kernel::taffy::{Overflow, Point};
 
 /// A leaf whose min-content width is `.0` and max-content width `.1`, 10 points tall.
 type Widths = (f32, f32);

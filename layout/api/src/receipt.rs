@@ -490,6 +490,9 @@ impl ReceiptDiffJob {
                 let base_idx = idx;
                 let take = (slice.len() - in_chunk).min(remaining).min(len - idx);
                 for (offset, c) in slice[in_chunk..in_chunk + take].iter().enumerate() {
+                    if remaining == 0 {
+                        break;
+                    }
                     let cur_idx = base_idx + offset;
                     idx = cur_idx + 1;
                     remaining -= 1;

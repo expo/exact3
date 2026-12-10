@@ -27,8 +27,11 @@ pub(super) struct Changes {
 /// overflow: their border box and their overflow past it agree (Taffy's
 /// `compute_scrollable_overflow_contribution`). Overflow inside the border
 /// box reaches no further.
-pub(super) fn same_reach(a: &taffy::tree::LayoutOutput, b: &taffy::tree::LayoutOutput) -> bool {
-    let reach = |o: &taffy::tree::LayoutOutput| {
+pub(super) fn same_reach(
+    a: &crate::taffy::tree::LayoutOutput,
+    b: &crate::taffy::tree::LayoutOutput,
+) -> bool {
+    let reach = |o: &crate::taffy::tree::LayoutOutput| {
         let r = o.scrollable_overflow_rect;
         [
             r.left.min(0.0).to_bits(),
@@ -56,7 +59,7 @@ impl LayoutTree {
             .filter(|c| {
                 self.taffy
                     .style(*c)
-                    .is_ok_and(|s| s.position != taffy::Position::Absolute)
+                    .is_ok_and(|s| s.position != crate::taffy::Position::Absolute)
             })
             .collect()
     }
@@ -68,7 +71,7 @@ impl LayoutTree {
         &self,
         node: NodeId,
         block: bool,
-    ) -> Option<(LayoutInput, taffy::tree::LayoutOutput)> {
+    ) -> Option<(LayoutInput, crate::taffy::tree::LayoutOutput)> {
         match block {
             true => self.taffy.saved_layout(node),
             false => self.taffy.last_layout_input(node),
@@ -142,7 +145,7 @@ impl LayoutTree {
             source
         } else {
             let mut at = source;
-            while self.taffy.style(at).ok()?.position != taffy::Position::Absolute
+            while self.taffy.style(at).ok()?.position != crate::taffy::Position::Absolute
                 || self.absolute.repositioned.contains(&at)
             {
                 at = self.taffy.parent(at)?;
@@ -154,8 +157,11 @@ impl LayoutTree {
         // or grid container, a formatting context of its own, replays. The
         // root's replay is the root pass.
         let style = self.taffy.style(block).ok()?;
-        if style.position == taffy::Position::Static
-            || !matches!(style.display, taffy::Display::Flex | taffy::Display::Grid)
+        if style.position == crate::taffy::Position::Static
+            || !matches!(
+                style.display,
+                crate::taffy::Display::Flex | crate::taffy::Display::Grid
+            )
             || block == root
             || restyled(block)
             || self.absolute.repositioned.contains(&block)
@@ -168,7 +174,7 @@ impl LayoutTree {
         }
         let mut at = Some(block);
         while let Some(n) = at {
-            if self.taffy.style(n).ok()?.display == taffy::Display::None {
+            if self.taffy.style(n).ok()?.display == crate::taffy::Display::None {
                 return None;
             }
             if n == root {

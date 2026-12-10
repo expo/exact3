@@ -166,11 +166,11 @@ impl NodeArena {
         }
     }
 
-    pub(crate) fn bar_symbol_layout(&self, slot: u32, style: &mut taffy::Style) {
+    pub(crate) fn bar_symbol_layout(&self, slot: u32, style: &mut crate::taffy::Style) {
         if let Some(size) = self.bar_symbol_size(slot) {
-            style.size = taffy::Size {
-                width: taffy::style::Dimension::length(size),
-                height: taffy::style::Dimension::length(size),
+            style.size = crate::taffy::Size {
+                width: crate::taffy::style::Dimension::length(size),
+                height: crate::taffy::style::Dimension::length(size),
             };
         }
     }

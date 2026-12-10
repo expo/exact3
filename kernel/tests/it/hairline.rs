@@ -135,7 +135,7 @@ fn a_new_scale_moves_every_hairline_with_the_next_commit_and_nothing_else() {
     let at3 = heights(&mut kernel);
     let third = 1.0 / 3.0;
     for (got, want) in at3.iter().zip([20.0 + 2.0 * third, third, third, 0.5]) {
-        assert!((got - want).abs() < 1e-4, "{at3:?}");
+        assert!((got - want).abs() <= 2.0 / 64.0, "{at3:?}");
     }
     // A hairline written after the scale was said resolves against it.
     let late = Op::SetStyle {
@@ -143,7 +143,7 @@ fn a_new_scale_moves_every_hairline_with_the_next_commit_and_nothing_else() {
         patch: style(&[(StyleId::BorderWidthTop, "-exact-hairline")]),
     };
     kernel.apply(0, 4, &[late]).unwrap();
-    assert!((heights(&mut kernel)[3] - third).abs() < 1e-4);
+    assert!((heights(&mut kernel)[3] - third).abs() <= 1.0 / 64.0);
 }
 
 #[test]

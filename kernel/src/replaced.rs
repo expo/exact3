@@ -9,9 +9,9 @@
 
 use crate::arena::NodeArena;
 use crate::generated::NodeType;
-use taffy::geometry::{Rect, Size};
-use taffy::style::{AvailableSpace, BoxSizing};
-use taffy::tree::SizingMode;
+use crate::taffy::geometry::{Rect, Size};
+use crate::taffy::style::{AvailableSpace, BoxSizing};
+use crate::taffy::tree::SizingMode;
 
 /// CSS `zoom` on an `iframe` (@ref LLP 1020.002 D6), else 1: the one
 /// element the compiler admits it on.
@@ -28,8 +28,8 @@ pub(crate) fn zoom(arena: &NodeArena, slot: u32) -> f32 {
 /// zooms a frame: its sizes, margins, padding, borders and insets, never a
 /// percentage (a frame sized by its container keeps its size; Chrome 155,
 /// LLP 1020.002 D6). The default object size is zoomed in [`measure`].
-pub(crate) fn apply_zoom(arena: &NodeArena, slot: u32, s: &mut taffy::Style) {
-    use taffy::style::{CompactLength, Dimension, LengthPercentage, LengthPercentageAuto};
+pub(crate) fn apply_zoom(arena: &NodeArena, slot: u32, s: &mut crate::taffy::Style) {
+    use crate::taffy::style::{CompactLength, Dimension, LengthPercentage, LengthPercentageAuto};
     let z = zoom(arena, slot);
     if z == 1.0 {
         return;
@@ -85,7 +85,7 @@ pub(crate) fn apply_zoom(arena: &NodeArena, slot: u32, s: &mut taffy::Style) {
 pub(crate) fn measure(
     arena: &NodeArena,
     slot: u32,
-    style: &taffy::Style,
+    style: &crate::taffy::Style,
     inset: Rect<f32>,
     known: Size<Option<f32>>,
     space: Size<AvailableSpace>,

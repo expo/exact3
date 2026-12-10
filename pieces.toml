@@ -668,11 +668,6 @@ exception = "vendored"
 reason = "Third-party sources retain their licences and project tests."
 
 [[piece]]
-path = "vendor/taffy"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/kernel.toml)."
-
-[[piece]]
 path = "loader"
 check = "cargo test -p exact-loader --no-fail-fast"
 seeded = "cargo test -p exact-loader seeded_"
@@ -1120,6 +1115,7 @@ grow = [
   [2002, "Add chunk-shared incremental CSS Grid patching (Sparse row-height shifts and Dense in-place edits), TX Grid boundary cold-patch, FontInstance::generic, and abs-only aspect-ratio flex cards."],
   [182, "Synthesize CSS Box Alignment 3 §9.1 margin-box baselines for empty grid items in layout/grid and compute side-aware float-run max-content widths across floats, independent BFCs, normal blocks, and inline runs in layout/block (LLP 1236.001 D1)."],
   [12, "Add transactional LayoutJob::txn_set_paragraph_limit for Tier-2 line-clamp with undo rollback in layout/api/src/incremental.rs."],
+  [135, "Add native absolute_clearance/inset_credit, optional grid track_limit override, measured block alignment factory, fixed-size flex scrollbar-gutter handling, and receipt remaining-budget guard for exact-kernel's layout bridge."],
 ]
 
 [[piece]]

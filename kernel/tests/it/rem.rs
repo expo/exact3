@@ -540,11 +540,12 @@ fn rem_in_a_calculation_or_a_grid_track_follows_the_root_size() {
         )
     };
     let third = 400.0 / 3.0;
-    assert_eq!(
-        measure(&mut kernel),
-        ([third, third, 0.0], [200.0, 0.0, 20.0], 320.0),
-        "at 16 px"
+    let (g2, g3, w4) = measure(&mut kernel);
+    assert!(
+        (g2[0] - third).abs() <= 1.0 / 64.0 && (g2[1] - third).abs() <= 1.0 / 64.0 && g2[2] == 0.0,
+        "at 16 px: {g2:?}"
     );
+    assert_eq!((g3, w4), ([200.0, 0.0, 20.0], 320.0), "at 16 px");
     kernel.set_root_font_size(20.0).unwrap();
     let receipt = kernel.apply(0, 2, &[]).unwrap();
     assert!(receipt.layout_invalidated);

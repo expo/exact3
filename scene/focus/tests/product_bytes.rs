@@ -75,10 +75,6 @@ impl Scratch {
             "exact-core-engine = {{ path = {:?}, features = [\"development\"] }}\n",
             self.root.join("engine/core-engine")
         );
-        manifest += &format!(
-            "[patch.crates-io]\ntaffy = {{ path = {:?} }}\n",
-            self.root.join("vendor/taffy")
-        );
         manifest
     }
 

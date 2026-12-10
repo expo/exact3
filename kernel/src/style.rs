@@ -75,9 +75,9 @@ pub mod sides {
         style: &StyleProps,
         direction: Direction,
         env: &Env,
-    ) -> taffy::geometry::Rect<taffy::style::LengthPercentageAuto> {
+    ) -> crate::taffy::geometry::Rect<crate::taffy::style::LengthPercentageAuto> {
         let [top, right, bottom, left] = style.inset_rows(|| direction).map(|(_, v)| v.to_lpa(env));
-        taffy::geometry::Rect {
+        crate::taffy::geometry::Rect {
             top,
             right,
             bottom,
@@ -87,7 +87,7 @@ pub mod sides {
 
     /// Right to left, a box's padding and margin sides that only the platform's
     /// sheet set mirror, as UIKit's own layouts do.
-    pub(crate) fn mirror_unsaid(style: &StyleProps, s: &mut taffy::style::Style) {
+    pub(crate) fn mirror_unsaid(style: &StyleProps, s: &mut crate::taffy::style::Style) {
         let mirrors = |left: StyleId, right: StyleId, sides: [&Dimension; 2]| {
             !style.written.has(left)
                 && !style.written.has(right)
@@ -115,7 +115,7 @@ use crate::generated::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, Direction, Display, FlexDirection, FlexWrap,
     JustifyContent, JustifyItems, NodeType, Overflow, PositionType, StyleId, StyleProps,
 };
-use taffy::prelude::{auto, length, percent};
+use crate::taffy::prelude::{auto, length, percent};
 
 mod engine;
 mod floor;
@@ -126,37 +126,39 @@ pub(crate) mod top_layer;
 
 pub(crate) use floor::DimensionFloor;
 use handles::calc_handle;
-pub(crate) use handles::{calc_handle_in, resolve_calc, tree_handle, LayoutEnv};
+pub(crate) use handles::{calc_handle_in, resolve_calc, to_layout_calc, tree_handle, LayoutEnv};
 
 /// Taffy lowering helpers on [`Dimension`].
 pub(crate) trait DimensionTaffy {
-    fn to_lpa(&self, env: &Env) -> taffy::style::LengthPercentageAuto;
+    fn to_lpa(&self, env: &Env) -> crate::taffy::style::LengthPercentageAuto;
 }
 
 impl DimensionTaffy for Dimension {
-    fn to_lpa(&self, env: &Env) -> taffy::style::LengthPercentageAuto {
+    fn to_lpa(&self, env: &Env) -> crate::taffy::style::LengthPercentageAuto {
         match self.resolve(env) {
             Dimension::Auto => auto(),
             Dimension::Points(v) => length(v),
             Dimension::Percent(v) => percent(v / 100.0),
-            Dimension::Calc(p, v) => taffy::style::LengthPercentageAuto::calc(calc_handle(p, v)),
+            Dimension::Calc(p, v) => {
+                crate::taffy::style::LengthPercentageAuto::calc(calc_handle(p, v))
+            }
             Dimension::Compare(c) => {
-                taffy::style::LengthPercentageAuto::calc(tree_handle(c, false, 0.0))
+                crate::taffy::style::LengthPercentageAuto::calc(tree_handle(c, false, 0.0))
             }
             _ => unreachable!("resolved above"),
         }
     }
 }
 
-/// Lowering [`StyleProps`] into `taffy::style::Style`.
+/// Lowering [`StyleProps`] into `crate::taffy::style::Style`.
 pub trait StyleTaffy {
     /// Lower to engine style. `node_type` supplies per-tag defaults.
-    fn to_taffy(&self, node_type: NodeType, env: &Env) -> taffy::style::Style;
+    fn to_taffy(&self, node_type: NodeType, env: &Env) -> crate::taffy::style::Style;
 }
 
 impl StyleTaffy for StyleProps {
     #[allow(clippy::field_reassign_with_default)]
-    fn to_taffy(&self, node_type: NodeType, env: &Env) -> taffy::style::Style {
+    fn to_taffy(&self, node_type: NodeType, env: &Env) -> crate::taffy::style::Style {
         let lowering = handles::Lowering::new();
         let mut style = lower_style(&self.env_resolved(env), node_type, env, self.direction);
         lowering.finish(&mut style);
@@ -164,54 +166,54 @@ impl StyleTaffy for StyleProps {
     }
 }
 
-fn flex_direction(v: FlexDirection) -> taffy::style::FlexDirection {
+fn flex_direction(v: FlexDirection) -> crate::taffy::style::FlexDirection {
     match v {
-        FlexDirection::Row => taffy::style::FlexDirection::Row,
-        FlexDirection::Column => taffy::style::FlexDirection::Column,
-        FlexDirection::RowReverse => taffy::style::FlexDirection::RowReverse,
-        FlexDirection::ColumnReverse => taffy::style::FlexDirection::ColumnReverse,
+        FlexDirection::Row => crate::taffy::style::FlexDirection::Row,
+        FlexDirection::Column => crate::taffy::style::FlexDirection::Column,
+        FlexDirection::RowReverse => crate::taffy::style::FlexDirection::RowReverse,
+        FlexDirection::ColumnReverse => crate::taffy::style::FlexDirection::ColumnReverse,
     }
 }
 
-fn flex_wrap(v: FlexWrap) -> taffy::style::FlexWrap {
+fn flex_wrap(v: FlexWrap) -> crate::taffy::style::FlexWrap {
     match v {
-        FlexWrap::Nowrap => taffy::style::FlexWrap::NoWrap,
-        FlexWrap::Wrap => taffy::style::FlexWrap::Wrap,
-        FlexWrap::WrapReverse => taffy::style::FlexWrap::WrapReverse,
+        FlexWrap::Nowrap => crate::taffy::style::FlexWrap::NoWrap,
+        FlexWrap::Wrap => crate::taffy::style::FlexWrap::Wrap,
+        FlexWrap::WrapReverse => crate::taffy::style::FlexWrap::WrapReverse,
     }
 }
 
-fn justify_content(v: JustifyContent) -> Option<taffy::style::JustifyContent> {
+fn justify_content(v: JustifyContent) -> Option<crate::taffy::style::JustifyContent> {
     Some(match v {
         JustifyContent::Normal => return None,
-        JustifyContent::Start => taffy::style::JustifyContent::START,
-        JustifyContent::End => taffy::style::JustifyContent::END,
-        JustifyContent::FlexStart => taffy::style::JustifyContent::FLEX_START,
-        JustifyContent::FlexEnd => taffy::style::JustifyContent::FLEX_END,
-        JustifyContent::Center => taffy::style::JustifyContent::CENTER,
-        JustifyContent::SpaceBetween => taffy::style::JustifyContent::SPACE_BETWEEN,
-        JustifyContent::SpaceAround => taffy::style::JustifyContent::SPACE_AROUND,
-        JustifyContent::SpaceEvenly => taffy::style::JustifyContent::SPACE_EVENLY,
+        JustifyContent::Start => crate::taffy::style::JustifyContent::START,
+        JustifyContent::End => crate::taffy::style::JustifyContent::END,
+        JustifyContent::FlexStart => crate::taffy::style::JustifyContent::FLEX_START,
+        JustifyContent::FlexEnd => crate::taffy::style::JustifyContent::FLEX_END,
+        JustifyContent::Center => crate::taffy::style::JustifyContent::CENTER,
+        JustifyContent::SpaceBetween => crate::taffy::style::JustifyContent::SPACE_BETWEEN,
+        JustifyContent::SpaceAround => crate::taffy::style::JustifyContent::SPACE_AROUND,
+        JustifyContent::SpaceEvenly => crate::taffy::style::JustifyContent::SPACE_EVENLY,
     })
 }
 
-fn align_items(v: AlignItems) -> Option<taffy::style::AlignItems> {
+fn align_items(v: AlignItems) -> Option<crate::taffy::style::AlignItems> {
     Some(match v {
         AlignItems::Normal => return None,
-        AlignItems::Start => taffy::style::AlignItems::START,
-        AlignItems::End => taffy::style::AlignItems::END,
-        AlignItems::SelfStart => taffy::style::AlignItems::SELF_START,
-        AlignItems::SelfEnd => taffy::style::AlignItems::SELF_END,
-        AlignItems::FlexStart => taffy::style::AlignItems::FLEX_START,
-        AlignItems::FlexEnd => taffy::style::AlignItems::FLEX_END,
-        AlignItems::Center => taffy::style::AlignItems::CENTER,
-        AlignItems::Baseline => taffy::style::AlignItems::BASELINE,
-        AlignItems::Stretch => taffy::style::AlignItems::STRETCH,
+        AlignItems::Start => crate::taffy::style::AlignItems::START,
+        AlignItems::End => crate::taffy::style::AlignItems::END,
+        AlignItems::SelfStart => crate::taffy::style::AlignItems::SELF_START,
+        AlignItems::SelfEnd => crate::taffy::style::AlignItems::SELF_END,
+        AlignItems::FlexStart => crate::taffy::style::AlignItems::FLEX_START,
+        AlignItems::FlexEnd => crate::taffy::style::AlignItems::FLEX_END,
+        AlignItems::Center => crate::taffy::style::AlignItems::CENTER,
+        AlignItems::Baseline => crate::taffy::style::AlignItems::BASELINE,
+        AlignItems::Stretch => crate::taffy::style::AlignItems::STRETCH,
     })
 }
 
-fn justify_items(v: JustifyItems) -> Option<taffy::style::AlignItems> {
-    use taffy::style::AlignItems as T;
+fn justify_items(v: JustifyItems) -> Option<crate::taffy::style::AlignItems> {
+    use crate::taffy::style::AlignItems as T;
     Some(match v {
         JustifyItems::Normal => return None,
         JustifyItems::Stretch => T::STRETCH,
@@ -237,33 +239,33 @@ fn justify_items(v: JustifyItems) -> Option<taffy::style::AlignItems> {
     })
 }
 
-fn align_self(v: AlignSelf) -> Option<taffy::style::AlignSelf> {
+fn align_self(v: AlignSelf) -> Option<crate::taffy::style::AlignSelf> {
     match v {
         AlignSelf::Auto => None,
-        AlignSelf::Start => Some(taffy::style::AlignSelf::START),
-        AlignSelf::End => Some(taffy::style::AlignSelf::END),
-        AlignSelf::SelfStart => Some(taffy::style::AlignSelf::SELF_START),
-        AlignSelf::SelfEnd => Some(taffy::style::AlignSelf::SELF_END),
-        AlignSelf::FlexStart => Some(taffy::style::AlignSelf::FLEX_START),
-        AlignSelf::FlexEnd => Some(taffy::style::AlignSelf::FLEX_END),
-        AlignSelf::Center => Some(taffy::style::AlignSelf::CENTER),
-        AlignSelf::Baseline => Some(taffy::style::AlignSelf::BASELINE),
-        AlignSelf::Stretch => Some(taffy::style::AlignSelf::STRETCH),
+        AlignSelf::Start => Some(crate::taffy::style::AlignSelf::START),
+        AlignSelf::End => Some(crate::taffy::style::AlignSelf::END),
+        AlignSelf::SelfStart => Some(crate::taffy::style::AlignSelf::SELF_START),
+        AlignSelf::SelfEnd => Some(crate::taffy::style::AlignSelf::SELF_END),
+        AlignSelf::FlexStart => Some(crate::taffy::style::AlignSelf::FLEX_START),
+        AlignSelf::FlexEnd => Some(crate::taffy::style::AlignSelf::FLEX_END),
+        AlignSelf::Center => Some(crate::taffy::style::AlignSelf::CENTER),
+        AlignSelf::Baseline => Some(crate::taffy::style::AlignSelf::BASELINE),
+        AlignSelf::Stretch => Some(crate::taffy::style::AlignSelf::STRETCH),
     }
 }
 
-fn align_content(v: AlignContent) -> Option<taffy::style::AlignContent> {
+fn align_content(v: AlignContent) -> Option<crate::taffy::style::AlignContent> {
     Some(match v {
         AlignContent::Normal => return None,
-        AlignContent::Start => taffy::style::AlignContent::START,
-        AlignContent::End => taffy::style::AlignContent::END,
-        AlignContent::FlexStart => taffy::style::AlignContent::FLEX_START,
-        AlignContent::FlexEnd => taffy::style::AlignContent::FLEX_END,
-        AlignContent::Center => taffy::style::AlignContent::CENTER,
-        AlignContent::Stretch => taffy::style::AlignContent::STRETCH,
-        AlignContent::SpaceBetween => taffy::style::AlignContent::SPACE_BETWEEN,
-        AlignContent::SpaceAround => taffy::style::AlignContent::SPACE_AROUND,
-        AlignContent::SpaceEvenly => taffy::style::AlignContent::SPACE_EVENLY,
+        AlignContent::Start => crate::taffy::style::AlignContent::START,
+        AlignContent::End => crate::taffy::style::AlignContent::END,
+        AlignContent::FlexStart => crate::taffy::style::AlignContent::FLEX_START,
+        AlignContent::FlexEnd => crate::taffy::style::AlignContent::FLEX_END,
+        AlignContent::Center => crate::taffy::style::AlignContent::CENTER,
+        AlignContent::Stretch => crate::taffy::style::AlignContent::STRETCH,
+        AlignContent::SpaceBetween => crate::taffy::style::AlignContent::SPACE_BETWEEN,
+        AlignContent::SpaceAround => crate::taffy::style::AlignContent::SPACE_AROUND,
+        AlignContent::SpaceEvenly => crate::taffy::style::AlignContent::SPACE_EVENLY,
     })
 }
 
@@ -273,30 +275,30 @@ fn lower_style(
     node_type: NodeType,
     env: &Env,
     direction: Direction,
-) -> taffy::style::Style {
-    let mut s = taffy::style::Style::default();
+) -> crate::taffy::style::Style {
+    let mut s = crate::taffy::style::Style::default();
     s.display = match props.display {
-        _ if node_type.is_metadata() => taffy::style::Display::None,
-        Display::Block => taffy::style::Display::Block,
-        Display::Flex => taffy::style::Display::Flex,
-        Display::None => taffy::style::Display::None,
-        Display::Grid => taffy::style::Display::Grid,
+        _ if node_type.is_metadata() => crate::taffy::style::Display::None,
+        Display::Block => crate::taffy::style::Display::Block,
+        Display::Flex => crate::taffy::style::Display::Flex,
+        Display::None => crate::taffy::style::Display::None,
+        Display::Grid => crate::taffy::style::Display::Grid,
     };
     s.direction = match direction {
-        Direction::Ltr => taffy::style::Direction::Ltr,
-        Direction::Rtl => taffy::style::Direction::Rtl,
+        Direction::Ltr => crate::taffy::style::Direction::Ltr,
+        Direction::Rtl => crate::taffy::style::Direction::Rtl,
     };
     s.item_is_replaced = node_type.is_replaced();
     s.item_is_table = matches!(node_type, NodeType::TextInput | NodeType::Control);
     s.box_sizing = match props.box_sizing {
-        BoxSizing::ContentBox => taffy::style::BoxSizing::ContentBox,
-        BoxSizing::BorderBox => taffy::style::BoxSizing::BorderBox,
+        BoxSizing::ContentBox => crate::taffy::style::BoxSizing::ContentBox,
+        BoxSizing::BorderBox => crate::taffy::style::BoxSizing::BorderBox,
     };
     s.position = match props.position_type {
-        PositionType::Static => taffy::style::Position::Static,
-        PositionType::Relative => taffy::style::Position::Relative,
-        PositionType::Absolute => taffy::style::Position::Absolute,
-        PositionType::Sticky => taffy::style::Position::Relative,
+        PositionType::Static => crate::taffy::style::Position::Static,
+        PositionType::Relative => crate::taffy::style::Position::Relative,
+        PositionType::Absolute => crate::taffy::style::Position::Absolute,
+        PositionType::Sticky => crate::taffy::style::Position::Relative,
     };
     let y = if !props.mask.has(StyleId::OverflowY) && node_type.scrolls_by_default() {
         Overflow::Auto
@@ -304,30 +306,35 @@ fn lower_style(
         props.overflow_y
     };
     let x = props.overflow_x;
-    s.overflow = taffy::geometry::Point {
+    s.overflow = crate::taffy::geometry::Point {
         x: engine::overflow(x.computed(y)),
         y: engine::overflow(y.computed(x)),
     };
     s.scrollbar_width = 0.0;
 
-    s.size = taffy::geometry::Size {
+    s.size = crate::taffy::geometry::Size {
         width: props.width.floor_taffy(env),
         height: props.height.floor_taffy(env),
     };
-    s.min_size = taffy::geometry::Size {
+    s.min_size = crate::taffy::geometry::Size {
         width: props.min_width.floor_lpa(env),
         height: props.min_height.floor_lpa(env),
     };
-    s.max_size = taffy::geometry::Size {
+    s.max_size = crate::taffy::geometry::Size {
         width: props.max_width.floor_lpa(env),
         height: props.max_height.floor_lpa(env),
     };
     s.aspect_ratio = props.rare.aspect_ratio.preferred();
+    s.aspect_ratio_pair = props
+        .rare
+        .aspect_ratio
+        .ratio
+        .filter(|&[w, h]| w > 0.0 && h > 0.0 && (w / h).is_finite() && (w / h) > 0.0);
     s.aspect_ratio_content_box = props.rare.aspect_ratio.content_box();
 
     s.inset = if props.position_type == PositionType::Sticky {
-        let auto = taffy::style::LengthPercentageAuto::auto();
-        taffy::geometry::Rect {
+        let auto = crate::taffy::style::LengthPercentageAuto::auto();
+        crate::taffy::geometry::Rect {
             top: auto,
             right: auto,
             bottom: auto,
@@ -337,20 +344,20 @@ fn lower_style(
         sides::taffy_insets(props, direction, env)
     };
     let (down, across) = (cells::ROW, cells::COLUMN);
-    s.margin = taffy::geometry::Rect {
+    s.margin = crate::taffy::geometry::Rect {
         top: props.margin_top.spaced(env, down).to_lpa(env),
         right: props.margin_right.spaced(env, across).to_lpa(env),
         bottom: props.margin_bottom.spaced(env, down).to_lpa(env),
         left: props.margin_left.spaced(env, across).to_lpa(env),
     };
-    s.padding = taffy::geometry::Rect {
+    s.padding = crate::taffy::geometry::Rect {
         top: props.padding_top.spaced(env, down).floor_lp(env, 0.0),
         right: props.padding_right.spaced(env, across).floor_lp(env, 0.0),
         bottom: props.padding_bottom.spaced(env, down).floor_lp(env, 0.0),
         left: props.padding_left.spaced(env, across).floor_lp(env, 0.0),
     };
     let [top, right, bottom, left] = props.border_widths_in(env);
-    s.border = taffy::geometry::Rect {
+    s.border = crate::taffy::geometry::Rect {
         top: length(top),
         right: length(right),
         bottom: length(bottom),
@@ -367,7 +374,7 @@ fn lower_style(
     s.align_self = align_self(props.align_self);
     s.align_content = align_content(props.align_content);
     s.justify_items = justify_items(props.justify_items);
-    s.gap = taffy::geometry::Size {
+    s.gap = crate::taffy::geometry::Size {
         width: length(cells::gap(env, props.column_gap, across)),
         height: length(cells::gap(env, props.row_gap, down)),
     };
@@ -379,7 +386,7 @@ fn lower_style(
 
 /// The engine style for a live slot, its `env()` lengths resolved against
 /// the arena's environment.
-pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
+pub fn taffy_style(arena: &NodeArena, slot: u32) -> crate::taffy::style::Style {
     let lowering = handles::Lowering::new();
     let style = arena.effective_style(slot);
     let env = crate::kernel::owner::env_for(arena, slot, &style);
@@ -394,8 +401,8 @@ pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
     arena.bar_symbol_layout(slot, &mut s);
     if arena.is_button(slot) {
         s.item_is_table = true;
-        if s.display == taffy::Display::Block {
-            s.align_content = Some(taffy::style::AlignContent::SAFE_CENTER);
+        if s.display == crate::taffy::Display::Block {
+            s.align_content = Some(crate::taffy::style::AlignContent::SAFE_CENTER);
         }
     }
     if let Some(height) = arena.neutral_tab_min_height(slot) {
@@ -403,9 +410,9 @@ pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
     }
     match crate::ControlKind::of(arena.node_type(slot), arena.props(slot)) {
         Some(crate::ControlKind::Checkbox | crate::ControlKind::Switch) => {
-            s.box_sizing = taffy::style::BoxSizing::BorderBox;
+            s.box_sizing = crate::taffy::style::BoxSizing::BorderBox;
             if arena.style(slot).appearance == crate::Appearance::Auto {
-                s.padding = taffy::geometry::Rect {
+                s.padding = crate::taffy::geometry::Rect {
                     top: length(0.0),
                     right: length(0.0),
                     bottom: length(0.0),
@@ -421,7 +428,7 @@ pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
         ) if arena.style(slot).appearance == crate::Appearance::Auto
             && !arena.style(slot).mask.has(StyleId::BoxSizing) =>
         {
-            s.box_sizing = taffy::style::BoxSizing::BorderBox;
+            s.box_sizing = crate::taffy::style::BoxSizing::BorderBox;
         }
         Some(crate::ControlKind::ProgressBar) => crate::control::progress_box(arena, slot, &mut s),
         Some(crate::ControlKind::Range) => crate::control::range_box(arena, slot, &mut s),
@@ -437,13 +444,16 @@ pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
         if let Some((w, h)) = arena.intrinsic(slot) {
             if w > 0.0 && h > 0.0 {
                 s.aspect_ratio = Some(w / h);
+                s.aspect_ratio_pair = Some([w, h]);
                 s.aspect_ratio_content_box = true;
             }
         } else if let Some(ratio) = crate::svg::natural_ratio(arena, slot) {
             s.aspect_ratio = Some(ratio);
+            s.aspect_ratio_pair = Some([ratio, 1.0]);
             s.aspect_ratio_content_box = true;
         } else if let Some(((w, h), true)) = arena.node_type(slot).default_object_size() {
             s.aspect_ratio = Some(w / h);
+            s.aspect_ratio_pair = Some([w, h]);
             s.aspect_ratio_content_box = true;
         }
     }
@@ -459,8 +469,8 @@ pub fn taffy_style(arena: &NodeArena, slot: u32) -> taffy::style::Style {
     crate::grouped::apply_card_margins(arena, slot, &mut s);
     table::apply(arena, slot, &mut s);
     crate::kernel::apply_block(arena, slot, &mut s);
-    if arena.is_root(slot) && s.position == taffy::style::Position::Static {
-        s.position = taffy::style::Position::Relative;
+    if arena.is_root(slot) && s.position == crate::taffy::style::Position::Static {
+        s.position = crate::taffy::style::Position::Relative;
     }
     lowering.finish(&mut s);
     s

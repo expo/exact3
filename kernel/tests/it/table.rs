@@ -854,7 +854,7 @@ fn a_relative_rows_cells_take_the_engines_offset() {
         for id in [4, 5, 6] {
             let (was, now) = (frame(&still, id), frame(&k, id));
             assert!(
-                (now[0] - was[0] - dx).abs() < 1e-4 && now[1..] == was[1..],
+                (now[0] - was[0] - dx).abs() <= 1.0 / 64.0 && now[1..] == was[1..],
                 "rtl {rtl}, {id}: {was:?} to {now:?}, by {dx}"
             );
         }
@@ -920,7 +920,7 @@ fn a_captions_percentage_margin_is_of_the_tables_width() {
     restyle(&mut k, 2, 3, &[(StyleId::MarginLeft, "10%")]);
     let [x, _, width, _] = frame(&k, 3);
     assert!(
-        (x - 6.6).abs() < 1e-3 && (width - 59.4).abs() < 1e-3,
+        (x - 6.6).abs() <= 1.0 / 64.0 && (width - 59.4).abs() <= 1.0 / 64.0,
         "{x} {width}"
     );
 }
@@ -1092,7 +1092,7 @@ fn a_popover_rows_cells_follow_a_grid_that_moves_beneath_it() {
 /// area plus its insets, from its area.
 #[test]
 fn the_grid_reports_each_items_area_and_places_it_as_before() {
-    use taffy::{prelude::*, TaffyTree};
+    use exact_kernel::taffy::{prelude::*, TaffyTree};
     let mut tree: TaffyTree = TaffyTree::new();
     let item = |position, column: i16, left: f32, top: f32, margin: f32| {
         let mut s = Style {

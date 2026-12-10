@@ -255,7 +255,8 @@ export function buildModule(app, out = resolve(MODULES, app), draw = false, dir 
   const crate = resolve(out, 'crate');
   mkdirSync(resolve(crate, 'src'), { recursive: true });
   const ws = readFileSync(resolve(root, 'Cargo.toml'), 'utf8');
-  const patch = ws.slice(ws.indexOf('[patch.crates-io]')).split('\n[')[0].replace(/path = "vendor/g, `path = "${root}/vendor`);
+  const patchIdx = ws.indexOf('[patch.crates-io]');
+  const patch = patchIdx >= 0 ? ws.slice(patchIdx).split('\n[')[0].replace(/path = "vendor/g, `path = "${root}/vendor`) : '';
   keep(resolve(crate, 'Cargo.toml'), `[package]
 name = "exact-js-module-${app}"
 version = "0.1.0"
@@ -315,7 +316,8 @@ export async function moduleGrants(path) {
  * alone from a wasm module the page fetches on its first Markdown node. */
 export function buildMarkdown({ own = false, out = resolve(MODULES, 'markdown'), keepFresh = false } = {}) {
   const ws = readFileSync(resolve(root, 'Cargo.toml'), 'utf8');
-  const patch = ws.slice(ws.indexOf('[patch.crates-io]')).split('\n[')[0].replace(/path = "vendor/g, `path = "${root}/vendor`);
+  const patchIdx = ws.indexOf('[patch.crates-io]');
+  const patch = patchIdx >= 0 ? ws.slice(patchIdx).split('\n[')[0].replace(/path = "vendor/g, `path = "${root}/vendor`) : '';
   return buildLeaf('markdown', 'exact-web-capabilities', 'host/web-capabilities', { out, keepFresh, own, patch, lib: `//! Generated: Markdown pieces for the JS runtime.
 static mut OUT: Vec<u8> = Vec::new();
 #[no_mangle]

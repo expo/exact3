@@ -362,21 +362,25 @@ impl Progress {
 /// as Gecko and WebKit). Its font size is a layout row, so a change to it
 /// restyles the node. `kernel/tests/it/browser_controls.rs` holds each case
 /// to Chrome's boxes.
-pub(crate) fn progress_box(arena: &crate::arena::NodeArena, slot: u32, s: &mut taffy::Style) {
+pub(crate) fn progress_box(
+    arena: &crate::arena::NodeArena,
+    slot: u32,
+    s: &mut crate::taffy::Style,
+) {
     let style = arena.style(slot);
     let em = arena.computed_source(slot, StyleId::FontSize).font_size;
     s.item_is_table = false;
     if !style.mask.has(StyleId::Width) {
-        s.size.width = taffy::prelude::length(10.0 * em);
+        s.size.width = crate::taffy::prelude::length(10.0 * em);
     }
     if !style.mask.has(StyleId::Height) {
-        s.size.height = taffy::prelude::length(em);
+        s.size.height = crate::taffy::prelude::length(em);
     }
     if !style.mask.has(StyleId::BoxSizing) {
-        s.box_sizing = taffy::style::BoxSizing::BorderBox;
+        s.box_sizing = crate::taffy::style::BoxSizing::BorderBox;
     }
     if style.min_width == crate::Dimension::Auto {
-        s.min_size.width = taffy::prelude::length(0.0);
+        s.min_size.width = crate::taffy::prelude::length(0.0);
     }
 }
 
@@ -394,12 +398,12 @@ pub(crate) fn progress_size(arena: &crate::arena::NodeArena, slot: u32) -> (f32,
 /// range is `width: 100%` unless its author says otherwise (LLP 1115.000
 /// D10.2), and beside a row's other children it takes what they leave.
 /// An authored `min-width` is the author's.
-pub(crate) fn range_box(arena: &crate::arena::NodeArena, slot: u32, s: &mut taffy::Style) {
+pub(crate) fn range_box(arena: &crate::arena::NodeArena, slot: u32, s: &mut crate::taffy::Style) {
     let style = arena.style(slot);
     if matches!(style.width, crate::Dimension::Percent(_))
         && style.min_width == crate::Dimension::Auto
     {
-        s.min_size.width = taffy::prelude::length(0.0);
+        s.min_size.width = crate::taffy::prelude::length(0.0);
     }
 }
 

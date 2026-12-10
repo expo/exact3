@@ -28,7 +28,7 @@ pub struct InlineImage {
 /// size, else zero, as an `<img>` is before it loads. Percentages and the
 /// min and max sizes are not read here (LLP 1011.002 §4).
 pub(crate) fn inline_image(arena: &NodeArena, slot: u32) -> InlineImage {
-    use taffy::style::CompactLength;
+    use crate::taffy::style::CompactLength;
     let style = crate::style::taffy_style(arena, slot);
     let length = |raw: CompactLength| {
         (raw.tag() == CompactLength::LENGTH_TAG)
@@ -49,8 +49,8 @@ pub(crate) fn inline_image(arena: &NodeArena, slot: u32) -> InlineImage {
         + edge(border.bottom.into_raw());
     let content = |given: Option<f32>, inset: f32| {
         given.map(|v| match style.box_sizing {
-            taffy::style::BoxSizing::BorderBox => (v - inset).max(0.0),
-            taffy::style::BoxSizing::ContentBox => v.max(0.0),
+            crate::taffy::style::BoxSizing::BorderBox => (v - inset).max(0.0),
+            crate::taffy::style::BoxSizing::ContentBox => v.max(0.0),
         })
     };
     let width = content(length(style.size.width.into_raw()), inset_w);
@@ -61,7 +61,7 @@ pub(crate) fn inline_image(arena: &NodeArena, slot: u32) -> InlineImage {
     // border-box` (unless `auto <ratio>`), the natural one the content box.
     let authored = style.aspect_ratio.filter(valid);
     let (pw, ph) = match style.box_sizing {
-        taffy::style::BoxSizing::BorderBox
+        crate::taffy::style::BoxSizing::BorderBox
             if authored.is_some() && !style.aspect_ratio_content_box =>
         {
             (inset_w, inset_h)
@@ -201,8 +201,8 @@ fn makes_run(arena: &NodeArena, slot: u32) -> bool {
 /// its right in a left-to-right paragraph.
 fn box_sides(arena: &NodeArena, slot: u32) -> (crate::text::InlineEdges, crate::text::InlineEdges) {
     use crate::generated::StyleId;
+    use crate::taffy::style::CompactLength;
     use crate::text::InlineEdges;
-    use taffy::style::CompactLength;
     // Most runs say none of these rows: no taffy style is made for them.
     let own = arena.style(slot);
     if !EDGE_ROWS.iter().any(|row| own.mask.has(*row)) {

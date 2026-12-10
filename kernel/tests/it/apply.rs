@@ -1216,11 +1216,11 @@ fn text_rows_inherit_into_runs_and_a_change_touches_only_the_runs_that_follow_it
         "a box row never inherits"
     );
     // Measured with the computed styles: 0.6 em per glyph, so
-    // 2×12 + 2×12 + 2×7.2 = 62.4 wide, in the authored 24-point line box.
+    // 2×12 + 2×12 + 2×7.2 = 62.4 wide (quantized to 1/64 px), in the authored 24-point line box.
     k.compute_layout(1, Offer::MAX_CONTENT).unwrap();
     let f = frame(&k, 2);
     assert!(
-        (f.2 - 62.4).abs() < 1e-3 && (f.3 - 24.0).abs() < 1e-3,
+        (f.2 - 62.4).abs() <= 1.0 / 64.0 && (f.3 - 24.0).abs() <= 1.0 / 64.0,
         "{f:?}"
     );
     // A changed ancestor touches the runs that follow it and none that

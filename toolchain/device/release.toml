@@ -16,5 +16,3 @@ strip = false
 opt-level = 3
 [profile.release.package.exact-runner]
 opt-level = 3
-[profile.release.package.taffy]
-opt-level = 3
