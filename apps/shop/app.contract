@@ -159,7 +159,7 @@ component App {
   derive sortKey = sort == "best-selling" ? "BEST_SELLING" : sort == "featured" ? "COLLECTION_DEFAULT" : "PRICE"
   derive collKey = `${collectionHandle}|${sort}`
 
-  resource homeRaw = shopApi.home("Home", homeDocument(), NoVariables()) else empty()
+  resource homeRaw = shopApi.home("Home", homeDocument(), NoVariables()) else empty() keep
   resource collRaw = shopApi.collection("CollectionProducts", collectionProductsDocument(), CollectionVariables(handle=collectionHandle, first=24, after=none, sortKey=sortKey, reverse=sort == "price-desc")) when collectionHandle != "" else empty()
   resource foundRaw = shopApi.search("Search", searchDocument(), SearchVariables(query=submitted, first=24, after=none)) when submitted.trim() != "" else empty()
 
@@ -169,13 +169,13 @@ component App {
   mutation added as shape CartData queue then afterAdd
   mutation updated as shape CartData queue then afterUpdate
 
-  derive home = homeView(homeRaw, (homeRaw is Ok) && homeRaw.collections.nodes.length > 0)
+  derive home = homeView(homeRaw, homeRaw.collections.nodes.length > 0)
   derive coll = collectionView(collRaw, collKey, extraCollection)
   derive found = searchView(foundRaw, submitted, foundRaw is Ok, extraSearch)
   derive collReady = coll.loaded
   derive searchReady = submitted.trim() != "" && found.loaded
   derive cartBusy = pending(created) || pending(added) || pending(updated)
-  derive homeFailed = homeRaw is Failed
+  derive homeFailed = (homeRaw is Failed) && homeRaw.collections.nodes.length == 0
   derive collBusy = pending(collRaw) || pending(nextCollection)
   derive collAnyFailed = failed(collRaw) || failed(nextCollection)
   derive collFailed = collRaw is Failed

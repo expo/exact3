@@ -370,6 +370,9 @@ pub(crate) fn value(
     if !plan.facts.binding_graph.get() {
         return Ok(value);
     }
+    if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
+        return Ok(value);
+    }
     let inputs = crate::derive::inputs(plan, code, scope)?;
     Ok(keep(
         plan,
@@ -646,16 +649,12 @@ pub(crate) fn keep(
     }
 }
 
-pub(crate) fn row(
+pub(crate) fn row_plan(
     plan: &Plan,
     id: usize,
     scope: &Scope,
-    row: String,
-    census: &mut crate::census::Census,
-) -> Result<String, String> {
-    if !plan.facts.binding_graph.get() {
-        return Ok(row);
-    }
+    development: bool,
+) -> Result<crate::binding_elide::RowPlan, String> {
     let node = plan.node(NodesId(id as u32));
     let (mut all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
     all.extend(node_inputs(plan, NodesId(id as u32)));
@@ -693,25 +692,13 @@ pub(crate) fn row(
         };
         deps.push(visibility);
     }
-    let id = format!("'n{id}'");
-    if fast.is_empty() {
-        let body = if scope.flat { row } else { format!("({row})") };
-        return Ok(keep(plan, scope, &id, deps, &body, census));
-    }
-    let slots = fast
-        .iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let deps = crate::shapes::inputs(plan, scope, deps);
-    Ok(if scope.flat {
-        let version = census.view_functions.read(plan, scope, &deps);
-        let compute = census.view_functions.callback(plan, scope, &row);
-        let env = crate::shapes::capture(plan, scope);
-        format!("leaf({id},k,{version},{compute},[{slots}]{env})")
-    } else {
-        format!("leaf({id},k,()=>{deps},()=>({row}),[{slots}])")
-    })
+    Ok(crate::binding_elide::RowPlan::new(
+        plan,
+        scope,
+        deps,
+        fast,
+        development,
+    ))
 }
 
 fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Option<String> {
@@ -1484,9 +1471,8 @@ fn viewport_members(source: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
-#[path = "binding_members_tests.rs"]
-mod membership_tests;
-
-#[cfg(test)]
 #[path = "binding_length_tests.rs"]
 mod length_tests;
+#[cfg(test)]
+#[path = "binding_members_tests.rs"]
+mod membership_tests;

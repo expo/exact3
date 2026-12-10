@@ -185,27 +185,43 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
         owner.values(plan).join(",")
     };
     if !plan.facts.derive_functions.borrow().contains_key(&id) {
+        if d.owner.is_none() {
+            if let Some(lit) = plan.facts.tx_constant_derives.get(&id) {
+                let definition = format!("const d{id}_v={lit};function d{id}(){{return d{id}_v;}}");
+                plan.facts
+                    .derive_functions
+                    .borrow_mut()
+                    .insert(id, definition);
+                return Ok(format!("d{id}()"));
+            }
+        }
         let mut declared = d.owner.map(|a| Scope::at_arm(plan, a)).unwrap_or_default();
         declared.turns = true;
         declared.ordered = string_checks(plan, d.body)
             || instructions(plan.code(d.body)).any(|i| {
                 i.is_ok_and(|i| i.op == Opcode::LoadDerive && lazy_input(plan, i.args[0] as u32))
             });
-        let body = crate::expr::lower(plan, d.body, &declared)?;
-        let body = if !crate::expr::capture_thunk(plan, d) && crate::resource::guarded(plan, None) {
-            format!(
-                "finite({body},{})",
-                crate::resource::quote(plan.str(d.name))
-            )
-        } else {
-            body
-        };
-        let body = if plan.facts.development {
-            format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})")
-        } else {
-            body
-        };
-        let deps = crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?);
+        let raw_body = crate::expr::lower(plan, d.body, &declared)?;
+        let trivial_tx = (plan.facts.tx_split || plan.facts.release_single_session)
+            && !plan.facts.development
+            && !d.unsettled
+            && !crate::expr::capture_thunk(plan, d)
+            && instructions(plan.code(d.body)).all(|i| {
+                i.is_ok_and(|op| {
+                    matches!(
+                        op.op,
+                        Opcode::LoadItem
+                            | Opcode::LoadIndex
+                            | Opcode::Field
+                            | Opcode::Str
+                            | Opcode::Number
+                            | Opcode::Bool
+                            | Opcode::None
+                            | Opcode::Some
+                            | Opcode::Return
+                    )
+                })
+            });
         let params = if d.owner.is_none() {
             String::new()
         } else if crate::routes::joined(plan) {
@@ -217,24 +233,57 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
         } else {
             declared.values(plan).join(",")
         };
-        let locals = crate::active::access(plan, d.body, Opcode::LoadSlot)
-            .into_iter()
-            .filter_map(|slot| {
-                plan.slots[slot as usize].owner?;
-                let index = slots(plan).binary_search(&slot).ok()?;
-                Some(format!("const s{index}=routeLocal({index},k).value;"))
-            })
-            .collect::<String>();
-        let definition =
+        let definition = if trivial_tx {
             format!(
-            "function d{id}(k{}{params}){{{}{locals}return derived({id},k,{deps},()=>{body});}}",
-            if params.is_empty() { "" } else { "," },
-            if d.owner.is_some() && crate::routes::joined(plan) { "const v=items[0];" } else { "" }
-        );
+                "function d{id}(k{}{params}){{{}return {raw_body};}}",
+                if params.is_empty() { "" } else { "," },
+                if d.owner.is_some() && crate::routes::joined(plan) {
+                    "const v=items[0];"
+                } else {
+                    ""
+                }
+            )
+        } else {
+            let body =
+                if !crate::expr::capture_thunk(plan, d) && crate::resource::guarded(plan, None) {
+                    format!(
+                        "finite({raw_body},{})",
+                        crate::resource::quote(plan.str(d.name))
+                    )
+                } else {
+                    raw_body
+                };
+            let body = if plan.facts.development {
+                format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})")
+            } else {
+                body
+            };
+            let deps = crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?);
+            let locals = crate::active::access(plan, d.body, Opcode::LoadSlot)
+                .into_iter()
+                .filter_map(|slot| {
+                    plan.slots[slot as usize].owner?;
+                    let index = slots(plan).binary_search(&slot).ok()?;
+                    Some(format!("const s{index}=routeLocal({index},k).value;"))
+                })
+                .collect::<String>();
+            format!(
+                "function d{id}(k{}{params}){{{}{locals}return derived({id},k,{deps},()=>{body});}}",
+                if params.is_empty() { "" } else { "," },
+                if d.owner.is_some() && crate::routes::joined(plan) {
+                    "const v=items[0];"
+                } else {
+                    ""
+                }
+            )
+        };
         plan.facts
             .derive_functions
             .borrow_mut()
             .insert(id, definition);
+    }
+    if d.owner.is_none() && plan.facts.tx_constant_derives.contains_key(&id) {
+        return Ok(format!("d{id}()"));
     }
     Ok(format!(
         "d{id}({}{}{args})",
@@ -369,6 +418,90 @@ fn indexed_range(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
         && range_may_refuse(plan, d.body, action_bodies(plan))
 }
 
+/// True when validation root `id` is provably invariant on the currently selected route.
+pub(crate) fn validator_disjoint_on_route(plan: &Plan, id: u32) -> bool {
+    let d = &plan.derives[id as usize];
+    let ops = crate::active::walk(plan, vec![d.body]);
+    if ops.iter().any(|i| {
+        matches!(
+            i.op,
+            Opcode::PendingMutation
+                | Opcode::FailedMutation
+                | Opcode::FailureMutation
+                | Opcode::LoadResource
+                | Opcode::PendingResource
+                | Opcode::FailedResource
+                | Opcode::FailureResource
+                | Opcode::CurrentResource
+        ) || (i.op == Opcode::Call
+            && matches!(
+                exact_plan::Stdlib::from_wire(i.args[0] as u8),
+                Some(
+                    exact_plan::Stdlib::PerformanceNow
+                        | exact_plan::Stdlib::SearchParam
+                        | exact_plan::Stdlib::Fragment
+                        | exact_plan::Stdlib::SharedFiles
+                        | exact_plan::Stdlib::Frame
+                        | exact_plan::Stdlib::Measure
+                        | exact_plan::Stdlib::RangeFrame
+                        | exact_plan::Stdlib::ElementFromPoint
+                        | exact_plan::Stdlib::ElementsFromPoint
+                        | exact_plan::Stdlib::QuerySelectorAll
+                )
+            ))
+    }) {
+        return false;
+    }
+    let read_slots = crate::active::access(plan, d.body, Opcode::LoadSlot);
+    if plan.router.is_some_and(|r| read_slots.contains(&r.0)) {
+        return false;
+    }
+    let writes = plan.facts.validation_writes.get_or_init(|| {
+        let mut queue = crate::regions::codes(plan);
+        for timer in &plan.timers {
+            queue.push(plan.action(timer.action).body);
+        }
+        let mut writes = BTreeSet::new();
+        let mut seen_muts = BTreeSet::new();
+        while !queue.is_empty() {
+            let batch = std::mem::take(&mut queue);
+            for ins in crate::active::walk(plan, batch) {
+                match ins.op {
+                    Opcode::StoreSlot => {
+                        writes.insert(ins.args[0] as u32);
+                    }
+                    Opcode::Send => {
+                        let m = ins.args[0] as usize;
+                        if seen_muts.insert(m) {
+                            let row = &plan.mutations[m];
+                            writes.insert(row.slot.0);
+                            if let Some(then_id) = row.then {
+                                queue.push(plan.action(then_id).body);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        writes
+    });
+    read_slots.is_disjoint(writes)
+}
+
+/// Validation roots active on the currently selected route (`plan.facts.route_arms`).
+pub(crate) fn route_validators(plan: &Plan) -> Vec<u32> {
+    (0..plan.derives.len() as u32)
+        .filter(|&id| {
+            let d = &plan.derives[id as usize];
+            d.owner.is_none()
+                && !d.unsettled
+                && validation_candidate(plan, d.body)
+                && !validator_disjoint_on_route(plan, id)
+        })
+        .collect()
+}
+
 // Root refusal checks have run before view preparation, so their equal values
 // can cut off an enclosing subtree without entering its retained instances.
 pub(crate) fn validates(plan: &Plan, id: u32) -> bool {
@@ -380,15 +513,21 @@ pub(crate) fn validates(plan: &Plan, id: u32) -> bool {
         return crate::active::depends(plan, d.body);
     }
     if plan.facts.route_arms.is_some() {
-        let writes = plan.facts.validation_writes.get_or_init(|| {
-            crate::active::walk(plan, crate::regions::codes(plan))
-                .iter()
-                .filter(|i| i.op == Opcode::StoreSlot)
-                .map(|i| i.args[0] as u32)
-                .collect()
-        });
-        if crate::active::access(plan, d.body, Opcode::LoadSlot).is_disjoint(writes) {
-            return false;
+        if plan.facts.tx_split {
+            if validator_disjoint_on_route(plan, id) {
+                return false;
+            }
+        } else {
+            let writes = plan.facts.validation_writes.get_or_init(|| {
+                crate::active::walk(plan, crate::regions::codes(plan))
+                    .iter()
+                    .filter(|i| i.op == Opcode::StoreSlot)
+                    .map(|i| i.args[0] as u32)
+                    .collect()
+            });
+            if crate::active::access(plan, d.body, Opcode::LoadSlot).is_disjoint(writes) {
+                return false;
+            }
         }
     }
     validation_candidate(plan, d.body)

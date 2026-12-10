@@ -123,6 +123,7 @@ pub(crate) struct Census {
         Option<std::rc::Rc<std::cell::RefCell<crate::activation_cache::ActivationCache>>>,
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
+    pub(crate) tx_split: bool,
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
     pub(crate) data_regions: bool,
@@ -164,6 +165,8 @@ pub(crate) struct Census {
     pub mounted_shadows: BTreeSet<usize>,
     pub literal_window: Option<u32>,
     pub(crate) pointer: crate::viewport_pointer::Sheet,
+    pub(crate) css_sheet: crate::css_sheet::Sheet,
+    pub(crate) css_sheet_used: Option<BTreeSet<usize>>,
     pub mode_css: BTreeMap<(String, usize), String>,
     pub ink_order: &'static str,
     pub mode_children: bool,

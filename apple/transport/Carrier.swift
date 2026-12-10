@@ -246,10 +246,20 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         pos += len
         return s
       }
+      let allowLocalHttp =
+        (Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any])?[
+          "NSAllowsLocalNetworking"] as? Bool == true
+        || (Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any])?[
+          "NSAllowsArbitraryLoads"] as? Bool == true
       var rows: [(String, String, [(String, String)], Data)] = []
       for _ in 0..<count {
         guard let method = readStr(), method == "GET" || method == "POST",
-          let url = readStr(), url.hasPrefix("https://"),
+          let url = readStr(),
+          url.hasPrefix("https://")
+            || url.hasPrefix("http://127.0.0.1")
+            || url.hasPrefix("http://localhost")
+            || url.hasPrefix("http://[::1]")
+            || (allowLocalHttp && url.hasPrefix("http://")),
           pos < data.count
         else { return nil }
         let hcount = Int(data[pos])

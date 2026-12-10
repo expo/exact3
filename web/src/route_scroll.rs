@@ -375,6 +375,40 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let source = select_template(&source, "split-scroll-reader", split && !kinds.is_empty());
     let source = select_template(&source, "split-placement", carry);
     let source = select_template(&source, "split-top", split);
+    let source = select_template(&source, "tx-split", plan.facts.tx_split);
     let indexed = retained || shared_paths(plan, kinds);
     Ok(select_template(&source, "scroll-index", indexed))
+}
+
+pub(crate) fn back_or_select(plan: &Plan) -> bool {
+    use exact_plan::{Opcode, Stdlib};
+    let calls = [
+        Stdlib::Back as u64,
+        Stdlib::Select as u64,
+        Stdlib::Reset as u64,
+    ];
+    plan.actions.iter().any(|action| {
+        exact_plan::bytecode::instructions(plan.code(action.body))
+            .flatten()
+            .any(|i| i.op == Opcode::Call && calls.contains(&i.args[0]))
+    })
+}
+
+pub(crate) fn client(plan: &Plan) -> bool {
+    plan.routes.iter().any(|r| r.tab)
+        || !plan.route_guards.is_empty()
+        || !plan.redirects.is_empty()
+        || plan
+            .resources
+            .iter()
+            .any(|r| plan.type_(r.ty).kind == exact_plan::TypeKind::Record || !r.each.is_empty())
+}
+
+pub(crate) fn scalar_session(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && !crate::routes::expanded(plan)
+        && !plan.handlers.is_empty()
+        && plan.mutations.is_empty()
+        && !crate::admission::clock::enabled(plan)
+        && !crate::resource::slots(plan).is_empty()
 }

@@ -342,6 +342,12 @@
       "description": "Static web pre-render entry paths beyond `/`.",
       "x-ios-impact": "metadata-only"
     },
+    "web_closure_limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4096,
+      "x-ios-impact": "metadata-only"
+    },
     "worlds": {
       "type": "object",
       "propertyNames": {

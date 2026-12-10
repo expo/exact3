@@ -82,18 +82,78 @@ fn query_independent(plan: &Plan) -> bool {
     true
 }
 
-const LIMIT: usize = 64;
+pub(crate) const DEFAULT_LIMIT: usize = 512;
+pub(crate) const MAX_LIMIT: usize = 4096;
+
+pub(crate) fn populate_cold_urls(
+    plan: &Plan,
+    manifest: &serde_json::Value,
+    routes: &mut Vec<(String, String)>,
+    shells: &BTreeSet<String>,
+    table: &mut Vec<u8>,
+) -> Result<(), (exact_diag::Id, String, &'static str)> {
+    let limit = parse_closure_limit(manifest.get("web_closure_limit")).map_err(|why| {
+        (
+            crate::diagnostic::INPUT,
+            why,
+            "Set web_closure_limit to an integer between 1 and 4096",
+        )
+    })?;
+    let mut known = KnownUrls::with_limit(plan, routes, shells, limit);
+    cold_documents(plan, routes, table, &mut known).map_err(|why| {
+        (
+            crate::diagnostic::STATIC,
+            why,
+            "Provide a finite cold URL closure",
+        )
+    })?;
+    entry_documents(plan, manifest.get("web_entries"), routes, table, &mut known).map_err(|why| {
+        (
+            crate::diagnostic::INPUT,
+            why,
+            "Declare canonical web_entries within the cold URL ceiling",
+        )
+    })
+}
+
+pub(crate) fn parse_closure_limit(value: Option<&serde_json::Value>) -> Result<usize, String> {
+    let Some(value) = value else {
+        return Ok(DEFAULT_LIMIT);
+    };
+    let n = value
+        .as_u64()
+        .ok_or_else(|| "web_closure_limit needs a positive integer".to_owned())?;
+    let limit = usize::try_from(n).unwrap_or(usize::MAX);
+    if (1..=MAX_LIMIT).contains(&limit) {
+        Ok(limit)
+    } else {
+        Err(format!(
+            "web_closure_limit must be between 1 and {MAX_LIMIT}"
+        ))
+    }
+}
 
 pub(crate) struct KnownUrls {
     seen: BTreeSet<String>,
     concrete: usize,
+    limit: usize,
 }
 
 impl KnownUrls {
+    #[cfg(test)]
     pub(crate) fn new(
         plan: &Plan,
         documents: &[(String, String)],
         shells: &BTreeSet<String>,
+    ) -> Self {
+        Self::with_limit(plan, documents, shells, DEFAULT_LIMIT)
+    }
+
+    pub(crate) fn with_limit(
+        plan: &Plan,
+        documents: &[(String, String)],
+        shells: &BTreeSet<String>,
+        limit: usize,
     ) -> Self {
         let static_enumerated = crate::static_pages::enumerated_urls(plan)
             .unwrap_or_default()
@@ -108,12 +168,14 @@ impl KnownUrls {
         Self {
             seen: documents.iter().map(|(url, _)| url.clone()).collect(),
             concrete: literal_count,
+            limit,
         }
     }
 
     fn check(&self, count: usize) -> Result<(), String> {
-        (count <= LIMIT).then_some(()).ok_or_else(|| {
-            format!("Cold document URL closure exceeds {LIMIT} URLs; reduce its build-time closure")
+        let limit = self.limit;
+        (count <= limit).then_some(()).ok_or_else(|| {
+            format!("Cold document URL closure exceeds {limit} URLs; reduce its build-time closure")
         })
     }
 
@@ -213,6 +275,40 @@ pub(crate) fn cold_documents(
     Ok(())
 }
 
+/// Apply authored document HTTP statuses onto `routes.json` (or return standalone statuses).
+pub(crate) fn apply_statuses(
+    files: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    mut statuses: std::collections::BTreeMap<String, u16>,
+) -> Result<std::collections::BTreeMap<String, u16>, String> {
+    if !files.contains_key("routes.json") {
+        return Ok(statuses);
+    }
+    if !statuses.is_empty() {
+        if let Some(bytes) = files.get_mut("routes.json") {
+            let mut rows: serde_json::Value =
+                serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+            if let Some(rows) = rows.as_array_mut() {
+                if let Some(status) = statuses.get("404.html") {
+                    rows.push(
+                        serde_json::json!({"notfound":true,"document":"404.html","status":status}),
+                    );
+                }
+                for row in rows {
+                    if row.get("redirect").is_none() {
+                        if let Some(status) = row["document"].as_str().and_then(|f| statuses.get(f))
+                        {
+                            row["status"] = serde_json::json!(status);
+                        }
+                    }
+                }
+            }
+            *bytes = serde_json::to_vec(&rows).unwrap();
+        }
+        statuses.clear();
+    }
+    Ok(statuses)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +387,7 @@ fn authored_notfound_does_not_spend_a_concrete_url() {
             serde_json::json!({
                 "name": "Entry budget",
                 "app": {"id": "dev.exact.entry-budget", "name": "Entry budget"},
+                "web_closure_limit": 64,
                 "web_entries": entries,
             })
             .to_string(),
@@ -347,9 +444,75 @@ fn seeded_cold_entry_declarations_refuse_invalid_urls_and_growth() {
         )
         .is_err());
     }
-    let mut full = (0..64)
-        .map(|i| (format!("/entry-{i}"), format!("{i}.html")))
+    let mut full = (0..DEFAULT_LIMIT)
+        .map(|i| (format!("/entry-{i}"), format!("entry-{i}.html")))
         .collect::<Vec<_>>();
     let mut known = KnownUrls::new(&plan, &full, &BTreeSet::new());
     assert!(entry_documents(&plan, Some(&entries), &mut full, &mut table, &mut known).is_err());
+}
+
+#[test]
+fn seeded_closure_limit_default_512_and_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    let mut links = String::new();
+    for i in 0..70 {
+        links.push_str(&format!(
+            "        link href=\"/items/{i}\"\n          text \"Item {i}\"\n"
+        ));
+    }
+    let src = format!(
+        "routes nav\n  home \"/\" render=build\n  item \"/items/:id\" render=request\ncomponent App\n  view\n    column\n      head title=`Catalog ${{top(nav).url}}`\n      if top(nav).name == \"home\"\n{links}      if top(nav).name == \"item\"\n        text top(nav).params.id\n"
+    );
+    std::fs::write(app.join("app.contract"), src).unwrap();
+
+    // 1. 70-link static catalog builds under the default 512 ceiling.
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Catalog","app":{"id":"dev.exact.catalog70","name":"Catalog"}}"#,
+    )
+    .unwrap();
+    let out_ok = dir.path().join("ok");
+    let ok = crate::build(&crate::Build {
+        app: app.clone(),
+        out: out_ok,
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(ok.exit_code, 0, "{:?}", ok.findings);
+
+    // 2. Explicit web_closure_limit: 5 refuses the 70-link catalog loudly.
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Catalog","app":{"id":"dev.exact.catalog70","name":"Catalog"},"web_closure_limit":5}"#,
+    )
+    .unwrap();
+    let low = crate::build(&crate::Build {
+        app: app.clone(),
+        out: dir.path().join("low"),
+        development: false,
+        fragment: None,
+    });
+    assert_ne!(low.exit_code, 0);
+    assert!(
+        low.findings
+            .iter()
+            .any(|d| d.message.contains("exceeds 5 URLs")),
+        "{:?}",
+        low.findings
+    );
+
+    // 3. Out-of-range or non-integer web_closure_limit refuses with INPUT diagnostic.
+    for bad in [
+        serde_json::json!(0),
+        serde_json::json!(4097),
+        serde_json::json!("bad"),
+    ] {
+        assert!(parse_closure_limit(Some(&bad)).is_err(), "{bad}");
+    }
+    assert_eq!(
+        parse_closure_limit(Some(&serde_json::json!(4096))).unwrap(),
+        4096
+    );
 }

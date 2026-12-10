@@ -547,3 +547,35 @@ fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
     assert!(app.contains("func sceneDidDisconnect(_ scene: UIScene)"));
     assert!(app.contains("func sceneWillEnterForeground(_ scene: UIScene)"));
 }
+
+#[test]
+fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_003() {
+    let loader = include_str!("../swift/ImageLoader.swift");
+    let view = include_str!("../swift/ImageView.swift");
+    let host = include_str!("../swift/ImageHost.swift");
+    let sched = include_str!("../image-pipeline/ImageDecodeScheduler.swift");
+    let disk = include_str!("../image-pipeline/ImageDiskCache.swift");
+    let raster = include_str!("../row-raster/RowRasterHost.swift");
+
+    // D1: bounded concurrent priority decode, viewport priority propagation, redirect refusal & ceiling.
+    assert!(sched.contains("final class ImageDecodeScheduler"));
+    assert!(sched.contains("attributes: .concurrent"));
+    assert!(sched.contains("enum ImagePriority: Int"));
+    assert!(sched.contains("willPerformHTTPRedirection"));
+    assert!(sched.contains("completionHandler(nil)"));
+    assert!(sched.contains("body-ceiling"));
+    assert!(host.contains("view.setImagePriority("));
+    assert!(view.contains("func setImagePriority("));
+
+    // D2: true LRU touch-on-hit, memory warning purge, RowRasterHost coordination, self-describing .exic disk cache.
+    assert!(loader.contains("touch(cacheKey)"));
+    assert!(loader.contains("didReceiveMemoryWarningNotification"));
+    assert!(loader.contains("func setDecodedLimit("));
+    assert!(loader.contains("func trimDecodedCache("));
+    assert!(raster.contains("coordinateImageDecodedBudget("));
+    assert!(raster.contains("trimImageDecodedCache("));
+    assert!(disk.contains("EXIC"));
+    assert!(disk.contains("mustRevalidate"));
+    assert!(disk.contains("staleWhileRevalidate"));
+    assert!(disk.contains("If-None-Match"));
+}

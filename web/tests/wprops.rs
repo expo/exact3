@@ -494,10 +494,8 @@ fn viewport_fit_publishes_safe_area_environment_lengths() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
     assert_eq!(html.matches("viewport-fit=cover").count(), 1);
-    for edge in ["top", "right", "bottom", "left"] {
-        assert!(
-            html.contains(&format!("padding-{edge}:env(safe-area-inset-{edge})")),
-            "{html}"
-        );
-    }
+    assert!(
+        html.contains("padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);"),
+        "{html}"
+    );
 }

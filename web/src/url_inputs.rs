@@ -5,7 +5,8 @@ use std::{
 
 use crate::plan::Plan;
 use exact_diag::Diagnostic;
-use exact_plan::{bytes::Reader, ArmsId, Code, NodesId, Opcode, Operand, RegionKind, Stdlib};
+use exact_plan::bytecode::{instructions, Instruction};
+use exact_plan::{ArmsId, Code, NodesId, Opcode, Operand, RegionKind, Stdlib, TypeKind, TypesId};
 
 use crate::{
     diagnostic::{refusal, STATIC},
@@ -57,190 +58,494 @@ fn reject(input: &str, site: Option<usize>, map: &contract::SourceMap, app: &Pat
     d
 }
 
-/// Whether `code` (evaluated inside enclosing arm `arm`, if any) reads a URL query or
-/// fragment input. Uses the enclosing region subject when `LoadBound` / `LoadItem` is
-/// followed by `Field` so reading field 2 of a non-`Entry` record (like `article.summary`
-/// in `match currentArticle { case some(a) ... }`) is never mistaken for `Entry.url`!
-pub(crate) fn reads_in(
-    plan: &Plan,
-    code: Code,
-    arm: Option<ArmsId>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AbsTy {
+    Known(TypesId),
+    OptKnown(TypesId),
+    NonEntry,
+    Unknown,
+}
+
+fn join_ty(a: AbsTy, b: AbsTy) -> AbsTy {
+    if a == b {
+        a
+    } else {
+        AbsTy::Unknown
+    }
+}
+
+struct Analyzer<'a, 'b> {
+    plan: &'a Plan<'b>,
+    entry_types: BTreeSet<u32>,
+    unique_entry: Option<TypesId>,
+    location_fields: BTreeMap<u16, &'static str>,
     query_snapshot: bool,
-) -> Option<&'static str> {
-    let mut pending = vec![code];
-    let mut visited = BTreeSet::new();
-    let entry_types: BTreeSet<u32> = plan
-        .types
-        .iter()
-        .enumerate()
-        .filter(|(_, ty)| plan.str(ty.name) == "Entry")
-        .map(|(index, _)| index as u32)
-        .collect();
-    let mut location_fields = BTreeMap::new();
-    for ty in plan.types.iter().filter(|ty| plan.str(ty.name) == "Entry") {
-        for (index, field) in ty.fields.iter().enumerate() {
-            match plan.str(plan.fields[field.0 as usize].name) {
-                "fragment" => {
-                    location_fields.insert(index as u16, "fragment");
+    pending: Vec<(Code, Option<ArmsId>)>,
+}
+
+impl<'a, 'b> Analyzer<'a, 'b> {
+    fn new(plan: &'a Plan<'b>, query_snapshot: bool) -> Self {
+        let entry_types: BTreeSet<u32> = plan
+            .types
+            .iter()
+            .enumerate()
+            .filter(|(_, ty)| plan.str(ty.name) == "Entry")
+            .map(|(index, _)| index as u32)
+            .collect();
+        let unique_entry =
+            (entry_types.len() == 1).then(|| TypesId(*entry_types.iter().next().unwrap()));
+        let mut location_fields = BTreeMap::new();
+        for ty in plan.types.iter().filter(|ty| plan.str(ty.name) == "Entry") {
+            for (index, field) in ty.fields.iter().enumerate() {
+                match plan.str(plan.fields[field.0 as usize].name) {
+                    "fragment" => {
+                        location_fields.insert(index as u16, "fragment");
+                    }
+                    "url" if !query_snapshot => {
+                        location_fields.insert(index as u16, "url");
+                    }
+                    _ => {}
                 }
-                "url" if !query_snapshot => {
-                    location_fields.insert(index as u16, "url");
-                }
-                _ => {}
             }
         }
-    }
-    let mut location_field = false;
-    while let Some(code) = pending.pop() {
-        if !visited.insert((code.offset, code.len)) {
-            continue;
+        Self {
+            plan,
+            entry_types,
+            unique_entry,
+            location_fields,
+            query_snapshot,
+            pending: Vec::new(),
         }
-        let mut reader = Reader::new(plan.code(code));
-        let mut prev_entry = false;
-        let mut prev_non_entry = false;
-        // The compiler validates code; operand boundaries come from the plan table.
-        while !reader.is_empty() {
-            let op =
-                Opcode::from_wire(reader.u8().expect("Validated opcode")).expect("Known opcode");
-            let mut next_entry = false;
-            let mut next_non_entry = false;
-            for operand in op.operands() {
-                match operand {
-                    Operand::U8 | Operand::Enum(_) => {
-                        let value = reader.u8().expect("Validated byte operand");
-                        if op == Opcode::Call {
-                            match Stdlib::from_wire(value) {
-                                Some(Stdlib::SearchParam) if !query_snapshot => {
-                                    return Some("query")
-                                }
-                                Some(Stdlib::Fragment) => return Some("fragment"),
-                                Some(Stdlib::Top) => next_entry = true,
-                                Some(Stdlib::First | Stdlib::At) => {
-                                    // `First`/`At` on a list of non-Entry records yields a non-Entry value.
-                                    next_non_entry = prev_non_entry;
-                                }
-                                _ => {}
+    }
+
+    fn resolve_frame(&mut self, arm: Option<ArmsId>, depth: u64, expected: RegionKind) -> AbsTy {
+        let mut row = arm;
+        for _ in 0..depth {
+            row = row.and_then(|arm| {
+                crate::projection::enclosing_region_arm(
+                    self.plan,
+                    self.plan.region(self.plan.arm(arm).region),
+                )
+            });
+        }
+        let Some(region) = row
+            .map(|arm| self.plan.region(self.plan.arm(arm).region))
+            .filter(|region| region.kind == expected)
+        else {
+            return AbsTy::Unknown;
+        };
+        let outer = crate::projection::enclosing_region_arm(self.plan, region);
+        let subject_ty = self.infer_code(region.subject, outer);
+        match subject_ty {
+            AbsTy::Known(ty) => {
+                let row = self.plan.type_(ty);
+                let ok = match expected {
+                    RegionKind::Each => row.kind == TypeKind::List,
+                    RegionKind::Match => row.kind == TypeKind::Option,
+                    _ => false,
+                };
+                if ok {
+                    row.elem.map_or(AbsTy::Unknown, AbsTy::Known)
+                } else {
+                    AbsTy::Unknown
+                }
+            }
+            AbsTy::OptKnown(ty) if expected == RegionKind::Match => AbsTy::Known(ty),
+            _ => AbsTy::Unknown,
+        }
+    }
+
+    fn infer_code(&mut self, code: Code, arm: Option<ArmsId>) -> AbsTy {
+        let Ok(insns) = instructions(self.plan.code(code)).collect::<Result<Vec<_>, _>>() else {
+            return AbsTy::Unknown;
+        };
+        let pc_map: BTreeMap<usize, usize> = insns
+            .iter()
+            .enumerate()
+            .map(|(i, ins)| (ins.pc, i))
+            .collect();
+        self.analyze_range(&insns, &pc_map, 0, insns.len(), &[], arm, false)
+            .unwrap_or(AbsTy::Unknown)
+    }
+
+    fn analyze_body(&mut self, code: Code, arm: Option<ArmsId>) -> Result<(), &'static str> {
+        let Ok(insns) = instructions(self.plan.code(code)).collect::<Result<Vec<_>, _>>() else {
+            return Err("query or fragment");
+        };
+        let pc_map: BTreeMap<usize, usize> = insns
+            .iter()
+            .enumerate()
+            .map(|(i, ins)| (ins.pc, i))
+            .collect();
+        self.analyze_range(&insns, &pc_map, 0, insns.len(), &[], arm, true)?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn analyze_range(
+        &mut self,
+        insns: &[Instruction],
+        pc_map: &BTreeMap<usize, usize>,
+        start: usize,
+        end: usize,
+        init_locals: &[AbsTy],
+        arm: Option<ArmsId>,
+        check_reads: bool,
+    ) -> Result<AbsTy, &'static str> {
+        if start >= end {
+            return Ok(AbsTy::Unknown);
+        }
+        let len = end - start;
+        let mut states: Vec<Option<(Vec<AbsTy>, Vec<AbsTy>)>> = vec![None; len];
+        states[0] = Some((Vec::new(), init_locals.to_vec()));
+        let mut worklist = vec![start];
+        let mut result: Option<AbsTy> = None;
+
+        let join_edge = |states: &mut Vec<Option<(Vec<AbsTy>, Vec<AbsTy>)>>,
+                         worklist: &mut Vec<usize>,
+                         target: usize,
+                         in_stack: Vec<AbsTy>,
+                         in_locals: Vec<AbsTy>| {
+            if target < start || target >= end {
+                return;
+            }
+            let slot = &mut states[target - start];
+            match slot {
+                None => {
+                    *slot = Some((in_stack, in_locals));
+                    worklist.push(target);
+                }
+                Some((cur_stack, cur_locals)) => {
+                    let mut changed = false;
+                    if cur_stack.len() != in_stack.len() {
+                        for v in cur_stack.iter_mut() {
+                            if *v != AbsTy::Unknown {
+                                *v = AbsTy::Unknown;
+                                changed = true;
+                            }
+                        }
+                    } else {
+                        for (c, i) in cur_stack.iter_mut().zip(in_stack.iter()) {
+                            let merged = join_ty(*c, *i);
+                            if *c != merged {
+                                *c = merged;
+                                changed = true;
                             }
                         }
                     }
-                    Operand::U16 => {
-                        let value = reader.u16().expect("Validated short operand");
-                        match op {
-                            Opcode::LoadBound | Opcode::LoadItem => {
-                                if let Some(is_entry) =
-                                    bound_is_entry(plan, arm, value, &entry_types)
+                    if cur_locals.len() != in_locals.len() {
+                        for v in cur_locals.iter_mut() {
+                            if *v != AbsTy::Unknown {
+                                *v = AbsTy::Unknown;
+                                changed = true;
+                            }
+                        }
+                    } else {
+                        for (c, i) in cur_locals.iter_mut().zip(in_locals.iter()) {
+                            let merged = join_ty(*c, *i);
+                            if *c != merged {
+                                *c = merged;
+                                changed = true;
+                            }
+                        }
+                    }
+                    if changed {
+                        worklist.push(target);
+                    }
+                }
+            }
+        };
+
+        while let Some(idx) = worklist.pop() {
+            let (mut stack, mut locals) = states[idx - start].clone().unwrap();
+            let ins = insns[idx];
+            let a0 = ins.args[0];
+            let mut fallthrough = Some(idx + 1);
+
+            match ins.op {
+                Opcode::Number
+                | Opcode::Bool
+                | Opcode::Str
+                | Opcode::None
+                | Opcode::Unit
+                | Opcode::LoadIndex
+                | Opcode::PendingResource
+                | Opcode::PendingMutation
+                | Opcode::FailedResource
+                | Opcode::FailedMutation
+                | Opcode::CurrentResource
+                | Opcode::FailureResource
+                | Opcode::FailureMutation => stack.push(AbsTy::NonEntry),
+                Opcode::Some => {
+                    let v = stack.pop().unwrap_or(AbsTy::Unknown);
+                    stack.push(match v {
+                        AbsTy::Known(t) => AbsTy::OptKnown(t),
+                        AbsTy::NonEntry => AbsTy::NonEntry,
+                        _ => AbsTy::Unknown,
+                    });
+                }
+                Opcode::Unwrap => {
+                    let v = stack.pop().unwrap_or(AbsTy::Unknown);
+                    stack.push(match v {
+                        AbsTy::OptKnown(t) => AbsTy::Known(t),
+                        AbsTy::Known(t) if self.plan.type_(t).kind == TypeKind::Option => {
+                            self.plan.type_(t).elem.map_or(AbsTy::Unknown, AbsTy::Known)
+                        }
+                        AbsTy::NonEntry => AbsTy::NonEntry,
+                        _ => AbsTy::Unknown,
+                    });
+                }
+                Opcode::LoadSlot => stack.push(AbsTy::Known(self.plan.slots[a0 as usize].ty)),
+                Opcode::LoadDerive => {
+                    let derive = &self.plan.derives[a0 as usize];
+                    if check_reads {
+                        self.pending.push((derive.body, derive.owner));
+                    }
+                    stack.push(AbsTy::Known(derive.ty));
+                }
+                Opcode::LoadResource => {
+                    stack.push(AbsTy::Known(self.plan.resources[a0 as usize].ty));
+                }
+                Opcode::LoadItem => {
+                    let ty = self.resolve_frame(arm, a0, RegionKind::Each);
+                    stack.push(ty);
+                }
+                Opcode::LoadBound => {
+                    let ty = self.resolve_frame(arm, a0, RegionKind::Match);
+                    stack.push(ty);
+                }
+                Opcode::LoadParam => stack.push(AbsTy::Unknown),
+                Opcode::Record => {
+                    let ty = TypesId(a0 as u32);
+                    let count = self.plan.type_(ty).fields.len as usize;
+                    for _ in 0..count {
+                        stack.pop();
+                    }
+                    stack.push(AbsTy::Known(ty));
+                }
+                Opcode::List => {
+                    for _ in 0..(a0 as usize) {
+                        stack.pop();
+                    }
+                    stack.push(AbsTy::NonEntry);
+                }
+                Opcode::NativeProps => {
+                    for _ in 0..(a0 as usize * 2) {
+                        stack.pop();
+                    }
+                    stack.push(AbsTy::NonEntry);
+                }
+                Opcode::Field => {
+                    let field_idx = a0 as u16;
+                    let recv = stack.pop().unwrap_or(AbsTy::Unknown);
+                    match recv {
+                        AbsTy::Known(ty) if self.entry_types.contains(&ty.0) => {
+                            let row = self.plan.type_(ty);
+                            if let Some(field_id) = row.fields.iter().nth(field_idx as usize) {
+                                let field = &self.plan.fields[field_id.0 as usize];
+                                if check_reads && self.plan.router.is_some() {
+                                    match self.plan.str(field.name) {
+                                        "fragment" => return Err("fragment"),
+                                        "url" if !self.query_snapshot => return Err("url"),
+                                        _ => {}
+                                    }
+                                }
+                                stack.push(AbsTy::Known(field.ty));
+                            } else {
+                                if check_reads
+                                    && self.plan.router.is_some()
+                                    && self.location_fields.contains_key(&field_idx)
                                 {
-                                    next_entry = is_entry;
-                                    next_non_entry = !is_entry;
+                                    return Err("query or fragment");
                                 }
+                                stack.push(AbsTy::Unknown);
                             }
-                            Opcode::Field => {
-                                if let Some(&field) = location_fields.get(&value) {
-                                    if plan.router.is_some() && prev_entry {
-                                        return Some(field);
-                                    }
-                                    if !prev_non_entry {
-                                        location_field = true;
-                                    }
-                                }
-                            }
-                            _ => {}
                         }
-                    }
-                    Operand::F64 => {
-                        reader.f64().expect("Validated number operand");
-                    }
-                    Operand::U32 | Operand::Str | Operand::Idx(_) => {
-                        let value = reader.u32().expect("Validated index operand");
-                        match op {
-                            Opcode::LoadDerive => {
-                                let derive = &plan.derives[value as usize];
-                                // Avoid re-traversing `@data_*` constant derives: they only construct
-                                // literal static data and never read URL query/fragment fields.
-                                if !plan.str(derive.name).starts_with("@data_") {
-                                    pending.push(derive.body);
-                                }
-                                next_entry = entry_types.contains(&derive.ty.0);
-                                next_non_entry = !next_entry;
+                        AbsTy::Known(ty) => {
+                            let row = self.plan.type_(ty);
+                            if let Some(field_id) = row.fields.iter().nth(field_idx as usize) {
+                                stack.push(AbsTy::Known(self.plan.fields[field_id.0 as usize].ty));
+                            } else {
+                                stack.push(AbsTy::Unknown);
                             }
-                            Opcode::LoadSlot => {
-                                next_entry = entry_types.contains(&plan.slots[value as usize].ty.0);
-                                next_non_entry =
-                                    !next_entry && plan.router.is_none_or(|r| r.0 != value);
+                        }
+                        AbsTy::NonEntry | AbsTy::Unknown | AbsTy::OptKnown(_) => {
+                            if check_reads
+                                && self.plan.router.is_some()
+                                && self.location_fields.contains_key(&field_idx)
+                            {
+                                return Err("query or fragment");
                             }
-                            _ => {}
+                            stack.push(AbsTy::Unknown);
                         }
                     }
                 }
-            }
-            prev_entry = next_entry;
-            prev_non_entry = next_non_entry;
-        }
-    }
-    // Field operands carry positions rather than record identities. In a routed
-    // plan, these positions may expose URL inputs through an alias or list item.
-    (plan.router.is_some() && location_field).then_some("query or fragment")
-}
-
-/// Determine whether the region frame at `depth` from `arm` binds an `Entry` value (`Some(true)`)
-/// or a provably non-`Entry` record/scalar (`Some(false)`), or `None` if unknown.
-fn bound_is_entry(
-    plan: &Plan,
-    mut arm: Option<ArmsId>,
-    depth: u16,
-    entry_types: &BTreeSet<u32>,
-) -> Option<bool> {
-    for _ in 0..depth {
-        let region = plan.region(plan.arm(arm?).region);
-        arm = crate::projection::enclosing_region_arm(plan, region);
-    }
-    let region = plan.region(plan.arm(arm?).region);
-    let subject_ty = subject_type(plan, region.subject)?;
-    let row = plan.type_(subject_ty);
-    let elem = match (region.kind, row.elem) {
-        (RegionKind::Match | RegionKind::Each, Some(elem)) => elem,
-        _ => return None,
-    };
-    Some(entry_types.contains(&elem.0))
-}
-
-fn subject_type(plan: &Plan, code: Code) -> Option<exact_plan::TypesId> {
-    let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(code))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    let [first, end] = ops.as_slice() else {
-        // Also recognize `articles.find(...)` / `list.filter(...).first()` where a
-        // `Call(First)` operates on a list of non-`Entry` records loaded by `LoadDerive` /
-        // `LoadSlot` / `LoadResource` (e.g. `derive article = articles.find(...)`).
-        if let Some(last) = ops.iter().rev().nth(1) {
-            if last.op == Opcode::Call && last.args[0] == Stdlib::First as u64 {
-                if let Some(first) = ops.first() {
-                    if let Some(list_ty) = match first.op {
-                        Opcode::LoadDerive => Some(plan.derives[first.args[0] as usize].ty),
-                        Opcode::LoadSlot => Some(plan.slots[first.args[0] as usize].ty),
-                        Opcode::LoadResource => Some(plan.resources[first.args[0] as usize].ty),
-                        _ => None,
-                    } {
-                        if let Some(elem) = plan.type_(list_ty).elem {
-                            // `First(List<T>)` produces `Option<T>`. Return `list_ty` since
-                            // `bound_is_entry` inspects `row.elem` for `Match | Each`.
-                            let _ = elem;
-                            return Some(list_ty);
+                Opcode::Add
+                | Opcode::Sub
+                | Opcode::Mul
+                | Opcode::Div
+                | Opcode::Rem
+                | Opcode::Eq
+                | Opcode::Ne
+                | Opcode::Lt
+                | Opcode::Le
+                | Opcode::Gt
+                | Opcode::Ge
+                | Opcode::Concat => {
+                    stack.pop();
+                    stack.pop();
+                    stack.push(AbsTy::NonEntry);
+                }
+                Opcode::Neg | Opcode::Not => {
+                    stack.pop();
+                    stack.push(AbsTy::NonEntry);
+                }
+                Opcode::Pop | Opcode::StoreSlot => {
+                    stack.pop();
+                }
+                Opcode::BindLocal => {
+                    locals.push(stack.pop().unwrap_or(AbsTy::Unknown));
+                }
+                Opcode::LoadLocal => {
+                    stack.push(locals.get(a0 as usize).copied().unwrap_or(AbsTy::Unknown));
+                }
+                Opcode::DropLocal => {
+                    locals.pop();
+                }
+                Opcode::Command => {
+                    for _ in 0..(ins.args[1] as usize) {
+                        stack.pop();
+                    }
+                }
+                Opcode::Send => {
+                    for _ in 0..(ins.args[2] as usize) {
+                        stack.pop();
+                    }
+                }
+                Opcode::Refresh => {}
+                Opcode::Return => {
+                    let top = stack.pop().unwrap_or(AbsTy::Unknown);
+                    result = Some(result.map_or(top, |prev| join_ty(prev, top)));
+                    fallthrough = None;
+                }
+                Opcode::Jump => {
+                    if let Some(&target) = pc_map.get(&(a0 as usize)) {
+                        join_edge(&mut states, &mut worklist, target, stack, locals);
+                    }
+                    continue;
+                }
+                Opcode::JumpIfFalse => {
+                    stack.pop();
+                    if let Some(&target) = pc_map.get(&(a0 as usize)) {
+                        join_edge(
+                            &mut states,
+                            &mut worklist,
+                            target,
+                            stack.clone(),
+                            locals.clone(),
+                        );
+                    }
+                }
+                Opcode::JumpIfNone => {
+                    if let Some(&target) = pc_map.get(&(a0 as usize)) {
+                        join_edge(
+                            &mut states,
+                            &mut worklist,
+                            target,
+                            stack.clone(),
+                            locals.clone(),
+                        );
+                    }
+                }
+                Opcode::Map | Opcode::Filter => {
+                    let list_ty = stack.pop().unwrap_or(AbsTy::Unknown);
+                    let item_ty = match list_ty {
+                        AbsTy::Known(t) if self.plan.type_(t).kind == TypeKind::List => {
+                            self.plan.type_(t).elem.map_or(AbsTy::Unknown, AbsTy::Known)
+                        }
+                        _ => AbsTy::Unknown,
+                    };
+                    let cb_end = pc_map.get(&(a0 as usize)).copied().unwrap_or(end);
+                    let mut cb_locals = locals.clone();
+                    cb_locals.push(item_ty);
+                    cb_locals.push(AbsTy::NonEntry);
+                    self.analyze_range(
+                        insns,
+                        pc_map,
+                        idx + 1,
+                        cb_end,
+                        &cb_locals,
+                        arm,
+                        check_reads,
+                    )?;
+                    stack.push(if ins.op == Opcode::Filter {
+                        list_ty
+                    } else {
+                        AbsTy::Unknown
+                    });
+                    fallthrough = Some(cb_end);
+                }
+                Opcode::Call => {
+                    let Some(f) = Stdlib::from_wire(a0 as u8) else {
+                        if check_reads {
+                            return Err("query or fragment");
+                        }
+                        stack.push(AbsTy::Unknown);
+                        continue;
+                    };
+                    if check_reads {
+                        match f {
+                            Stdlib::SearchParam if !self.query_snapshot => return Err("query"),
+                            Stdlib::Fragment => return Err("fragment"),
+                            _ => {}
                         }
                     }
+                    let arity = f.arity();
+                    let arg0 = if arity > 0 && stack.len() >= arity {
+                        stack[stack.len() - arity]
+                    } else {
+                        AbsTy::Unknown
+                    };
+                    for _ in 0..arity {
+                        stack.pop();
+                    }
+                    let ret = match f {
+                        Stdlib::Top => self.unique_entry.map_or(AbsTy::Unknown, AbsTy::Known),
+                        Stdlib::First | Stdlib::At => match arg0 {
+                            AbsTy::Known(t) if self.plan.type_(t).kind == TypeKind::List => self
+                                .plan
+                                .type_(t)
+                                .elem
+                                .map_or(AbsTy::Unknown, AbsTy::OptKnown),
+                            _ => AbsTy::Unknown,
+                        },
+                        Stdlib::Slice | Stdlib::Concat | Stdlib::SortBy => match arg0 {
+                            AbsTy::Known(t) if self.plan.type_(t).kind == TypeKind::List => {
+                                AbsTy::Known(t)
+                            }
+                            _ => AbsTy::Unknown,
+                        },
+                        Stdlib::Stack
+                        | Stdlib::Flat
+                        | Stdlib::SharedFiles
+                        | Stdlib::Map
+                        | Stdlib::Filter => AbsTy::Unknown,
+                        _ => AbsTy::NonEntry,
+                    };
+                    stack.push(ret);
+                }
+            }
+
+            if let Some(next) = fallthrough {
+                if next < end {
+                    join_edge(&mut states, &mut worklist, next, stack, locals);
+                } else if let Some(top) = stack.last().copied() {
+                    result = Some(result.map_or(top, |prev| join_ty(prev, top)));
                 }
             }
         }
-        return None;
-    };
-    if end.op != Opcode::Return {
-        return None;
-    }
-    match first.op {
-        Opcode::LoadDerive => Some(plan.derives[first.args[0] as usize].ty),
-        Opcode::LoadSlot => Some(plan.slots[first.args[0] as usize].ty),
-        Opcode::LoadResource => Some(plan.resources[first.args[0] as usize].ty),
-        _ => None,
+
+        Ok(result.unwrap_or(AbsTy::Unknown))
     }
 }
 
@@ -248,12 +553,32 @@ pub(crate) fn reads(plan: &Plan, code: Code, query_snapshot: bool) -> Option<&'s
     reads_in(plan, code, None, query_snapshot)
 }
 
+pub(crate) fn reads_in(
+    plan: &Plan,
+    code: Code,
+    arm: Option<ArmsId>,
+    query_snapshot: bool,
+) -> Option<&'static str> {
+    let mut analyzer = Analyzer::new(plan, query_snapshot);
+    analyzer.pending.push((code, arm));
+    let mut visited = BTreeSet::new();
+    while let Some((body, body_arm)) = analyzer.pending.pop() {
+        if !visited.insert((body.offset, body.len, body_arm)) {
+            continue;
+        }
+        if let Err(input) = analyzer.analyze_body(body, body_arm) {
+            return Some(input);
+        }
+    }
+    None
+}
+
 pub(crate) fn needed(plan: &Plan) -> bool {
     plan.nodes.iter().enumerate().any(|(site, node)| {
         let arm = crate::projection::enclosing_arm(plan, NodesId(site as u32));
         node.bindings
             .iter()
-            .any(|id| reads_in(plan, plan.binding(id).expr, arm, false).is_some())
+            .any(|b| reads_in(plan, plan.binding(b).expr, arm, false).is_some())
     }) || plan.regions.iter().any(|r| {
         let arm = crate::projection::enclosing_region_arm(plan, r);
         [r.subject, r.key]
@@ -287,7 +612,7 @@ fn shared_href(plan: &Plan, expression: Code, arm: Option<ArmsId>) -> bool {
         if !visited.insert((code.offset, code.len, arm)) {
             continue;
         }
-        for op in exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap) {
+        for op in instructions(plan.code(code)).map(Result::unwrap) {
             let id = op.args[0];
             match op.op {
                 Opcode::LoadSlot if plan.router.is_some_and(|slot| u64::from(slot.0) == id) => {

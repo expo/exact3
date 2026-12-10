@@ -289,7 +289,7 @@ pub(crate) fn written_text(plan: &crate::plan::Plan, node: &exact_plan::NodesRow
 /// Whether the page has a control that only the turn runtime can write.
 pub(crate) fn discrete_control(plan: &crate::plan::Plan) -> bool {
     plan.view_nodes().any(|(site, node)| {
-        crate::regions::included(plan, node.parent, node.arm)
+        (plan.facts.tx_split || crate::regions::included(plan, node.parent, node.arm))
             && (needs_control(plan, site, &node) || turned_textarea(plan, &node))
     })
 }
@@ -308,7 +308,7 @@ fn turned_textarea(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
 pub(crate) fn controlled(plan: &crate::plan::Plan) -> bool {
     *plan.facts.controlled.get_or_init(|| {
         plan.view_nodes().any(|(site, node)| {
-            crate::regions::included(plan, node.parent, node.arm)
+            (plan.facts.tx_split || crate::regions::included(plan, node.parent, node.arm))
                 && (needs_control(plan, site, &node)
                     || written_text(plan, &node)
                     || turned_textarea(plan, &node))
@@ -437,8 +437,20 @@ pub(crate) fn runtime(
             }) || b.id == PropId::Inert as u16 && crate::routes::joined(plan))
     });
     if presence {
-        let from = "if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);";
-        hook(html,from,"if(value===null)node.removeAttribute(name);else if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);","boolean projection")?;
+        let fresh_from =
+            "if(fresh||node.getAttribute(name)!==String(value))node.setAttribute(name,value);";
+        let (from, to) = if html.contains(fresh_from) {
+            (
+                fresh_from,
+                "if(value===null)node.removeAttribute(name);else if(fresh||node.getAttribute(name)!==String(value))node.setAttribute(name,value);",
+            )
+        } else {
+            (
+                "if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);",
+                "if(value===null)node.removeAttribute(name);else if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);",
+            )
+        };
+        hook(html, from, to, "boolean projection")?;
     }
     Ok(prefix)
 }

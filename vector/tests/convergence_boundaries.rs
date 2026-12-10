@@ -99,35 +99,37 @@ fn check_root_painter_allowlist(meta: &serde_json::Value) -> Result<(), String> 
     for &member_id in &workspace_members {
         let member_name = id_to_name.get(member_id).copied().unwrap_or(member_id);
         if !TEXTFLOW_ALLOWLIST.contains(&member_name) {
-            if let Some(direct) = normal_edges.get(member_id) {
-                for &dep_id in direct {
-                    if id_to_name.get(dep_id).copied() == Some("exact-textflow") {
-                        return Err(format!("{member_name} has a direct normal dependency on exact-textflow"));
+            for legacy in ["exact-textflow", "exact-svg-filter"] {
+                if let Some(direct) = normal_edges.get(member_id) {
+                    for &dep_id in direct {
+                        if id_to_name.get(dep_id).copied() == Some(legacy) {
+                            return Err(format!("{member_name} has a direct normal dependency on {legacy}"));
+                        }
                     }
                 }
-            }
-            // Verify member cannot reach exact-textflow along resolved normal edges
-            // without passing through exact-kernel.
-            let mut tf_seen = BTreeSet::new();
-            let mut tf_queue = VecDeque::new();
-            if let Some(direct) = normal_edges.get(member_id) {
-                for &d in direct {
-                    if id_to_name.get(d).copied() != Some("exact-kernel") && tf_seen.insert(d) {
-                        tf_queue.push_back(d);
+                // Verify member cannot reach legacy textflow/svg-filter along resolved normal edges
+                // without passing through exact-kernel.
+                let mut tf_seen = BTreeSet::new();
+                let mut tf_queue = VecDeque::new();
+                if let Some(direct) = normal_edges.get(member_id) {
+                    for &d in direct {
+                        if id_to_name.get(d).copied() != Some("exact-kernel") && tf_seen.insert(d) {
+                            tf_queue.push_back(d);
+                        }
                     }
                 }
-            }
-            while let Some(curr) = tf_queue.pop_front() {
-                let curr_name = id_to_name.get(curr).copied().unwrap_or(curr);
-                if curr_name == "exact-textflow" {
-                    return Err(format!(
-                        "{member_name} reaches exact-textflow along resolved normal deps outside exact-kernel"
-                    ));
-                }
-                if let Some(nexts) = normal_edges.get(curr) {
-                    for &n in nexts {
-                        if id_to_name.get(n).copied() != Some("exact-kernel") && tf_seen.insert(n) {
-                            tf_queue.push_back(n);
+                while let Some(curr) = tf_queue.pop_front() {
+                    let curr_name = id_to_name.get(curr).copied().unwrap_or(curr);
+                    if curr_name == legacy {
+                        return Err(format!(
+                            "{member_name} reaches {legacy} along resolved normal deps outside exact-kernel"
+                        ));
+                    }
+                    if let Some(nexts) = normal_edges.get(curr) {
+                        for &n in nexts {
+                            if id_to_name.get(n).copied() != Some("exact-kernel") && tf_seen.insert(n) {
+                                tf_queue.push_back(n);
+                            }
                         }
                     }
                 }
@@ -288,4 +290,21 @@ fn seeded_boundary_violations_are_refused() {
         }
     });
     assert!(check_root_painter_allowlist(&kernel_only_textflow).is_ok());
+
+    // Seed (e): any non-exact-kernel crate (e.g. exact-kernel-style) reaching exact-svg-filter
+    // outside exact-kernel is refused, while exact-kernel -> exact-svg-filter is admitted.
+    let style_svg_filter = serde_json::json!({
+        "packages": [
+            {"id": "style#0.1.0", "name": "exact-kernel-style"},
+            {"id": "sf#0.1.0", "name": "exact-svg-filter"}
+        ],
+        "workspace_members": ["style#0.1.0", "sf#0.1.0"],
+        "resolve": {
+            "nodes": [
+                {"id": "style#0.1.0", "deps": [{"pkg": "sf#0.1.0", "dep_kinds": [{"kind": null}]}]},
+                {"id": "sf#0.1.0", "deps": []}
+            ]
+        }
+    });
+    assert!(check_root_painter_allowlist(&style_svg_filter).is_err());
 }

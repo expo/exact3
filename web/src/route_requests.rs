@@ -456,6 +456,7 @@ pub(crate) fn startup_activation(
     restore_controls: bool,
     cold_press: bool,
     guards: bool,
+    cold_patch: bool,
     controls: &crate::control::Hooks,
 ) {
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -494,7 +495,11 @@ pub(crate) fn startup_activation(
     if scroll {
         js.push_str("startupScroll=startupScroll?.();");
     }
-    js.push_str("adopt(r,view());adoption=undefined;");
+    if cold_patch {
+        js.push_str("adoption=undefined;");
+    } else {
+        js.push_str("adopt(r,view());adoption=undefined;");
+    }
     let early = controls.activates_early() || cold_press;
     if early && development {
         js.push_str("if(globalThis.exactSessionCold){");
@@ -504,6 +509,9 @@ pub(crate) fn startup_activation(
         js.push_str("if(globalThis.exactSessionCold)return;");
     }
     js.push_str("cold=startupBoundary();");
+    if cold_patch {
+        js.push_str("coldPatch=true;try{");
+    }
     if controls.ordinary {
         js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
         if early {
@@ -525,6 +533,9 @@ pub(crate) fn startup_activation(
         if restore_controls {
             js.push_str("if(controlRestored)controlSnapshot();");
         }
+    }
+    if cold_patch {
+        js.push_str("}finally{coldPatch=false;}");
     }
     js.push_str("}finally{cold=null;");
     if scroll {

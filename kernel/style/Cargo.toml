@@ -17,7 +17,6 @@ exact-color = { path = "../../color" }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 exact-schema = { path = "../schema" }
-exact-svg-filter = { path = "../../svg-filter" }
 exact-svg-parse = { path = "../../svg-parse" }
 
 [build-dependencies]

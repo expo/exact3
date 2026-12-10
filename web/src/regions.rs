@@ -55,6 +55,15 @@ pub(crate) struct Document {
     pub early_controls: bool,
 }
 
+impl Document {
+    pub(crate) fn remap_ranges(&mut self, map: &impl Fn(usize) -> usize) {
+        self.view = map(self.view.start)..map(self.view.end);
+        for edit in &mut self.edits {
+            edit.range = map(edit.range.start)..map(edit.range.end);
+        }
+    }
+}
+
 pub(crate) struct Draft {
     name: String,
     arms: BTreeMap<u32, usize>,
@@ -377,7 +386,7 @@ fn navigate_handlers<'a>(
         .filter(|h| h.event == exact_plan::EventKind::Navigate)
 }
 
-pub(super) fn forwards_link(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+pub(crate) fn forwards_link(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
     crate::expr::navigation_hints(
         &Plan::new(plan),
         plan.action(handler.action).body,
@@ -688,6 +697,39 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
         }
     }
     codes
+}
+
+pub(crate) fn guarded_frames_pub(plan: &Plan) -> bool {
+    guarded_frames(plan)
+}
+
+pub(crate) fn has_multi_route_guards(plan: &Plan) -> bool {
+    let guards = name_guards(plan);
+    guards.by_name.len() >= 2 || guards.indexed.len() + guards.other.len() >= 2
+}
+
+pub(crate) fn route_guard_regions(plan: &Plan) -> Vec<u32> {
+    let guards = name_guards(plan);
+    guards
+        .indexed
+        .iter()
+        .copied()
+        .chain(guards.other.iter().copied())
+        .collect()
+}
+
+pub(crate) fn sri_of(path: &str) -> String {
+    cold::sri(path)
+}
+
+pub(crate) fn import_map_markup(integrity: &BTreeMap<String, String>) -> (String, String) {
+    let map = cold::Map::new(integrity, None);
+    let inner = map
+        .markup
+        .trim_start_matches("<script type=\"importmap\">")
+        .trim_end_matches("</script>");
+    let digest = crate::chunk_api::inline_digest(inner.as_bytes());
+    (map.markup, digest)
 }
 
 #[cfg(test)]

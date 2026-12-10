@@ -161,67 +161,8 @@ pub(crate) fn view(
     let split = crate::routes::split::active(plan, census);
     nested(plan, parent, arm, census, &scope, split)
 }
-// A container made solely of visit rows shares their collective inertness.
-pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
-    fn visits(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<bool> {
-        let mut found = false;
-        let (child_nodes, child_regions) = plan.children(parent, arm);
-        for &ni in child_nodes {
-            let node = plan.node(NodesId(ni as u32));
-            if !node.bindings.iter().any(|b| {
-                plan.binding(b).kind == BindingKind::Prop
-                    && plan.binding(b).id == PropId::NavigationKey as u16
-            }) {
-                return None;
-            }
-            found = true;
-        }
-        for &ri in child_regions {
-            let region = &plan.regions[ri];
-            let selected = plan.route_arm(ri as u32);
-            for (n, arm) in region.arms.iter().enumerate() {
-                if plan.baked_arm(arm) && selected.is_none_or(|selected| selected == n) {
-                    found |= visits(plan, None, Some(arm))?;
-                }
-            }
-        }
-        Some(found)
-    }
-    plan.node(id).handlers.len == 0
-        && !plan.node(id).bindings.iter().any(|b| {
-            plan.binding(b).kind == BindingKind::Prop
-                && plan.binding(b).id == PropId::NavigationKey as u16
-        })
-        && visits(plan, Some(id), plan.node(id).arm) == Some(true)
-}
-pub(crate) fn outlet_key(plan: &Plan) -> Option<Code> {
-    // A covered entry is inert, as the scene reads it: its navigation key is not its outlet's.
-    let key = |n: &exact_plan::NodesRow, id: PropId| {
-        n.bindings
-            .iter()
-            .map(|b| plan.binding(b))
-            .find(|b| b.kind == BindingKind::Prop && b.id == id as u16)
-    };
-    plan.nodes
-        .iter()
-        .find(|n| key(n, PropId::NavigationBack).is_some())
-        .and_then(|n| key(&n, PropId::NavigationKey))
-        .map(|binding| binding.expr)
-}
 
-// Pane properties can read expressions declared outside the pane. Their
-// resource inputs belong to the pane even when none of its arms read them.
-pub(crate) fn pane_inputs(plan: &Plan, site: usize) -> Option<Code> {
-    if plan.resources.is_empty() || !crate::routes::split::pane(plan, site) {
-        return None;
-    }
-    outlet_key(plan).filter(|&code| {
-        active::walk(plan, vec![code]).iter().any(|i| {
-            i.op.operands()
-                .contains(&exact_plan::Operand::Idx("resources"))
-        })
-    })
-}
+pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs};
 
 fn nested(
     plan: &Plan,
@@ -246,11 +187,23 @@ fn nested(
     let outlet = outlet_code.map_or(Ok(String::new()), |code| expr(plan, code))?;
     let document_root = crate::bindings::containing_node(plan, parent, arm).is_none();
     for (id, node) in plan.nodes_at(parent, arm) {
+        if crate::tx_opt::is_unconditional_static_keep(
+            plan,
+            id,
+            census.development,
+            census.region_template,
+        ) {
+            rows.push((node.order, format!("{{key:'n{id}',keep:1}}")));
+            continue;
+        }
         let shape = plan
             .facts
             .shapes
             .get()
             .and_then(|shapes| shapes.site(id).map(|site| (shapes, site)));
+        let (row_plan, node_scope) =
+            crate::binding_elide::enter_row(plan, id, shape.is_some(), scope, census.development)?;
+        let inner_scope = node_scope.as_ref().unwrap_or(scope);
         let node_site = id;
         let row_markup = crate::markup::row::children(plan, census, id, scope);
         let node_id = NodesId(id as u32);
@@ -273,7 +226,11 @@ fn nested(
             element_result,
             ("div".into(), crate::projection::nodes::HTML),
         );
-        let heading = census.take(format!("node:{id}"), heading_tag(plan, &node, scope), None);
+        let heading = census.take(
+            format!("node:{id}"),
+            crate::resource_heading::heading_tag(plan, &node, scope),
+            None,
+        );
         let tag = heading.as_deref().unwrap_or(&element);
         let text = |n: &exact_plan::NodesRow| n.node_type == NodeType::Text as u8;
         let run = text(&node) && mode::parent(plan, &node).is_some_and(|p| text(&plan.node(p)));
@@ -389,13 +346,18 @@ fn nested(
         if !base.is_empty() {
             style_parts.static_css.push(quote(&base));
         }
+        let img_auto = crate::img_dims::auto_css(plan, id, tag);
+        if !img_auto.is_empty() {
+            style_parts.static_css.push(quote(img_auto));
+        }
+        let style_prefix_len = style_parts.static_css.len();
         let omitted_color = census.paint.is_some()
             && census
                 .sites
                 .get(id)
                 .is_some_and(|site| crate::paint_edit::direct_omitted_color(site).is_some());
         let style_site = crate::bindings::styles::Site {
-            scope,
+            scope: inner_scope,
             tuples: &tuples,
             tag,
             ink,
@@ -421,12 +383,13 @@ fn nested(
                     return Ok(());
                 }
                 // Only the projection that uses the value registers its retained factory.
-                let read = |census: &mut Census| census.expression(plan, b.expr, scope, &site);
+                let read =
+                    |census: &mut Census| census.expression(plan, b.expr, inner_scope, &site);
                 let keep = |census: &mut Census, value: String| {
                     if shape.is_some() {
                         Ok(value)
                     } else {
-                        crate::bindings::value(plan, b.expr, scope, id, value, census)
+                        crate::bindings::value(plan, b.expr, inner_scope, id, value, census)
                     }
                 };
                 if b.kind == BindingKind::Style {
@@ -537,7 +500,7 @@ fn nested(
                         || props::omitted(prop, &value)
                             && !(prop == PropId::Checked && controlled()))
                     {
-                        attrs.push(props::expression_scoped(
+                        let expr = props::expression_scoped(
                             plan,
                             node_site,
                             prop,
@@ -547,7 +510,12 @@ fn nested(
                             namespace,
                             scope,
                             || keep(census, value.clone()),
-                        )?);
+                        )?;
+                        if tag == "img" && prop == PropId::Loading {
+                            attrs.insert(0, expr);
+                        } else {
+                            attrs.push(expr);
+                        }
                     }
                 } else {
                     return Err("resource binding projection".into());
@@ -568,13 +536,15 @@ fn nested(
             attrs.push("readonly:''".into());
         }
         let crate::bindings::styles::Parts {
-            static_css: mut styles,
-            live_css: live_styles,
+            static_css: styles,
+            live_css: mut live_style_pairs,
             declared,
             tokens,
             link_ink,
             paint_parts,
         } = style_parts;
+        live_style_pairs.sort_by_key(|(style_id, _)| *style_id);
+        let live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
         let layout = census
             .layout_defaults
             .mark(heading.is_some(), pressable, declared);
@@ -649,10 +619,17 @@ fn nested(
                 }
             ));
         } else {
-            styles.extend(live_styles);
-            if !styles.is_empty() {
-                attrs.push(format!("style:{}", styles.join("+")));
-            }
+            crate::css_sheet::Sheet::emit_js_style_attrs(
+                plan,
+                id,
+                tag,
+                census,
+                styles,
+                style_prefix_len,
+                live_styles,
+                link_ink.is_some(),
+                &mut attrs,
+            );
         }
         let mut handlers = Vec::new();
         let mut mounted_action = None;
@@ -834,7 +811,7 @@ fn nested(
                     Some(NodesId(id as u32)),
                     node.arm,
                     census,
-                    scope,
+                    inner_scope,
                     split,
                 )?;
                 let children = crate::drawing::children(plan, &node, id, scope, census, children);
@@ -929,7 +906,7 @@ fn nested(
             format!(",press:{press},action:{action},site:s,instance:k")
         } else if node.handlers.len > 1 {
             format!(",events:[{}]", handlers.join(","))
-        } else if crate::routes::enabled(plan) && plan.handlers.is_empty() {
+        } else if node.handlers.len == 0 && press == "null" {
             String::new()
         } else {
             format!(",press:{press}")
@@ -1003,7 +980,10 @@ fn nested(
             }
             continue;
         }
-        let row = crate::bindings::row(plan, id, scope, row, census)?;
+        let row = match row_plan {
+            Some(rp) => crate::binding_elide::row_with(plan, id, scope, rp, row, census)?,
+            None => row,
+        };
         rows.push((node.order, row));
     }
     // A sparse selection visits only the route guards its own route can emit here.
@@ -1028,7 +1008,7 @@ fn nested(
         let selected = plan.route_arm(id as u32);
         // A selected route's empty arms add no rows. Their guards are pure
         // route-name reads, so other routes add no code to this view.
-        if census.shared_region_url
+        if (census.shared_region_url || plan.facts.tx_split || census.region_template)
             && selected.is_some_and(|index| {
                 region
                     .arms
@@ -1470,28 +1450,6 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     Ok(())
 }
 
-use crate::resource_heading::heading_tag;
-
 #[cfg(test)]
-mod sources_tests {
-    use crate as exact_static_web;
-    include!("../tests/sources.rs");
-}
-
-#[cfg(test)]
-mod requests_tests {
-    use crate as exact_static_web;
-    include!("../tests/sources-requests.rs");
-}
-
-#[cfg(test)]
-mod status_tests {
-    use crate as exact_static_web;
-    include!("../tests/sources-status.rs");
-}
-
-#[cfg(test)]
-mod item_tests {
-    use crate as exact_static_web;
-    include!("../tests/source_state.rs");
-}
+#[path = "resource_tests.rs"]
+mod resource_tests;
