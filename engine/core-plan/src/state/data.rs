@@ -556,7 +556,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             None
         };
         let timer = if const { SELECT & crate::TIMERS != 0 } {
-            timers::due(&state.timers).map(|(at, i)| (at, crate::Due::Timer(i)))
+            timers::due(&state.timers, &self.plan).map(|(at, i)| (at, crate::Due::Timer(i)))
         } else {
             None
         };

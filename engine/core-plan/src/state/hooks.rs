@@ -114,6 +114,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &self.journal
     }
 
+    /// Plan declaration node for a mounted `SlotId`, whether static or inside a repeated region.
+    pub fn site_of(&self, target: SlotId) -> Option<exact_plan::NodesId> {
+        self.occurrence(target)
+            .map(|(id, _)| exact_plan::NodesId(*id))
+            .or_else(|| self.mounted.node(target))
+    }
+
+    /// Armed timers and their next firing timestamp in milliseconds.
+    pub fn armed_timers(&self) -> Vec<(usize, f64)> {
+        let Some(state) = self.state.as_ref() else {
+            return Vec::new();
+        };
+        state
+            .timers
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.armed && slot.next_ms.is_finite())
+            .map(|(i, slot)| (i, slot.next_ms))
+            .collect()
+    }
+
+    /// Whether `id` is currently a live mounted `SlotId` in the scene.
+    pub fn is_live_slot(&self, id: SlotId) -> bool {
+        self.mounted.node(id).is_some() || self.occurrence(id).is_some()
+    }
+
     /// Read a root slot's committed value by its declared Contract name.
     pub fn slot_by_name(&self, name: &str) -> Option<&Value> {
         let (index, _) = self

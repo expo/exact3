@@ -504,10 +504,8 @@ fn a_polled_module_answer_that_moves_is_outside() {
     );
 }
 
-fn runner_target(runner: &exact_runner::Runner<Oracle>, test_id: &str) -> exact_kernel::ViewId {
-    let kernel = runner.kernel();
-    let key = kernel.find_first_by_test_id(test_id).unwrap();
-    kernel.node_by_key(key).unwrap().id
+fn runner_target(runner: &observe::CoreRunner, test_id: &str) -> exact_core::SlotId {
+    runner.target(test_id).unwrap()
 }
 
 const REKEYING_TASK: &str = r#"component App
@@ -524,7 +522,8 @@ const REKEYING_TASK: &str = r#"component App
 
 #[test]
 fn the_runner_dispatches_a_press_after_the_due_fire_limit() {
-    use exact_runner::{Event, RunnerError, TIMER_FIRE_LIMIT};
+    use exact_plan::EventKind;
+    use exact_plan_analysis::TIMER_FIRE_LIMIT;
 
     let refused = contract::compile(REKEYING_TASK).unwrap_err();
     assert!(refused
@@ -539,18 +538,21 @@ fn the_runner_dispatches_a_press_after_the_due_fire_limit() {
     let oracle = Oracle::new(&plan, 0);
     let mut runner = observe::boot(plan, oracle).unwrap();
     let view = runner_target(&runner, "go");
-    let mut step = runner.dispatch_at(view, Event::Press, 0.0);
-    let mut commits = step.receipts.len();
+    let mut step = runner.dispatch_at(view, EventKind::Press, None, 0.0);
+    let mut commits = step.receipts;
     for _ in 0..TIMER_FIRE_LIMIT {
         if !step.needs_apply {
             break;
         }
         step = runner.advance_timed(0.0);
-        commits += step.receipts.len();
+        commits += step.receipts;
     }
     assert!(
         !step.needs_apply
-            && matches!(step.error, Some(RunnerError::TimerFireLimit { .. }))
+            && matches!(
+                step.error,
+                Some(observe::ObserveError::TimerFireLimit { .. })
+            )
             && runner.slot("n") == Some(&exact_plan::Value::Number(0.0)),
         "press still held or limit not reported after {commits} receipts: {:?}, n={:?}",
         step.error,
@@ -587,20 +589,21 @@ const DUE_RECEIPTS: &str = r#"component App
 #[test]
 #[ignore = "needs Lean (semantics/README.md)"]
 fn a_held_press_counts_due_receipts_across_refusals() {
-    use exact_plan::Value;
-    use exact_runner::{Event, RunnerError, TIMER_FIRE_LIMIT};
+    use exact_plan::{EventKind, Value};
+    use exact_plan_analysis::TIMER_FIRE_LIMIT;
 
     let plan = contract::compile(DUE_RECEIPTS).unwrap();
     let oracle = Oracle::new(&plan, 0);
     let mut runner = observe::boot(plan, oracle).unwrap();
     let view = runner_target(&runner, "go");
-    let (step, trace) = runner.trace_commits(|r| r.dispatch_at(view, Event::Press, 4097.0));
+    let (step, trace) =
+        runner.trace_commits(|r| r.dispatch_at(view, EventKind::Press, None, 4097.0));
     assert!(
-        matches!(step.error, Some(RunnerError::TimerFireLimit { limit }) if limit == TIMER_FIRE_LIMIT)
+        matches!(step.error, Some(observe::ObserveError::TimerFireLimit { limit }) if limit == TIMER_FIRE_LIMIT)
             && !step.needs_apply,
         "{step:?}"
     );
-    assert_eq!(step.receipts.len(), TIMER_FIRE_LIMIT + 1);
+    assert_eq!(step.receipts, TIMER_FIRE_LIMIT + 1);
     assert_eq!(runner.slot("count"), Some(&Value::Number(4096.0)));
     assert_eq!(runner.slot("seen"), Some(&Value::Bool(false)));
     assert_eq!(runner.slot("onTime"), Some(&Value::Bool(true)));
@@ -681,8 +684,7 @@ const REARMING_REPLIES: &str = r#"component App
 #[test]
 #[ignore = "awaited: Lean runs the work still due after the refusal batch before the press"]
 fn a_press_waits_for_due_work_after_a_batch_of_refusals() {
-    use exact_plan::Value;
-    use exact_runner::{Event, RunnerError};
+    use exact_plan::{EventKind, Value};
 
     let source = r#"component App
   state count = 0
@@ -707,11 +709,16 @@ fn a_press_waits_for_due_work_after_a_batch_of_refusals() {
     let oracle = Oracle::new(&plan, 0);
     let mut runner = observe::boot(plan, oracle).unwrap();
     let view = runner_target(&runner, "go");
-    let (first, trace) = runner.trace_commits(|r| r.dispatch_at(view, Event::Press, 4097.));
+    let (first, trace) =
+        runner.trace_commits(|r| r.dispatch_at(view, EventKind::Press, None, 4097.));
     assert!(
-        first.error.is_some() && !matches!(first.error, Some(RunnerError::TimerFireLimit { .. }))
+        first.error.is_some()
+            && !matches!(
+                first.error,
+                Some(observe::ObserveError::TimerFireLimit { .. })
+            )
     );
-    assert!(first.receipts.is_empty());
+    assert_eq!(first.receipts, 0);
     let refused = trace
         .iter()
         .filter(|line| line.starts_with("ran "))
@@ -725,7 +732,7 @@ fn a_press_waits_for_due_work_after_a_batch_of_refusals() {
     assert_eq!(runner.timer_due_ms(), Some(4097.));
     let (last, trace) = runner.trace_commits(|r| r.advance_timed(4097.));
     assert!(last.error.is_none(), "{last:?}");
-    assert_eq!(last.receipts.len(), 2);
+    assert_eq!(last.receipts, 2);
     let ran = trace
         .iter()
         .filter(|line| line.starts_with("ran "))
@@ -770,20 +777,24 @@ def main : IO Unit := do
 
 #[test]
 fn the_runner_releases_a_press_behind_rearming_replies() {
-    use exact_runner::{Event, RunnerError, TIMER_FIRE_LIMIT};
+    use exact_plan::EventKind;
+    use exact_plan_analysis::TIMER_FIRE_LIMIT;
 
     let plan = contract::compile(REARMING_REPLIES).unwrap();
     let oracle = Oracle::new(&plan, 0);
     let mut runner = observe::boot(plan, oracle).unwrap();
     let view = runner_target(&runner, "go");
-    let first = runner.dispatch_at(view, Event::Press, 0.0);
+    let first = runner.dispatch_at(view, EventKind::Press, None, 0.0);
     assert!(first.needs_apply && first.error.is_none(), "{first:?}");
     let last = runner.advance_timed(0.0);
     assert!(
-        matches!(last.error, Some(RunnerError::TimerFireLimit { .. })),
+        matches!(
+            last.error,
+            Some(observe::ObserveError::TimerFireLimit { .. })
+        ),
         "{last:?}"
     );
-    assert_eq!(last.receipts.len(), TIMER_FIRE_LIMIT);
+    assert_eq!(last.receipts, TIMER_FIRE_LIMIT);
     assert_eq!(runner.slot("seen"), Some(&exact_plan::Value::Bool(true)));
 }
 
@@ -864,9 +875,9 @@ fn a_removed_site_stays_dead_even_when_recreated_before_the_press() {
     let oracle = Oracle::new(&plan, 0);
     let mut runner = observe::boot(plan, oracle).unwrap();
     let view = runner_target(&runner, "old");
-    let stepped = runner.dispatch_at(view, exact_runner::Event::Press, 2.0);
+    let stepped = runner.dispatch_at(view, exact_plan::EventKind::Press, None, 2.0);
     assert!(
-        matches!(stepped.error, Some(exact_runner::RunnerError::UnknownView(id)) if id == view)
+        matches!(stepped.error, Some(observe::ObserveError::UnknownView(id)) if id == view.slot)
     );
     assert_ne!(runner_target(&runner, "old"), view);
     assert_eq!(runner.slot("hits"), Some(&exact_plan::Value::Number(0.0)));

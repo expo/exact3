@@ -331,6 +331,12 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         };
         journal.append(&mut scope.journal);
         if !init_value.conforms(p, row.ty) {
+            if init_value.typed(p, row.ty) {
+                let name = p.str(row.name);
+                return Err(format!(
+                    "slot `{name}` initialized with a number that is not finite"
+                ));
+            }
             return Err(format!("slot {i} initializer violates its declared type"));
         }
         let value = if CARRY {

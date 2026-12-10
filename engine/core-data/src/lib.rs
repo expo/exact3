@@ -925,7 +925,10 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         let sampled_poll = (!sampled_viewport && !sampled_surface && !sampled_host)
             .then(|| {
                 plan.modules.iter().find(|m| {
-                    m.live && !m.send && plan.sources[m.source.0 as usize].name == row.source
+                    m.live
+                        && !m.send
+                        && plan.sources[m.source.0 as usize].name == row.source
+                        && plan.str(m.substitute).contains("\"poll\"")
                 })
             })
             .flatten();

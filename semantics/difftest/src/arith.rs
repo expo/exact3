@@ -13,14 +13,15 @@
 //! with tiny inputs, reduction boundaries and large inputs through 1e300.
 //! Each case also carries a numeral and two dates:
 //! `parseNumber` of the numeral and `calendarDiff` of the dates in years and
-//! in months (LLP 1102 §3.1, §3.4), as `exact_runner::stdlib` reads them;
+//! in months (LLP 1102 §3.1, §3.4), as `exact_stdlib` reads them;
 //! and two digit counts: `toFixed(a, d)`, `formatDecimal(a, g)` and
 //! `formatDecimal(trunc(a), g)` (§3.2), as the `format` capability prints.
 
 use crate::leanrun;
 use crate::rng::Rng;
+use exact_core_eval::format::formatting;
 use exact_plan::{Stdlib, Value};
-use exact_runner::{formatting, stdlib};
+use exact_stdlib::{number as stdnum, time as stdtime};
 use std::path::Path;
 use std::process::Command;
 
@@ -82,7 +83,7 @@ fn expected(c: &Case) -> String {
     let (a, b, n) = (c.a, c.b, c.n);
     let bit = |p: bool| if p { '1' } else { '0' };
     let opt = |v: Option<String>| v.unwrap_or_else(|| "none".into());
-    let diff = |months| opt(stdlib::calendar_diff(&c.from, &c.to, months).map(|n| n.to_string()));
+    let diff = |months| opt(stdtime::calendar_diff(&c.from, &c.to, months).map(|n| n.to_string()));
     // `toFixed` and `formatDecimal` read no table: a plan with none serves.
     let plan = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1)
         .finish()
@@ -103,20 +104,20 @@ fn expected(c: &Case) -> String {
         canon(a / b),
         canon(a % b),
         canon(a.floor()),
-        canon(stdlib::js_max(a, b)),
-        canon(stdlib::js_min(a, b)),
+        canon(stdnum::js_max(a, b)),
+        canon(stdnum::js_min(a, b)),
         canon(a.trunc()),
         canon(-a),
         canon(n as f64),
         canon(a.ceil()),
-        canon(stdlib::js_round(a)),
+        canon(stdnum::js_round(a)),
         canon(exact_motion::math::sin(a)),
         canon(exact_motion::math::cos(a)),
         canon(exact_core_eval::lists::sum(&[Value::Number(a), Value::Number(b), Value::Number(-a)]).unwrap()),
         bit(a < b),
         bit(a <= b),
         bit(a == b),
-        opt(stdlib::parse_number(&c.numeral).map(|x| format!("{:016x}", canon(x)))),
+        opt(stdnum::parse_number(&c.numeral).map(|x| format!("{:016x}", canon(x)))),
         diff(false),
         diff(true),
         fmt(Stdlib::ToFixed, a, c.d),
