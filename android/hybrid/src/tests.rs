@@ -16,20 +16,21 @@ fn find_scroll(snap: &Snapshot, id: u32) -> Option<u32> {
 #[test]
 fn seeded_dropped_quiet_interval_is_detected() {
     let src = r##"
-shape Row
-  id: string
-  title: string
+type Row = {
+  id: string,
+  title: string,
+}
 
-source fetchRows() as shape Row[200]
+source fetchRows() -> Row[200]:
   url "http://127.0.0.1:8787/rows"
 
-component App
+component App:
   resource rows = fetchRows() as shape Row[200] else empty()
-  view
-    column width="100%" height="100%"
-      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=48
-        for row in rows key=row.id
-          column width="100%" height=48
+  view:
+    column width="100%" height="100%":
+      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=48:
+        for row in rows key=row.id:
+          column width="100%" height=48:
             text row.title
 "##;
     let plan = contract::compile(src).unwrap().encode();

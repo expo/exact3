@@ -343,7 +343,7 @@ fn live_source(endpoint: &str, grouped: bool, cold: Option<&[i32]>) -> String {
     } else {
         ("column", "column")
     };
-    let mut source = String::from("shape Entry\n  id: number\n  hidden: bool\n");
+    let mut source = String::from("type Entry = {\n  id: number,\n  hidden: bool,\n}\n");
     if let Some(ids) = cold {
         let rows = ids
             .iter()
@@ -607,7 +607,7 @@ fn visible_display_choices_publish_inside_a_card() {
     for development in [false, true] {
         for pointer in [true, false] {
             let (declaration, condition) = if pointer {
-                ("shape Window\n  pointer: string\ncomponent App\n  resource viewport = exactViewport() as shape Window", "viewport.pointer == \"coarse\"")
+                ("type Window = {\n  pointer: string,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window", "viewport.pointer == \"coarse\"")
             } else {
                 (
                     "component App\n  state block = 0\n  action toggle\n    block = 1",

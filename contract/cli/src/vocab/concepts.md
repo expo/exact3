@@ -63,10 +63,11 @@ arguments: "loading" is `not current(r)`, so a refresh (`pending`, still current
 rows. `progress` with no `value` is the system spinner.
 
 ```contract
-shape Feed
-  loaded: bool
-  error: string
-  titles: string[]
+type Feed = {
+  loaded: bool,
+  error: string,
+  titles: string[],
+}
 
 component App
   resource feed = loadFeed() as shape Feed else empty()
@@ -74,13 +75,13 @@ component App
     refresh feed
   view
     column padding=16 gap=8
-      if failed(feed) or feed.error != ""
+      if failed(feed) || feed.error != ""
         text "Couldn’t load the feed." testId="feed-error"
         button press=reload testId="retry"
           text "Try Again"
-      else if not feed.loaded
+      elif !feed.loaded
         progress aria-label="Loading" testId="feed-loading"
-      else if feed.titles.length == 0
+      elif feed.titles.length == 0
         text "Nothing here yet." color="-exact-secondary-label" testId="feed-empty"
       else
         for t in feed.titles key=t
@@ -103,7 +104,7 @@ Choose the noun by the number: `` `${n} cards` `` reads "1 cards". A `fn` keeps 
 one place; `formatNumber(n, "decimal")` groups thousands.
 
 ```contract
-fn cardsText(n: number): string = n == 0 ? "No cards" : n == 1 ? "1 card" : `${formatNumber(n, "decimal")} cards`
+fn cardsText(n: number) -> string = n == 0 ? "No cards" : n == 1 ? "1 card" : `${formatNumber(n, "decimal")} cards`
 
 component App
   state due = 1
@@ -429,9 +430,10 @@ entry keys it from the instant of the write, not from the ticked `now`, which is
 and can be a minute behind: just after midnight it is still yesterday.
 
 ```contract
-shape Time
-  epochAtZero: number
-  utcOffset: number
+type Time = {
+  epochAtZero: number,
+  utcOffset: number,
+}
 
 component App
   state now = 0
@@ -600,8 +602,9 @@ runs an action (no parameters) after it. A send forgets the one in flight; `queu
 in order, one at a time; `parallel` asks each at once and lands every reply (no `then`).
 
 ```contract
-shape Reply
-  ok: bool
+type Reply = {
+  ok: bool,
+}
 
 component App
   resource items = loadItems() as shape string[] else empty()
@@ -658,10 +661,11 @@ JavaScript engine. The URL's origin is its grant. The answer reads the shape's f
 and ignores the rest; an absent `option` field is `none`.
 
 ```contract
-shape Current
-  temperature_2m: number
+type Current = {
+  temperature_2m: number,
+}
 
-source weather(latitude: number, longitude: number) as shape Current
+source weather(latitude: number, longitude: number) -> Current
   url "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}&current=temperature_2m"
   pointer "/current"
 
@@ -734,7 +738,7 @@ component App
     column gap=8
       if n == 0
         text "Nothing yet"
-      else if n < 3
+      elif n < 3
         text `${n} so far`
       else
         text "Plenty"
@@ -774,7 +778,7 @@ positionally from a view, a `derive` or an action. It reads no state: pass what 
 of an action gives no value, so a value computed in more than one place is a `fn`.
 
 ```contract
-fn tax(price: number, pct: number): number = price * pct / 100
+fn tax(price: number, pct: number) -> number = price * pct / 100
 
 component App
   state price = 40
@@ -794,15 +798,16 @@ and copied with one base and the changes, `Item(item, done=true)`. A resource's 
 source's answer are this type.
 
 ```contract
-shape Item
-  id: string
-  title: string
-  done: bool
+type Item = {
+  id: string,
+  title: string,
+  done: bool,
+}
 
 component App
   state item = Item(id="1", title="Milk", done=false)
   action toggle
-    item = Item(item, done=not item.done)
+    item = Item(item, done=!item.done)
   view
     button press=toggle testId="item"
       text `${item.title}: ${item.done ? "done" : "to buy"}`
@@ -1054,9 +1059,10 @@ the field's `submit` copies the query into the state the resource reads:
 routes nav
   home "/"
 
-shape Book
-  id: string
-  title: string
+type Book = {
+  id: string,
+  title: string,
+}
 
 component App
   state query = ""
@@ -1431,8 +1437,9 @@ is a PNG of that element as drawn now, named by `title` (else by the id), so `ti
 the file a person receives; `title` is otherwise the subject Mail takes.
 
 ```contract
-shape Page
-  canSharePictures: bool
+type Page = {
+  canSharePictures: bool,
+}
 
 component App
   state name = "untitled"
@@ -1535,7 +1542,7 @@ geometry.
 component App
   state on = false
   action flip
-    on = not on
+    on = !on
   view
     button press=flip aria-label=(on ? "Pause" : "Play") testId="play"
       svg width=24 height=24 viewBox="0 0 24 24"
@@ -1648,8 +1655,9 @@ rendered page that compares it carries the comparison as a media query, so a pag
 reader wakes where the width differs.
 
 ```contract
-shape Viewport
-  width: number
+type Viewport = {
+  width: number,
+}
 
 component App
   resource viewport = exactViewport() as shape Viewport
@@ -1753,43 +1761,31 @@ closed-domain routing so unenumerated slugs fall through to `notfound` / `404.ht
 across Rust and Web.
 
 ```contract
-routes nav {
+routes nav:
   home "/" render=build HomePage
   article "/articles/:slug" render=build pages=["intro", "guide"] ArticlePage
   notfound render=build NotFoundPage
-}
 
-component App {
-  view {
-    column {
+component App:
+  view:
+    column:
       outlet
-    }
-  }
-}
 
-component HomePage {
-  view {
-    main {
-      link(href=path("article", "intro")) { text("Intro") }
-    }
-  }
-}
+component HomePage:
+  view:
+    main:
+      link(href=path("article", "intro")):
+        text("Intro")
 
-component ArticlePage(slug: string) {
-  view {
-    article {
+component ArticlePage(slug: string):
+  view:
+    article:
       h1(slug)
-    }
-  }
-}
 
-component NotFoundPage {
-  view {
-    main {
+component NotFoundPage:
+  view:
+    main:
       h1("Missing")
-    }
-  }
-}
 ```
 
 - Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates,

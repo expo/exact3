@@ -289,7 +289,7 @@ fn parsing_providers_grows_with_the_section() {
 /// 160 vs 1,280 uses (8× scale). Previously O(U^2 log U) in `sharing.rs`.
 fn composed_b2(uses: usize) -> String {
     let mut source = String::from(
-        "shape Item\n  id: number\n  label: string\n  price: number\n\ncomponent App\n  state base = 10\n  state tax = 2\n  view\n    column\n",
+        "type Item = {\n  id: number,\n  label: string,\n  price: number,\n}\n\ncomponent App:\n  state base = 10\n  state tax = 2\n  view:\n    column\n",
     );
     for i in 0..uses {
         source.push_str(&format!(

@@ -29,44 +29,46 @@ impl DataSource for Items {
     }
 }
 
-const ROWS: &str = r#"shape Tag
-  id: string
-shape Item
-  id: string
-  tags: Tag[]
+const ROWS: &str = r#"type Tag = {
+  id: string,
+}
+type Item = {
+  id: string,
+  tags: Tag[],
+}
 
-component App
+component App:
   resource items = items() as shape Item[]
-  view
-    column
-      for it in items key=it.id
+  view:
+    column:
+      for it in items key=it.id:
         Row(item=it)
 
-component Row
-  props
+component Row:
+  props:
     item: Item
   state n = 0
-  action bump
+  action bump:
     n = n + 1
-  view
-    column
-      button press=bump testId=`bump-${item.id}`
+  view:
+    column:
+      button press=bump testId=`bump-${item.id}`:
         text "bump"
       text `${n}` testId=`direct-${item.id}`
-      for t in item.tags key=t.id
-        column
+      for t in item.tags key=t.id:
+        column:
           text `${n}` testId=`keyed-${t.id}`
-          button press=bump testId=`inner-${t.id}`
+          button press=bump testId=`inner-${t.id}`:
             text "inner"
-      if n >= 0
+      if n >= 0:
         text `${n}` testId=`arm-${item.id}`
       Count(n=n, id=item.id)
 
-component Count
-  props
+component Count:
+  props:
     n: number
     id: string
-  view
+  view:
     text `${n}` testId=`child-${id}`
 "#;
 

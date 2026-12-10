@@ -183,7 +183,7 @@ fn assert_order(error: &exact_static_web::RustBakeRefusal, expected: &str, actua
 pub(super) fn reordered_publication_is_refused(app: &Path, work: &Path) {
     let entry = app.join("app.contract");
     let authored = fs::read_to_string(&entry).unwrap();
-    let order = "shape Location\n  lat: number\n  lon: number";
+    let order = "type Location = {\n  lat: number,\n  lon: number,\n}";
     assert_eq!(authored.matches(order).count(), 1);
     fs::write(
         &entry,

@@ -1,4 +1,4 @@
-//! Check the compiler's development records beside its ordinary plan and map.
+//! Check the compiler's development records beside its ordinary plan && map.
 use contract_lower::CaptureSites;
 use exact_plan::bytecode as vm;
 use exact_plan::{Opcode, Operand, Plan};
@@ -90,7 +90,7 @@ fn arm_capture_leaves_all_other_conditionals_without_records() {
         (
             "logical expression",
             "",
-            "column gap=(flag and true ? 0 : 12)",
+            "column gap=(flag && true ? 0 : 12)",
         ),
         ("literal condition", "", "column gap=(true ? 0 : 12)"),
         ("nested", "", "column gap=(flag ? 0 : (flag ? 12 : 6))"),
@@ -178,7 +178,7 @@ fn winner_code_is_fixed_width_and_the_suffix_is_linear() {
     for size in [1, 8, 64] {
         let mut source = String::from("component App\n  state flag = true\n  view\n    column\n");
         source.push_str("      column margin-top=(flag ? -(12) : - 9)\n");
-        source.push_str(&"      column gap=(not flag ? 0 : 12)\n".repeat(size));
+        source.push_str(&"      column gap=(!flag ? 0 : 12)\n".repeat(size));
         fs::write(&path, source).unwrap();
         let start = std::time::Instant::now();
         let (_, _, _, payload) = capture(&path);
@@ -272,11 +272,11 @@ fn condition_record(fixture: &str, condition: &str) -> (String, Json) {
 
 #[test]
 fn condition_range_includes_the_closing_parenthesis() {
-    let (source, condition) = condition_record("condition-range", "not (flag)");
+    let (source, condition) = condition_record("condition-range", "!(flag)");
     let [start, end] = serde_json::from_value::<[usize; 2]>(condition["range"].clone()).unwrap();
     assert_eq!(
         &source[start..end],
-        "not (flag)",
+        "!(flag)",
         "condition range must include the closing parenthesis"
     );
 }
@@ -297,7 +297,7 @@ fn component_copies_report_the_guard_in_the_declaring_file() {
     let tmp = Scratch::new("component-guard");
     let path = tmp.0.join("app.contract");
     let child =
-        "component Panel\n  props\n    flag: bool\n  view\n    column gap=(not (flag) ? 0 : 12)\n";
+        "component Panel:\n  props:\n    flag: bool\n  view:\n    column gap=(!(flag) ? 0 : 12)\n";
     fs::write(tmp.0.join("panel.contract"), child).unwrap();
     fs::write(
         &path,
@@ -313,7 +313,7 @@ fn component_copies_report_the_guard_in_the_declaring_file() {
         assert_eq!(arm["file"], "panel.contract");
         let [start, end] =
             serde_json::from_value::<[usize; 2]>(arm["conditions"][0]["range"].clone()).unwrap();
-        assert_eq!(&child[start..end], "not (flag)");
+        assert_eq!(&child[start..end], "!(flag)");
     }
 }
 
@@ -321,7 +321,7 @@ fn component_copies_report_the_guard_in_the_declaring_file() {
 fn mapped_class_conditions_keep_the_authored_guard() {
     let tmp = Scratch::new("mapped-class-guard");
     let path = tmp.0.join("app.contract");
-    let source = "style A\n  gap=3\nstyle B\n  gap=4\ncomponent App\n  state flag = true\n  view\n    column class=(not (flag) ? A : B)\n";
+    let source = "style A:\n  gap=3\nstyle B:\n  gap=4\ncomponent App:\n  state flag = true\n  view:\n    column class=(!(flag) ? A : B)\n";
     fs::write(&path, source).unwrap();
     let (plan, map) = contract::compile_path_mapped(&path).unwrap();
     assert_eq!(
@@ -337,6 +337,6 @@ fn mapped_class_conditions_keep_the_authored_guard() {
         let range = &row["inputs"][0]["range"];
         let start = range["start"].as_u64().unwrap() as usize;
         let end = range["end"].as_u64().unwrap() as usize;
-        assert_eq!(&source[start..end], "not (flag)");
+        assert_eq!(&source[start..end], "!(flag)");
     }
 }

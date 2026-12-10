@@ -3,11 +3,11 @@ use exact_engine_api::*;
 use exact_loader::{faults::Faults, Loader};
 use std::{cell::Cell, rc::Rc};
 
-const REQUEST: &str = r#"source read() as shape number
+const REQUEST: &str = r#"source read() -> number:
   url "https://fixture.example/value"
-component App
+component App:
   resource answer = read() as shape number
-  view
+  view:
     text `${answer}`
 "#;
 

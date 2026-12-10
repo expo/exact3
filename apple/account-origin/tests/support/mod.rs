@@ -39,11 +39,11 @@ pub fn source(port: u16, local: bool) -> String {
     let source = std::fs::read_to_string(fixture).unwrap();
     let edits = [
         ("127.0.0.1:8787", format!("127.0.0.1:{port}")),
-        ("  title: string\n", "  title: string\n  updatedAt: number\n".into()),
+        ("  title: string,\n", "  title: string,\n  updatedAt: number,\n".into()),
         ("  order (id)\n", "  order (updatedAt desc)\n".into()),
         (
-            "component Notebook\n",
-            "component Notebook\n  state draft = \"\"\n  state stamp = 1\n".into(),
+            "component Notebook:\n",
+            "component Notebook:\n  state draft = \"\"\n  state stamp = 1\n".into(),
         ),
         (
             "  mutation signInAttempt",

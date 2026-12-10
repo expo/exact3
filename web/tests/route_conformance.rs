@@ -119,38 +119,36 @@ fn web_emitted_routing_matches_rust_oracles_and_refuses_seeded_drifts() {
     // 1. Rich multi-tab + typed params + redirects + identity query + openWindow + guard app.
     let rich_app_json = r#"{"app":{"name":"Conformance","id":"com.exact.conformance","origin":"https://app.exact.test"}}"#;
     let rich_src = r#"
-enum Mode
-  Read
-  Edit
+enum Mode = Read | Edit
 
-routes nav
-  tab home "/" ?q: string = "" Home
-    note "/notes/:id: uint" ?mode: Mode = Read & rev: string = "v0" identity Note window=reuse
+routes nav:
+  tab home "/" ?q: string = "" Home:
+    note "/notes/:id: uint" ?mode: Mode = Read & rev: string = "v0" identity Note window=reuse:
       when signedIn else redirect login
     other "/other/:delta: int" ?flag: bool = false Other
-  tab browse "/browse" Browse
-    secret "/browse/secret" Secret
+  tab browse "/browse" Browse:
+    secret "/browse/secret" Secret:
       when signedIn else redirect login
   login "/login" ?next: string = "" Login
-  redirect "/legacy/:id" -> note status=301
+  redirect "/legacy/:id" -> note status = 301
   notfound NotFound
 
-component App
+component App:
   state signedIn = true
-  action toggleAuth
-    signedIn = not signedIn
-  action signOut
+  action toggleAuth:
+    signedIn = !signedIn
+  action signOut:
     signedIn = false
     nav = reset(nav, "/login")
-  action popNote
+  action popNote:
     openWindow("/notes/42?rev=a+b!()*", reuse=true)
-  action selectBrowse
+  action selectBrowse:
     nav = select(nav, "browse")
-  action goNote
+  action goNote:
     nav = go(nav, "/notes/42#sec")
-  action replaceNote
+  action replaceNote:
     nav = replace(nav, "/notes/42?mode=Edit&rev=v0")
-  provide
+  provide:
     toggleAuth = toggleAuth
     signOut = signOut
     popNote = popNote
@@ -158,17 +156,17 @@ component App
     goNote = goNote
     replaceNote = replaceNote
     signedIn = signedIn
-  view
-    main navigationKey=`${top(nav).id}`
+  view:
+    main navigationKey=`${top(nav).id}`:
       outlet
-      row role="tablist"
-        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=selectBrowse
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=selectBrowse:
           text "Home"
-        button role="tab" aria-controls="panel-browse" aria-selected=(nav.tab == "browse") press=selectBrowse
+        button role="tab" aria-controls="panel-browse" aria-selected=(nav.tab == "browse") press=selectBrowse:
           text "Browse"
 
-component Home
-  inject
+component Home:
+  inject:
     toggleAuth: action
     signOut: action
     popNote: action
@@ -176,50 +174,50 @@ component Home
     goNote: action
     replaceNote: action
     signedIn: bool
-  view
-    column
+  view:
+    column:
       text `Auth ${signedIn}`
-      button press=toggleAuth
+      button press=toggleAuth:
         text "Toggle"
-      button press=signOut
+      button press=signOut:
         text "Sign Out"
-      button press=popNote
+      button press=popNote:
         text "Pop"
-      button press=selectBrowse
+      button press=selectBrowse:
         text "Browse"
-      button press=goNote
+      button press=goNote:
         text "Go"
-      button press=replaceNote
+      button press=replaceNote:
         text "Replace"
 
-component Note
-  props
+component Note:
+  props:
     id: number
-  view
+  view:
     text `Note ${id}`
 
-component Other
-  props
+component Other:
+  props:
     delta: number
-  view
+  view:
     text `Other ${delta}`
 
-component Browse
-  view
+component Browse:
+  view:
     text "Browse"
 
-component Secret
-  view
+component Secret:
+  view:
     text "Secret"
 
-component Login
-  view
+component Login:
+  view:
     text "Login"
 
-component NotFound
-  props
+component NotFound:
+  props:
     url: string
-  view
+  view:
     text url
 "#;
     let (_d_rich, rich_js) = build_app_js("rich-conformance", rich_app_json, rich_src);

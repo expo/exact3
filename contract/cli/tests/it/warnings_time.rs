@@ -87,7 +87,7 @@ fn the_wall_clock_time_and_a_duration_are_not_named() {
 #[test]
 fn a_launch_relative_time_in_a_persisted_state_is_named() {
     // stopwatch's start mark, kept by `persist` instead of a source.
-    let src = "shape Time\n  epochAtZero: number\ncomponent App\n  resource time = exactTime() as shape Time\n  state start = 0 persist\n  state wall = 0 persist\n  state lap = 0 persist\n  action begin\n    lap = performanceNow() - start\n    start = performanceNow()\n    wall = time.epochAtZero + performanceNow()\n  view\n    button \"go\" press=begin\n";
+    let src = "type Time = {\n  epochAtZero: number,\n}\ncomponent App:\n  resource time = exactTime() as shape Time\n  state start = 0 persist\n  state wall = 0 persist\n  state lap = 0 persist\n  action begin:\n    lap = performanceNow() - start\n    start = performanceNow()\n    wall = time.epochAtZero + performanceNow()\n  view:\n    button \"go\" press=begin\n";
     assert_eq!(warned(src), [(PERSISTED.to_string(), 5)]);
     // A state kept as a reading less itself: from its initial 0 the first
     // is a time, the next a span, and so on (a timestamp kept every other run).
@@ -95,11 +95,11 @@ fn a_launch_relative_time_in_a_persisted_state_is_named() {
     assert_eq!(warned(toggled), [(PERSISTED.to_string(), 2)]);
     // A state that is a launch's time in one action and the origin in
     // another is sometimes a time: so is a number added to it.
-    let either = "shape Time\n  epochAtZero: number\nshape Ack\n  ok: bool\ncomponent App\n  resource time = exactTime() as shape Time\n  mutation wrote as shape Ack\n  state mark = 0\n  action a\n    mark = performanceNow()\n  action b\n    mark = time.epochAtZero\n  action save\n    send wrote = keep(mark + 1000)\n  view\n    button \"save\" press=save\n";
+    let either = "type Time = {\n  epochAtZero: number,\n}\ntype Ack = {\n  ok: bool,\n}\ncomponent App:\n  resource time = exactTime() as shape Time\n  mutation wrote as shape Ack\n  state mark = 0\n  action a:\n    mark = performanceNow()\n  action b:\n    mark = time.epochAtZero\n  action save:\n    send wrote = keep(mark + 1000)\n  view:\n    button \"save\" press=save\n";
     assert_eq!(warned(either), [(PERSISTED.to_string(), 14)]);
     // A derive of the origin, read before the fixed point resolves it, is
     // the origin: added to a reading it is the wall-clock time, kept as is.
-    let origin = "shape Time\n  epochAtZero: number\ncomponent App\n  resource time = exactTime() as shape Time\n  state at = 0 persist\n  derive origin = time.epochAtZero\n  action go\n    at = origin + performanceNow()\n  view\n    button \"go\" press=go\n";
+    let origin = "type Time = {\n  epochAtZero: number,\n}\ncomponent App:\n  resource time = exactTime() as shape Time\n  state at = 0 persist\n  derive origin = time.epochAtZero\n  action go:\n    at = origin + performanceNow()\n  view:\n    button \"go\" press=go\n";
     assert_eq!(warned(origin), []);
 }
 

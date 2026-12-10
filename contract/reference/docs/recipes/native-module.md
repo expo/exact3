@@ -39,8 +39,9 @@ let exactModule: ExactModule.Type = Thermal.self
 ```
 
 ```contract
-shape Thermal
-  state: string
+type Thermal = {
+  state: string,
+}
 
 component App
   resource thermal = thermalState() as shape Thermal else empty()

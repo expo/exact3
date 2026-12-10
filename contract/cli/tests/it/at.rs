@@ -17,17 +17,17 @@ impl DataSource for Names {
 }
 
 const SRC: &str = r#"
-component App
+component App:
   state i = 1
   resource names = names() as shape string[]
-  action go(n: number)
+  action go(n: number):
     i = n
-  view
-    column
-      match names.at(i)
-        case some(n)
+  view:
+    column:
+      match names.at(i):
+        some(n):
           text n testId="at"
-        case none
+        none:
           text "nobody" testId="at"
 "#;
 
@@ -68,16 +68,17 @@ fn at_is_some_of_the_item_or_none() {
 #[test]
 fn at_reads_a_record_s_field() {
     let source = r#"
-shape Msg
-  name: string
-component App
+type Msg = {
+  name: string,
+}
+component App:
   resource msgs = msgs() as shape Msg[]
-  view
-    column
-      match msgs.at(-1)
-        case some(m)
+  view:
+    column:
+      match msgs.at(-1):
+        some(m):
           text m.name testId="at"
-        case none
+        none:
           text "nobody" testId="at"
 "#;
     struct Msgs;

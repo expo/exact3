@@ -5,27 +5,27 @@ use std::path::Path;
 #[path = "support/differential.rs"]
 mod differential;
 
-const LATE: &str = r#"source load() as shape string
+const LATE: &str = r#"source load() -> string:
   url "https://reply.example/rows"
-component App
+component App:
   resource answer = load() as shape string
-  view
-    column
+  view:
+    column:
       text answer testId="answer"
       text `${pending(answer)}` testId="pending"
       text "/*resource.mount*/" testId="mount-marker"
 "#;
 
-const SEND: &str = r#"source write() as shape string
+const SEND: &str = r#"source write() -> string:
   url "https://reply.example/write"
   method "PATCH"
-component App
+component App:
   mutation saved as shape string
-  action save
+  action save:
     send saved = write()
-  view
-    column
-      button press=save testId="save"
+  view:
+    column:
+      button press=save testId="save":
         text "Save"
       text `${pending(saved)}` testId="pending"
       text `${failed(saved)}` testId="failed"
@@ -40,12 +40,13 @@ const FLAT: &str = r#"component App
           text "Row"
 "#;
 
-const VIEWPORT: &str = r#"shape Window
-  width: number
-  height: number
-component App
+const VIEWPORT: &str = r#"type Window = {
+  width: number,
+  height: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
-  view
+  view:
     text `${viewport.width},${viewport.height}`
 "#;
 

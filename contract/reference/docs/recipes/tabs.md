@@ -36,7 +36,7 @@ component App
                   if e.name == "history"
                     link href=path("day", "2026-10-09") testId="day-2026-10-09"
                       text "Yesterday"
-                  else if e.name == "day"
+                  elif e.name == "day"
                     text `Log for ${e.params.key}`
                   else
                     text "Nothing logged yet."

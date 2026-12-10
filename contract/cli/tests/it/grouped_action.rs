@@ -59,69 +59,69 @@ fn colour(r: &Runner<NoData>, test_id: &str) -> ColorValue {
     r.kernel().node(id(r, test_id)).unwrap().text_color()
 }
 
-const SYMBOLS: &str = r#"component App
+const SYMBOLS: &str = r#"component App:
   state on = true
-  action go
-    on = not on
-  view
-    column testId="root" width=402 height=874
-      list listStyle="inset-grouped" testId="list" flex=1
-        section
-          button press=go testId="written"
+  action go:
+    on = !on
+  view:
+    column testId="root" width=402 height=874:
+      list listStyle="inset-grouped" testId="list" flex=1:
+        section:
+          button press=go testId="written":
             image "symbol:add" testId="written-icon"
             text "Add" testId="written-title"
           Named(s="add", t="named", go=go)
-          button press=go testId="shown"
-            if on
+          button press=go testId="shown":
+            if on:
               image "symbol:add" testId="shown-icon"
             text "Add" testId="shown-title"
           Both(s="add", t="both", on=on, go=go)
-          button press=go testId="push"
+          button press=go testId="push":
             image `symbol:${"add"}`
             text "Open" testId="push-title"
             image "symbol:forward-chevron"
-          button press=go testId="worded"
-            if on
+          button press=go testId="worded":
+            if on:
               text "New"
             text "Add" testId="worded-title"
-          button press=go testId="pair"
-            if on
+          button press=go testId="pair":
+            if on:
               image "symbol:add"
               image "symbol:star"
             text "Add" testId="pair-title"
-          button press=go testId="split"
-            if on
+          button press=go testId="split":
+            if on:
               image "symbol:add"
-            else
+            else:
               text "New"
             text "Add" testId="split-title"
-          button press=go testId="chosen"
-            if on
+          button press=go testId="chosen":
+            if on:
               image "symbol:add" testId="chosen-icon"
-            else if not on
+            elif !on:
               image "symbol:star"
             text "Add" testId="chosen-title"
       text "accent" color="AccentColor" testId="accent"
 
-component Named
-  props
+component Named:
+  props:
     s: string
     t: string
     go: action
-  view
-    button press=go testId=t
+  view:
+    button press=go testId=t:
       image `symbol:${s}` testId=`${t}-icon`
       text "Add" testId=`${t}-title`
 
-component Both
-  props
+component Both:
+  props:
     s: string
     t: string
     on: bool
     go: action
-  view
-    button press=go testId=t
-      if on
+  view:
+    button press=go testId=t:
+      if on:
         image `symbol:${s}` testId=`${t}-icon`
       text "Add" testId=`${t}-title`
 "#;
@@ -188,30 +188,30 @@ fn a_rows_symbol_a_prop_names_or_an_if_shows_is_the_leading_symbol_of_an_action_
     }
 }
 
-const CHOICES: &str = r#"component App
+const CHOICES: &str = r#"component App:
   state picked = false
-  action pick
-    picked = not picked
-  view
-    column testId="root" width=402 height=874
-      list listStyle="inset-grouped" testId="list" flex=1
-        section
-          button press=pick aria-selected=picked testId="off"
+  action pick:
+    picked = !picked
+  view:
+    column testId="root" width=402 height=874:
+      list listStyle="inset-grouped" testId="list" flex=1:
+        section:
+          button press=pick aria-selected=picked testId="off":
             text "Small" testId="off-title"
-            if picked
+            if picked:
               image "symbol:checkmark"
-          button press=pick aria-selected=false testId="bare"
+          button press=pick aria-selected=false testId="bare":
             text "Medium" testId="bare-title"
-          button press=pick aria-selected=true testId="on"
+          button press=pick aria-selected=true testId="on":
             text "Large" testId="on-title"
             image "symbol:checkmark"
-          button press=pick aria-selected=true testId="unmarked"
+          button press=pick aria-selected=true testId="unmarked":
             text "Huge" testId="unmarked-title"
-          button press=pick testId="action"
+          button press=pick testId="action":
             text "Update" testId="action-title"
-          button press=pick testId="unsaid"
+          button press=pick testId="unsaid":
             text "Dark" testId="unsaid-title"
-            if picked
+            if picked:
               image "symbol:checkmark"
       text "accent" color="AccentColor" testId="accent"
 "#;

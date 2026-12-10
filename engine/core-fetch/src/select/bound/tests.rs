@@ -35,7 +35,7 @@ fn both(plan: &Plan, body: &str) -> (Option<Value>, Option<Value>) {
     (converted, decode_bound(plan, row, ty, body.as_bytes()).0)
 }
 
-const ONE: &str = "shape One\n  n: number\n";
+const ONE: &str = "type One = {\n  n: number,\n}\n";
 
 /// Each lexeme, the `f64` `decode` gives for it (`None`: refused), as bits.
 const LEXEMES: [(&str, Option<f64>); 13] = [
@@ -188,7 +188,7 @@ fn a_list_of_records_under_a_pointer_carries_its_numbers_as_text() {
 
 #[test]
 fn an_id_carried_as_a_number_is_handed_over_as_its_lexeme() {
-    let shapes = "shape Question\n  id: Id<Question, number>\n  title: string\n";
+    let shapes = "type Question = {\n  id: Id<Question, number>,\n  title: string,\n}\n";
     let plan = source(shapes, "Question", "");
     let body = r#"{"id":9007199254740993,"title":"t"}"#;
     let (converted, bound) = both(&plan, body);
@@ -465,7 +465,7 @@ fn a_graphql_reply_read_twice_is_refused_as_decode_refuses_it() {
 #[test]
 fn a_bound_reply_is_refused_where_its_type_refuses_a_value() {
     let plan = source(
-        "shape Issue\n  state: enum<\"open\", \"closed\">\n",
+        "type Issue = {\n  state: enum<\"open\", \"closed\">,\n}\n",
         "Issue",
         "",
     );
@@ -483,7 +483,7 @@ fn a_bound_reply_is_refused_where_its_type_refuses_a_value() {
 #[test]
 fn mapped_field_pointers_extract_nested_objects_and_arrays_in_one_pass() {
     let plan = source(
-        "shape Item\n  id: number\n  author: string\n  firstLabel: option<string>\n  score: option<number>\n",
+        "type Item = {\n  id: number,\n  author: string,\n  firstLabel: string?,\n  score: number?,\n}\n",
         "Item[]",
         "/data/0/items",
     );
@@ -570,7 +570,7 @@ fn mapped_field_pointers_extract_nested_objects_and_arrays_in_one_pass() {
 
 #[test]
 fn mapped_decoder_checks_pointer_depth_before_reading_an_empty_reply() {
-    let plan = source("shape Item\n  title: string\n", "Item[]", "");
+    let plan = source("type Item = {\n  title: string,\n}\n", "Item[]", "");
     let (row, ty) = (&plan.fetches[0], plan.resources[0].ty);
     let decode = |path| crate::decode_bound_mapped(&plan, row, ty, &[path], b"[]");
     assert!(decode("/x".repeat(127)).0.is_some());
@@ -581,7 +581,7 @@ fn mapped_decoder_checks_pointer_depth_before_reading_an_empty_reply() {
 
 #[test]
 fn mapped_array_tokens_are_unsigned_ascii_without_leading_zeroes() {
-    let plan = source("shape Item\n  title: string\n", "Item[]", "");
+    let plan = source("type Item = {\n  title: string,\n}\n", "Item[]", "");
     let (row, ty) = (&plan.fetches[0], plan.resources[0].ty);
     let decode = |path: &str, body: &[u8]| {
         crate::decode_bound_mapped(&plan, row, ty, &[path.into()], body)

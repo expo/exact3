@@ -27,7 +27,7 @@ fn unpresentable_app_source_plan_is_refused_before_build() {
         fs::write(
             app.join("app.contract"),
             format!(
-                "shape Label\n  title: string\n\ncomponent App\n  resource first = greet() as shape Label\n  view\n    column {style}\n      text first.title\n"
+                "type Label = {{\n  title: string }}\n\ncomponent App:\n  resource first = greet() as shape Label\n  view:\n    column {style}:\n      text first.title\n"
             ),
         )
         .unwrap();
@@ -549,7 +549,7 @@ fn typed_prepare_refuses_a_missing_captured_design() {
     fs::write(&source, before).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"typed-prepare","name":"Typed prepare"},"forma":"design/ink.forma"}"#,
+        r#"{"app":{"id":"com.example.typed-prepare","name":"Typed prepare"},"forma":"design/ink.forma"}"#,
     )
     .unwrap();
     fs::write(
@@ -606,7 +606,7 @@ fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
     fs::write(&source, "use Part from \"./alias.contract\"\ncomponent App\n  view\n    column testId=\"sample\"\n      Part()\n      text \"First\" color=\"fixture.ink\"\n").unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"held-inputs","name":"Held inputs"},"forma":"design.forma"}"#,
+        r#"{"app":{"id":"com.example.held-inputs","name":"Held inputs"},"forma":"design.forma"}"#,
     )
     .unwrap();
     let previous = "forma fixture\n\ntheme\n  fixture.ink = #1d4ed8  scheme=fixed\n";
@@ -678,7 +678,7 @@ fn replacement_compile_refusal_leaves_no_output() {
     .unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"typed-replace","name":"Typed replace"},"forma":"design/ink.forma"}"#,
+        r#"{"app":{"id":"com.example.typed-replace","name":"Typed replace"},"forma":"design/ink.forma"}"#,
     )
     .unwrap();
     fs::write(

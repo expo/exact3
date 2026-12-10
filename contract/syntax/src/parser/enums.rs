@@ -5,69 +5,6 @@
 use super::*;
 
 impl Parser<'_> {
-    /// `enum Name` followed by an indented block of `Variant` or
-    /// `Variant(field: type, …)` declarations.
-    pub(super) fn enum_decl(&mut self) -> R<EnumDecl> {
-        let span = self.expect_word("enum")?;
-        let name = self.named_ident(span)?;
-        let variants = self.block_or_brace(|p| {
-            let (vname, vspan) = p.ident()?;
-            if !vname.starts_with(|c: char| c.is_ascii_uppercase()) {
-                return Err(SyntaxError {
-                    id: "syntax-enum-variant",
-                    message: format!("enum variant `{vname}` must start with an uppercase letter"),
-                    span: vspan,
-                });
-            }
-            let mut fields = Vec::new();
-            if p.eat_punct("(") {
-                while !p.at_punct(")") {
-                    let (fname, fspan) = p.field_name()?;
-                    if let Some(first) = fields.iter().find(|f: &&Field| f.name == fname) {
-                        return duplicate("variant field", &fname, fspan, first.span);
-                    }
-                    p.expect_punct(":")?;
-                    let ty = p.type_expr()?;
-                    fields.push(Field {
-                        name: fname,
-                        ty,
-                        span: fspan,
-                    });
-                    if !p.eat_punct(",") {
-                        break;
-                    }
-                }
-                p.expect_punct(")")?;
-            }
-            p.item_end()?;
-            Ok(VariantDecl {
-                name: vname,
-                fields,
-                span: vspan,
-            })
-        })?;
-        if variants.is_empty() {
-            return Err(SyntaxError {
-                id: "syntax-enum-empty",
-                message: format!("`enum {name}` must declare at least one variant"),
-                span,
-            });
-        }
-        for (index, variant) in variants.iter().enumerate() {
-            if let Some(first) = variants[..index]
-                .iter()
-                .find(|prior| prior.name == variant.name)
-            {
-                return duplicate("enum variant", &variant.name, variant.span, first.span);
-            }
-        }
-        Ok(EnumDecl {
-            name,
-            variants,
-            span,
-        })
-    }
-
     /// `Id<Entity>`, `Id<Entity, string>`, or `Id<Entity, number>`.
     pub(super) fn id_type(&mut self, span: Span) -> R<TypeExpr> {
         let (entity, carrier) = self.id_type_args()?;

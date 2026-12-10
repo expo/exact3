@@ -264,21 +264,23 @@ mod publication;
 
 #[test]
 fn rust_bake_preserves_nested_record_answers_when_folding_resources() {
-    let source = r#"shape Departure
-  at: number
-  train: string
-shape Station
-  north: Departure[]
-  south: Departure[]
-  platform: option<number>
+    let source = r#"type Departure = {
+  at: number,
+  train: string,
+}
+type Station = {
+  north: Departure[],
+  south: Departure[],
+  platform: number?,
+}
 
-component App
+component App:
   resource stations = timetable() as shape Station[]
   derive firstStation = first(stations)
   derive north = match firstStation { case some(s) => s.north, case none => [] }
-  view
-    column
-      for d in north key=d.train
+  view:
+    column:
+      for d in north key=d.train:
         text d.train testId="train"
 "#;
     let compiled = contract::compile(source).unwrap();

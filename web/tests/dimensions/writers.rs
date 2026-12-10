@@ -1,7 +1,7 @@
 pub(super) fn fixtures() -> impl Iterator<Item = (&'static str, String)> {
-    let endpoints = r#"source reply() as shape bool[]
+    let endpoints = r#"source reply() -> bool[]:
   url "https://dimensions.example/reply"
-source sendReply() as shape bool
+source sendReply() -> bool:
   url "https://dimensions.example/reply"
   method "POST"
 

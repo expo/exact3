@@ -16,12 +16,14 @@ Where an app keeps things, and its `grants` line:
 A journal in SQLite (start-here's field and Add):
 
 ```contract
-shape Entry
-  id: string
-  text: string
+type Entry = {
+  id: string,
+  text: string,
+}
 
-shape Reply
-  ok: bool
+type Reply = {
+  ok: bool,
+}
 
 component Journal
   resource entries = loadEntries() as shape Entry[] else empty()

@@ -9,31 +9,34 @@ sound "assets/kits/808/hat.wav"
 sound "assets/kits/909/kick.wav"
 sound "assets/kits/909/hat.wav"
 
-shape Step
-  beat: number
-  src: string
-  gain: number
-  group: string
-  note: number
-  velocity: number
-  channel: number
-  duration: number
-  haptic: string
+type Step = {
+  beat: number,
+  src: string,
+  gain: number,
+  group: string,
+  note: number,
+  velocity: number,
+  channel: number,
+  duration: number,
+  haptic: string,
+}
 
-shape Track
-  beats: number
-  loops: number
-  offset: number
-  output: string
-  steps: Step[]
+type Track = {
+  beats: number,
+  loops: number,
+  offset: number,
+  output: string,
+  steps: Step[],
+}
 
-shape Transport
-  bpm: number
-  anchorAt: number
-  anchorBeat: number
+type Transport = {
+  bpm: number,
+  anchorAt: number,
+  anchorBeat: number,
+}
 
 // `n` steps of `every` beats, sounding at `hits`.
-fn lane(kit: string, slot: string, n: number, every: number, hits: number[]): Track = Track(beats=n * every, loops=0, offset=0, output="", steps=hits.map(i => Step(beat=i * every, src=`assets/kits/${kit}/${slot}.wav`, gain=1, group=slot, note=-1, velocity=100, channel=9, duration=every, haptic="")))
+fn lane(kit: string, slot: string, n: number, every: number, hits: number[]) -> Track = Track(beats=n * every, loops=0, offset=0, output="", steps=hits.map(i => Step(beat=i * every, src=`assets/kits/${kit}/${slot}.wav`, gain=1, group=slot, note=-1, velocity=100, channel=9, duration=every, haptic="")))
 
 component Drums
   state playing = false

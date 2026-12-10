@@ -13,40 +13,40 @@ impl DataSource for NoData {
     }
 }
 
-const APP: &str = r##"style Faint
+const APP: &str = r##"style Faint:
   opacity=0.4
 
-component App
+component App:
   state busy = false
   state dirty = false
   state blue = "#06f"
-  action go
+  action go:
     busy = true
-  view
-    column
-      button press=go disabled=busy opacity=(busy ? 0.6 : 1) testId="opacity"
+  view:
+    column:
+      button press=go disabled=busy opacity=(busy ? 0.6 : 1) testId="opacity":
         text "a"
-      button press=go disabled=(busy or not dirty) background-color=(dirty ? "#06f" : "#eee") testId="reads"
+      button press=go disabled=(busy || !dirty) background-color=(dirty ? "#06f" : "#eee") testId="reads":
         text "a"
-      button press=go disabled=busy color=`${busy ? "gray" : "black"}` testId="template"
+      button press=go disabled=busy color=`${busy ? "gray" : "black"}` testId="template":
         text "a"
-      button press=go disabled=busy class=Faint testId="class"
+      button press=go disabled=busy class=Faint testId="class":
         text "a"
-      button press=go disabled=true opacity=0.5 testId="literal-opacity"
+      button press=go disabled=true opacity=0.5 testId="literal-opacity":
         text "a"
-      button press=go disabled=busy background-color="#eee" testId="static-paint"
+      button press=go disabled=busy background-color="#eee" testId="static-paint":
         text "a"
-      button press=go disabled=busy background-color=blue testId="other-name"
+      button press=go disabled=busy background-color=blue testId="other-name":
         text "a"
-      button press=go disabled=true background-color="#eee" testId="literal-paint"
+      button press=go disabled=true background-color="#eee" testId="literal-paint":
         text "a"
-      button press=go opacity=0.5 testId="never-disabled"
+      button press=go opacity=0.5 testId="never-disabled":
         text "a"
-      button press=go disabled=busy width=(busy ? 10 : 20) testId="no-paint"
+      button press=go disabled=busy width=(busy ? 10 : 20) testId="no-paint":
         text "a"
-      button press=go disabled=busy border=(busy ? "1px solid #ccc" : "1px solid #06f") testId="border"
+      button press=go disabled=busy border=(busy ? "1px solid #ccc" : "1px solid #06f") testId="border":
         text "a"
-      button press=go disabled=busy color=["red"].map(busy => busy).join("") testId="shadowed"
+      button press=go disabled=busy color=["red"].map(busy => busy).join("") testId="shadowed":
         text "a"
 "##;
 

@@ -17,16 +17,18 @@ fn id_illegal_operations_refuse_with_structured_diagnostics() {
     // 1. Passing Id<User> where Id<Note> is expected.
     let e = compile_err(
         r#"
-shape User
-  id: Id<User>
-shape Note
-  id: Id<Note>
-fn sameNote(a: Id<Note>, b: Id<Note>): bool = a == b
-component App
+type User = {
+  id: Id<User>,
+}
+type Note = {
+  id: Id<Note>,
+}
+fn sameNote(a: Id<Note>, b: Id<Note>) -> bool = a == b
+component App:
   resource u = getUser() as shape User else empty()
   resource n = getNote() as shape Note else empty()
   derive bad = sameNote(u.id, n.id)
-  view
+  view:
     text `${bad}`
 "#,
     );
@@ -35,13 +37,14 @@ component App
     // 2. Passing string-carried Id<Note, string> where number-carried Id<Note, number> is expected.
     let e = compile_err(
         r#"
-shape Note
-  id: Id<Note, number>
-fn takesNum(id: Id<Note, number>): bool = id == id
-component App
+type Note = {
+  id: Id<Note, number>,
+}
+fn takesNum(id: Id<Note, number>) -> bool = id == id
+component App:
   state s = parseId<Note, string>("1")
   derive bad = takesNum(s)
-  view
+  view:
     text `${bad}`
 "#,
     );
@@ -99,13 +102,14 @@ component App
     // 7. `sortBy` on raw Id<Note>.
     let e = compile_err(
         r#"
-shape Note
-  id: Id<Note, number>
-  title: string
-component App
+type Note = {
+  id: Id<Note, number>,
+  title: string,
+}
+component App:
   resource notes = allNotes() as shape Note[] else empty()
   derive bad = sortBy(notes, n => n.id)
-  view
+  view:
     text `${bad.length}`
 "#,
     );
@@ -128,13 +132,11 @@ component App
 fn payload_enum_missing_match_arm_names_missing_variant() {
     let e = compile_err(
         r#"
-enum Draft
-  Clean
-  Editing(noteId: Id<Note, string>, text: string)
-component App
+enum Draft = Clean | Editing(noteId: Id<Note, string>, text: string)
+component App:
   state draft = Draft.Clean
   derive label = match draft { case Clean => "ok" }
-  view
+  view:
     text label
 "#,
     );
@@ -296,11 +298,12 @@ fn corpus_symmetry_qualification_and_guard_seeds() {
     // 2. Seed (i): literal ID via `parseId` or `/notes/1` disables symmetry.
     let with_parse_id = contract_syntax::parse(
         r#"
-shape Item
-  id: Id<Item>
-component App
+type Item = {
+  id: Id<Item>,
+}
+component App:
   state picked = parseId<Item>("literal-1")
-  view
+  view:
     text "ok"
 "#,
     )
@@ -311,17 +314,18 @@ component App
 
     let with_literal_route = contract_syntax::parse(
         r#"
-routes nav
+routes nav:
   home "/"
   item "/items/:id"
   notfound
-shape Item
-  id: Id<Item>
-component App
-  action jump
+type Item = {
+  id: Id<Item>,
+}
+component App:
+  action jump:
     nav = push(nav, "/items/1")
-  view
-    button press=jump
+  view:
+    button press=jump:
       text "Jump"
 "#,
     )
@@ -333,16 +337,17 @@ component App
     // 3. Seed (ii): URL-length representation-escape seed disables symmetry AND
     // under ExactState keeps differing-length URLs distinct.
     let url_escape_src = r#"
-routes nav
+routes nav:
   home "/"
   item "/items/:id"
   notfound
-shape Item
-  id: Id<Item>
-component App
+type Item = {
+  id: Id<Item>,
+}
+component App:
   derive longUrl = top(nav).url.length > 10
-  view
-    column
+  view:
+    column:
       text (longUrl ? "long" : "short") testId="tag"
 "#;
     let url_escape_file = contract_syntax::parse(url_escape_src).unwrap();
@@ -373,24 +378,23 @@ component App
     // 4. Seed (iii): Eligible ID-bearing app passes all 4 guards; swapped IDs yield
     // identical orbit representatives while `a == b` vs `a != b` never merge.
     let eligible_src = r#"
-shape Item
-  id: Id<Item>
-  label: string
-enum Choice
-  Empty
-  Picked(first: Id<Item>, second: Id<Item>)
-source allItems() as shape Item[]
+type Item = {
+  id: Id<Item>,
+  label: string,
+}
+enum Choice = Empty | Picked(first: Id<Item>, second: Id<Item>)
+source allItems() -> Item[]:
   url "https://items.example/items"
-component App
+component App:
   resource items = allItems() as shape Item[] else empty()
   state sel = Choice.Empty
   derive same = match sel { case Empty => false, case Picked(a, b) => a == b }
-  action pick(id: Id<Item>)
+  action pick(id: Id<Item>):
     sel = match sel { case Empty => Choice.Picked(id, id), case Picked(a, _) => Choice.Picked(a, id) }
-  view
-    column
-      for it in items key=it.id
-        button press=pick(it.id) testId=it.label
+  view:
+    column:
+      for it in items key=it.id:
+        button press=pick(it.id) testId=it.label:
           text it.label
       text (same ? "same" : "different") testId="status"
 "#;

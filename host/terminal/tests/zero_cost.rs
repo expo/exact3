@@ -6,15 +6,16 @@ use exact_terminal::{Host, Key, Mode, Vt};
 #[test]
 fn non_terminal_links_refuse_terminal_surface_and_surface_sample() {
     let source = r#"
-shape Terminal
-  mode: string
-  printed: string
-  seq: number
+type Terminal = {
+  mode: string,
+  printed: string,
+  seq: number,
+}
 
-component App
+component App:
   resource t = exactSurface("terminal") as shape Terminal
-  view
-    column width="100%"
+  view:
+    column width="100%":
       text t.mode
 "#;
     let plan = contract::compile_terminal(source).expect("compile terminal plan");

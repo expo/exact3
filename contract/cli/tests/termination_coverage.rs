@@ -418,25 +418,26 @@ fn entry_build_collapses_repeated_render_warnings_at_the_authored_loop() {
         .join(format!("exact-entry-warning-site-{}", std::process::id()));
     let app = directory.join("app");
     fs::create_dir_all(&app).unwrap();
-    let fixture = r#"shape Props
-  items: number[]
-component App
+    let fixture = r#"type Props = {
+  items: number[],
+}
+component App:
   state items: number[] = [1, 2]
-  view
+  view:
     Widget(items=items)
-component Widget
-  props
+component Widget:
+  props:
     items: number[]
-  view
-    column
+  view:
+    column:
       Rows(values=items)
       Rows(values=items)
-component Rows
-  props
+component Rows:
+  props:
     values: number[]
-  view
-    column
-      for value, i in values.map(n => n) key=i
+  view:
+    column:
+      for value, i in values.map(n => n) key=i:
         text value.toString()
 "#;
     fs::write(

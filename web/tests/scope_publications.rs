@@ -252,28 +252,28 @@ fn stateless_pattern_selects_the_finite_key_helper() {
     assert_eq!(html.matches("function finite(").count(), 1, "finite helper");
 }
 
-const SLOT_HANDOFF: &str = r#"routes nav
+const SLOT_HANDOFF: &str = r#"routes nav:
   home "/" render=build
-  shop "/shop" render=request
+  shop "/shop" render=request:
     detail "/shop/:id" render=request
 
-component App
+component App:
   state shopCount = 7
   state count = 0
   derive current = top(nav)
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action add
+  action add:
     count = count + 1
-  view
-    main navigationKey=`${current.id}` navigate=follow
-      if current.name == "shop" or current.name == "detail"
+  view:
+    main navigationKey=`${current.id}` navigate=follow:
+      if current.name == "shop" || current.name == "detail":
         text `Shop ${shopCount}` testId="shop-count"
-      if count == 1
+      if count == 1:
         text "One" testId="one"
-      button press=add testId="add"
+      button press=add testId="add":
         text "Add"
-      link href="/shop" testId="shop"
+      link href="/shop" testId="shop":
         text "Shop"
 "#;
 
@@ -302,36 +302,36 @@ fn slot_handoff_publication() {
     }
 }
 
-const SCOPED_GUARD: &str = r#"routes nav
+const SCOPED_GUARD: &str = r#"routes nav:
   form "/" render=build
   live "/live" render=request
 
-component App
+component App:
   state marked = false
   derive current = top(nav)
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action mark
-    marked = not marked
-  view
-    main navigationKey=`${current.id}` navigate=follow
-      if current.name == "live"
-        Badge(show=(current.name == "live" and current.name != "form"))
-        button press=mark testId="mark"
+  action mark:
+    marked = !marked
+  view:
+    main navigationKey=`${current.id}` navigate=follow:
+      if current.name == "live":
+        Badge(show=(current.name == "live" && current.name != "form"))
+        button press=mark testId="mark":
           text "Mark"
-        if marked
+        if marked:
           text "Marked" testId="marked"
-      else
-        link href="/live" testId="live"
+      else:
+        link href="/live" testId="live":
           text "Live"
 
-component Badge
-  props
+component Badge:
+  props:
     show: bool
-  view
-    if show
+  view:
+    if show:
       text "Visible" testId="shown"
-    else
+    else:
       text "Hidden" testId="hidden"
 "#;
 
@@ -355,28 +355,28 @@ fn scoped_guard_publication() {
     }
 }
 
-const ROUTE_ENCODE: &str = r#"routes nav
+const ROUTE_ENCODE: &str = r#"routes nav:
   form "/" render=build
-  shop "/shop" render=request
+  shop "/shop" render=request:
     detail "/shop/:id" render=request
 
-component App
+component App:
   state email = ""
   derive current = top(nav)
   derive target = "/shop"
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action edit(value: string)
+  action edit(value: string):
     email = value
-  view
-    main navigationKey=`${current.id}` navigate=follow
-      if current.name == "shop" or current.name == "detail"
-        link href=target testId="shop-link"
+  view:
+    main navigationKey=`${current.id}` navigate=follow:
+      if current.name == "shop" || current.name == "detail":
+        link href=target testId="shop-link":
           text "Shop"
-      if current.name == "form"
+      if current.name == "form":
         input value=email input=edit aria-label="Segment" testId="email"
         text encodeRouteSegment("x" + email) testId="encoded"
-        link href="/shop" testId="visit-shop"
+        link href="/shop" testId="visit-shop":
           text "Shop"
 "#;
 
@@ -494,31 +494,32 @@ fn action_fragment_publication() {
 
 #[test]
 fn a_reply_can_supply_a_fragment_to_a_slot() {
-    let source = r#"routes nav
-  home "/"
+    let source = r#"routes nav:
+  home "/":
     docs "/docs"
 
-shape Destination
-  url: string
+type Destination = {
+  url: string,
+}
 
-source locate() as shape Destination
+source locate() -> Destination:
   url "https://routes.example/locate"
   method "POST"
 
-component App
+component App:
   state dest = "/docs"
   mutation answer as shape Destination then accept
-  action accept
+  action accept:
     dest = match answer { case some(reply) => reply.url, case none => "/docs" }
-  action request
+  action request:
     send answer = locate()
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      link href=dest
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link href=dest:
         text "Guide"
-      button press=request
+      button press=request:
         text "Update link"
 "#;
     let output = tempfile::tempdir().unwrap();

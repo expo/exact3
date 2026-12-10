@@ -6,24 +6,26 @@
 fn state_and_key_name_fields_props_members_and_arguments() {
     let plan = contract::compile(
         r#"
-shape Step
-  key: string
-  state: string
-shape Steps
-  items: Step[]
-component App
+type Step = {
+  key: string,
+  state: string,
+}
+type Steps = {
+  items: Step[],
+}
+component App:
   resource steps = steps() as shape Steps
-  view
-    column
-      for s in steps.items key=s.key
+  view:
+    column:
+      for s in steps.items key=s.key:
         Mark(state=s.state)
-component Mark
-  props
+component Mark:
+  props:
     state: string
-  view
-    if state == "done"
+  view:
+    if state == "done":
       text "done"
-    else
+    else:
       text state
 "#,
     );

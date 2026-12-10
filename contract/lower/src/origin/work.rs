@@ -26,7 +26,7 @@ const SET_NAMED: u32 = 2;
 
 fn source(controls: u32) -> String {
     let mut source = String::from(
-        "shape Entry\n  id: string\n  title: string\n  body: string\n  tag: string\ncollection entries: Entry key id origin\n  order (id)\ncomponent App\n",
+        "type Entry = {\n  id: string,\n  title: string,\n  body: string,\n  tag: string,\n}\ncollection entries: Entry key id origin:\n  order (id)\ncomponent App:\n",
     );
     for i in 0..controls {
         let write = match i % 3 {

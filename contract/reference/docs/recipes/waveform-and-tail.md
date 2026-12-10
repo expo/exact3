@@ -3,10 +3,11 @@
 Drawings in a row are one `svg` each: a waveform is one `path` app.ts writes, not 40 boxes.
 
 ```contract
-shape Note
-  id: string
-  wave: string
-  duration: string
+type Note = {
+  id: string,
+  wave: string,
+  duration: string,
+}
 
 component Voice
   resource notes = loadNotes() as shape Note[] else empty()

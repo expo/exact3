@@ -2,22 +2,24 @@
 //! declaration order, converting to and from the runner's positional record.
 
 const CONTRACT: &str = r#"
-shape Author
-  handle: string
-  displayName: string
+type Author = {
+  handle: string,
+  displayName: string,
+}
 
-shape Post
-  text: string
-  type: string
-  likeCount: number
-  liked: bool
-  author: Author
-  tags: string[]
-  reply: option<Author>
+type Post = {
+  text: string,
+  type: string,
+  likeCount: number,
+  liked: bool,
+  author: Author,
+  tags: string[],
+  reply: Author?,
+}
 
-component App
+component App:
   resource posts = feed() as shape Post[]
-  view
+  view:
     text `${posts.length}`
 "#;
 
@@ -64,7 +66,7 @@ fn a_struct_per_shape_in_declaration_order() {
 fn a_shape_may_take_a_name_rust_predefines() {
     // Each struct shadows the prelude's name in the module it is included
     // into, so the generated code spells Rust's own by its path.
-    let source = "shape Option\n  values: string[]\n  result: option<Result>\nshape Result\n  all: Vec[]\nshape Vec\n  first: option<String>\nshape String\n  count: number\nshape From\n  flag: bool\nshape str\n  x: number\ncomponent App\n  state row = Option(values=[], result=none)\n  view\n    text \"x\"\n";
+    let source = "type Option = {\n  values: string[],\n  result: Result?,\n}\ntype Result = {\n  all: Vec[],\n}\ntype Vec = {\n  first: String?,\n}\ntype String = {\n  count: number,\n}\ntype From = {\n  flag: bool,\n}\ntype str = {\n  x: number,\n}\ncomponent App:\n  state row = Option(values=[], result=none)\n  view:\n    text \"x\"\n";
     let rust = contract::rust(&contract::compile(source).unwrap(), &Default::default()).unwrap();
     for name in ["Option", "Result", "Vec", "String", "From", "str"] {
         assert!(rust.contains(&format!("pub struct {name} {{")), "{name}");
@@ -91,7 +93,7 @@ fn a_shape_may_take_a_name_rust_predefines() {
             .count();
         assert_eq!(unqualified, 0, "bare `{bare}` in:\n{rust}");
     }
-    let source = "shape ContractValue\n  x: number\ncomponent App\n  state row = ContractValue(x=1)\n  view\n    text \"x\"\n";
+    let source = "type ContractValue = {\n  x: number,\n}\ncomponent App:\n  state row = ContractValue(x=1)\n  view:\n    text \"x\"\n";
     let error =
         contract::rust(&contract::compile(source).unwrap(), &Default::default()).unwrap_err();
     assert!(
@@ -102,11 +104,11 @@ fn a_shape_may_take_a_name_rust_predefines() {
 
 #[test]
 fn rust_names_escape_keywords_and_refuse_colliding_fields() {
-    let source = "shape type\n  value: number\ncomponent App\n  state row = type(value=1)\n  view\n    text \"x\"\n";
+    let source = "type type = {\n  value: number,\n}\ncomponent App:\n  state row = type(value=1)\n  view:\n    text \"x\"\n";
     let rust = contract::rust(&contract::compile(source).unwrap(), &Default::default()).unwrap();
     assert!(rust.contains("pub struct r#type {"));
     assert!(rust.contains("impl ContractValue for r#type {"));
-    let source = "shape Row\n  a-b: number\n  a_b: number\ncomponent App\n  state row = Row(a-b=1, a_b=2)\n  view\n    text \"x\"\n";
+    let source = "type Row = {\n  a-b: number,\n  a_b: number,\n}\ncomponent App:\n  state row = Row(a-b=1, a_b=2)\n  view:\n    text \"x\"\n";
     let error =
         contract::rust(&contract::compile(source).unwrap(), &Default::default()).unwrap_err();
     assert!(
@@ -118,7 +120,7 @@ fn rust_names_escape_keywords_and_refuse_colliding_fields() {
 #[test]
 fn both_rust_printers_refuse_type_names_that_collide_in_one_scope() {
     use exact_plan::{builder::PlanBuilder, TypesId};
-    let source = "shape A-B\n  x: number\nshape A_B\n  y: string\ncomponent App\n  state one = A-B(x=1)\n  state two = A_B(y=\"two\")\n  view\n    text \"x\"\n";
+    let source = "shape A-B:\n  x: number\ntype A_B = {\n  y: string,\n}\ncomponent App:\n  state one = A-B(x=1)\n  state two = A_B(y=\"two\")\n  view:\n    text \"x\"\n";
     let plan = contract::compile(source).unwrap();
     let check = |result: Result<String, String>| {
         let error = result.unwrap_err();
@@ -162,7 +164,7 @@ fn both_rust_printers_refuse_type_names_that_collide_in_one_scope() {
 fn both_rust_printers_use_camel_case_for_scoped_shape_names() {
     use exact_plan::{builder::PlanBuilder, TypesId};
 
-    let source = "shape Point__geometry_file_2\n  x: number\nshape Rect__geometry_file_2\n  points: option<Point__geometry_file_2>[]\ncomponent App\n  resource rect = load() as shape Rect__geometry_file_2\n  view\n    text \"x\"\n";
+    let source = "type Point__geometry_file_2 = {\n  x: number,\n}\ntype Rect__geometry_file_2 = {\n  points: option<Point__geometry_file_2>[],\n}\ncomponent App:\n  resource rect = load() as shape Rect__geometry_file_2\n  view:\n    text \"x\"\n";
     let plan = contract::compile(source).unwrap();
     let mut b = PlanBuilder::from_plan(plan.clone());
     let ty = TypesId(
@@ -194,7 +196,7 @@ fn both_rust_printers_use_camel_case_for_scoped_shape_names() {
             assert!(rust.contains(expected), "{expected}\n{rust}");
         }
     }
-    let source = "shape Point__geometry\n  x: number\nshape PointGeometry\n  y: number\ncomponent App\n  view\n    text \"x\"\n";
+    let source = "type Point__geometry = {\n  x: number,\n}\ntype PointGeometry = {\n  y: number,\n}\ncomponent App:\n  view:\n    text \"x\"\n";
     let error =
         contract::rust(&contract::compile(source).unwrap(), &Default::default()).unwrap_err();
     assert!(

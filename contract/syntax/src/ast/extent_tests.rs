@@ -32,11 +32,11 @@ fn attribute(
 #[test]
 fn condition_range_includes_the_closing_parenthesis() {
     use contract_syntax::Expr;
-    attribute("(not (flag) ? a : b)", |source, file, value| {
+    attribute("(!(flag) ? a : b)", |source, file, value| {
         let Expr::Ternary(condition, _, _, _) = value else {
             panic!("expected a conditional");
         };
-        assert_eq!(value_range(source, file, condition), "not (flag)");
+        assert_eq!(value_range(source, file, condition), "!(flag)");
         let Expr::Unary(_, operand, _) = &**condition else {
             panic!("expected a negated condition");
         };
@@ -197,8 +197,8 @@ fn check_state_range(comparison: &str, expected: &str) {
 
 #[test]
 fn standalone_parses_refuse_to_merge_equal_source_ids() {
-    let first_source = "fn a(): number = (0)\n";
-    let second_source = "fn b(): number =  0 + 1\n";
+    let first_source = "fn a() -> number = (0)\n";
+    let second_source = "fn b() -> number = 0 + 1\n";
     let mut first = parser::parse(first_source).unwrap();
     let second = parser::parse(second_source).unwrap();
     let original = first.names.clone();
@@ -220,7 +220,7 @@ fn rebasing_an_expressionless_file_rekeys_its_source_id() {
     file.visit_spans(&mut |span| span.source_id += 2);
     assert_eq!(file.components[0].span.source_id, 7);
 
-    let other = "fn a(): number = (0)\n";
+    let other = "fn a() -> number = (0)\n";
     let original = file.names.clone();
     assert_eq!(
         file.names
@@ -298,7 +298,7 @@ fn check_authored_occurrences(file: &File) -> Result<usize, String> {
 fn every_authored_expression_kind_gets_an_occurrence() {
     let mut source = String::new();
     for (i, &(_, expr)) in SAMPLES.iter().enumerate() {
-        source.push_str(&format!("fn case{i}(): number = {expr}\n"));
+        source.push_str(&format!("fn case{i}() -> number = {expr}\n"));
     }
     source.push_str("component App\n  state x = 1\n  provide\n    x\n  view\n    column\n");
     let mut file = parser::parse_source(&source, 8).unwrap();

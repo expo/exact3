@@ -49,43 +49,42 @@ fn llp1247_hello_thin_slice_slate_ast_and_idempotence() {
 
 #[test]
 fn llp1247_slate_core_constructs_and_seeded_w1_equivalence() {
-    let legacy = r#"
-shape Ticket
-  id: string
-  status: string
+    let slate_src = r#"
+type Ticket = {
+  id: string,
+  status: string,
+}
 
-enum Draft
-  Clean
-  Editing(id: string, text: string)
+enum Draft = Clean | Editing(id: string, text: string)
 
-fn next(s: string): string = s == "open" ? "ready" : "open"
+fn next(s: string) -> string = s == "open" ? "ready" : "open"
 
-source loadTickets() as shape Ticket[]
+source loadTickets() -> Ticket[]:
   url "https://example.test/tickets"
 
-component App
+component App:
   state count = 0
-  derive active = count > 0 and not (count == 5)
+  derive active = count > 0 && !(count == 5)
   resource list = loadTickets() as shape Ticket[] else empty()
-  action inc
-    if count == 0
+  action inc:
+    if count == 0:
       count = 1
-    else if count == 1
+    elif count == 1:
       count = 2
-    else
+    else:
       count = count + 1
-  view
-    column
-      button press=inc id="go"
+  view:
+    column:
+      button press=inc id="go":
         text `${count}`
-      if active
+      if active:
         text "on"
-      else if count == 0
+      elif count == 0:
         text "zero"
-      else
+      else:
         text "off"
 "#;
-    let slate = format_slate(legacy).expect("core constructs must convert to Slate v1");
+    let slate = format_slate(slate_src).expect("core Slate constructs must format cleanly");
     assert!(slate.contains("type Ticket = {"), "got:\n{slate}");
     assert!(
         slate.contains("enum Draft = Clean | Editing(id: string, text: string)"),
@@ -108,7 +107,6 @@ component App
     let with_hash_id = slate.replace("button press=inc id=\"go\":", "button#go press=inc:");
     let a = parse_source_partial_raw(&slate, 0).unwrap();
     let b = parse_source_partial_raw(&with_hash_id, 0).unwrap();
-    // Order of attrs differs (`[press, id]` vs `[id, press]`): compare normalized attr sets or test id-first!
     let slate_id_first =
         slate.replace("button press=inc id=\"go\":", "button id=\"go\" press=inc:");
     let a_id_first = parse_source_partial_raw(&slate_id_first, 0).unwrap();
@@ -124,6 +122,36 @@ component App
         !semantic_eq(a, c),
         "W1 seeded mutation must fail semantic_eq"
     );
+
+    // W1 Wave 3 legacy-deletion refusals (`P13`, `P17`, `W5`):
+    for (legacy, expected_id) in [
+        ("shape S\n  id: string\n", "syntax-legacy-shape"),
+        ("enum E\n  A\n  B\n", "syntax-legacy-enum"),
+        ("fn f(x: number): number = x\n", "syntax-legacy-fn-return"),
+        (
+            "component A {\n  view {\n    text(\"hi\")\n  }\n}\n",
+            "syntax-legacy-brace-block",
+        ),
+        (
+            "component A:\n  derive x = true and false\n  view:\n    text \"a\"\n",
+            "syntax-legacy-boolean-op",
+        ),
+        (
+            "component A:\n  derive x = true or false\n  view:\n    text \"a\"\n",
+            "syntax-legacy-boolean-op",
+        ),
+        (
+            "component A:\n  derive x = not true\n  view:\n    text \"a\"\n",
+            "syntax-legacy-boolean-op",
+        ),
+        (
+            "component A:\n  view:\n    if true:\n      text \"a\"\n    else if false:\n      text \"b\"\n",
+            "syntax-legacy-else-if",
+        ),
+    ] {
+        let err = contract_syntax::parse(legacy).unwrap_err();
+        assert_eq!(err.id, expected_id, "legacy input {legacy:?} -> {err}");
+    }
 }
 
 #[test]

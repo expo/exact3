@@ -230,42 +230,42 @@ component NotFound
 #[test]
 fn core_engine_enforces_compiled_route_guards_on_cold_open_push_and_sign_out() {
     let src = r#"
-routes nav
-  home "/" HomeScreen
-    note "/notes/:id: uint" NoteScreen
-      when signedIn and not locked else redirect login
+routes nav:
+  home "/" HomeScreen:
+    note "/notes/:id: uint" NoteScreen:
+      when signedIn && !locked else redirect login
   login "/login" ?next: string = "" LoginScreen
 
-component App
+component App:
   state signedIn = false
   state locked = false
-  action signIn
+  action signIn:
     signedIn = true
-  action lockAccount
+  action lockAccount:
     locked = true
-  action openNote
+  action openNote:
     nav = push(nav, "/notes/42#sec")
-  view
-    column
+  view:
+    column:
       outlet
       button "SignIn" press=signIn testId="signin"
       button "Lock" press=lockAccount testId="lock"
       button "OpenNote" press=openNote testId="open-note"
 
-component HomeScreen
-  view
+component HomeScreen:
+  view:
     text "Home" testId="home"
 
-component NoteScreen
-  props
+component NoteScreen:
+  props:
     id: number
-  view
+  view:
     text `Note ${id}` testId="note-view"
 
-component LoginScreen
-  props
+component LoginScreen:
+  props:
     next: string
-  view
+  view:
     text `Login next=${next}` testId="login-view"
 "#;
 
@@ -558,59 +558,60 @@ fn visit_owned_route_resources_typed_path_queries_and_route_navigation() {
     use exact_engine_api::Reply;
 
     let src = r#"
-routes nav
-  notes "/" NotesList
+routes nav:
+  notes "/" NotesList:
     note "/notes/:id: uint" ?edit: bool = false NoteDetail
 
-shape Note
-  id: number
-  title: string
+type Note = {
+  id: number,
+  title: string,
+}
 
-source oneNote(id: number) as shape Note
+source oneNote(id: number) -> Note:
   url "https://notes.example/notes/{id}"
 
-component App
-  view
-    main navigationKey=`${top(nav).id}` position="absolute" inset=0
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
       outlet
 
-component NotesList
-  props
+component NotesList:
+  props:
     visitId: string
-  action openOne
+  action openOne:
     nav = push(nav, path("note", 1, edit=false))
-  view
-    column navigationKey=visitId position="absolute" inset=0
-      button press=openOne testId="open-1"
+  view:
+    column navigationKey=visitId position="absolute" inset=0:
+      button press=openOne testId="open-1":
         text "Open 1"
 
-component NoteDetail
-  props
+component NoteDetail:
+  props:
     id: number
     edit: bool
     visitId: string
   state draft = ""
   resource detail = oneNote(id) as shape Note else empty()
-  action setDraft(v: string)
+  action setDraft(v: string):
     draft = v
-  action pushTwo
+  action pushTwo:
     nav = push(nav, path("note", 2, edit=true))
-  action replaceThree
+  action replaceThree:
     nav = replace(nav, path("note", 3, edit=false))
-  action goBack
+  action goBack:
     nav = back(nav)
-  view
-    column navigationKey=visitId position="absolute" inset=0
+  view:
+    column navigationKey=visitId position="absolute" inset=0:
       text detail.title testId=`note-title-${visitId}`
       text draft testId=`note-draft-${visitId}`
       text (edit ? "editing" : "viewing") testId=`note-mode-${visitId}`
-      button press=setDraft("Draft 1") testId=`type-draft-${visitId}`
+      button press=setDraft("Draft 1") testId=`type-draft-${visitId}`:
         text "Type"
-      button press=pushTwo testId=`push-2-${visitId}`
+      button press=pushTwo testId=`push-2-${visitId}`:
         text "Push 2"
-      button press=replaceThree testId=`replace-3-${visitId}`
+      button press=replaceThree testId=`replace-3-${visitId}`:
         text "Replace 3"
-      button press=goBack testId=`back-${visitId}`
+      button press=goBack testId=`back-${visitId}`:
         text "Back"
 "#;
 

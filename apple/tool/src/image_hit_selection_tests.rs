@@ -35,7 +35,7 @@ fn image_control_hit_follows_if_for_match_and_nested_regions() {
         ),
     ] {
         let source = format!(
-            "component App\n  state shown = true\n  state picked = some(\"a\")\n  action tap\n    shown = not shown\n  view\n{body}"
+            "component App\n  state shown = true\n  state picked = some(\"a\")\n  action tap\n    shown = !shown\n  view\n{body}"
         );
         let plan = contract::compile(&source).expect(name);
         assert!(native(&plan, "Image"), "{name}");

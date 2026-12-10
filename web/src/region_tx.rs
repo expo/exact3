@@ -1019,10 +1019,10 @@ mod tests {
         let catalog_lit = format!("[{}]", catalog_items.join(", "));
         let src = format!(
             concat!(
-                "shape Dish\n",
-                "  id: string\n",
-                "  title: string\n",
-                "  featured: bool\n",
+                "type Dish = {{\n",
+                "  id: string,\n",
+                "  title: string,\n",
+                "  featured: bool,\n}}\n",
                 "routes nav\n",
                 "  home \"/\" render=build\n",
                 "  order \"/order\" render=build\n",
@@ -1178,9 +1178,9 @@ mod tests {
         // MUST retain `1 / s1` eagerly; and `validator_disjoint_on_route` MUST return false for
         // any validator reading mutation lifecycle state (`PendingMutation`).
         let mut_life_src = concat!(
-            "shape Reply\n  ok: bool\n",
+            "type Reply = {\n  ok: bool,\n}\n",
             "routes nav\n  home \"/\" render=build\n  other \"/other\" render=build\n  notfound render=build\n",
-            "source postSave(v: string) as shape Reply\n  url \"https://example.test/save\"\n  method \"POST\"\n  body json\n",
+            "source postSave(v: string) -> Reply:\n  url \"https://example.test/save\"\n  method \"POST\"\n  body json\n",
             "component App\n",
             "  mutation saved as shape Reply\n",
             "  derive guardCheck = 1 / (pending(saved) ? 0 : 1)\n",
@@ -1321,15 +1321,15 @@ mod tests {
         }
         let src = format!(
             concat!(
-                "shape Item\n",
-                "  handle: string\n",
-                "  title: string\n",
-                "  price: number\n",
-                "  featured: bool\n",
-                "  desc: string\n",
-                "shape Cart\n",
-                "  qty: number\n",
-                "fn allItems(): Item[] = [\n",
+                "type Item = {{\n",
+                "  handle: string,\n",
+                "  title: string,\n",
+                "  price: number,\n",
+                "  featured: bool,\n",
+                "  desc: string,\n}}\n",
+                "type Cart = {{\n",
+                "  qty: number,\n}}\n",
+                "fn allItems() -> Item[] = [\n",
                 "{items}",
                 "]\n",
                 "routes nav\n",
@@ -1380,7 +1380,7 @@ mod tests {
                 "          for p in featured key=p.handle\n",
                 "            link href=path(\"product\", p.handle)\n",
                 "              text p.title\n",
-                "      else if top(nav).name == \"catalog\"\n",
+                "      elif top(nav).name == \"catalog\"\n",
                 "        column\n",
                 "          h1 \"Full Catalog Route\"\n",
                 "          button press=toggleSort testId=\"sort-btn\"\n",
@@ -1389,7 +1389,7 @@ mod tests {
                 "            column\n",
                 "              text p.title\n",
                 "              text p.desc\n",
-                "      else if isPdp\n",
+                "      elif isPdp\n",
                 "        match active\n",
                 "          case some(p)\n",
                 "            column\n",

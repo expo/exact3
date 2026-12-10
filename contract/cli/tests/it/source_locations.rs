@@ -331,10 +331,10 @@ fn diamonds_reuse_files_without_losing_name_checks_or_accepting_cycles() {
 #[test]
 fn repeated_imports_check_the_dependency_exports_at_each_use_site() {
     let app = App::new("repeated");
-    app.write("leaf.contract", "fn leaf(): number = 7\n");
+    app.write("leaf.contract", "fn leaf() -> number = 7\n");
     app.write(
         "lib.contract",
-        "use leaf from \"./leaf.contract\"\nfn local(): number = leaf()\n",
+        "use leaf from \"./leaf.contract\"\nfn local() -> number = leaf()\n",
     );
     let root_source = "use local from \"./lib.contract\"\nuse leaf from \"./lib.contract\"\ncomponent App\n  view\n    text `${local() + leaf()}`\n";
     let root = app.write("app.contract", root_source);
@@ -357,7 +357,7 @@ fn repeated_imports_check_the_dependency_exports_at_each_use_site() {
     assert_eq!(error.span.line, 2);
 
     // A conflicting intervening dependency still fails at its own use site.
-    app.write("conflict.contract", "fn leaf(): number = 8\n");
+    app.write("conflict.contract", "fn leaf() -> number = 8\n");
     let source = root_source.replace(
         "use leaf from",
         "use leaf from \"./conflict.contract\"\nuse leaf from",
@@ -384,7 +384,7 @@ fn repeated_names_along_an_import_chain_preserve_the_plan() {
     }
     let root = app.write("app.contract", "use a0 from \"./part0.contract\"\nuse b0 from \"./part0.contract\"\ncomponent App\n  view\n    text `${a0() + b0()}`\n");
     let imported = contract::compile_path(&root).unwrap();
-    let flat = contract::compile("fn a0(): number = 0\nfn b0(): number = 1\ncomponent App\n  view\n    text `${a0() + b0()}`\n").unwrap();
+    let flat = contract::compile("fn a0() -> number = 0\nfn b0() -> number = 1\ncomponent App:\n  view:\n    text `${a0() + b0()}`\n").unwrap();
     assert_eq!(imported.encode(), flat.encode());
 }
 
@@ -459,7 +459,7 @@ fn overlapping_import_subgraphs_keep_transitive_exports_and_source_identity() {
     let source = "use value0 from \"./part0.contract\"\nuse value27 from \"./part26.contract\"\ncomponent App\n  view\n    text `${value0() + value27()}`\n";
     let root = app.write("app.contract", source);
     let imported = contract::compile_path(&root).unwrap();
-    let flat = contract::compile("fn value0(): number = 0\nfn value27(): number = 27\ncomponent App\n  view\n    text `${value0() + value27()}`\n").unwrap();
+    let flat = contract::compile("fn value0() -> number = 0\nfn value27() -> number = 27\ncomponent App:\n  view:\n    text `${value0() + value27()}`\n").unwrap();
     assert_eq!(imported.encode(), flat.encode());
     let symbols: serde_json::Value =
         serde_json::from_str(&contract::symbols_json(&root, None).unwrap()).unwrap();

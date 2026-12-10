@@ -14,34 +14,37 @@ use std::time::Duration;
 #[test]
 fn granular_invalidation_coalescing_async_mutation_and_vt100() {
     let contract_src = r#"
-shape StaticMeta
-  title: string
-  calls: number
+type StaticMeta = {
+  title: string,
+  calls: number,
+}
 
-shape Feed
-  count: number
-  last: string
+type Feed = {
+  count: number,
+  last: string,
+}
 
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   state filter = "all"
   resource meta = getMeta() as shape StaticMeta
   resource feed = getFeed(filter) as shape Feed
   mutation burstRes as shape Ack
   mutation quitRes as shape Ack
 
-  action onKey(k: string)
-    if k == "b"
+  action onKey(k: string):
+    if k == "b":
       send burstRes = runBurst()
-    if k == "f"
+    if k == "f":
       filter = "hot"
-    if k == "q"
+    if k == "q":
       send quitRes = requestQuit()
 
-  view
-    column width="100%" height="100%" keydown=onKey
+  view:
+    column width="100%" height="100%" keydown=onKey:
       text `${meta.title} metaCalls=${meta.calls}`
       text `filter=${filter} count=${feed.count} last=${feed.last}`
 "#;
@@ -170,36 +173,38 @@ export function requestQuit() {
 #[test]
 fn retained_surfaces_pixels_cells_zero_engine_turn_and_modal_composition() {
     let contract_src = r#"
-shape Status
-  resizes: number
-  presented: number
-  caps: string
+type Status = {
+  resizes: number,
+  presented: number,
+  caps: string,
+}
 
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   resource status = getStatus() as shape Status
   mutation drawCmd as shape Ack
   mutation quitCmd as shape Ack
 
-  action onKey(k: string)
-    if k == "d"
+  action onKey(k: string):
+    if k == "d":
       send drawCmd = drawNextFrame()
-    if k == "m"
+    if k == "m":
       showModal("picker")
-    if k == "q"
+    if k == "q":
       send quitCmd = quitApp()
 
-  view
-    column width="100%" height="100%" keydown=onKey
+  view:
+    column width="100%" height="100%" keydown=onKey:
       text `status resizes=${status.resizes} presented=${status.presented} caps=${status.caps}`
-      row flex=1 min-height=0
-        column id="video" flex=1 border="1px solid #666"
+      row flex=1 min-height=0:
+        column id="video" flex=1 border="1px solid #666":
           text "HUD"
         column id="qr" width="12ch" border="1px solid #666"
-      dialog id="picker"
-        column padding="1lh 2ch" border="1px solid #fff"
+      dialog id="picker":
+        column padding="1lh 2ch" border="1px solid #fff":
           text "MODAL OVER VIDEO"
 "#;
 

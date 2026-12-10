@@ -18,15 +18,16 @@ fn fixture(name: &str, source: &str) -> Case {
     }
 }
 
-const CHANGE: &str = r#"shape Label
-  name: string
+const CHANGE: &str = r#"type Label = {
+  name: string,
+}
 
-component App
+component App:
   state model = Label(name="live")
   state label = "cold"
-  action change(value: string)
+  action change(value: string):
     label = model.name == "live" ? model.name + value : "other"
-  view
+  view:
     text label testId="label"
 "#;
 
@@ -116,7 +117,7 @@ fn programs(root: &Path) -> Vec<(String, Scripted)> {
     }
     for (name, source) in [
         ("shadow-button", include_str!("../../../apps/web-fixture/shadow/app.contract").to_owned()),
-        ("font-and-box", "component App\n  state on = false\n  action change\n    on = not on\n  view\n    button press=change testId=\"shadow\"\n      text \"value\" font-style=(on ? \"italic\" : \"normal\") line-height=\"24px\" text-align=\"start\" box-sizing=(on ? \"border-box\" : \"content-box\")\n".to_owned()),
+        ("font-and-box", "component App:\n  state on = false\n  action change:\n    on = !on\n  view:\n    button press=change testId=\"shadow\":\n      text \"value\" font-style=(on ? \"italic\" : \"normal\")\n        line-height=\"24px\"\n        text-align=\"start\"\n        box-sizing=(on ? \"border-box\" : \"content-box\")\n".to_owned()),
     ] {
         let mut case = fixture(name, &source);
         case.events = vec![diff::script::Event::Tap("shadow".into()); 2];

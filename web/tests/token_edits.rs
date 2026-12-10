@@ -336,12 +336,12 @@ component App
         &counter,
         &counter.replace("opacity=1", "opacity=0.8"),
     );
-    let resource = r#"source load() as shape number[]
+    let resource = r#"source load() -> number[]:
   url "https://cold.example/rows"
-component App
+component App:
   resource rows = load() as shape number[] else empty()
-  view
-    main
+  view:
+    main:
       text `${rows.join(",")}` opacity=1 testId="loaded"
 "#;
     publish(

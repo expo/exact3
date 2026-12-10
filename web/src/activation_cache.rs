@@ -438,11 +438,11 @@ mod tests {
         }
         let src = format!(
             concat!(
-                "shape Doc\n",
-                "  slug: string\n",
-                "  title: string\n",
-                "  body: string\n",
-                "fn allDocs(): Doc[] = [\n",
+                "type Doc = {{\n",
+                "  slug: string,\n",
+                "  title: string,\n",
+                "  body: string,\n}}\n",
+                "fn allDocs() -> Doc[] = [\n",
                 "{items}",
                 "]\n",
                 "routes nav\n",
@@ -473,7 +473,7 @@ mod tests {
                 "          for d in docs key=d.slug\n",
                 "            link href=path(\"doc\", d.slug) padding=8\n",
                 "              text d.title\n",
-                "      else if cur.name == \"doc\"\n",
+                "      elif cur.name == \"doc\":\n",
                 "        match active\n",
                 "          case some(d)\n",
                 "            column gap=8 padding=12\n",

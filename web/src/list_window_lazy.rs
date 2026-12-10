@@ -298,38 +298,39 @@ mod tests {
     #[test]
     fn stateless_virtual_list_admits_lazy_and_recycle_while_controls_refuse_recycle() {
         let routed = r##"
-routes nav
+routes nav:
   tab feed "/"
   tab other "/other"
   notfound
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-source fetchItems() as shape Item[100]
+source fetchItems() -> Item[100]:
   url "http://127.0.0.1:8787/items"
 
-component App
+component App:
   resource items = fetchItems() as shape Item[100] else empty()
   state liked = "|"
-  action toggle(id: string)
+  action toggle(id: string):
     liked = liked == "|" ? `|${id}|` : "|"
-  view
-    column width="100%" height="100%"
-      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=120 listStyle="none" testId="list"
-        for item in items key=item.id
+  view:
+    column width="100%" height="100%":
+      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=120 listStyle="none" testId="list":
+        for item in items key=item.id:
           Row(item=item, active=liked.includes(item.id), onToggle=toggle)
 
-component Row
-  props
+component Row:
+  props:
     item: Item
     active: bool
     onToggle: action
-  view
-    column width="100%" padding=8
+  view:
+    column width="100%" padding=8:
       text item.title
-      button appearance="none" press=onToggle(item.id)
+      button appearance="none" press=onToggle(item.id):
         text (active ? "On" : "Off")
 "##;
         let compiled = contract::compile(routed).unwrap();

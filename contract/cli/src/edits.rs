@@ -513,29 +513,34 @@ fn fixes_for_error_with_hole(
         let missing = extract_missing_match_arms(&error.message);
         if !missing.is_empty() {
             if let Some((start, _)) = range {
-                if let Some(insert_at) = find_match_close_brace(text, start) {
-                    let line_start = text[..insert_at].rfind('\n').map_or(0, |i| i + 1);
-                    let base_indent = text[line_start..insert_at]
+                if let Some((insert_at, braced)) = find_match_insert_point(text, start) {
+                    let match_line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+                    let base_indent = text[match_line_start..start]
                         .chars()
                         .take_while(|c| *c == ' ')
                         .count();
                     let arm_indent = " ".repeat(base_indent + 2);
-                    let is_expr_match = text[start..insert_at].contains("=>");
+                    let body_indent = " ".repeat(base_indent + 4);
+                    let is_expr_match = braced && text[start..insert_at].contains("=>");
                     let inserted: String = missing
                         .iter()
                         .map(|m| {
                             if is_expr_match {
                                 format!("{arm_indent}case {m} => ?\n")
-                            } else {
+                            } else if braced {
                                 format!("{arm_indent}case {m} {{ ? }}\n")
+                            } else {
+                                format!("{arm_indent}{m}:\n{body_indent}?\n")
                             }
                         })
                         .collect();
                     let title = if missing.len() == 1 {
                         if is_expr_match {
                             format!("Insert missing arm `case {} => ?`", missing[0])
-                        } else {
+                        } else if braced {
                             format!("Insert missing arm `case {} {{ ? }}`", missing[0])
+                        } else {
+                            format!("Insert missing arm `{}: ?`", missing[0])
                         }
                     } else {
                         format!("Insert {} missing match arms", missing.len())
@@ -1250,22 +1255,56 @@ fn find_app_uses_close_bracket(text: &str) -> Option<usize> {
     Some(open + rel_close)
 }
 
-fn find_match_close_brace(text: &str, start: usize) -> Option<usize> {
-    let open = text[start..].find('{').map(|r| start + r)?;
-    let mut depth = 0usize;
-    for (off, b) in text[open..].bytes().enumerate() {
-        match b {
-            b'{' => depth += 1,
-            b'}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(open + off);
+/// Locate the insertion byte offset for a missing `match` arm, supporting both braced
+/// inline `match x { ... }` expressions and Slate indented `match x:` blocks (`LLP 1247`).
+fn find_match_insert_point(text: &str, start: usize) -> Option<(usize, bool)> {
+    let line_end = text[start..].find('\n').map_or(text.len(), |r| start + r);
+    let head = &text[start..line_end];
+    if let Some(rel) = head.find('{') {
+        let open = start + rel;
+        let mut depth = 0usize;
+        for (off, b) in text[open..].bytes().enumerate() {
+            match b {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some((open + off, true));
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
+        return None;
     }
-    None
+    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let base_indent = text[line_start..start]
+        .chars()
+        .take_while(|c| *c == ' ')
+        .count();
+    let mut pos = (line_end + 1).min(text.len());
+    let mut last_end = pos;
+    while pos < text.len() {
+        let next_nl = text[pos..].find('\n').map_or(text.len(), |r| pos + r);
+        let line = &text[pos..next_nl];
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            let ind = line.chars().take_while(|c| *c == ' ').count();
+            if ind <= base_indent {
+                break;
+            }
+            last_end = if next_nl < text.len() {
+                next_nl + 1
+            } else {
+                next_nl
+            };
+        }
+        if next_nl >= text.len() {
+            break;
+        }
+        pos = next_nl + 1;
+    }
+    Some((last_end, false))
 }
 
 /// When a symbol is unresolved (`type-unknown-component`, `type-unknown-type`, etc.)

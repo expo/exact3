@@ -297,18 +297,15 @@ fn d4_relational_response_predicates_protocol_violation_and_conditional_receipts
 
     // 6. W1 Seed: Removing `PermDenied` / `Disconnected` UI arm surfaces unhandled state.
     let full_ui = r#"
-enum ModStatus
-  Ok
-  PermDenied
-  Disconnected
-component App
+enum ModStatus = Ok | PermDenied | Disconnected
+component App:
   state status = ModStatus.Ok
-  action deny
+  action deny:
     status = ModStatus.PermDenied
-  action dropConn
+  action dropConn:
     status = ModStatus.Disconnected
   derive msg = match status { case Ok => "ready", case PermDenied => "denied", case Disconnected => "offline" }
-  view
+  view:
     text msg
 "#;
     assert!(contract::compile(full_ui).is_ok());

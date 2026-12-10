@@ -1,14 +1,16 @@
-shape Props
-  label: string
-shape Configuration
-  mode: string
-component App
-  view
+type Props = {
+  label: string,
+}
+type Configuration = {
+  mode: string,
+}
+component App:
+  view:
     text "App"
-component Widget
-  props
+component Widget:
+  props:
     label: string
-  inject
+  inject:
     snapshot_configuration: Configuration
-  view
+  view:
     text (range(65535).length + snapshot_configuration.mode.split("").length).toString()

@@ -655,56 +655,54 @@ fn guard_expr_covers_param_eq_query_ne_not_and_or() {
 #[test]
 fn compiled_plan_codec_and_session_verbs_execute_typed_params_redirects_guards_reset_and_replace() {
     let src = r#"
-enum SortOrder
-  Relevance
-  Newest
+enum SortOrder = Relevance | Newest
 
-routes nav
-  notes "/" NotesList
+routes nav:
+  notes "/" NotesList:
     newNote "/notes/new" modal NewNote
-    note "/notes/:id: uint" ?edit: bool = false & sort: SortOrder = Relevance & rev: string = "" identity NoteDetail
-      when signedIn and not locked else redirect login
+    note "/notes/:id: uint" ?edit: bool = false & sort: SortOrder = Relevance & rev: string = "" identity NoteDetail:
+      when signedIn && !locked else redirect login
   login "/login" ?next: string = "" Login
-  redirect "/n/:id: uint" -> note status=301
+  redirect "/n/:id: uint" -> note status = 301
   notfound NotFound
 
-component App
+component App:
   state signedIn = true
   state locked = false
-  action openNote(n: number)
+  action openNote(n: number):
     nav = push(nav, path("note", n))
-  action swapNote(n: number)
+  action swapNote(n: number):
     nav = replace(nav, path("note", n))
-  action signOut
+  action signOut:
     signedIn = false
     nav = reset(nav, "/login")
-  view
-    main
+  view:
+    main:
       outlet
 
-component NotesList
-  view
+component NotesList:
+  view:
     text "Notes"
 
-component NewNote
-  view
+component NewNote:
+  view:
     text "New"
 
-component NoteDetail
-  props
+component NoteDetail:
+  props:
     id: number
     edit: bool
     sort: string
     rev: string
-  view
+  view:
     text `${id}`
 
-component Login
-  view
+component Login:
+  view:
     text "Login"
 
-component NotFound
-  view
+component NotFound:
+  view:
     text "404"
 "#;
 

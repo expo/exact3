@@ -129,7 +129,7 @@ fn arm_for(kind: &Node) -> (&'static str, usize, &'static str) {
 
 #[test]
 fn syntax_node_kinds_generate_folded_and_kept_svg_arms() {
-    let kinds = contract_syntax::parse("component Kinds\n  view\n    circle r=1\n    Dot()\n    children\n    if true\n      circle r=1\n    for x in [1] key=x\n      circle r=x\n    match some(1)\n      case some(x)\n        circle r=x\n      case none\n        circle r=1\n").unwrap();
+    let kinds = contract_syntax::parse("component Kinds:\n  view:\n    circle r=1\n    Dot()\n    children\n    if true:\n      circle r=1\n    for x in [1] key=x:\n      circle r=x\n    match some(1):\n      some(x):\n        circle r=x\n      none:\n        circle r=1\n").unwrap();
     let mut accepted = 0;
     for kind in &kinds.components[0].view {
         let (arm, expected, reason) = arm_for(kind);

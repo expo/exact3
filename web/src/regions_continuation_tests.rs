@@ -131,24 +131,25 @@ fn seeded_region_loader_refuses_missing_and_duplicate_hooks() {
 // the cold bridge indexes the continuation's slots by the plan's reached slots.
 #[test]
 fn sparse_route_selection_keeps_continuation_slots_beside_a_baked_guard() {
-    let source = r#"routes nav
+    let source = r#"routes nav:
   home "/" render=build
   detail "/detail" render=request
 
-shape GuardAnswers
-  available: bool
+type GuardAnswers = {
+  available: bool,
+}
 
-component App
+component App:
   resource guards = arrangementSupport() as shape GuardAnswers
   state count = 0
   state label = "Home"
-  view
-    main
-      if guards.available
+  view:
+    main:
+      if guards.available:
         text "Available"
-      if top(nav).name == "detail"
+      if top(nav).name == "detail":
         text count.toString()
-      else
+      else:
         text label
 "#;
     let mut builder =

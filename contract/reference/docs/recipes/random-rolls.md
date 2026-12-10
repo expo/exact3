@@ -10,12 +10,13 @@ semantics roll the same. A `sin` hash would not: the web's `Math.sin` need not m
 runner's bits. The state is a counter, so the same seed and count roll the same again.
 
 ```contract
-shape Time
-  seed: number
+type Time = {
+  seed: number,
+}
 
-fn turn(x: number): number = (x % 65536) * 32768 + floor(x / 65536)
-fn stir(x: number): number = turn((x * (16807 + floor(x / 65536))) % 2147483647)
-fn roll(seed: number, k: number, n: number): number = floor(stir(stir(stir(1 + (stir(stir(1 + seed % 2147483646)) + k) % 2147483646))) * n / 2147483647)
+fn turn(x: number) -> number = (x % 65536) * 32768 + floor(x / 65536)
+fn stir(x: number) -> number = turn((x * (16807 + floor(x / 65536))) % 2147483647)
+fn roll(seed: number, k: number, n: number) -> number = floor(stir(stir(stir(1 + (stir(stir(1 + seed % 2147483646)) + k) % 2147483646))) * n / 2147483647)
 
 component Dice
   state rolls = 0

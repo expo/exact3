@@ -436,7 +436,7 @@ component DuoLab:
                           text "Push the note screen" font-size=16
                             font-weight=600
                             color="AccentColorText"
-                        text `Draft so far: ${title == "" and draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo"
+                        text `Draft so far: ${title == "" && draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo"
                           font-size=14
                           color="-exact-secondary-label"
                   if entry.name == "note":

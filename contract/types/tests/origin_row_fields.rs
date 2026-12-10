@@ -13,7 +13,9 @@ const APP: &str =
 /// `declared` types they name, with or without the collection that holds it.
 fn source(declared: &str, fields: &str, collection: bool) -> String {
     let collection = if collection { COLLECTION } else { "" };
-    format!("shape Note\n  id: string\n  title: string\n{fields}{declared}{collection}{APP}")
+    format!(
+        "type Note = {{\n  id: string\n  title: string\n{fields}}}\n{declared}{collection}{APP}"
+    )
 }
 
 fn refusals(src: &str) -> Vec<TypeError> {
@@ -29,7 +31,7 @@ const UNHELD: [(&str, &str, &str); 5] = [
     ("option", "", "  subtitle: option<string>\n"),
     (
         "record",
-        "shape Inner\n  a: string\n",
+        "type Inner = {\n  a: string,\n}\n",
         "  subtitle: Inner\n",
     ),
     ("list", "", "  subtitle: string[]\n"),
@@ -72,7 +74,8 @@ fn two_unheld_fields_are_two_refusals() {
 fn the_same_shape_with_no_collection_is_checked_as_before() {
     for (kind, declared, field) in UNHELD {
         let app = "component Notes\n  view\n    text \"ok\"\n";
-        let src = format!("shape Note\n  id: string\n  title: string\n{field}{declared}{app}");
+        let src =
+            format!("type Note = {{\n  id: string\n  title: string\n{field}}}\n{declared}{app}");
         let all = refusals(&src);
         assert!(all.is_empty(), "{kind}: {all:#?}");
     }
@@ -92,7 +95,7 @@ fn held_kinds_are_admitted() {
 fn a_placement_refusal_keeps_the_field_refusal_before_it() {
     let list = "    list virtualized=true height=384 estimated-item-height=48\n      for n in notes\n        row height=48\n          text n.id\n";
     let src = format!(
-        "shape Note\n  id: string\n  tags: string[]\n{COLLECTION}component Notes\n  view\n    column\n      Rows()\n      Rows()\ncomponent Rows\n  view\n{list}"
+        "type Note = {{\n  id: string,\n  tags: string[],\n}}\n{COLLECTION}component Notes:\n  view:\n    column:\n      Rows()\n      Rows()\ncomponent Rows:\n  view:\n{list}"
     );
     let ids: Vec<&str> = refusals(&src).iter().map(|e| e.id).collect();
     assert_eq!(ids, ["type-collection-field", "type-collection-window"]);

@@ -32,7 +32,7 @@ fn bearers(n: usize) -> impl Fn(String) -> String {
         let end = block.find("\n\n").unwrap();
         let (block, url) = (&block[..end], block.split('"').nth(1).unwrap());
         let mut source = source.clone();
-        for anchor in ["source whoAmI()", "  resource profile =", "    column\n"] {
+        for anchor in ["source whoAmI()", "  resource profile =", "    column:\n"] {
             assert_eq!(source.matches(anchor).count(), 1, "{anchor}");
         }
         for i in 1..n {
@@ -48,8 +48,8 @@ fn bearers(n: usize) -> impl Fn(String) -> String {
                 &format!("{resource}  resource profile ="),
                 1,
             );
-            let shown = format!("    column\n      text profile{i}.subject\n");
-            source = source.replacen("    column\n", &shown, 1);
+            let shown = format!("    column:\n      text profile{i}.subject\n");
+            source = source.replacen("    column:\n", &shown, 1);
         }
         source
     }
@@ -1018,12 +1018,12 @@ fn switchable(source: String) -> String {
         ("/api/me\"", "/api/me?q={q}\""),
         ("whoAmI() when", "whoAmI(who) when"),
         (
-            "component Notebook\n",
-            "component Notebook\n  state who = \"a\"\n",
+            "component Notebook:\n",
+            "component Notebook:\n  state who = \"a\"\n",
         ),
         (
-            "  action signIn\n",
-            "  action other\n    who = \"b\"\n  action signIn\n",
+            "  action signIn:\n",
+            "  action other:\n    who = \"b\"\n  action signIn:\n",
         ),
         (
             "      button \"Sign in\"",

@@ -82,7 +82,7 @@ fn explicit_web_target_refuses_account_collection_before_publication() {
 
 #[test]
 fn explicit_web_target_refuses_an_account_without_a_collection() {
-    let source = "shape Account\n  state: string\ncomponent App\n  resource account = exactAccount() as shape Account\n  view\n    text account.state\n";
+    let source = "type Account = {\n  state: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n";
     for (name, manifest) in [("web-account", Some(MANIFEST)), ("web-plain", None)] {
         let plain = "component App\n  view\n    text \"Hello\"\n";
         let app = App::new(
@@ -202,7 +202,7 @@ fn ios_cli_build_reports_a_bare_aria_level_as_a_lowering_warning() {
 /// refuses for want of one, the test says it did not run.
 #[test]
 fn typescript_build_bundles_only_app_exports() {
-    let source = "shape Account\n  state: string\nshape Outcome\n  ok: bool\ncomponent App\n  resource account = exactAccount() as shape Account\n  resource own = appSource() as shape Account\n  mutation outcome as shape Outcome\n  action signIn\n    send outcome = exactSignIn()\n  view\n    text account.state + own.state\n";
+    let source = "type Account = {\n  state: string,\n}\ntype Outcome = {\n  ok: bool,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  resource own = appSource() as shape Account\n  mutation outcome as shape Outcome\n  action signIn:\n    send outcome = exactSignIn()\n  view:\n    text account.state + own.state\n";
     let app = App::new("typescript-exports", source, Some(MANIFEST));
     std::fs::write(
         app.0.join("app.ts"),

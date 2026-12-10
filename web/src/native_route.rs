@@ -867,7 +867,7 @@ mod tests {
         let entry = dir.path().join("app.contract");
         std::fs::write(
             &entry,
-            "shape Item\n  title: string\nsource readItem() as shape Item\n  url \"https://example.test/item\"\nroutes nav\n  home \"/\"\n  about \"/about\" render=build\ncomponent Routes\n  resource item = readItem() when top(nav).name == \"home\" as shape Item else empty()\n  view\n    column\n      if top(nav).name == \"home\"\n        text item.title\n      if top(nav).name == \"about\"\n        text \"About\"\n",
+            "type Item = {\n  title: string,\n}\nsource readItem() -> Item:\n  url \"https://example.test/item\"\nroutes nav:\n  home \"/\"\n  about \"/about\" render=build\ncomponent Routes:\n  resource item = readItem() when top(nav).name == \"home\" as shape Item else empty()\n  view:\n    column:\n      if top(nav).name == \"home\":\n        text item.title\n      if top(nav).name == \"about\":\n        text \"About\"\n",
         )
         .unwrap();
         let (raw, map) = contract::compile_path_mapped(&entry).unwrap();

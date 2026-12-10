@@ -6,15 +6,17 @@ The iOS bar holds a title and buttons, not a photo: a chat's header is its own r
 routes nav
   home "/"
 
-shape Message
-  id: string
-  body: string
-  at: number
-  newDay: bool
+type Message = {
+  id: string,
+  body: string,
+  at: number,
+  newDay: bool,
+}
 
-shape Time
-  epochAtZero: number
-  utcOffset: number
+type Time = {
+  epochAtZero: number,
+  utcOffset: number,
+}
 
 component Chat
   resource thread = loadThread() as shape Message[] else empty()

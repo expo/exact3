@@ -282,29 +282,29 @@ fn covered_members_cache_miss_fixture_publishes() {
 
 #[test]
 fn covered_members_literal_outlet_needs_no_journal() {
-    let source = r#"routes nav
+    let source = r#"routes nav:
   tab home "/"
   tab other "/other"
   notfound
 
-source feed(request: number) as shape number[]
+source feed(request: number) -> number[]:
   url "https://covered.example/rows/{request}"
 
-component App
+component App:
   resource rows = feed(0) as shape number[] else empty()
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  action other
+  action other:
     nav = select(nav, "other")
-  view
-    main navigationKey="one" navigationBack="back"
-      column navigationKey="one"
-        button press=other
+  view:
+    main navigationKey="one" navigationBack="back":
+      column navigationKey="one":
+        button press=other:
           text "Other"
-        button press=increment
+        button press=increment:
           text `${count}`
-        for row in rows key=row
+        for row in rows key=row:
           text `${row}`
 "#;
     let mismatched = replace_fixture(
@@ -427,7 +427,7 @@ fn covered_members_fixture_publishes() {
         &replace_fixture(
             routed,
             "component App\n",
-            "shape Panel\n  id: number\n  name: string\n\ncomponent App\n  state panels = [Panel(id=1, name=\"home\"), Panel(id=2, name=\"collection\"), Panel(id=3, name=\"detail\")]\n",
+            "type Panel = {\n  id: number,\n  name: string,\n}\n\ncomponent App:\n  state panels = [Panel(id=1, name=\"home\"), Panel(id=2, name=\"collection\"), Panel(id=3, name=\"detail\")]\n",
         ),
         "      for tab in nav.tabs key=tab.name\n        for visit in tab.stack key=visit.id",
         "      if shown\n        for visit in panels key=visit.id",
@@ -780,7 +780,7 @@ fn member_vector_fixtures_publish(mut publish: impl FnMut(&str, &str, bool)) {
         "            if visit.name == \"home\"\n              if top(nav).name == \"detail\"\n                if extra");
     let extra = replace_fixture(&extra, "              input input=edit", "              button press=flipExtra testId=\"flip-extra\"\n                text \"Flip extra\"\n              input input=edit");
     let array = replace_fixture(&member_selector(2, true), "component App\n",
-        "source feed(request: number) as shape number[]\n  url \"https://covered.example/rows/{request}\"\n\ncomponent App\n  resource rows = feed(0) as shape number[] else empty()\n");
+        "source feed(request: number) -> number[]:\n  url \"https://covered.example/rows/{request}\"\n\ncomponent App:\n  resource rows = feed(0) as shape number[] else empty()\n");
     let array = replace_fixture(
         &array,
         "    main navigationKey=`${top(nav).id}`\n",
@@ -1063,7 +1063,7 @@ fn window_members(source: &str) -> String {
     let viewport = replace_fixture(
         source,
         "component App\n",
-        "shape Window\n  height: number\n\ncomponent App\n  resource window = exactViewport() as shape Window\n",
+        "type Window = {\n  height: number,\n}\n\ncomponent App:\n  resource window = exactViewport() as shape Window\n",
     );
     let viewport = replace_fixture(
         &viewport,

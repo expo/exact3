@@ -132,7 +132,7 @@ fn a_style_row_under_a_for_or_match_is_judged() {
     for (name, contract) in [
         ("rows-style-each", "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  state items = [1]\n  view\n    column class=Pad\n      for i in items key=i\n        row class=Pad\n          Card()\n"),
         ("rows-style-each-first", "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  state items = [1]\n  view\n    column\n      for i in items key=i\n        row class=Pad\n          text \"a\"\n      row class=Pad\n        Card()\n"),
-        ("rows-style-only-match", "use Card from \"@acme/reading\"\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  state picked = some(1)\n  view\n    column\n      match picked\n        case some(p)\n          row class=Pad\n            Card()\n        case none\n          text \"none\"\n"),
+        ("rows-style-only-match", "use Card from \"@acme/reading\"\nstyle Pad:\n  padding=\"gap\"\ncomponent App:\n  state picked = some(1)\n  view:\n    column:\n      match picked:\n        some(p):\n          row class=Pad:\n            Card()\n        none:\n          text \"none\"\n"),
     ] {
         // Refused once, at the style row, however many elements apply it.
         let dir = reading(&format!("{name}-once"));
@@ -150,7 +150,7 @@ fn a_style_row_under_a_for_or_match_is_judged() {
 #[test]
 fn a_style_row_under_an_untyped_region_is_left_to_the_build() {
     let op = json!({"op": "set-token", "name": "gap", "value": "#444444"});
-    let contract = "use Card from \"@acme/reading\"\nfn itemsOf(x: number): number[] = [x]\nstyle Pad\n  padding=\"gap\"\ncomponent App\n  state n = 1\n  view\n    column class=Pad\n      for i in itemsOf(n) key=i\n        row class=Pad\n          Card()\n";
+    let contract = "use Card from \"@acme/reading\"\nfn itemsOf(x: number) -> number[] = [x]\nstyle Pad:\n  padding=\"gap\"\ncomponent App:\n  state n = 1\n  view:\n    column class=Pad:\n      for i in itemsOf(n) key=i:\n        row class=Pad:\n          Card()\n";
     let dir = reading("rows-style-each-call");
     assert_eq!(refusals(&dir, DESIGN, contract, op), None);
     // The app builds, and the written design is refused by the build at the style row.

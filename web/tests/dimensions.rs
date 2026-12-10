@@ -747,7 +747,7 @@ fn region_percent(depth: usize) -> String {
         ("component Dimensions\n  view\n".into(), "    ".to_owned())
     } else {
         let mut source = String::from(
-            "component Dimensions\n  state on = true\n  action toggle\n    on = not on\n  view\n    column width=600 height=600 testId=\"holder\"\n      button press=toggle testId=\"toggle\" height=20\n        text \"Toggle\"\n",
+            "component Dimensions:\n  state on = true\n  action toggle:\n    on = !on\n  view:\n    column width=600 height=600 testId=\"holder\":\n      button press=toggle testId=\"toggle\" height=20:\n        text \"Toggle\"\n",
         );
         for i in 0..depth {
             source.push_str(&format!("{}if on\n", " ".repeat(6 + i * 2)));
@@ -918,11 +918,12 @@ fn plain_lengths_match_the_complete_prior_publications() {
 }
 
 fn pointer_fixture() -> String {
-    let mut source = r#"shape Window
-  pointer: string
-component Dimensions
+    let mut source = r#"type Window = {
+  pointer: string,
+}
+component Dimensions:
   resource viewport = exactViewport() as shape Window
-  view
+  view:
     column testId="holder"
 "#
     .to_owned();
@@ -1346,14 +1347,14 @@ fn bound_dimensions_publish_before_and_after_the_derive_changes() {
 
 #[test]
 fn unknown_inset_in_a_bound_alternative_names_the_variable() {
-    let source = r#"component Dimensions
+    let source = r#"component Dimensions:
   state selected = true
   derive length = selected ? "10px" : "calc(env(-exact-unknown-inset-left) + 5px)"
-  action toggle
-    selected = not selected
-  view
-    column padding-left=length
-      button press=toggle
+  action toggle:
+    selected = !selected
+  view:
+    column padding-left=length:
+      button press=toggle:
         text "Toggle"
 "#;
     for development in [false, true] {

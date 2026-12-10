@@ -78,7 +78,7 @@ fn model_after(source: &str, width: f32, height: f32, press: bool) -> Value {
 
 #[test]
 fn root_height_alternatives_and_nonusers() {
-    let source = "component App\n  state full = false\n  derive extent = full ? \"100%\" : \"auto\"\n  action toggle\n    full = not full\n  task once mount\n    after(100000, toggle)\n  view\n    column height=extent testId=\"root\"\n      box height=40 flex-shrink=0 testId=\"content\"\n      button press=toggle width=0 height=0 aria-label=\"Resize\" testId=\"toggle\"\n";
+    let source = "component App:\n  state full = false\n  derive extent = full ? \"100%\" : \"auto\"\n  action toggle:\n    full = !full\n  task once mount:\n    after(100000, toggle)\n  view:\n    column height=extent testId=\"root\":\n      box height=40 flex-shrink=0 testId=\"content\"\n      button press=toggle width=0 height=0 aria-label=\"Resize\" testId=\"toggle\"\n";
     let (dir, result) = fixture(source, None);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let files = result.result["files"]

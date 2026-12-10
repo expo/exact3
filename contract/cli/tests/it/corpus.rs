@@ -233,7 +233,7 @@ fn reject_fixtures_are_refused_by_exactly_their_id() {
 
 #[test]
 fn a_file_without_a_component_is_a_typed_refusal() {
-    for src in ["", "shape S\n  a: number\n"] {
+    for src in ["", "type S = {\n  a: number,\n}\n"] {
         let error = contract::compile(src).unwrap_err();
         assert_eq!(error.id, "analyze-no-component");
         assert_eq!(error.span, contract_syntax::Span::point(1, 1));
@@ -321,10 +321,10 @@ fn state_initializers_refuse_later_names_and_leaked_locals() {
     }
     // a mutation and an action of one name. The message says the kinds
     // share their names.
-    let source = "shape Ok\n  ok: bool\ncomponent App\n  mutation exported as shape Ok\n  action exported\n    exported = none\n  view\n    text \"value\"\n";
+    let source = "type Ok = {\n  ok: bool,\n}\ncomponent App:\n  mutation exported as shape Ok\n  action exported:\n    exported = none\n  view:\n    text \"value\"\n";
     let error = contract::compile(source).unwrap_err();
     assert_eq!(error.id, "type-duplicate-name", "{error}");
-    assert!(error.message.contains("first on line 4"), "{error}");
+    assert!(error.message.contains("first on line 5"), "{error}");
     assert!(
         error
             .message
@@ -1053,16 +1053,16 @@ fn a_scroll_action_taking_one_more_parameter_hears_the_scroll_event() {
 
 #[test]
 fn native_swipe_bindings_keep_authored_ids_through_plan_roundtrip_and_updates() {
-    let src = r#"component App
+    let src = r#"component App:
   state alternate = false
-  action choose
-    alternate = not alternate
-  view
-    scroll swipeContent="row" swipeLeading=(alternate ? "second" : "first") swipeTrailing="delete" width=300 height=80
-      row
+  action choose:
+    alternate = !alternate
+  view:
+    scroll swipeContent="row" swipeLeading=(alternate ? "second" : "first") swipeTrailing="delete" width=300 height=80:
+      row:
         button id="first" press=choose aria-label="First" width=50 height=50
         button id="second" press=choose aria-label="Second" width=50 height=50
-        button id="row" press=choose width=300 height=80 testId="row"
+        button id="row" press=choose width=300 height=80 testId="row":
           text "Row"
         button id="delete" press=choose aria-label="Delete" destructive=alternate testId="delete" width=50 height=50
 "#;
@@ -1329,7 +1329,7 @@ fn a_child_binder_never_captures_a_name_its_parent_passes_in() {
 #[test]
 fn roster_calls_the_runner_cannot_answer_are_refused_while_checking() {
     let app = |expr: &str| {
-        format!("shape Station\n  id: string\n  name: string\ncomponent App\n  resource items = stations() as shape Station[]\n  view\n    text ({expr}).toString() testId=\"out\"\n")
+        format!("type Station = {{\n  id: string,\n  name: string,\n}}\ncomponent App:\n  resource items = stations() as shape Station[]\n  view:\n    text ({expr}).toString() testId=\"out\"\n")
     };
     for (expr, expects) in [
         (
@@ -1387,10 +1387,10 @@ fn chains_of_derives_and_functions_compile_in_linear_size() {
         )
     };
     let fns = |n: usize| {
-        let mut src = String::from("fn f0(x: number): number = x + x\n");
+        let mut src = String::from("fn f0(x: number) -> number = x + x\n");
         for i in 1..n {
             src.push_str(&format!(
-                "fn f{i}(x: number): number = f{}(x) + f{}(x)\n",
+                "fn f{i}(x: number) -> number = f{}(x) + f{}(x)\n",
                 i - 1,
                 i - 1
             ));

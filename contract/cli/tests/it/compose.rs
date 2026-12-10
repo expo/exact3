@@ -263,35 +263,35 @@ component Child
 
 #[test]
 fn view_binders_do_not_capture_provided_values() {
-    let source = r#"component Provider
+    let source = r#"component Provider:
   state item = "root"
   state index = 9
   state items = ["a", "b"]
   state option = some("bound")
-  provide
+  provide:
     current = item
     number = index
-  action change
+  action change:
     item = "next"
     index = 10
-  view
-    column
+  view:
+    column:
       Row(id="outside")
-      for item, index in items key=item
+      for item, index in items key=item:
         Row(id=`${item}-${index}`)
-      match option
-        case some(item)
+      match option:
+        some(item):
           Row(id=item)
-        case none
+        none:
           Row(id="none")
       button "Change" press=change testId="change"
-component Row
-  props
+component Row:
+  props:
     id: string
-  inject
+  inject:
     current: string
     number: number
-  view
+  view:
     text `${current}:${number}` testId=`row-${id}`
 "#;
     for prefix in ["", "component App\n  view\n    Provider()\n"] {
@@ -362,13 +362,13 @@ fn a_declaration_continued_on_an_indented_line_is_told_to_join_it() {
 
 #[test]
 fn failed_and_failure_name_mutations() {
-    let src = "shape Saved\n  ok: bool\ncomponent App\n  mutation save as shape Saved\n  view\n    text (match failure(save) { case some(f) => f.code, case none => failed(save) ? \"x\" : \"y\" })\n";
+    let src = "type Saved = {\n  ok: bool,\n}\ncomponent App:\n  mutation save as shape Saved\n  view:\n    text (match failure(save) { case some(f) => f.code, case none => failed(save) ? \"x\" : \"y\" })\n";
     contract::compile(src).unwrap();
 }
 
 #[test]
 fn a_state_may_declare_its_type_and_a_derive_is_told_its_type_is_inferred() {
-    let state = "shape Task\n  id: string\ncomponent App\n  state deleted: option<Task> = none\n  view\n    text \"a\"\n";
+    let state = "type Task = {\n  id: string,\n}\ncomponent App:\n  state deleted: Task? = none\n  view:\n    text \"a\"\n";
     contract::compile(state).unwrap();
     let derive = "component App\n  derive n: number = 2\n  view\n    text \"a\"\n";
     let error = contract::compile(derive).unwrap_err();
@@ -585,7 +585,7 @@ fn a_stray_else_and_a_body_on_the_next_line_say_where_they_go() {
         "{error}"
     );
     // A `fn`'s body may start on the next line (LLP 1116.017 D2); a derive's may not.
-    let body = "fn label(done: bool): string =\n  done ? \"Done\" : \"Open\"\ncomponent App\n  view\n    text label(true)\n";
+    let body = "fn label(done: bool) -> string =\n  done ? \"Done\" : \"Open\"\ncomponent App:\n  view:\n    text label(true)\n";
     contract::compile(body).unwrap();
     let derive = "component App\n  state done = false\n  derive label =\n    done ? \"Done\" : \"Open\"\n  view\n    text label\n";
     let error = contract::compile(derive).unwrap_err();
@@ -595,7 +595,7 @@ fn a_stray_else_and_a_body_on_the_next_line_say_where_they_go() {
             .starts_with("a derive's expression starts on its `=` line"),
         "{error}"
     );
-    contract::compile("fn label(done: bool): string = (done\n  ? \"Done\"\n  : \"Open\")\ncomponent App\n  view\n    text label(true)\n").unwrap();
+    contract::compile("fn label(done: bool) -> string = (done\n  ? \"Done\"\n  : \"Open\")\ncomponent App:\n  view:\n    text label(true)\n").unwrap();
 }
 
 #[test]
@@ -618,15 +618,16 @@ fn flex_none_beside_another_error_is_not_refused() {
 
 #[test]
 fn a_shape_named_like_a_built_in_says_so() {
-    let error =
-        contract::compile("shape Geometry\n  x: number\ncomponent App\n  view\n    text \"a\"\n")
-            .unwrap_err();
+    let error = contract::compile(
+        "type Geometry = {\n  x: number,\n}\ncomponent App:\n  view:\n    text \"a\"\n",
+    )
+    .unwrap_err();
     assert_eq!(
         error.message,
         "`Geometry` is a shape the compiler declares; name the app's shape another way"
     );
     let error = contract::compile(
-        "shape A\n  x: number\nshape A\n  y: number\ncomponent App\n  view\n    text \"a\"\n",
+        "type A = {\n  x: number,\n}\ntype A = {\n  y: number,\n}\ncomponent App:\n  view:\n    text \"a\"\n",
     )
     .unwrap_err();
     assert_eq!(error.message, "shape `A` declared twice");
@@ -634,16 +635,17 @@ fn a_shape_named_like_a_built_in_says_so() {
 
 #[test]
 fn enum_parameters_generate_literal_unions_and_refuse_unknown_members() {
-    let src = r#"shape Choice
-  value: enum<"draft", "published">
-fn echo(value: enum<"draft", "published">): enum<"draft", "published"> = value
-component App
+    let src = r#"type Choice = {
+  value: enum<"draft", "published">,
+}
+fn echo(value: enum<"draft", "published">) -> enum<"draft", "published"> = value
+component App:
   resource choice = choice() as shape Choice else empty()
-  action choose(value: enum<"draft", "published">)
+  action choose(value: enum<"draft", "published">):
     focus(value)
-  action go
+  action go:
     choose("draft")
-  view
+  view:
     button "Choose" press=go
 "#;
     let plan = contract::compile(src).unwrap();
@@ -697,7 +699,7 @@ fn nested_enum_parameters_keep_membership_and_enum_keys_and_overrides_work() {
     ] {
         assert!(contract::compile(&app.replace(good, bad)).is_err(), "{bad}");
     }
-    let keyed = "shape Choice\n  value: enum<\"a\", \"b\">\ncomponent App\n  resource choices = choices() as shape Choice[] else empty()\n  resource choice = choice() as shape Choice else empty(value=\"b\")\n  view\n    column\n      text choice.value\n      for x in choices key=x.value\n        text x.value testId=\"enum-row\"\n";
+    let keyed = "type Choice = {\n  value: enum<\"a\", \"b\">,\n}\ncomponent App:\n  resource choices = choices() as shape Choice[] else empty()\n  resource choice = choice() as shape Choice else empty(value=\"b\")\n  view:\n    column:\n      text choice.value\n      for x in choices key=x.value:\n        text x.value testId=\"enum-row\"\n";
     let plan = contract::compile(keyed).unwrap();
     assert!(contract::compile(&keyed.replace("value=\"b\"", "value=\"bad\"")).is_err());
     struct Choices;
@@ -724,7 +726,7 @@ fn nested_enum_parameters_keep_membership_and_enum_keys_and_overrides_work() {
     .unwrap();
     assert_eq!(runner.kernel().find_by_test_id("enum-row").len(), 2);
 
-    let wrapped = "shape Choice\n  value: option<enum<\"a\", \"b\">>[]\ncomponent App\n  resource choice = choice() as shape Choice else empty(value=[some(\"b\"), none])\n  view\n    text \"nested\"\n";
+    let wrapped = "type Choice = {\n  value: option<enum<\"a\", \"b\">>[],\n}\ncomponent App:\n  resource choice = choice() as shape Choice else empty(value=[some(\"b\"), none])\n  view:\n    text \"nested\"\n";
     contract::compile(wrapped).unwrap();
     assert!(contract::compile(&wrapped.replace("some(\"b\")", "some(\"bad\")")).is_err());
 }
@@ -827,12 +829,12 @@ fn enum_match_assignments_check_each_arms_scope() {
 
 #[test]
 fn enum_comparisons_check_literals_in_either_position() {
-    let source = r#"fn testTool(tool: enum<"move", "pen", "text">, tools: enum<"move", "pen", "text">[], label: string): bool = EXPR
-component App
-  view
+    let source = r#"fn testTool(tool: enum<"move", "pen", "text">, tools: enum<"move", "pen", "text">[], label: string) -> bool = EXPR
+component App:
+  view:
     text (testTool("pen", ["text"], "brush") ? "yes" : "no")
-component Other
-  view
+component Other:
+  view:
     text "unused"
 "#;
     for expr in [
@@ -887,17 +889,17 @@ component Other
     ] {
         contract::compile(&source.replace("EXPR", expr)).unwrap();
     }
-    let child = r#"component App
+    let child = r#"component App:
   state tool: enum<"move", "pen"> = "move"
-  view
+  view:
     Choice(tool=tool, label="brush", other=tool)
-component Choice
-  props
+component Choice:
+  props:
     tool: enum<"move", "pen">
     label: string
     other: string
-  view
-    text (tool == label or other == "brush" or [label].includes(tool) ? "yes" : "no")
+  view:
+    text (tool == label || other == "brush" || [label].includes(tool) ? "yes" : "no")
 "#;
     contract::compile(child).unwrap();
     let typo = child.replace("tool == label", r#"tool == "pne""#);

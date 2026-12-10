@@ -382,7 +382,7 @@ const LEAVE: &str = "    nav = replace(nav, path(\"habits\"))\n";
 /// An action that pushes a second visit of the welcome, before `begin`.
 const AHEAD: &str = "  action ahead\n    nav = push(nav, \"/?again=1\")\n  action begin\n";
 /// The shapes a sequence's `play` takes.
-const TRACKS: &str = "shape Step\n  beat: number\n  src: string\n  gain: number\n  group: string\n  note: number\n  velocity: number\n  channel: number\n  duration: number\n  haptic: string\nshape Track\n  beats: number\n  loops: number\n  offset: number\n  output: string\n  steps: Step[]\n";
+const TRACKS: &str = "type Step = {\n  beat: number,\n  src: string,\n  gain: number,\n  group: string,\n  note: number,\n  velocity: number,\n  channel: number,\n  duration: number,\n  haptic: string,\n}\ntype Track = {\n  beats: number,\n  loops: number,\n  offset: number,\n  output: string,\n  steps: Step[],\n}\n";
 const BUTTON: &str =
     "            button press=begin testId=\"continue\"\n              text \"Continue\"\n";
 

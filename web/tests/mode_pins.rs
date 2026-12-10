@@ -130,7 +130,7 @@ fn window_modes_publish_engine_readings() {
     for placement in ["plain", "scroll", "route", "tabs", "viewport"] {
         for size in [8, 512] {
             for pins in [false, true] {
-                let mut source = String::from("component App\n  state on = false\n  state quiet = false\n  action flip\n    setMode(\"density\", on ? \"compact\" : \"roomy\")\n    on = not on\n  action idle\n    quiet = not quiet\n  view\n    column gap=\"space\" testId=\"reader\"\n      button \"Flip\" press=flip testId=\"flip\"\n      button \"Idle\" press=idle testId=\"idle\"\n");
+                let mut source = String::from("component App:\n  state on = false\n  state quiet = false\n  action flip:\n    setMode(\"density\", on ? \"compact\" : \"roomy\")\n    on = !on\n  action idle:\n    quiet = !quiet\n  view:\n    column gap=\"space\" testId=\"reader\":\n      button \"Flip\" press=flip testId=\"flip\"\n      button \"Idle\" press=idle testId=\"idle\"\n");
                 if matches!(placement, "route" | "tabs") {
                     let header = if placement == "tabs" {
                         "routes nav\n  tab home \"/\"\n  tab other \"/other\"\n\n"
@@ -243,7 +243,7 @@ fn changing_mode_count_fixtures_publish() {
         for size in [8, 512] {
             for development in [false, true] {
                 let mut source = String::from(
-                    "component App\n  state on = false\n  state quiet = false\n  action flip\n    on = not on\n  action idle\n    quiet = not quiet\n  view\n    column\n",
+                    "component App:\n  state on = false\n  state quiet = false\n  action flip:\n    on = !on\n  action idle:\n    quiet = !quiet\n  view:\n    column\n",
                 );
                 if placement == "nested-wide" {
                     let view = "  view\n";
@@ -472,7 +472,7 @@ fn scheme_boundary_publications() {
         );
     }
 
-    let source = "component App\n  state dark = false\n  action flip\n    dark = not dark\n  view\n    column color-scheme=\"light\" color=\"ink\"\n      button \"Flip\" press=flip testId=\"flip\"\n      input type=\"checkbox\" checked=dark aria-label=\"Dark\"\n      column color-scheme=(dark ? \"dark\" : \"light\") testId=\"boundary\"\n        text \"Inherited\" testId=\"inherited\"\n        if dark\n          text \"Mounted later\" testId=\"late\"\n        column color=\"#123456\"\n          column color-scheme=\"dark\"\n            text \"Fixed\" testId=\"fixed\"\n";
+    let source = "component App:\n  state dark = false\n  action flip:\n    dark = !dark\n  view:\n    column color-scheme=\"light\" color=\"ink\":\n      button \"Flip\" press=flip testId=\"flip\"\n      input type=\"checkbox\" checked=dark aria-label=\"Dark\"\n      column color-scheme=(dark ? \"dark\" : \"light\") testId=\"boundary\":\n        text \"Inherited\" testId=\"inherited\"\n        if dark:\n          text \"Mounted later\" testId=\"late\"\n        column color=\"#123456\":\n          column color-scheme=\"dark\":\n            text \"Fixed\" testId=\"fixed\"\n";
     fixture(&app, source);
     std::fs::write(app.join("app.forma"), design).unwrap();
     let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
@@ -1001,24 +1001,24 @@ fn pressable_boundary_publications() {
     );
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("scheme");
-    let source = r##"component App
+    let source = r##"component App:
   state dark = false
-  action flip
-    dark = not dark
-  view
-    column color-scheme="light"
+  action flip:
+    dark = !dark
+  view:
+    column color-scheme="light":
       button "Flip" press=flip testId="flip"
       input type="checkbox" checked=dark aria-label="Dark"
-      column color="#123456"
+      column color="#123456":
         button "Literal" appearance="none" color-scheme="dark" testId="literal"
         button "Disabled" appearance="none" color-scheme="dark" disabled=true testId="disabled"
-        link href="#target" color-scheme="dark" testId="link"
+        link href="#target" color-scheme="dark" testId="link":
           text "Link"
-        select value="one" aria-label="Choice" color-scheme="dark" testId="select"
+        select value="one" aria-label="Choice" color-scheme="dark" testId="select":
           option "One" value="one"
         input value="Sample" aria-label="Sample" color-scheme="dark" testId="field"
       button "Unset" appearance="none" color-scheme="dark" testId="unset"
-      column color="ink"
+      column color="ink":
         button "Themed" appearance="none" color-scheme="dark" testId="themed"
       text "Target" id="target"
 "##;
@@ -1243,7 +1243,7 @@ fn fragment_ink_publications() {
     );
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("fragment");
-    let header = "component App\n  state dark = true\n  action flip\n    dark = not dark\n  view\n";
+    let header = "component App:\n  state dark = true\n  action flip:\n    dark = !dark\n  view\n";
     for (name, mount, next, light, dark) in [
         ("host", None, "slice-a", "#232323", "#dddddd"),
         ("a", Some("slice-a"), "slice-b", "#334455", "#aabbcc"),

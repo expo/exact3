@@ -73,7 +73,7 @@ fn interpolated_lengths_check_each_reachable_string_once() {
     fn examined(parts: usize, shared: bool, equal: bool) -> Vec<String> {
         use std::fmt::Write;
         let mut source = "component Lengths\n  state flag = false\n".to_owned();
-        let mut action = "  action toggle\n    flag = not flag\n".to_owned();
+        let mut action = "  action toggle\n    flag = !flag\n".to_owned();
         let mut text = "calc(10px".to_owned();
         for i in 0..parts {
             let flag = if shared {
@@ -81,7 +81,7 @@ fn interpolated_lengths_check_each_reachable_string_once() {
             } else {
                 let flag = format!("flag{i}");
                 writeln!(source, "  state {flag} = false").unwrap();
-                writeln!(action, "    {flag} = not {flag}").unwrap();
+                writeln!(action, "    {flag} = !{flag}").unwrap();
                 flag
             };
             let no = if equal { 1 } else { 0 };
@@ -163,7 +163,7 @@ component Lengths
   derive part0 = flag ? \" + 1px\" : \" + 0px\"
   derive part1 = flag ? \" + 2px\" : \" + 0px\"
   action toggle
-    flag = not flag
+    flag = !flag
   view
     column
       box width=`calc(10px${part0}${part1})`
@@ -211,7 +211,7 @@ fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
         ));
     }
     source.push_str(
-        "  action flip\n    flag = not flag\n  view\n    column\n      let active = d6 == \"ax\"\n      box background-color=active ? \"#111111\" : \"#ffffff\"\n      button press=flip\n        text \"Flip\"\n",
+        "  action flip\n    flag = !flag\n  view\n    column\n      let active = d6 == \"ax\"\n      box background-color=active ? \"#111111\" : \"#ffffff\"\n      button press=flip\n        text \"Flip\"\n",
     );
     let compiled = contract::compile(&source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
@@ -971,11 +971,11 @@ fn bytes(html: &str) -> Vec<String> {
 #[test]
 fn seeded_first_guard_collector_loses_the_later_guard() {
     let p = contract::compile(
-        r#"source rows() as shape number
+        r#"source rows() -> number:
   url "https://audit.example/rows"
-component App
+component App:
   resource values = rows() as shape number else empty()
-  view
+  view:
     text (performanceNow().toString() + values.toString())
 "#,
     )

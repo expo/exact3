@@ -64,7 +64,7 @@ fn hello() -> Plan {
 fn seeded_opcode_claim_is_refused_by_translation() {
     let mut p = Plan::decode(
         &contract::compile(
-            "shape R\n  x: string\ncomponent App\n  resource r = items() as shape R\n  view\n    text \"hi\"\n",
+            "type R = {\n  x: string,\n}\ncomponent App:\n  resource r = items() as shape R\n  view:\n    text \"hi\"\n",
         )
         .unwrap()
         .encode(),
@@ -262,16 +262,17 @@ component Page
             .cloned(),
     );
     let poll_src = r#"
-shape Reading
-  timestamp: number
-component App
+type Reading = {
+  timestamp: number,
+}
+component App:
   state count = 0
   resource reading = readClock() as shape Reading else empty()
-  action tick
+  action tick:
     count = count + 1
-  task changed key=1
+  task changed key=1:
     change(tick)
-  view
+  view:
     text `${count}/${reading.timestamp}`
 "#;
     let mut poll_plan = Plan::decode(&contract::compile(poll_src).unwrap().encode()).unwrap();
@@ -446,20 +447,21 @@ fn shared_text_uses_one_wire_constant() {
 
 #[test]
 fn request_and_timer_features_follow_active_plan_fields() {
-    let source = r#"shape Result
-  value: string
+    let source = r#"type Result = {
+  value: string,
+}
 
-source get() as shape Result
+source get() -> Result:
   url "https://requests.example/read"
 
-component App
+component App:
   state tick = 0
   resource result = get() as shape Result
-  action advance
+  action advance:
     tick = tick + 1
-  task beat mount
+  task beat mount:
     every(1000, advance)
-  view
+  view:
     text result.value
 "#;
     let inspect = |source: &str| {
@@ -595,18 +597,19 @@ fn boot_takes_admission_only_from_the_plan_it_admitted() {
 
 #[test]
 fn chained_and_resource_guarded_computed_styles_admit_and_refuse_open_arms() {
-    let source = r##"shape Status
-  ready: bool
+    let source = r##"type Status = {
+  ready: bool,
+}
 
-source status() as shape Status
+source status() -> Status:
   url "https://status.example/read"
 
-component App
+component App:
   state stage = 0
   derive active = stage != 0
   resource state_res = status() as shape Status
-  view
-    view background-color=(stage == 0 ? "#111111" : stage < 2 ? "#222222" : "#333333")
+  view:
+    view background-color=(stage == 0 ? "#111111" : stage < 2 ? "#222222" : "#333333"):
       text "ok" color=(active ? "#444444" : "#555555")
       text "res" color=(pending(state_res) ? "#666666" : failed(state_res) ? "#777777" : "#888888")
 "##;

@@ -58,7 +58,7 @@ fn href_refuses_unsafe_urls_across_svg_and_live_publications() {
     );
 
     let (non_routed, non_routed_html) = build_app(
-        "shape Item\n  url: string\nsource load() as shape Item\n  url \"https://example.invalid/item\"\ncomponent App\n  resource item = load() as shape Item else empty()\n  view\n    link href=item.url\n      text \"Open\"\n",
+        "type Item = {\n  url: string,\n}\nsource load() -> Item:\n  url \"https://example.invalid/item\"\ncomponent App:\n  resource item = load() as shape Item else empty()\n  view:\n    link href=item.url:\n      text \"Open\"\n",
     );
     assert_eq!(non_routed.exit_code, 0, "{:?}", non_routed.findings);
     let non_routed_html = non_routed_html.unwrap();
@@ -200,27 +200,27 @@ component App
     );
     assert!(html.contains("Matched"), "{html}");
 
-    let dynamic_with_query = r#"routes nav
-  home "/" render=build
+    let dynamic_with_query = r#"routes nav:
+  home "/" render=build:
     detail "/detail" render=request
-component App
+component App:
   state open = false
-  action toggle
+  action toggle:
     open = not open
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
-        button press=toggle
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
+        button press=toggle:
           text "Toggle"
-        if open
+        if open:
           text "Open"
         text searchParam(top(nav), "q") testId="q"
         text top(nav).url testId="url"
-        link href="/detail"
+        link href="/detail":
           text "Detail"
-      else
+      else:
         text "Detail"
 "#;
     let (_dir2, request2) = fixture(dynamic_with_query);
@@ -271,14 +271,13 @@ component App
 
 #[test]
 fn negative_folded_constants_under_sub_and_neg_parse_in_js() {
-    let source = r#"shape Row
-  n: number
-source load() as shape Row
+    let source = r#"type Row = { n: number }
+source load() -> Row:
   url "https://expr.example/row"
-component App
+component App:
   resource r = load() as shape Row else empty()
-  view
-    column
+  view:
+    column:
       text (r.n - "abc".indexOf("z")).toString()
       text (-"abc".indexOf("z")).toString()
       text (r.n - cos(3)).toString()
@@ -325,13 +324,12 @@ fn record_decoders_require_plain_objects_and_own_properties() {
     };
     let extract_decode = |html: &str| -> String { extract_decodes(html).remove(0) };
 
-    let span = r#"shape Span
-  length: number
-source load() as shape Span
+    let span = r#"type Span = { length: number }
+source load() -> Span:
   url "https://example.invalid/span"
-component App
+component App:
   resource span = load() as shape Span else empty()
-  view
+  view:
     text span.length.toString()
 "#;
     let span_rel = publish(span, false);
@@ -339,57 +337,55 @@ component App
     assert!(span_rel.contains("function record("), "{span_rel}");
     assert!(span_dev.contains("field("), "{span_dev}");
 
-    let empty = r#"shape Empty
-source load() as shape Empty
+    let empty = r#"type Empty = {}
+source load() -> Empty:
   url "https://example.invalid/empty"
-component App
+component App:
   resource item = load() as shape Empty else empty()
-  view
+  view:
     text (failed(item) ? "bad" : "ok")
 "#;
     let empty_rel = publish(empty, false);
     let empty_dev = publish(empty, true);
 
-    let empty_tx = r#"routes nav
-  home "/" render=build
+    let empty_tx = r#"routes nav:
+  home "/" render=build:
     other "/other" render=build
-shape Empty
-source load() as shape Empty[]
+type Empty = {}
+source load() -> Empty[]:
   url "https://example.invalid/empties"
-component App
+component App:
   resource items = load() as shape Empty[] else empty()
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    column navigationKey=`${top(nav).id}` navigate=follow
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
       text items.length.toString()
-      link href="/other"
+      link href="/other":
         text "Other"
 "#;
     let empty_tx_rel = publish(empty_tx, false);
 
-    let proto = r#"routes nav
-  home "/" render=build
+    let proto = r#"routes nav:
+  home "/" render=build:
     other "/other" render=build
-shape Empty
-shape Item
-  toString: string
-shape Wrap
-  __proto__: Empty
-source loadItems() as shape Item[]
+type Empty = {}
+type Item = { toString: string }
+type Wrap = { __proto__: Empty }
+source loadItems() -> Item[]:
   url "https://example.invalid/items"
-source loadWraps() as shape Wrap[]
+source loadWraps() -> Wrap[]:
   url "https://example.invalid/wraps"
-component App
+component App:
   resource items = loadItems() as shape Item[] else empty()
   resource wraps = loadWraps() as shape Wrap[] else empty()
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    column navigationKey=`${top(nav).id}` navigate=follow
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
       text items.length.toString()
       text wraps.length.toString()
-      link href="/other"
+      link href="/other":
         text "Other"
 "#;
     let proto_rel = publish(proto, false);
@@ -493,14 +489,13 @@ fn scheme_relative_and_backslash_urls_are_refused_in_emitted_docs_and_runtime_gu
 
 #[test]
 fn inline_script_sinks_escape_comment_close_and_route_through_single_sanitizer() {
-    let source = r#"shape Note
-  title: string
-source load() as shape Note
+    let source = r#"type Note = { title: string }
+source load() -> Note:
   url "https://example.invalid/note"
-component App
+component App:
   resource note = load() as shape Note else empty()
-  view
-    column
+  view:
+    column:
       text note.title
       text markup="markdown" "[read](https://example.com/?q=<!--+-->+</script>)"
 "#;
@@ -571,16 +566,15 @@ component App
 
 #[test]
 fn r2_041_gated_viewport_resizes_back_to_pre_gate_width_and_breakpoint() {
-    let source = r#"shape Window
-  width: number
-component App
+    let source = r#"type Window = { width: number }
+component App:
   state showPanel = false
   resource measured = exactViewport() when showPanel as shape Window
-  action toggle
-    showPanel = not showPanel
-  view
-    column
-      button press=toggle testId="toggle"
+  action toggle:
+    showPanel = !showPanel
+  view:
+    column:
+      button press=toggle testId="toggle":
         text "Toggle"
       text (measured.width >= 640 ? "Wide" : "Narrow") testId="band"
       text `${measured.width}` testId="width"
@@ -699,18 +693,17 @@ fn r2_044_cyclic_resource_gates_reject_without_hanging_across_runtimes() {
         (
             "plain-self-cycle",
             false,
-            r#"shape Item
-  title: string
-source read(id: string) as shape Item
+            r#"type Item = { title: string }
+source read(id: string) -> Item:
   url "https://example.invalid/{id}"
-component App
+component App:
   state armed = false
-  action start
+  action start:
     armed = true
-  resource a = read("a") when armed and not pending(a) as shape Item else empty()
-  view
-    column
-      button press=start testId="start"
+  resource a = read("a") when armed && !pending(a) as shape Item else empty()
+  view:
+    column:
+      button press=start testId="start":
         text "Start"
       text (armed ? "armed" : "idle") testId="status"
       text a.title
@@ -720,27 +713,26 @@ component App
         (
             "tx-two-resource-cycle",
             false,
-            r#"shape Item
-  title: string
-source read(id: string) as shape Item
+            r#"type Item = { title: string }
+source read(id: string) -> Item:
   url "https://example.invalid/{id}"
-source save() as shape Item
+source save() -> Item:
   url "https://example.invalid/save"
   method "POST"
-component App
+component App:
   state armed = false
   mutation saved as shape Item
-  action start
+  action start:
     armed = true
-  action push
+  action push:
     send saved = save()
-  resource a = read("a") when armed and not pending(b) as shape Item else empty()
-  resource b = read("b") when armed and pending(a) as shape Item else empty()
-  view
-    column
-      button press=start testId="start"
+  resource a = read("a") when armed && !pending(b) as shape Item else empty()
+  resource b = read("b") when armed && pending(a) as shape Item else empty()
+  view:
+    column:
+      button press=start testId="start":
         text "Start"
-      button press=push
+      button press=push:
         text "Save"
       text (armed ? "armed" : "idle") testId="status"
       text a.title
@@ -751,18 +743,17 @@ component App
         (
             "keyed-self-cycle",
             false,
-            r#"shape Item
-  title: string
-source read(id: string) as shape Item
+            r#"type Item = { title: string }
+source read(id: string) -> Item:
   url "https://example.invalid/{id}"
-component App
+component App:
   state armed = false
-  action start
+  action start:
     armed = true
-  resource items = read(id) for id in (armed and not pending(items) ? ["a"] : []) as shape Item
-  view
-    column
-      button press=start testId="start"
+  resource items = read(id) for id in (armed && !pending(items) ? ["a"] : []) as shape Item
+  view:
+    column:
+      button press=start testId="start":
         text "Start"
       text (armed ? "armed" : "idle") testId="status"
       text `${items.length}`
@@ -772,19 +763,18 @@ component App
         (
             "acyclic-reverse-chain",
             false,
-            r#"shape Item
-  title: string
-source read(id: string) as shape Item
+            r#"type Item = { title: string }
+source read(id: string) -> Item:
   url "https://example.invalid/{id}"
-component App
+component App:
   state armed = false
-  action start
+  action start:
     armed = true
   resource first = read("first") when pending(second) as shape Item else empty()
   resource second = read("second") when armed as shape Item else empty()
-  view
-    column
-      button press=start testId="start"
+  view:
+    column:
+      button press=start testId="start":
         text "Start"
       text (armed ? "armed" : "idle") testId="status"
       text first.title
@@ -883,38 +873,38 @@ component App
 
 #[test]
 fn r2_056_routed_apps_preserve_authored_inert_and_scope_covering_css() {
-    let source = r#"routes nav
-  tab home "/" render=build
+    let source = r#"routes nav:
+  tab home "/" render=build:
     detail "/detail" render=build
   tab other "/other" render=build
   notfound render=build
-component App
+component App:
   state count = 0
   state locked = true
-  action add
+  action add:
     count = count + 1
-  action toggleLock
-    locked = not locked
-  action follow(url: string)
+  action toggleLock:
+    locked = !locked
+  action follow(url: string):
     nav = go(nav, url)
-  action openDetail
+  action openDetail:
     nav = push(nav, "/detail")
-  action goBack
+  action goBack:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      for entry in stack(nav) key=entry.id
-        column navigationKey=`${entry.id}` testId=`pane-${entry.name}`
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` testId=`pane-${entry.name}`:
           text entry.name
-          button press=add inert=true testId=`static-inert-${entry.name}`
+          button press=add inert=true testId=`static-inert-${entry.name}`:
             text "Locked"
-          button press=add inert=locked testId=`dyn-inert-${entry.name}`
+          button press=add inert=locked testId=`dyn-inert-${entry.name}`:
             text "Dynamic"
-          button press=toggleLock testId=`toggle-${entry.name}`
+          button press=toggleLock testId=`toggle-${entry.name}`:
             text "Unlock"
-          button press=openDetail testId=`open-${entry.name}`
+          button press=openDetail testId=`open-${entry.name}`:
             text "Open"
-          button press=goBack testId=`back-${entry.name}`
+          button press=goBack testId=`back-${entry.name}`:
             text "Back"
       text `${count}` testId="count"
 "#;

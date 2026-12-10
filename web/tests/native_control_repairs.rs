@@ -511,30 +511,30 @@ fn range_grammar_publications() {
 
 #[test]
 fn dirty_region_publications() {
-    let routed = r#"routes nav
+    let routed = r#"routes nav:
   home "/" render=build
   next "/next" render=request
   notfound render=build
-component App
+component App:
   state on = true
   state shown = true
-  action toggle
-    on = not on
-  action toggleShown
-    shown = not shown
-  action follow(url: string)
+  action toggle:
+    on = !on
+  action toggleShown:
+    shown = !shown
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    column navigationKey=`${top(nav).id}` navigate=follow
-      if shown
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      if shown:
         input type="checkbox" checked=on aria-label="Unread"
-      if top(nav).name == "home"
-        button press=toggle
+      if top(nav).name == "home":
+        button press=toggle:
           text "Toggle model"
-      else
-        button press=toggleShown testId="mount"
+      else:
+        button press=toggleShown testId="mount":
           text "Toggle control"
-      link href=path("next") testId="next"
+      link href=path("next") testId="next":
         text "Next"
 "#;
     publish("retire-dynamic", routed);

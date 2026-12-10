@@ -323,7 +323,7 @@ fn unknown_record_fields_name_declared_choices_at_the_original_import() {
     );
     app.write(
         "lib/model.contract",
-        "shape Person\n  id: string\n  name: string\n  unread: bool\n",
+        "type Person = {\n  id: string,\n  name: string,\n  unread: bool,\n}\n",
     );
     let source = "use Person from \"./model.contract\"\ncomponent Row\n  props\n    person: Person\n  view\n    text `${person.nmae}`\n";
     let row = app
@@ -367,11 +367,14 @@ fn unknown_types_list_named_choices_at_the_original_import() {
     let app = App::new("type-choices");
     let root = app.write(
         "app.contract",
-        "use Wrapper from \"./lib/model.contract\"\nshape Zulu\n  value: number\ncomponent App\n  view\n    text \"é\"\n",
+        "use Wrapper from \"./lib/model.contract\"\ntype Zulu = {\n  value: number,\n}\ncomponent App:\n  view:\n    text \"é\"\n",
     );
-    app.write("lib/contact.contract", "shape Contact\n  name: string\n");
+    app.write(
+        "lib/contact.contract",
+        "type Contact = {\n  name: string,\n}\n",
+    );
     let source =
-        "use Contact from \"./contact.contract\"\nshape Wrapper\n  value: option<Contcat>[]\n";
+        "use Contact from \"./contact.contract\"\ntype Wrapper = {\n  value: option<Contcat>[],\n}\n";
     let model = app
         .write("lib/model.contract", source)
         .canonicalize()
@@ -397,7 +400,11 @@ fn type_choices_follow_the_resolver_without_duplicate_or_unavailable_names() {
     let app = App::new("type-choice-namespaces");
     let body = "component App\n  props\n    value: strng\n  view\n    text \"hello\"\n";
     let primitive_names = "`number`, `string`, `bool`, `unit`, `action`";
-    for prefix in ["", "shape string\n", "shape Later\n  value: number\n"] {
+    for prefix in [
+        "",
+        "shape string\n",
+        "type Later = {\n  value: number,\n}\n",
+    ] {
         let root = app.write("app.contract", &format!("{prefix}{body}"));
         let error = contract::compile_path(&root).unwrap_err();
         // `ClipboardEvent`, `DOMRect`, `DOMRectReadOnly`, `DragEvent`, `KeyboardEvent`, `MIDIMessageEvent`, `MarkdownSelection`,
@@ -423,7 +430,7 @@ fn type_choices_follow_the_resolver_without_duplicate_or_unavailable_names() {
     assert_eq!(error.message, format!("unknown type `strng`; known named types: {primitive_names}, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `DOMRect`, `DOMRectReadOnly`, `DragEvent`, `Entry`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Params`, `Picked`, `PointerEvent`, `ReorderEvent`, `Router`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `SharedFiles`, `Tab`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`"));
     // Field resolution has already seen later declarations, even when it fails
     // while resolving the first shape's fields.
-    let root = app.write("app.contract", "shape First\n  value: Ltaer\nshape Later\n  value: string\ncomponent App\n  view\n    text \"hello\"\n");
+    let root = app.write("app.contract", "type First = {\n  value: Ltaer,\n}\ntype Later = {\n  value: string,\n}\ncomponent App:\n  view:\n    text \"hello\"\n");
     let error = contract::compile_path(&root).unwrap_err();
     assert_eq!(error.id, "type-unknown");
     assert!(error
@@ -487,7 +494,7 @@ fn missing_component_props_report_the_whole_call_interface() {
 fn unknown_components_report_merged_declarations_at_the_original_use() {
     let app = App::new("unknown-components");
     let root = app.write("app.contract", "");
-    app.write("lib/badge.contract", "shape BadgeInfo\n  title: string\nfn badgeText(): string = \"badge\"\ncomponent Badge\n  view\n    text badgeText()\ncomponent Zulu\n  view\n    text \"zulu\"\n");
+    app.write("lib/badge.contract", "type BadgeInfo = {\n  title: string,\n}\nfn badgeText() -> string = \"badge\"\ncomponent Badge:\n  view:\n    text badgeText()\ncomponent Zulu:\n  view:\n    text \"zulu\"\n");
     let source = "use Badge from \"./badge.contract\"\ncomponent Row\n  view\n    Badg()\n";
     for (view, id) in [
         ("Row()", "syntax-unknown-component"),
@@ -543,7 +550,7 @@ fn unknown_components_report_merged_declarations_at_the_original_use() {
 #[test]
 fn unknown_import_lists_only_target_exports_and_repairs_through_the_cli() {
     let app = App::new("import-choices");
-    app.write("leaf.contract", "shape Item\n  name: string\nstyle Line\n  padding-top=10\nfn label(): string = \"label\"\ncomponent Row\n  view\n    text \"row\"\ncomponent Badge\n  view\n    text \"badge\"\n");
+    app.write("leaf.contract", "type Item = {\n  name: string,\n}\nstyle Line:\n  padding-top=10\nfn label() -> string = \"label\"\ncomponent Row:\n  view:\n    text \"row\"\ncomponent Badge:\n  view:\n    text \"badge\"\n");
     for name in ["Left", "Right"] {
         app.write(
             &format!("{name}.contract"),
@@ -768,7 +775,7 @@ fn a_child_action_cannot_write_its_parents_state() {
 #[test]
 fn the_plans_allowlist_is_every_slot_the_body_writes_or_sends_in_slot_order() {
     // Router state, a send, a branch, a repeat; a lifted child's slots stay its own.
-    let source = "shape Reply\n  ok: bool\nroutes nav\n  home \"/\"\ncomponent App\n  state count = 0\n  state waiting = false\n  derive total = count + 1\n  resource data = load() as shape Reply\n  mutation result as shape Reply\n  action submit(value: number)\n    count = value\n    if value > 1\n      nav = push(nav, \"/\")\n      send result = save()\n    else\n      count = 0\n      send result = save()\n  action idle\n    focus(\"save\")\n  view\n    column\n      Child()\n      Child()\n      button \"Save\" press=submit(1) testId=\"save\"\ncomponent Child\n  state hidden = false\n  action hide\n    hidden = true\n  view\n    button \"child\" press=hide\n";
+    let source = "type Reply = {\n  ok: bool,\n}\nroutes nav:\n  home \"/\"\ncomponent App:\n  state count = 0\n  state waiting = false\n  derive total = count + 1\n  resource data = load() as shape Reply\n  mutation result as shape Reply\n  action submit(value: number):\n    count = value\n    if value > 1:\n      nav = push(nav, \"/\")\n      send result = save()\n    else:\n      count = 0\n      send result = save()\n  action idle:\n    focus(\"save\")\n  view:\n    column:\n      Child()\n      Child()\n      button \"Save\" press=submit(1) testId=\"save\"\ncomponent Child:\n  state hidden = false\n  action hide:\n    hidden = true\n  view:\n    button \"child\" press=hide\n";
     let writes = plan_writes(&contract::compile(source).unwrap());
     let of = |name: &str| writes.iter().find(|(n, _)| n == name).unwrap().1.clone();
     assert_eq!(of("submit"), ["nav", "count", "result"]);
@@ -918,7 +925,7 @@ fn unknown_functions_suggest_only_one_available_global_spelling() {
             repaired
         );
     }
-    let library = "fn price(n: number): number = n\n";
+    let library = "fn price(n: number) -> number = n\n";
     app.write("helpers.contract", library);
     app.write(
         "row.contract",
@@ -936,8 +943,8 @@ fn unknown_functions_suggest_only_one_available_global_spelling() {
     contract::compile_path(&root).unwrap();
 
     for source in [
-        "fn paints(n: number): number = n\nfn points(n: number): number = n\ncomponent App\n  view\n    text `${pints(1)}`\n".to_owned(),
-        "fn paints(n: number): number = n\ncomponent App\n  state count = 0\n  action points(n: number)\n    count = n\n  view\n    text `${pints(1)}`\n".to_owned(),
+        "fn paints(n: number) -> number = n\nfn points(n: number) -> number = n\ncomponent App:\n  view:\n    text `${pints(1)}`\n".to_owned(),
+        "fn paints(n: number) -> number = n\ncomponent App:\n  state count = 0\n  action points(n: number):\n    count = n\n  view:\n    text `${pints(1)}`\n".to_owned(),
         "component App\n  props\n    points: action\n  view\n    text `${pints(1)}`\n".to_owned(),
         "component App\n  view\n    text `${puch(1)}`\n".to_owned(), // push requires routes
         "component App\n  view\n    text `${zzz(1)}`\n".to_owned(),
@@ -950,14 +957,14 @@ fn unknown_functions_suggest_only_one_available_global_spelling() {
     }
     for (source, typo, correct) in [
         ("routes nav\n  home \"/\"\ncomponent App\n  derive next = puch(nav, \"/\")\n  view\n    text \"ok\"\n", "puch", "push"),
-        ("shape Datum\n  value: string\ncomponent App\n  resource data = read() as shape Datum\n  view\n    text `${pendng(data)}`\n", "pendng", "pending"),
+        ("type Datum = {\n  value: string,\n}\ncomponent App:\n  resource data = read() as shape Datum\n  view:\n    text `${pendng(data)}`\n", "pendng", "pending"),
     ] {
         let error = contract::compile(source).unwrap_err();
         assert_eq!(error.id, "type-unknown-function", "{error}");
         assert!(error.message.ends_with(&format!("; did you mean `{correct}`?")), "{error}");
         contract::compile(&source.replace(typo, correct)).unwrap();
     }
-    let lifted_ambiguity = "fn paints(n: number): number = n\ncomponent App\n  view\n    Row()\ncomponent Row\n  state count = 0\n  action points(n: number)\n    count = n\n  view\n    text `${pints(1)}`\n";
+    let lifted_ambiguity = "fn paints(n: number) -> number = n\ncomponent App:\n  view:\n    Row()\ncomponent Row:\n  state count = 0\n  action points(n: number):\n    count = n\n  view:\n    text `${pints(1)}`\n";
     let error = contract::compile(lifted_ambiguity).unwrap_err();
     assert_eq!(error.id, "type-unknown-function");
     assert!(!error.message.contains("did you mean"), "{error}");
@@ -973,7 +980,7 @@ fn unknown_functions_suggest_only_one_available_global_spelling() {
     }
     for source in [
         "routes nav\n  home \"/\"\ncomponent App\n  view\n    text pth(\"home\")\n",
-        "fn path(value: string): string = value\ncomponent App\n  view\n    text pth(\"home\")\n",
+        "fn path(value: string) -> string = value\ncomponent App:\n  view:\n    text pth(\"home\")\n",
     ] {
         let error = contract::compile(source).unwrap_err();
         assert!(error.message.ends_with("; did you mean `path`?"), "{error}");
@@ -1064,7 +1071,7 @@ fn action_hints_use_authored_scopes_and_preserve_refusal_locations() {
         format!("component App\n{action}  action sale\n    count = 1\n  view\n    button \"Save\" press=sace\n"),
         format!("component App\n{action}  resource items = items() as shape number[]\n  view\n    for save in items key=save.toString()\n      button \"Save\" press=svae\n"),
         format!("component App\n{action}  state chosen = some(1)\n  view\n    match chosen\n      case some(save)\n        button \"Save\" press=svae\n      case none\n        text \"None\"\n"),
-        "fn save(): number = 1\ncomponent App\n  view\n    button \"Save\" press=svae()\n".into(),
+        "fn save() -> number = 1\ncomponent App:\n  view:\n    button \"Save\" press=svae()\n".into(),
     ] {
         let error = contract::compile(&source).unwrap_err();
         assert!(matches!(error.id.as_str(), "type-unknown-name" | "type-unknown-function"), "{error}");
@@ -1128,7 +1135,7 @@ fn action_hints_respect_call_intrinsics_and_function_precedence() {
         ("pending", "pendign", ""),
         ("failed", "fialed", ""),
         ("path", "paht", ""),
-        ("save", "svae", "fn save(): number = 1\n"),
+        ("save", "svae", "fn save() -> number = 1\n"),
     ] {
         let declarations = format!(
             "{global}component App\n  state count = 0\n  action {name}\n    count = count + 1\n"
@@ -1252,7 +1259,7 @@ fn path_guidance_keeps_missing_table_literal_name_and_segment_errors_distinct() 
         "`path()` expects a string, number, or `Id<T>`, given `bool`"
     );
     assert!(contract::compile(
-        "fn path(name: string): string = name\ncomponent App\n  view\n    text path(\"home\")\n"
+        "fn path(name: string) -> string = name\ncomponent App:\n  view:\n    text path(\"home\")\n"
     )
     .is_ok());
 }
@@ -1266,7 +1273,7 @@ fn function_calls_report_ordered_types_and_argument_positions_at_imported_sites(
     );
     app.write(
         "lib/fns.contract",
-        "fn mix(n: number, s: string, b: bool): string = b ? s : \"\"\nfn hello(): string = \"ok\"\nfn sizes(values: option<number[]>): number = 0\nfn path(n: number): string = n.toString()\n",
+        "fn mix(n: number, s: string, b: bool) -> string = b ? s : \"\"\nfn hello() -> string = \"ok\"\nfn sizes(values: number[]?) -> number = 0\nfn path(n: number) -> string = n.toString()\n",
     );
     let imports = "use mix from \"./fns.contract\"\nuse hello from \"./fns.contract\"\nuse sizes from \"./fns.contract\"\nuse path from \"./fns.contract\"\n";
     for (expr, id, message, marker, fixed) in [

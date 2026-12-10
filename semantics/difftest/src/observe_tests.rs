@@ -376,18 +376,19 @@ fn a_module_read_is_a_host_fact_and_its_source_a_module() {
 /// which the observation leaves out.
 #[test]
 fn a_declared_source_and_a_live_time_are_the_runners_own() {
-    let source = r#"shape Now
-  t: number
+    let source = r#"type Now = {
+  t: number,
+}
 
-source current(city: string) as shape Now
+source current(city: string) -> Now:
   url "https://example.test/now?city={city}"
 
-component App
+component App:
   resource now = current("Berlin") as shape Now
-  view
+  view:
     time datetime=0 format="timer" testId="time"
 
-test "tick"
+test "tick":
   clock +1000
 "#;
     let s = script::scripted("own", source, None).unwrap().remove(0);

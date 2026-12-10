@@ -656,7 +656,7 @@ fn seeded_text_field_alone_links_no_binding_graph() {
     assert!(!crate::bindings::selection_by(&editor, crate::projection::nodes::discrete_control).1);
 }
 
-const NOTE_SOURCES: &str = "shape Note\n  id: string\n  title: string\n\nsource rename(title: string) as shape Note\n  url \"https://feed.example/notes\"\n  method \"PATCH\"\n  body json\n\nsource load() as shape Note\n  url \"https://feed.example/note\"\n\n";
+const NOTE_SOURCES: &str = "type Note = {\n  id: string,\n  title: string,\n}\n\nsource rename(title: string) -> Note:\n  url \"https://feed.example/notes\"\n  method \"PATCH\"\n  body json\n\nsource load() -> Note:\n  url \"https://feed.example/note\"\n\n";
 const FIELD: &str = "input value=draft input=edit aria-label=\"Draft\"";
 
 /// A page of one component around `view`, with a toggle and a lock to condition on, and, on a
@@ -673,7 +673,7 @@ fn page(routes: &str, view: &str, components: &str) -> String {
         ("", "", "")
     };
     format!(
-        "{routes}{sources}component App\n  state draft = \"A\"\n  state shown = true\n  state locked = false\n{requests}  derive open = draft != \"x\"\n  action edit(v: string)\n    draft = v\n  action toggle\n    shown = not shown\n    locked = not locked\n{send}  view\n    column\n      button press=toggle\n        text \"Toggle\"\n{view}{components}"
+        "{routes}{sources}component App\n  state draft = \"A\"\n  state shown = true\n  state locked = false\n{requests}  derive open = draft != \"x\"\n  action edit(v: string)\n    draft = v\n  action toggle\n    shown = !shown\n    locked = !locked\n{send}  view\n    column\n      button press=toggle\n        text \"Toggle\"\n{view}{components}"
     )
 }
 
@@ -720,7 +720,7 @@ fn structural_facts_read_each_page_shape() {
         ("if over state", page("", &under("if shown"), ""), false, false, [true, true, false, false, false]),
         ("if over a derive", page("", &under("if open"), ""), false, false, [true, true, false, false, false]),
         ("match over a mutation's slot", page("", &format!("      match saved\n        case none\n          {FIELD}\n        case some(n)\n          text n.title\n"), ""), false, false, [true, true, false, false, false]),
-        ("if not pending(mutation)", page("", &under("if not pending(saved)"), ""), false, false, [true, true, false, false, false]),
+        ("if not pending(mutation)", page("", &under("if !pending(saved)"), ""), false, false, [true, true, false, false, false]),
         ("if failed(mutation)", page("", &under("if failed(saved)"), ""), false, false, [true, true, false, false, false]),
         ("if pending(resource with no arguments)", page("", &under("if pending(note)"), ""), false, false, [true, true, false, false, false]),
         ("for over an unchanging list", page("", &format!("      for i in [1, 2] key=i\n        {FIELD}\n"), ""), false, false, [true, true, false, false, false]),

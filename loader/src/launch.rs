@@ -357,15 +357,14 @@ mod tests {
     #[test]
     fn requests_derives_unconditional_get_from_encoded_plan() {
         let source = r#"
-shape Item
-  id: string
+type Item = { id: string }
 
-source fetchItems() as shape Item[]
+source fetchItems() -> Item[]:
   url "http://127.0.0.1:8787/items"
 
-component App
+component App:
   resource items = fetchItems() as shape Item[] else empty()
-  view
+  view:
     text "ok"
 "#;
         let plan = contract::compile(source).expect("compile contract");

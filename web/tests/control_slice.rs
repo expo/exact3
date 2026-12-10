@@ -180,7 +180,7 @@ fn refused_input_publication() {
 }
 #[test]
 fn observation_lifetime_publications() {
-    let source = "component App\n  state choice = \"b\"\n  state enabled = true\n  state shown = true\n  state seen = \"none\"\n  action edit(v: string)\n    choice = \"a\"\n    enabled = false\n  action observe(v: string)\n    seen = v\n  view\n    column\n      if shown\n        select value=choice input=edit change=observe disabled=(not enabled) aria-label=\"Control\"\n          option \"Alpha\" value=\"a\"\n          option \"Beta\" value=\"b\"\n          option \"Gamma\" value=\"c\"\n      text seen testId=\"seen\"\n";
+    let source = "component App:\n  state choice = \"b\"\n  state enabled = true\n  state shown = true\n  state seen = \"none\"\n  action edit(v: string):\n    choice = \"a\"\n    enabled = false\n  action observe(v: string):\n    seen = v\n  view:\n    column:\n      if shown:\n        select value=choice input=edit change=observe disabled=(!enabled) aria-label=\"Control\":\n          option \"Alpha\" value=\"a\"\n          option \"Beta\" value=\"b\"\n          option \"Gamma\" value=\"c\"\n      text seen testId=\"seen\"\n";
     publish("observation-disabled", source);
     publish(
         "observation-removed",
@@ -230,7 +230,7 @@ fn missing_choice_sequences_publish() {
 }
 #[test]
 fn resource_options_follow_region_ownership() {
-    let source="shape Choice\n  id: string\n  value: string\nsource load() as shape Choice[]\n  url \"https://controls.example/options\"\ncomponent App\n  resource choices = load() as shape Choice[] else empty()\n  state shown = true\n  action reload\n    refresh choices\n  action toggle\n    shown = not shown\n  view\n    column\n      select value=\"b\" aria-label=\"Control\"\n        for c in choices key=c.id\n          option c.value value=c.value\n      button press=reload testId=\"reload\"\n        text \"Reload\"\n      button press=toggle testId=\"toggle\"\n        text \"Toggle\"\n";
+    let source="type Choice = {\n  id: string,\n  value: string,\n}\nsource load() -> Choice[]:\n  url \"https://controls.example/options\"\ncomponent App:\n  resource choices = load() as shape Choice[] else empty()\n  state shown = true\n  action reload:\n    refresh choices\n  action toggle:\n    shown = !shown\n  view:\n    column:\n      select value=\"b\" aria-label=\"Control\":\n        for c in choices key=c.id:\n          option c.value value=c.value\n      button press=reload testId=\"reload\":\n        text \"Reload\"\n      button press=toggle testId=\"toggle\":\n        text \"Toggle\"\n";
     publish("options-resource", source);
     publish("options-conditional",&source.replace("        for c in choices key=c.id\n          option c.value value=c.value", "        if shown\n          for c in choices key=c.id\n            option c.value value=c.value"));
 }

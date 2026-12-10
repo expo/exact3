@@ -18,17 +18,17 @@ fn primitive_named_shapes_do_not_make_primitive_fields_recursive() {
 
 #[test]
 fn primitive_names_do_not_create_false_indirect_cycles() {
-    let source = "shape string\n  value: Other\nshape Other\n  value: option<string>[]\ncomponent App\n  view\n    text \"hello\"\n";
+    let source = "type string = {\n  value: Other,\n}\ntype Other = {\n  value: option<string>[],\n}\ncomponent App:\n  view:\n    text \"hello\"\n";
     contract::compile(source).unwrap();
 }
 
 #[test]
 fn real_cycles_remain_refused_through_wrappers_and_unreachable_declarations() {
     for declarations in [
-        "shape Row\n  next: Row\n",
-        "shape Row\n  next: option<Row>\n",
-        "shape Row\n  next: option<Row>[]\n",
-        "shape Row\n  next: Other[]\nshape Other\n  previous: option<Row>\n",
+        "type Row = {\n  next: Row,\n}\n",
+        "type Row = {\n  next: Row?,\n}\n",
+        "type Row = {\n  next: option<Row>[],\n}\n",
+        "type Row = {\n  next: Other[],\n}\ntype Other = {\n  previous: Row?,\n}\n",
     ] {
         let error = contract::compile(&format!(
             "{declarations}component App\n  view\n    text \"hello\"\n"
@@ -42,7 +42,7 @@ fn real_cycles_remain_refused_through_wrappers_and_unreachable_declarations() {
 #[test]
 fn unknown_field_types_keep_their_own_diagnostic() {
     let error = contract::compile(
-        "shape Row\n  value: Missing[]\ncomponent App\n  view\n    text \"hello\"\n",
+        "type Row = {\n  value: Missing[],\n}\ncomponent App:\n  view:\n    text \"hello\"\n",
     )
     .unwrap_err();
     assert_eq!(error.id, "type-unknown");
@@ -66,7 +66,7 @@ fn an_option_directly_inside_an_option_is_refused() {
         format!("shape Box\n  values: option<number>[]\n{decl}component App\n  resource box = load() as shape Box\n  view\n    text {view}\n")
     };
     for source in [
-        app("shape Bad\n  value: option<option<number>>\n", "\"a\""),
+        app("type Bad = {\n  value: option<number?>,\n}\n", "\"a\""),
         app("", "`${some(some(1)) == none}`"),
         app("", "`${some(none) == none}`"),
         // `first` of a list of options is an option of one.
@@ -80,7 +80,7 @@ fn an_option_directly_inside_an_option_is_refused() {
     }
     // An option in a list in an option, or in a record field, is fine.
     contract::compile(&app(
-        "shape Fine\n  value: option<option<number>[]>\n",
+        "type Fine = {\n  value: option<option<number>[]>,\n}\n",
         "`${box.values.length}`",
     ))
     .unwrap();
@@ -92,7 +92,7 @@ fn an_option_directly_inside_an_option_is_refused() {
 fn a_type_nests_at_most_sixty_four_deep() {
     // `S{i}` is `i + 1` deep: a record around `S{i - 1}`.
     let chain = |n: usize| {
-        let mut s = "shape S0\n  v: number\n".to_owned();
+        let mut s = "type S0 = {\n  v: number,\n}\n".to_owned();
         for i in 1..n {
             s += &format!("shape S{i}\n  v: S{}\n", i - 1);
         }

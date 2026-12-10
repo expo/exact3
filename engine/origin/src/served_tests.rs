@@ -12,22 +12,23 @@ use super::served::Seed;
 use super::*;
 use std::time::Instant;
 
-pub(super) const PRODUCTS: &str = r#"shape Product
-  id: number
-  title: string
-  sale: bool
-  stock: option<number>
-  rating: option<number>
-source products() as shape Product[]
+pub(super) const PRODUCTS: &str = r#"type Product = {
+  id: number,
+  title: string,
+  sale: bool,
+  stock: number?,
+  rating: number?,
+}
+source products() -> Product[]:
   url "https://products.example/items"
-collection items: Product key id from products()
+collection items: Product key id from products():
   order (id)
-component Products
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.id}`
+component Products:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.id}`:
             text item.title
 "#;
 
@@ -263,26 +264,27 @@ fn a_source_with_a_kept_secret_is_refused_at_admission() {
     assert!(refused.contains("secret"), "{refused}");
 }
 
-const NESTED_COMPOSITE: &str = r#"shape Issue
-  org: string
-  id: number
-  author: string
-  firstLabel: option<string>
-  score: option<number>
-source issues() as shape Issue[]
+const NESTED_COMPOSITE: &str = r#"type Issue = {
+  org: string,
+  id: number,
+  author: string,
+  firstLabel: string?,
+  score: number?,
+}
+source issues() -> Issue[]:
   url "https://issues.example/feed"
   pointer "/data/0/items"
-collection items: Issue key (org, id) from issues()
+collection items: Issue key (org, id) from issues():
   order served
   author from "/author/name"
   firstLabel from "/labels/0"
   score from "/metrics/score"
-component Issues
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.org}-${item.id}`
+component Issues:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.org}-${item.id}`:
             text item.author
 "#;
 

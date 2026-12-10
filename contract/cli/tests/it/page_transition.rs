@@ -17,24 +17,25 @@ impl DataSource for NoData {
     }
 }
 
-const DRAFTS: &str = r#"shape Page
-  visibilityState: string
-  persisted: bool
-  restores: number
+const DRAFTS: &str = r#"type Page = {
+  visibilityState: string,
+  persisted: bool,
+  restores: number,
+}
 
-component App
+component App:
   resource page = exactPage() as shape Page
   state drafts = 0
   state shelved = 0
-  action newDraft()
+  action newDraft():
     drafts = drafts + 1
-  action shelve()
+  action shelve():
     shelved = shelved + 1
-  task fresh when page.restores > 0 key=page.restores
+  task fresh when page.restores > 0 key=page.restores:
     after(1, newDraft)
-  task away when page.persisted
+  task away when page.persisted:
     after(1, shelve)
-  view
+  view:
     text `${page.visibilityState} ${page.persisted} ${page.restores}` testId="facts"
 "#;
 
@@ -160,7 +161,7 @@ fn a_return_from_being_put_away_runs_its_task_once_and_a_minimize_none() {
 
 #[test]
 fn frozen_bakes_false_and_unknown_page_fields_refuse() {
-    let source = "shape Page\n  frozen: bool\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    text `${page.frozen}`\n";
+    let source = "type Page = {\n  frozen: bool,\n}\ncomponent App:\n  resource page = exactPage() as shape Page\n  view:\n    text `${page.frozen}`\n";
     let plan = contract::bake(contract::compile(source).unwrap(), NoData).unwrap();
     assert_eq!(
         Value::from_bytes(plan.bytes(plan.resources[0].initial)).unwrap(),

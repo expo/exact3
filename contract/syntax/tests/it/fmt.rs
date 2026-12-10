@@ -254,11 +254,12 @@ fn an_empty_list_is_spelled_without_a_space() {
 
 #[test]
 fn authored_test_steps_and_nested_types_keep_their_values() {
-    let src = r#"shape Record
-  values:option<string>[]
-fn advance(clock:number):number = clock+1
-fn choose(x:option<number>):number = match x { case some(n) => n, case none => -1 }
-test "é test"
+    let src = r#"type Record = {
+  values:option<string>[],
+}
+fn advance(clock:number) -> number = clock+1
+fn choose(x:option<number>) -> number = match x { case some(n) => n, case none => -1 }
+test "é test":
   tap "open" // click
   type "input" "😃\n\t"
   type "input" key "Enter"
@@ -340,21 +341,22 @@ fn nested_list_types_keep_their_brackets_tight() {
         "enum<\"a\", \"b\">[][]",
     ] {
         let src = format!(
-            r#"shape Record
-  values: {ty}
+            r#"type Record = {{
+  values: {ty},
+}}
 
-fn identity(values: {ty}): {ty} = values
+fn identity(values: {ty}) -> {ty} = values
 
-component App
-  props
+component App:
+  props:
     values: {ty}
-  inject
+  inject:
     other: {ty}
   resource rows = source() as shape {ty}
   mutation result as shape {ty}
-  action set(next: {ty})
+  action set(next: {ty}):
     values = next
-  view
+  view:
     text "ready"
 "#
         );
@@ -570,85 +572,64 @@ fn llp1223_single_lexer_brace_newlines() {
 #[test]
 fn llp1223_complete_option_b_and_slashdash() {
     use contract_syntax::{parse, parse_cst};
-    // Complete Option B `{ ... }` across component, shape, enum, style, api (empty-body endpoint),
-    // routes (recursive braced children), action (`if`/`else`/`match`), view (`match`, `:hover`, `::placeholder`),
-    // and universal `/-` slashdash (including `/- text(?)` not leaking typed holes!).
-    let src = r##"shape Item {
-  id: string
-  /- secret: string
+    // Complete Slate v1 syntax across component, type, enum, style, api, routes, action, view,
+    // and universal `/-` slashdash (including `/- text(?)` not leaking typed holes!),
+    // plus seeded W1 refusals for retired legacy forms (`LLP 1247`).
+    let src = r##"type Item = {
+  id: string,
+  /- secret: string,
 }
 
-enum Mode {
-  Fast
-  /- Legacy
-  Slow(ms: number)
-}
+enum Mode =
+  | Fast
+  /- | Legacy
+  | Slow(ms: number)
 
-style Card {
+style Card:
   padding=12px
-  :hover {
+  :hover:
     opacity=0.9
-  }
   /- margin=99px
-}
 
-api shop {
+api shop:
   url "https://shop.example/graphql"
   method "POST"
   source home() -> Item[]
-}
 
-routes nav {
-  tab home "/" Home {
+routes nav:
+  tab home "/" Home:
     detail "/item/:id" Detail
-  }
-}
 
-/- component Disabled {
-  view {
+/- component Disabled:
+  view:
     text(?)
-  }
-}
 
-component Home {
+component Home:
   state maybe: string? = none
   /- state dead: number = ?
-  action toggle() {
-    if true {
+  action toggle():
+    if true:
       maybe = some("ok")
-    } /- else {
+    /- else:
       maybe = none
-    }
-  }
-  view {
-    column(gap=8px) {
+  view:
+    column(gap=8px):
       /- text(?)
-      match maybe {
-        case some(v) {
+      match maybe:
+        some(v):
           text(v)
-        }
-        case none {
-          input(value="") {
-            ::placeholder {
+        none:
+          input(value=""):
+            ::placeholder:
               color="#666666"
-            }
-            :focus-visible {
+            :focus-visible:
               opacity=1
-            }
-          }
-        }
-      }
-    }
-  }
-}
 
-component Detail {
-  view {
+component Detail:
+  view:
     text("detail")
-  }
-}
 "##;
-    let file = parse(src).expect("complete Option B + universal slashdash must parse");
+    let file = parse(src).expect("complete Slate v1 + universal slashdash must parse");
     // Disabled `/-` nodes/members/decls MUST NOT leak holes or components!
     assert_eq!(file.components.len(), 2);
     assert!(
@@ -660,13 +641,13 @@ component Detail {
     assert_eq!(file.sources.len(), 1);
     assert_eq!(parse_cst(src).text(), src);
 
-    // Seeded W1 refusal: bare unparenthesized args inside `{ ... }` fail with `syntax-brace-call-parens`.
-    let bad = "component A {\n  view {\n    text \"bare\"\n  }\n}\n";
-    let err = parse(bad).unwrap_err();
-    assert_eq!(err.id, "syntax-brace-call-parens", "{err}");
+    // Seeded W1 refusal: retired Option B `{ ... }` blocks fail loudly with `syntax-legacy-brace-block`.
+    let bad_brace = "component A {\n  view {\n    text(\"a\")\n  }\n}\n";
+    let err = parse(bad_brace).unwrap_err();
+    assert_eq!(err.id, "syntax-legacy-brace-block", "{err}");
 
     // Seeded W1 refusal: `/-` as binary operand fails with `syntax-slashdash-placement`.
-    let bad_sd = "component A {\n  derive x = 1 + /- 2\n  view {\n    text(\"a\")\n  }\n}\n";
+    let bad_sd = "component A:\n  derive x = 1 + /- 2\n  view:\n    text(\"a\")\n";
     let err2 = parse(bad_sd).unwrap_err();
     assert_eq!(err2.id, "syntax-slashdash-placement", "{err2}");
 }
@@ -676,33 +657,28 @@ fn llp1223_cst_formatter_and_canonical() {
     use contract_syntax::fmt::{format, format_canonical, semantic_eq};
     use contract_syntax::parse;
 
-    let vnext_src = r#"app App uses [routes]
+    let slate_src = r#"app App uses [routes]
 
-fn add(a: number, b: number): number = a + b
+fn add(a: number, b: number) -> number = a + b
 assert add(2, 3) === 5
 
-style Pill(active: bool) {
+style Pill(active: bool):
   padding=8px
   border-radius=100%
   margin-top=-4px
-  &:hover {
+  :hover:
     opacity=0.9
-  }
-}
 
-component App(name: string? = none) {
+component App(name: string? = none):
   state flag: bool = true
   derive shown = name ?? "anon"
   derive label = flag ? shown : "off"
-  view {
-    column(gap=14px, width=100%) {
+  view:
+    column(gap=14px, width=100%):
       /- text("disabled", gap=8px)
       text(label)
-    }
-  }
-}
 "#;
-    let formatted = format(vnext_src).expect("vNext source must format cleanly");
+    let formatted = format(slate_src).expect("Slate source must format cleanly");
     assert!(formatted.contains("padding=8px"), "{formatted}");
     assert!(formatted.contains("border-radius=100%"), "{formatted}");
     assert!(formatted.contains("margin-top=-4px"), "{formatted}");
@@ -711,7 +687,7 @@ component App(name: string? = none) {
     assert!(formatted.contains("name ?? \"anon\""), "{formatted}");
     assert!(formatted.contains("flag ? shown : \"off\""), "{formatted}");
     assert!(
-        formatted.contains("column(gap=14px, width=100%)"),
+        formatted.contains("column(gap=14px, width=100%):"),
         "{formatted}"
     );
     assert!(
@@ -724,24 +700,25 @@ component App(name: string? = none) {
         "fmt must be idempotent"
     );
     assert!(semantic_eq(
-        parse(vnext_src).unwrap(),
+        parse(slate_src).unwrap(),
         parse(&formatted).unwrap()
     ));
 
-    // Canonicalization converts legacy `option<T>`, `and`/`or`/`not`, `&:hover { ... }`,
-    // and un-coloned blocks into canonical Contract Slate v1 while preserving semantic AST equality.
-    let legacy = r#"style Chip
+    // Canonicalization formats Slate source (`option<T>` -> `T?`, trailing `:`)
+    // while preserving semantic AST equality.
+    let uncanon = r#"style Chip
   padding=8px
-  &:hover { opacity=0.9 }
+  :hover
+    opacity=0.9
 
 component App
   state opt: option<string> = none
-  derive ok = not false and true
+  derive ok = !false && true
   view
     view(gap=8px)
       text("hi")
 "#;
-    let canon = format_canonical(legacy).expect("canonical format must succeed");
+    let canon = format_canonical(uncanon).expect("canonical format must succeed");
     assert!(canon.contains("state opt: string? = none"), "{canon}");
     assert!(canon.contains("!false && true"), "{canon}");
     assert!(canon.contains(":hover:"), "{canon}");
@@ -752,23 +729,21 @@ component App
         canon,
         "canonical output must be idempotent"
     );
-    assert!(semantic_eq(parse(legacy).unwrap(), parse(&canon).unwrap()));
+    assert!(semantic_eq(parse(uncanon).unwrap(), parse(&canon).unwrap()));
 
-    // Regression: post-order CST interval nesting (`Attr` wrapping `TernaryExpr`), `@media (`
-    // spacing, and packed Option B `tag(\n  ...\n) {` wrapping.
-    let ternary_and_media = r#"style Smooth {
-  @media(prefers-reduced-motion: reduce) { transition="none" }
-}
-component App(ready: bool, a: string, b: string) {
-  view {
+    // Regression: post-order CST interval nesting (`Attr` wrapping `TernaryExpr`), `when env.reducedMotion:`,
+    // and packed `tag(\n  ...\n)` wrapping.
+    let ternary_and_media = r#"style Smooth:
+  when env.reducedMotion:
+    transition="none"
+component App(ready: bool, a: string, b: string):
+  view:
     text(ready ? a : b, role="heading", aria-level=1, flex=1, min-width=0, text-align="center", font-size=17, font-weight=600)
-  }
-}
 "#;
     let fmt_tm = format(ternary_and_media).expect("format must succeed");
     assert!(
-        fmt_tm.contains("@media (prefers-reduced-motion: reduce)"),
-        "expected space after @media:\n{fmt_tm}"
+        fmt_tm.contains("when env.reducedMotion:"),
+        "expected Slate reducedMotion block:\n{fmt_tm}"
     );
     assert!(
         fmt_tm.contains("ready ? a : b,"),
@@ -788,20 +763,20 @@ component App(ready: bool, a: string, b: string) {
         "packed fmt must be idempotent"
     );
 
-    // Regression: `format_canonical` handles `apps/hello`-style bare elements and legacy
-    // `props` / `in` / `event` headers cleanly in Slate v1, fail-closed by `semantic_eq`.
-    let hello_legacy = "// smallest app\ncomponent Hello\n  view\n    text \"Hello world\"\n";
-    let hello_canon = format_canonical(hello_legacy).expect("hello must canonicalize");
+    // Regression: `format_canonical` handles `apps/hello`-style bare elements and `props`/`in`/`event`
+    // cleanly in Slate v1, fail-closed by `semantic_eq`.
+    let hello = "// smallest app\ncomponent Hello\n  view\n    text \"Hello world\"\n";
+    let hello_canon = format_canonical(hello).expect("hello must canonicalize");
     assert_eq!(
         hello_canon,
         "// smallest app\ncomponent Hello:\n  view:\n    text \"Hello world\"\n"
     );
     assert!(semantic_eq(
-        parse(hello_legacy).unwrap(),
+        parse(hello).unwrap(),
         parse(&hello_canon).unwrap()
     ));
 
-    let props_legacy = r#"component Card
+    let props_src = r#"component Card
   props
     title: string
     subtitle: string = ""
@@ -810,14 +785,14 @@ component App(ready: bool, a: string, b: string) {
   view
     button title press=pick("x")
 "#;
-    let props_canon = format_canonical(props_legacy).expect("legacy headers must canonicalize");
+    let props_canon = format_canonical(props_src).expect("props headers must canonicalize");
     assert!(props_canon.contains("component Card:"), "{props_canon}");
     assert!(
         props_canon.contains("button title press=pick(\"x\")"),
         "{props_canon}"
     );
     assert!(semantic_eq(
-        parse(props_legacy).unwrap(),
+        parse(props_src).unwrap(),
         parse(&props_canon).unwrap()
     ));
 }

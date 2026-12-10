@@ -47,18 +47,22 @@ fn seeded_static_data_validation_errors_report_exact_json_pointers() {
     let cases: &[(&str, &str, &str, &str, &str)] = &[
         (
             "missing-field",
-            r#"shape Item { id: string; price: number }
+            r#"type Item = { id: string; price: number }
 data items: Item[] from "./items.json"
-component App { view { text(`${items.length}`) } }"#,
+component App:
+  view:
+    text(`${items.length}`)"#,
             r#"[{"id": "a"}]"#,
             "data-missing-field",
             "/0/price",
         ),
         (
             "wrong-scalar-type",
-            r#"shape Item { id: string; price: number }
+            r#"type Item = { id: string; price: number }
 data items: Item[] from "./items.json"
-component App { view { text(`${items.length}`) } }"#,
+component App:
+  view:
+    text(`${items.length}`)"#,
             r#"[{"id": "a", "price": "42"}]"#,
             "data-type-mismatch",
             "/0/price",
@@ -66,35 +70,43 @@ component App { view { text(`${items.length}`) } }"#,
         (
             "non-finite-number",
             r#"data n: number from "./items.json"
-component App { view { text(`${n}`) } }"#,
+component App:
+  view:
+    text(`${n}`)"#,
             r#"1e400"#,
             "data-type-mismatch",
             "/",
         ),
         (
             "invalid-enum-value",
-            r#"enum Kind = *"open" | "closed"
-shape Item { status: Kind }
+            r#"enum Kind = * "open" | "closed"
+type Item = { status: Kind}
 data items: Item[] from "./items.json"
-component App { view { text(`${items.length}`) } }"#,
+component App:
+  view:
+    text(`${items.length}`)"#,
             r#"[{"status": "archived"}]"#,
             "data-enum-value",
             "/0/status",
         ),
         (
             "duplicate-key",
-            r#"shape Item { id: string }
+            r#"type Item = { id: string }
 data item: Item from "./items.json"
-component App { view { text(item.id) } }"#,
+component App:
+  view:
+    text(item.id)"#,
             r#"{"id": "first", "id": "second"}"#,
             "data-duplicate-key",
             "/id",
         ),
         (
             "unknown-field",
-            r#"shape Item { id: string }
+            r#"type Item = { id: string }
 data item: Item from "./items.json"
-component App { view { text(item.id) } }"#,
+component App:
+  view:
+    text(item.id)"#,
             r#"{"id": "a", "extra": 1}"#,
             "data-unknown-field",
             "/extra",
@@ -102,25 +114,31 @@ component App { view { text(item.id) } }"#,
         (
             "list-maximum-overflow",
             r#"data tags: string[2] from "./items.json"
-component App { view { text(`${tags.length}`) } }"#,
+component App:
+  view:
+    text(`${tags.length}`)"#,
             r#"["a", "b", "c"]"#,
             "data-list-maximum",
             "/",
         ),
         (
             "range-refinement-violated",
-            r#"shape Item { score: number where 0..100 }
+            r#"type Item = { score: number where 0..100 }
 data items: Item[] from "./items.json"
-component App { view { text(`${items.length}`) } }"#,
+component App:
+  view:
+    text(`${items.length}`)"#,
             r#"[{"score": 150}]"#,
             "data-refinement-violated",
             "/0/score",
         ),
         (
             "non-empty-refinement-violated",
-            r#"shape Item { title: string where !isEmpty }
+            r#"type Item = { title: string where !isEmpty }
 data items: Item[] from "./items.json"
-component App { view { text(`${items.length}`) } }"#,
+component App:
+  view:
+    text(`${items.length}`)"#,
             r#"[{"title": ""}]"#,
             "data-refinement-violated",
             "/0/title",
@@ -146,7 +164,9 @@ fn seeded_static_data_path_security_and_text_types() {
     // 1. In-memory compile without path refuses with data-unresolved-path.
     let mem_err = contract::compile(
         r#"data doc: string from "./guide.md"
-component App { view { text(doc) } }"#,
+component App:
+  view:
+    text(doc)"#,
     )
     .unwrap_err();
     assert_eq!(mem_err.id, "data-unresolved-path", "{mem_err}");
@@ -156,9 +176,11 @@ component App { view { text(doc) } }"#,
     outer.write("outside.json", r#"{"x": 1}"#);
     let inner_entry = outer.write(
         "app/app.contract",
-        r#"shape S { x: number }
+        r#"type S = { x: number }
 data s: S from "../outside.json"
-component App { view { text(`${s.x}`) } }"#,
+component App:
+  view:
+    text(`${s.x}`)"#,
     );
     let err = contract::compile_path(&inner_entry).unwrap_err();
     assert_eq!(err.id, "data-path-outside-root", "{err}");
@@ -173,9 +195,11 @@ component App { view { text(`${s.x}`) } }"#,
         std::os::unix::fs::symlink(&outside, app_dir.join("link.json")).unwrap();
         let entry = sym_outer.write(
             "app/app.contract",
-            r#"shape S { x: number }
+            r#"type S = { x: number }
 data s: S from "./link.json"
-component App { view { text(`${s.x}`) } }"#,
+component App:
+  view:
+    text(`${s.x}`)"#,
         );
         let err = contract::compile_path(&entry).unwrap_err();
         assert_eq!(err.id, "data-path-outside-root", "{err}");
@@ -186,7 +210,9 @@ component App { view { text(`${s.x}`) } }"#,
     let abs_entry = abs_app.write(
         "app.contract",
         r#"data doc: string from "/etc/passwd"
-component App { view { text(doc) } }"#,
+component App:
+  view:
+    text(doc)"#,
     );
     assert_eq!(
         contract::compile_path(&abs_entry).unwrap_err().id,
@@ -199,7 +225,9 @@ component App { view { text(doc) } }"#,
     let ext_entry = ext_app.write(
         "app.contract",
         r#"data h: string from "./helper.ts"
-component App { view { text(h) } }"#,
+component App:
+  view:
+    text(h)"#,
     );
     assert_eq!(
         contract::compile_path(&ext_entry).unwrap_err().id,
@@ -212,7 +240,9 @@ component App { view { text(h) } }"#,
     let md_entry = md_app.write(
         "app.contract",
         r#"data guide: number from "./guide.md"
-component App { view { text(`${guide}`) } }"#,
+component App:
+  view:
+    text(`${guide}`)"#,
     );
     assert_eq!(
         contract::compile_path(&md_entry).unwrap_err().id,
@@ -225,10 +255,11 @@ component App { view { text(`${guide}`) } }"#,
     let ro_entry = ro_app.write(
         "app.contract",
         r#"data guide: string from "./guide.md"
-component App {
-  action overwrite { guide = "nope" }
-  view { button("x", press=overwrite) }
-}"#,
+component App:
+  action overwrite:
+    guide = "nope"
+  view:
+    button("x", press=overwrite)"#,
     );
     assert_eq!(
         contract::compile_path(&ro_entry).unwrap_err().id,
@@ -248,25 +279,22 @@ fn seeded_static_data_root_state_init_never_uses_late_or_load_derive() {
     );
     let entry = app.write(
         "app.contract",
-        r#"shape Product {
-  id: string
-  name: string
-  price: number
+        r#"type Product = {
+  id: string,
+  name: string,
+  price: number,
 }
 data products: Product[] from "./products.json"
 assert products.length === 2
 
-component App {
+component App:
   state items = products
   state firstId = products.at(0)?.id ?? "" persist
   derive count = items.length
-  view {
-    column {
+  view:
+    column:
       text(`${count}`, testId="count")
-      text(firstId, testId="first")
-    }
-  }
-}"#,
+      text(firstId, testId="first")"#,
     );
 
     let plan = contract::compile_path(&entry).expect("compile root state using static data");
@@ -321,11 +349,11 @@ fn seeded_static_data_multifile_use_source_graph_and_1000_record_sharing() {
     app.write("unused.md", "Unused prose that should emit zero bytes.");
     app.write(
         "catalog.contract",
-        r#"shape Ticket {
-  id: string
-  title: string
-  open: bool
-  score: number
+        r#"type Ticket = {
+  id: string,
+  title: string,
+  open: bool,
+  score: number,
 }
 data tickets: Ticket[] from "./tickets.json"
 data unusedNote: string from "./unused.md"
@@ -335,18 +363,15 @@ data unusedNote: string from "./unused.md"
         "app.contract",
         r#"use { Ticket, tickets } from "./catalog.contract"
 
-component App {
+component App:
   derive total = tickets.length
   derive openCount = tickets.filter(t => t.open).length
   derive highScore = tickets.filter(t => t.score >= 90).length
-  view {
-    column {
+  view:
+    column:
       text(`${total}`, testId="total")
       text(`${openCount}`, testId="open")
-      text(`${highScore}`, testId="high")
-    }
-  }
-}"#,
+      text(`${highScore}`, testId="high")"#,
     );
 
     // SourceGraph must include `tickets.json` for watcher / cache invalidation.
@@ -403,18 +428,16 @@ component App {
 
 #[test]
 fn seeded_static_data_cst_and_fmt_roundtrip_and_contextual_keyword() {
-    let src = r#"shape Item {
-  data: string
+    let src = r#"type Item = {
+  data: string,
 }
 
 data items: Item[] from "./items.json"
 
-component App {
+component App:
   state data = "ok"
-  view {
+  view:
     text(data)
-  }
-}
 "#;
     let cst = contract_syntax::parse_cst(src);
     assert_eq!(cst.text(), src);
@@ -433,25 +456,25 @@ component App {
 fn seeded_pure_pages_validation_refuses_impure_invalid_duplicate_collision_and_type_mismatch() {
     // 1. Impure reference to state / nav.
     let err = contract::compile(
-        r#"routes nav {
+        r#"routes nav:
   home "/" render=build
   article "/articles/:slug" render=build pages=items
-}
-component App {
+component App:
   state items = ["a"]
-  view { text(top(nav).url) }
-}"#,
+  view:
+    text(top(nav).url)"#,
     )
     .unwrap_err();
     assert_eq!(err.id, "type-route-pages-impure", "{err}");
 
     // 2. Non-string[] type.
     let err = contract::compile(
-        r#"routes nav {
+        r#"routes nav:
   home "/" render=build
   article "/articles/:slug" render=build pages=[1, 2]
-}
-component App { view { text(top(nav).url) } }"#,
+component App:
+  view:
+    text(top(nav).url)"#,
     )
     .unwrap_err();
     assert_eq!(err.id, "type-route-pages", "{err}");
@@ -459,7 +482,7 @@ component App { view { text(top(nav).url) } }"#,
     // 3. Invalid segments: empty, slash, dot-dot, query.
     for bad in ["\"\"", "\"a/b\"", "\"..\"", "\"a?b\""] {
         let src = format!(
-            "routes nav {{\n  home \"/\" render=build\n  article \"/articles/:slug\" render=build pages=[{bad}]\n}}\ncomponent App {{ view {{ text(top(nav).url) }} }}\n"
+            "routes nav:\n  home \"/\" render=build\n  article \"/articles/:slug\" render=build pages=[{bad}]\ncomponent App:\n  view:\n    text(top(nav).url)\n"
         );
         let err = contract::compile(&src).unwrap_err();
         assert_eq!(err.id, "route-pages-invalid-segment", "{bad}: {err}");
@@ -467,46 +490,50 @@ component App { view { text(top(nav).url) } }"#,
 
     // 4. Case-folded duplicate ("Guide" vs "guide").
     let err = contract::compile(
-        r#"routes nav {
+        r#"routes nav:
   home "/" render=build
   article "/articles/:slug" render=build pages=["Guide", "guide"]
-}
-component App { view { text(top(nav).url) } }"#,
+component App:
+  view:
+    text(top(nav).url)"#,
     )
     .unwrap_err();
     assert_eq!(err.id, "route-pages-duplicate", "{err}");
 
     // 5. Collision with literal route.
     let err = contract::compile(
-        r#"routes nav {
+        r#"routes nav:
   home "/" render=build
   featured "/articles/featured" render=build
   article "/articles/:slug" render=build pages=["intro", "featured"]
-}
-component App { view { text(top(nav).url) } }"#,
+component App:
+  view:
+    text(top(nav).url)"#,
     )
     .unwrap_err();
     assert_eq!(err.id, "route-pages-collision", "{err}");
 
     // 6. Typed param `:id: uint` mismatch.
     let err = contract::compile(
-        r#"routes nav {
+        r#"routes nav:
   home "/" render=build
   item "/items/:id: uint" render=build pages=["1", "abc"]
-}
-component App { view { text(top(nav).url) } }"#,
+component App:
+  view:
+    text(top(nav).url)"#,
     )
     .unwrap_err();
     assert_eq!(err.id, "route-pages-param-type", "{err}");
 
     // 7. Empty `pages=[]` compiles cleanly, sets `@static` + empty list, and matches zero URLs.
     let plan = contract::compile(
-        r#"routes nav {
+        r#"routes nav:
   home "/" render=build
   article "/articles/:slug" render=build pages=[]
   notfound render=build
-}
-component App { view { text(top(nav).name, testId="route") } }"#,
+component App:
+  view:
+    text(top(nav).name, testId="route")"#,
     )
     .expect("pages=[] must compile");
     let article_row = plan
@@ -540,16 +567,13 @@ component App { view { text(top(nav).name, testId="route") } }"#,
 #[test]
 fn seeded_pure_pages_non_empty_closed_domain_parity_in_runner_and_core_route() {
     let plan = contract::compile(
-        r#"routes nav {
+        r#"routes nav:
   home "/" render=build
   article "/articles/:slug" render=build pages=["intro", "guide"]
   notfound render=build
-}
-component App {
-  view {
-    text(`${top(nav).name}:${top(nav).params.slug}`, testId="out")
-  }
-}"#,
+component App:
+  view:
+    text(`${top(nav).name}:${top(nav).params.slug}`, testId="out")"#,
     )
     .expect("compile static pages");
 
@@ -606,49 +630,37 @@ fn seeded_static_data_respects_workspace_policy_and_answers_contract_why() {
     .unwrap();
     fs::write(app.join("huge.txt"), "x".repeat(2_048)).unwrap();
 
-    let src = r#"shape Article {
-  slug: string
-  title: string
+    let src = r#"type Article = {
+  slug: string,
+  title: string,
 }
 
 data articles: Article[] from "./articles.json"
 
-routes nav {
+routes nav:
   home "/" render=build HomePage
   article "/articles/:slug" render=build pages=articles.map(a => a.slug) ArticlePage
   notfound render=build NotFoundPage
-}
 
-component App {
-  view {
-    column {
+component App:
+  view:
+    column:
       outlet
-    }
-  }
-}
 
-component HomePage {
-  view {
-    main {
-      for a in articles key=a.slug {
+component HomePage:
+  view:
+    main:
+      for a in articles key=a.slug:
         text(a.title)
-      }
-    }
-  }
-}
 
-component ArticlePage(slug: string) {
+component ArticlePage(slug: string):
   derive item = articles.find(a => a.slug == slug)
-  view {
+  view:
     text(slug)
-  }
-}
 
-component NotFoundPage {
-  view {
+component NotFoundPage:
+  view:
     text("missing")
-  }
-}
 "#;
     let app_file = app.join("app.contract");
     fs::write(&app_file, src).unwrap();
@@ -689,9 +701,9 @@ component NotFoundPage {
     //    per-file byte cap (refusing a 2 KiB file under a 512 B cap) and workspace root boundary.
     let small_policy = contract::WorkspacePolicy::new(&app, 512, 4_096).unwrap();
     let big_src = r#"data huge: string from "./huge.txt"
-component App {
-  view { text(huge) }
-}
+component App:
+  view:
+    text(huge)
 "#;
     let rep = contract::check_path_source_with_policy(&app_file, big_src, &small_policy);
     assert!(
@@ -721,11 +733,11 @@ component App {
     let sub = app.join("sub");
     fs::create_dir_all(&sub).unwrap();
     let sub_policy = contract::WorkspacePolicy::new(&sub, 4_096, 16_384).unwrap();
-    let escape_src = r#"shape Article { slug: string; title: string }
+    let escape_src = r#"type Article = { slug: string; title: string }
 data articles: Article[] from "../articles.json"
-component App {
-  view { text(`${articles.length}`) }
-}
+component App:
+  view:
+    text(`${articles.length}`)
 "#;
     let sub_file = sub.join("app.contract");
     fs::write(&sub_file, escape_src).unwrap();
@@ -750,9 +762,9 @@ fn seeded_static_data_and_pages_symbols_editor_types_and_partial_recovery() {
     );
     dir.write(
         "data.contract",
-        r#"shape Article {
-  slug: string
-  title: string
+        r#"type Article = {
+  slug: string,
+  title: string,
 }
 
 data catalog: Article[] from "./articles.json"
@@ -764,56 +776,40 @@ data catalog: Article[] from "./articles.json"
 
 data localItems: Article[] from "./articles.json"
 
-routes nav {
+routes nav:
   home "/" render=build HomePage
   article "/articles/:slug" render=build pages=catalog.map(a => a.slug) ArticlePage
   local "/local/:slug" render=build pages=localItems.map(a => a.slug) LocalPage
   legacy "/legacy/:id" render=build pages=legacySlugs("v1") LegacyPage
   notfound render=build NotFoundPage
-}
 
-component App {
-  view {
-    column {
+component App:
+  view:
+    column:
       outlet
-    }
-  }
-}
 
-component HomePage {
-  view {
-    main {
-      for a in catalog key=a.slug {
+component HomePage:
+  view:
+    main:
+      for a in catalog key=a.slug:
         text(a.title)
-      }
-    }
-  }
-}
 
-component ArticlePage(slug: string) {
-  view {
+component ArticlePage(slug: string):
+  view:
     text(slug)
-  }
-}
 
-component LocalPage(slug: string) {
+component LocalPage(slug: string):
   state localItems = "shadowed-member"
-  view {
+  view:
     text(localItems)
-  }
-}
 
-component LegacyPage(id: string) {
-  view {
+component LegacyPage(id: string):
+  view:
     text(id)
-  }
-}
 
-component NotFoundPage {
-  view {
+component NotFoundPage:
+  view:
     text("missing")
-  }
-}
 "#,
     );
 
@@ -902,19 +898,17 @@ component NotFoundPage {
     dir.write("broken.json", r#"[{"label": 123}]"#);
     let broken_app = dir.write(
         "broken.contract",
-        r#"shape Good {
-  label: string
+        r#"type Good = {
+  label: string,
 }
 
-fn greet(g: Good): string = g.label
+fn greet(g: Good) -> string = g.label
 
 data bad: Good[] from "./broken.json"
 
-component App {
-  view {
+component App:
+  view:
     text("ok")
-  }
-}
 "#,
     );
     let partial = contract::editor_symbols_json(&broken_app, None)

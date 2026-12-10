@@ -2,18 +2,19 @@ use super::*;
 use crate::api::Range;
 use exact_engine_api::{FailureKind, Reply};
 
-const APP: &str = r#"shape Item
-  title: string
+const APP: &str = r#"type Item = {
+  title: string,
+}
 
-source load() as shape Item
+source load() -> Item:
   url "https://fixture.example/item"
 
-component Request
+component Request:
   resource item = load() as shape Item else empty(title="Loading")
-  view
-    column
+  view:
+    column:
       text item.title testId="status"
-      if failed(item)
+      if failed(item):
         text "Could not load the item" testId="failure"
 "#;
 
@@ -335,38 +336,39 @@ fn the_failure_test_session_omits_callers_in_verification_mode() {
 
 /// A component file run standalone (LLP 1191 S4b): `Card` owns a resource
 /// and a mutation, has no outer `App`, and carries its own tests.
-const CARD: &str = r#"shape Item
-  id: string
-  title: string
+const CARD: &str = r#"type Item = {
+  id: string,
+  title: string,
+}
 
-source item(id: string) as shape Item
+source item(id: string) -> Item:
   url "https://cards.example/items/{id}"
 
-source rename(id: string, title: string) as shape Item
+source rename(id: string, title: string) -> Item:
   url "https://cards.example/items/{id}"
   method "PATCH"
   body json
 
-component Card
+component Card:
   state id = "a"
   resource shown = item(id) as shape Item else empty(id="", title="Loading")
   mutation saved as shape Item refreshes shown
-  action save
+  action save:
     send saved = rename(id, "Renamed")
-  view
-    column
+  view:
+    column:
       text shown.title testId="title"
       text `${failed(shown)}` testId="load-failed"
       text `${failed(saved)}` testId="save-failed"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"
 
-test "the card shows its stand-in before its reply"
+test "the card shows its stand-in before its reply":
   at "/"
   before data
   expect text "title" == "Loading"
 
-test "the card's own load and save each take their reply"
+test "the card's own load and save each take their reply":
   fail fetch "https://cards.example/"
   at "/"
   expect text "load-failed" == "true"
@@ -463,7 +465,7 @@ fn seeded_standalone_component_failures_and_refusals_are_reported() {
     let shape = "item(id) as shape Item else";
     assert_eq!(CARD.matches(shape).count(), 1, "the seed's anchor");
     let unknown = CARD.replace(shape, "item(id) as shape Missing else");
-    let url = "source item(id: string) as shape Item\n  url \"https://cards.example/items/{id}\"\n";
+    let url = "source item(id: string) -> Item:\n  url \"https://cards.example/items/{id}\"\n";
     assert_eq!(CARD.matches(url).count(), 1, "the seed's anchor");
     let module = CARD.replace(url, "");
     for (card, file, says) in [

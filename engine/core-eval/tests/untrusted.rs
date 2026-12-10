@@ -54,7 +54,7 @@ impl Scope for Snapshot {
 
 fn plan() -> Plan {
     contract::compile(
-        "shape Pair\n  a: number\n  b: number\n\ncomponent App\n  state n = 1\n  state pair = Pair(a=1, b=2)\n  derive d = n\n  view\n    text \"x\"\n",
+        "type Pair = {\n  a: number,\n  b: number,\n}\n\ncomponent App:\n  state n = 1\n  state pair = Pair(a=1, b=2)\n  derive d = n\n  view:\n    text \"x\"\n",
     )
     .unwrap()
 }
@@ -261,7 +261,7 @@ fn filtering_reads_the_predicate_once_per_original_item() {
     }
 
     let plan = contract::compile(
-        "component App\n  state items = [0]\n  state skip = 0\n  derive kept = items.filter((item, index) => item != skip and item == index)\n  view\n    text `${kept.length}`\n",
+        "component App:\n  state items = [0]\n  state skip = 0\n  derive kept = items.filter((item, index) => item != skip && item == index)\n  view:\n    text `${kept.length}`\n",
     ).unwrap();
     let steps = lower(plan.code(plan.derives[0].body)).unwrap();
     for n in [8, 64] {

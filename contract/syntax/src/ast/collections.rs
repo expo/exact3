@@ -97,7 +97,7 @@ impl SourceForm {
     pub const fn example(self) -> &'static str {
         match self {
             Self::Paged => {
-                "source get() as shape Item[]\n  url \"https://example.com/items\"\n  next link\n"
+                "source get() -> Item[]:\n  url \"https://example.com/items\"\n  next link\n"
             }
         }
     }

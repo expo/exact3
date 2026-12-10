@@ -11,7 +11,7 @@ const DEVICE: &str = "resource pick = exactViewport() as shape Viewport";
 
 #[test]
 fn value_props_and_injects_named_like_an_app_fn_leave_calls_intact() {
-    let prop = "fn pick(n: number): number = n + 1\nfn other(n: number): number = n + 100\ncomponent App\n  state other = 7\n  view\n    Seg(pick=other)\ncomponent Seg\n  props\n    pick: number\n  view\n    text `${pick(1)} ${pick}` testId=\"result\"\n";
+    let prop = "fn pick(n: number) -> number = n + 1\nfn other(n: number) -> number = n + 100\ncomponent App:\n  state other = 7\n  view:\n    Seg(pick=other)\ncomponent Seg:\n  props:\n    pick: number\n  view:\n    text `${pick(1)} ${pick}` testId=\"result\"\n";
     let inject = prop
         .replace(
             "  view\n    Seg(pick=other)",

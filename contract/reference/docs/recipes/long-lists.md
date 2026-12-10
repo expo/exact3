@@ -13,25 +13,29 @@ window is usable. Use `failed(collectionName)` and `failure(collectionName)`
 to show an open or read failure. The repeat reads the presented window.
 
 ```contract
-shape Product
-  id: string
-  title: string
-shape GridRow
-  id: string
-  cards: Product[]
-shape Catalog
-  rows: GridRow[]
-  hasNext: bool
-shape Reply
-  ok: bool
+type Product = {
+  id: string,
+  title: string,
+}
+type GridRow = {
+  id: string,
+  cards: Product[],
+}
+type Catalog = {
+  rows: GridRow[],
+  hasNext: bool,
+}
+type Reply = {
+  ok: bool,
+}
 
 component Shop
   resource catalog = loadCatalog() as shape Catalog else empty()
   mutation more as shape Reply refreshes catalog
-  derive loading = pending(catalog) or pending(more)
+  derive loading = pending(catalog) || pending(more)
   derive rows = loading ? catalog.rows.concat([GridRow(id="loading", cards=[])]) : catalog.rows
   action loadMore
-    if catalog.hasNext and not loading
+    if catalog.hasNext && !loading
       send more = nextPage()
   view
     list id="products" testId="products" virtualized=true listStyle="none"

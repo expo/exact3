@@ -288,31 +288,38 @@ component App
 #[test]
 fn segments_relayout_at_fixed_size_restore_on_flat_refuse_malformed_and_sync_exact_viewport() {
     let src = r#"
-shape Segment
-  x: number
-  y: number
-  width: number
-  height: number
+type Segment = {
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+}
 
-shape Viewport
-  width: number
-  height: number
-  devicePosture: string
-  horizontalViewportSegments: number
-  verticalViewportSegments: number
-  safeAreaTop: number
-  safeAreaRight: number
-  safeAreaBottom: number
-  safeAreaLeft: number
-  keyboardHeight: number
-  segments: Segment[]
+type Viewport = {
+  width: number,
+  height: number,
+  devicePosture: string,
+  horizontalViewportSegments: number,
+  verticalViewportSegments: number,
+  safeAreaTop: number,
+  safeAreaRight: number,
+  safeAreaBottom: number,
+  safeAreaLeft: number,
+  keyboardHeight: number,
+  segments: Segment[],
+}
 
-component App
+component App:
   resource vp = exactViewport() as shape Viewport
-  view
-    view testId="root" width="100%" height="100%" position="relative"
+  view:
+    view testId="root" width="100%" height="100%" position="relative":
       view testId="list" width="env(viewport-segment-width 0 0)" height=40
-      view testId="detail" position="absolute" left="env(viewport-segment-left 1 0)" top="env(viewport-segment-top 1 0)" width="calc(env(viewport-segment-width 1 0) - 10px)" height=40
+      view testId="detail"
+        position="absolute"
+        left="env(viewport-segment-left 1 0)"
+        top="env(viewport-segment-top 1 0)"
+        width="calc(env(viewport-segment-width 1 0) - 10px)"
+        height=40
       view testId="plain" height=20
       text `${vp.devicePosture}:${vp.horizontalViewportSegments}x${vp.verticalViewportSegments}:${vp.segments.length}:${vp.safeAreaTop}:${vp.keyboardHeight}` testId="facts"
 "#;
@@ -556,43 +563,44 @@ fn env_math_preserves_f64_cancellation_and_2_to_25_clamping() {
 #[test]
 fn zero_width_separating_crease_and_horizontal_tabletop_fold_agree_with_route_splits() {
     let src = r##"
-routes nav
-  inbox "/" split Inbox width=240 minWidth=600 empty=Empty
+routes nav:
+  inbox "/" split Inbox width=240 minWidth=600 empty=Empty:
     item "/item/:id: uint" Item
   notfound NotFound
 
-shape Viewport
-  horizontalViewportSegments: number
-  verticalViewportSegments: number
+type Viewport = {
+  horizontalViewportSegments: number,
+  verticalViewportSegments: number,
+}
 
-component App
+component App:
   resource vp = exactViewport() as shape Viewport
-  view
-    main width="100%" height="100%"
+  view:
+    main width="100%" height="100%":
       text `${vp.horizontalViewportSegments}x${vp.verticalViewportSegments}` testId="grid"
       outlet
 
-component Inbox
-  view
-    column position="absolute" inset=0
+component Inbox:
+  view:
+    column position="absolute" inset=0:
       text "Inbox"
 
-component Empty
-  view
-    column position="absolute" inset=0
+component Empty:
+  view:
+    column position="absolute" inset=0:
       text "Empty"
 
-component Item
-  props
+component Item:
+  props:
     id: number
-  view
-    column position="absolute" inset=0
+  view:
+    column position="absolute" inset=0:
       text `${id}`
 
-component NotFound
-  props
+component NotFound:
+  props:
     url: string
-  view
+  view:
     text url
 "##;
     let plan = compile(src);
@@ -671,49 +679,50 @@ component NotFound
 #[test]
 fn refused_resize_with_sample_rolls_back_env_viewport_and_split_columns_atomically() {
     let src = r##"
-routes nav
-  inbox "/" split Inbox width=240 minWidth=600 empty=Empty
+routes nav:
+  inbox "/" split Inbox width=240 minWidth=600 empty=Empty:
     item "/item/:id: uint" Item
   notfound NotFound
 
-shape Viewport
-  width: number
-  devicePosture: string
-  horizontalViewportSegments: number
-  safeAreaTop: number
-  keyboardHeight: number
+type Viewport = {
+  width: number,
+  devicePosture: string,
+  horizontalViewportSegments: number,
+  safeAreaTop: number,
+  keyboardHeight: number,
+}
 
-component App
+component App:
   resource vp = exactViewport() as shape Viewport
-  view
-    main width="100%" height="100%"
-      view testId="padded" padding-top="env(-exact-layout-margins-inset-top)" width="env(viewport-segment-width 0 0)" height=40
+  view:
+    main width="100%" height="100%":
+      view testId="padded" padding-top="env(-exact-layout-margins-inset-top)" width="env(viewport-segment-width 0 0)" height=40:
         view testId="inner" height=10
       text `${vp.devicePosture}:${vp.horizontalViewportSegments}:${vp.safeAreaTop}:${vp.keyboardHeight}` testId="facts"
       text "abcdefghijkl" font-size=3000000
       outlet
 
-component Inbox
-  view
-    column position="absolute" inset=0
+component Inbox:
+  view:
+    column position="absolute" inset=0:
       text "Inbox"
 
-component Empty
-  view
-    column position="absolute" inset=0
+component Empty:
+  view:
+    column position="absolute" inset=0:
       text "Empty"
 
-component Item
-  props
+component Item:
+  props:
     id: number
-  view
-    column position="absolute" inset=0
+  view:
+    column position="absolute" inset=0:
       text `${id}`
 
-component NotFound
-  props
+component NotFound:
+  props:
     url: string
-  view
+  view:
     text url
 "##;
     let plan = compile(src);

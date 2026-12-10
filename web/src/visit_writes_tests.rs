@@ -38,13 +38,14 @@ fn credential_classification_bounds_eighteen_choices() {
 #[test]
 fn seeded_visit_graph_follows_arguments_branches_and_continuations() {
     let source = r#"
-shape Reply
-  value: string
-source write(value: string) as shape Reply
+type Reply = {
+  value: string,
+}
+source write(value: string) -> Reply:
   url "https://routes.example/write"
   method "POST"
   body json
-component App
+component App:
   state draft = ""
   state viaArgument = ""
   state viaBranch = ""
@@ -52,25 +53,25 @@ component App
   state viaPaste = false
   state ordinary = ""
   mutation reply as shape Reply then finish
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action record(value: string)
+  action record(value: string):
     viaArgument = value
-    if value.length > 0 and value != ""
+    if value.length > 0 && value != "":
       viaBranch = "filled"
     ordinary = "ordinary"
-  action request
+  action request:
     send reply = write(draft)
-  action finish
+  action finish:
     viaReply = match reply { case some(answer) => answer.value, case none => "" }
-  action pasted
+  action pasted:
     viaPaste = true
-  view
-    column
+  view:
+    column:
       input type="password" input=edit paste=pasted aria-label="Password"
-      button press=record(draft)
+      button press=record(draft):
         text "Record"
-      button press=request
+      button press=request:
         text "Request"
 "#;
     let read = |source| {

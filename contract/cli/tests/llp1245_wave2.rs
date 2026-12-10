@@ -177,33 +177,33 @@ fn assert_single_refusal(src: &str, id: &str, message: &str, line: u32, at: &str
 
 #[test]
 fn bound_action_prop_is_not_captured_by_child_local_param_or_match_binder() {
-    let src = r#"component Repro
+    let src = r#"component Repro:
   state count = 0
-  action next(n: number)
+  action next(n: number):
     count = n
-  view
-    column
+  view:
+    column:
       Stepper(value=count, onChange=next)
       text `${count}` testId="out"
 
-component Stepper
-  props
+component Stepper:
+  props:
     value: number
     onChange: action
-  state maybe: option<number> = some(10)
-  action bump
+  state maybe: number? = some(10)
+  action bump:
     let next = value + 1
     onChange(next)
-  action jump(next: number)
+  action jump(next: number):
     onChange(next)
-  action fromMatch
-    match maybe
-      case some(next)
+  action fromMatch:
+    match maybe:
+      some(next):
         onChange(next)
-      case none
+      none:
         onChange(0)
-  view
-    column
+  view:
+    column:
       button "Step" press=bump testId="step"
       button "Jump" press=jump(7) testId="jump"
       button "Match" press=fromMatch testId="match"

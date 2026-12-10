@@ -9,7 +9,7 @@ use exact_plan::collection::ROW_FIELDS;
 /// A shape `Wide` of `count` string fields named `f0`, `f1`, …, with field
 /// `key` named `id`, then `rest` (a collection, a component).
 fn wide(count: usize, key: Option<usize>, rest: &str) -> String {
-    let mut source = String::from("shape Wide\n");
+    let mut source = String::from("type Wide = {\n");
     for at in 0..count {
         if Some(at) == key {
             source.push_str("  id: string\n");
@@ -17,6 +17,7 @@ fn wide(count: usize, key: Option<usize>, rest: &str) -> String {
             source.push_str(&format!("  f{at}: string\n"));
         }
     }
+    source.push_str("}\n");
     source + rest
 }
 

@@ -308,14 +308,15 @@ fn aot_module_shadow_and_native_restore_preserves_hot_state() {
     AOT_CALL_COUNT.store(0, Ordering::SeqCst);
 
     let contract_src = r#"
-shape Info
-  val: number
-  count: number
+type Info = {
+  val: number,
+  count: number,
+}
 
-component App
+component App:
   resource info = getInfo() as shape Info
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text `val=${info.val} count=${info.count}`
 "#;
     let plan = compile_contract(contract_src);
@@ -453,13 +454,14 @@ fn drive_until<F>(
 #[test]
 fn live_kernel_override_swap_fault_fallback_sanitization_and_reset() {
     let contract_src = r#"
-shape View
-  summary: string
+type View = {
+  summary: string,
+}
 
-component App
+component App:
   resource view = getView() as shape View
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text `kernels=${view.summary}`
       column id="video" flex=1
 "#;

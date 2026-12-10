@@ -289,7 +289,10 @@ fn an_action_held_outside_a_prop_is_refused_where_it_is_written() {
     };
     let cases = [
         (
-            app("shape MenuItem\n  label: string\n  run: action\n\n", ""),
+            app(
+                "type MenuItem = {\n  label: string,\n  run: action,\n}\n\n",
+                "",
+            ),
             (3, 8),
             "field `run` of shape `MenuItem` cannot hold an action",
         ),
@@ -319,7 +322,7 @@ fn an_action_held_outside_a_prop_is_refused_where_it_is_written() {
             "parameter `f` of action `run` cannot hold an action",
         ),
         (
-            app("fn pick(a: action): number = 1\n\n", ""),
+            app("fn pick(a: action) -> number = 1\n\n", ""),
             (1, 12),
             "parameter `a` of `fn pick` cannot hold an action",
         ),
@@ -352,7 +355,7 @@ fn an_action_held_outside_a_prop_is_refused_where_it_is_written() {
 #[test]
 fn a_typed_states_initializer_is_refused_as_the_states() {
     let remedy = ": start it from a value of the declared type, or declare the type it holds";
-    let shapes = "shape Item\n  id: string\n";
+    let shapes = "type Item = {\n  id: string,\n}\n";
     for (decl, at, says) in [
         ("n: number = \"a\"", (6, 21), "state `n` is declared `number`, and its initializer is `string`"),
         (

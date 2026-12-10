@@ -117,7 +117,7 @@ fn toggle_cycle_merges_across_advancing_epoch_and_restamped_admission() {
     let _case = hostless_case();
     let app = TempApp::new(
         "toggle",
-        "component Toggle\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n      text (on ? \"on\" : \"off\")\n      button \"Flip\" press=flip\n",
+        "component Toggle:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column:\n      text (on ? \"on\" : \"off\")\n      button \"Flip\" press=flip\n",
     );
     let r = verify(app.path(), &exact_options(None), exact_session::built_carrier(), None)
         .expect("verify toggle");
@@ -133,7 +133,7 @@ fn seeded_raw_epoch_blocks_toggle_cycle_merge() {
     let _case = hostless_case();
     let app = TempApp::new(
         "toggle-raw-epoch",
-        "component Toggle\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n      text (on ? \"on\" : \"off\")\n      button \"Flip\" press=flip\n",
+        "component Toggle:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column:\n      text (on ? \"on\" : \"off\")\n      button \"Flip\" press=flip\n",
     );
     let r = verify(
         app.path(),
@@ -151,7 +151,7 @@ fn seeded_dropped_stamp_relation_detected_after_forget_input_stamp() {
     let _case = hostless_case();
     let app = TempApp::new(
         "stamp-rel",
-        "component Toggle\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n      text (on ? \"on\" : \"off\")\n      button \"Flip\" press=flip\n",
+        "component Toggle:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column:\n      text (on ? \"on\" : \"off\")\n      button \"Flip\" press=flip\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
     let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
@@ -293,7 +293,7 @@ fn seeded_hidden_cached_resource_refuses_to_merge() {
     let _case = hostless_case();
     let app = TempApp::new(
         "hidden-resource",
-        "shape Secret\n  code: number\n\ncomponent HiddenRes\n  resource secret = loadSecret() as shape Secret else empty()\n  state reveal = false\n  derive shown = reveal ? (pending(secret) ? \"wait\" : `${secret.code}`) : \"hidden\"\n  action show\n    reveal = true\n  view\n    column\n      text shown\n      button \"Show\" press=show\n",
+        "type Secret = {\n  code: number,\n}\n\ncomponent HiddenRes:\n  resource secret = loadSecret() as shape Secret else empty()\n  state reveal = false\n  derive shown = reveal ? (pending(secret) ? \"wait\" : `${secret.code}`) : \"hidden\"\n  action show:\n    reveal = true\n  view:\n    column:\n      text shown\n      button \"Show\" press=show\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
 
@@ -384,7 +384,7 @@ fn seeded_non_quiescent_boundary_and_opaque_surface_downgrade_to_tested() {
     let _case = hostless_case();
     let app = TempApp::new(
         "boundary",
-        "component Bound\n  state on = false\n  action flip\n    on = not on\n  view\n    button \"Flip\" press=flip\n",
+        "component Bound:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    button \"Flip\" press=flip\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
 
@@ -495,7 +495,7 @@ fn seeded_wide_color_and_nested_list_state_distinguished() {
     let _case = hostless_case();
     let app = TempApp::new(
         "wide-color",
-        "component WideColor\n  state accent = false\n  action toggle\n    accent = not accent\n  view\n    column\n      text \"Hi\" color=(accent ? \"oklch(0.65 0.25 250)\" : \"oklch(0.65 0.25 140)\")\n      button \"Toggle\" testId=\"toggle\" press=toggle\n",
+        "component WideColor:\n  state accent = false\n  action toggle:\n    accent = !accent\n  view:\n    column:\n      text \"Hi\" color=(accent ? \"oklch(0.65 0.25 250)\" : \"oklch(0.65 0.25 140)\")\n      button \"Toggle\" testId=\"toggle\" press=toggle\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
     let mut e1 = CoreEngine::compiled(&compiled, 1).unwrap();

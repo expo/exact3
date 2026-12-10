@@ -9,7 +9,7 @@ use serde_json::Value;
 #[test]
 fn warnings_follow_the_refusals_and_never_fail_the_build() {
     let app = App::new("warnings");
-    let source = "shape Ack\n  ok: bool\ncomponent App\n  mutation wrote as shape Ack\n  action save\n    send wrote = keep(performanceNow())\n  view\n    button \"save\" press=save\n";
+    let source = "type Ack = {\n  ok: bool,\n}\ncomponent App:\n  mutation wrote as shape Ack\n  action save:\n    send wrote = keep(performanceNow())\n  view:\n    button \"save\" press=save\n";
     app.write("app.contract", source);
     let warnings = diagnostics(&app.run(&["app.contract", "--json", "-o", "out.plan"]), 0);
     assert_eq!(warnings.len(), 1, "{warnings:?}");

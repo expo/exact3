@@ -55,15 +55,11 @@ impl Parser<'_> {
         Ok(body)
     }
 
-    /// `if cond` / `elif cond` / `else`, as an action's (@ref LLP 1116.015 D1, LLP 1247 D1).
+    /// `if cond:` / `elif cond:` / `else:` (`LLP 1247` D1).
     #[inline(never)]
     pub(super) fn node_if(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
-        let (cond, braced) = self.node_if_head()?;
-        let then = if braced {
-            self.node_if_braced_then()?
-        } else {
-            self.required_view(span, "if")?
-        };
+        let cond = self.node_if_head()?;
+        let then = self.required_view(span, "if")?;
         let otherwise = if self.at_ident("elif") {
             let mut branch = Vec::new();
             let elif_span = self.peek().span;
@@ -72,9 +68,6 @@ impl Parser<'_> {
         } else if self.at_ident("else") {
             self.node_if_else(span)?
         } else {
-            if braced && matches!(self.peek_kind(), TokenKind::Newline) {
-                self.next();
-            }
             Vec::new()
         };
         self.record_extent(span);
@@ -89,50 +82,44 @@ impl Parser<'_> {
     }
 
     #[inline(never)]
-    fn node_if_head(&mut self) -> R<(Expr, bool)> {
+    fn node_if_head(&mut self) -> R<Expr> {
         self.next();
         let cond = self.expr()?;
-        let braced = self.at_punct("{");
-        if !braced {
-            self.eat_block_colon_newline()?;
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `if ... { ... }` was retired in Contract Slate v1 (LLP 1247): write `if cond:` with an indented body",
+            );
         }
-        Ok((cond, braced))
-    }
-
-    #[inline(never)]
-    fn node_if_braced_then(&mut self) -> R<Vec<Node>> {
-        let body = self.brace_view_block()?;
-        if matches!(self.peek_kind(), TokenKind::Newline)
-            && matches!(self.peek2(), TokenKind::Ident(w) if w == "else" || w == "elif")
-        {
-            self.next();
-        }
-        Ok(body)
+        self.eat_block_colon_newline()?;
+        Ok(cond)
     }
 
     #[inline(never)]
     fn node_if_else(&mut self, span: Span) -> R<Vec<Node>> {
         self.next();
-        let mut otherwise = Vec::new();
-        // `else if` is an `else` whose one node is the next `if`.
-        if self.at_ident("if") || self.at_ident("when") {
-            let retired = self.at_ident("when");
+        if self.at_ident("if") {
+            return self.err(
+                "syntax-legacy-else-if",
+                "`else if` was retired in Contract Slate v1 (LLP 1247): write `elif <cond>:`",
+            );
+        }
+        if self.at_ident("when") {
+            let mut otherwise = Vec::new();
             let first = self.retired.len();
             self.node(&mut otherwise)?;
-            if retired {
-                self.retired[first].id = "syntax-else-keyword";
-            }
-        } else if self.at_punct("{") {
-            otherwise = self.brace_view_block()?;
-            if matches!(self.peek_kind(), TokenKind::Newline) {
-                self.next();
-            }
-        } else {
-            self.eat_block_colon();
-            self.after_else("if")?;
-            otherwise = self.required_view(span, "else")?;
+            self.retired[first].id = "syntax-else-keyword";
+            return Ok(otherwise);
         }
-        Ok(otherwise)
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `else { ... }` was retired in Contract Slate v1 (LLP 1247): write `else:` with an indented body",
+            );
+        }
+        self.eat_block_colon();
+        self.after_else("if")?;
+        self.required_view(span, "else")
     }
     /// `for x in xs key=…`, or `for x, i in xs key=…` (@ref LLP 1116.015 D1).
     #[inline(never)]
@@ -167,19 +154,14 @@ impl Parser<'_> {
                 ),
             );
         };
-        let braced = self.at_punct("{");
-        let body = if braced {
-            let b = self.brace_view_block()?;
-            if matches!(self.peek_kind(), TokenKind::Newline)
-                && matches!(self.peek2(), TokenKind::Ident(w) if w == "empty")
-            {
-                self.next();
-            }
-            b
-        } else {
-            self.eat_block_colon_newline()?;
-            self.view_block()?
-        };
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `for ... { ... }` was retired in Contract Slate v1 (LLP 1247): write `for ...:` with an indented body",
+            );
+        }
+        self.eat_block_colon_newline()?;
+        let body = self.view_block()?;
         let each_node = Node::Each {
             tag: 0,
             var,
@@ -190,16 +172,15 @@ impl Parser<'_> {
             span,
         };
         let has_empty_clause = self.at_ident("empty")
-            && (matches!(self.peek2(), TokenKind::Punct("{"))
-                || (matches!(self.peek2(), TokenKind::Punct(":"))
-                    && matches!(
-                        self.tokens.get(self.pos + 2).map(|t| &t.kind),
-                        Some(TokenKind::Newline)
-                    )
-                    && matches!(
-                        self.tokens.get(self.pos + 3).map(|t| &t.kind),
-                        Some(TokenKind::Indent)
-                    ))
+            && ((matches!(self.peek2(), TokenKind::Punct(":"))
+                && matches!(
+                    self.tokens.get(self.pos + 2).map(|t| &t.kind),
+                    Some(TokenKind::Newline)
+                )
+                && matches!(
+                    self.tokens.get(self.pos + 3).map(|t| &t.kind),
+                    Some(TokenKind::Indent)
+                ))
                 || (matches!(self.peek2(), TokenKind::Newline)
                     && matches!(
                         self.tokens.get(self.pos + 2).map(|t| &t.kind),
@@ -207,22 +188,11 @@ impl Parser<'_> {
                     )));
         if has_empty_clause {
             self.next();
-            let empty_body = if self.at_punct("{") {
-                let b = self.brace_view_block()?;
-                if matches!(self.peek_kind(), TokenKind::Newline) {
-                    self.next();
-                }
-                b
-            } else {
-                self.eat_block_colon_newline()?;
-                self.view_block()?
-            };
+            self.eat_block_colon_newline()?;
+            let empty_body = self.view_block()?;
             self.record_extent(span);
             out.push(self.wrap_for_empty(list, each_node, empty_body, span));
         } else {
-            if braced && matches!(self.peek_kind(), TokenKind::Newline) {
-                self.next();
-            }
             self.record_extent(span);
             out.push(each_node);
         }
@@ -238,34 +208,36 @@ impl Parser<'_> {
         let mut some = None;
         let mut none = None;
         if self.at_punct("{") {
-            self.node_match_option_braced(span, &mut some, &mut none)?;
-        } else {
-            self.eat_block_colon_newline()?;
-            if matches!(self.peek_kind(), TokenKind::Indent) {
-                self.next();
-                loop {
-                    match self.peek_kind() {
-                        TokenKind::Dedent => {
-                            self.next();
-                            break;
-                        }
-                        TokenKind::Eof => break,
-                        TokenKind::Newline => {
-                            self.next();
-                        }
-                        _ => {
-                            let (var, case_span) = self.match_case_header(span)?;
-                            if let Some(var) = var {
-                                if some.is_some() {
-                                    return duplicate("match arm", "some", case_span, span);
-                                }
-                                some = Some((var, self.view_block()?));
-                            } else {
-                                if none.is_some() {
-                                    return duplicate("match arm", "none", case_span, span);
-                                }
-                                none = Some(self.view_block()?);
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `match ... { ... }` view blocks were retired in Contract Slate v1 (LLP 1247): write `match expr:` with indented arms",
+            );
+        }
+        self.eat_block_colon_newline()?;
+        if matches!(self.peek_kind(), TokenKind::Indent) {
+            self.next();
+            loop {
+                match self.peek_kind() {
+                    TokenKind::Dedent => {
+                        self.next();
+                        break;
+                    }
+                    TokenKind::Eof => break,
+                    TokenKind::Newline => {
+                        self.next();
+                    }
+                    _ => {
+                        let (var, case_span) = self.match_case_header(span)?;
+                        if let Some(var) = var {
+                            if some.is_some() {
+                                return duplicate("match arm", "some", case_span, span);
                             }
+                            some = Some((var, self.view_block()?));
+                        } else {
+                            if none.is_some() {
+                                return duplicate("match arm", "none", case_span, span);
+                            }
+                            none = Some(self.view_block()?);
                         }
                     }
                 }
@@ -328,47 +300,12 @@ impl Parser<'_> {
     }
 
     #[inline(never)]
-    fn node_match_option_braced(
-        &mut self,
-        span: Span,
-        some: &mut Option<(String, Vec<Node>)>,
-        none: &mut Option<Vec<Node>>,
-    ) -> R<()> {
-        self.block_or_brace(|p| {
-            let case_span = p.expect_word("case")?;
-            if p.at_ident("some") {
-                if some.is_some() {
-                    return duplicate("match arm", "some", case_span, span);
-                }
-                p.next();
-                p.expect_punct("(")?;
-                let var = p.named_ident(span)?;
-                p.expect_punct(")")?;
-                let body = p.brace_view_block()?;
-                *some = Some((var, body));
-            } else {
-                p.case_word("none")?;
-                if none.is_some() {
-                    return duplicate("match arm", "none", case_span, span);
-                }
-                *none = Some(p.brace_view_block()?);
-            }
-            Ok(())
-        })?;
-        if matches!(self.peek_kind(), TokenKind::Newline) {
-            self.next();
-        }
-        Ok(())
-    }
-
-    #[inline(never)]
     fn node_match_arms(
         &mut self,
         subject: &mut Option<Expr>,
         span: Span,
         out: &mut Vec<Node>,
     ) -> R<()> {
-        let braced = self.at_punct("{");
         let arms = self.block_or_brace(|p| {
             let case_span = if p.at_ident("case") {
                 p.next().span
@@ -376,17 +313,15 @@ impl Parser<'_> {
                 p.peek().span
             };
             let pattern = p.parse_match_pattern(case_span)?;
-            let body = if p.at_punct("{") {
-                let b = p.brace_view_block()?;
-                if matches!(p.peek_kind(), TokenKind::Newline) {
-                    p.next();
-                }
-                b
-            } else {
-                p.eat_block_colon();
-                p.case_end(None, "elements")?;
-                p.view_block()?
-            };
+            if p.at_punct("{") {
+                return p.err(
+                    "syntax-legacy-brace-block",
+                    "braced `{ ... }` match arms were retired in Contract Slate v1 (LLP 1247): write `Pattern:` with an indented body",
+                );
+            }
+            p.eat_block_colon();
+            p.case_end(None, "elements")?;
+            let body = p.view_block()?;
             Ok(ViewMatchArm {
                 pattern,
                 body,
@@ -396,12 +331,9 @@ impl Parser<'_> {
         if arms.is_empty() {
             return Err(SyntaxError {
                 id: "syntax-enum-match",
-                message: "`match` must have at least one `case` arm".into(),
+                message: "`match` must have at least one arm".into(),
                 span,
             });
-        }
-        if braced && matches!(self.peek_kind(), TokenKind::Newline) {
-            self.next();
         }
         self.record_extent(span);
         out.push(Node::MatchArms {
@@ -440,16 +372,14 @@ impl Parser<'_> {
         self.next();
         self.expect_punct("(")?;
         let args = self.parse_component_call_args()?;
-        let children = if self.at_punct("{") {
-            let body = self.brace_view_block()?;
-            if matches!(self.peek_kind(), TokenKind::Newline) {
-                self.next();
-            }
-            body
-        } else {
-            self.eat_block_colon_newline()?;
-            self.view_block()?
-        };
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `{ ... }` component children were retired in Contract Slate v1 (LLP 1247): use a trailing `:` and indented children",
+            );
+        }
+        self.eat_block_colon_newline()?;
+        let children = self.view_block()?;
         self.record_extent(span);
         out.push(Node::Use {
             name: word,
@@ -473,30 +403,29 @@ impl Parser<'_> {
         } else if !self.at_punct(":") {
             self.attr_line(&mut positional, &mut attrs, false, Some((&word, span)))?;
         }
-        let mut children = Vec::new();
         if self.at_punct("{") {
-            children = self.brace_view_block()?;
-            if matches!(self.peek_kind(), TokenKind::Newline) {
-                self.next();
-            }
-        } else {
-            self.eat_block_colon_newline()?;
-            if matches!(self.peek_kind(), TokenKind::Indent) {
-                self.next();
-                while self.at_continuation() || self.at_part() || self.at_state() {
-                    if self.at_part() {
-                        self.part(&format!("`{word}`"), false, &mut attrs)?;
-                        continue;
-                    }
-                    if self.at_state() {
-                        self.state_part(&format!("`{word}`"), false, &mut attrs)?;
-                        continue;
-                    }
-                    self.attr_line(&mut positional, &mut attrs, true, Some((&word, span)))?;
-                    self.newline()?;
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `{ ... }` element bodies were retired in Contract Slate v1 (LLP 1247): use a trailing `:` and indented children",
+            );
+        }
+        self.eat_block_colon_newline()?;
+        let mut children = Vec::new();
+        if matches!(self.peek_kind(), TokenKind::Indent) {
+            self.next();
+            while self.at_continuation() || self.at_part() || self.at_state() {
+                if self.at_part() {
+                    self.part(&format!("`{word}`"), false, &mut attrs)?;
+                    continue;
                 }
-                children = self.view_rest()?;
+                if self.at_state() {
+                    self.state_part(&format!("`{word}`"), false, &mut attrs)?;
+                    continue;
+                }
+                self.attr_line(&mut positional, &mut attrs, true, Some((&word, span)))?;
+                self.newline()?;
             }
+            children = self.view_rest()?;
         }
         self.finalize_element(
             word,

@@ -124,7 +124,7 @@ component Pane:
   action clear:
     draft = ""
   view:
-    scroll id=`${prefix}-pane` testId=`${prefix}-pane` flex="1 1 0%" min-width=0 min-height=0 position=(anchored ? "absolute" : "relative") top=paneTop left=paneLeft right=(anchored and not across ? "0px" : "auto") align-self=(anchored and across ? (leading ? "flex-start" : "flex-end") : "auto") bottom=(anchored and not (down and leading) ? "0px" : "auto") width=paneWidth height=paneHeight background-color="Canvas":
+    scroll id=`${prefix}-pane` testId=`${prefix}-pane` flex="1 1 0%" min-width=0 min-height=0 position=(anchored ? "absolute" : "relative") top=paneTop left=paneLeft right=(anchored && !across ? "0px" : "auto") align-self=(anchored && across ? (leading ? "flex-start" : "flex-end") : "auto") bottom=(anchored && !(down && leading) ? "0px" : "auto") width=paneWidth height=paneHeight background-color="Canvas":
       column padding-top=paddingTop padding-bottom=paddingBottom padding-left=paddingLeft padding-right=paddingRight gap=12:
         children
         text name role="heading" aria-level=2

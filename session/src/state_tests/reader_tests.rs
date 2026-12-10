@@ -5,11 +5,11 @@ fn direct_reply_reopens_with_its_live_arrival() {
     use exact_engine_api::Deadlines;
     let (_app, mut state) = clock_fixture(
         "direct-reply-arrival",
-        r#"source load() as shape number
+        r#"source load() -> number:
   url "https://fixture.example/value"
-component App
+component App:
   resource answer = load() as shape number else empty()
-  view
+  view:
     text `${answer}`
 "#,
     );
@@ -59,20 +59,21 @@ fn resize_reopens_at_its_recorded_key() {
     use exact_engine_api::Deadlines;
     let (_app, mut state) = clock_fixture(
         "resize-arrival",
-        r#"shape Extent
-  width: number
-component App
+        r#"type Extent = {
+  width: number,
+}
+component App:
   state changed = false
   state saw = false
   resource viewport = exactViewport() as shape Extent
-  action flag
+  action flag:
     changed = true
-  action press
+  action press:
     saw = changed
-  task wide when viewport.width >= 600 key=1
+  task wide when viewport.width >= 600 key=1:
     change(flag)
-  view
-    button testId="press" press=press
+  view:
+    button testId="press" press=press:
       text `${saw}`
 "#,
     );

@@ -53,55 +53,56 @@ fn history_fixture(prices: bool) {
     }
     std::fs::write(
         temp.path().join("app.contract"),
-        r#"routes nav
-  tab home "/"
+        r#"routes nav:
+  tab home "/":
     product "/products/:id"
     framed "/framed/:id"
   tab other "/other"
-shape Receipt
-  quantity: number
-source add() as shape Receipt
+type Receipt = {
+  quantity: number,
+}
+source add() -> Receipt:
   url "https://history.example/add"
   method "POST"
-component Shop
+component Shop:
   state count = 0
   state quantity = 0
   mutation receipt as shape Receipt then added
-  action requestAdd
+  action requestAdd:
     send receipt = add()
-  action added
-    match receipt
-      case some(answer)
+  action added:
+    match receipt:
+      some(answer):
         quantity = answer.quantity
         nav = select(nav, "other")
-      case none
+      none:
         quantity = 0
-  action framedPage
+  action framedPage:
     nav = push(nav, "/framed/a")
-  action productPage
+  action productPage:
     count = count + 1
     nav = push(nav, "/products/a")
-  view
-    main
+  view:
+    main:
       text `${count}`
-      if top(nav).name == "product"
-        header
+      if top(nav).name == "product":
+        header:
           text "Product" role="heading" testId="product-title"
-        button press=requestAdd disabled=pending(receipt) testId="add"
+        button press=requestAdd disabled=pending(receipt) testId="add":
           text "Add"
-      else
-        button press=productPage testId="push-product"
+      else:
+        button press=productPage testId="push-product":
           text "Open"
-      if nav.tab == "other"
+      if nav.tab == "other":
         text `Quantity ${quantity}` testId="quantity"
-      button press=framedPage testId="push-framed"
+      button press=framedPage testId="push-framed":
         text "Open framed"
-      for e in stack(nav) key=e.id
-        if e.name == "framed"
-          column navigationKey=`${e.id}` testId="framed-pane"
-            for row in range(128) key=row
+      for e in stack(nav) key=e.id:
+        if e.name == "framed":
+          column navigationKey=`${e.id}` testId="framed-pane":
+            for row in range(128) key=row:
               text `${row}`
-      dialog
+      dialog:
         text "Suggestions"
 "#,
     )

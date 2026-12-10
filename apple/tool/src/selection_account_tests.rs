@@ -1,6 +1,6 @@
 use super::*;
 
-const CREDENTIALED: &str = "shape Profile\n  subject: string\nsource whoAmI() as shape Profile\n  url \"https://example.test/me\"\n  header \"Authorization\" \"Bearer {secret:auth.token}\"\ncomponent App\n  resource profile = whoAmI() as shape Profile\n  view\n    text profile.subject\n";
+const CREDENTIALED: &str = "type Profile = {\n  subject: string,\n}\nsource whoAmI() -> Profile:\n  url \"https://example.test/me\"\n  header \"Authorization\" \"Bearer {secret:auth.token}\"\ncomponent App:\n  resource profile = whoAmI() as shape Profile\n  view:\n    text profile.subject\n";
 
 /// The account requests row, and so account classification, is linked only for a plan that
 /// needs it, after the requests row: Notes calls the requests row alone.

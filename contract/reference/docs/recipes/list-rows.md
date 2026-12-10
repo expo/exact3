@@ -7,9 +7,10 @@ for a menu.
 routes nav
   home "/"
 
-shape Note
-  id: string
-  title: string
+type Note = {
+  id: string,
+  title: string,
+}
 
 component Notes
   state query = ""

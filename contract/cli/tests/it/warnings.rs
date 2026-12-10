@@ -527,7 +527,7 @@ fn a_send_and_an_assignment_of_one_mutation_on_one_path_is_named_once_in_either_
     let before = go("saved = none\nsend saved = keep(count)");
     assert_eq!(warned(&before), [(SEND_ASSIGNED.to_string(), 11)]);
     // Through a call, the calls are named; once a mutation an action.
-    let called = "shape Ack\n  ok: bool\ncomponent App\n  mutation saved as shape Ack\n  state count = 0\n  action clear\n    saved = none\n  action go\n    send saved = keep(count)\n    clear()\n    saved = none\n  view\n    button \"go\" press=go\n";
+    let called = "type Ack = {\n  ok: bool,\n}\ncomponent App:\n  mutation saved as shape Ack\n  state count = 0\n  action clear:\n    saved = none\n  action go:\n    send saved = keep(count)\n    clear()\n    saved = none\n  view:\n    button \"go\" press=go\n";
     assert_eq!(warned(called), [(SEND_ASSIGNED.to_string(), 7)]);
     assert!(
         contract::compile_warned(called).1[0]
@@ -553,7 +553,7 @@ fn exclusive_arms_and_a_queue_send_beside_an_assignment_are_not_named() {
     }
     // A queue's assignment clears the displayed answer and drops no queued
     // work (LLP 1092 D4): nothing to say.
-    let queued = "shape Ack\n  ok: bool\ncomponent App\n  mutation saved as shape Ack queue\n  state count = 0\n  action go\n    send saved = keep(count)\n    saved = none\n  view\n    button \"go\" press=go\n";
+    let queued = "type Ack = {\n  ok: bool,\n}\ncomponent App:\n  mutation saved as shape Ack queue\n  state count = 0\n  action go:\n    send saved = keep(count)\n    saved = none\n  view:\n    button \"go\" press=go\n";
     assert_eq!(warned(queued), []);
 }
 
@@ -713,7 +713,7 @@ fn symbols_answer_to_apple_names_and_aliases_and_the_plan_carries_the_role() {
     }
     // Each arm of a choice is its role, and warns once; an unknown name in an arm is refused.
     let (plan, warnings) = contract::compile_warned(
-        "component App\n  state on = false\n  view\n    button press=toggle aria-label=\"Mark\"\n      image (on ? \"symbol:checkmark.circle.fill\" : \"symbol:circle\")\n  action toggle\n    on = not on\n",
+        "component App:\n  state on = false\n  view:\n    button press=toggle aria-label=\"Mark\":\n      image (on ? \"symbol:checkmark.circle.fill\" : \"symbol:circle\")\n  action toggle:\n    on = !on\n",
     );
     assert!(plan
         .unwrap()

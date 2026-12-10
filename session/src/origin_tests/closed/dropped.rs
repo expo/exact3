@@ -177,7 +177,7 @@ fn trapping(app: &Path) {
     let source = std::fs::read_to_string(&contract).unwrap();
     let anchor = "component Products\n  view\n    column\n";
     assert_eq!(source.matches(anchor).count(), 1, "the trap's anchor");
-    let trap = "component Products\n  state zero = 0\n  view\n    column\n      if not pending(items)\n        for i in range(1 / zero) key=i\n          text \"never\"\n";
+    let trap = "component Products:\n  state zero = 0\n  view:\n    column:\n      if !pending(items):\n        for i in range(1 / zero) key=i:\n          text \"never\"\n";
     std::fs::write(&contract, source.replace(anchor, trap)).unwrap();
 }
 

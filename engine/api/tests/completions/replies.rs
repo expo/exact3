@@ -463,19 +463,20 @@ fn app_calls_and_captured_inputs_share_the_same_turns() {
     use exact_plan::Value;
     use exact_scene::{Snapshot, Target};
 
-    const SOURCE: &str = r#"shape Answer
-  value: number
-source read(id: number) as shape Answer
+    const SOURCE: &str = r#"type Answer = {
+  value: number,
+}
+source read(id: number) -> Answer:
   url "https://call.example/{id}"
-component App
+component App:
   state count = 0
   resource answer = read(1) as shape Answer else empty()
-  action add
+  action add:
     count = count + 1
-  task tick mount
+  task tick mount:
     after(10, add)
-  view
-    column
+  view:
+    column:
       button "Add" press=add testId="add"
       text `${count}|${answer.value}`
 "#;

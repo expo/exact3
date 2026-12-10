@@ -12,10 +12,11 @@ routes nav
   lifts "/"
     edit "/edit/:id"
 
-shape Lift
-  id: string
-  name: string
-  reps: number
+type Lift = {
+  id: string,
+  name: string,
+  reps: number,
+}
 
 component App
   state lifts = [Lift(id="1", name="Squat", reps=10), Lift(id="2", name="Row", reps=8)]

@@ -4,11 +4,12 @@ JSON from one endpoint needs no data module: declare the request as a `source` i
 `app.contract`. With no `app.ts`, the native build links no JavaScript engine.
 
 ```contract
-shape Current
-  temperature_2m: number
-  is_day: option<number>
+type Current = {
+  temperature_2m: number,
+  is_day: option<number>,
+}
 
-source weather(latitude: number, longitude: number) as shape Current
+source weather(latitude: number, longitude: number) -> Current
   url "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}&current=temperature_2m"
   pointer "/current"
 
@@ -22,7 +23,7 @@ component Now
         text "The forecast couldn't be reached." testId="error"
         button press=again testId="retry"
           text "Try Again"
-      else if not current(now)
+      elif !current(now)
         progress aria-label="Loading" testId="loading"
       text `${round(now.temperature_2m)}°` testId="temp"
 ```
@@ -39,10 +40,11 @@ component Now
 ## GraphQL, with a token the data module keeps
 
 ```contract
-shape Repo
-  name: string
+type Repo = {
+  name: string,
+}
 
-source repo(owner: string, name: string) as shape Repo
+source repo(owner: string, name: string) -> Repo
   url "https://api.github.com/graphql"
   header "Authorization" "Bearer {secret:github.token}"
   graphql "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name } }"

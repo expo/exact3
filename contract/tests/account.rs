@@ -593,7 +593,7 @@ fn missing_auth_in_an_import_names_the_imported_resource() {
     let imported = app.0.join("profile.contract");
     std::fs::write(
         &imported,
-        "shape Account\n  state: string\ncomponent Profile\n  resource account = exactAccount() as shape Account\n  view\n    text account.state\n",
+        "type Account = {\n  state: string,\n}\ncomponent Profile:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n",
     )
     .unwrap();
     let imported_path = imported.canonicalize().unwrap();
@@ -605,7 +605,7 @@ fn missing_auth_in_an_import_names_the_imported_resource() {
         .unwrap();
     assert_eq!(refusal.id, "app-auth-required");
     assert_eq!(refusal.file.as_deref(), Some(imported_path.as_path()));
-    assert_eq!(refusal.span.line, 4);
+    assert_eq!(refusal.span.line, 5);
 
     std::fs::write(app.0.join("app.json"), MANIFEST).unwrap();
     let refusal = compile_path_ported(&app.source())
@@ -624,7 +624,7 @@ fn missing_auth_in_an_import_names_the_imported_resource() {
     .unwrap();
     std::fs::write(
         &imported,
-        "shape Account\n  state: string\nmembers App\n  resource account = exactAccount() as shape Account\n",
+        "type Account = {\n  state: string,\n}\nmembers App:\n  resource account = exactAccount() as shape Account\n",
     )
     .unwrap();
     let refusal = compile_path_ported(&app.source())
@@ -635,7 +635,7 @@ fn missing_auth_in_an_import_names_the_imported_resource() {
         .unwrap();
     assert_eq!(refusal.id, "app-auth-required", "{refusal}");
     assert_eq!(refusal.file.as_deref(), Some(imported_path.as_path()));
-    assert_eq!(refusal.span.line, 4);
+    assert_eq!(refusal.span.line, 5);
 }
 
 #[test]
@@ -764,7 +764,7 @@ fn account_sources_alone_still_require_the_auth_manifest() {
                 "  mutation attempt as shape Outcome\n  action try\n    send attempt = {name}()\n"
             )
         };
-        let source = format!("shape Account\n  state: string\nshape Outcome\n  ok: bool\ncomponent App\n{declaration}  view\n    text \"Hello\"\n");
+        let source = format!("type Account = {{\n  state: string, }}\ntype Outcome = {{\n  ok: bool, }}\ncomponent App:\n{declaration}  view:\n    text \"Hello\"\n");
         let app = App::new(name, &source, None);
         let refused = compile_path_ported(&app.source())
             .err()
@@ -840,7 +840,7 @@ fn legacy_scope_is_accepted_without_selecting_pkce() {
 #[test]
 fn local_function_resolves_before_account_source_diagnostic() {
     let source =
-        "fn exactAccount(): string = \"local\"\ncomponent App\n  view\n    text exactAccount()\n";
+        "fn exactAccount() -> string = \"local\"\ncomponent App:\n  view:\n    text exactAccount()\n";
     let app = App::new("local-function", source, None);
     let PortCompiled::Ordinary(plan, _) = compile_path_ported(&app.source()).unwrap() else {
         panic!("a local function cannot select a collection");
@@ -854,7 +854,7 @@ fn local_function_resolves_before_account_source_diagnostic() {
 
 #[test]
 fn account_readers_keep_their_own_projections() {
-    let source = "shape State\n  state: string\nshape Subject\n  subject: string\ncomponent App\n  resource state = exactAccount() as shape State\n  resource subject = exactAccount() as shape Subject\n  view\n    text state.state + subject.subject\n";
+    let source = "type State = {\n  state: string,\n}\ntype Subject = {\n  subject: string,\n}\ncomponent App:\n  resource state = exactAccount() as shape State\n  resource subject = exactAccount() as shape Subject\n  view:\n    text state.state + subject.subject\n";
     let app = App::new("per-reader", source, Some(MANIFEST));
     let PortCompiled::Ordinary(plan, _) = compile_path_ported(&app.source()).unwrap() else {
         panic!("these readers do not declare a collection");
@@ -880,7 +880,7 @@ fn account_readers_keep_their_own_projections() {
 
 #[test]
 fn typescript_declarations_only_require_app_exports() {
-    let source = "shape Account\n  state: string\nshape Outcome\n  ok: bool\ncomponent App\n  resource account = exactAccount() as shape Account\n  resource own = appSource() as shape Account\n  mutation outcome as shape Outcome\n  action signIn\n    send outcome = exactSignIn()\n  view\n    text account.state + own.state\n";
+    let source = "type Account = {\n  state: string,\n}\ntype Outcome = {\n  ok: bool,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  resource own = appSource() as shape Account\n  mutation outcome as shape Outcome\n  action signIn:\n    send outcome = exactSignIn()\n  view:\n    text account.state + own.state\n";
     let app = App::new("typescript-exports", source, Some(MANIFEST));
     std::fs::write(
         app.0.join("app.ts"),
@@ -984,11 +984,12 @@ fn precompiled_account_resources_refuse_private_fields_and_wrong_types() {
 
 #[test]
 fn account_only_app_keeps_only_the_design_tokens_it_uses() {
-    let source = r#"shape Account
-  state: string
-component App
+    let source = r#"type Account = {
+  state: string,
+}
+component App:
   resource account = exactAccount() as shape Account
-  view
+  view:
     text account.state color="used"
 "#;
     let app = App::new("design-tokens", source, Some(MANIFEST));

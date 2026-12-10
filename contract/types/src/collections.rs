@@ -736,7 +736,7 @@ fn check_set(
 #[test]
 fn a_row_past_what_a_field_read_addresses_is_refused_at_its_declaration() {
     use exact_plan::collection::ROW_FIELDS;
-    let source = "shape Wide\n  id: string\ncollection wides: Wide key id origin\n  order (id)\ncomponent Wides\n  view\n    column\n      list virtualized=true height=384 estimated-item-height=48\n        for w in wides\n          row height=48\n            text w.id\n";
+    let source = "type Wide = {\n  id: string,\n}\ncollection wides: Wide key id origin:\n  order (id)\ncomponent Wides:\n  view:\n    column:\n      list virtualized=true height=384 estimated-item-height=48:\n        for w in wides:\n          row height=48:\n            text w.id\n";
     let file = contract_syntax::parse(source).unwrap();
     let mut shapes = crate::check(&file, |_| false).unwrap().types.shapes;
     let widen = |shapes: &mut Shapes, count: usize| {

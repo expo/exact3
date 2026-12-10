@@ -254,7 +254,7 @@ fn a_spent_commit_refusal_completes_the_app_call_probes() {
     let dir = replay::Dir(replay::fresh().unwrap());
     let app = dir.0.join("app.contract");
     let source = include_str!("../../tests/refused-reply.contract");
-    let fetch = "source load() as shape Item\n  url \"https://fixture.example/item\"\n\n";
+    let fetch = "source load() -> Item:\n  url \"https://fixture.example/item\"\n\n";
     assert_eq!(source.matches(fetch).count(), 1);
     let source = source.replacen(fetch, "", 1);
     std::fs::write(&app, source).unwrap();
@@ -292,22 +292,23 @@ fn a_shared_failure_view_reads_the_callers_guard_and_names_its_own_id() {
     let app = dir.0.join("app.contract");
     std::fs::write(
         &app,
-        r#"shape Item
-  title: string
-source load(id: string) as shape Item
+        r#"type Item = {
+  title: string,
+}
+source load(id: string) -> Item:
   url "https://fixture.example/{id}"
-component App
+component App:
   resource item = load("a") as shape Item else empty()
-  view
-    column
+  view:
+    column:
       Badge(id="normal")
-      if failed(item)
-        column
+      if failed(item):
+        column:
           Badge(id="failure")
-component Badge
-  props
+component Badge:
+  props:
     id: string
-  view
+  view:
     text id testId=id
 "#,
     )
@@ -407,16 +408,17 @@ fn complete_failure_reproduction_and_program_expansion_omit_caller_records() {
         let dir = replay::Dir(replay::fresh().unwrap());
         let entry = dir.0.join("app.contract");
         let mut source = String::from(
-            r#"shape Item
-  title: string
-source load() as shape Item
+            r#"type Item = {
+  title: string,
+}
+source load() -> Item:
   url "https://fixture.example/"
-component App
+component App:
   resource item = load() as shape Item else empty()
-  view
-    column
-      if item.title == "Loaded"
-        if failed(item)
+  view:
+    column:
+      if item.title == "Loaded":
+        if failed(item):
           text "Failed" testId="failure"
 "#,
         );

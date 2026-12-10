@@ -5,74 +5,72 @@ use exact_plan::{RouteParamKind, RoutePresentation};
 #[test]
 fn declarative_typed_routes_compile_params_queries_redirects_guards_modals_shell_and_reset() {
     let src = r#"
-enum SortOrder
-  Relevance
-  Newest
+enum SortOrder = Relevance | Newest
 
-routes nav shell=AppShell
-  notes "/" NotesList
+routes nav shell=AppShell:
+  notes "/" NotesList:
     newNote "/notes/new" modal NewNote detents="medium,large"
     preview "/notes/preview" fullscreen PreviewNote
     inspector "/notes/inspect" modal-on-compact InspectorNote
-    note "/notes/:id: uint" ?edit: bool = false & sort: SortOrder = Relevance NoteDetail
+    note "/notes/:id: uint" ?edit: bool = false & sort: SortOrder = Relevance NoteDetail:
       when signedIn else redirect login
   login "/login" ?next: string = "/" Login
-  redirect "/n/:id: uint" -> note status=301
+  redirect "/n/:id: uint" -> note status = 301
   notfound NotFound
 
-component App
+component App:
   state signedIn = true
-  action openNote(n: number)
+  action openNote(n: number):
     nav = push(nav, path("note", n))
-  action signOut
+  action signOut:
     signedIn = false
     nav = reset(nav, "/login")
-  view
-    column
+  view:
+    column:
       outlet
 
-component AppShell
+component AppShell:
   slot
-  view
-    column testId="shell"
+  view:
+    column testId="shell":
       children
 
-component NotesList
-  view
+component NotesList:
+  view:
     text "Notes"
 
-component NoteDetail
-  props
+component NoteDetail:
+  props:
     id: number
     edit: bool
     sort: string
   state draft = ""
-  view
-    column
+  view:
+    column:
       text `${id}` testId="note-id"
       text `${edit}` testId="note-edit"
       text sort testId="note-sort"
 
-component NewNote
-  view
+component NewNote:
+  view:
     text "New"
 
-component PreviewNote
-  view
+component PreviewNote:
+  view:
     text "Preview"
 
-component InspectorNote
-  view
+component InspectorNote:
+  view:
     text "Inspect"
 
-component Login
-  props
+component Login:
+  props:
     next: string
-  view
+  view:
     text next
 
-component NotFound
-  view
+component NotFound:
+  view:
     text "404"
 "#;
 

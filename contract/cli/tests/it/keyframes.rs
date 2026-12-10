@@ -315,7 +315,7 @@ fn a_keyframe_takes_light_dark_through_a_palette_function() {
             ]))
         }
     }
-    let source = "fn accent(): string = \"light-dark(#4F6657, #B7C9AC)\"\nfn ink(): string = textTitle()\nfn textTitle(): string = \"light-dark(#171B17, #F5F5EC)\"\nkeyframes lit\n  from color=accent()\n  to color=ink()\ncomponent App\n  resource words = words() as shape string[]\n  view\n    row\n      for w, i in words key=w\n        text w testId=`w-${w}` animation=`lit 900ms linear ${i * 120}ms both`\n";
+    let source = "fn accent() -> string = \"light-dark(#4F6657, #B7C9AC)\"\nfn ink() -> string = textTitle()\nfn textTitle() -> string = \"light-dark(#171B17, #F5F5EC)\"\nkeyframes lit:\n  from color=accent()\n  to color=ink()\ncomponent App:\n  resource words = words() as shape string[]\n  view:\n    row:\n      for w, i in words key=w:\n        text w testId=`w-${w}` animation=`lit 900ms linear ${i * 120}ms both`\n";
     let plan = contract::compile(source).unwrap();
     let r = Runner::boot(
         Plan::decode(&plan.encode()).unwrap(),
@@ -352,9 +352,9 @@ fn a_keyframe_takes_light_dark_through_a_palette_function() {
     close(&a.keyframes.0[0].dark, color(0xB7, 0xC9, 0xAC));
     close(&a.keyframes.0[1].dark, color(0xF5, 0xF5, 0xEC));
     // Only what the app knows when it compiles.
-    let computed = "fn tone(): string = 1 > 0 ? \"#fff\" : \"#000\"\nkeyframes k\n  to color=tone()\ncomponent App\n  view\n    text \"a\"\n";
+    let computed = "fn tone() -> string = 1 > 0 ? \"#fff\" : \"#000\"\nkeyframes k:\n  to color=tone()\ncomponent App:\n  view:\n    text \"a\"\n";
     contract::compile(computed).unwrap();
-    let unknown = "fn tone(x: number): string = x > 0 ? \"#fff\" : \"#000\"\nkeyframes k\n  to color=tone(performanceNow())\ncomponent App\n  view\n    text \"a\"\n";
+    let unknown = "fn tone(x: number) -> string = x > 0 ? \"#fff\" : \"#000\"\nkeyframes k:\n  to color=tone(performanceNow())\ncomponent App:\n  view:\n    text \"a\"\n";
     let error = contract::compile(unknown).unwrap_err();
     assert!(
         error.message.contains("known when the app compiles"),
@@ -380,7 +380,7 @@ fn booted(source: &str) -> Runner<NoData> {
 /// (LLP 1062).
 #[test]
 fn keyframes_fold_palette_arguments_and_animate_box_shadow() {
-    let source = "fn tone(level: string, alpha: number): string = level == \"strong\" ? `rgba(29, 78, 216, ${alpha})` : \"light-dark(#000000, #ffffff)\"\nfn accent(): string = tone(\"strong\", 0.5)\nfn glow(c: string): string = `0 16px 24px ${c}`\nkeyframes k\n  from color=tone(\"soft\", 1) box-shadow=\"none\"\n  to color=accent() box-shadow=glow(\"light-dark(#1d4ed8, #ffffff80)\")\ncomponent App\n  view\n    text \"a\" testId=\"a\" animation=\"k 1s\"\n";
+    let source = "fn tone(level: string, alpha: number) -> string = level == \"strong\" ? `rgba(29, 78, 216, ${alpha})` : \"light-dark(#000000, #ffffff)\"\nfn accent() -> string = tone(\"strong\", 0.5)\nfn glow(c: string) -> string = `0 16px 24px ${c}`\nkeyframes k:\n  from color=tone(\"soft\", 1) box-shadow=\"none\"\n  to color=accent() box-shadow=glow(\"light-dark(#1d4ed8, #ffffff80)\")\ncomponent App:\n  view:\n    text \"a\" testId=\"a\" animation=\"k 1s\"\n";
     let r = booted(source);
     let (_, row) = animation(&r, "a");
     let blocks = &row.0[0].keyframes.0;
@@ -429,7 +429,7 @@ fn keyframes_fold_palette_arguments_and_animate_box_shadow() {
 
 #[test]
 fn a_branching_palette_stops_with_a_compile_diagnostic() {
-    let mut source = String::from("fn f0(): number = 0.1\n");
+    let mut source = String::from("fn f0() -> number = 0.1\n");
     for n in 1..=12 {
         let p = n - 1;
         source.push_str(&format!("fn f{n}(): number = f{p}() + f{p}() + f{p}()\n"));
@@ -648,7 +648,7 @@ fn a_colour_keyframe_takes_the_designs_tokens() {
     );
     assert_eq!(get(&from.values, Property::Color), Some([0, 0, 0, 255]));
     // A palette function's template over a token folds too, as compiled.
-    let shaded = "theme\n  chip=\"#ff0000\"\nfn shade(c: string): string = `light-dark(${c}, #ffffff)`\nkeyframes k\n  from color=shade(\"chip\")\ncomponent App\n  view\n    text \"a\" testId=\"a\" animation=\"k 1s\"\n";
+    let shaded = "theme:\n  chip=\"#ff0000\"\nfn shade(c: string) -> string = `light-dark(${c}, #ffffff)`\nkeyframes k:\n  from color=shade(\"chip\")\ncomponent App:\n  view:\n    text \"a\" testId=\"a\" animation=\"k 1s\"\n";
     let r = booted(shaded);
     let (_, row) = animation(&r, "a");
     let from = &row.0[0].keyframes.0[0];

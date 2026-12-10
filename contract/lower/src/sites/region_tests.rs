@@ -6,36 +6,30 @@ use exact_plan::Plan;
 /// `if`, lowered between the match's first region and its second. `App`, which
 /// places `Child`, has an `if` after it.
 const FOUR_ARMS: &str = r#"
-enum Load {
-  Ready
-  Failed
-  Waiting
-  Gone
-}
-component App {
+enum Load = Ready | Failed | Waiting | Gone
+component App:
   state on = true
-  view {
-    column {
+  view:
+    column:
       Child(on=on)
-      if on { text("after") }
-    }
-  }
-}
-component Child(on: bool) {
+      if on:
+        text("after")
+component Child(on: bool):
   state load: Load = Load.Ready
-  view {
-    column {
-      match load {
-        case Ready {
-          if on { text("on") } else { text("off") }
-        }
-        case Failed { text("failed") }
-        case Waiting { text("waiting") }
-        case Gone { text("gone") }
-      }
-    }
-  }
-}
+  view:
+    column:
+      match load:
+        Ready:
+          if on:
+            text("on")
+          else:
+            text("off")
+        Failed:
+          text("failed")
+        Waiting:
+          text("waiting")
+        Gone:
+          text("gone")
 "#;
 
 fn lower(source: &str) -> (Plan, Sites) {
@@ -100,32 +94,27 @@ fn each_region_of_a_view_match_has_the_match_as_its_site() {
 /// `App`'s `match`: `Sites` must use the lowered expansion's tag table so
 /// both `match` regions belong to `App`, not `Child`.
 const SELECTIVE_MATCH: &str = r#"
-enum Load {
-  Ready
-  Failed
-  Waiting
-}
-component App {
+enum Load = Ready | Failed | Waiting
+component App:
   state load: Load = Load.Ready
-  view {
-    column {
+  view:
+    column:
       Child(on=true)
       Child(on=false)
-      match load {
-        case Ready { text("ready") }
-        case Failed { text("failed") }
-        case Waiting { text("waiting") }
-      }
-    }
-  }
-}
-component Child(on: bool) {
-  view {
-    column {
-      if on { text("yes") } else { text("no") }
-    }
-  }
-}
+      match load:
+        Ready:
+          text("ready")
+        Failed:
+          text("failed")
+        Waiting:
+          text("waiting")
+component Child(on: bool):
+  view:
+    column:
+      if on:
+        text("yes")
+      else:
+        text("no")
 "#;
 
 #[test]

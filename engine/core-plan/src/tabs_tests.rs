@@ -793,36 +793,46 @@ fn a_panel_picked_while_scrolled_out_equals_picking_it_first() {
 
 /// A banner beside a tablist, its first panel in a window's first row and its second
 /// beside the window; every row reads a route the router refuses.
-const BANNER_BESIDE_WINDOW_PANELS: &str = r#"routes nav
+const BANNER_BESIDE_WINDOW_PANELS: &str = r#"routes nav:
   tab home "/"
   tab away "/away"
   notfound
-component App
+component App:
   state selected = "a"
   state banner = false
   state count = 0
-  action pick(name: string)
+  action pick(name: string):
     selected = name
-  action toggle
-    banner = not banner
-  action increment
+  action toggle:
+    banner = !banner
+  action increment:
     count = count + 1
-  view
-    main navigationKey="none" navigationBack="back" position="relative" width=240 height=480
-      if banner
+  view:
+    main navigationKey="none" navigationBack="back" position="relative" width=240 height=480:
+      if banner:
         view height=12 testId="banner"
       text `${count}` height=12 testId="count"
-      row role="tablist"
-        button height=24 role="tab" aria-controls="panel-a" aria-selected=(selected == "a") press=pick("a") aria-label="A"
-        button height=24 role="tab" aria-controls="panel-b" aria-selected=(selected == "b") press=pick("b") aria-label="B"
-      list virtualized=true estimated-item-height=24 height=96 width=120 testId="first"
-        for i in range(100) key=i
-          column height=24
+      row role="tablist":
+        button height=24
+          role="tab"
+          aria-controls="panel-a"
+          aria-selected=(selected == "a")
+          press=pick("a")
+          aria-label="A"
+        button height=24
+          role="tab"
+          aria-controls="panel-b"
+          aria-selected=(selected == "b")
+          press=pick("b")
+          aria-label="B"
+      list virtualized=true estimated-item-height=24 height=96 width=120 testId="first":
+        for i in range(100) key=i:
+          column height=24:
             text top(select(nav, "missing")).url height=12 testId=`row-${i}`
-            if i == 0
-              column position="static" role="tabpanel" id="panel-a" height=12
+            if i == 0:
+              column position="static" role="tabpanel" id="panel-a" height=12:
                 view navigationKey="none" height=12 testId="body-a"
-      column position="static" role="tabpanel" id="panel-b" height=12 testId="panel-b"
+      column position="static" role="tabpanel" id="panel-b" height=12 testId="panel-b":
         view navigationKey="none" height=12 testId="body-b"
 "#;
 

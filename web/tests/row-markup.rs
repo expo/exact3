@@ -139,7 +139,7 @@ fn row_markdown_names_the_condition_that_refuses_publication() {
             cause,
         );
     }
-    let fetched = "source document() as shape Document\n  url \"https://reader.example/doc\"\n";
+    let fetched = "source document() -> Document:\n  url \"https://reader.example/doc\"\n";
     refuses(
         &format!("{fetched}{HEAD}{DOC}{ordinary}{}", row("doc.blocks")),
         "resource answer is not baked",

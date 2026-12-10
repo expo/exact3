@@ -140,7 +140,7 @@ fn sync_keeps_stamps_and_the_legacy_append_gets_its_own() {
 
 fn poll_plan(http: bool) -> Plan {
     let http_source = if http {
-        "source load() as shape number\n  url \"https://fixture.example/value\"\n"
+        "source load() -> number:\n  url \"https://fixture.example/value\"\n"
     } else {
         ""
     };

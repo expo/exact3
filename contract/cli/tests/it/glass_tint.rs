@@ -16,22 +16,22 @@ impl DataSource for NoData {
 #[test]
 fn material_classes_produce_the_same_props_as_direct_attributes() {
     let plan = contract::compile(
-        r#"style Glass
+        r#"style Glass:
   backgroundMaterial="glass"
-style Plain
+style Plain:
   backgroundMaterial="none"
-style Group
+style Group:
   glassGroup=0
-style AutoGroup
+style AutoGroup:
   glassGroup="auto"
-style Empty
+style Empty:
   opacity=1
-component App
+component App:
   state on = false
-  action flip
-    on = not on
-  view
-    column
+  action flip:
+    on = !on
+  view:
+    column:
       box testId="flip" press=flip role="button" aria-label="Flip"
       box testId="literal" class=Glass
       box testId="literal-direct" backgroundMaterial="glass"
@@ -188,15 +188,15 @@ fn material_classes_keep_the_direct_attributes_context_checks() {
 #[test]
 fn a_glass_tint_is_a_colour_row_and_interactive_a_prop() {
     let plan = contract::compile(
-        r#"component App
+        r#"component App:
   state dim = false
-  action go
-    dim = not dim
-  view
-    column
-      box testId="gold" backgroundMaterial="glass" -exact-glass-tint="rgba(232,192,99,0.9)" glassInteractive=false press=go role="button"
+  action go:
+    dim = !dim
+  view:
+    column:
+      box testId="gold" backgroundMaterial="glass" -exact-glass-tint="rgba(232,192,99,0.9)" glassInteractive=false press=go role="button":
         text "ROLL"
-      box testId="panel" backgroundMaterial="glass-clear" -exact-glass-tint=(dim ? "rgba(10,12,16,0.55)" : "transparent")
+      box testId="panel" backgroundMaterial="glass-clear" -exact-glass-tint=(dim ? "rgba(10,12,16,0.55)" : "transparent"):
         box testId="inside" backgroundMaterial="glass"
       box testId="plain" backgroundMaterial="glass"
 "#,

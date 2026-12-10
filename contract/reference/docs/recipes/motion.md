@@ -11,8 +11,9 @@ keyframes leave
 keyframes breathe
   50% opacity=0.4
 
-shape Media
-  prefersReducedMotion: bool
+type Media = {
+  prefersReducedMotion: bool,
+}
 
 component App
   resource media = exactViewport() as shape Media
@@ -20,7 +21,7 @@ component App
   state items = ["Kick", "Snare", "Hat"]
   state open = false
   action toggle
-    open = not open
+    open = !open
   action remove(name: string)
     items = items.filter(i => i != name)
   view
@@ -28,7 +29,7 @@ component App
       button press=toggle testId="toggle"
         text "Details"
       text "Saving…" animation=(still ? "none" : "breathe 1.6s ease-in-out infinite")
-      column height=(open ? "auto" : "0px") overflow="hidden" inert=(not open)
+      column height=(open ? "auto" : "0px") overflow="hidden" inert=(!open)
         -exact-layout-transition=(still ? "none" : "320ms ease")
         text "Shown" opacity=(open ? 1 : 0) transition=(still ? "none" : "opacity 200ms ease")
       for name, i in items key=name

@@ -26,19 +26,20 @@ use std::time::Instant;
 
 const APP_ID: &str = "dev.exact.products";
 
-pub(super) const PRODUCTS: &str = r#"shape Product
-  id: number
-  title: string
-source products() as shape Product[]
+pub(super) const PRODUCTS: &str = r#"type Product = {
+  id: number,
+  title: string,
+}
+source products() -> Product[]:
   url "https://products.example/items"
-collection items: Product key id from products()
+collection items: Product key id from products():
   order (id)
-component Products
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.id}`
+component Products:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.id}`:
             text item.title
 "#;
 

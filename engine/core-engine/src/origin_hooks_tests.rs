@@ -137,20 +137,21 @@ fn action_hook_observes_commits_and_origin_writes_preserve_fallback_facts() {
 #[test]
 fn account_mode_caches_exact_account_and_seals_header_tokens() {
     let plan = compile(
-        r#"shape Account
-  state: string
-  subject: string
-  error: string
-source remote() as shape number
+        r#"type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
+source remote() -> number:
   url "https://api.example/items"
   header "Authorization" "Bearer {secret:auth.access_token}"
-component App
+component App:
   resource account = exactAccount() as shape Account else empty()
   resource items = remote() as shape number else empty()
-  action refreshAccount
+  action refreshAccount:
     refresh account
-  view
-    column
+  view:
+    column:
       button "Refresh" testId="refresh" press=refreshAccount
       text `${account.state}/${items}`
 "#,

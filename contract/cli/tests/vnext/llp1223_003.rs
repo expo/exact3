@@ -13,45 +13,39 @@
 #[test]
 fn llp1223_bidirectional_typed_holes() {
     let src = r#"
-shape User {
+type User = {
   id: string
   age: number
 }
 
-component App {
+component App:
   state users: User[] = [User(id="u1", age=30)]
   state picked: User? = some(User(id="u2", age=40))
-  action onSave { }
-  view {
+  action onSave:
+    let _noop = 0
+  view:
     Child(users=users, picked=picked, save=onSave)
-  }
-}
 
-component Child(users: User[], picked: User?, save: action()) {
+component Child(users: User[], picked: User?, save: action()):
   state draft = ?
   state count: number = 1
   state label: string = "hi"
   derive hasMatch = users.some(u => ?)
-  action bump { count = count + 1 }
-  action setCount(n: number) { count = n }
-  view {
-    column {
-      for u, idx in users key=u.id {
+  action bump:
+    count = count + 1
+  action setCount(n: number):
+    count = n
+  view:
+    column:
+      for u, idx in users key=u.id:
         let tag = u.id
         ?
-      }
-      match picked {
-        case some(p) {
+      match picked:
+        some(p):
           text(?)
-        }
-        case none {
+        none:
           text("none")
-        }
-      }
       button("Go", press=?)
-    }
-  }
-}
 "#;
 
     let errs = contract::compile_path_source_all(std::path::Path::new("app.contract"), src, false)
@@ -188,11 +182,11 @@ component Child(users: User[], picked: User?, save: action()) {
     );
 
     // 5. Exemption from `MAX_DIAGNOSTICS = 20`: 25 holes all reported in one pass!
-    let mut many = String::from("component App {\n  view {\n    column {\n");
+    let mut many = String::from("component App:\n  view:\n    column:\n");
     for _ in 0..25 {
         many.push_str("      text(?)\n");
     }
-    many.push_str("    }\n  }\n}\n");
+    // Slate indented block needs no closing braces.
     let many_errs =
         contract::compile_path_source_all(std::path::Path::new("app.contract"), &many, false)
             .err()
@@ -219,22 +213,20 @@ fn llp1223_multifile_check_and_machine_fixes() {
     let parts_path = dir.join("parts.contract");
     std::fs::write(
         &parts_path,
-        "component Badge(label: string) {\n  view {\n    text(label)\n  }\n}\n",
+        "component Badge(label: string):\n  view:\n    text(label)\n",
     )
     .unwrap();
 
     // Case 1: renamed attrs (`onClick`, `alignItems`), unambiguous tag (`hstack`), missing `use Badge`.
     let app1_path = dir.join("app1.contract");
-    let app1_src = r#"component App {
+    let app1_src = r#"component App:
   state n: number = 0
-  action inc { n = n + 1 }
-  view {
-    hstack(alignItems="center") {
+  action inc:
+    n = n + 1
+  view:
+    hstack(alignItems="center"):
       Badge(label="ok")
       button("Go", onClick=inc)
-    }
-  }
-}
 "#;
     std::fs::write(&app1_path, app1_src).unwrap();
     let rep1 = contract::check_path(&app1_path);
@@ -295,7 +287,7 @@ fn llp1223_multifile_check_and_machine_fixes() {
     let app2_path = dir.join("app2.contract");
     std::fs::write(
         &app2_path,
-        "component App {\n  state xs: string[] = [\"a\"]\n  derive n = length(xs)\n  view {\n    text(toString(n))\n  }\n}\n",
+        "component App:\n  state xs: string[] = [\"a\"]\n  derive n = length(xs)\n  view:\n    text(toString(n))\n",
     )
     .unwrap();
     let (fixed2, applied2) = contract::check_and_fix_path(&app2_path).unwrap();
@@ -313,7 +305,7 @@ fn llp1223_multifile_check_and_machine_fixes() {
     let app3_path = dir.join("app3.contract");
     std::fs::write(
         &app3_path,
-        "component App {\n  state nested: string?? = none\n  view {\n    text(\"ok\")\n  }\n}\n",
+        "component App:\n  state nested: string?? = none\n  view:\n    text(\"ok\")\n",
     )
     .unwrap();
     let (fixed3, applied3) = contract::check_and_fix_path(&app3_path).unwrap();
@@ -333,7 +325,7 @@ fn llp1223_multifile_check_and_machine_fixes() {
     let app3b_path = dir.join("app3b.contract");
     std::fs::write(
         &app3b_path,
-        "component App {\n  state s: string = \"hello\"\n  derive has = s.contains(\"e\")\n  derive n = Math.floor(3.9)\n  view {\n    text(has ? n.toString() : \"no\")\n  }\n}\n",
+        "component App:\n  state s: string = \"hello\"\n  derive has = s.contains(\"e\")\n  derive n = Math.floor(3.9)\n  view:\n    text(has ? n.toString() : \"no\")\n",
     )
     .unwrap();
     let (fixed3b, applied3b) = contract::check_and_fix_path(&app3b_path).unwrap();
@@ -343,28 +335,28 @@ fn llp1223_multifile_check_and_machine_fixes() {
         fixed3b.diagnostics
     );
 
-    // Case 4: `syntax-brace-call-parens`: `text "hi"` inside `{ ... }` -> `text("hi")`.
+    // Case 4: retired legacy syntax (`shape`) reports `syntax-legacy-shape` cleanly without auto-corrupting.
     let app4_path = dir.join("app4.contract");
     std::fs::write(
         &app4_path,
-        "component App {\n  view {\n    text \"hi\"\n  }\n}\n",
+        "shape Old\n  id: string\ncomponent App:\n  view:\n    text \"hi\"\n",
     )
     .unwrap();
-    let (fixed4, applied4) = contract::check_and_fix_path(&app4_path).unwrap();
+    let rep4 = contract::check_path(&app4_path);
+    assert!(!rep4.ok);
     assert!(
-        applied4 > 0 && fixed4.ok,
-        "syntax-brace-call-parens must auto-repair: {:?}",
-        fixed4.diagnostics
+        rep4.diagnostics
+            .iter()
+            .any(|d| d.error.id == "syntax-legacy-shape"),
+        "retired shape must report syntax-legacy-shape: {:?}",
+        rep4.diagnostics
     );
-    assert!(std::fs::read_to_string(&app4_path)
-        .unwrap()
-        .contains("text(\"hi\")"));
 
     // Case 5: Possibly-wrong suggestion (e.g. single-candidate `?` hole) is emitted but NEVER auto-applied.
     let app5_path = dir.join("app5.contract");
     std::fs::write(
         &app5_path,
-        "component App {\n  state msg: string = \"hi\"\n  view {\n    text(?)\n  }\n}\n",
+        "component App:\n  state msg: string = \"hi\"\n  view:\n    text(?)\n",
     )
     .unwrap();
     let rep5 = contract::check_path(&app5_path);
@@ -389,7 +381,7 @@ fn llp1223_multifile_check_and_machine_fixes() {
     let app5b_path = dir.join("app5b.contract");
     std::fs::write(
         &app5b_path,
-        "enum Mode {\n  Idle\n  Busy\n}\ncomponent App {\n  state m: Mode = Mode.Idle\n  derive label = match m {\n    case Idle => \"idle\"\n  }\n  view {\n    text(label)\n  }\n}\n",
+        "enum Mode =\n  | Idle\n  | Busy\ncomponent App:\n  state m: Mode = Mode.Idle\n  derive label = match m {\n    case Idle => \"idle\"\n  }\n  view:\n    text(label)\n",
     )
     .unwrap();
     let rep5b = contract::check_path(&app5b_path);
@@ -412,11 +404,11 @@ fn llp1223_multifile_check_and_machine_fixes() {
         match_diag.fixes
     );
 
-    // View-block non-exhaustive match emits block-form `case Busy { ? }`.
+    // View-block non-exhaustive match emits Slate block-form `Busy:\n  ?`.
     let app5c_path = dir.join("app5c.contract");
     std::fs::write(
         &app5c_path,
-        "enum Mode {\n  Idle\n  Busy\n}\ncomponent App {\n  state m: Mode = Mode.Idle\n  view {\n    column {\n      match m {\n        case Idle { text(\"idle\") }\n      }\n    }\n  }\n}\n",
+        "enum Mode = Idle | Busy\ncomponent App:\n  state m: Mode = Mode.Idle\n  view:\n    column:\n      match m:\n        Idle:\n          text(\"idle\")\n",
     )
     .unwrap();
     let rep5c = contract::check_path(&app5c_path);
@@ -429,12 +421,12 @@ fn llp1223_multifile_check_and_machine_fixes() {
         view_match_diag
             .fixes
             .iter()
-            .any(|f| f.title.contains("case Busy { ? }")
+            .any(|f| f.title.contains("Busy: ?")
                 && f.files.iter().any(|fe| fe
                     .replacements
                     .iter()
-                    .any(|r| r.text.contains("case Busy { ? }")))),
-        "expected block-form missing arm fix on view match, got {:?}",
+                    .any(|r| r.text.contains("Busy:\n") && r.text.contains("?")))),
+        "expected Slate block-form missing arm fix on view match, got {:?}",
         view_match_diag.fixes
     );
 
@@ -531,7 +523,7 @@ fn llp1223_multifile_why_and_verified_previews() {
     );
 
     // Partial mode during broken `--stdin` edit still answers cross-file queries + errors.
-    let broken_stdin = "use ProductCard from \"./parts.contract\"\ncomponent Broken {\n  view {\n    text(nonexistent_ident)\n  }\n}\n";
+    let broken_stdin = "use ProductCard from \"./parts.contract\"\ncomponent Broken:\n  view:\n    text(nonexistent_ident)\n";
     let why_partial = contract::why_path_json(&shop_app, "ProductCard", Some(broken_stdin));
     assert_eq!(why_partial["partial"], true, "{why_partial}");
     assert!(
@@ -552,71 +544,53 @@ fn llp1223_multifile_why_and_verified_previews() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    let card_src = r#"shape ThemeCtx {
+    let card_src = r#"type ThemeCtx = {
   accent: string
 }
 
-component App {
-  provide {
+component App:
+  provide:
     ctx = ThemeCtx(accent="blue")
-  }
-  action noop { }
-  view {
+  action noop:
+    let _noop = 0
+  view:
     Banner(title="Hello", tap=noop)
-  }
-}
 
-component Banner(title: string, tap: action()) {
-  inject {
+component Banner(title: string, tap: action()):
+  inject:
     ctx: ThemeCtx
-  }
-  view {
-    button(press=tap, testId="banner-btn", a11y-merge=true, padding=12) {
-      column(gap=4) {
+  view:
+    button(press=tap, testId="banner-btn", a11y-merge=true, padding=12):
+      column(gap=4):
         text(title)
         text(ctx.accent)
-      }
-    }
-  }
-}
 "#;
     let valid_preview_addon = r#"
-preview "Banner · Dark Scaled" (width=320, height=180, scheme="dark", text-scale=1.5, reduced-motion=true, now=1000) {
-  provide {
+preview "Banner · Dark Scaled" (width=320, height=180, scheme="dark", text-scale=1.5, reduced-motion=true, now=1000):
+  provide:
     ctx = ThemeCtx(accent="amber")
-  }
   Banner(title="Sale")
-}
 "#;
     let broken_previews_addon = r#"
-preview "Bad · Invalid Scheme" (scheme="sepia") {
-  provide {
+preview "Bad · Invalid Scheme" (scheme="sepia"):
+  provide:
     ctx = ThemeCtx(accent="amber")
-  }
   Banner(title="Bad")
-}
 
-preview "Bad · Zero Size" (width=320, height=180) {
+preview "Bad · Zero Size" (width=320, height=180):
   button(width=0, height=0, aria-label="Dead")
-}
 
-preview "Bad · Unbounded Scroll" (width=320, height=180) {
-  row {
-    scroll {
-      column {
+preview "Bad · Unbounded Scroll" (width=320, height=180):
+  row:
+    scroll:
+      column:
         text("Row 1")
         text("Row 2")
-      }
-    }
-  }
-}
 
-preview "Bad · Missing Prop" (width=320, height=180) {
-  provide {
+preview "Bad · Missing Prop" (width=320, height=180):
+  provide:
     ctx = ThemeCtx(accent="amber")
-  }
   Banner()
-}
 "#;
     let base_path = dir.join("base.contract");
     let valid_path = dir.join("valid_preview.contract");

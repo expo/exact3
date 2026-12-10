@@ -6,9 +6,10 @@ Keep typing or dismiss the keyboard.
 routes nav
   home "/"
 
-shape Guest
-  id: string
-  name: string
+type Guest = {
+  id: string,
+  name: string,
+}
 
 component Guests
   state draft = ""

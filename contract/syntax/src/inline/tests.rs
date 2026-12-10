@@ -132,27 +132,27 @@ fn call_count(e: &Expr, wanted: &str) -> usize {
 #[test]
 fn prop_sharing_keeps_handlers_and_clock_readers_inline() {
     let file = crate::parse(
-        r#"fn stamp(): number = performanceNow()
-component App
+        r#"fn stamp() -> number = performanceNow()
+component App:
   state n = 3
   derive time = performanceNow()
-  action save(value: number)
+  action save(value: number):
     n = value
-  view
+  view:
     Cell(value=n * 2, direct=performanceNow() + 0, indirect=stamp() + 0, derived=time + 0, go=save)
-component Cell
-  props
+component Cell:
+  props:
     value: number
     direct: number
     indirect: number
     derived: number
     go: action
   derive twice = value + value
-  view
-    column
+  view:
+    column:
       text `${twice}`
       text `${direct}/${direct}/${indirect}/${indirect}/${derived}/${derived}`
-      button press=go(value + value)
+      button press=go(value + value):
         text "save"
 "#,
     )
@@ -200,7 +200,7 @@ component Cell
 fn expansion_refuses_a_file_without_a_component() {
     for src in [
         "",
-        "shape Data\n  n: number\nfn one(): number = 1\n",
+        "type Data = {\n  n: number,\n}\nfn one() -> number = 1\n",
         "always \"a is one\"\n  expect state a == 1\n",
     ] {
         let file = crate::parse(src).unwrap();
@@ -390,7 +390,7 @@ fn derive_source(rng: &mut Rng, derives: usize) -> String {
                 sub(rng),
                 sub(rng)
             ),
-            7 => format!("({} == {} and {} == 0)", sub(rng), sub(rng), sub(rng)),
+            7 => format!("({} == {} && {} == 0)", sub(rng), sub(rng), sub(rng)),
             8 => format!(
                 "match o {{ case some(v) => (v + {}), case none => {} }}",
                 sub(rng),
@@ -697,13 +697,13 @@ fn a_renamed_expression_let_preserves_call_heads_and_renames_value_references() 
 /// `match` of `k` arms, `used` of which mount a `Card`: each built gate is a
 /// `match` of all `k` arms.
 fn gate_arms(k: usize, used: usize, force_all: bool) -> usize {
-    let variants: String = (0..k).map(|i| format!("  V{i}\n")).collect();
+    let variants: String = (0..k).map(|i| format!("  | V{i}\n")).collect();
     let case = |i: usize| match i < used {
-        true => format!("        case V{i} {{ Card(id=\"c{i}\") }}\n"),
-        false => format!("        case V{i} {{ text(\"v{i}\") }}\n"),
+        true => format!("        V{i}:\n          Card(id=\"c{i}\")\n"),
+        false => format!("        V{i}:\n          text(\"v{i}\")\n"),
     };
     let cases: String = (0..k).map(case).collect();
-    let src = format!("enum Mode {{\n{variants}}}\ncomponent App {{\n  state m: Mode = Mode.V0\n  view {{\n    column {{\n      match m {{\n{cases}      }}\n    }}\n  }}\n}}\ncomponent Card(id: string) {{\n  view {{\n    text(id)\n  }}\n}}\n");
+    let src = format!("enum Mode =\n{variants}component App:\n  state m: Mode = Mode.V0\n  view:\n    column:\n      match m:\n{cases}component Card(id: string):\n  view:\n    text(id)\n");
     let file = crate::parse(&src).unwrap();
     super::vnext::ARM_GATE_ARMS.with(|c| c.set(0));
     super::vnext::FORCE_ALL_ARM_GATES.with(|f| f.set(force_all));
@@ -742,7 +742,7 @@ fn seeded_a_match_builds_gates_only_for_arms_that_can_mount_an_instance() {
 #[test]
 fn gated_device_fact_is_lifted_per_instance_and_hoisted_refreshes_rewrite() {
     let gated = crate::parse(
-        "shape VP\n  width: number\ncomponent App\n  state flag = true\n  view\n    Child(active=flag)\ncomponent Child\n  props\n    active: bool\n  resource vp = exactViewport() when active as shape VP\n  view\n    text `${vp.width}`\n",
+        "type VP = {\n  width: number,\n}\ncomponent App:\n  state flag = true\n  view:\n    Child(active=flag)\ncomponent Child:\n  props:\n    active: bool\n  resource vp = exactViewport() when active as shape VP\n  view:\n    text `${vp.width}`\n",
     )
     .unwrap();
     let expanded = super::expand(&gated).unwrap();
@@ -758,7 +758,7 @@ fn gated_device_fact_is_lifted_per_instance_and_hoisted_refreshes_rewrite() {
     ));
 
     let refreshed = crate::parse(
-        "shape VP\n  width: number\ncomponent App\n  view\n    Child()\ncomponent Child\n  resource vp = exactViewport() as shape VP\n  mutation save as shape number refreshes vp\n  view\n    text `${vp.width}`\n",
+        "type VP = {\n  width: number,\n}\ncomponent App:\n  view:\n    Child()\ncomponent Child:\n  resource vp = exactViewport() as shape VP\n  mutation save as shape number refreshes vp\n  view:\n    text `${vp.width}`\n",
     )
     .unwrap();
     let expanded = super::expand(&refreshed).unwrap();

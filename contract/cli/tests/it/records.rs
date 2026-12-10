@@ -122,7 +122,7 @@ fn a_record_is_built_and_copied_wherever_an_expression_goes() {
     assert_eq!(text(&r, "title"), "Inline");
 }
 
-const SHAPES: &str = "shape F\n  a: string\n  b: number\n  c: bool\ncomponent App\n  state f = F(a=\"q\", b=1, c=true)\n  state s = \"x\"\n";
+const SHAPES: &str = "type F = {\n  a: string,\n  b: number,\n  c: bool,\n}\ncomponent App:\n  state f = F(a=\"q\", b=1, c=true)\n  state s = \"x\"\n";
 
 fn refused(derive: &str) -> contract::CompileError {
     let src = format!("{SHAPES}  derive d = {derive}\n  view\n    text \"a\"\n");
@@ -181,7 +181,7 @@ fn only_a_declared_shape_is_built_and_a_fn_may_not_take_its_name() {
     .unwrap_err();
     assert_eq!(e.id, "type-unknown-function", "{e}");
     let e = contract::compile(
-        "shape F\n  a: string\nfn F(a: string): string = a\ncomponent App\n  view\n    text \"a\"\n",
+        "type F = {\n  a: string,\n}\nfn F(a: string) -> string = a\ncomponent App:\n  view:\n    text \"a\"\n",
     )
     .unwrap_err();
     assert_eq!(e.id, "type-fn-shape-name", "{e}");
@@ -213,7 +213,7 @@ fn points(xs: &[f64]) -> Value {
 /// still refused).
 #[test]
 fn a_record_is_built_and_copied_inside_list_callbacks() {
-    let src = "shape F\n  x: number\ncomponent App\n  resource nums = numbers() as shape number[]\n  state offset = 0\n  derive fs = nums.map(n => F(x=n + offset))\n  derive gs = fs.map(f => F(f, x=f.x + 1))\n  derive at = nums.map((n, i) => F(x=n * 10 + i))\n  derive kept = gs.filter(g => g != F(x=3))\n  derive copied = fs.filter(f => F(f, x=f.x * 2) == F(x=4))\n  action add\n    offset = offset + 10\n  view\n    column\n      text gs.length.toString() testId=\"count\"\n      text kept.map(k => k.x.toString()).join(\",\") testId=\"kept\"\n      button press=add testId=\"add\"\n        text \"add\"\n";
+    let src = "type F = {\n  x: number,\n}\ncomponent App:\n  resource nums = numbers() as shape number[]\n  state offset = 0\n  derive fs = nums.map(n => F(x=n + offset))\n  derive gs = fs.map(f => F(f, x=f.x + 1))\n  derive at = nums.map((n, i) => F(x=n * 10 + i))\n  derive kept = gs.filter(g => g != F(x=3))\n  derive copied = fs.filter(f => F(f, x=f.x * 2) == F(x=4))\n  action add:\n    offset = offset + 10\n  view:\n    column:\n      text gs.length.toString() testId=\"count\"\n      text kept.map(k => k.x.toString()).join(\",\") testId=\"kept\"\n      button press=add testId=\"add\":\n        text \"add\"\n";
     let mut r = boot(src);
     assert_eq!(r.derive("fs"), Some(&points(&[1.0, 2.0, 3.0])));
     assert_eq!(r.derive("gs"), Some(&points(&[2.0, 3.0, 4.0])));
@@ -235,7 +235,7 @@ fn a_record_is_built_and_copied_inside_list_callbacks() {
     assert_eq!(e.id, "type-callback-view", "{e}");
     // A `filter` callback that builds a record says it returns a bool.
     let e = contract::compile(
-        "shape F\n  x: number\ncomponent App\n  resource nums = numbers() as shape number[]\n  derive fs = nums.map(n => F(x=n)).filter(f => F(f, x=2))\n  view\n    text \"a\"\n",
+        "type F = {\n  x: number,\n}\ncomponent App:\n  resource nums = numbers() as shape number[]\n  derive fs = nums.map(n => F(x=n)).filter(f => F(f, x=2))\n  view:\n    text \"a\"\n",
     )
     .unwrap_err();
     assert_eq!(e.id, "type-argument", "{e}");
@@ -247,7 +247,7 @@ fn a_record_is_built_and_copied_inside_list_callbacks() {
 /// like a declared shape leaves `F(…)` building `F` (LLP 1035.005.000 D3).
 #[test]
 fn expansion_keeps_a_record_constructors_head() {
-    const SHAPE: &str = "shape F\n  x: number\n";
+    const SHAPE: &str = "type F = {\n  x: number,\n}\n";
     // A child's `state F` beside a `state f = F(x=1)`.
     let src = format!(
         "{SHAPE}component App\n  view\n    Child()\ncomponent Child\n  state F = 7\n  state f = F(x=1)\n  action bump\n    f = F(f, x=f.x + F)\n  view\n    button press=bump testId=\"bump\"\n      text `${{f.x}} ${{F}}` testId=\"state\"\n"

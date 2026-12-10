@@ -1,6 +1,6 @@
 use contract_syntax::{parse, File};
 
-const DECL: &str = "shape Note\n  id: string\n  title: string\ncollection notes: Note key id origin\n  order (id)\n";
+const DECL: &str = "type Note = {\n  id: string\n  title: string }\ncollection notes: Note key id origin:\n  order (id)\n";
 
 fn app(body: &str) -> File {
     parse(&format!("{DECL}component Notes\n{body}")).unwrap()
@@ -29,7 +29,7 @@ fn origin_result_name_binds_at_the_write() {
 fn origin_status_reads_type() {
     use contract_types::Ty;
     let file = app(
-        "  action save\n    write saved = notes.put(Note(id=\"a\", title=\"b\"))\n  derive busy = pending(notes) or pending(saved)\n  derive ready = current(notes)\n  derive bad = failed(notes) or failed(saved)\n  derive collectionError = failure(notes)\n  derive writeError = failure(saved)\n  view\n    text \"ok\"\n",
+        "  action save\n    write saved = notes.put(Note(id=\"a\", title=\"b\"))\n  derive busy = pending(notes) || pending(saved)\n  derive ready = current(notes)\n  derive bad = failed(notes) || failed(saved)\n  derive collectionError = failure(notes)\n  derive writeError = failure(saved)\n  view\n    text \"ok\"\n",
     );
     let checked = contract_types::check(&file, |_| false).unwrap();
     let failure = Ty::Option(Box::new(Ty::Record("Failure".into())));
@@ -233,14 +233,14 @@ fn origin_refusals_are_located() {
 #[test]
 fn contextual_collection_words_keep_their_old_roles() {
     let file = parse(
-        "shape collection\n  key: string\nfn origin(key: string): string = key\ncomponent App\n  state order = collection(key=origin(\"a\"))\n  action write(v: string)\n    order = collection(key=v)\n  action run\n    write(order.key)\n  view\n    text order.key\n",
+        "type collection = {\n  key: string }\nfn origin(key: string) -> string = key\ncomponent App\n  state order = collection(key=origin(\"a\"))\n  action write(v: string)\n    order = collection(key=v)\n  action run\n    write(order.key)\n  view\n    text order.key\n",
     )
     .unwrap();
     assert!(file.collections().is_empty());
     assert!(contract_types::check(&file, |_| false).is_ok());
 
     let file = parse(
-        "component App\n  state write = false\n  action run\n    write = write and true\n  view\n    text write testId=\"value\"\n",
+        "component App\n  state write = false\n  action run\n    write = write && true\n  view\n    text write testId=\"value\"\n",
     )
     .unwrap();
     assert!(contract_types::check(&file, |_| false).is_ok());
@@ -344,7 +344,7 @@ fn origin_add_requires_a_constructor_without_a_key() {
         "true ? existing : existing",
         "Note(id=\"a\", title=\"b\")",
     ] {
-        let source = format!("{DECL}fn makeNote(): Note = Note(id=\"a\", title=\"b\")\ncomponent Notes\n  action edit(existing: Note)\n    write notes.add({arg})\n{VIEW}");
+        let source = format!("{DECL}fn makeNote() -> Note = Note(id=\"a\", title=\"b\")\ncomponent Notes\n  action edit(existing: Note)\n    write notes.add({arg})\n{VIEW}");
         let file = parse(&source).unwrap();
         let error = refusal(&file);
         assert_eq!(error.id, "type-write-add-key", "{arg}: {error}");
@@ -532,11 +532,11 @@ fn origin_result_refuses_shadowing_binders() {
     let mut failures = Vec::new();
     for (kind, body) in cases {
         let file = parse(&format!(
-            "{DECL}enum Choice\n  One(value: string)\n  Empty\ncomponent Notes\n{body}"
+            "{DECL}enum Choice = One(value: string) | Empty\ncomponent Notes\n{body}"
         ))
         .unwrap_or_else(|error| panic!("{kind}: {error}\n{body}"));
         let distinct = format!(
-            "{DECL}enum Choice\n  One(value: string)\n  Empty\ncomponent Notes\n{}",
+            "{DECL}enum Choice = One(value: string) | Empty\ncomponent Notes\n{}",
             body.replace("write saved =", "write stored =")
         );
         let distinct = parse(&distinct).unwrap();
@@ -547,7 +547,7 @@ fn origin_result_refuses_shadowing_binders() {
         match contract_types::check(&file, |_| false) {
             Err(error) if error.id == "type-write-result-name" => {
                 let source = format!(
-                    "{DECL}enum Choice\n  One(value: string)\n  Empty\ncomponent Notes\n{body}"
+                    "{DECL}enum Choice = One(value: string) | Empty\ncomponent Notes\n{body}"
                 );
                 let line = source.lines().nth(error.span.line as usize - 1).unwrap();
                 assert!(line.contains("saved"), "{kind}: {error}");
@@ -572,7 +572,7 @@ fn origin_result_refuses_shadowing_binders() {
 #[test]
 fn function_parameters_and_another_components_locals_keep_their_own_scopes() {
     for function_first in [true, false] {
-        let function = "fn label(saved: string): string = saved
+        let function = "fn label(saved: string) -> string = saved
 ";
         let component = format!(
             r#"component Notes
@@ -693,7 +693,7 @@ fn origin_set_refusals_are_located_with_their_remedies() {
         assert!(text.contains(remedy), "{statement}: {text}");
     }
     // A shape whose only field is its key has nothing for `set` to change.
-    let key_only = action("write notes.set(\"a\")").replace("  title: string\n", "");
+    let key_only = action("write notes.set(\"a\")").replace("\n  title: string", "");
     let e = refusal(&parse(&key_only).unwrap());
     assert_eq!(
         (e.id, e.span, e.message.as_str()),
@@ -715,7 +715,7 @@ fn origin_set_refusals_are_located_with_their_remedies() {
     contract_types::check(&parse(&accepted).unwrap(), |_| false).unwrap();
 }
 
-const ROUTED_DECL: &str = "routes nav\n  list \"/\"\n    note \"/notes/:id\"\n  notfound\nshape Note\n  id: string\n  title: string\ncollection notes: Note key id origin\n  order (id)\n";
+const ROUTED_DECL: &str = "routes nav:\n  list \"/\":\n    note \"/notes/:id\"\n  notfound\ntype Note = {\n  id: string\n  title: string }\ncollection notes: Note key id origin:\n  order (id)\n";
 
 #[test]
 fn origin_window_admitted_inside_route_stack_arm() {
@@ -811,7 +811,7 @@ fn origin_window_in_route_arm_refuses_neighbours() {
         (
             "compound route condition",
             format!(
-                "{ROUTED_DECL}component Notes\n  view\n    for e in stack(nav) key=e.id\n      if e.name == \"list\" or e.name == \"note\"\n        column\n          {list_window}"
+                "{ROUTED_DECL}component Notes\n  view\n    for e in stack(nav) key=e.id\n      if e.name == \"list\" || e.name == \"note\"\n        column\n          {list_window}"
             ),
             "outside the enclosing repeat",
         ),
@@ -899,9 +899,9 @@ component Child
 
 #[test]
 fn origin_add_result_member_is_id_even_when_the_key_is_slug() {
-    let source = r#"shape Note
+    let source = r#"type Note = {
   slug: string
-  title: string
+  title: string }
 collection notes: Note key slug origin
   order (slug)
 component Notes

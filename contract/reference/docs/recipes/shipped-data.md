@@ -6,7 +6,7 @@ compile time, zero JavaScript runtime, works on every host and `--static-web` (i
 `render=build pages=…` prerendering, `LLP 1235`).
 
 ```contract
-shape City {
+type City = {
   id: string
   name: string
   country: string
@@ -14,18 +14,13 @@ shape City {
 
 data cities: City[] from "./cities.json"
 
-component Cities {
-  view {
-    list(listStyle="none") {
-      for c in cities key=c.id {
-        row(gap=8, padding="8px 16px") {
+component Cities:
+  view:
+    list(listStyle="none"):
+      for c in cities key=c.id:
+        row(gap=8, padding="8px 16px"):
           text(c.name, testId=`city-${c.id}`)
           text(c.country, color="-exact-secondary-label")
-        }
-      }
-    }
-  }
-}
 ```
 
 `cities.json`, beside `app.contract` (relative path inside the app root, <= 16 MiB; unknown and

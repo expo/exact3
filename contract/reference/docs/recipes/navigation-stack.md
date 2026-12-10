@@ -14,13 +14,15 @@ routes nav
     note "/note/:id"
     add "/add"
 
-shape Note
-  id: string
-  title: string
+type Note = {
+  id: string,
+  title: string,
+}
 
-shape Reply
-  ok: bool
-  error: string
+type Reply = {
+  ok: bool,
+  error: string,
+}
 
 component App
   state draft = ""
@@ -38,10 +40,10 @@ component App
   action edit(v: string)
     draft = v
   action save
-    if draft.trim() != "" and not pending(added)
+    if draft.trim() != "" && !pending(added)
       send added = addNote(draft.trim())
   action afterSave
-    if saveError == "" and top(nav).name == "add"
+    if saveError == "" && top(nav).name == "add"
       draft = ""
       nav = back(nav)
   action askRemove

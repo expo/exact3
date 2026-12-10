@@ -18,15 +18,15 @@ fn plan(place: Place) -> exact_plan::Plan {
   for key in rows key=key
     view height=(tall ? 37 : 24)"#;
     let mut source = String::from(
-        r#"component App
+        r#"component App:
   state rows = range(36)
   state tall = false
-  action resize
-    tall = not tall
-  action edit(value: number[])
+  action resize:
+    tall = !tall
+  action edit(value: number[]):
     rows = value
-  view
-    view
+  view:
+    view:
       column position="relative" width=144 testId="column"
 "#,
     );

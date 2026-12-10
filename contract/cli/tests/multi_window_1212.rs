@@ -233,25 +233,26 @@ component Child
         (
             "route-split-empty",
             r#"
-shape S
-  x: string
-source s() as shape S
+type S = {
+  x: string,
+}
+source s() -> S:
   url "https://example.com/s"
-routes nav
-  home "/" split Home empty=ImpureEmpty
+routes nav:
+  home "/" split Home empty=ImpureEmpty:
     child "/c" Child
-component App
-  view
+component App:
+  view:
     outlet
-component Home
-  view
+component Home:
+  view:
     text "Home"
-component Child
-  view
+component Child:
+  view:
     text "Child"
-component ImpureEmpty
+component ImpureEmpty:
   resource r = s() as shape S else empty()
-  view
+  view:
     text r.x
 "#,
         ),
@@ -320,51 +321,52 @@ component Home
 fn settled_guard_compile_time_soundness_and_plan_wire_round_trip_1212_001() {
     // Valid settled resource-backed guard with ancestor propagation and pure `pending=`:
     let ok_src = r#"
-shape Session
-  signedIn: bool
+type Session = {
+  signedIn: bool,
+}
 
-source getSession() as shape Session
+source getSession() -> Session:
   url "https://notes.example/session"
 
-routes nav pending=AuthSplash
-  home "/" Home
-    secret "/secret" Secret
+routes nav pending=AuthSplash:
+  home "/" Home:
+    secret "/secret" Secret:
       when canEnter else redirect login
       child "/secret/child" Child
   login "/login" Login
   notfound NotFound
 
-component App
+component App:
   resource session = getSession() as shape Session else empty()
   derive canEnter = session.signedIn
-  view
-    main navigationKey=`${top(nav).id}`
+  view:
+    main navigationKey=`${top(nav).id}`:
       outlet
 
-component AuthSplash
-  view
+component AuthSplash:
+  view:
     text "Checking session..."
 
-component Home
-  view
+component Home:
+  view:
     text "Home"
 
-component Secret
-  view
+component Secret:
+  view:
     text "Secret"
 
-component Child
-  view
+component Child:
+  view:
     text "Child"
 
-component Login
-  view
+component Login:
+  view:
     text "Login"
 
-component NotFound
-  props
+component NotFound:
+  props:
     url: string
-  view
+  view:
     text url
 "#;
     let plan = contract::compile(ok_src).expect("settled guard app compiles");
@@ -501,28 +503,29 @@ component Login
         (
             "route-guard-resource-shape",
             r#"
-shape Session
-  signedIn: bool
-source getSession(org: string) as shape Session
+type Session = {
+  signedIn: bool,
+}
+source getSession(org: string) -> Session:
   url "https://notes.example/session"
-routes nav
-  home "/" Home
-    secret "/secret" Secret
+routes nav:
+  home "/" Home:
+    secret "/secret" Secret:
       when session.signedIn else redirect login
   login "/login" Login
-component App
+component App:
   state org = "a"
   resource session = getSession(org) as shape Session else empty()
-  view
+  view:
     outlet
-component Home
-  view
+component Home:
+  view:
     text "Home"
-component Secret
-  view
+component Secret:
+  view:
     text "Secret"
-component Login
-  view
+component Login:
+  view:
     text "Login"
 "#,
         ),

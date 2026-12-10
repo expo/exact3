@@ -187,15 +187,15 @@ fn defaults_write_nothing_and_bound_choices_emit_only_non_defaults() {
     assert!(!html_def.contains("content-visibility"));
     assert!(!html_def.contains("contain-intrinsic-height"));
 
-    let bound = r#"component App
+    let bound = r#"component App:
   state skip = false
-  action toggle
-    skip = not skip
-  view
-    column
-      button press=toggle
+  action toggle:
+    skip = !skip
+  view:
+    column:
+      button press=toggle:
         text "Toggle"
-      view testId="row" height=36 content-visibility=(skip ? "auto" : "visible") contain-intrinsic-height=(skip ? "auto 36px" : "none")
+      view testId="row" height=36 content-visibility=(skip ? "auto" : "visible") contain-intrinsic-height=(skip ? "auto 36px" : "none"):
         text "Item"
 "#;
     let (_, _, html_bound) = build_source(bound, false);
@@ -207,7 +207,7 @@ fn defaults_write_nothing_and_bound_choices_emit_only_non_defaults() {
 
 #[test]
 fn long_list_hints_respect_all_four_conditions() {
-    let header = "shape Row\n  id: string\n  title: string\n\nsource loadRows() as shape Row[]\n  url \"https://example.test/rows\"\n";
+    let header = "type Row = {\n  id: string,\n  title: string,\n}\n\nsource loadRows() -> Row[]:\n  url \"https://example.test/rows\"\n";
 
     // Threshold: range(199) -> no hint; range(200) -> 1 hint.
     let r199 = "component App\n  view\n    column\n      for i in range(199) key=i\n        view height=36\n          text `${i}`\n";
@@ -360,17 +360,18 @@ fn bounded_collection_gets_no_hint() {
     check_one_hint(&e_b200, "36px").unwrap();
 
     // A derive over a bounded resource also keeps its maximum (< 200 -> no hint).
-    let bounded_derive = r#"shape Row
-  id: number
-source load() as shape Row[2]
+    let bounded_derive = r#"type Row = {
+  id: number,
+}
+source load() -> Row[2]:
   url "https://bounds.example/rows"
-component App
+component App:
   resource rows = load() as shape Row[2] else empty()
   derive shown = rows.filter(r => r.id > 0)
-  view
-    column
-      for r in shown key=r.id
-        view height=36
+  view:
+    column:
+      for r in shown key=r.id:
+        view height=36:
           text r.id.toString()
 "#;
     let (e_derived, _, _) = build_source(bounded_derive, false);
@@ -382,7 +383,7 @@ component App
 
 #[test]
 fn overflow_hidden_suppresses_hint_and_clip_does_not() {
-    let header = "shape Row\n  id: string\n  title: string\n\nsource loadRows() as shape Row[]\n  url \"https://example.test/rows\"\n";
+    let header = "type Row = {\n  id: string,\n  title: string,\n}\n\nsource loadRows() -> Row[]:\n  url \"https://example.test/rows\"\n";
     for wrapper in [
         "column height=400 overflow=\"hidden\"",
         "column height=400 overflow-y=\"hidden\"",
@@ -551,23 +552,24 @@ fn export_publications_for_browser_suite() {
     // Wrong declaration fixture: 36px declared, every 4th row actually 72px tall
     // via its content (no fixed height on the row itself, so contain-intrinsic-height
     // governs skipped rows until measured).
-    let wrong_src = r##"shape Row
-  id: string
-  order: number
-  title: string
-  tall: bool
+    let wrong_src = r##"type Row = {
+  id: string,
+  order: number,
+  title: string,
+  tall: bool,
+}
 
-source loadRows() as shape Row[]
+source loadRows() -> Row[]:
   url "https://wrong-decl.example/rows"
 
-component App
+component App:
   resource rows = loadRows() as shape Row[] else empty()
-  view
-    column testId="page"
-      column testId="list"
-        for item in rows key=item.id
-          link href=`/detail/${item.id}` id=`row-${item.id}` testId=`row-${item.id}` content-visibility="auto" contain-intrinsic-height="auto 36px" box-sizing="border-box" display="flex" align-items="center" padding="0 12px" color="inherit" text-decoration="none" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="#e2e8f0"
-            view height=(item.tall ? 72 : 36) display="flex" align-items="center"
+  view:
+    column testId="page":
+      column testId="list":
+        for item in rows key=item.id:
+          link href=`/detail/${item.id}` id=`row-${item.id}` testId=`row-${item.id}` content-visibility="auto" contain-intrinsic-height="auto 36px" box-sizing="border-box" display="flex" align-items="center" padding="0 12px" color="inherit" text-decoration="none" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="#e2e8f0":
+            view height=(item.tall ? 72 : 36) display="flex" align-items="center":
               text item.title
 "##;
     let (_, _, wrong_rel) = build_source(wrong_src, false);

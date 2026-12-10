@@ -4,9 +4,10 @@ The date is `time.epochAtZero + performanceNow()`, with the reserved `exactTime(
 source. A day is a key, `"2026-03-14"`, in the person's own time zone.
 
 ```contract
-shape Time
-  epochAtZero: number
-  utcOffset: number
+type Time = {
+  epochAtZero: number,
+  utcOffset: number,
+}
 
 component Habit
   state now = 0
@@ -30,7 +31,7 @@ component Habit
       text formatDate(shown, time.utcOffset, "medium") role="heading" aria-level=2 testId="today"
       if doneDays.includes(today)
         text "Done today" testId="status"
-      else if doneDays.includes(yesterday)
+      elif doneDays.includes(yesterday)
         text "Done yesterday" testId="status"
       else
         text "Not done yet" testId="status"

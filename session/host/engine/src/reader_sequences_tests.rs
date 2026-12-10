@@ -2,20 +2,20 @@ use super::*;
 use exact_session::api::{self, Range, Request};
 use std::{io::BufReader, os::unix::net::UnixStream, path::PathBuf};
 
-const FIELD: &str = r#"routes nav
+const FIELD: &str = r#"routes nav:
   home "/"
-component App
+component App:
   state value = ""
   state secret = INITIAL
   state divisor = 1
-  action flip
-    secret = not secret
-  action edit(text: string)
+  action flip:
+    secret = !secret
+  action edit(text: string):
     value = text
     divisor = 1 / (text == "abort" ? 0 : 1)
-  view
-    column
-      button press=flip testId="flip"
+  view:
+    column:
+      button press=flip testId="flip":
         text "Change"
       input type=(secret ? "password" : "text") value=value input=edit testId="pin" aria-label="PIN"
       text value testId="shown"

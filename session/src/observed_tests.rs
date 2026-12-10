@@ -4,12 +4,13 @@ use std::time::Instant;
 #[test]
 fn seeded_state_observation_refuses_a_nonmember() {
     let plan = contract::compile(
-        r#"shape Choice
-  direction: enum<"north", "south">
-component App
+        r#"type Choice = {
+  direction: enum<"north", "south">,
+}
+component App:
   state choice = Choice(direction="north")
   derive north = choice.direction == "north"
-  view
+  view:
     text choice.direction
 "#,
     )
@@ -102,12 +103,13 @@ fn the_cursor_refuses_bytes_values_and_depth_over_the_observation_limits() {
 #[test]
 fn observed_state_refuses_a_list_above_its_declared_maximum() {
     let plan = contract::compile(
-        r#"shape Group
-  items: number[2]
-component App
+        r#"type Group = {
+  items: number[2],
+}
+component App:
   state rows: Group[2] = []
   derive ready = sum(rows.map(row => row.items.map(x => 0).length)) == 2
-  view
+  view:
     text ready.toString()
 "#,
     )

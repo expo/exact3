@@ -4,22 +4,23 @@
 //! flat writer refuses a page, so either would end the start here.
 use super::*;
 
-const PAGED: &str = r#"shape Product
-  id: number
-  title: string
-source products() as shape Product[]
+const PAGED: &str = r#"type Product = {
+  id: number,
+  title: string,
+}
+source products() -> Product[]:
   url "https://products.example/items"
   pointer "/items"
   next from "/next" query "cursor"
   max-pages 4
-collection items: Product key id from products()
+collection items: Product key id from products():
   order (id)
-component Products
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.id}`
+component Products:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.id}`:
             text item.title
 "#;
 

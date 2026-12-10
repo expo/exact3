@@ -353,26 +353,26 @@ fn an_action_focuses_a_node_its_own_turn_mounts() {
 #[test]
 fn a_settings_row_changes_its_value_with_left_and_right() {
     let mut host = boot(
-        r#"component App
+        r#"component App:
   state seconds = 10
   state sound = false
-  action adjust(key: string)
-    if key == "ArrowRight"
+  action adjust(key: string):
+    if key == "ArrowRight":
       seconds = seconds + 5
       preventDefault()
-    if key == "ArrowLeft"
+    if key == "ArrowLeft":
       seconds = max(5, seconds - 5)
       preventDefault()
-  action toggle
-    sound = not sound
-  view
-    column
-      button keydown=adjust appearance="none" height=20 testId="timeout"
-        row width="100%" justify-content="space-between"
+  action toggle:
+    sound = !sound
+  view:
+    column:
+      button keydown=adjust appearance="none" height=20 testId="timeout":
+        row width="100%" justify-content="space-between":
           text "Timeout"
           text `< ${seconds} sec >` testId="seconds"
-      button press=toggle role="switch" aria-checked=sound appearance="none" height=20 testId="sound"
-        row width="100%" justify-content="space-between"
+      button press=toggle role="switch" aria-checked=sound appearance="none" height=20 testId="sound":
+        row width="100%" justify-content="space-between":
           text "Sound"
           text (sound ? "< ON >" : "< OFF >") testId="state"
 "#,

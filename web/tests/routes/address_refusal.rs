@@ -504,29 +504,30 @@ component App
 
 #[test]
 fn a_carried_condition_leaves_the_selected_values_clean() {
-    let source = r#"routes nav
-  home "/"
+    let source = r#"routes nav:
+  home "/":
     item "/items/:id"
-shape Account
-  credential: string
-  allowed: bool
-component App
+type Account = {
+  credential: string,
+  allowed: bool,
+}
+component App:
   state account = Account(credential="", allowed=true)
   state chosen = "ordinary"
-  action edit(value: string)
+  action edit(value: string):
     account = Account(credential=value, allowed=account.allowed)
-  action choose
-    if account.allowed
+  action choose:
+    if account.allowed:
       chosen = "a"
-  action next
+  action next:
     nav = push(nav, path("item", account.allowed ? chosen : "b"))
-  view
-    column
+  view:
+    column:
       text top(nav).url
       input type="password" value=account.credential input=edit aria-label="Credential"
-      button press=choose
+      button press=choose:
         text "Choose"
-      button press=next
+      button press=next:
         text "Next"
 "#;
     publication(source, |built, _, _| {

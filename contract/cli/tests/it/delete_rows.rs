@@ -543,7 +543,7 @@ fn a_sectioned_list_with_no_appearance_is_named() {
     let sideways = "list display=\"flex\" flex-direction=\"row\" overflow-x=\"scroll\" overflow-y=\"hidden\" height=120\n  for n in notes key=n.id\n    section width=200\n      text n.title";
     assert!(warned(sideways).is_empty(), "a carousel is no cell list");
     // A component used twice is inlined twice, and named once for its source.
-    let twice = "shape Note\n  id: string\n  title: string\n\ncomponent App\n  state notes = [Note(id=\"1\", title=\"Groceries\")]\n  view\n    column\n      Notes(notes=notes)\n      Notes(notes=notes)\n\ncomponent Notes\n  props\n    notes: Note[]\n  view\n    list flex=1\n      section\n        for n in notes key=n.id\n          row\n            text n.title\n";
+    let twice = "type Note = {\n  id: string,\n  title: string,\n}\n\ncomponent App:\n  state notes = [Note(id=\"1\", title=\"Groceries\")]\n  view:\n    column:\n      Notes(notes=notes)\n      Notes(notes=notes)\n\ncomponent Notes:\n  props:\n    notes: Note[]\n  view:\n    list flex=1:\n      section:\n        for n in notes key=n.id:\n          row:\n            text n.title\n";
     let (plan, warnings) = contract::compile_warned(twice);
     plan.unwrap_or_else(|e| panic!("{e}"));
     let lines: Vec<u32> = warnings

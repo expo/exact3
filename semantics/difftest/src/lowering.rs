@@ -648,25 +648,24 @@ mod tests {
     fn payload_enum_and_id_match_between_lean_and_vm() {
         leanrun::build().unwrap();
         let src = r#"
-shape Note
-  id: Id<Note, number>
-  title: string
-enum Draft
-  Clean
-  Editing(noteId: Id<Note, string>, text: string)
-component App
+type Note = {
+  id: Id<Note, number>,
+  title: string,
+}
+enum Draft = Clean | Editing(noteId: Id<Note, string>, text: string)
+component App:
   state n = Note(id=parseId<Note, number>(1), title="Alpha")
   state draft = Draft.Clean
   state openId = parseId<Note, string>("1")
   derive matched = n.id == openId
   derive label = match draft { case Clean => "clean", case Editing(nid, txt) => nid == openId ? txt : "other" }
-  action begin(txt: string)
+  action begin(txt: string):
     draft = Draft.Editing(openId, txt)
-  action reset
+  action reset:
     draft = Draft.Clean
-  view
+  view:
     text label
-test "enum-id"
+test "enum-id":
   expect state matched == true
   expect state label == "clean"
 "#;

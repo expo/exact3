@@ -12,11 +12,9 @@ use std::path::Path;
 #[test]
 fn llp1223_canonical_core_eval_asserts() {
     let base = r#"
-component App {
-  view {
+component App:
+  view:
     text("ok")
-  }
-}
 "#;
     let with_asserts = r#"
 assert (1 / 0) > 1000000
@@ -31,11 +29,9 @@ assert parseNumber("Infinity") === none
 assert parseNumber("1e-400") === none
 assert parseNumber("\u00A042") === some(42)
 
-component App {
-  view {
+component App:
+  view:
     text("ok")
-  }
-}
 "#;
     let plan_base = contract::compile(base).unwrap_or_else(|e| panic!("base failed: {e}"));
     let plan_asserts =
@@ -49,7 +45,9 @@ component App {
     // Seeded IEEE-754 NaN === NaN must FAIL with explicit NaN diagnostic note.
     let nan_eq = r#"
 assert (0 / 0) === (0 / 0)
-component App { view { text("x") } }
+component App:
+  view:
+    text("x")
 "#;
     let err = contract::compile(nan_eq).expect_err("NaN === NaN must fail under IEEE-754");
     assert_eq!(err.id, "assert-failed", "{err}");
@@ -62,7 +60,9 @@ component App { view { text("x") } }
     // Seeded mismatch fails with `assert-failed`.
     let mismatch = r#"
 assert 2 + 2 === 5
-component App { view { text("x") } }
+component App:
+  view:
+    text("x")
 "#;
     let err = contract::compile(mismatch).expect_err("2 + 2 === 5 must fail");
     assert_eq!(err.id, "assert-failed", "{err}");
@@ -82,60 +82,49 @@ fn llp1223_sound_interval_refinements() {
     // 1. Valid comprehensive program proving finite clamp, `max(x, -x)`, finite `else` dual-narrow,
     // `!isEmpty` on both `string` and `string[]`, `fn` param/return, and `action` param.
     let valid = r#"
-shape Profile {
+type Profile = {
   name: string where !isEmpty
   tags: string[] where !isEmpty
   pct: number where 0..100
   offset: number where -10..0
 }
 
-fn clampPct(x: number): number where 0..100 {
+fn clampPct(x: number) -> number where 0..100:
   max(0, min(100, x))
-}
 
-fn keepPct(p: number where 0..100): number where 0..100 {
+fn keepPct(p: number where 0..100) -> number where 0..100:
   p
-}
 
-component App {
+component App:
   state raw: number = 42
   state signed: number where -10..10 = -3
   state title: string = "hi"
   state items: string[] = ["a"]
   state pct: number where 0..100 = 10
 
-  action setPct(v: number where 0..100) {
+  action setPct(v: number where 0..100):
     pct = v
-  }
 
-  action applyRaw {
+  action applyRaw:
     let clamped = clampPct(raw)
     setPct(clamped)
-    if signed >= 0 {
+    if signed >= 0:
       pct = keepPct(signed)
-    } else {
+    else:
       let p = Profile(name="ok", tags=["t"], pct=max(signed, -signed), offset=signed)
       pct = p.pct
-    }
-    if !title.isEmpty() && !items.isEmpty() {
+    if !title.isEmpty() && !items.isEmpty():
       let p2 = Profile(name=title.toUpperCase(), tags=items.map(x => x), pct=clampPct(raw), offset=0)
       pct = p2.pct
-    }
-  }
 
-  view {
-    column {
+  view:
+    column:
       Meter(score=clampPct(raw))
       button("go", press=applyRaw)
-    }
-  }
-}
 
-component Meter(score: number where 0..100 = 50) {
-  view {
+component Meter(score: number where 0..100 = 50):
+  view:
     text(`${score}`)
-  }
-}
 "#;
     contract::compile(valid).unwrap_or_else(|e| panic!("valid refinements failed: {e}"));
 
@@ -150,36 +139,36 @@ component Meter(score: number where 0..100 = 50) {
 
     // 2. Computed expression `100 + 100` refuted (`type-refinement-violated`).
     let computed_violation = r#"
-shape User { age: number where 0..150 }
-component App {
+type User = { age: number where 0..150 }
+component App:
   state u = User(age=100 + 100)
-  view { text(`${u.age}`) }
-}
+  view:
+    text(`${u.age}`)
 "#;
     let err = contract::compile(computed_violation).expect_err("100 + 100 must violate 0..150");
     assert_eq!(err.id, "type-refinement-violated", "{err}");
 
     // 3. Unguarded variable refused (`type-refinement-unproved`).
     let unguarded = r#"
-shape User { age: number where 0..150 }
-component App {
+type User = { age: number where 0..150 }
+component App:
   state x: number = 50
   derive u = User(age=x)
-  view { text(`${u.age}`) }
-}
+  view:
+    text(`${u.age}`)
 "#;
     let err = contract::compile(unguarded).expect_err("unguarded variable must be unproved");
     assert_eq!(err.id, "type-refinement-unproved", "{err}");
 
     // 4. `max(0, min(100, a / b))` REFUSED because `a / b` may be NaN (`0 / 0`) and JS `max`/`min` propagate NaN!
     let nan_clamp = r#"
-shape Meter { pct: number where 0..100 }
-component App {
+type Meter = { pct: number where 0..100 }
+component App:
   state a: number = 10
   state b: number = 0
   derive m = Meter(pct=max(0, min(100, a / b)))
-  view { text(`${m.pct}`) }
-}
+  view:
+    text(`${m.pct}`)
 "#;
     let err = contract::compile(nan_clamp).expect_err(
         "clamping potentially-NaN `a / b` must be refused (`type-refinement-unproved`)",
@@ -188,22 +177,20 @@ component App {
 
     // 5. `else` dual-narrowing safe under NaN: `let q = a / b; if q >= 0 { ... } else { /* q may still be NaN! */ }`.
     let nan_else = r#"
-shape Neg { v: number where -100..0 }
-component App {
+type Neg = { v: number where -100..0 }
+component App:
   state a: number = 0
   state b: number = 0
   state out: number = 0
-  action check {
+  action check:
     let q = a / b
-    if q >= 0 {
+    if q >= 0:
       out = 0
-    } else {
+    else:
       let n = Neg(v=q)
       out = n.v
-    }
-  }
-  view { button("go", press=check) }
-}
+  view:
+    button("go", press=check)
 "#;
     let err = contract::compile(nan_else)
         .expect_err("dual-narrowing potentially-NaN variable in else branch must be refused");
@@ -211,33 +198,35 @@ component App {
 
     // 6. `trim(s)` / `filter(xs, ...)` soundly widen to Unknown and are refused for `!isEmpty`.
     let widened_trim = r#"
-shape Tag { text: string where !isEmpty }
-component App {
+type Tag = { text: string where !isEmpty }
+component App:
   state s: string where !isEmpty = "  a  "
   derive t = Tag(text=s.trim())
-  view { text(t.text) }
-}
+  view:
+    text(t.text)
 "#;
     let err = contract::compile(widened_trim).expect_err("trim(s) must widen to Unknown");
     assert_eq!(err.id, "type-refinement-unproved", "{err}");
 
     // 7. `fn` parameter and `action` parameter refinements enforced at call sites.
     let bad_fn_arg = r#"
-fn pct(x: number where 0..100): number { x }
-component App {
+fn pct(x: number where 0..100) -> number:
+  x
+component App:
   derive p = pct(150)
-  view { text(`${p}`) }
-}
+  view:
+    text(`${p}`)
 "#;
     let err = contract::compile(bad_fn_arg).expect_err("fn param refinement must reject 150");
     assert_eq!(err.id, "type-refinement-violated", "{err}");
 
     let bad_action_arg = r#"
-component App {
+component App:
   state s: number = 0
-  action setScore(v: number where 0..100) { s = v }
-  view { button("bad", press=setScore(200)) }
-}
+  action setScore(v: number where 0..100):
+    s = v
+  view:
+    button("bad", press=setScore(200))
 "#;
     let err =
         contract::compile(bad_action_arg).expect_err("action param refinement must reject 200");
@@ -245,23 +234,24 @@ component App {
 
     // 8. Mismatched base type `bool where 0..10` refused (`type-refinement-type`).
     let bad_base_ty = r#"
-shape Bad { flag: bool where 0..10 }
-component App { view { text("x") } }
+type Bad = { flag: bool where 0..10 }
+component App:
+  view:
+    text("x")
 "#;
     let err = contract::compile(bad_base_ty).expect_err("bool where 0..10 must fail");
     assert_eq!(err.id, "type-refinement-type", "{err}");
 
     // 9. Transitively nested refined JSON `source` shape refused (`type-refinement-untrusted-ingress`).
     let untrusted_nested = r#"
-shape Inner { age: number where 0..150 }
-shape Outer { items: Inner[] }
-source load() -> Outer {
+type Inner = { age: number where 0..150 }
+type Outer = { items: Inner[] }
+source load() -> Outer:
   url "https://api.example/items"
-}
-component App {
+component App:
   resource data = load()
-  view { text("ok") }
-}
+  view:
+    text("ok")
 "#;
     let err = contract::compile(untrusted_nested)
         .expect_err("transitively refined shape in source must fail");
@@ -270,59 +260,53 @@ component App {
     // 10. Pattern / callback binder shadowing in `Node::MatchArms`, `Expr::EnumMatch`, and
     //     `Expr::Arrow` must NEVER leak an outer refined `VarFact` of the same name.
     let shadow_enum_match = r#"
-enum Boxed {
-  Num(v: number)
-  Empty
-}
-shape Small { n: number where 0..10 }
-fn take(b: Boxed): Small {
+enum Boxed =
+  | Num(v: number)
+  | Empty
+type Small = { n: number where 0..10 }
+fn take(b: Boxed) -> Small:
   let x = 5
-  match b {
-    case Num(x) => Small(n=x)
-    case Empty => Small(n=x)
-  }
-}
-component App {
+  match b:
+    Num(x): Small(n=x)
+    Empty: Small(n=x)
+component App:
   derive s = take(Boxed.Num(999))
-  view { text(`${s.n}`) }
-}
+  view:
+    text(`${s.n}`)
 "#;
     let err = contract::compile(shadow_enum_match)
         .expect_err("Expr::EnumMatch binder must shadow outer refined `x`");
     assert_eq!(err.id, "type-refinement-unproved", "{err}");
 
     let shadow_node_match = r#"
-enum Boxed {
-  Num(v: number)
-  Empty
-}
-component Child(n: number where 0..10) {
-  view { text(`${n}`) }
-}
-component App {
+enum Boxed =
+  | Num(v: number)
+  | Empty
+component Child(n: number where 0..10):
+  view:
+    text(`${n}`)
+component App:
   state x: number where 0..10 = 5
   derive b = Boxed.Num(999)
-  view {
-    column {
-      match b {
-        case Num(x) { Child(n=x) }
-        case Empty { Child(n=x) }
-      }
-    }
-  }
-}
+  view:
+    column:
+      match b:
+        Num(x):
+          Child(n=x)
+        Empty:
+          Child(n=x)
 "#;
     let err = contract::compile(shadow_node_match)
         .expect_err("Node::MatchArms binder must shadow outer refined `x`");
     assert_eq!(err.id, "type-refinement-unproved", "{err}");
 
     let shadow_arrow = r#"
-shape Small { n: number where 0..10 }
-component App {
+type Small = { n: number where 0..10 }
+component App:
   state x: number where 0..10 = 5
   derive xs = [100, 200].map(x => Small(n=x))
-  view { text(`${xs.length}`) }
-}
+  view:
+    text(`${xs.length}`)
 "#;
     let err = contract::compile(shadow_arrow)
         .expect_err("Expr::Arrow param must shadow outer refined `x`");
@@ -331,14 +315,13 @@ component App {
     // 11. Erased `Action.requires` must NOT satisfy a refined state assignment without a
     //     call-site-checked `where` parameter or runtime `if` guard.
     let erased_requires_unsound = r#"
-component App {
+component App:
   state x: number where 0..10 = 5
-  action bad(n: number) {
+  action bad(n: number):
     requires n >= 0 && n <= 10
     x = n
-  }
-  view { button("bad", press=bad(999)) }
-}
+  view:
+    button("bad", press=bad(999))
 "#;
     let err = contract::compile(erased_requires_unsound)
         .expect_err("erased Action.requires must not bypass refined state checks");
@@ -346,19 +329,24 @@ component App {
 
     // 12. Reverse-declared 4-deep `fn` and `derive` chain converges via topological fixed-point.
     let deep_chain = r#"
-fn f4(): number where 0..10 { f3() + 1 }
-fn f3(): number { f2() + 1 }
-fn f2(): number { f1() + 1 }
-fn f1(): number { 2 }
-component App {
+fn f4() -> number where 0..10:
+  f3() + 1
+fn f3() -> number:
+  f2() + 1
+fn f2() -> number:
+  f1() + 1
+fn f1() -> number:
+  2
+component App:
   derive d4 = d3 + 1
   derive d3 = d2 + 1
   derive d2 = d1 + 1
   derive d1 = 1
   state target: number where 0..10 = 0
-  action set { target = d4 }
-  view { button(`${f4()} ${target}`, press=set) }
-}
+  action set:
+    target = d4
+  view:
+    button(`${f4()} ${target}`, press=set)
 "#;
     contract::compile(deep_chain)
         .unwrap_or_else(|e| panic!("4-deep reverse fn/derive chain must converge: {e}"));
@@ -366,58 +354,52 @@ component App {
     // 13. Flow-sensitive invalidation: reassigning a narrowed state (directly, conditionally in
     //     `if`, or via a helper action call) must invalidate stale branch-narrowed facts.
     let stale_after_assign = r#"
-component App {
+component App:
   state x: number = 0
   state big: number = 999
   state bounded: number where 0..10 = 0
-  action bad {
-    if x >= 0 && x <= 10 {
+  action bad:
+    if x >= 0 && x <= 10:
       x = big
       bounded = x
-    }
-  }
-  view { button(`${bounded}`, press=bad) }
-}
+  view:
+    button(`${bounded}`, press=bad)
 "#;
     let err = contract::compile(stale_after_assign)
         .expect_err("reassignment inside guarded branch must invalidate narrowed state fact");
     assert_eq!(err.id, "type-refinement-unproved", "{err}");
 
     let stale_after_if_join = r#"
-component App {
+component App:
   state x: number = 0
   state flag: bool = true
   state big: number = 999
   state bounded: number where 0..10 = 0
-  action bad {
-    if x >= 0 && x <= 10 {
-      if flag {
+  action bad:
+    if x >= 0 && x <= 10:
+      if flag:
         x = big
-      }
       bounded = x
-    }
-  }
-  view { button(`${bounded}`, press=bad) }
-}
+  view:
+    button(`${bounded}`, press=bad)
 "#;
     let err = contract::compile(stale_after_if_join)
         .expect_err("post-if join must widen state mutated in one branch");
     assert_eq!(err.id, "type-refinement-unproved", "{err}");
 
     let stale_after_call = r#"
-component App {
+component App:
   state x: number = 0
   state big: number = 999
   state bounded: number where 0..10 = 0
-  action widen { x = big }
-  action bad {
-    if x >= 0 && x <= 10 {
+  action widen:
+    x = big
+  action bad:
+    if x >= 0 && x <= 10:
       widen()
       bounded = x
-    }
-  }
-  view { button(`${bounded}`, press=bad) }
-}
+  view:
+    button(`${bounded}`, press=bad)
 "#;
     let err = contract::compile(stale_after_call)
         .expect_err("helper action call must invalidate branch-narrowed state facts");
@@ -432,10 +414,10 @@ component App {
 fn llp1223_sealed_enforcement_seams() {
     // 1. Typed hole `?` rejected on `contract_lower::lower_with_collection_port`.
     let hole_src = r#"
-component App {
+component App:
   state x: number = ?
-  view { text(`${x}`) }
-}
+  view:
+    text(`${x}`)
 "#;
     let parsed = contract_syntax::parse(hole_src).expect("parse hole");
     let checked = contract_types::check(&parsed, contract_lower::tags::style);
@@ -446,7 +428,8 @@ component App {
         "type checker should emit type-hole diagnostic"
     );
     // Build a syntactically-hole-bearing Checked to exercise `lower_with_collection_port` directly.
-    let mut clean_file = contract_syntax::parse("component App { view { text(\"hi\") } }").unwrap();
+    let mut clean_file =
+        contract_syntax::parse("component App:\n  view:\n    text(\"hi\")").unwrap();
     let base_checked =
         contract_types::check(&clean_file, contract_lower::tags::style).expect("clean check");
     let analysis = contract_analyze::check_all(&base_checked).expect("clean analysis");
@@ -487,13 +470,12 @@ component App {
     ));
 
     let bad_submit = r#"
-component App {
+component App:
   state s: string = ""
-  action save(v: string) { s = v }
-  view {
+  action save(v: string):
+    s = v
+  view:
     input(value=s, aria-label="Name", submit=save)
-  }
-}
 "#;
     let err = contract::compile(bad_submit).expect_err("submit with 1-arg action must be refused");
     assert!(
@@ -502,13 +484,12 @@ component App {
     );
 
     let good_submit = r#"
-component App {
+component App:
   state n: number = 0
-  action save { n = n + 1 }
-  view {
+  action save:
+    n = n + 1
+  view:
     input(value="", aria-label="Name", submit=save)
-  }
-}
 "#;
     contract::compile(good_submit).unwrap_or_else(|e| panic!("0-arg submit must compile: {e}"));
 
@@ -516,14 +497,13 @@ component App {
     let bare_url_undeclared = r#"
 app App uses [http("https://allowed.example")]
 
-shape Item { id: string }
-source load() -> Item {
+type Item = { id: string }
+source load() -> Item:
   url endpoint
-}
-component App {
+component App:
   resource items = load()
-  view { text("ok") }
-}
+  view:
+    text("ok")
 "#;
     let err =
         contract::compile(bare_url_undeclared).expect_err("undeclared Bare URL must be refused");
@@ -532,14 +512,13 @@ component App {
     let normalized_port_ok = r#"
 app App uses [http("https://allowed.example")]
 
-shape Item { id: string }
-source load() -> Item {
+type Item = { id: string }
+source load() -> Item:
   url "HTTPS://ALLOWED.EXAMPLE:443/items"
-}
-component App {
+component App:
   resource items = load()
-  view { text("ok") }
-}
+  view:
+    text("ok")
 "#;
     contract::compile(normalized_port_ok)
         .unwrap_or_else(|e| panic!("normalized :443 HTTPS origin must be admitted: {e}"));
@@ -547,14 +526,13 @@ component App {
     let dynamic_host = r#"
 app App uses [http("https://allowed.example")]
 
-shape Item { id: string }
-source load(host: string) -> Item {
+type Item = { id: string }
+source load(host: string) -> Item:
   url "https://{host}/items"
-}
-component App {
+component App:
   resource items = load("allowed.example")
-  view { text("ok") }
-}
+  view:
+    text("ok")
 "#;
     let err = contract::compile(dynamic_host).expect_err("dynamic host URL must be refused");
     assert_eq!(err.id, "analyze-undeclared-capability", "{err}");
@@ -562,14 +540,13 @@ component App {
     let relative_url = r#"
 app App uses [http("https://allowed.example")]
 
-shape Item { id: string }
-source load() -> Item {
+type Item = { id: string }
+source load() -> Item:
   url "/items"
-}
-component App {
+component App:
   resource items = load()
-  view { text("ok") }
-}
+  view:
+    text("ok")
 "#;
     let err = contract::compile(relative_url).expect_err("relative URL must be refused");
     assert_eq!(err.id, "analyze-undeclared-capability", "{err}");
@@ -578,10 +555,11 @@ component App {
     // UI-local commands (`showModal`, `focus`) exempted.
     let missing_clipboard = r#"
 app App uses []
-component App {
-  action copy { copyText("hi") }
-  view { button("Copy", press=copy) }
-}
+component App:
+  action copy:
+    copyText("hi")
+  view:
+    button("Copy", press=copy)
 "#;
     let err =
         contract::compile(missing_clipboard).expect_err("copyText without clipboard must fail");
@@ -589,39 +567,37 @@ component App {
 
     let granted_clipboard_and_ui_local = r#"
 app App uses [clipboard]
-component App {
-  action act {
+component App:
+  action act:
     copyText("hi")
     showModal("dlg")
     focus("inp")
-  }
-  view {
-    column {
+  view:
+    column:
       input(value="", id="inp", aria-label="Field")
-      dialog(id="dlg") { text("hi") }
+      dialog(id="dlg"):
+        text("hi")
       button("Go", press=act)
-    }
-  }
-}
 "#;
     contract::compile(granted_clipboard_and_ui_local)
         .unwrap_or_else(|e| panic!("granted clipboard + UI-local commands must compile: {e}"));
 
     let unknown_cap = r#"
 app App uses [telepathy]
-component App {
-  view { text("hi") }
-}
+component App:
+  view:
+    text("hi")
 "#;
     let err = contract::compile(unknown_cap).expect_err("unknown capability name must be refused");
     assert_eq!(err.id, "analyze-unknown-capability", "{err}");
 
     let missing_midi = r#"
 app App uses []
-component App {
-  action ask { requestMIDIAccess() }
-  view { button("MIDI", press=ask) }
-}
+component App:
+  action ask:
+    requestMIDIAccess()
+  view:
+    button("MIDI", press=ask)
 "#;
     let err =
         contract::compile(missing_midi).expect_err("requestMIDIAccess without midi must fail");
@@ -629,10 +605,11 @@ component App {
 
     let granted_midi = r#"
 app App uses [midi]
-component App {
-  action ask { requestMIDIAccess() }
-  view { button("MIDI", press=ask) }
-}
+component App:
+  action ask:
+    requestMIDIAccess()
+  view:
+    button("MIDI", press=ask)
 "#;
     contract::compile(granted_midi)
         .unwrap_or_else(|e| panic!("granted midi command must compile: {e}"));
@@ -644,13 +621,13 @@ component App {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("child.contract"),
-        "app Child uses []\ncomponent Child { view { text(\"c\") } }\n",
+        "app Child uses []\ncomponent Child:\n  view:\n    text(\"c\")\n",
     )
     .unwrap();
     let app_path = dir.join("app.contract");
     std::fs::write(
         &app_path,
-        "use Child from \"./child.contract\"\ncomponent App { view { Child() } }\n",
+        "use Child from \"./child.contract\"\ncomponent App:\n  view:\n    Child()\n",
     )
     .unwrap();
     let multi_err = contract::compile_path(&app_path)
@@ -672,55 +649,47 @@ component App {
 #[test]
 fn llp1223_pure_component_state_asserts() {
     let base = r#"
-shape Item {
+type Item = {
   name: string
   price: number
 }
 
-component App {
+component App:
   state dummy: string = ""
-  action onAdd(label: string) { dummy = label }
-  view {
+  action onAdd(label: string):
+    dummy = label
+  view:
     ProductPicker(item=Item(name="Tea", price=12), step=2, onAdd=onAdd)
-  }
-}
 
-component ProductPicker(item: Item, step: number = 1, onAdd: action(string)) {
+component ProductPicker(item: Item, step: number = 1, onAdd: action(string)):
   state count: number = 0
   state size: string = "M"
   derive total = count * item.price
   derive summary = `${item.name} (${size}) x${count}`
 
-  action inc {
+  action inc:
     requires count < 5
     count = count + step
-  }
 
-  action add(n: number) {
+  action add(n: number):
     count = count + n
-  }
 
-  action selectSize(next: string) {
+  action selectSize(next: string):
     size = next
-  }
 
-  action notify {
+  action notify:
     onAdd(summary)
-  }
 
-  view {
-    column {
+  view:
+    column:
       text(summary)
       button("+", press=inc)
       button("add", press=notify)
-    }
-  }
-}
 "#;
 
     let with_scenarios = format!(
         r#"{base}
-assert ProductPicker(item=Item(name="Tea", price=12), step=2) {{
+assert ProductPicker(item=Item(name="Tea", price=12), step=2):
   expect count === 0
   expect total === 0
   do inc
@@ -731,7 +700,6 @@ assert ProductPicker(item=Item(name="Tea", price=12), step=2) {{
   do selectSize("L")
   expect summary === "Tea (L) x5"
   expect total === 60
-}}
 
 assert ProductPicker(item=Item(name="Coffee", price=5))
   do inc
@@ -757,10 +725,9 @@ assert ProductPicker(item=Item(name="Coffee", price=5))
     // Seeded failing `expect` reports turn, action name, slot diff, and expected vs got.
     let bad_expect = format!(
         r#"{base}
-assert ProductPicker(item=Item(name="Tea", price=12), step=2) {{
+assert ProductPicker(item=Item(name="Tea", price=12), step=2):
   do inc
   expect count === 99
-}}
 "#
     );
     let err = contract::compile(&bad_expect).expect_err("wrong expect must fail");
@@ -777,12 +744,11 @@ assert ProductPicker(item=Item(name="Tea", price=12), step=2) {{
     // Seeded pre-step `Action.requires` refusal (`count < 5` fails on turn 4: 0 -> 2 -> 4 -> 6 -> fails!).
     let bad_requires = format!(
         r#"{base}
-assert ProductPicker(item=Item(name="Tea", price=12), step=2) {{
+assert ProductPicker(item=Item(name="Tea", price=12), step=2):
   do inc
   do inc
   do inc
   do inc
-}}
 "#
     );
     let err = contract::compile(&bad_requires).expect_err("violated requires must fail");
@@ -796,9 +762,8 @@ assert ProductPicker(item=Item(name="Tea", price=12), step=2) {{
     // Seeded effectful action calling stubbed `action` prop refused (`assert-action-effectful`).
     let bad_stub_call = format!(
         r#"{base}
-assert ProductPicker(item=Item(name="Tea", price=12)) {{
+assert ProductPicker(item=Item(name="Tea", price=12)):
   do notify
-}}
 "#
     );
     let err =
@@ -807,42 +772,42 @@ assert ProductPicker(item=Item(name="Tea", price=12)) {{
 
     // Seeded effectful action calling host command (`copyText`) refused (`assert-action-effectful`).
     let bad_host_cmd = r#"
-component App {
-  action copy { copyText("hi") }
-  view { button("Copy", press=copy) }
-}
-assert App() {
+component App:
+  action copy:
+    copyText("hi")
+  view:
+    button("Copy", press=copy)
+assert App():
   do copy
-}
 "#;
     let err = contract::compile(bad_host_cmd).expect_err("host command action must be refused");
     assert_eq!(err.id, "assert-action-effectful", "{err}");
 
     // Seeded wall-clock `performanceNow()` inside pure component `assert` refused (`assert-action-effectful`).
     let bad_clock = r#"
-component App {
+component App:
   state t: number = 0
-  action mark { t = performanceNow() }
-  view { button(`${t}`, press=mark) }
-}
-assert App() {
+  action mark:
+    t = performanceNow()
+  view:
+    button(`${t}`, press=mark)
+assert App():
   do mark
-}
 "#;
     let err = contract::compile(bad_clock).expect_err("performanceNow() action must be refused");
     assert_eq!(err.id, "assert-action-effectful", "{err}");
 
     // Seeded impure component (declaring `resource`) refused (`assert-component-impure`).
     let impure_comp = r#"
-shape Note { id: string }
-source load() -> Note { url "https://api.example/note" }
-component App {
+type Note = { id: string }
+source load() -> Note:
+  url "https://api.example/note"
+component App:
   resource note = load()
-  view { text("hi") }
-}
-assert App() {
+  view:
+    text("hi")
+assert App():
   expect true
-}
 "#;
     let err =
         contract::compile(impure_comp).expect_err("component declaring resource must be refused");

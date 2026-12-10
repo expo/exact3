@@ -1059,24 +1059,24 @@ pub(super) fn native_key_inventory_records_identity_without_the_payload() {
 
 pub(super) fn field_policy_describes_the_shown_binding() {
     use exact_scene::flag;
-    let source = r#"component App
+    let source = r#"component App:
   state identity = 1
   state count = 0
   state draft = ""
   state visible = true
   state text = "Bound"
   state editable = true
-  action edit(value: string)
+  action edit(value: string):
     text = value
-  action toggle
-    editable = not editable
-  view
-    column
+  action toggle:
+    editable = !editable
+  view:
+    column:
       input testId="unbound" aria-label="unbound"
       input value="Literal" testId="literal" aria-label="literal"
       input value=text input=edit testId="read" aria-label="read"
-      input value=text readonly=(not editable) testId="editable" aria-label="editable"
-      button press=toggle testId="toggle"
+      input value=text readonly=(!editable) testId="editable" aria-label="editable"
+      button press=toggle testId="toggle":
         text "Toggle"
 "#;
     let field_flags = |p: &mut Publication, id| {

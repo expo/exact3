@@ -356,61 +356,62 @@ fn open_window_drains_once_non_auth_reset_spares_siblings_and_dismiss_modal_is_a
 }
 
 const GUARDED_MULTI_WINDOW_APP: &str = r#"
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-source loadItem() as shape Item
+source loadItem() -> Item:
   url "https://notes.example/item"
 
-routes nav
-  home "/" Home
-    secret "/secret" Secret window=reuse
+routes nav:
+  home "/" Home:
+    secret "/secret" Secret window=reuse:
       when signedIn else redirect login
   login "/login" Login
   notfound NotFound
 
-component App
+component App:
   state signedIn = true
   resource item = loadItem() as shape Item else empty()
-  action signOut
+  action signOut:
     signedIn = false
     nav = reset(nav, "/login")
-  action openSecretWindow
+  action openSecretWindow:
     openWindow(path("secret"))
-  provide
+  provide:
     signOut = signOut
     openSecretWindow = openSecretWindow
     title = item.title
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
       outlet
 
-component Home
-  inject
+component Home:
+  inject:
     signOut: action
     openSecretWindow: action
-  view
-    column
+  view:
+    column:
       text "Home"
-      button press=signOut testId="sign-out"
+      button press=signOut testId="sign-out":
         text "Sign Out"
-      button press=openSecretWindow testId="open-secret"
+      button press=openSecretWindow testId="open-secret":
         text "Open Secret"
 
-component Secret
-  inject
+component Secret:
+  inject:
     title: string
-  view
+  view:
     text `Secret ${title}`
 
-component Login
-  view
+component Login:
+  view:
     text "Login"
 
-component NotFound
-  props
+component NotFound:
+  props:
     url: string
-  view
+  view:
     text url
 "#;
 
@@ -503,68 +504,70 @@ fn cross_window_auth_fence_rotates_replies_resets_siblings_without_deadlock_and_
 #[test]
 fn settled_guards_hold_suppress_visit_fetches_and_evaluate_after_derives_and_replies_1212_001() {
     let src = r#"
-shape Session
-  signedIn: bool
+type Session = {
+  signedIn: bool,
+}
 
-shape SecretDoc
-  body: string
+type SecretDoc = {
+  body: string,
+}
 
-source getSession() as shape Session
+source getSession() -> Session:
   url "https://notes.example/session"
 
-source loadSecret() as shape SecretDoc
+source loadSecret() -> SecretDoc:
   url "https://notes.example/secret-doc"
 
-routes nav pending=AuthSplash
-  home "/" Home
-    secret "/secret" Secret
+routes nav pending=AuthSplash:
+  home "/" Home:
+    secret "/secret" Secret:
       when canEnter else redirect login
       child "/secret/child" Child
   login "/login" Login
   notfound NotFound
 
-component App
+component App:
   state forceOut = false
   resource session = getSession() as shape Session else empty()
-  derive canEnter = session.signedIn and not forceOut
-  action kickOut
+  derive canEnter = session.signedIn && !forceOut
+  action kickOut:
     forceOut = true
-  provide
+  provide:
     kickOut = kickOut
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
       outlet
 
-component AuthSplash
-  view
+component AuthSplash:
+  view:
     text "Checking session..." testId="pending-splash"
 
-component Home
-  view
+component Home:
+  view:
     text "Home"
 
-component Secret
+component Secret:
   resource doc = loadSecret() as shape SecretDoc else empty()
-  inject
+  inject:
     kickOut: action
-  view
-    column
+  view:
+    column:
       text doc.body testId="secret-body"
-      button press=kickOut testId="kick-out"
+      button press=kickOut testId="kick-out":
         text "Kick"
 
-component Child
-  view
+component Child:
+  view:
     text "Secret Child" testId="secret-child"
 
-component Login
-  view
+component Login:
+  view:
     text "Login" testId="login-screen"
 
-component NotFound
-  props
+component NotFound:
+  props:
     url: string
-  view
+  view:
     text url
 "#;
     let plan = contract::compile(src).expect("settled guard app compiles");

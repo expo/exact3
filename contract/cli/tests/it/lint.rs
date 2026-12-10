@@ -1237,28 +1237,29 @@ fn focus_state_lint_keeps_an_independent_analyze_error() {
     assert_eq!(error.id, "lower-state-target", "{error}");
 }
 
-const TODOS: &str = r#"shape Todo
-  id: string
-  title: string
-component App
+const TODOS: &str = r#"type Todo = {
+  id: string,
+  title: string,
+}
+component App:
   state draft = ""
   state count = 0
   resource todos = items(3) as shape Todo[]
-  action add
+  action add:
     count = count + 1
-  view
-    main padding=16 gap=8 className="x"
+  view:
+    main padding=16 gap=8 className="x":
       input value=drat aria-label="Drat"
-      buton press=add
+      buton press=add:
         text "Add" color="bleu"
-      for t in todos key=t.id
+      for t in todos key=t.id:
         Row(todo=t, onPik=add)
-component Row
-  props
+component Row:
+  props:
     todo: Todo
     onPick: action
-  view
-    button press=onPick
+  view:
+    button press=onPick:
       text todo.titel
 "#;
 

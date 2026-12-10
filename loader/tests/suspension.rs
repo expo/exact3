@@ -55,25 +55,25 @@ fn selected(source: &str) -> Lifecycle<CoreEngine> {
     engine
 }
 
-const REQUEST: &str = r#"source read() as shape number
+const REQUEST: &str = r#"source read() -> number:
   url "https://fixture.example/value"
-component App
+component App:
   resource answer = read() as shape number
-  view
+  view:
     text `${answer}`
 "#;
 
-const OWNED_REQUEST: &str = r#"source read() as shape number
+const OWNED_REQUEST: &str = r#"source read() -> number:
   url "https://fixture.example/value"
-component App
+component App:
   state active = true
   resource answer = read() when active as shape number
-  action retire
+  action retire:
     active = false
-  view
-    column
+  view:
+    column:
       text `${answer}`
-      button press=retire testId="retire"
+      button press=retire testId="retire":
         text "Retire"
 "#;
 

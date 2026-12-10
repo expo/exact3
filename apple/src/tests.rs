@@ -578,19 +578,19 @@ fn fixed_session_forgets_through_inspection_and_fixtures() {
 
 #[test]
 fn snapshot_tracks_modals_scroll_extent_and_lazy_order() {
-    let source = "component App
+    let source = "component App:
   state open = false
-  action toggle
-    open = not open
-  view
-    column
-      button press=toggle
+  action toggle:
+    open = !open
+  view:
+    column:
+      button press=toggle:
         text \"Toggle\"
-      scroll height=100 width=200
-        column height=350 width=200
+      scroll height=100 width=200:
+        column height=350 width=200:
           text \"Tall\"
-      if open
-        view role=\"alertdialog\" aria-label=\"Confirm\"
+      if open:
+        view role=\"alertdialog\" aria-label=\"Confirm\":
           text \"Sure?\"
 ";
     let plan = contract::compile(source).unwrap();

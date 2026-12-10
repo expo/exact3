@@ -159,7 +159,7 @@ fn signed_winner_keeps_the_whole_literal_range() {
 #[test]
 #[ignore = "mounted attribute selection acceptance runs hourly"]
 fn a_wrong_winner_and_range_are_refused_against_the_mounted_plan() {
-    let source = "component App\n  state flag = true\n  view\n    column\n      column gap=(flag ? 0 : 12) testId=\"first\"\n      column gap=(not flag ? 0 : 12) testId=\"second\"\n";
+    let source = "component App:\n  state flag = true\n  view:\n    column:\n      column gap=(flag ? 0 : 12) testId=\"first\"\n      column gap=(!flag ? 0 : 12) testId=\"second\"\n";
     let tmp = Scratch::new("painted-winner-range");
     let path = tmp.0.join("app.contract");
     fs::write(&path, source).unwrap();

@@ -28,12 +28,12 @@ pub fn families() -> Vec<(String, usize, Vec<String>)> {
         }
         families.push((format!("string {op}"), 16, cases));
     }
-    for op in ["==", "!=", "and", "or", "not", "ternary"] {
+    for op in ["==", "!=", "&&", "||", "!", "ternary"] {
         let mut cases = Vec::new();
         for a in ["true", "false"] {
             for b in ["true", "false"] {
                 cases.push(match op {
-                    "not" => format!("!{a} == {b}"),
+                    "!" => format!("!{a} == {b}"),
                     "ternary" => format!("({a} ? 1 : 2) == ({b} ? 1 : 2)"),
                     _ => format!("{a} {op} {b}"),
                 });

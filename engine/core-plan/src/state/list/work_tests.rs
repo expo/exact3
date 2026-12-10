@@ -2,16 +2,16 @@
 use super::*;
 use exact_plan::ActionsId;
 
-const DOC: &str = r#"component App
+const DOC: &str = r#"component App:
   state values: number[] = []
   state taller = false
-  action replace(rows: number[])
+  action replace(rows: number[]):
     values = rows
-  action changeHeight
-    taller = not taller
-  view
-    list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
-      for i in values key=i
+  action changeHeight:
+    taller = !taller
+  view:
+    list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list":
+      for i in values key=i:
         view height=(taller ? 25 : 24)
 "#;
 
@@ -521,16 +521,17 @@ fn keyed_membership_edits_and_a_width_change_bound_work_at_each_length() {
 /// refused turn leaves the membership it had.
 #[test]
 fn a_replacement_in_the_kept_order_changes_its_rows_in_place() {
-    let source = r#"shape Row
-  id: number
-  title: string
-component App
+    let source = r#"type Row = {
+  id: number,
+  title: string,
+}
+component App:
   state values: Row[] = []
-  action replace(rows: Row[])
+  action replace(rows: Row[]):
     values = rows
-  view
-    list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
-      for item in values key=item.id
+  view:
+    list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list":
+      for item in values key=item.id:
         text item.title height=24 testId=`row-${item.id}`
 "#;
     let plan = contract::compile(source).unwrap();
@@ -1217,22 +1218,22 @@ fn a_retained_window_edit_charges_both_windows_to_the_same_region() {
 #[test]
 fn kept_windows_refuse_in_the_current_group_order() {
     let p = contract::compile(
-        r#"component App
+        r#"component App:
   state groups = [2, 1]
   state broken = false
-  action reverse
+  action reverse:
     groups = [1, 2]
-  action fail
+  action fail:
     broken = true
-  view
-    column position="relative"
-      for group in groups key=group
-        column position="relative"
-          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`a-${group}`
-            for i in range(32) key=(i / ((broken and group == 2) ? 0 : 1))
+  view:
+    column position="relative":
+      for group in groups key=group:
+        column position="relative":
+          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`a-${group}`:
+            for i in range(32) key=(i / ((broken && group == 2) ? 0 : 1)):
               view height=24
-          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`b-${group}`
-            for i in range(32) key=(i / ((broken and group == 1) ? 0 : 1))
+          list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`b-${group}`:
+            for i in range(32) key=(i / ((broken && group == 1) ? 0 : 1)):
               view height=24
 "#,
     )

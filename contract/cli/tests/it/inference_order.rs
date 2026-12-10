@@ -72,30 +72,31 @@ component App
 fn a_state_typed_by_a_write_types_the_derives_that_read_it() {
     let mut r = boot(
         r#"
-shape P
-  n: number
-component App
+type P = {
+  n: number,
+}
+component App:
   state s = none
   state l = []
   resource ps = ps() as shape P[]
   derive d = match s { case some(x) => x.n, case none => 0 }
   derive m = l.map(x => x.n)
   derive e = m.length
-  action a
+  action a:
     s = some(P(n=1))
     l = ps
-  view
-    column
+  view:
+    column:
       text `${d}` testId="d"
       text `${e}` testId="e"
-      if e > 0
+      if e > 0:
         text "some" testId="when"
-      match s
-        case some(p)
+      match s:
+        some(p):
           text `${p.n}` testId="match"
-        case none
+        none:
           text "none" testId="match"
-      for p in l key=p.n.toString()
+      for p in l key=p.n.toString():
         text `${p.n}` testId="each"
 "#,
     );
@@ -114,21 +115,22 @@ component App
 fn a_state_typed_by_a_write_types_handler_arguments() {
     let mut r = boot(
         r#"
-shape P
-  n: number
-component App
+type P = {
+  n: number,
+}
+component App:
   state s = none
   state got = 0
-  action a
+  action a:
     s = some(P(n=4))
-  action take(v)
+  action take(v):
     got = v
-  view
-    column
-      match s
-        case some(p)
+  view:
+    column:
+      match s:
+        some(p):
           button "take" press=take(p.n) testId="take"
-        case none
+        none:
           text "none"
       text `${got}` testId="got"
 "#,

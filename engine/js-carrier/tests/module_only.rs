@@ -54,14 +54,15 @@ fn the_module_only_entry_refuses_a_collection_before_creating_the_session() {
     let app = fixture.path();
     fs::write(
         app.join("app.contract"),
-        r#"shape Note
-  id: string
-collection notes: Note key id origin
+        r#"type Note = {
+  id: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
-  view
-    list virtualized=true height=192 estimated-item-height=48
-      for note in notes
+component Notes:
+  view:
+    list virtualized=true height=192 estimated-item-height=48:
+      for note in notes:
         text note.id height=48
 "#,
     )

@@ -173,12 +173,13 @@ fn check_reordered_fields(hosts: &[Option<&str>]) {
         r#"{"name":"Names","app":{"id":"com.example.wait-state-schema","name":"Names"}}"#,
     )
     .unwrap();
-    let original = r#"shape Name
-  first: string
-  last: string
-component App
+    let original = r#"type Name = {
+  first: string,
+  last: string,
+}
+component App:
   state row = Name(first="first-value", last="last-value")
-  view
+  view:
     text row.last
 "#;
     let source = app.join("app.contract");

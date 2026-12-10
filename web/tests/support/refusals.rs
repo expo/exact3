@@ -69,115 +69,117 @@ const ACTIVE: &str = r#"component App
       text `${n}` testId="n"
 "#;
 
-const RESOURCE: &str = r#"shape Entry
-  id: string
-  title: string
+const RESOURCE: &str = r#"type Entry = {
+  id: string,
+  title: string,
+}
 
-source entries(kind: string) as shape Entry[]
+source entries(kind: string) -> Entry[]:
   url "https://feed.example/{kind}"
 
-component App
+component App:
   state n = 1e308
   resource feed = entries("feed") as shape Entry[] else empty()
-  action blow
+  action blow:
     n = n + n
-  action bump
+  action bump:
     n = n + 1
-  action refreshFeed
+  action refreshFeed:
     refresh feed
-  view
-    column
-      button press=blow testId="blow"
+  view:
+    column:
+      button press=blow testId="blow":
         text "Blow"
-      button press=bump testId="bump"
+      button press=bump testId="bump":
         text "Bump"
-      button press=refreshFeed testId="refresh"
+      button press=refreshFeed testId="refresh":
         text "Refresh"
       text `${n}` testId="n"
       text `${feed.length}` testId="count"
       text `${pending(feed)}` testId="pending"
       text `${failed(feed)}` testId="failed"
-      match failure(feed)
-        case some(f)
+      match failure(feed):
+        some(f):
           text f.code testId="error"
-        case none
+        none:
           text "" testId="error"
-      column testId="list"
-        for entry in feed key=entry.id
+      column testId="list":
+        for entry in feed key=entry.id:
           text entry.title testId=`row-${entry.id}`
 "#;
 
-const MUTATION: &str = r#"shape Note
-  id: string
-  title: string
+const MUTATION: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
 
-source notes() as shape Note[]
+source notes() -> Note[]:
   url "https://feed.example/notes"
 
-source rename(id: string, title: string) as shape Note
+source rename(id: string, title: string) -> Note:
   url "https://feed.example/notes/{id}"
   method "PATCH"
   body json
 
-component App
+component App:
   state landed = 0
   state divisor = 1
   resource list = notes() as shape Note[] else empty()
   mutation saved as shape Note queue refreshes list then follow
-  action follow
+  action follow:
     landed = landed + 1 / divisor
-  action lock
+  action lock:
     divisor = 0
-  action blow
+  action blow:
     landed = landed + 1 / 0
-  action bump
+  action bump:
     landed = landed + 1
-  action save
+  action save:
     send saved = rename("a", "Title")
-  action refreshList
+  action refreshList:
     refresh list
-  view
-    column
-      button press=blow testId="blow"
+  view:
+    column:
+      button press=blow testId="blow":
         text "Blow"
-      button press=bump testId="bump"
+      button press=bump testId="bump":
         text "Bump"
-      button press=lock testId="lock"
+      button press=lock testId="lock":
         text "Lock"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"
-      button press=refreshList testId="refresh"
+      button press=refreshList testId="refresh":
         text "Refresh"
       text `${landed}` testId="landed"
       text `${list.length}` testId="count"
       text `${pending(list)}` testId="pending"
       text `${failed(list)}` testId="failed"
-      match failure(list)
-        case some(f)
-          column
+      match failure(list):
+        some(f):
+          column:
             text f.code testId="error"
             text f.message testId="message"
-        case none
-          column
+        none:
+          column:
             text "" testId="error"
             text "" testId="message"
-      column testId="list"
-        for note in list key=note.id
+      column testId="list":
+        for note in list key=note.id:
           text note.title testId=`row-${note.id}`
       text `${pending(saved)}` testId="saved-pending"
-      match failure(saved)
-        case some(f)
-          column
+      match failure(saved):
+        some(f):
+          column:
             text f.code testId="saved-error"
             text f.message testId="saved-message"
-        case none
-          column
+        none:
+          column:
             text "" testId="saved-error"
             text "" testId="saved-message"
-      match saved
-        case some(note)
+      match saved:
+        some(note):
           text note.title testId="saved-value"
-        case none
+        none:
           text "Not saved" testId="saved-value"
 "#;
 

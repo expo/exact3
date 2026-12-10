@@ -84,7 +84,7 @@ fn reply_fixture() -> (CoreEngine, Reply) {
         }
     }
     let plan = contract::compile(
-        "shape Item\n  value: string\nsource read() as shape Item\n  url \"https://items.example/item\"\ncomponent App\n  resource item = read() as shape Item else empty()\n  state counter = 0\n  action increment\n    counter = counter + 1\n  view\n    column\n      text item.value\n      button press=increment testId=\"turn\"\n        text `${counter}`\n",
+        "type Item = {\n  value: string,\n}\nsource read() -> Item:\n  url \"https://items.example/item\"\ncomponent App:\n  resource item = read() as shape Item else empty()\n  state counter = 0\n  action increment:\n    counter = counter + 1\n  view:\n    column:\n      text item.value\n      button press=increment testId=\"turn\":\n        text `${counter}`\n",
     )
     .unwrap();
     let reply = Reply::Response {

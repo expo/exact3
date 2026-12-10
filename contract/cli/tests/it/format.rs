@@ -37,13 +37,13 @@ fn text(r: &Runner<NoData>, id: &str) -> String {
 
 #[test]
 fn a_date_input_s_day_key_has_a_label() {
-    let src = r#"fn label(day: string): string = formatDate(day, -420, "medium")
-component App
+    let src = r#"fn label(day: string) -> string = formatDate(day, -420, "medium")
+component App:
   state due = "2026-10-16"
-  action pick(day: string)
+  action pick(day: string):
     due = day
-  view
-    column
+  view:
+    column:
       input type="date" value=due change=pick aria-label="Due"
       text label(due) testId="due"
       text formatDate(due, 840, "iso") testId="key"
@@ -133,13 +133,13 @@ fn a_style_is_a_listed_literal() {
     );
     // A wrapper can't forward a style: its parameter is an expression.
     let e = contract::compile(
-        "fn day(t: number, s: string): string = formatDate(t, 0, s)\ncomponent A\n  view\n    text day(0, \"medium\")\n",
+        "fn day(t: number, s: string) -> string = formatDate(t, 0, s)\ncomponent A:\n  view:\n    text day(0, \"medium\")\n",
     )
     .unwrap_err();
     assert_eq!(e.id, "type-format-style", "{e}");
     // A wrapper that writes its own literal is fine.
     contract::compile(
-        "fn count(n: number): string = formatNumber(n, \"compact\")\ncomponent A\n  view\n    text count(3)\n",
+        "fn count(n: number) -> string = formatNumber(n, \"compact\")\ncomponent A:\n  view:\n    text count(3)\n",
     )
     .unwrap();
 }
@@ -152,15 +152,15 @@ fn the_roster_names_are_the_roster_s() {
     // `link-by-use` sees no roster call.
     for (src, shown) in [
         (
-            "fn formatDate(t: number): string = `day ${t}`\ncomponent A\n  view\n    text formatDate(3) testId=\"x\"\n",
+            "fn formatDate(t: number) -> string = `day ${t}`\ncomponent A:\n  view:\n    text formatDate(3) testId=\"x\"\n",
             "day 3",
         ),
         (
-            "fn indexOf(xs: string[], p: string): number = 7\ncomponent A\n  state s = [\"a\", \"b\"]\n  view\n    text `${indexOf(s, \"b\")}` testId=\"x\"\n",
+            "fn indexOf(xs: string[], p: string) -> number = 7\ncomponent A:\n  state s = [\"a\", \"b\"]\n  view:\n    text `${indexOf(s, \"b\")}` testId=\"x\"\n",
             "7",
         ),
         (
-            "fn t(key: string): string = `[${key}]`\ncomponent A\n  view\n    text t(\"hi\") testId=\"x\"\n",
+            "fn t(key: string) -> string = `[${key}]`\ncomponent A:\n  view:\n    text t(\"hi\") testId=\"x\"\n",
             "[hi]",
         ),
     ] {
@@ -290,7 +290,7 @@ fn money_is_format_decimal_and_a_measure_is_to_fixed() {
     assert_eq!(e.id, "type-literal-digits", "{e}");
     // A wrapper can't forward the digits: its parameter is an expression.
     let e = contract::compile(
-        "fn money(v: number, d: number): string = v.toFixed(d)\ncomponent A\n  view\n    text money(1, 2)\n",
+        "fn money(v: number, d: number) -> string = v.toFixed(d)\ncomponent A:\n  view:\n    text money(1, 2)\n",
     )
     .unwrap_err();
     assert_eq!(e.id, "type-literal-digits", "{e}");

@@ -130,7 +130,7 @@ fn two_shapes_with_the_same_fields_are_told_a_shape_is_its_name() {
     let dir = temp_dir("nominal");
     std::fs::write(
         dir.join("lib.contract"),
-        "shape PortRow\n  name: string\n  on: bool\n\ncomponent PortList\n  props\n    rows: PortRow[]\n  view\n    column\n      for r in rows key=r.name\n        text r.name\n",
+        "type PortRow = {\n  name: string,\n  on: bool,\n}\n\ncomponent PortList:\n  props:\n    rows: PortRow[]\n  view:\n    column:\n      for r in rows key=r.name:\n        text r.name\n",
     )
     .unwrap();
     let app = |shape: &str, uses: &str| {
@@ -138,7 +138,7 @@ fn two_shapes_with_the_same_fields_are_told_a_shape_is_its_name() {
     };
     std::fs::write(
         dir.join("app.contract"),
-        app("shape Port\n  name: string\n  on: bool\n\n", ""),
+        app("type Port = {\n  name: string,\n  on: bool,\n}\n\n", ""),
     )
     .unwrap();
     let e = contract::compile_path(&dir.join("app.contract")).unwrap_err();
@@ -259,12 +259,12 @@ fn two_files_of_the_same_names_load_together_and_each_reads_its_own() {
     let dir = temp_dir("same-names");
     std::fs::write(
         dir.join("ui.contract"),
-        "shape Item\n  n: number\nfn clamp(x: number): number = x + 100\nstyle Pad\n  padding-top=10\nkeyframes pulse\n  to opacity=0\ncomponent Card\n  view\n    column testId=\"ui-card\" class=Pad width=clamp(Item(n=1).n) animation=\"pulse 1s\"\ncomponent Button\n  view\n    Card()\n",
+        "type Item = {\n  n: number,\n}\nfn clamp(x: number) -> number = x + 100\nstyle Pad:\n  padding-top=10\nkeyframes pulse:\n  to opacity=0\ncomponent Card:\n  view:\n    column testId=\"ui-card\" class=Pad width=clamp(Item(n=1).n) animation=\"pulse 1s\"\ncomponent Button:\n  view:\n    Card()\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("app.contract"),
-        "use Button from \"./ui.contract\"\nshape Item\n  s: string\nfn clamp(x: number): number = x + 1\nstyle Pad\n  padding-top=20\nkeyframes pulse\n  to opacity=1\ncomponent App\n  view\n    column\n      Button()\n      Card()\ncomponent Card\n  view\n    column testId=\"app-card\" class=Pad width=clamp(1) animation=`pulse ${Item(s=\"x\").s.length}s`\n",
+        "use Button from \"./ui.contract\"\ntype Item = {\n  s: string,\n}\nfn clamp(x: number) -> number = x + 1\nstyle Pad:\n  padding-top=20\nkeyframes pulse:\n  to opacity=1\ncomponent App:\n  view:\n    column:\n      Button()\n      Card()\ncomponent Card:\n  view:\n    column testId=\"app-card\" class=Pad width=clamp(1) animation=`pulse ${Item(s=\"x\").s.length}s`\n",
     )
     .unwrap();
     let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
@@ -339,7 +339,7 @@ fn the_missing_use_lines_are_named_and_written() {
     write("icons.contract", "component Icon\n  view\n    text \"i\"\n");
     write(
         "shapes.contract",
-        "shape Row\n  id: string\nfn twice(n: number): number = n * 2\nstyle Muted\n  opacity=0.5\nkeyframes rise\n  from opacity=0\n  to opacity=1\n",
+        "type Row = {\n  id: string,\n}\nfn twice(n: number) -> number = n * 2\nstyle Muted:\n  opacity=0.5\nkeyframes rise:\n  from opacity=0\n  to opacity=1\n",
     );
     write(
         "ui.contract",
@@ -409,7 +409,7 @@ fn the_missing_use_lines_are_named_and_written() {
         "app.contract",
         "use Spare from \"./spare.contract\"\nuse Card from \"./ui.contract\"\ncomponent App\n  view\n    column\n      Card(row=Row(id=\"a\"))\n      Icon()\n      text `${twice__shapes(1)}`\n",
     );
-    write("spare.contract", "use Icon from \"./more.contract\"\nfn twice(n: number): number = n\ncomponent Spare\n  view\n    Icon()\n");
+    write("spare.contract", "use Icon from \"./more.contract\"\nfn twice(n: number) -> number = n\ncomponent Spare:\n  view:\n    Icon()\n");
     let (written, refused) = contract::fix_uses(&root).unwrap();
     assert_eq!(written.len(), 1, "Row still is: {written:?}");
     let left = &refused[0].message;
@@ -433,7 +433,7 @@ fn the_missing_use_lines_are_named_and_written() {
 fn a_root_that_names_no_file_has_its_lines_written() {
     let dir = temp_dir("unnamed");
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
-    write("model.contract", "shape Pattern\n  name: string\n");
+    write("model.contract", "type Pattern = {\n  name: string,\n}\n");
     write(
         "ui.contract",
         "component Row\n  props\n    p: Pattern\n  view\n    text p.name\n",

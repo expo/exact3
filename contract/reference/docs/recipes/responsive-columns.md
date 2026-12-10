@@ -4,10 +4,11 @@ Columns side by side when wide, stacked on a phone, and a title and button that
 restack at the largest text size: flex items that wrap at a minimum width, as in CSS.
 
 ```contract
-shape Task
-  id: string
-  title: string
-  column: string
+type Task = {
+  id: string,
+  title: string,
+  column: string,
+}
 
 component Board
   state tasks = [Task(id="1", title="Write the brief", column="todo"), Task(id="2", title="Review the plan", column="doing")]
@@ -54,7 +55,7 @@ refused. Put one `intersect=` marker after the columns, inside their scroller:
 component Feed
   state cards = [0, 1, 2]
   action loadMore(entry: IntersectionObserverEntry)
-    if entry.isIntersecting and cards.length < 12
+    if entry.isIntersecting && cards.length < 12
       let next = cards.length
       cards = cards.concat([next, next + 1, next + 2])
   view

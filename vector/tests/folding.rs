@@ -35,7 +35,7 @@ fn runtime(condition: &str, functions: &str) -> Result<(), String> {
 }
 #[test]
 fn folded_string_results_match_the_engines_size_boundary() {
-    let functions = "fn double(x: string): string = x + x\nfn grow(x: string): string = x + x + \"x\"\nfn surround(x: string): string = `x${x}`\n";
+    let functions = "fn double(x: string) -> string = x + x\nfn grow(x: string) -> string = x + x + \"x\"\nfn surround(x: string) -> string = `x${x}`\n";
     let nested = |name, count| (0..count).fold("\"x\"".to_owned(), |s, _| format!("{name}({s})"));
     let small = nested("double", 16);
     let almost = nested("grow", 25); // 2^26 - 1 UTF-8 bytes.
@@ -77,7 +77,7 @@ fn folder_declines_strings_past_its_bound_and_short_circuits_like_runtime() {
         doubled = format!("double({doubled})");
     }
     let huge = format!("{doubled} == \"\"");
-    let functions = "fn double(x: string): string = x + x\n";
+    let functions = "fn double(x: string) -> string = x + x\n";
     let plan = contract::compile(&source(&huge, functions, false)).unwrap();
     assert!(!plan.regions.is_empty(), "a constant beyond the fold budget stays a region");
     assert!(exact_vector::bake(&plan).is_err());
@@ -114,7 +114,7 @@ fn generated_folded_conditions_equal_the_state_backed_engine() {
     let mut counts = Vec::new();
     for (family, floor, cases) in &families {
         let accepted =
-            cases.iter().filter(|condition| agrees(condition, "fn double(x: number): number = x + x\n")).count();
+            cases.iter().filter(|condition| agrees(condition, "fn double(x: number) -> number = x + x\n")).count();
         counts.push((family.as_str(), accepted, *floor));
         eprintln!("{family}: accepted {accepted} of {}, floor {floor}", cases.len());
     }
@@ -156,8 +156,8 @@ fn over_budget_conditions() -> Vec<(String, String, &'static str)> {
     for _ in 0..27 {
         bytes = format!("double({bytes})");
     }
-    let mut visits = "fn visit0(b: bool): bool = b\n".to_owned();
-    let mut depth = "fn deep0(): bool = true\n".to_owned();
+    let mut visits = "fn visit0(b: bool) -> bool = b\n".to_owned();
+    let mut depth = "fn deep0() -> bool = true\n".to_owned();
     for n in 1..=16 {
         let previous = n - 1;
         if n <= 11 {
@@ -166,7 +166,7 @@ fn over_budget_conditions() -> Vec<(String, String, &'static str)> {
         depth += &format!("fn deep{n}(): bool = deep{previous}()\n");
     }
     vec![
-        (format!("{bytes} != \"\""), "fn double(x: string): string = x + x\n".into(), "bytes"),
+        (format!("{bytes} != \"\""), "fn double(x: string) -> string = x + x\n".into(), "bytes"),
         ("visit11(true)".into(), visits, "visits"),
         ("deep16()".into(), depth, "depth"),
     ]

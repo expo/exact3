@@ -7,14 +7,14 @@ count, or a value in a unit (`step=50` ml). A typed amount is `inputmode` alone,
 The field holds raw text; a derive parses it.
 
 ```contract
-fn amount(s: string): number = match parseNumber(s) { case some(n) => n, case none => -1 }
+fn amount(s: string) -> number = match parseNumber(s) { case some(n) => n, case none => -1 }
 
 component Split
   state billText = ""
   state people = 2
   state peopleText = "2"
   derive bill = amount(billText)
-  derive billError = billText != "" and bill < 0 ? "Enter an amount, like 42.50." : ""
+  derive billError = billText != "" && bill < 0 ? "Enter an amount, like 42.50." : ""
   action editBill(v: string)
     billText = v
   action editPeople(v: string)

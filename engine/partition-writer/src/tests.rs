@@ -24,33 +24,38 @@ use std::sync::{Arc, Mutex};
 pub const APP: &str = "dev.exact.notes";
 pub const NAME: &str = "notes";
 /// `contract/corpus/origin-collection.contract` with test identities on its controls.
-pub const NOTES: &str = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+pub const NOTES: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state draft = ""
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     draft = v
-  action add
+  action add:
     write notes.add(Note(title=draft))
-  action save(n: Note)
+  action save(n: Note):
     write notes.put(Note(id=n.id, title=draft))
-  action remove(k: string)
+  action remove(k: string):
     write notes.remove(k)
-  view
-    column
+  view:
+    column:
       input value=draft input=typeTitle aria-label="New or replacement title" testId="draft"
       button "Add note" press=add testId="add"
-      if failed(notes)
+      if failed(notes):
         text "Notes are unavailable." role="status"
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48 testId=`row-${n.id}`
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48 testId=`row-${n.id}`:
             text n.title
-            button "Save edit" press=save(n) aria-label=`Replace title of ${n.title}` testId=`save-${n.title}`
-            button "Remove" press=remove(n.id) aria-label=`Remove ${n.title}` testId=`remove-${n.title}`
+            button "Save edit" press=save(n)
+              aria-label=`Replace title of ${n.title}`
+              testId=`save-${n.title}`
+            button "Remove" press=remove(n.id)
+              aria-label=`Remove ${n.title}`
+              testId=`remove-${n.title}`
 "#;
 
 pub const VIEWPORT: Viewport = Viewport {

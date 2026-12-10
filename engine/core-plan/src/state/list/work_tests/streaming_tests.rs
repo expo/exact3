@@ -2,24 +2,25 @@ use super::*;
 
 #[test]
 fn streaming_chat_list_10k_rows_measures_one_dirty_row_with_zero_whole_invalidations() {
-    const CHAT_DOC: &str = r#"shape Msg
-  id: number
-  body: string
-  has_widget: bool
-component App
+    const CHAT_DOC: &str = r#"type Msg = {
+  id: number,
+  body: string,
+  has_widget: bool,
+}
+component App:
   state messages: Msg[] = []
   state stream_tail = ""
-  action set_messages(m: Msg[])
+  action set_messages(m: Msg[]):
     messages = m
-  action append_token(tok: string)
+  action append_token(tok: string):
     stream_tail = tok
-  view
-    list listStyle="none" virtualized=true scrollFollowEnd=true estimated-item-height=24 height=96 width=160 testId="chat"
-      for m in messages key=m.id
-        view testId=`msg-${m.id}`
-          if m.has_widget
+  view:
+    list listStyle="none" virtualized=true scrollFollowEnd=true estimated-item-height=24 height=96 width=160 testId="chat":
+      for m in messages key=m.id:
+        view testId=`msg-${m.id}`:
+          if m.has_widget:
             text stream_tail height=24
-          else
+          else:
             text m.body height=24
 "#;
     let p = Plan::decode(&contract::compile(CHAT_DOC).unwrap().encode()).unwrap();

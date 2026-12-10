@@ -462,7 +462,7 @@ fn formatted_time_keeps_a_named_clock_refusal() {
 fn native_separator_live_css_keeps_authored_values() {
     publish(
         "elements-live",
-        "component App\n  state thick = false\n  action toggle\n    thick = not thick\n  view\n    column\n      hr border-top-width=(thick ? 3 : 1) testId=\"separator\"\n      input submit=toggle aria-label=\"Toggle\"\n",
+        "component App:\n  state thick = false\n  action toggle:\n    thick = !thick\n  view:\n    column:\n      hr border-top-width=(thick ? 3 : 1) testId=\"separator\"\n      input submit=toggle aria-label=\"Toggle\"\n",
         true,
     );
 }

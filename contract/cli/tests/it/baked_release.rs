@@ -8,27 +8,29 @@ use crate::exact_runner::{DataError, DataSource, Items, Runner, Value};
 use exact_kernel::{Kernel, PropId};
 
 const SRC: &str = r#"
-shape Row
-  id: string
-  text: string
-shape Feed
-  rows: Row[]
+type Row = {
+  id: string,
+  text: string,
+}
+type Feed = {
+  rows: Row[],
+}
 
-component App
+component App:
   state peek = false
   resource initial = feed() as shape Feed
   mutation changed as shape Feed
   derive feed = match changed { case some(m) => m, case none => initial }
   derive baked = peek ? initial.rows.length : 0
-  action edit
+  action edit:
     send changed = edit()
-  action look
+  action look:
     peek = true
 
-  view
-    column
+  view:
+    column:
       text `${baked}` testId="baked"
-      for r in feed.rows key=r.id
+      for r in feed.rows key=r.id:
         text r.text
 "#;
 
@@ -194,7 +196,7 @@ fn a_source_that_reads_storage_at_bake_is_told_to_catch_it() {
             ))
         }
     }
-    let src = "shape Task\n  id: string\ncomponent App\n  resource tasks = loadTasks() as shape Task[]\n  view\n    text \"a\"\n";
+    let src = "type Task = {\n  id: string,\n}\ncomponent App:\n  resource tasks = loadTasks() as shape Task[]\n  view:\n    text \"a\"\n";
     let error = contract::bake(contract::compile(src).unwrap(), NoStorage).unwrap_err();
     let message = error.to_string();
     assert!(

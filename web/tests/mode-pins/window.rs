@@ -123,20 +123,20 @@ fn window_mode_script_bytes() {
     );
 }
 
-const WINDOW_LIFECYCLE: &str = r#"component App
+const WINDOW_LIFECYCLE: &str = r#"component App:
   state shown = false
-  action change
+  action change:
     setMode("density", "roomy")
-  action mount
-    shown = not shown
-  view
-    column gap="space" testId="reader"
+  action mount:
+    shown = !shown
+  view:
+    column gap="space" testId="reader":
       button "Change" press=change testId="change"
       button "Mount" press=mount testId="mount"
-      if shown
+      if shown:
         column gap="space" testId="late-branch"
-      for item in (shown ? ["Late"] : []) key=item
-        column gap="space" testId="late-row"
+      for item in (shown ? ["Late"] : []) key=item:
+        column gap="space" testId="late-row":
           text item
 "#;
 
@@ -181,23 +181,23 @@ fn window_lifecycle_publications() {
     }
 }
 
-const WINDOW_BATCH: &str = r#"component App
+const WINDOW_BATCH: &str = r#"component App:
   state on = false
-  action twice
+  action twice:
     setMode("density", "roomy")
     setMode("tone", "strong")
-  action both
+  action both:
     setMode("density", "compact")
-    on = not on
-  action unchanged
+    on = !on
+  action unchanged:
     setMode("density", "roomy")
     setMode("density", "compact")
-  view
-    column gap="space" testId="reader"
+  view:
+    column gap="space" testId="reader":
       button "Twice" press=twice testId="twice"
       button "Both" press=both testId="both"
       button "Unchanged" press=unchanged testId="unchanged"
-      column -exact-mode=(on ? "density=roomy" : "density=compact") gap="space" testId="boundary"
+      column -exact-mode=(on ? "density=roomy" : "density=compact") gap="space" testId="boundary":
         column -exact-mode="density=compact" gap="space" testId="child"
 "#;
 
@@ -221,34 +221,34 @@ fn window_batch_publications() {
     }
 }
 
-const WINDOW_REFUSALS: &str = r#"component App
+const WINDOW_REFUSALS: &str = r#"component App:
   state count = 0
   state zero = 0
   state unknown = "unknown"
   state shown = true
-  action accept
+  action accept:
     setMode("density", "roomy")
-  action reset
+  action reset:
     setMode("density", "compact")
-  action badAxis
+  action badAxis:
     count = count + 1
     setMode("density", "compact")
     setMode(unknown, "compact")
-  action badValue
+  action badValue:
     count = count + 1
     setMode("density", "compact")
     setMode("density", unknown)
-  action badFirst
+  action badFirst:
     setMode(unknown, "roomy")
     count = count + 1
     setMode("density", "compact")
-  action refuse
+  action refuse:
     setMode("density", "compact")
     count = count / zero
-  action remove
-    shown = not shown
-  view
-    column gap="space" testId="reader"
+  action remove:
+    shown = !shown
+  view:
+    column gap="space" testId="reader":
       button "Accept" press=accept testId="accept"
       button "Reset" press=reset testId="reset"
       button "Bad axis" press=badAxis testId="bad-axis"
@@ -257,7 +257,7 @@ const WINDOW_REFUSALS: &str = r#"component App
       button "Refuse" press=refuse testId="refuse"
       button "Remove" press=remove testId="remove"
       text `${count}` testId="count"
-      if shown
+      if shown:
         column -exact-mode="tone=strong" gap="space" testId="removable"
 "#;
 
@@ -551,7 +551,7 @@ fn window_effect_publications() {
     let app = temp.path().join("app");
     for (effect, prelude, declarations, value) in [
         ("clock", "", "  state count = 0\n  action tick\n    count = count + 1\n  task once when armed\n    after(50, tick)\n", "${count}"),
-        ("delivery", "shape Answer\n  title: string\nsource read() as shape Answer\n  url \"https://mode.example/read\"\n", "  resource answer = read() when armed as shape Answer else empty()\n", "${answer.title}"),
+        ("delivery", "type Answer = {\n  title: string,\n}\nsource read() -> Answer:\n  url \"https://mode.example/read\"\n", "  resource answer = read() when armed as shape Answer else empty()\n", "${answer.title}"),
     ] {
         fixture(&app, &format!("{prelude}component App\n  state armed = false\n  action flip\n    setMode(\"density\", \"roomy\")\n    armed = true\n{declarations}  view\n    column gap=\"space\" testId=\"reader\"\n{FLIP}      text `{value}` testId=\"effect\"\n"));
         for dev in [false, true] {
@@ -592,22 +592,23 @@ fn window_order_publications() {
         r#"input aria-label="Focus" focus=tone testId="focus""#,
         1,
     );
-    let registry = r#"shape Window
-  width: number
-component App
+    let registry = r#"type Window = {
+  width: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
   state shown = true
-  action flip
-    shown = not shown
+  action flip:
+    shown = !shown
     setMode("density", "roomy")
     showModal("notice")
-  view
-    column gap="space" testId="reader"
+  view:
+    column gap="space" testId="reader":
       button "Dialog" press=flip testId="flip"
-      dialog id="notice" popover="manual" background-color="transparent" testId="dialog"
+      dialog id="notice" popover="manual" background-color="transparent" testId="dialog":
         text "Notice"
       text `${viewport.width}`
-      if shown
+      if shown:
         column -exact-mode="tone=strong" gap="space" testId="pin"
 "#;
     let focusout = r#"component App

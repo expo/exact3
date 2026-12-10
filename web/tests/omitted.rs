@@ -172,7 +172,7 @@ fn publication_fixtures_without_omissions() {
         )
         .unwrap();
         let mut source = String::from(
-            "component App\n  state shown = false\n  action toggle\n    shown = not shown\n  view\n    column\n      button press=toggle testId=\"toggle\"\n        text \"Toggle\"\n      if shown\n        select value=\"one\" testId=\"child\" aria-label=\"Choice\"\n          option \"One\" value=\"one\"\n",
+            "component App:\n  state shown = false\n  action toggle:\n    shown = !shown\n  view:\n    column:\n      button press=toggle testId=\"toggle\":\n        text \"Toggle\"\n      if shown:\n        select value=\"one\" testId=\"child\" aria-label=\"Choice\":\n          option \"One\" value=\"one\"\n",
         );
         for i in 0..count {
             source.push_str(&format!("      text \"Retained {i}\"\n"));

@@ -4,12 +4,13 @@ Gate the resource on execution eligibility, so hiding a desktop window keeps
 its socket while a host's freeze transition releases it in the same commit.
 
 ```contract
-shape Page
-  frozen: bool
+type Page = {
+  frozen: bool,
+}
 
 component App
   resource page = exactPage() as shape Page
-  resource feed = events() when not page.frozen as shape string else empty()
+  resource feed = events() when !page.frozen as shape string else empty()
   view
     text feed testId="feed"
 ```

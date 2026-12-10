@@ -320,17 +320,17 @@ fn canvas_standalone_simulator_links_its_clock_and_key_reader() -> Result<()> {
         .map_err(|error| error.to_string())?;
     fs::write(
         &source,
-        r##"component App
+        r##"component App:
   state presses = 0
   state ticked = false
-  action readKey(key: string)
+  action readKey(key: string):
     presses = presses + 1
-  action tick
+  action tick:
     ticked = true
-  task timer when not ticked
+  task timer when !ticked:
     after(300, tick)
-  view
-    column
+  view:
+    column:
       input keydown=readKey aria-label="Keyboard" width=160 height=32
       canvas surface=rectangle(36, "#d02020") width=160 height=32
 "##,

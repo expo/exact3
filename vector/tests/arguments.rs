@@ -484,7 +484,7 @@ fn combinations_keep_instance_paint_rows(decoders: &[std::path::PathBuf]) {
 
 #[test]
 fn unknown_conditions_are_distinct_from_named_budget_limits_and_runtime_reads() {
-    let mut calls = "fn f0(): bool = true\n".to_string();
+    let mut calls = "fn f0() -> bool = true\n".to_string();
     for i in 1..=17 {
         calls += &format!("fn f{i}(): bool = f{}()\n", i - 1);
     }

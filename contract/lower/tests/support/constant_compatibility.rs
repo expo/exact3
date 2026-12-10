@@ -5,10 +5,10 @@ mod main_constant;
 
 #[test]
 fn constant_matches_the_keyframe_oracle() {
-    let functions = "fn double(x: number): number = x + x\n\
-                     fn twice(x: string): string = x + x\n\
-                     fn opacityFor(x: string): number = x != \"\" ? 1 : 0\n\
-                     fn fade(b: bool): number = b ? 1 : 0\n";
+    let functions = "fn double(x: number) -> number = x + x\n\
+                     fn twice(x: string) -> string = x + x\n\
+                     fn opacityFor(x: string) -> number = x != \"\" ? 1 : 0\n\
+                     fn fade(b: bool) -> number = b ? 1 : 0\n";
     let mut cases = Vec::new();
     for expression in fold_cases::families()
         .into_iter()
@@ -24,7 +24,7 @@ fn constant_matches_the_keyframe_oracle() {
         cases.push(format!("opacityFor({doubled})"));
         doubled = format!("twice({doubled})");
     }
-    cases.extend(["fade(true or 123)".into(), "fade(false and 123)".into()]);
+    cases.extend(["fade(true || 123)".into(), "fade(false && 123)".into()]);
     assert!(cases.len() >= 1_960, "generated only {} cases", cases.len());
     let mut mismatches = Vec::new();
     for expression in &cases {

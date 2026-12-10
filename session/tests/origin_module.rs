@@ -19,28 +19,29 @@ use std::{
 use support::Scratch;
 
 const SOURCE: &str = r#"
-shape Note
-  id: string
-  title: string
+type Note = {
+  id: string,
+  title: string,
+}
 
-collection notes: Note key id origin
+collection notes: Note key id origin:
   order (id)
 
-component Notes
+component Notes:
   resource label = heading() as shape string else empty()
-  action save
+  action save:
     write saved = notes.put(Note(id="first", title=label))
-  view
-    column
+  view:
+    column:
       text label testId="heading"
-      if failed(label)
+      if failed(label):
         text "Module failed" testId="module-failed"
-      if current(notes)
+      if current(notes):
         button "Save" press=save testId="save"
-      if pending(saved)
+      if pending(saved):
         text "Saving" testId="saving"
-      list virtualized=true height=192 estimated-item-height=48 testId="notes"
-        for n in notes
+      list virtualized=true height=192 estimated-item-height=48 testId="notes":
+        for n in notes:
           text n.title height=48
 "#;
 
@@ -279,17 +280,18 @@ const READY: &str = "component Ready\n  view\n    text \"Ready\" testId=\"ready\
 
 #[test]
 fn declared_only_plans_do_not_start_the_module_factory() {
-    let collection = r#"shape Note
-  id: string
-collection notes: Note key id origin
+    let collection = r#"type Note = {
+  id: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Ready
-  view
-    column
-      if current(notes)
+component Ready:
+  view:
+    column:
+      if current(notes):
         text "Ready" testId="ready"
-      list virtualized=true height=192 estimated-item-height=48
-        for note in notes
+      list virtualized=true height=192 estimated-item-height=48:
+        for note in notes:
           text note.id height=48
 "#;
     for (name, source) in [("plain", READY), ("collection", collection)] {
@@ -610,20 +612,21 @@ fn the_public_launcher_answers_an_app_module_call_and_saves_it_in_a_collection()
 #[test]
 fn a_collection_without_app_ts_opens_through_the_public_launcher() {
     let scratch = Scratch::new("process-origin");
-    let source = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+    let source = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
-  action save
+component Notes:
+  action save:
     write saved = notes.put(Note(id="first", title="Saved"))
-  view
-    column
-      if current(notes)
+  view:
+    column:
+      if current(notes):
         button "Save" press=save testId="save"
-      list virtualized=true height=192 estimated-item-height=48 testId="notes"
-        for n in notes
+      list virtualized=true height=192 estimated-item-height=48 testId="notes":
+        for n in notes:
           text n.title height=48
 "#;
     let app = fixture(&scratch.0, source);

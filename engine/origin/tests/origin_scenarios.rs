@@ -361,51 +361,52 @@ fn a_window_kept_in_place_equals_a_cold_open_of_the_same_rows() {
 
 #[test]
 fn route_arm_collection_window_survives_leave_reenter_and_second_stacked_instance() {
-    let source = r#"routes nav
-  tab list "/"
+    let source = r#"routes nav:
+  tab list "/":
     note "/notes/:id"
   tab settings "/settings"
-shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state draft = ""
-  action typeDraft(v: string)
+  action typeDraft(v: string):
     draft = v
-  action add
+  action add:
     write notes.add(Note(title=draft))
-  action openNote(id: string)
+  action openNote(id: string):
     nav = push(nav, path("note", id))
-  action goBack
+  action goBack:
     nav = back(nav)
-  action goAway
+  action goAway:
     nav = open(nav, path("settings"))
-  action goList
+  action goList:
     nav = open(nav, path("list"))
-  action pushList
+  action pushList:
     nav = push(nav, path("list"))
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        if e.name == "list"
-          column navigationKey=`${e.id}` testId=`list-arm-${e.id}`
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "list":
+          column navigationKey=`${e.id}` testId=`list-arm-${e.id}`:
             input value=draft input=typeDraft aria-label="Title" testId=`draft-${e.id}`
             button "Add" press=add testId=`add-${e.id}`
             button "Open" press=openNote("r00000000") testId=`open-${e.id}`
             button "Away" press=goAway testId=`away-${e.id}`
-            list virtualized=true height=384 estimated-item-height=48 testId=`notes-list-${e.id}`
-              for n in notes
-                row height=48 testId=`row-${e.id}-${n.id}`
+            list virtualized=true height=384 estimated-item-height=48 testId=`notes-list-${e.id}`:
+              for n in notes:
+                row height=48 testId=`row-${e.id}-${n.id}`:
                   text n.title
-        if e.name == "note"
-          column navigationKey=`${e.id}` testId="note-arm"
+        if e.name == "note":
+          column navigationKey=`${e.id}` testId="note-arm":
             text e.params.id testId="note-id"
             button "Back" press=goBack testId="back"
             button "Push list" press=pushList testId="push-list"
-        if e.name == "settings"
-          column navigationKey=`${e.id}` testId="settings-arm"
+        if e.name == "settings":
+          column navigationKey=`${e.id}` testId="settings-arm":
             button "Home" press=goList testId="go-list"
 "#;
     let mut world = World::with_rows(source, counting(1), 2);
@@ -483,28 +484,29 @@ component Notes
 
 #[test]
 fn a_lifted_add_and_remove_leaves_the_parents_note_in_the_store() {
-    let source = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+    let source = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state added = Note(id="keep", title="")
-  action seed
+  action seed:
     write notes.put(Note(id="keep", title=""))
-  view
-    column
+  view:
+    column:
       button "Seed" press=seed testId="seed"
       Replace()
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.title
-component Replace
-  action replace
+component Replace:
+  action replace:
     write added = notes.add(Note(title="new"))
     write notes.remove(added.id)
-  view
+  view:
     button "Replace" press=replace testId="replace"
 "#;
     let mut world = opened(source, counting(1));
@@ -590,56 +592,57 @@ fn named_add_builds_a_write_result_value_only_when_read() {
 
 #[test]
 fn add_result_id_drives_same_turn_navigation_follow_up_write_and_rollback() {
-    let source = r#"routes nav
-  list "/"
+    let source = r#"routes nav:
+  list "/":
     note "/notes/:id"
   notfound
-shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state newTitle = ""
   state divisor = 1
   derive saving = pending(added)
   derive saveFailed = failed(added)
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     newTitle = v
-  action createNote
+  action createNote:
     let trimmed = newTitle.trim()
-    if trimmed != ""
+    if trimmed != "":
       write added = notes.add(Note(title=trimmed))
       newTitle = ""
       nav = push(nav, path("note", added.id))
-  action createAndPatch
+  action createAndPatch:
     write patched = notes.add(Note(title="initial"))
     write notes.set(patched.id, title="patched")
     nav = push(nav, path("note", patched.id))
-  action createThenRefuse
+  action createThenRefuse:
     write rolled = notes.add(Note(title="rolled-back"))
     nav = push(nav, path("note", rolled.id))
     divisor = 0
-  action goBack
+  action goBack:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for guard in [0] key=range(2 / divisor).length
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for guard in [0] key=range(2 / divisor).length:
         text ""
-      for e in stack(nav) key=e.id
-        if e.name == "list"
-          column navigationKey=`${e.id}` testId="list-arm"
+      for e in stack(nav) key=e.id:
+        if e.name == "list":
+          column navigationKey=`${e.id}` testId="list-arm":
             input value=newTitle input=typeTitle aria-label="Title" testId="new-title"
             button "Create" press=createNote testId="create"
             button "CreatePatch" press=createAndPatch testId="create-patch"
             button "Refuse" press=createThenRefuse testId="create-refuse"
             text saving ? "saving" : (saveFailed ? "failed" : "idle") testId="status"
-            list virtualized=true height=384 estimated-item-height=48 testId="notes-list"
-              for n in notes
-                row height=48 testId=`row-${n.id}`
+            list virtualized=true height=384 estimated-item-height=48 testId="notes-list":
+              for n in notes:
+                row height=48 testId=`row-${n.id}`:
                   text n.title
-        if e.name == "note"
-          column navigationKey=`${e.id}` testId="note-arm"
+        if e.name == "note":
+          column navigationKey=`${e.id}` testId="note-arm":
             text e.params.id testId="note-id"
             text saving ? "saving" : (saveFailed ? "failed" : "idle") testId="note-status"
             button "Back" press=goBack testId="back"

@@ -3,16 +3,17 @@ use exact_plan::{ActionsId, Plan, SlotsId, Value};
 
 #[test]
 fn typed_expression_and_parameter_reach_the_mounted_text() {
-    let source = r#"shape Label
-  name: string
+    let source = r#"type Label = {
+  name: string,
+}
 
-component App
+component App:
   state model = Label(name="first")
   state visible = true
   state label = "old"
-  action change(input: string)
+  action change(input: string):
     label = visible == true ? model.name + input : "hidden"
-  view
+  view:
     text label
 "#;
     let plan = contract::compile(source).unwrap();
@@ -56,10 +57,10 @@ fn changing_the_guard_switches_only_the_active_slot_subscription() {
 
 #[test]
 fn filtering_preserves_order_and_passes_the_original_index() {
-    let source = r#"component App
+    let source = r#"component App:
   state items = ["first", "skip", "last"]
-  derive kept = items.filter((item, index) => index != 1 and item != "skip")
-  view
+  derive kept = items.filter((item, index) => index != 1 && item != "skip")
+  view:
     text kept.join("|")
 "#;
     let p = contract::compile(source).unwrap();

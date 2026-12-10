@@ -299,35 +299,38 @@ fn keep_on_secret_source_admits_under_account_partition_and_refuses_non_account_
     )
     .unwrap();
     std::fs::write(dir.join("app.json"), &manifest).unwrap();
-    let account_app = r#"shape Note
-  id: string
-  title: string
+    let account_app = r#"type Note = {
+  id: string,
+  title: string,
+}
 
-shape Account
-  state: string
-  subject: string
-  error: string
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
 
-shape Profile
-  subject: string
+type Profile = {
+  subject: string,
+}
 
-source whoAmI() as shape Profile
+source whoAmI() -> Profile:
   url "http://127.0.0.1:8787/api/me"
   header "Authorization" "Bearer {secret:auth.access_token}"
 
-collection notes: Note key id origin
+collection notes: Note key id origin:
   order (id)
   partition account keep-sealed
 
-component Notebook
+component Notebook:
   resource account = exactAccount() as shape Account
   resource profile = whoAmI() when account.state == "signed-in" as shape Profile else empty(subject="") keep
-  view
-    column
+  view:
+    column:
       text profile.subject
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.title
 "#;
     let app_path = dir.join("app.contract");
@@ -344,35 +347,38 @@ component Notebook
 
     // W1 seed: passing `account.subject` as a request argument (not just the `when` gate) is
     // still refused because launch identity before network relies only on account_key + literals/router.
-    let arg_seed = r#"shape Note
-  id: string
-  title: string
+    let arg_seed = r#"type Note = {
+  id: string,
+  title: string,
+}
 
-shape Account
-  state: string
-  subject: string
-  error: string
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
 
-shape Profile
-  subject: string
+type Profile = {
+  subject: string,
+}
 
-source whoAmI(sub: string) as shape Profile
+source whoAmI(sub: string) -> Profile:
   url "http://127.0.0.1:8787/api/me/{sub}"
   header "Authorization" "Bearer {secret:auth.access_token}"
 
-collection notes: Note key id origin
+collection notes: Note key id origin:
   order (id)
   partition account keep-sealed
 
-component Notebook
+component Notebook:
   resource account = exactAccount() as shape Account
   resource profile = whoAmI(account.subject) when account.state == "signed-in" as shape Profile else empty(subject="") keep
-  view
-    column
+  view:
+    column:
       text profile.subject
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.title
 "#;
     std::fs::write(&app_path, arg_seed).unwrap();

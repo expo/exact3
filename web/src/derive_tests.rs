@@ -145,7 +145,7 @@ fn cache_leaves_distinguish_signed_zero_and_retain_nan() {
 #[test]
 #[ignore = "hourly: field paths and conservative reads keep their outcomes"]
 fn field_paths_and_conservative_reads_keep_their_outcomes() {
-    let prefix = "shape Inner\n  value: number\nshape Box\n  inner: Inner\n  other: number\n  items: number[]\ncomponent App\n  state box = Box(inner=Inner(value=1), other=9, items=[3,4])\n  state selected = true\n  state index = 0\n";
+    let prefix = "type Inner = {\n  value: number,\n}\ntype Box = {\n  inner: Inner,\n  other: number,\n  items: number[],\n}\ncomponent App:\n  state box = Box(inner=Inner(value=1), other=9, items=[3, 4])\n  state selected = true\n  state index = 0\n";
     for (body, expected, calls) in [
         ("box.inner.value", vec![1, 1, 2], 2),
         ("selected ? box.inner.value : box.other", vec![1, 1, 2], 3),

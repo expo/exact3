@@ -574,13 +574,13 @@ mod tests {
 
     #[test]
     fn until_met_after_then_continues_and_records_its_origin() {
-        let source = "shape Ack\n  ok: bool\ncomponent App\n  state screen = \"lock\"\n  state ticks = 0\n  mutation saved as shape Ack then open\n  action start\n    send saved = save()\n  action open\n    screen = \"home\"\n  action tick\n    ticks = ticks + 1\n  task later mount\n    after(100, tick)\n  view\n    button \"start\" testId=\"start\" press=start\ntest \"met\"\n  tap \"start\"\n  clock until state screen == \"home\" within 1000\n  expect state screen == \"home\"\n  expect state ticks == 0\n";
+        let source = "type Ack = {\n  ok: bool,\n}\ncomponent App:\n  state screen = \"lock\"\n  state ticks = 0\n  mutation saved as shape Ack then open\n  action start:\n    send saved = save()\n  action open:\n    screen = \"home\"\n  action tick:\n    ticks = ticks + 1\n  task later mount:\n    after(100, tick)\n  view:\n    button \"start\" testId=\"start\" press=start\ntest \"met\":\n  tap \"start\"\n  clock until state screen == \"home\" within 1000\n  expect state screen == \"home\"\n  expect state ticks == 0\n";
         let s = scripted("until", source, None).unwrap().remove(0);
         assert!(s.delivery.stopped.is_none());
         assert_eq!(s.delivery.until_met, 1);
         assert_eq!(s.delivery.taken, 4);
         assert_eq!(s.case.events.last(), Some(&Event::Land));
-        assert_eq!(s.delivery.events.last().unwrap().line, 19);
+        assert_eq!(s.delivery.events.last().unwrap().line, 20);
         crate::expectations(&s).unwrap();
         let text = std::fs::read_to_string(s.delivery.expansion.unwrap()).unwrap();
         assert!(text.ends_with("# clock until state screen == \"home\" within 1000\nland"));

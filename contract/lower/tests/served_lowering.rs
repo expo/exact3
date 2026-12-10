@@ -12,23 +12,23 @@ use exact_plan::{PlanError, TypeKind};
 mod format_digest;
 
 /// The served twin of the origin Notes: a product list whose rows come from `products()`.
-const PRODUCTS: &str = r#"shape Product
+const PRODUCTS: &str = r#"type Product = {
   id: number
-  title: string
-source products() as shape Product[]
+  title: string }
+source products() -> Product[]:
   url "https://products.example/items"
-collection items: Product key id from products()
+collection items: Product key id from products():
   order (id)
-component App
-  view
-    column
-      if failed(items)
+component App:
+  view:
+    column:
+      if failed(items):
         text "Products are unavailable." role="status"
-      if current(items)
+      if current(items):
         text "Ready" testId="ready"
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.id}`
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.id}`:
             text item.title
 "#;
 
@@ -145,7 +145,7 @@ fn refused_at(source: &str, id: &str, line: u32) -> Result<(), String> {
 }
 
 const ORDER: &str = "  order (id)\n";
-const VIEW: &str = "  view\n";
+const VIEW: &str = "  view:\n";
 
 #[test]
 fn the_declaration_is_admitted() {
@@ -156,8 +156,8 @@ fn the_declaration_is_admitted() {
 fn per_field_json_pointers_lower_and_refuse_invalid_paths() {
     let source = edited(&[
         (
-            "  title: string\n",
-            "  title: string\n  tag: option<string>\n",
+            "  title: string }\n",
+            "  title: string\n  tag: option<string> }\n",
         ),
         (
             ORDER,
@@ -196,7 +196,7 @@ fn per_field_json_pointers_lower_and_refuse_invalid_paths() {
     )]);
     assert_eq!(refused_at(&dup, "syntax-duplicate-declaration", 9), Ok(()));
     let prefix = edited(&[
-        ("  title: string\n", "  title: string\n  sub: string\n"),
+        ("  title: string }\n", "  title: string\n  sub: string }\n"),
         (
             ORDER,
             "  order (id)\n  title from \"/meta\"\n  sub from \"/meta/name\"\n",
@@ -242,8 +242,8 @@ fn paged_source(lines: &str) -> String {
 #[test]
 fn the_paged_source_example_lowers_in_a_collection() {
     let examples = format!(
-        "shape Item\n  id: number\n  title: string\n{}collection items: Item key id from get()\n  order (id)\n\
-component App\n  view\n    list virtualized=true height=384 estimated-item-height=48\n      for item in items\n        row height=48\n          text item.title\n",
+        "type Item = {{\n  id: number,\n  title: string,\n}}\n{}collection items: Item key id from get():\n  order (id)\n\
+component App\n  view:\n    list virtualized=true height=384 estimated-item-height=48\n      for item in items\n        row height=48\n          text item.title\n",
         contract_syntax::SourceForm::Paged.example(),
     );
     let LoweredPlan::Collection(_, envelope) = lower(&examples).unwrap() else {
@@ -627,7 +627,7 @@ fn paging_refusals_name_the_fix() {
         (URL, &format!("{URL}  next link\n")),
         (
             VIEW,
-            "  resource other = products() as shape Product[]\n  view\n",
+            "  resource other = products() as shape Product[]\n  view:\n",
         ),
     ]);
     let (id, _, message) = refusal(&resource).unwrap();
@@ -640,7 +640,7 @@ fn paging_refusals_name_the_fix() {
         assert!(message.contains("source"));
     }
     let mapped_next = edited(&[
-        ("  title: string\n", "  title: string\n  next: string\n"),
+        ("  title: string }\n", "  title: string\n  next: string }\n"),
         (ORDER, "  next from \"/later\"\n  order (id)\n"),
     ]);
     assert_eq!(refusal(&mapped_next), None);
@@ -773,11 +773,11 @@ fn an_app_function_cannot_capture_the_composite_key() {
         (ORDER, "  order (org, id)\n"),
     ]);
     let (bare, _) = selected(&source);
-    let component = "component App\n";
+    let component = "component App:\n";
     assert_eq!(source.matches(component).count(), 1);
     for shadow in [
-        "fn length(s: string): number = 0\n",
-        "fn toString(n: number): string = \"n\"\n",
+        "fn length(s: string) -> number = 0\n",
+        "fn toString(n: number) -> string = \"n\"\n",
     ] {
         let shadowed = source.replace(component, &format!("{shadow}{component}"));
         let (opened, _) = selected(&shadowed);
@@ -791,7 +791,7 @@ fn an_app_function_cannot_capture_the_composite_key() {
 
 #[test]
 fn refreshing_a_served_collection_is_refused_at_the_statement() {
-    let source = edited(&[(VIEW, "  action again\n    refresh items\n  view\n")]);
+    let source = edited(&[(VIEW, "  action again\n    refresh items\n  view:\n")]);
     assert_eq!(refused_at(&source, "lower-collection-refresh", 10), Ok(()));
 }
 
@@ -801,7 +801,7 @@ fn refreshing_a_served_collection_is_refused_at_the_statement() {
 fn a_mutation_refreshing_a_served_collection_is_refused_at_the_name() {
     let source = edited(&[(
         VIEW,
-        "  mutation saved as shape Product refreshes items\n  view\n",
+        "  mutation saved as shape Product refreshes items\n  view:\n",
     )]);
     assert_eq!(
         refused_at(&source, "type-refreshes-not-resource", 9),
@@ -821,7 +821,7 @@ fn a_key_that_is_optional_or_no_field_is_refused_at_the_key() {
 fn a_write_to_a_served_collection_is_refused_at_the_write() {
     let source = edited(&[(
         VIEW,
-        "  action add\n    write items.add(Product(title=\"x\"))\n  view\n",
+        "  action add\n    write items.add(Product(title=\"x\"))\n  view:\n",
     )]);
     assert_eq!(
         refused_at(&source, "lower-collection-served-write", 10),
@@ -833,7 +833,7 @@ fn a_write_to_a_served_collection_is_refused_at_the_write() {
 fn a_second_collection_or_an_origin_beside_it_is_refused_at_the_second() {
     let origin = edited(&[(
         ORDER,
-        "  order (id)\nshape Note\n  id: string\ncollection notes: Note key id origin\n  order (id)\n",
+        "  order (id)\ntype Note = {\n  id: string }\ncollection notes: Note key id origin:\n  order (id)\n",
     )]);
     assert_eq!(refused_at(&origin, "lower-collection-source", 10), Ok(()));
     let unknown = edited(&[("from products()", "from catalog()")]);
@@ -862,11 +862,14 @@ fn a_second_read_of_the_rows_is_refused_at_the_read() {
 
 #[test]
 fn a_nested_record_or_list_field_is_refused_at_the_field() {
-    let nested = edited(&[("  title: string\n", "  title: string\n  tags: string[]\n")]);
+    let nested = edited(&[(
+        "  title: string }\n",
+        "  title: string\n  tags: string[] }\n",
+    )]);
     assert_eq!(refused_at(&nested, "lower-collection-shape", 4), Ok(()));
     let record = edited(&[(
-        "  title: string\n",
-        "  title: string\n  price: Price\nshape Price\n  amount: number\n",
+        "  title: string }\n",
+        "  title: string\n  price: Price }\ntype Price = {\n  amount: number }\n",
     )]);
     assert_eq!(refused_at(&record, "lower-collection-shape", 4), Ok(()));
 }
@@ -882,13 +885,13 @@ fn the_formatter_keeps_a_served_declaration() {
 #[test]
 fn an_enum_or_id_field_is_refused_at_the_field() {
     let enumerated = edited(&[(
-        "  title: string\n",
-        "  title: string\n  mood: enum<\"calm\", \"loud\">\n",
+        "  title: string }\n",
+        "  title: string\n  mood: enum<\"calm\", \"loud\"> }\n",
     )]);
     assert_eq!(refused_at(&enumerated, "lower-collection-shape", 4), Ok(()));
     let id = edited(&[(
-        "  title: string\n",
-        "  title: string\n  owner: Id<Person>\nshape Person\n  id: string\n",
+        "  title: string }\n",
+        "  title: string\n  owner: Id<Person> }\ntype Person = {\n  id: string }\n",
     )]);
     assert_eq!(refused_at(&id, "lower-collection-shape", 4), Ok(()));
 }
@@ -902,7 +905,7 @@ fn seeded_admitted_form_fails_the_check() {
         ("  id: number\n", "  id: string\n"),
         (
             VIEW,
-            "  action add\n    write items.add(Product(title=\"x\"))\n  view\n",
+            "  action add\n    write items.add(Product(title=\"x\"))\n  view:\n",
         ),
     ]);
     assert_eq!(

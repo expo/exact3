@@ -219,7 +219,7 @@ component App
 /// its row, as on the web.
 #[test]
 fn order_moves_a_flex_item_and_a_bound_order_moves_it_again() {
-    let src = "component A\n  state rail = true\n  action flip\n    rail = not rail\n  view\n    row testId=\"row\" width=300\n      view testId=\"main\" width=200 height=10\n      view testId=\"rail\" width=100 height=10 order=(rail ? -1 : 0)\n      view testId=\"last\" width=0 height=10 order=1\n";
+    let src = "component A:\n  state rail = true\n  action flip:\n    rail = !rail\n  view:\n    row testId=\"row\" width=300:\n      view testId=\"main\" width=200 height=10\n      view testId=\"rail\" width=100 height=10 order=(rail ? -1 : 0)\n      view testId=\"last\" width=0 height=10 order=1\n";
     let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
     let mut r = Runner::boot(
         plan,
@@ -249,7 +249,7 @@ fn order_moves_a_flex_item_and_a_bound_order_moves_it_again() {
 /// background or a tint is the keyword, which each host paints in `color`.
 #[test]
 fn inherit_unset_and_currentcolor_are_csss() {
-    let src = "style Loud\n  color=\"#ff0000\"\ncomponent A\n  state on = false\n  action flip\n    on = not on\n  view\n    column color=\"#0000ff\"\n      text \"a\" testId=\"inherit\" class=Loud color=\"inherit\"\n      text \"b\" testId=\"bound\" color=(on ? \"unset\" : \"#00ff00\")\n      view testId=\"swatch\" background-color=\"currentcolor\"\n      image \"symbol:add\" testId=\"icon\" -exact-tint-color=\"currentColor\" alt=\"Add\"\n      input testId=\"field\" value=\"\" enterkeyhint=\"send\" aria-label=\"Field\"\n";
+    let src = "style Loud:\n  color=\"#ff0000\"\ncomponent A:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column color=\"#0000ff\":\n      text \"a\" testId=\"inherit\" class=Loud color=\"inherit\"\n      text \"b\" testId=\"bound\" color=(on ? \"unset\" : \"#00ff00\")\n      view testId=\"swatch\" background-color=\"currentcolor\"\n      image \"symbol:add\" testId=\"icon\" -exact-tint-color=\"currentColor\" alt=\"Add\"\n      input testId=\"field\" value=\"\" enterkeyhint=\"send\" aria-label=\"Field\"\n";
     let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
     let mut r = Runner::boot(
         plan,
@@ -397,17 +397,17 @@ fn a_node_knows_which_of_its_rows_its_author_wrote() {
         Appearance, BackgroundColor, BorderWidthTop, Display, FontSize, FontWeight, MarginBottom,
         MarginTop, MinHeight, PaddingTop, TextColor, TintColor, Width,
     };
-    let src = r##"style Loud
+    let src = r##"style Loud:
   color="#ff0000"
   padding=4
-style Quiet
+style Quiet:
   color="#888888"
-component A
+component A:
   state on = false
-  action flip
-    on = not on
-  view
-    column testId="page" color="#111111"
+  action flip:
+    on = !on
+  view:
+    column testId="page" color="#111111":
       text "own" testId="own" color="-exact-system-red"
       text "same" testId="same" color="#111111"
       text "inherits" testId="inherits"
@@ -416,29 +416,33 @@ component A
       text "choice" testId="choice" class=(on ? Loud : Quiet)
       text "Heading" testId="heading" role="heading" aria-level=1
       text "Sized" testId="sized" role="heading" font-size=20
-      text testId="para"
+      text testId="para":
         text "See "
         text "the docs" testId="link" href="https://example.com"
         text "in red" testId="link-red" href="https://example.com" color="#ff0000"
       hr testId="rule"
       hr testId="rule-red" color="#ff0000"
       textarea testId="editor" value="hi" markup="markdown" aria-label="Editor"
-      textarea testId="editor-none" value="hi" markup="markdown" appearance="none" aria-label="Editor none"
+      textarea testId="editor-none"
+        value="hi"
+        markup="markdown"
+        appearance="none"
+        aria-label="Editor none"
       row testId="row"
       view testId="bound" width=(on ? 10 : 20)
-      list listStyle="inset-grouped" testId="list"
-        section testId="section" margin-bottom=30
-          header testId="header"
+      list listStyle="inset-grouped" testId="list":
+        section testId="section" margin-bottom=30:
+          header testId="header":
             text "Head"
-          button press=flip testId="said" color="-exact-label"
+          button press=flip testId="said" color="-exact-label":
             text "Says the sheet's own colour"
-          button press=flip testId="unsaid"
+          button press=flip testId="unsaid":
             text "Says nothing"
-          button press=flip disabled=true testId="off"
+          button press=flip disabled=true testId="off":
             image "symbol:sf/star" testId="icon"
             text "Off"
             image "symbol:checkmark" testId="check"
-          row
+          row:
             image "symbol:sf/star" -exact-tint-color="AccentColor" testId="tinted"
             text "Tinted"
 "##;
@@ -772,17 +776,32 @@ component App
 
 #[test]
 fn logical_insets_follow_the_positioned_nodes_inherited_direction_after_mount() {
-    let src = r#"component App
+    let src = r#"component App:
   state flip = false
-  action reverse
-    flip = not flip
-  view
-    view direction=(flip ? "rtl" : "ltr") width=160
-      view testId="outer" position="relative" height=50
-        view testId="badge" position="absolute" inset-block-start=3 inset-inline-end="10%" width=20 height=10
-      view testId="inner" direction=(flip ? "ltr" : "rtl") position="relative" height=50
-        view testId="other" position="absolute" inset-block-end=7 inset-inline-start=-4 width=20 height=10
-        view testId="sticky" position="sticky" inset-block-end=2 inset-inline-start=6 width=20 height=10
+  action reverse:
+    flip = !flip
+  view:
+    view direction=(flip ? "rtl" : "ltr") width=160:
+      view testId="outer" position="relative" height=50:
+        view testId="badge"
+          position="absolute"
+          inset-block-start=3
+          inset-inline-end="10%"
+          width=20
+          height=10
+      view testId="inner" direction=(flip ? "ltr" : "rtl") position="relative" height=50:
+        view testId="other"
+          position="absolute"
+          inset-block-end=7
+          inset-inline-start=-4
+          width=20
+          height=10
+        view testId="sticky"
+          position="sticky"
+          inset-block-end=2
+          inset-inline-start=6
+          width=20
+          height=10
 "#;
     let plan = contract::compile(src).unwrap();
     let mut runner = Runner::boot(
@@ -888,22 +907,24 @@ fn logical_insets_size_scrollports_and_empty_press_targets() {
 #[test]
 fn content_visibility_and_contain_intrinsic_height_lower_admitted_values() {
     use exact_kernel::{ContentVisibility, Dimension, StyleId};
-    let source = r#"style FastRow
+    let source = r#"style FastRow:
   content-visibility="auto"
   contain-intrinsic-height="auto 36px"
 
-component App
+component App:
   state active = true
-  action flip
-    active = not active
-  view
-    column
+  action flip:
+    active = !active
+  view:
+    column:
       view testId="cv-visible" content-visibility="visible" contain-intrinsic-height="none"
       view testId="cv-auto" class=FastRow
       view testId="cih-zero" contain-intrinsic-height="auto 0px"
       view testId="cih-frac" contain-intrinsic-height="auto 36.5px"
       view testId="cv-unset" content-visibility="unset" contain-intrinsic-height="unset"
-      view testId="bound" content-visibility=(active ? "auto" : "visible") contain-intrinsic-height=(active ? "auto 48px" : "none")
+      view testId="bound"
+        content-visibility=(active ? "auto" : "visible")
+        contain-intrinsic-height=(active ? "auto 48px" : "none")
 "#;
     let plan = contract::compile(source).unwrap();
     let mut r = Runner::boot(

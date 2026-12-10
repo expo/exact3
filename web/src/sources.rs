@@ -1096,7 +1096,7 @@ mod viewport_tests {
     use super::*;
     #[test]
     fn seeded_unread_filter_and_resource_remapping_are_required() {
-        let source = "shape Window\n  width: number\nsource load() as shape string\n  url \"https://viewport.example/value\"\ncomponent App\n  resource viewport = exactViewport() as shape Window\n  resource answer = load() as shape string\n  mutation save as shape string refreshes answer\n  view\n    text answer\n";
+        let source = "type Window = {\n  width: number,\n}\nsource load() -> string:\n  url \"https://viewport.example/value\"\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  resource answer = load() as shape string\n  mutation save as shape string refreshes answer\n  view:\n    text answer\n";
         for seed in ["", "keep", "index"] {
             let mut plan = contract::compile(source).unwrap();
             if seed != "keep" {
@@ -1148,7 +1148,7 @@ mod viewport_tests {
     }
     #[test]
     fn viewport_mixed_reads_retain_comparisons_and_exclude_unread_fields() {
-        let compiled=contract::compile("shape Window\n  width: number\n  height: number\ncomponent App\n  resource viewport = exactViewport() as shape Window\n  view\n    column\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n      text `${viewport.height}`\n").unwrap();
+        let compiled=contract::compile("type Window = {\n  width: number,\n  height: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    column:\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n      text `${viewport.height}`\n").unwrap();
         let plan = Plan::new(&compiled);
         let row = platform_row(&plan, &plan.resources[0]).unwrap();
         assert!(
@@ -1161,16 +1161,17 @@ mod viewport_tests {
 #[cfg(test)]
 #[test]
 fn page_source_decoder_refuses_unknown_checked_enum_members() {
-    let source = r#"shape Reply
-  status: enum<"open","closed">
-  verified: bool
+    let source = r#"type Reply = {
+  status: enum<"open", "closed">,
+  verified: bool,
+}
 
-source getReply() as shape Reply
+source getReply() -> Reply:
   url "https://sources.example/reply"
 
-component App
+component App:
   resource reply = getReply() as shape Reply
-  view
+  view:
     text reply.status
 "#;
     let compiled = contract::compile(source).unwrap();

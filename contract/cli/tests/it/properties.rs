@@ -137,7 +137,7 @@ fn the_test_command_reports_errors_at_their_source() {
             "1:1 [analyze-no-component] a file needs a component",
         ),
         (
-            "shape Data\n  n: number\nfn one(): number = 1\n",
+            "type Data = {\n  n: number,\n}\nfn one() -> number = 1\n",
             "",
             &app,
             "1:1 [analyze-no-component] a file needs a component",
@@ -202,8 +202,8 @@ fn the_test_command_reports_errors_at_their_source() {
 fn the_cone_follows_derives_and_functions_but_respects_local_names() {
     let property = contract::properties("always \"p\"\n  expect state outer whole\n").unwrap();
     for (program, reason) in [
-        ("shape Data\n  n: number\ncomponent App\n  resource data = read() as shape Data\n  derive inner = data.n\n  derive outer = inner + 1\n", "`outer` -> `inner` -> resource `data`"),
-        ("fn time(): number = performanceNow()\nfn other(): number = time()\ncomponent App\n  derive outer = other()\n", "fn `other` -> fn `time` -> `performanceNow(…)`"),
+        ("type Data = {\n  n: number,\n}\ncomponent App:\n  resource data = read() as shape Data\n  derive inner = data.n\n  derive outer = inner + 1\n", "`outer` -> `inner` -> resource `data`"),
+        ("fn time() -> number = performanceNow()\nfn other() -> number = time()\ncomponent App:\n  derive outer = other()\n", "fn `other` -> fn `time` -> `performanceNow(…)`"),
         ("component App\n  derive outer = frame(\"box\").width\n", "`frame(…)`"),
         ("component App\n  derive outer = measure(\"box\").height\n", "`measure(…)`"),
         ("component App\n  derive outer = pending(saved) ? 1 : 0\n", "`pending(…)`"),
@@ -217,7 +217,7 @@ fn the_cone_follows_derives_and_functions_but_respects_local_names() {
         assert_eq!(errors[0].span.line, 2);
         assert!(errors[0].message.contains(reason), "{}", errors[0]);
     }
-    let program = "fn identity(data: number): number = data\nshape Data\n  n: number\ncomponent App\n  resource data = read() as shape Data\n  state n = 1\n  derive inner = n * 2\n  derive outer = identity(inner)\n";
+    let program = "fn identity(data: number) -> number = data\ntype Data = {\n  n: number,\n}\ncomponent App:\n  resource data = read() as shape Data\n  state n = 1\n  derive inner = n * 2\n  derive outer = identity(inner)\n";
     let file = contract_syntax::parse(program).unwrap();
     assert!(
         contract_analyze::check_properties(&file.components[0], &file.fns, &property).is_empty()
@@ -231,7 +231,7 @@ fn device_json_refuses_the_same_imported_cone_as_verify() {
     let dir = dir.canonicalize().unwrap();
     std::fs::write(
         dir.join("clock.contract"),
-        "fn reading(): number = performanceNow()\n",
+        "fn reading() -> number = performanceNow()\n",
     )
     .unwrap();
     let app = dir.join("app.contract");
@@ -262,7 +262,7 @@ fn device_json_accepts_a_relative_test_path_whose_app_uses_a_sibling() {
     let dir = dir.canonicalize().unwrap();
     std::fs::write(
         dir.join("shapes.contract"),
-        "fn twice(n: number): number = n * 2\n",
+        "fn twice(n: number) -> number = n * 2\n",
     )
     .unwrap();
     std::fs::write(
@@ -291,10 +291,11 @@ fn device_json_accepts_a_relative_test_path_whose_app_uses_a_sibling() {
 
 #[test]
 fn suggestion_walk_follows_calls_tasks_queues_and_all_value_writers() {
-    let source = r#"shape Reply
-  ok: bool
-fn rounded(n: number): number = round(n)
-component App
+    let source = r#"type Reply = {
+  ok: bool,
+}
+fn rounded(n: number) -> number = round(n)
+component App:
   state mode = "one"
   state count = 0
   state ready = false
@@ -303,35 +304,35 @@ component App
   state sequenceEnded = false
   mutation first as shape Reply then answered
   mutation queued as shape Reply queue then finish
-  action choose(v: string)
+  action choose(v: string):
     mode = v
-  action delegate(v: string)
+  action delegate(v: string):
     let choice = v
     choose(choice)
-  action step
+  action step:
     count = min(10, count + 1)
     ready = true
-  action roundedStep(v: number)
+  action roundedStep(v: number):
     count = rounded(v)
-  action record(v: string)
+  action record(v: string):
     text = v
     length = v.length
-  action ask
+  action ask:
     send first = request()
-  action answered
-    if ready
+  action answered:
+    if ready:
       send queued = request()
-  action finish
+  action finish:
     mode = "two"
-  action sequenceDone
+  action sequenceDone:
     sequenceEnded = true
-  task later mount
+  task later mount:
     after(1, ask)
-  sequence melody when ready
+  sequence melody when ready:
     play([], ended=sequenceDone)
-  view
-    column
-      for choice in ["one", "two"] key=choice
+  view:
+    column:
+      for choice in ["one", "two"] key=choice:
         button press=delegate(choice)
       input input=record
       button press=step
@@ -386,8 +387,8 @@ after clock "due"
 fn suggestion_values_refuse_host_parameters_resets_and_fractional_or_shadowed_builtins() {
     for (source, property, rule) in [
         ("component App\n  state n = 0\n  action a(v: number)\n    n = v\n  tool a writes \"Set\" = a\n", "expect state n whole", "whole"),
-        ("fn floor(n: number): number = n / 2\ncomponent App\n  state n = 0\n  action a\n    n = floor(3)\n", "expect state n whole", "whole"),
-        ("shape Data\n  length: number\ncomponent App\n  state n = 0\n  resource data = read() as shape Data\n  action a\n    n = data.length\n", "expect state n whole", "whole"),
+        ("fn floor(n: number) -> number = n / 2\ncomponent App:\n  state n = 0\n  action a:\n    n = floor(3)\n", "expect state n whole", "whole"),
+        ("type Data = {\n  length: number,\n}\ncomponent App:\n  state n = 0\n  resource data = read() as shape Data\n  action a:\n    n = data.length\n", "expect state n whole", "whole"),
         ("component App\n  state n = 0\n  action a\n    n = performanceNow()\n", "expect state n whole", "whole"),
         ("component App\n  state n = 0\n  action a\n    n = floor(1 / 0)\n", "expect state n whole", "whole"),
         ("component App\n  state n = 0\n  action a\n    n = round(0 / 0)\n", "expect state n whole", "whole"),
@@ -405,7 +406,7 @@ fn suggestion_values_refuse_host_parameters_resets_and_fractional_or_shadowed_bu
 
 #[test]
 fn suggestion_values_bound_fn_dags_derive_dags_and_long_derive_chains_on_small_stack() {
-    let mut fn_dag = String::from("fn f0(): number = 1\n");
+    let mut fn_dag = String::from("fn f0() -> number = 1\n");
     for i in 1..=20 {
         let p = i - 1;
         fn_dag.push_str(&format!("fn f{i}(): number = f{p}() + f{p}() + f{p}()\n"));

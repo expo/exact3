@@ -2,23 +2,24 @@
 use super::*;
 use crate::failure_tests::test_host;
 
-const KEPT_NOTES: &str = r#"routes nav
+const KEPT_NOTES: &str = r#"routes nav:
   home "/"
   item "/item/:id"
 
-shape Note
-  title: string
+type Note = {
+  title: string,
+}
 
-source loadNote(id: string) as shape Note
+source loadNote(id: string) -> Note:
   url "https://notes.example/notes/{id}"
 
-component App
+component App:
   state clicks = 0
   resource note = loadNote(top(nav).params.id) as shape Note else empty(title="loading") keep
-  action bump()
+  action bump():
     clicks = clicks + 1
-  view
-    view
+  view:
+    view:
       text note.title
       text pending(note) ? "pending" : "ready"
       text current(note) ? "current" : "stale"
@@ -207,37 +208,40 @@ fn core_kept_first_frame_round_trip_and_invariants_1240_002() {
     );
 }
 
-const ACCOUNT_KEPT_SECRET: &str = r#"shape Note
-  id: string
-  title: string
+const ACCOUNT_KEPT_SECRET: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
 
-shape Account
-  state: string
-  subject: string
-  error: string
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
 
-shape Profile
-  subject: string
+type Profile = {
+  subject: string,
+}
 
-source whoAmI() as shape Profile
+source whoAmI() -> Profile:
   url "http://127.0.0.1:8787/api/me"
   header "Authorization" "Bearer {secret:auth.access_token}"
 
-collection notes: Note key id origin
+collection notes: Note key id origin:
   order (id)
   partition account keep-sealed
 
-component App
+component App:
   resource account = exactAccount() as shape Account
   resource profile = whoAmI() when account.state == "signed-in" as shape Profile else empty(subject="placeholder") keep
-  view
-    column
+  view:
+    column:
       text profile.subject
       text pending(profile) ? "pending" : "ready"
       text current(profile) ? "current" : "stale"
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.title
 "#;
 

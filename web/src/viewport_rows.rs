@@ -563,7 +563,7 @@ mod tests {
     use exact_plan::{ResourcesId, ResourcesRow};
 
     fn compiled() -> exact_plan::Plan {
-        contract::compile("shape Viewport\n  width: number\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text `${viewport.width}`\n").unwrap()
+        contract::compile("type Viewport = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Viewport\n  view:\n    text `${viewport.width}`\n").unwrap()
     }
 
     #[test]

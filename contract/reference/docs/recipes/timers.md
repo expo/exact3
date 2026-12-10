@@ -8,8 +8,8 @@ start and stop are a state. A countdown, its readout and button in the list's fi
 routes nav
   home "/"
 
-fn pad2(n: number): string = n < 10 ? `0${n}` : `${n}`
-fn mmss(ms: number): string = `${floor(ceil(ms / 1000) / 60)}:${pad2(ceil(ms / 1000) % 60)}`
+fn pad2(n: number) -> string = n < 10 ? `0${n}` : `${n}`
+fn mmss(ms: number) -> string = `${floor(ceil(ms / 1000) / 60)}:${pad2(ceil(ms / 1000) % 60)}`
 
 component Tea
   state minutes = 3

@@ -96,7 +96,7 @@ fn reaching_midi_without_its_grant_warns_at_the_call() {
     let dir = std::env::temp_dir().join(format!("exact3-midi-grant-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let src = "shape M\n  state: string\n\ncomponent A\n  resource midi = exactMIDI() as shape M\n  view\n    text midi.state\n";
+    let src = "type M = {\n  state: string,\n}\n\ncomponent A:\n  resource midi = exactMIDI() as shape M\n  view:\n    text midi.state\n";
     std::fs::write(dir.join("app.contract"), src).unwrap();
     let grant = |grants: &str| {
         std::fs::write(

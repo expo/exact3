@@ -11,8 +11,9 @@ routes nav
   inbox "/"
     compose "/compose"
 
-shape Page
-  name: string
+type Page = {
+  name: string,
+}
 
 component App
   state draft = "" persist

@@ -5,16 +5,17 @@ use super::*;
 use exact_core::door::DoorVerdict;
 use exact_core_data::{Capability, TicketState};
 
-const SHAPES: &str = r#"shape Answer
-  count: number
+const SHAPES: &str = r#"type Answer = {
+  count: number,
+}
 
-source read() as shape Answer
+source read() -> Answer:
   url "https://door.example/answer"
 
-source other() as shape string
+source other() -> string:
   url "https://door.example/label"
 
-source save(q: string) as shape Answer
+source save(q: string) -> Answer:
   url "https://door.example/save"
   method "POST"
   body json

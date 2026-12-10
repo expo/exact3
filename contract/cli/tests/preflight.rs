@@ -1125,7 +1125,7 @@ fn named_snapshot_roots_resolve_imported_components() {
 fn widget_build_lowers_the_imported_component_and_props_aliases() {
     let app = App::new();
     app.write("app.contract", "use Card as Recording, CardProps as Props from \"./card.contract\"\ncomponent App\n  view\n    text \"Hello\"\n");
-    app.write("card.contract", "shape CardProps\n  label: string\ncomponent Card\n  props\n    label: string\n  view\n    text label\n");
+    app.write("card.contract", "type CardProps = {\n  label: string,\n}\ncomponent Card:\n  props:\n    label: string\n  view:\n    text label\n");
     app.manifest(&json!({"app": {"id": "example.widget", "name": "Widget"},
         "widgets": [{"kind": "recorder", "title": "Recorder", "description": "A card",
             "component": "Recording", "props": "Props", "families": ["systemSmall"],
@@ -1150,7 +1150,7 @@ fn widget_build_lowers_the_imported_component_and_props_aliases() {
 #[test]
 fn local_widget_declarations_match_the_saved_record() {
     let app = App::new();
-    app.write("app.contract", "shape Props\n  label: string\ncomponent App\n  view\n    text \"Hello\"\ncomponent Card\n  props\n    label: string\n  view\n    text label\n");
+    app.write("app.contract", "type Props = {\n  label: string,\n}\ncomponent App:\n  view:\n    text \"Hello\"\ncomponent Card:\n  props:\n    label: string\n  view:\n    text label\n");
     app.write("app.contract.d.ts", "stale");
     app.manifest(&json!({"app": {"id": "example.widget", "name": "Widget"},
         "widgets": [{"kind": "status", "title": "Status", "description": "A card",
@@ -1204,28 +1204,29 @@ fn live_activity_build_lowers_imported_component_and_state_aliases() {
     );
     app.write(
         "recorder.contract",
-        r#"shape CardState
-  label: string
-component Card
-  props
+        r#"type CardState = {
+  label: string,
+}
+component Card:
+  props:
     label: string
-  view
-    view slot="lockScreen"
+  view:
+    view slot="lockScreen":
       text label
-    view slot="compactLeading"
+    view slot="compactLeading":
       text label
-    view slot="compactTrailing"
+    view slot="compactTrailing":
       text label
-    view slot="minimal"
+    view slot="minimal":
       text label
-    view slot="expanded"
-      view slot="leading"
+    view slot="expanded":
+      view slot="leading":
         text label
-      view slot="trailing"
+      view slot="trailing":
         text label
-      view slot="center"
+      view slot="center":
         text label
-      view slot="bottom"
+      view slot="bottom":
         text label
 "#,
     );

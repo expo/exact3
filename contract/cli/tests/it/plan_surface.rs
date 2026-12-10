@@ -4,7 +4,8 @@
 
 use exact_plan::{Plan, PlanError};
 
-const SOURCE: &str = "shape Note\n  text: string\ncomponent App\n  view\n    text \"Hello\"\n";
+const SOURCE: &str =
+    "type Note = {\n  text: string,\n}\ncomponent App:\n  view:\n    text \"Hello\"\n";
 
 #[test]
 fn every_compile_writes_its_surface_and_decoding_refuses_the_other() {

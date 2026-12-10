@@ -58,7 +58,7 @@ mod length_tests {
                 r#"component Dimensions
   state wide = false
   action toggle
-    wide = not wide
+    wide = !wide
   view
     column
       button press=toggle
@@ -346,12 +346,12 @@ mod tests {
         let pad: String = (0..45).map(|i| format!("      text \"P{i}\"\n")).collect();
         let src = format!(
             concat!(
-                "shape Item\n",
-                "  id: string\n",
-                "  title: string\n",
-                "  done: bool\n",
-                "  count: number\n",
-                "  tags: string[]\n\n",
+                "type Item = {{\n",
+                "  id: string,\n",
+                "  title: string,\n",
+                "  done: bool,\n",
+                "  count: number,\n",
+                "  tags: string[],\n}}\n\n",
                 "component App\n",
                 "  state selected: string = \"a\"\n",
                 "  state filterText: string = \"\"\n",
@@ -391,7 +391,8 @@ mod tests {
         let mut derive_refused = 0usize;
         let mut list_eq_refused = 0usize;
         for b in plan.bindings.iter() {
-            if b.kind != exact_plan::BindingKind::Prop || b.id != exact_kernel_style::PropId::Text as u16
+            if b.kind != exact_plan::BindingKind::Prop
+                || b.id != exact_kernel_style::PropId::Text as u16
             {
                 continue;
             }

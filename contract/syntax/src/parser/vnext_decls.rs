@@ -35,16 +35,14 @@ impl Parser<'_> {
             }
             self.expect_punct(")")?;
         }
-        let body = if self.at_punct("{") {
-            let b = self.brace_view_block()?;
-            if matches!(self.peek_kind(), TokenKind::Newline) {
-                self.next();
-            }
-            b
-        } else {
-            self.eat_block_colon_newline()?;
-            self.view_block()?
-        };
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `fragment ... { ... }` was retired in Contract Slate v1 (LLP 1247): write `fragment name(...):` with an indented body",
+            );
+        }
+        self.eat_block_colon_newline()?;
+        let body = self.view_block()?;
         let key = (comp_name.to_string(), name.clone());
         let vn = self.names.vnext_mut();
         if let Some(first) = vn.fragments.get(&key) {
@@ -244,53 +242,6 @@ impl Parser<'_> {
         Ok(names)
     }
 
-    /// Parse braced `fn` body `{ let x = expr; ...; result_expr }` (`LLP 1223.000` D2).
-    pub(super) fn parse_braced_fn_body(&mut self) -> R<Expr> {
-        let mut lets: Vec<(String, Expr, Span)> = Vec::new();
-        loop {
-            self.skip_brace_seps();
-            if self.at_slashdash() {
-                let sm = self.mark();
-                self.next();
-                let _ = self.discarding(|p| {
-                    if p.at_ident("let") && matches!(p.peek2(), TokenKind::Ident(_)) {
-                        p.next();
-                        let _ = p.ident()?;
-                        p.expect_punct("=")?;
-                        let _ = p.expr()?;
-                    } else {
-                        let _ = p.expr()?;
-                    }
-                    p.item_end()?;
-                    Ok(())
-                })?;
-                self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
-                continue;
-            }
-            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
-                self.next();
-                let (lname, lspan) = self.ident()?;
-                self.expect_punct("=")?;
-                let val = self.expr()?;
-                self.item_end()?;
-                lets.push((lname, val, lspan));
-                continue;
-            }
-            break;
-        }
-        let mut body = self.expr()?;
-        self.skip_brace_seps();
-        for (name, val, span) in lets.into_iter().rev() {
-            body = Expr::Let {
-                name,
-                value: Box::new(val),
-                body: Box::new(body),
-                span,
-            };
-        }
-        Ok(body)
-    }
-
     /// Parse multi-line `fn` body supporting sequential `let x = expr` bindings before final expr.
     pub(super) fn parse_indented_fn_body(&mut self) -> R<Expr> {
         let mut lets: Vec<(String, Expr, Span)> = Vec::new();
@@ -303,7 +254,9 @@ impl Parser<'_> {
             lets.push((lname, val, lspan));
         }
         let mut body = self.expr()?;
-        self.newline()?;
+        if !matches!(self.peek_kind(), TokenKind::Dedent | TokenKind::Eof) {
+            self.newline()?;
+        }
         if !matches!(self.peek_kind(), TokenKind::Dedent) {
             return self.err(
                 "syntax-expected-expression",
@@ -332,20 +285,18 @@ impl Parser<'_> {
         let name = self.named_ident(span)?;
         let owner = format!("style {name}");
 
-        // Form 1: `style Child = Base with { ... }` or indented block
+        // Form 1: `style Child = Base with:` + indented rows
         if self.eat_punct("=") {
             let (base, _) = self.ident()?;
             self.expect_word("with")?;
-            let (attrs, reduced_motion) = if self.at_punct("{") {
-                let rows = self.parse_brace_style_rows(&owner, true)?;
-                if matches!(self.peek_kind(), TokenKind::Newline) {
-                    self.next();
-                }
-                rows
-            } else {
-                self.eat_block_colon_newline()?;
-                self.parse_indented_style_rows(&owner, true)?
-            };
+            if self.at_punct("{") {
+                return self.err(
+                    "syntax-legacy-brace-block",
+                    "braced `style ... { ... }` was retired in Contract Slate v1 (LLP 1247): write `style Child = Base with:` with indented rows",
+                );
+            }
+            self.eat_block_colon_newline()?;
+            let (attrs, reduced_motion) = self.parse_indented_style_rows(&owner, true)?;
             unique_attrs(&attrs, &owner)?;
             file.styles.push(StyleDecl {
                 name,
@@ -359,7 +310,7 @@ impl Parser<'_> {
             return Ok(());
         }
 
-        // Form 2: Parameterized `style chip(active: bool)`
+        // Form 2: Parameterized `style chip(active: bool):`
         if self.eat_punct("(") {
             let mut params = Vec::new();
             while !self.at_punct(")") && !matches!(self.peek_kind(), TokenKind::Eof) {
@@ -376,16 +327,14 @@ impl Parser<'_> {
                 }
             }
             self.expect_punct(")")?;
-            let (attrs, reduced_motion) = if self.at_punct("{") {
-                let rows = self.parse_brace_style_rows(&owner, true)?;
-                if matches!(self.peek_kind(), TokenKind::Newline) {
-                    self.next();
-                }
-                rows
-            } else {
-                self.eat_block_colon_newline()?;
-                self.parse_indented_style_rows(&owner, true)?
-            };
+            if self.at_punct("{") {
+                return self.err(
+                    "syntax-legacy-brace-block",
+                    "braced `style ... { ... }` was retired in Contract Slate v1 (LLP 1247): write `style name(...):` with indented rows",
+                );
+            }
+            self.eat_block_colon_newline()?;
+            let (attrs, reduced_motion) = self.parse_indented_style_rows(&owner, true)?;
             unique_attrs(&attrs, &owner)?;
             file.styles.push(StyleDecl {
                 name,
@@ -399,17 +348,15 @@ impl Parser<'_> {
             return Ok(());
         }
 
-        // Form 3: Standard constant `style Name` (both indented and `{ ... }` Option B)
-        let (attrs, reduced_motion) = if self.at_punct("{") {
-            let rows = self.parse_brace_style_rows(&owner, false)?;
-            if matches!(self.peek_kind(), TokenKind::Newline) {
-                self.next();
-            }
-            rows
-        } else {
-            self.eat_block_colon_newline()?;
-            self.parse_indented_style_rows(&owner, false)?
-        };
+        // Form 3: Standard constant `style Name:`
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `style Name { ... }` was retired in Contract Slate v1 (LLP 1247): write `style Name:` with indented rows",
+            );
+        }
+        self.eat_block_colon_newline()?;
+        let (attrs, reduced_motion) = self.parse_indented_style_rows(&owner, false)?;
         unique_attrs(&attrs, &owner)?;
         file.styles.push(StyleDecl {
             name,
@@ -423,91 +370,12 @@ impl Parser<'_> {
         Ok(())
     }
 
-    pub(super) fn parse_brace_style_rows_pub(
-        &mut self,
-        owner: &str,
-        allow_expr: bool,
-    ) -> R<(Vec<Attr>, Vec<Attr>)> {
-        self.parse_brace_style_rows(owner, allow_expr)
-    }
-
     pub(super) fn parse_indented_style_rows_pub(
         &mut self,
         owner: &str,
         allow_expr: bool,
     ) -> R<(Vec<Attr>, Vec<Attr>)> {
         self.parse_indented_style_rows(owner, allow_expr)
-    }
-
-    fn parse_brace_style_rows(
-        &mut self,
-        owner: &str,
-        allow_expr: bool,
-    ) -> R<(Vec<Attr>, Vec<Attr>)> {
-        let bm = self.mark();
-        self.expect_punct("{")?;
-        let mut attrs = Vec::new();
-        let mut reduced_motion = Vec::new();
-        while !self.at_punct("}") && !matches!(self.peek_kind(), TokenKind::Eof) {
-            while self.eat_punct(";")
-                || self.eat_punct(",")
-                || matches!(self.peek_kind(), TokenKind::Newline)
-            {
-                if matches!(self.peek_kind(), TokenKind::Newline) {
-                    self.next();
-                }
-            }
-            if self.at_punct("}") {
-                break;
-            }
-            if self.at_slashdash() {
-                let sm = self.mark();
-                self.next();
-                let _ = self.discarding(|p| {
-                    let mut da = Vec::new();
-                    let mut dr = Vec::new();
-                    if p.at_part() {
-                        p.part(&format!("`{owner}`"), !allow_expr, &mut da)?;
-                    } else if p.at_state() {
-                        p.state_part(&format!("`{owner}`"), !allow_expr, &mut da)?;
-                    } else if p.at_punct("&") && matches!(p.peek2(), TokenKind::Punct(":")) {
-                        p.parse_amp_state_block(owner, allow_expr, &mut da)?;
-                    } else if p.at_punct("@")
-                        && matches!(p.peek2(), TokenKind::Ident(w) if w == "media")
-                    {
-                        p.parse_media_style_block(owner, allow_expr, &mut dr)?;
-                    } else {
-                        let _ = p.parse_one_style_row(owner, allow_expr)?;
-                    }
-                    Ok(())
-                })?;
-                self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
-                self.eat_punct(";");
-                self.eat_punct(",");
-                continue;
-            }
-            if self.at_part() {
-                self.part(&format!("`{owner}`"), !allow_expr, &mut attrs)?;
-            } else if self.at_state() {
-                self.state_part(&format!("`{owner}`"), !allow_expr, &mut attrs)?;
-            } else if self.at_punct("&") && matches!(self.peek2(), TokenKind::Punct(":")) {
-                self.parse_amp_state_block(owner, allow_expr, &mut attrs)?;
-            } else if self.at_punct("@")
-                && matches!(self.peek2(), TokenKind::Ident(w) if w == "media")
-            {
-                self.parse_media_style_block(owner, allow_expr, &mut reduced_motion)?;
-            } else {
-                let rm = self.mark();
-                let row = self.parse_one_style_row(owner, allow_expr)?;
-                self.finish(rm, crate::cst::SyntaxKind::StyleRow);
-                attrs.push(row);
-            }
-            self.eat_punct(";");
-            self.eat_punct(",");
-        }
-        self.expect_punct("}")?;
-        self.finish(bm, crate::cst::SyntaxKind::BraceBlock);
-        Ok((attrs, reduced_motion))
     }
 
     fn parse_indented_style_rows(
@@ -518,6 +386,31 @@ impl Parser<'_> {
         let mut attrs = Vec::new();
         let mut reduced_motion = Vec::new();
         self.block(|p| {
+            if p.at_slashdash() {
+                let sm = p.mark();
+                p.next();
+                let _ = p.discarding(|q| {
+                    let mut da = Vec::new();
+                    let mut dr = Vec::new();
+                    if q.at_part() {
+                        q.part(&format!("`{owner}`"), !allow_expr, &mut da)?;
+                    } else if q.at_state() {
+                        q.state_part(&format!("`{owner}`"), !allow_expr, &mut da)?;
+                    } else if q.at_punct("&") && matches!(q.peek2(), TokenKind::Punct(":")) {
+                        q.parse_amp_state_block(owner, allow_expr, &mut da)?;
+                    } else if q.at_ident("when") {
+                        q.parse_slate_style_when(owner, allow_expr, &mut dr)?;
+                    } else if allow_expr {
+                        let _ = q.parse_one_style_row(owner, true)?;
+                        q.newline()?;
+                    } else {
+                        let _ = q.literal_line(owner)?;
+                    }
+                    Ok(())
+                })?;
+                p.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
+                return Ok(());
+            }
             if p.at_part() {
                 p.part(&format!("`{owner}`"), !allow_expr, &mut attrs)
             } else if p.at_state() {
@@ -631,12 +524,14 @@ impl Parser<'_> {
                 },
             });
         }
-        let (rows, _) = if self.at_punct("{") {
-            self.parse_brace_style_rows(&format!("{owner} {state}"), allow_expr)?
-        } else {
-            self.eat_block_colon_newline()?;
-            self.parse_indented_style_rows(&format!("{owner} {state}"), allow_expr)?
-        };
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `&:state { ... }` was retired in Contract Slate v1 (LLP 1247): write `:state:` with indented rows",
+            );
+        }
+        self.eat_block_colon_newline()?;
+        let (rows, _) = self.parse_indented_style_rows(&format!("{owner} {state}"), allow_expr)?;
         for a in rows {
             let name = crate::state::state_attr(&state, &a.name);
             attrs.push(Attr { name, ..a });
@@ -671,7 +566,14 @@ impl Parser<'_> {
                 span: fspan,
             });
         }
-        let (rows, _) = self.parse_brace_style_rows(&format!("{owner} @media"), allow_expr)?;
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `@media (...) { ... }` was retired in Contract Slate v1 (LLP 1247): write `when env.reducedMotion:` with indented rows",
+            );
+        }
+        self.eat_block_colon_newline()?;
+        let (rows, _) = self.parse_indented_style_rows(&format!("{owner} @media"), allow_expr)?;
         self.finish(mm, crate::cst::SyntaxKind::MediaBlock);
         out.extend(rows);
         Ok(())
@@ -1086,9 +988,7 @@ impl Parser<'_> {
                 TokenKind::Punct("==") => BinOp::Eq,
                 TokenKind::Punct("!=") => BinOp::Ne,
                 TokenKind::Punct("&&") => BinOp::And,
-                TokenKind::Ident(w) if w == "and" => BinOp::And,
                 TokenKind::Punct("||") => BinOp::Or,
-                TokenKind::Ident(w) if w == "or" => BinOp::Or,
                 _ => break,
             };
             self.next();
@@ -1116,33 +1016,22 @@ impl Parser<'_> {
             let mut dummy = Vec::new();
             self.parse_paren_element_args("preview", &mut dummy, &mut options)?;
         }
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `preview ... { ... }` was retired in Contract Slate v1 (LLP 1247): write `preview \"Name\":` with an indented body",
+            );
+        }
         let mut provides = Vec::new();
-        let body = if self.at_punct("{") {
-            let bm = self.mark();
-            self.expect_punct("{")?;
-            self.skip_brace_seps();
+        self.eat_block_colon_newline()?;
+        let body = if matches!(self.peek_kind(), TokenKind::Indent) {
+            self.next();
             if self.at_ident("provide") {
                 provides = self.parse_preview_provide()?;
-                self.skip_brace_seps();
             }
-            let b = self.brace_view_rest()?;
-            self.expect_punct("}")?;
-            self.finish(bm, crate::cst::SyntaxKind::BraceBlock);
-            if matches!(self.peek_kind(), TokenKind::Newline) {
-                self.next();
-            }
-            b
+            self.view_rest()?
         } else {
-            self.eat_block_colon_newline()?;
-            if matches!(self.peek_kind(), TokenKind::Indent) {
-                self.next();
-                if self.at_ident("provide") {
-                    provides = self.parse_preview_provide()?;
-                }
-                self.view_rest()?
-            } else {
-                Vec::new()
-            }
+            Vec::new()
         };
         self.finish(pm, crate::cst::SyntaxKind::PreviewDecl);
         self.names.vnext_mut().previews.push(PreviewDecl {

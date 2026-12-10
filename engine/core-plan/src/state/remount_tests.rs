@@ -12,20 +12,20 @@ use exact_core_data::{cell, TicketState};
 use exact_core_eval::ResourcePart;
 
 const OWNED: &str = r#"
-component App
+component App:
   state show = true
-  action toggle
-    show = not show
-  view
-    column
-      if show
+  action toggle:
+    show = !show
+  view:
+    column:
+      if show:
         Card(id="a")
-component Card
-  props
+component Card:
+  props:
     id: string
   resource got = read(id) as shape number
-  view
-    column
+  view:
+    column:
       text `${id}:${got}` testId=id
 "#;
 
@@ -174,13 +174,13 @@ fn a_remounted_instance_shows_the_stand_in_until_its_own_reply() {
 fn an_ordinary_when_gate_keeps_its_value_while_closed() {
     let p = compiled(
         r#"
-component App
+component App:
   state open = true
   resource got = read("a") when open as shape number
-  action toggle
+  action toggle:
     open = not open
-  view
-    column
+  view:
+    column:
       text `${got}`
 "#,
     );

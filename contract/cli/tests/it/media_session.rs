@@ -114,7 +114,7 @@ fn the_session_is_refused_where_it_does_not_belong() {
             "`artwork` is missing",
         ),
         (
-            "shape MediaMetadata\n  title: string\ncomponent A\n  view\n    text \"a\"\n",
+            "type MediaMetadata = {\n  title: string,\n}\ncomponent A:\n  view:\n    text \"a\"\n",
             "type-duplicate-shape",
             "MediaMetadata",
         ),
@@ -139,7 +139,7 @@ fn the_session_is_refused_where_it_does_not_belong() {
             "`metadata` takes a `MediaMetadata(title=…, artist=…, album=…, artwork=…)`, given `string`",
         ),
         (
-            "fn MediaMetadata(t: string): string = t\ncomponent A\n  view\n    text \"a\"\n",
+            "fn MediaMetadata(t: string) -> string = t\ncomponent A:\n  view:\n    text \"a\"\n",
             "type-fn-shape-name",
             "`fn MediaMetadata` has a shape's name",
         ),

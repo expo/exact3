@@ -198,7 +198,7 @@ mod tests {
 
     fn body(src: &str) -> Expr {
         let file = crate::parse(&format!(
-            "fn g(x: number): number = {src}\ncomponent A\n  view\n    text \"a\"\n"
+            "fn g(x: number) -> number = {src}\ncomponent A:\n  view:\n    text \"a\"\n"
         ))
         .unwrap();
         file.fns[0].body.clone()
@@ -241,7 +241,7 @@ mod tests {
             // Only one branch makes it twice: bound inside that branch.
             ("x > 0 ? f(x) + f(x) : 0", vec![("f@1", false)]),
             // Neither path always makes it: left alone.
-            ("x > 0 and f(x) > 0 ? 1 : f(x)", vec![]),
+            ("x > 0 && f(x) > 0 ? 1 : f(x)", vec![]),
             ("f(f(x)) + f(f(x))", vec![("f@1", true)]),
             ("max(f(x), f(x))", vec![("f@1", true)]),
         ] {

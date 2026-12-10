@@ -270,12 +270,14 @@ impl Parser<'_> {
             });
         }
         let _ = wspan;
-        let (rows, _) = if self.at_punct("{") {
-            self.parse_brace_style_rows_pub(&format!("{owner} when"), allow_expr)?
-        } else {
-            self.eat_block_colon_newline()?;
-            self.parse_indented_style_rows_pub(&format!("{owner} when"), allow_expr)?
-        };
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `when env.reducedMotion { ... }` was retired in Contract Slate v1 (LLP 1247): write `when env.reducedMotion:` with indented rows",
+            );
+        }
+        self.eat_block_colon_newline()?;
+        let (rows, _) = self.parse_indented_style_rows_pub(&format!("{owner} when"), allow_expr)?;
         self.finish(mm, crate::cst::SyntaxKind::MediaBlock);
         out.extend(rows);
         Ok(())

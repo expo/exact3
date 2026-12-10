@@ -146,7 +146,7 @@ fn calls_record(dir: &Path) {
     fs::create_dir(&app).unwrap();
     fs::write(
         app.join("app.contract"),
-        "shape Label\n  title: string\n\ncomponent App\n  resource first = greet(\"Hello\") as shape Label\n  view\n    text first.title\n",
+        "type Label = {\n  title: string,\n}\n\ncomponent App:\n  resource first = greet(\"Hello\") as shape Label\n  view:\n    text first.title\n",
     )
     .unwrap();
     let cold = Resident::launch("build-why-calls", &dir.join("calls-cold"), &app).unwrap();

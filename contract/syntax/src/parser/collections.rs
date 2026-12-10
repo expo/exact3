@@ -79,8 +79,17 @@ impl Parser<'_> {
             {
                 continue;
             }
-            let implicit = tail[0].kind == TokenKind::Newline && tail[1].kind == TokenKind::Indent;
-            let fields = &tokens[i + 4 + 2 * usize::from(implicit)..];
+            let (implicit, skip) = if tail[0].kind == TokenKind::Punct(":")
+                && tail[1].kind == TokenKind::Newline
+                && tail[2].kind == TokenKind::Indent
+            {
+                (true, 3)
+            } else if tail[0].kind == TokenKind::Newline && tail[1].kind == TokenKind::Indent {
+                (true, 2)
+            } else {
+                (false, 0)
+            };
+            let fields = &tokens[i + 4 + skip..];
             let [key, field, authority, ..] = fields else {
                 return None;
             };

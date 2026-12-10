@@ -460,24 +460,24 @@ fn trial(app: &Path, out: &Path, kind: Kind, candidate: &Paint) -> Result<Value,
 }
 
 fn selection_trials(dest: &Path) -> Vec<Value> {
-    let source = r#"routes visit
+    let source = r#"routes visit:
   tab home "/"
   tab away "/away"
-component App
+component App:
   state choice = false
-  action toggle
-    choice = not choice
-  view
-    main navigationKey=`${top(visit).id}`
+  action toggle:
+    choice = !choice
+  view:
+    main navigationKey=`${top(visit).id}`:
       text "Paint" testId="paint" opacity=0.61
       button "Toggle" press=toggle testId="toggle"
-      column testId="selected" class=(choice ? Dim : Bright)
+      column testId="selected" class=(choice ? Dim : Bright):
         text "Selected"
 
-style Dim
-  opacity = 0.4
-style Bright
-  opacity = 1
+style Dim:
+  opacity=0.4
+style Bright:
+  opacity=1
 "#;
     [
         ("selection-attribute", ""),

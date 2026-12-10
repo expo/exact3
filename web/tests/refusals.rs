@@ -300,35 +300,36 @@ fn refused_view_keeps_the_original_delivery_failure() {
         name: "mutation-failure-cause".into(),
         family: "mutation",
         refusal: "a view traps on the original delivery failure",
-        source: r#"shape Note
-  title: string
-source notes() as shape Note[]
+        source: r#"type Note = {
+  title: string,
+}
+source notes() -> Note[]:
   url "https://feed.example/notes"
-source rename() as shape Note
+source rename() -> Note:
   url "https://feed.example/note"
   method "PATCH"
   body json
-component App
+component App:
   state revealed = false
   resource list = notes() as shape Note[] else empty()
   mutation saved as shape Note queue refreshes list
   derive original = match failure(saved) { case some(f) => f.message == "Failed to fetch", case none => false }
-  derive ratio = 1 / (original and not revealed ? 0 : 1)
-  action save
+  derive ratio = 1 / (original && !revealed ? 0 : 1)
+  action save:
     send saved = rename()
-  action reveal
+  action reveal:
     revealed = true
-  view
-    column
-      button press=save testId="save"
+  view:
+    column:
+      button press=save testId="save":
         text "Save"
-      button press=reveal testId="reveal"
+      button press=reveal testId="reveal":
         text "Reveal"
       text `${ratio}`
-      match failure(saved)
-        case some(f)
+      match failure(saved):
+        some(f):
           text f.message testId="message"
-        case none
+        none:
           text "" testId="message"
 "#
         .into(),

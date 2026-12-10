@@ -821,7 +821,7 @@ fn a_product_carries_an_answer_for_each_column_and_refuses_what_it_cannot() {
 /// that cannot use it.
 #[test]
 fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
-    let sources = "shape Row\n  id: number\n  title: string\nsource rows() as shape Row[]\n  url \"https://rows.example/rows\"\nsource count() as shape number\n  url \"https://rows.example/count\"\nsource part(id: number) as shape Row[]\n  url \"https://rows.example/{id}\"\n";
+    let sources = "type Row = {\n  id: number,\n  title: string,\n}\nsource rows() -> Row[]:\n  url \"https://rows.example/rows\"\nsource count() -> number:\n  url \"https://rows.example/count\"\nsource part(id: number) -> Row[]:\n  url \"https://rows.example/{id}\"\n";
     let rooted = |routes: &str, state: &str, root: &str, view: &str| {
         let source = format!("{routes}{sources}component App\n{state}  view\n    {root}\n{view}");
         Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap()
@@ -867,7 +867,7 @@ fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
             app("", list, &format!("{rows}      for n in [1, 2] key=n\n        text `${{n}}`\n")),
         ),
     ];
-    let given = "shape Row\n  id: number\n  title: string\ncomponent App\n  resource list = rows() as shape Row[] else empty()\n  view\n    column\n      for item in list key=item.id\n        text item.title\n";
+    let given = "type Row = {\n  id: number,\n  title: string,\n}\ncomponent App:\n  resource list = rows() as shape Row[] else empty()\n  view:\n    column:\n      for item in list key=item.id:\n        text item.title\n";
     let given = Plan::decode(&contract::compile(given).unwrap().encode()).unwrap();
     let selected = |p: &Plan| {
         let links = exact_core_link::emit(p).unwrap();
@@ -1042,7 +1042,7 @@ fn a_served_collection_with_a_mapped_field_and_two_key_fields_names_no_place() {
     assert_eq!(exact_core_plan::delivered_regions(plan), []);
     assert!(!plan.fetches.is_empty() && !plan.regions.is_empty(), "seed");
     // The same rows as a fetched list, with the same two fields for a key.
-    let fetched = "shape Product\n  org: string\n  id: number\n  title: string\nsource products() as shape Product[]\n  url \"https://products.example/items\"\ncomponent Products\n  resource items = products() as shape Product[] else empty()\n  view\n    column\n      list virtualized=true height=384 estimated-item-height=48 testId=\"items\"\n        for item in items key=`${item.org}:${item.id}`\n          row height=48\n            text item.title\n";
+    let fetched = "type Product = {\n  org: string,\n  id: number,\n  title: string,\n}\nsource products() -> Product[]:\n  url \"https://products.example/items\"\ncomponent Products:\n  resource items = products() as shape Product[] else empty()\n  view:\n    column:\n      list virtualized=true height=384 estimated-item-height=48 testId=\"items\":\n        for item in items key=`${item.org}:${item.id}`:\n          row height=48:\n            text item.title\n";
     let fetched = contract::compile(fetched).unwrap();
     assert_eq!(exact_core_plan::delivered_regions(&fetched), [(0, 0)]);
     let links = exact_core_link::emit(plan).unwrap();

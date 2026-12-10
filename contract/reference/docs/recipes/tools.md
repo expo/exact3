@@ -23,7 +23,7 @@ component App
   action addItem(name: string, aisle: enum<"produce", "dairy", "other">, quantity: number)
     let refused = name.trim() == ""
     lastFailed = refused
-    if not refused
+    if !refused
       items = items.concat([`${quantity} × ${name.trim()} (${aisle})`])
   action clearList
     items = []

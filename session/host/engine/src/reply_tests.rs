@@ -2,22 +2,23 @@ use super::*;
 use exact_engine_api::{Reply, Verdict};
 
 const SOURCE: &str = r#"
-shape Answer
-  value: number
-source read(id: number) as shape Answer
+type Answer = {
+  value: number,
+}
+source read(id: number) -> Answer:
   url "https://fixture.example/{id}"
-component App
+component App:
   state id = 0
   resource answer = read(id) when id != 0 as shape Answer else empty()
-  action a
+  action a:
     id = 1
-  action b
+  action b:
     id = 2
-  view
-    column gap=1 testId="root"
-      button press=a testId="a"
+  view:
+    column gap=1 testId="root":
+      button press=a testId="a":
         text "A"
-      button press=b testId="b"
+      button press=b testId="b":
         text "B"
       text `${answer.value}` testId="answer"
 "#;

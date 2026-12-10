@@ -154,11 +154,23 @@ impl Parser<'_> {
                     format!("Contract has no `{strict}`: write `{loose}`, which compares lists and records by value"),
                 );
             }
+            if let TokenKind::Ident(w) = self.peek_kind() {
+                if w == "or" && 1 >= min_prec {
+                    return self.err(
+                        "syntax-legacy-boolean-op",
+                        "`or` was retired in Contract Slate v1 (LLP 1247): write `||`",
+                    );
+                }
+                if w == "and" && 2 >= min_prec {
+                    return self.err(
+                        "syntax-legacy-boolean-op",
+                        "`and` was retired in Contract Slate v1 (LLP 1247): write `&&`",
+                    );
+                }
+            }
             let (op, prec) = match self.peek_kind() {
                 TokenKind::Punct("||") => (BinOp::Or, 1),
-                TokenKind::Ident(w) if w == "or" => (BinOp::Or, 1),
                 TokenKind::Punct("&&") => (BinOp::And, 2),
-                TokenKind::Ident(w) if w == "and" => (BinOp::And, 2),
                 TokenKind::Punct("==") => (BinOp::Eq, 3),
                 TokenKind::Punct("!=") => (BinOp::Ne, 3),
                 TokenKind::Punct("<") => (BinOp::Lt, 4),
@@ -197,8 +209,13 @@ impl Parser<'_> {
         self.refuse_update_operator()?;
         let op = if self.at_punct("-") {
             UnOp::Neg
-        } else if self.at_punct("!") || self.at_ident("not") {
+        } else if self.at_punct("!") {
             UnOp::Not
+        } else if self.at_ident("not") {
+            return self.err(
+                "syntax-legacy-boolean-op",
+                "`not` was retired in Contract Slate v1 (LLP 1247): write `!`",
+            );
         } else {
             return self.postfix();
         };
@@ -767,7 +784,7 @@ mod extent_work {
     fn interpolation_extent_work_is_proportional_to_input() {
         let mut over = Vec::new();
         for count in [10, 100, 1_000] {
-            let input = format!("fn f(): string = `{}`\n", "${(0)}".repeat(count));
+            let input = format!("fn f() -> string = `{}`\n", "${(0)}".repeat(count));
             let started = std::time::Instant::now();
             let tokens = Lexer::tokenize(&input, 1).unwrap();
             let mut parser = Parser::for_file(tokens, &input);

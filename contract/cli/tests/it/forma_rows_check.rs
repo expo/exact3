@@ -603,7 +603,7 @@ fn a_computed_row_the_check_cannot_type_is_the_builds() {
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
         dir.join("app.contract"),
-        "use Card from \"@acme/reading\"\nfn picksOf(x: string): string[] = [x]\ncomponent App\n  state pick = \"0.5\"\n  view\n    column\n      for p in picksOf(pick) key=p\n        button \"Go\" -exact-press-opacity=p\n      Card()\n",
+        "use Card from \"@acme/reading\"\nfn picksOf(x: string) -> string[] = [x]\ncomponent App:\n  state pick = \"0.5\"\n  view:\n    column:\n      for p in picksOf(pick) key=p:\n        button \"Go\" -exact-press-opacity=p\n      Card()\n",
     )
     .unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap();
@@ -669,7 +669,7 @@ fn a_computed_call_is_the_builds() {
     std::fs::write(dir.join("app.forma"), design).unwrap();
     std::fs::write(
         dir.join("app.contract"),
-        "use Card from \"@acme/reading\"\nfn toString(x: number): number = x\ncomponent App\n  view\n    column\n      text \"a\" font-family=\"one\" font-weight=toString(400)\n      Card()\n",
+        "use Card from \"@acme/reading\"\nfn toString(x: number) -> number = x\ncomponent App:\n  view:\n    column:\n      text \"a\" font-family=\"one\" font-weight=toString(400)\n      Card()\n",
     )
     .unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap();

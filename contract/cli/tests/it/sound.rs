@@ -281,7 +281,7 @@ fn a_hit_may_carry_a_rate_and_then_a_pan_after_its_group() {
 
 #[test]
 fn sound_is_a_word_only_at_the_top_level() {
-    contract::compile("component A\n  state sound = true\n  action flip\n    sound = not sound\n  view\n    button \"s\" press=flip\n")
+    contract::compile("component A:\n  state sound = true\n  action flip:\n    sound = !sound\n  view:\n    button \"s\" press=flip\n")
         .unwrap();
 }
 
@@ -326,11 +326,11 @@ fn a_path_no_declared_sound_can_be_warns() {
         r#"sound "assets/kick.wav"
 sound "assets/kit/kick.wav"
 
-fn sample(kit: string, slot: string): string = `assets/audio/${kit}/${slot}.wav`
-fn ours(slot: string): string = `assets/${slot}.wav`
-fn song(kit: string): string = `assets/songs/${kit}.wav`
+fn sample(kit: string, slot: string) -> string = `assets/audio/${kit}/${slot}.wav`
+fn ours(slot: string) -> string = `assets/${slot}.wav`
+fn song(kit: string) -> string = `assets/songs/${kit}.wav`
 
-component A
+component A:
   state kit = "808"
   state recording = "assets/recording.wav"
   derive built = sample(kit, "kick")
@@ -343,11 +343,11 @@ component A
   derive declared = "assets/kick.wav"
   derive exported = `export ${kit}.wav`
   derive shared = "assets/shared.wav"
-  action next
-    if kit == "808"
+  action next:
+    if kit == "808":
       recording = "assets/next.wav"
-  view
-    column
+  view:
+    column:
       audio recording
       audio song(shared)
       button "Next" press=next

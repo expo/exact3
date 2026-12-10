@@ -894,16 +894,17 @@ fn a_full_viewport_queue_keeps_all_admitted_samples() {
 #[test]
 fn viewport_commit_replaces_the_wake_posted_after_resume() {
     const SOURCE: &str = r#"
-shape Window
-  width: number
-component App
+type Window = {
+  width: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
   state fires = 0
-  action tick
+  action tick:
     fires = fires + 1
-  task due when viewport.width >= 200 key=viewport.width
+  task due when viewport.width >= 200 key=viewport.width:
     after(5, tick)
-  view
+  view:
     text `${viewport.width}|${fires}` testId="outcome"
 "#;
     let mut engine = selected::<true, true>(SOURCE);

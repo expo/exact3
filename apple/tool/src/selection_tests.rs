@@ -685,7 +685,7 @@ fn hello_session_archives_omit_unselected_reply_and_seek() {
         .unwrap()
         .encode();
     let reply_plan = contract::compile(
-        "source read() as shape number\n  url \"https://example.test/value\"\ncomponent App\n  resource answer = read() as shape number else empty()\n  view\n    text `${answer}`\n",
+        "source read() -> number:\n  url \"https://example.test/value\"\ncomponent App:\n  resource answer = read() as shape number else empty()\n  view:\n    text `${answer}`\n",
     )
     .unwrap()
     .encode();
@@ -1302,7 +1302,7 @@ fn protocol_links_preserve_the_walking_publisher() {
 #[test]
 fn native_metadata_and_appearance_follow_plan_records() {
     let prose = contract::compile(
-        "component App\n  view\n    text \"Head, region, accent-color, color-scheme and Canvas\"\n",
+        "component App:\n  view:\n    text \"Head, region, accent-color, color-scheme and Canvas\"\n",
     )
     .unwrap();
     assert!(!native(&prose, "Head"));

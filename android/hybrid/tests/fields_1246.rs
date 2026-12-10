@@ -139,17 +139,22 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
 #[test]
 fn dynamic_password_type_updates_field_hints_in_place_and_preserves_generation() {
     let src = r##"
-component App
+component App:
   state revealed = false
   state secret = ""
-  action toggle
-    revealed = not revealed
-  action typed(v: string)
+  action toggle:
+    revealed = !revealed
+  action typed(v: string):
     secret = v
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       button "Toggle" press=toggle testId="toggle"
-      input type=(revealed ? "text" : "password") value=secret input=typed placeholder="Secret" aria-label="Secret" testId="pw"
+      input type=(revealed ? "text" : "password")
+        value=secret
+        input=typed
+        placeholder="Secret"
+        aria-label="Secret"
+        testId="pw"
 "##;
     let plan = compile_plan(src);
     let mut session = Session::boot(

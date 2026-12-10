@@ -277,7 +277,7 @@ fn words_beside_live_fixture_reports_resource_reason_and_keeps_bytes() {
 #[test]
 fn static_route_reasons_cover_every_proof_stop() {
     let resource_src = template(
-        "shape Item\n  title: string\nsource readItem() as shape Item\n  url \"https://example.test/item\"\n",
+        "type Item = {\n  title: string,\n}\nsource readItem() -> Item:\n  url \"https://example.test/item\"\n",
         "  resource item = readItem() when top(nav).name == \"b\" as shape Item else empty()\n",
         "",
         "",
@@ -286,7 +286,7 @@ fn static_route_reasons_cover_every_proof_stop() {
         "",
     );
     let mutation_src = template(
-        "shape Item\n  title: string\nsource writeItem() as shape Item\n  url \"https://example.test/item\"\n  method \"POST\"\n",
+        "type Item = {\n  title: string,\n}\nsource writeItem() -> Item:\n  url \"https://example.test/item\"\n  method \"POST\"\n",
         "  mutation saved as shape Item\n  action save\n    send saved = writeItem()\n",
         "",
         "",
@@ -475,7 +475,7 @@ fn accepted_and_non_candidate_routes_get_no_reason_entry() {
 #[test]
 fn seeded_swapped_mutation_reason_is_refused_by_name() {
     let mutation_src = template(
-        "shape Item\n  title: string\nsource writeItem() as shape Item\n  url \"https://example.test/item\"\n  method \"POST\"\n",
+        "type Item = {\n  title: string,\n}\nsource writeItem() -> Item:\n  url \"https://example.test/item\"\n  method \"POST\"\n",
         "  mutation saved as shape Item\n  action save\n    send saved = writeItem()\n",
         "",
         "",

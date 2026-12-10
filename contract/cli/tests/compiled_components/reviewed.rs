@@ -5,29 +5,29 @@
 pub const PROGRAMS: &[(&str, &str)] = &[
     (
         "display-uses-follow-taps",
-        r#"component App
+        r#"component App:
   state on = false
-  action flip
-    on = not on
-  view
-    column
+  action flip:
+    on = !on
+  view:
+    column:
       button "flip" press=flip testId="flip"
       Badge(label="a", disabled=on)
-      Badge(label="b", disabled=not on)
-component Badge
-  props
+      Badge(label="b", disabled=!on)
+component Badge:
+  props:
     label: string
     disabled: bool
   derive caption = disabled ? `${label} (off)` : label
-  view
-    row gap=4
-      if label == "a"
+  view:
+    row gap=4:
+      if label == "a":
         text caption testId="a"
-      else
+      else:
         text caption testId="b"
-      if disabled
+      if disabled:
         text "off"
-test "flip"
+test "flip":
   tap "flip"
   expect text "a" == "a (off)"
   tap "flip"
@@ -36,26 +36,26 @@ test "flip"
     ),
     (
         "class-choice-beside-compiled-uses",
-        r#"style A
+        r#"style A:
   gap=3
-style B
+style B:
   gap=4
-component App
+component App:
   state flag = true
   derive wide = flag
-  action flip
-    flag = not flag
-  view
-    column class=(wide ? A : B)
+  action flip:
+    flag = !flag
+  view:
+    column class=(wide ? A : B):
       button "flip" press=flip testId="flip"
       Badge(label="a")
       Badge(label="b")
-component Badge
-  props
+component Badge:
+  props:
     label: string
-  view
+  view:
     text label class=(label == "a" ? A : B)
-test "flip"
+test "flip":
   tap "flip"
   tap "flip"
 "#,
@@ -784,18 +784,19 @@ component Badge
 
 #[test]
 fn shared_admission_checks_the_substituted_color_scheme_condition() {
-    let scheme = r##"shape M
-  prefersColorScheme: string
-component App
+    let scheme = r##"type M = {
+  prefersColorScheme: string,
+}
+component App:
   resource m = exactViewport() as shape M
-  view
-    column
+  view:
+    column:
       Badge(dark=(m.prefersColorScheme == "dark"))
       Badge(dark=false)
-component Badge
-  props
+component Badge:
+  props:
     dark: bool
-  view
+  view:
     text "Badge" color=(dark ? "#ffffff" : "#000000")
 "##;
     assert!(matches!(
@@ -809,18 +810,19 @@ component Badge
 
 #[test]
 fn shared_admission_checks_a_scheme_chosen_shorthand_colour() {
-    let scheme = r##"shape M
-  prefersColorScheme: string
-component App
+    let scheme = r##"type M = {
+  prefersColorScheme: string,
+}
+component App:
   resource m = exactViewport() as shape M
-  view
-    column
+  view:
+    column:
       Badge(dark=(m.prefersColorScheme == "dark"))
       Badge(dark=false)
-component Badge
-  props
+component Badge:
+  props:
     dark: bool
-  view
+  view:
     text "Badge" border=(dark ? "1px solid #000" : "1px solid #fff")
 "##;
     assert!(matches!(
@@ -1018,15 +1020,16 @@ fn widget_paragraph_check_omits_callers_for_repeated_uses() {
     for count in [50, 400] {
         let entry = app.0.join("app.contract");
         let mut source = String::from(
-            r#"shape Props
-  label: string
-component App
-  view
+            r#"type Props = {
+  label: string,
+}
+component App:
+  view:
     text "Main"
-component Widget
-  props
+component Widget:
+  props:
     label: string
-  view
+  view:
     column
 "#,
         );

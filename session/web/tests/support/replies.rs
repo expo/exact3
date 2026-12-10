@@ -246,17 +246,19 @@ fn a_hosted_http_reply_refuses_a_viewport_ticket() {
     .unwrap();
     fs::write(
         app.join("app.contract"),
-        r#"shape Window
-  pointer: string
-shape Note
-  id: string
-source notes() as shape Note[]
+        r#"type Window = {
+  pointer: string,
+}
+type Note = {
+  id: string,
+}
+source notes() -> Note[]:
   url "https://feed.example/notes"
-component App
+component App:
   resource viewport = exactViewport() as shape Window
   resource list = notes() as shape Note[] else empty()
-  view
-    column
+  view:
+    column:
       text viewport.pointer testId="pointer"
       text `${list.length}` testId="count"
 "#,

@@ -2,7 +2,7 @@ use exact_static_web::{build, Build};
 
 const WEB_MANIFEST: &str = r#"{"name":"Test","app":{"id":"exact.test","name":"Test"}}"#;
 const AUTH_MANIFEST: &str = include_str!("../../contract/tests/fixtures/account/app.json");
-const ACCOUNT: &str = "shape Account\n  state: string\ncomponent App\n  resource account = exactAccount() as shape Account\n  view\n    text account.state\n";
+const ACCOUNT: &str = "type Account = {\n  state: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n";
 
 fn refuses_account(source: &str, manifest: &str, construct: &str) {
     for development in [true, false] {
@@ -97,7 +97,7 @@ fn web_refusal_preserves_the_previous_publication() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     let out = app.join("site");
-    let plain = "component App\n  view\n    text \"auth and exactAccount\"\n";
+    let plain = "component App:\n  view:\n    text \"auth and exactAccount\"\n";
     std::fs::write(app.join("app.contract"), plain).unwrap();
     let manifest = app.join("app.json");
     std::fs::write(
@@ -315,7 +315,7 @@ fn web_refuses_account_sign_in_on_a_routed_page() {
         "  action follow(url: string)\n    nav = go(nav, url)\n  view\n    column navigationKey=`${top(nav).id}` navigate=follow\n",
     );
     // A routed page that only reads the account, with no turn of its own, is refused too.
-    let reading = "shape Account\n  state: string\ncomponent App\n  resource account = exactAccount() as shape Account\n  view\n    text account.state\n";
+    let reading = "type Account = {\n  state: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n";
     for source in [
         format!("routes nav\n  home \"/\"\n{routed}"),
         format!("routes nav\n  home \"/\" render=build\n{reading}"),
@@ -337,8 +337,8 @@ fn web_refuses_account_sign_in_on_a_routed_page() {
 /// that only signs out carries it too, and asks the session itself.
 #[test]
 fn a_page_reading_or_only_signing_out_carries_the_account_runtime() {
-    let reading = "shape Account\n  state: string\n  subject: string\n  error: string\ncomponent App\n  resource account = exactAccount() as shape Account\n  view\n    text account.state\n";
-    let leaving = "shape AuthOutcome\n  ok: bool\n  code: string\n  message: string\n  retryable: bool\ncomponent App\n  mutation signOutAttempt as shape AuthOutcome\n  action signOut\n    send signOutAttempt = exactSignOut()\n  view\n    button \"Sign out\" press=signOut\n";
+    let reading = "type Account = {\n  state: string,\n  subject: string,\n  error: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n";
+    let leaving = "type AuthOutcome = {\n  ok: bool,\n  code: string,\n  message: string,\n  retryable: bool,\n}\ncomponent App:\n  mutation signOutAttempt as shape AuthOutcome\n  action signOut:\n    send signOutAttempt = exactSignOut()\n  view:\n    button \"Sign out\" press=signOut\n";
     for (source, rows) in [(reading, "accountRows=[0]"), (leaving, "accountRows=[]")] {
         for page in publish(source, COOKIE_MANIFEST) {
             let page = page.unwrap();
@@ -366,7 +366,7 @@ fn a_page_reading_or_only_signing_out_carries_the_account_runtime() {
 fn web_refuses_account_sign_in_in_a_snapshot_publication() {
     // The build runner asks the session again after its answer and a snapshot answers a URL
     // once, so the read is gated off and settles without a request.
-    let reading = "routes nav\n  home \"/\" render=build\nshape Account\n  state: string\n  subject: string\n  error: string\ncomponent App\n  state ask = false\n  resource account = exactAccount() when ask as shape Account else empty(state=\"\", subject=\"\", error=\"\")\n  view\n    text \"Hello\"\n";
+    let reading = "routes nav:\n  home \"/\" render=build\ntype Account = {\n  state: string,\n  subject: string,\n  error: string,\n}\ncomponent App:\n  state ask = false\n  resource account = exactAccount() when ask as shape Account else empty(state=\"\", subject=\"\", error=\"\")\n  view:\n    text \"Hello\"\n";
     let mut manifest: serde_json::Value = serde_json::from_str(COOKIE_MANIFEST).unwrap();
     manifest["web"] = serde_json::json!({"url_states": ["/"], "snapshots": {}});
     for page in publish(reading, &manifest.to_string()) {

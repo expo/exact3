@@ -170,44 +170,45 @@ component NotFound
 #[test]
 fn visit_owned_route_resources_and_typed_path_queries_publish_on_web() {
     let app = r#"
-routes nav
-  notes "/" NotesList
+routes nav:
+  notes "/" NotesList:
     note "/notes/:id: uint" ?edit: bool = false NoteDetail
 
-shape Note
-  id: number
-  title: string
+type Note = {
+  id: number,
+  title: string,
+}
 
-source oneNote(id: number) as shape Note
+source oneNote(id: number) -> Note:
   url "https://notes.example/notes/{id}"
 
-component App
-  view
-    main navigationKey=`${top(nav).id}`
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
       outlet
 
-component NotesList
-  props
+component NotesList:
+  props:
     visitId: string
-  action openOne
+  action openOne:
     nav = push(nav, path("note", 1, edit=true))
-  view
-    column navigationKey=visitId
+  view:
+    column navigationKey=visitId:
       button "Open" press=openOne testId="open-1"
 
-component NoteDetail
-  props
+component NoteDetail:
+  props:
     id: number
     edit: bool
     visitId: string
   state draft = ""
   resource detail = oneNote(id) as shape Note else empty()
-  action setDraft(v: string)
+  action setDraft(v: string):
     draft = v
-  action goBack
+  action goBack:
     nav = back(nav)
-  view
-    column navigationKey=visitId
+  view:
+    column navigationKey=visitId:
       text detail.title testId="title"
       text draft testId="draft"
       text (edit ? "editing" : "viewing") testId="mode"

@@ -6,14 +6,15 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-const PAGE: &str = r#"shape Word
-  word: string
+const PAGE: &str = r#"type Word = {
+  word: string,
+}
 
-component App
+component App:
   resource first = first() as shape Word else empty()
   resource second = second() as shape Word else empty()
-  view
-    column
+  view:
+    column:
       text (pending(first) ? "waiting" : failed(first) ? "failed" : first.word) testId="first"
       text (pending(second) ? "waiting" : failed(second) ? "failed" : second.word) testId="second"
 "#;

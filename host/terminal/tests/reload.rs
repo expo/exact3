@@ -34,42 +34,44 @@ fn compile_terminal(src: &str) -> Plan {
 #[test]
 fn mutated_slot_carried_untouched_initializer_updated_and_caret_preserved() {
     let v1 = r#"
-shape Cmd
-  name: string
-  help: string
+type Cmd = {
+  name: string,
+  help: string,
+}
 
-component App
+component App:
   state draft = ""
   state commands = [
     Cmd(name="/help", help="show help"),
   ]
 
-  action writeDraft(v: string)
+  action writeDraft(v: string):
     draft = v
 
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text `cmds: ${commands.length}` testId="cmd-count"
       input id="prompt" value=draft input=writeDraft aria-label="Prompt" testId="prompt"
 "#;
 
     let v2 = r#"
-shape Cmd
-  name: string
-  help: string
+type Cmd = {
+  name: string,
+  help: string,
+}
 
-component App
+component App:
   state draft = ""
   state commands = [
     Cmd(name="/help", help="show help"),
     Cmd(name="/reload", help="live reload"),
   ]
 
-  action writeDraft(v: string)
+  action writeDraft(v: string):
     draft = v
 
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text "HEADER V2" testId="hdr"
       text `cmds: ${commands.length}` testId="cmd-count"
       input id="prompt" value=draft input=writeDraft aria-label="Prompt" testId="prompt"
@@ -118,38 +120,40 @@ component App
 #[test]
 fn swapped_record_field_names_are_rejected_and_reset_loudly() {
     let v1 = r#"
-shape Pair
-  first: string
-  second: string
+type Pair = {
+  first: string,
+  second: string,
+}
 
-component App
+component App:
   state item = Pair(first="A", second="B")
 
-  action mutate
+  action mutate:
     item = Pair(first="MUTATED_FIRST", second="MUTATED_SECOND")
 
-  view
-    column width="100%" height="100%"
-      button id="go" press=mutate
+  view:
+    column width="100%" height="100%":
+      button id="go" press=mutate:
         text `${item.first}:${item.second}`
 "#;
 
     // Same arity and types (string, string), but field names swapped!
     // Positional Value::conforms alone would silently transpose fields; types_compatible must reset.
     let v2 = r#"
-shape Pair
-  second: string
-  first: string
+type Pair = {
+  second: string,
+  first: string,
+}
 
-component App
+component App:
   state item = Pair(second="NEW_S", first="NEW_F")
 
-  action mutate
+  action mutate:
     item = Pair(second="X", first="Y")
 
-  view
-    column width="100%" height="100%"
-      button id="go" press=mutate
+  view:
+    column width="100%" height="100%":
+      button id="go" press=mutate:
         text `${item.first}:${item.second}`
 "#;
 
@@ -306,22 +310,25 @@ fn inline_contract(footer_label: &str, include_approval: bool) -> String {
     };
     format!(
         r#"
-shape Terminal
-  mode: string
-  images: string
-  colors: number
-  log: number
-  printed: string
-  seq: number
+type Terminal = {{
+  mode: string,
+  images: string,
+  colors: number,
+  log: number,
+  printed: string,
+  seq: number,
+}}
 
-shape Entry
-  id: string
-  body: string
-  busy: bool
+type Entry = {{
+  id: string,
+  body: string,
+  busy: bool,
+}}
 
-shape Feed
-  entries: Entry[]
-  approval: bool
+type Feed = {{
+  entries: Entry[],
+  approval: bool,
+}}
 
 component App
   resource terminal = exactSurface("terminal") as shape Terminal

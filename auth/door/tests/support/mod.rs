@@ -52,11 +52,11 @@ fn notebook(port: u16, edit: &dyn Fn(String) -> String) -> String {
     let source = source
         .replace("127.0.0.1:8787", &format!("127.0.0.1:{port}"))
         // Notebook's own order: the latest note first.
-        .replace("  title: string\n", "  title: string\n  updatedAt: number\n")
+        .replace("  title: string,\n", "  title: string,\n  updatedAt: number,\n")
         .replace("  order (id)\n", "  order (updatedAt desc)\n")
         .replace(
-            "component Notebook\n",
-            "component Notebook\n  state draft = \"\"\n  state stamp = 1\n",
+            "component Notebook:\n",
+            "component Notebook:\n  state draft = \"\"\n  state stamp = 1\n",
         )
         .replace(
             editor,

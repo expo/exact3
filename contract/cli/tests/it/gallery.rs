@@ -8,40 +8,41 @@
 
 use std::path::{Path, PathBuf};
 
-const LIB: &str = r#"shape Info
-  title: string
-  n: number
+const LIB: &str = r#"type Info = {
+  title: string,
+  n: number,
+}
 
-style Plain
+style Plain:
   opacity=1
 
-style Quiet
+style Quiet:
   opacity=0.8
 
-component Card
-  props
+component Card:
+  props:
     tone: enum<"plain", "quiet">
     compact: bool
     label: string
     count: number
-    maybe: option<string>
+    maybe: string?
     items: string[]
     press: action
     info: Info
   slot
-  parts
+  parts:
     surface: paint
-  view
-    column part="surface" class=(tone == "quiet" ? Quiet : Plain) opacity=(compact ? 0.5 : 1) press=press role="button"
+  view:
+    column part="surface" class=(tone == "quiet" ? Quiet : Plain) opacity=(compact ? 0.5 : 1) press=press role="button":
       text label
       children
 
-component Needs
-  inject
+component Needs:
+  inject:
     theme: string
-  parts
+  parts:
     face: paint
-  view
+  view:
     text theme part="face"
 "#;
 
@@ -156,31 +157,32 @@ fn the_gallery_places_each_cell_refuses_one_the_compiler_wont_take_and_leaves_th
 /// re-exports only `Card` from, and an app that names `Card` but never
 /// builds an `Info`: the gallery can't name the shape, so `Card`'s cells
 /// say so, and the gallery still compiles.
-const CARD: &str = r#"shape Info
-  title: string
-  n: number
+const CARD: &str = r#"type Info = {
+  title: string,
+  n: number,
+}
 
-style Plain
+style Plain:
   opacity=1
 
-style Quiet
+style Quiet:
   opacity=0.8
 
-component Card
-  props
+component Card:
+  props:
     tone: enum<"plain", "quiet">
     compact: bool
     label: string
     count: number
-    maybe: option<string>
+    maybe: string?
     items: string[]
     press: action
     info: Info
   slot
-  parts
+  parts:
     surface: paint
-  view
-    column part="surface" class=(tone == "quiet" ? Quiet : Plain) opacity=(compact ? 0.5 : 1) press=press role="button"
+  view:
+    column part="surface" class=(tone == "quiet" ? Quiet : Plain) opacity=(compact ? 0.5 : 1) press=press role="button":
       text label
       children
 
@@ -376,7 +378,7 @@ fn a_shape_the_loader_renamed_is_brought_by_its_own_name_and_a_refusal_at_a_libr
     // The app declares its own `Info`, so the loader renames the package's.
     std::fs::write(
         dir.join("app.contract"),
-        "use Card, Needs, Align from \"@acme/lib\"\n\nshape Info\n  mine: bool\n\ncomponent App\n  provide\n    theme = \"t\"\n  view\n    column\n      Needs()\n",
+        "use Card, Needs, Align from \"@acme/lib\"\n\ntype Info = {\n  mine: bool,\n}\n\ncomponent App:\n  provide:\n    theme = \"t\"\n  view:\n    column:\n      Needs()\n",
     )
     .unwrap();
     let out = dir.join("node_modules/.cache/exact-gallery");
@@ -749,68 +751,70 @@ fn a_symbols_prop_gets_a_role_and_a_handlers_action_its_payloads_parameters() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const BOUNDARIES: &str = r#"component Stem
-  props
+const BOUNDARIES: &str = r#"component Stem:
+  props:
     chevron: string
     gear: string
-  view
-    row
+  view:
+    row:
       image `symbol:${chevron}-left`
       image `symbol:${gear}`
 
-component Shadowed
-  props
+component Shadowed:
+  props:
     symbol: string
-  view
-    column
+  view:
+    column:
       text symbol
-      for symbol in ["add"] key = symbol
+      for symbol in ["add"] key=symbol:
         image `symbol:${symbol}`
 
-component Twice
-  props
+component Twice:
+  props:
     on: bool
     set: action
-  view
+  view:
     input type="checkbox" switch checked=on change=set aria-label="Twice"
 
-component Odd
-  props
+component Odd:
+  props:
     pick: action
-  view
-    button press=pick("x")
+  view:
+    button press=pick("x"):
       text "Pick"
 
-component Forward
-  props
+component Forward:
+  props:
     on: bool
     set: action
-  view
+  view:
     Toggle(title="f", on=on, set=set)
 
-component Five
-  props
+component Five:
+  props:
     pick: action
-  view
-    button press=pick(1, 2, 3, 4, `e${1}`)
+  view:
+    button press=pick(1, 2, 3, 4, `e${1}`):
       text "Five"
 
-shape Num
-  id: number
+type Num = {
+  id: number,
+}
 
-shape Word
-  id: string
+type Word = {
+  id: string,
+}
 
-component ShadowList
-  props
+component ShadowList:
+  props:
     items: Num[]
     groups: Word[][]
     pick: action
-  view
-    column
-      for items, i in groups key = i
-        for x in items key = x.id
-          button press=pick(x.id)
+  view:
+    column:
+      for items, i in groups key=i:
+        for x in items key=x.id:
+          button press=pick(x.id):
             text "x"
 "#;
 
@@ -1218,17 +1222,17 @@ fn a_string_drawn_as_a_paths_data_gets_a_neutral_square_and_text_keeps_its_name(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const BADGES: &str = r#"component Badge
-  props
+const BADGES: &str = r#"component Badge:
+  props:
     badge: string
     label: string
-  parts
+  parts:
     mark: paint
-  view
-    column part="mark"
-      if badge == "verified"
+  view:
+    column part="mark":
+      if badge == "verified":
         text "V"
-      else if "verifier" == badge
+      elif "verifier" == badge:
         text "T"
       text label
 "#;
@@ -1285,18 +1289,18 @@ fn a_string_compared_with_literals_gets_a_cell_per_literal_and_the_empty_one() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const ENUM_BADGES: &str = r#"component Badge
-  props
+const ENUM_BADGES: &str = r#"component Badge:
+  props:
     badge: enum<"none", "verified", "verifier">
     other: enum<"a", "b">
     label: string
-  parts
+  parts:
     mark: paint
-  view
-    column part="mark"
-      if badge == "verified"
+  view:
+    column part="mark":
+      if badge == "verified":
         text "V"
-      else if "verifier" == badge
+      elif "verifier" == badge:
         text "T"
       text label
 "#;

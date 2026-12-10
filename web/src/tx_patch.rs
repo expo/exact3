@@ -145,10 +145,10 @@ mod tests {
         let pad: String = (0..45).map(|i| format!("      text \"P{i}\"\n")).collect();
         let src = format!(
             concat!(
-                "shape Row\n",
-                "  id: string\n",
-                "  label: string\n",
-                "  locked: bool\n\n",
+                "type Row = {{\n",
+                "  id: string,\n",
+                "  label: string,\n",
+                "  locked: bool,\n}}\n\n",
                 "component App\n",
                 "  state q: string = \"\"\n",
                 "  state rows: Row[] = [Row(id=\"r1\", label=\"One\", locked=false)]\n",

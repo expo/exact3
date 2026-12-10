@@ -11,7 +11,7 @@ fn authored_refusals_name_the_fix() {
     // D4: an initializer's scope is said, not guessed at.
     let reads = "a state's initializer runs before any resource answers, and reads only props, injects and earlier states";
     says(
-        "shape Col\n  id: string\nshape Board\n  cols: Col[]\ncomponent App\n  resource board = loadBoard() as shape Board\n  resource boardX = loadBoard() as shape Board\n  state scrolls = board.cols.map(c => c.id)\n  view\n    text \"a\"\n",
+        "type Col = {\n  id: string,\n}\ntype Board = {\n  cols: Col[],\n}\ncomponent App:\n  resource board = loadBoard() as shape Board\n  resource boardX = loadBoard() as shape Board\n  state scrolls = board.cols.map(c => c.id)\n  view:\n    text \"a\"\n",
         "type-initializer-scope",
         &format!("`board` is a resource; {reads}. Derive it from `board`, or keep per-row state in a component used inside `for … in board.cols`"),
     );
@@ -33,7 +33,7 @@ fn authored_refusals_name_the_fix() {
     );
     // D7.1: the declaration that fits, payload named and typed.
     says(
-        "shape Task\n  id: string\n  done: bool\ncomponent App\n  resource tasks = loadTasks() as shape Task[]\n  action flipTask(id: string)\n    refresh tasks\n  view\n    column\n      for t in tasks key=t.id\n        input type=\"checkbox\" checked=t.done change=flipTask(t.id)\n",
+        "type Task = {\n  id: string,\n  done: bool,\n}\ncomponent App:\n  resource tasks = loadTasks() as shape Task[]\n  action flipTask(id: string):\n    refresh tasks\n  view:\n    column:\n      for t in tasks key=t.id:\n        input type=\"checkbox\" checked=t.done change=flipTask(t.id)\n",
         "analyze-handler-arity",
         "`change=flipTask(t.id)` calls `flipTask` with `t.id` and then the checkbox's new `checked` (bool); declare `action flipTask(id: string, checked: bool)`, or `action flipTask(id: string, checked: bool, event: InputEvent)` for its `InputEvent`",
     );
@@ -65,7 +65,7 @@ fn authored_refusals_name_the_fix() {
     // `match` on a plain `string` with string-literal/wildcard arms parses as multi-arm `match`
     // and is refused at type-check time (`LLP 1223.001` D6).
     says(
-        "fn label(f: string): string = match f { case \"unread\" => \"Unread\", case _ => \"All\" }\ncomponent App\n  view\n    text (label(\"unread\"))\n",
+        "fn label(f: string) -> string = match f { case \"unread\" => \"Unread\", case _ => \"All\" }\ncomponent App:\n  view:\n    text (label(\"unread\"))\n",
         "type-match-subject",
         "exhaustive `match` needs a declared `enum`, string `enum<...>`, or `resource`/`mutation` outcome, given `string`",
     );

@@ -62,17 +62,18 @@ fn read_unmasked_ws_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
 #[test]
 fn tui_serve_http_security_deferred_upgrade_and_latest_binary_ws() {
     let contract_src = r#"
-shape Info
-  port: number
-  textMsgs: number
-  binMsgs: number
-  lastBin: number
-  bindErr: bool
+type Info = {
+  port: number,
+  textMsgs: number,
+  binMsgs: number,
+  lastBin: number,
+  bindErr: bool,
+}
 
-component App
+component App:
   resource info = getInfo() as shape Info
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text `port=${info.port} text=${info.textMsgs} bin=${info.binMsgs} last=${info.lastBin} err=${info.bindErr}`
 "#;
 
@@ -326,17 +327,18 @@ export function getInfo() {
 #[test]
 fn ibex_serve_streaming_text_decoder_stream_keep_alive_and_unicode_di() {
     let contract_src = r#"
-shape CompatReport
-  status: string
-  sseText: string
-  pooledCount: number
-  diStrip: string
+type CompatReport = {
+  status: string,
+  sseText: string,
+  pooledCount: number,
+  diStrip: string,
+}
 
-component App
+component App:
   resource report = getReport() as shape CompatReport
 
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text `status=${report.status} sse=${report.sseText} pooled=${report.pooledCount} di=${report.diStrip}`
 "#;
 

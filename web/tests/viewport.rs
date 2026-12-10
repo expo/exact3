@@ -8,7 +8,7 @@ const _: &str = include_str!("../ratchets/viewport_pointer_eight.toml");
 const POINTER: &str = include_str!("../../apps/web-fixture/viewport-pointer/app.contract");
 const POINTER_STYLE: &str =
     include_str!("../../apps/web-fixture/viewport-pointer/style/app.contract");
-const WIDTH_ONLY: &str = "shape Window\n  width: number\ncomponent App\n  resource viewport = exactViewport() as shape Window\n  view\n    text `${viewport.width}`\n";
+const WIDTH_ONLY: &str = "type Window = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text `${viewport.width}`\n";
 
 fn eight_pointer_reads() -> String {
     POINTER.replace(
@@ -289,27 +289,28 @@ fn viewport_publication() {
     emit("keyed-gate-dev", &keyed, true);
     emit(
         "keyed-removal",
-        r#"shape Window
-  width: number
-component App
+        r#"type Window = {
+  width: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
   state shown = true
-  action hide
+  action hide:
     shown = false
-  view
-    column
+  view:
+    column:
       text `${viewport.width}` testId="measured"
-      button press=hide testId="hide"
+      button press=hide testId="hide":
         text "Hide"
-      for id in (shown ? ["a"] : []) key=id
+      for id in (shown ? ["a"] : []) key=id:
         text id testId="removable"
 "#,
         false,
     );
-    let ratio = "shape Window\n  width: number\ncomponent App\n  resource viewport = exactViewport() as shape Window\n  derive ratio = 100 / viewport.width\n  view\n    text `${ratio}` testId=\"ratio\"\n";
+    let ratio = "type Window = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  derive ratio = 100 / viewport.width\n  view:\n    text `${ratio}` testId=\"ratio\"\n";
     emit("ratio", ratio, false);
     emit("ratio-dev", ratio, true);
-    let header = "shape Window\n  width: number\n  height: number\ncomponent App\n  resource viewport = exactViewport() as shape Window\n";
+    let header = "type Window = {\n  width: number,\n  height: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n";
     let cases = [
         ("paint-fields", format!("{header}  view\n    column testId=\"content\"\n      text `${{viewport.height}}`\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n")),
         ("paint-document", format!("{header}  state count = 0\n  action add\n    count = count + 1\n  view\n    column testId=\"content\"\n      if top(nav).name == \"home\"\n        text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n      else\n        text `${{viewport.width}}`\n      button press=add\n        text \"Add\"\n")),
@@ -395,7 +396,7 @@ fn emit(name: &str, source: &str, development: bool) {
 #[test]
 fn viewport_without_reads_has_no_helper_or_listener() {
     let plain = "component App\n  view\n    text \"Hello\"\n";
-    let unused = "shape Window\n  width: number\ncomponent App\n  resource viewport = exactViewport() as shape Window\n  view\n    text \"Hello\"\n";
+    let unused = "type Window = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text \"Hello\"\n";
     for roots in [1, 2] {
         let routes = format!(
             "routes nav\n  home \"/\" render=build\n{}",
@@ -422,7 +423,7 @@ fn viewport_without_reads_has_no_helper_or_listener() {
 
 #[test]
 fn unread_viewport_beside_fetch_costs_nothing_before_admission() {
-    let source = "shape Window\n  width: number\nsource load() as shape string\n  url \"https://viewport.example/value\"\ncomponent App\n  resource answer = load() as shape string\n  derive entry = top(nav)\n  view\n    column\n      text entry.name\n      text answer\n";
+    let source = "type Window = {\n  width: number,\n}\nsource load() -> string:\n  url \"https://viewport.example/value\"\ncomponent App:\n  resource answer = load() as shape string\n  derive entry = top(nav)\n  view:\n    column:\n      text entry.name\n      text answer\n";
     for snapshot in [true, false] {
         for development in [false, true] {
             for position in ["  resource answer", "  view"] {
@@ -604,7 +605,7 @@ fn topology_source(fields: &[usize], size: usize, width: bool) -> String {
 
 fn gated_topology_source(gate: &str, through_derive: bool) -> String {
     let mut source = topology_source(&[], 0, true);
-    source.insert_str(0, "shape Measured\n  width: number\n");
+    source.insert_str(0, "type Measured = {\n  width: number,\n}\n");
     let derive = if through_derive {
         "  derive foldGate = viewport.devicePosture == \"folded\"\n"
     } else {

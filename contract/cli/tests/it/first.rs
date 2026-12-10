@@ -19,17 +19,17 @@ impl DataSource for Names {
 }
 
 const SRC: &str = r#"
-component App
+component App:
   state full = true
   resource names = names(full) as shape string[]
-  action clear
+  action clear:
     full = false
-  view
-    column
-      match first(names)
-        case some(n)
+  view:
+    column:
+      match first(names):
+        some(n):
           text n testId="first"
-        case none
+        none:
           text "nobody" testId="first"
 "#;
 

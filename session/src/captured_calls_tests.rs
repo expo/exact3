@@ -20,18 +20,19 @@ impl exact_scene::text::StyledPlatform for Measure {
 
 fn plan() -> Vec<u8> {
     let mut plan = contract::compile(
-        r#"shape Answer
-  value: number
-source read(id: number) as shape Answer
+        r#"type Answer = {
+  value: number,
+}
+source read(id: number) -> Answer:
   url "https://calls.example/{id}"
-component App
+component App:
   state count = 0
   resource answer = read(1) as shape Answer else empty()
-  action tick
+  action tick:
     count = count + 1
-  task timer mount
+  task timer mount:
     after(10, tick)
-  view
+  view:
     text `${count}|${answer.value}`
 "#,
     )

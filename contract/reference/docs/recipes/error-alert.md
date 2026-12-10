@@ -5,9 +5,10 @@ role="alertdialog"` with its text and one closing `button`. State holds the mess
 action that learns of the failure sets it and calls `showModal(id)`.
 
 ```contract
-shape Reply
-  ok: bool
-  error: string
+type Reply = {
+  ok: bool,
+  error: string,
+}
 
 component App
   state draft = ""

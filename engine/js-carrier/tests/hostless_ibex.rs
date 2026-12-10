@@ -1197,17 +1197,18 @@ fn app_ts_answers_can_be_saved_in_an_origin_collection() {
 }
 
 fn save_and_reopen(mode: BuildMode, size: usize, repeated: bool) -> Result<(), String> {
-    const ACTIONS: &str = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+    const ACTIONS: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Calls
+component Calls:
   state key = "0"
   resource title = heading() as shape string else empty()
-  action typeKey(v: string)
+  action typeKey(v: string):
     key = v
-  action save
+  action save:
     write saved = notes.put(Note(id=key, title=title))
 "#;
     const VIEW: &str = r#"  view

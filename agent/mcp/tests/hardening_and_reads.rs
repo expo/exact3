@@ -18,24 +18,25 @@ use exact_operation::form::{Builder, Checked, Compare as Cmp, Fields, Instructio
 use exact_operation::{EffectCeiling, Held, Reads, Value as OpValue};
 use serde_json::{json, Value};
 
-const NOTES_CONTRACT: &str = r#"routes nav
-  notes "/"
+const NOTES_CONTRACT: &str = r#"routes nav:
+  notes "/":
     note "/notes/:id"
   notfound
 
-shape Note
-  id: string
-  title: string
+type Note = {
+  id: string,
+  title: string,
+}
 
-component App
-  view
-    main
-      for e in stack(nav) key=e.id
-        if e.name == "notes"
+component App:
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        if e.name == "notes":
           text "Notes"
-        if e.name == "note"
+        if e.name == "note":
           text e.params.id
-        if e.name == "notfound"
+        if e.name == "notfound":
           text e.url
 "#;
 

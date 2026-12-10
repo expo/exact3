@@ -142,7 +142,7 @@ fn reduced_motion_is_read_by_the_app_and_reanswered_in_one_commit() {
 
 #[test]
 fn a_preference_is_a_bool_and_the_boot_fact_is_the_first_answer() {
-    let src = "shape M\n  prefersReducedMotion: bool\ncomponent A\n  resource m = exactViewport() as shape M\n  view\n    text (m.prefersReducedMotion ? \"still\" : \"moving\") testId=\"t\"\n";
+    let src = "type M = {\n  prefersReducedMotion: bool,\n}\ncomponent A:\n  resource m = exactViewport() as shape M\n  view:\n    text (m.prefersReducedMotion ? \"still\" : \"moving\") testId=\"t\"\n";
     let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
     let mut viewport = crate::exact_runner::Viewport::sized(390.0, 844.0);
     viewport.preferences = Preferences::from_bits(1);
@@ -150,7 +150,7 @@ fn a_preference_is_a_bool_and_the_boot_fact_is_the_first_answer() {
     let state: serde_json::Value =
         serde_json::from_str(&crate::exact_runner::agent::state(&r)).unwrap();
     assert_eq!(state["resources"]["m"]["prefersReducedMotion"], true);
-    let wrong = "shape M\n  prefersReducedMotion: number\ncomponent A\n  resource m = exactViewport() as shape M\n  view\n    text `${m.prefersReducedMotion}`\n";
+    let wrong = "type M = {\n  prefersReducedMotion: number,\n}\ncomponent A:\n  resource m = exactViewport() as shape M\n  view:\n    text `${m.prefersReducedMotion}`\n";
     assert!(contract::bake(contract::compile(wrong).unwrap(), NoData).is_err());
 }
 

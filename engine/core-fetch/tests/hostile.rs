@@ -27,20 +27,22 @@ static ALLOCATOR: Counting = Counting;
 /// Heap the decoder may hold above the body it was handed, for these selections.
 const PEAK_BUDGET: usize = 64 << 10;
 
-const PLAN: &str = r#"shape Item
-  name: string
-  note: option<string>
+const PLAN: &str = r#"type Item = {
+  name: string,
+  note: string?,
+}
 
-shape Answer
-  item: Item
-  count: number
+type Answer = {
+  item: Item,
+  count: number,
+}
 
-source read() as shape Answer
+source read() -> Answer:
   url "https://data.example.test/items"
 
-component App
+component App:
   resource answer = read() as shape Answer
-  view
+  view:
     text `${answer.count}`
 "#;
 

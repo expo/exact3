@@ -201,7 +201,7 @@ mod tests {
             |errors: &[CompileError]| errors.iter().map(CompileError::to_json).collect::<Vec<_>>();
         for source in [
             "component App\n  view\n    text \"ok\"\n",
-            "shape Answer\n  n: number\ncomponent App\n  derive clock = performanceNow()\n  resource answer = query(clock) as shape Answer\n  view\n    text \"clock\"\n",
+            "type Answer = {\n  n: number,\n}\ncomponent App:\n  derive clock = performanceNow()\n  resource answer = query(clock) as shape Answer\n  view:\n    text \"clock\"\n",
             "component App\n  state n = missing\n  view\n    text \"bad type\"\n",
             "component App\n  state n =\n  state m = missing\n  view\n    text \"partial\"\n",
             "use Missing from \"./absent.contract\"\ncomponent App\n  view\n    text \"missing file\"\n",

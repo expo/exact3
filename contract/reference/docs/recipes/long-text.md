@@ -5,11 +5,13 @@ transcript) is one `text` per block: a paragraph, a heading, a whole list, a
 whole code block, a quote. The blocks sit in a `column` in the `scroll`, keyed:
 
 ```contract
-shape Block
-  id: number
-  text: string
-shape Article
-  blocks: Block[]
+type Block = {
+  id: number,
+  text: string,
+}
+type Article = {
+  blocks: Block[],
+}
 
 component Reader
   resource article = loadArticle() as shape Article

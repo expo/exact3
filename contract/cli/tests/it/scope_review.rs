@@ -63,7 +63,7 @@ fn bindings_primitives_and_the_roster_are_never_another_files_names() {
     let dir = Dir::new("bindings");
     dir.write(
         "ui.contract",
-        "fn pick(x: number): number = x\nshape length\n  n: number\ncomponent Card\n  view\n    text \"card\"\n",
+        "fn pick(x: number) -> number = x\ntype length = {\n  n: number,\n}\ncomponent Card:\n  view:\n    text \"card\"\n",
     );
     let root = dir.write(
         "app.contract",
@@ -96,11 +96,11 @@ fn a_generated_name_is_no_way_around_a_use() {
     let dir = Dir::new("generated");
     dir.write(
         "ui.contract",
-        "fn helper(): number = 2\ncomponent Card\n  view\n    text `${helper()}`\n",
+        "fn helper() -> number = 2\ncomponent Card:\n  view:\n    text `${helper()}`\n",
     );
     let root = dir.write(
         "app.contract",
-        "use Card from \"./ui.contract\"\nfn helper(): number = 1\ncomponent App\n  view\n    column\n      Card()\n      text `${helper__ui()}`\n",
+        "use Card from \"./ui.contract\"\nfn helper() -> number = 1\ncomponent App:\n  view:\n    column:\n      Card()\n      text `${helper__ui()}`\n",
     );
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e}");
@@ -195,7 +195,7 @@ fn a_fn_in_scope_is_called_before_a_binding_of_its_name() {
     let dir = Dir::new("fn-before-binding");
     dir.write(
         "ui.contract",
-        "fn length(s: string): number = 7\ncomponent Card\n  view\n    text \"c\"\n",
+        "fn length(s: string) -> number = 7\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     let root = dir.write(
         "app.contract",
@@ -213,7 +213,7 @@ fn a_binding_never_reaches_another_files_fn() {
     let dir = Dir::new("binding-leak");
     dir.write(
         "ui.contract",
-        "fn pick(x: number): number = 5\ncomponent Card\n  view\n    text `${pick(1)}`\n",
+        "fn pick(x: number) -> number = 5\ncomponent Card:\n  view:\n    text `${pick(1)}`\n",
     );
     // `pick` here is the action: the library's `fn pick` is renamed, so the
     // type checker cannot read `${pick(1)}` as a call of it.
@@ -313,11 +313,11 @@ fn compiler_intrinsics_are_never_another_files_names() {
     let dir = Dir::new("intrinsics");
     dir.write(
         "ui.contract",
-        "fn pending(x: number): number = x\ncomponent Card\n  view\n    text \"c\"\n",
+        "fn pending(x: number) -> number = x\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     let root = dir.write(
         "app.contract",
-        "use Card from \"./ui.contract\"\nshape X\n  n: number\ncomponent App\n  resource r = data() as shape X\n  view\n    column\n      Card()\n      text (pending(r) ? \"waiting\" : \"ready\")\n",
+        "use Card from \"./ui.contract\"\ntype X = {\n  n: number,\n}\ncomponent App:\n  resource r = data() as shape X\n  view:\n    column:\n      Card()\n      text (pending(r) ? \"waiting\" : \"ready\")\n",
     );
     let e = contract::compile_path(&root).err();
     assert!(
@@ -331,7 +331,7 @@ fn a_whole_attribute_call_resolves_as_the_type_checker_reads_it() {
     let dir = Dir::new("attr-call");
     dir.write(
         "ui.contract",
-        "fn length(s: string): number = 7\ncomponent Card\n  view\n    text \"c\"\n",
+        "fn length(s: string) -> number = 7\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     let root = dir.write(
         "app.contract",
@@ -340,7 +340,7 @@ fn a_whole_attribute_call_resolves_as_the_type_checker_reads_it() {
     // The same program with the library's `fn` spelled apart: one plan.
     let flat = dir.write(
         "flat.contract",
-        "fn seven(s: string): number = 7\ncomponent App\n  state length = 0\n  view\n    column\n      text \"c\"\n      view width=seven(\"hi\") height=10\n",
+        "fn seven(s: string) -> number = 7\ncomponent App:\n  state length = 0\n  view:\n    column:\n      text \"c\"\n      view width=seven(\"hi\") height=10\n",
     );
     assert_eq!(
         contract::compile_path(&root).unwrap().encode(),
@@ -373,7 +373,7 @@ fn a_root_shape_named_like_a_roster_function_does_not_capture_a_librarys_call() 
     );
     let root = dir.write(
         "app.contract",
-        "use Card from \"./ui.contract\"\nshape floor\n  n: number\ncomponent App\n  derive l = floor(n=1)\n  view\n    column\n      Card()\n      text `${l.n}`\n",
+        "use Card from \"./ui.contract\"\ntype floor = {\n  n: number,\n}\ncomponent App:\n  derive l = floor(n=1)\n  view:\n    column:\n      Card()\n      text `${l.n}`\n",
     );
     contract::compile_path(&root).unwrap();
 }
@@ -427,7 +427,7 @@ fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
     let dir = Dir::new("t-state");
     dir.write(
         "ui.contract",
-        "fn t(k: string): string = \"from-fn\"\ncomponent Card\n  view\n    text \"c\"\n",
+        "fn t(k: string) -> string = \"from-fn\"\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     dir.write("strings/en.json", r#"{"hi":"Hello"}"#);
     let root = dir.write(
@@ -448,7 +448,7 @@ fn a_used_style_of_a_roster_name_does_not_shield_a_root_shape() {
     );
     let root = dir.write(
         "app.contract",
-        "use Card from \"./ui.contract\"\nshape floor\n  n: number\ncomponent App\n  derive l = floor(n=1)\n  view\n    column\n      Card()\n      text `${l.n}`\n",
+        "use Card from \"./ui.contract\"\ntype floor = {\n  n: number,\n}\ncomponent App:\n  derive l = floor(n=1)\n  view:\n    column:\n      Card()\n      text `${l.n}`\n",
     );
     contract::compile_path(&root).unwrap();
 }
@@ -476,7 +476,7 @@ fn t_follows_its_innermost_binding() {
     let dir = Dir::new("t-innermost");
     dir.write(
         "ui.contract",
-        "fn helper(k: string): string = \"wrong\"\ncomponent Card\n  view\n    text \"c\"\n",
+        "fn helper(k: string) -> string = \"wrong\"\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     dir.write("strings/en.json", r#"{"hi":"Hello"}"#);
     // `t` names the imported `fn` here, which the checker calls before the
@@ -531,7 +531,7 @@ fn a_surface_head_is_the_drawing_modules_not_a_function() {
     let dir = Dir::new("surface-head");
     dir.write(
         "ui.contract",
-        "fn chart(n: number): number = n\ncomponent Card\n  view\n    text \"c\"\n",
+        "fn chart(n: number) -> number = n\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     let root = dir.write(
         "app.contract",
@@ -549,7 +549,7 @@ fn a_task_does_not_hide_a_prop_named_t() {
     let dir = Dir::new("task-t");
     dir.write(
         "ui.contract",
-        "fn t(k: string): string = \"from-fn\"\ncomponent Card\n  view\n    text \"c\"\n",
+        "fn t(k: string) -> string = \"from-fn\"\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     dir.write("strings/en.json", r#"{"hi":"Hello"}"#);
     // The checker's scope holds no tasks: the prop `t` is the innermost
@@ -617,18 +617,18 @@ fn a_component_argument_named_surface_is_a_call_like_any_other() {
     let dir = Dir::new("surface-arg");
     dir.write(
         "ui.contract",
-        "fn val(): number = 2\ncomponent Card\n  view\n    Label(surface=val())\ncomponent Label\n  props\n    surface: number\n  view\n    text `${surface}`\n",
+        "fn val() -> number = 2\ncomponent Card:\n  view:\n    Label(surface=val())\ncomponent Label:\n  props:\n    surface: number\n  view:\n    text `${surface}`\n",
     );
     let root = dir.write(
         "app.contract",
-        "use Card from \"./ui.contract\"\nfn val(): number = 1\ncomponent App\n  view\n    column\n      Card()\n      text `${val()}`\n",
+        "use Card from \"./ui.contract\"\nfn val() -> number = 1\ncomponent App:\n  view:\n    column:\n      Card()\n      text `${val()}`\n",
     );
     // The same program with the library's `fn` spelled apart: one plan.
     // `Card` stays, since a computed argument's row is named by its use's
     // number, which counts the uses expanded before it.
     let flat = dir.write(
         "flat.contract",
-        "fn two(): number = 2\nfn val(): number = 1\ncomponent App\n  view\n    column\n      Card()\n      text `${val()}`\ncomponent Card\n  view\n    Label(surface=two())\ncomponent Label\n  props\n    surface: number\n  view\n    text `${surface}`\n",
+        "fn two() -> number = 2\nfn val() -> number = 1\ncomponent App:\n  view:\n    column:\n      Card()\n      text `${val()}`\ncomponent Card:\n  view:\n    Label(surface=two())\ncomponent Label:\n  props:\n    surface: number\n  view:\n    text `${surface}`\n",
     );
     assert_eq!(
         contract::compile_path(&root).unwrap().encode(),
@@ -682,11 +682,11 @@ fn a_generated_name_is_never_a_binding_of_its_own_file() {
     let dir = Dir::new("generated-own");
     dir.write(
         "ui.contract",
-        "fn val(s: string): string = s\ncomponent Card\n  state n = 0\n  action val__ui(x: number)\n    n = x\n  view\n    button press=val__ui(1) testId=\"b\"\n      text `${val(\"x\")}`\n",
+        "fn val(s: string) -> string = s\ncomponent Card:\n  state n = 0\n  action val__ui(x: number):\n    n = x\n  view:\n    button press=val__ui(1) testId=\"b\":\n      text `${val(\"x\")}`\n",
     );
     let root = dir.write(
         "app.contract",
-        "use Card from \"./ui.contract\"\nfn val(s: string): string = s\ncomponent App\n  view\n    column\n      Card()\n      text `${val(\"y\")}`\n",
+        "use Card from \"./ui.contract\"\nfn val(s: string) -> string = s\ncomponent App:\n  view:\n    column:\n      Card()\n      text `${val(\"y\")}`\n",
     );
     let e = contract::compile_path(&root).err();
     assert!(e.as_ref().is_none_or(|e| e.id != "type-argument"), "{e:?}");
@@ -739,7 +739,7 @@ fn a_compiler_declared_type_is_no_files_name() {
     let dir = Dir::new("builtin-type");
     dir.write(
         "ui.contract",
-        "fn PointerEvent(x: number): number = x\ncomponent Card\n  view\n    text \"c\"\n",
+        "fn PointerEvent(x: number) -> number = x\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     let root = dir.write(
         "app.contract",
@@ -757,7 +757,7 @@ fn a_shape_named_path_does_not_take_the_routers_call() {
     let dir = Dir::new("shape-path");
     dir.write(
         "ui.contract",
-        "shape path\n  n: number\ncomponent Card\n  view\n    text path(\"home\")\n",
+        "type path = {\n  n: number,\n}\ncomponent Card:\n  view:\n    text path(\"home\")\n",
     );
     let root = dir.write(
         "app.contract",
@@ -790,11 +790,11 @@ fn a_type_is_a_shape_never_a_renamed_fn() {
     let dir = Dir::new("type-not-fn");
     dir.write(
         "ui.contract",
-        "fn PointerEvent(x: number): number = x\ncomponent Card\n  state x = 0\n  action point(e: PointerEvent)\n    x = e.offsetX\n  view\n    view pointerdown=point width=10 height=10\n",
+        "fn PointerEvent(x: number) -> number = x\ncomponent Card:\n  state x = 0\n  action point(e: PointerEvent):\n    x = e.offsetX\n  view:\n    view pointerdown=point width=10 height=10\n",
     );
     let root = dir.write(
         "app.contract",
-        "use Card from \"./ui.contract\"\nfn PointerEvent(x: number): number = x\ncomponent App\n  view\n    Card()\n",
+        "use Card from \"./ui.contract\"\nfn PointerEvent(x: number) -> number = x\ncomponent App:\n  view:\n    Card()\n",
     );
     let e = contract::compile_path(&root).err();
     assert!(e.as_ref().is_none_or(|e| e.id != "type-unknown"), "{e:?}");
@@ -805,7 +805,7 @@ fn a_route_pages_source_is_a_data_source_not_a_fn() {
     let dir = Dir::new("route-pages");
     dir.write(
         "ui.contract",
-        "fn ids(x: number): number = x\ncomponent Card\n  view\n    text \"c\"\n",
+        "fn ids(x: number) -> number = x\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     let root = dir.write(
         "app.contract",
@@ -839,11 +839,11 @@ fn a_type_never_reaches_another_files_shape_past_a_fn() {
     let dir = Dir::new("type-foreign-shape");
     dir.write(
         "ui.contract",
-        "fn Info(x: number): number = x\ncomponent Card\n  props\n    value: Info\n  view\n    text `${value.n}`\n",
+        "fn Info(x: number) -> number = x\ncomponent Card:\n  props:\n    value: Info\n  view:\n    text `${value.n}`\n",
     );
     let root = dir.write(
         "app.contract",
-        "use Card from \"./ui.contract\"\nshape Info\n  n: number\ncomponent App\n  view\n    Card(value=Info(n=7))\n",
+        "use Card from \"./ui.contract\"\ntype Info = {\n  n: number,\n}\ncomponent App:\n  view:\n    Card(value=Info(n=7))\n",
     );
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e}");
@@ -854,7 +854,7 @@ fn a_shape_named_action_never_takes_another_files_bare_action() {
     let dir = Dir::new("shape-action");
     dir.write(
         "ui.contract",
-        "shape action\n  n: number\ncomponent Card\n  view\n    text \"c\"\n",
+        "type action = {\n  n: number,\n}\ncomponent Card:\n  view:\n    text \"c\"\n",
     );
     let root = dir.write(
         "app.contract",
@@ -934,7 +934,7 @@ fn a_glued_computed_part_settles_nothing_and_a_quoted_one_is_a_name() {
 #[test]
 fn a_missing_type_joins_the_files_other_missing_names() {
     let dir = Dir::new("type-batch");
-    dir.write("shapes.contract", "shape Row\n  n: number\n");
+    dir.write("shapes.contract", "type Row = {\n  n: number,\n}\n");
     dir.write("icons.contract", "component Icon\n  view\n    text \"i\"\n");
     dir.write(
         "lib.contract",
@@ -959,7 +959,7 @@ fn a_use_that_would_cycle_is_said_not_written() {
     );
     let root = dir.write(
         "app.contract",
-        "use Card from \"./ui.contract\"\nfn caption(): string = \"hello\"\ncomponent App\n  view\n    Card()\n",
+        "use Card from \"./ui.contract\"\nfn caption() -> string = \"hello\"\ncomponent App:\n  view:\n    Card()\n",
     );
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e}");
@@ -1022,7 +1022,7 @@ fn a_computed_comma_may_begin_another_animation() {
 #[test]
 fn an_alias_never_turns_a_call_into_an_intrinsic() {
     let dir = Dir::new("alias-intrinsic");
-    dir.write("ui.contract", "fn pending(n: number): number = n\n");
+    dir.write("ui.contract", "fn pending(n: number) -> number = n\n");
     let root = dir.write(
         "app.contract",
         "use pending as identity from \"./ui.contract\"\ncomponent App\n  view\n    text `${identity(1)}`\n",
@@ -1035,11 +1035,11 @@ fn two_fixes_that_would_cycle_together_are_said_not_written() {
     let dir = Dir::new("fix-cycle-two");
     dir.write(
         "a.contract",
-        "fn fromA(): string = \"A\"\ncomponent PartA\n  view\n    text fromB()\n",
+        "fn fromA() -> string = \"A\"\ncomponent PartA:\n  view:\n    text fromB()\n",
     );
     dir.write(
         "b.contract",
-        "fn fromB(): string = \"B\"\ncomponent PartB\n  view\n    text fromA()\n",
+        "fn fromB() -> string = \"B\"\ncomponent PartB:\n  view:\n    text fromA()\n",
     );
     let root = dir.write(
         "app.contract",
@@ -1070,11 +1070,11 @@ fn a_fn_beside_a_foreign_shape_does_not_stop_the_other_missing_names() {
     let dir = Dir::new("fn-shape-batch");
     dir.write(
         "shapes.contract",
-        "shape Note\n  n: number\nshape Row\n  n: number\n",
+        "type Note = {\n  n: number,\n}\ntype Row = {\n  n: number,\n}\n",
     );
     dir.write(
         "ui.contract",
-        "use Note from \"./shapes.contract\"\nfn Row(): string = \"r\"\ncomponent Card\n  props\n    row: option<Row>\n  view\n    text \"c\"\n",
+        "use Note from \"./shapes.contract\"\nfn Row() -> string = \"r\"\ncomponent Card:\n  props:\n    row: Row?\n  view:\n    text \"c\"\n",
     );
     let root = dir.write(
         "app.contract",
@@ -1092,7 +1092,7 @@ fn a_fn_t_stays_a_fn_beside_any_import() {
     let dir = Dir::new("fn-t-import");
     let root = dir.write(
         "app.contract",
-        "use Activity from \"exact:motion\"\nfn t(n: number): number = n\ncomponent App\n  view\n    text `${t(1)}`\n",
+        "use Activity from \"exact:motion\"\nfn t(n: number) -> number = n\ncomponent App:\n  view:\n    text `${t(1)}`\n",
     );
     contract::compile_path(&root).unwrap();
 }
@@ -1100,7 +1100,7 @@ fn a_fn_t_stays_a_fn_beside_any_import() {
 #[test]
 fn an_aliased_shape_spelled_path_is_still_its_constructor() {
     let dir = Dir::new("alias-path");
-    dir.write("ui.contract", "shape path\n  n: number\n");
+    dir.write("ui.contract", "type path = {\n  n: number,\n}\n");
     let root = dir.write(
         "app.contract",
         "use path as Point from \"./ui.contract\"\ncomponent App\n  state p = Point(n=1)\n  view\n    text `${p.n}`\n",
@@ -1156,11 +1156,11 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
     // not `app.contract`'s.
     dir.write(
         "panel.contract",
-        "fn ready(x: string): bool = x == \"panel-only\"\ncomponent Panel\n  resource item = fetchItem() when ready(\"panel-only\") as shape string\n  view\n    text item\n",
+        "fn ready(x: string) -> bool = x == \"panel-only\"\ncomponent Panel:\n  resource item = fetchItem() when ready(\"panel-only\") as shape string\n  view:\n    text item\n",
     );
     let root = dir.write(
         "app.contract",
-        "use Panel from \"./panel.contract\"\nfn ready(x: string): bool = x == \"app-only\"\ncomponent App\n  view\n    Panel()\n",
+        "use Panel from \"./panel.contract\"\nfn ready(x: string) -> bool = x == \"app-only\"\ncomponent App:\n  view:\n    Panel()\n",
     );
     let text = plan(&root);
     assert!(text.contains("\"panel-only\""), "{text}");
@@ -1169,7 +1169,7 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
     // `use ... as alias` is expanded inside `res.gate`.
     dir.write(
         "util.contract",
-        "fn check(x: string): bool = x == \"alias-ok\"\n",
+        "fn check(x: string) -> bool = x == \"alias-ok\"\n",
     );
     dir.write(
         "panel.contract",
@@ -1185,7 +1185,7 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
     );
     let root = dir.write(
         "app.contract",
-        "use Panel from \"./panel.contract\"\nfn appOnly(x: string): bool = x != \"\"\ncomponent App\n  view\n    Panel()\n",
+        "use Panel from \"./panel.contract\"\nfn appOnly(x: string) -> bool = x != \"\"\ncomponent App:\n  view:\n    Panel()\n",
     );
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e}");

@@ -80,7 +80,7 @@ fn stateful_provider_law(cache_stateful: bool, omit_state_key: bool) -> Result<(
     let app = dir.0.join("app.contract");
     std::fs::write(
         &app,
-        "shape Status\n  label: string\n\ncomponent Probe\n  mutation status as shape Status\n  derive shown = match status { case some(s) => s.label, case none => \"idle\" }\n  action step\n    send status = check()\n  view\n    column\n      text shown\n      button \"Step\" press=step\n",
+        "type Status = {\n  label: string,\n}\n\ncomponent Probe:\n  mutation status as shape Status\n  derive shown = match status { case some(s) => s.label, case none => \"idle\" }\n  action step:\n    send status = check()\n  view:\n    column:\n      text shown\n      button \"Step\" press=step\n",
     )
     .map_err(|e| e.to_string())?;
     let compiled = Compiled::new(&app)?;

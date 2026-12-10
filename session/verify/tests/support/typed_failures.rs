@@ -21,7 +21,7 @@ fn app(family: &str, kind: &str, name: &str) -> Copy {
         ("", format!("load: the verification world returned {kind}"))
     } else {
         (
-            "source load() as shape Item\n  url \"https://fixture.example/item\"\n\n",
+            "source load() -> Item:\n  url \"https://fixture.example/item\"\n\n",
             format!("the verification world returned {kind} for https://fixture.example/item"),
         )
     };

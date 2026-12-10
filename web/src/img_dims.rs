@@ -539,7 +539,7 @@ mod tests {
         std::fs::write(
             dir.path().join("views.contract"),
             concat!(
-                "fn label(): string = \"Ready\"\n",
+                "fn label() -> string = \"Ready\"\n",
                 "component Badge\n",
                 "  view\n",
                 "    text label()\n",

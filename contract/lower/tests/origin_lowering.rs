@@ -2,28 +2,29 @@ use contract_lower::{lower_with_collection_port, LowerError, LoweredPlan};
 use exact_plan::collection::{Admission, CollectionPlan, Operation, KEY_ASCENDING, ORIGIN};
 use exact_plan::{Opcode, Plan, SlotsId, TypeKind};
 
-const NOTES: &str = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+const NOTES: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state draft = ""
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     draft = v
-  action add
+  action add:
     write notes.add(Note(title=draft))
-  action save(n: Note)
+  action save(n: Note):
     write notes.put(Note(id=n.id, title=draft))
-  action remove(k: string)
+  action remove(k: string):
     write notes.remove(k)
-  view
-    column
-      if failed(notes)
+  view:
+    column:
+      if failed(notes):
         text "Unavailable"
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.title
 "#;
 const HELLO: &str = "component Hello\n  view\n    text \"Hello\"\n";
@@ -150,7 +151,7 @@ fn named_result_and_collection_status_read_their_own_slots() {
     let longer = NOTES
         .replace(SAVE, &SAVE.replace("write ", "write saved = "))
         .replace(
-            "  view\n",
+            "  view:\n",
             concat!(
                 "  derive saving = pending(saved)\n",
                 "  derive saveFailed = failed(saved)\n",
@@ -159,7 +160,7 @@ fn named_result_and_collection_status_read_their_own_slots() {
                 "  derive usable = current(notes)\n",
                 "  derive unavailable = failed(notes)\n",
                 "  derive openFailure = failure(notes)\n",
-                "  view\n",
+                "  view:\n",
             ),
         );
     let (opened, _) = selected(&longer);
@@ -188,7 +189,7 @@ fn named_result_and_collection_status_read_their_own_slots() {
 
 #[test]
 fn ninth_write_is_located_at_the_call_that_crosses_the_bound() {
-    let prefix = NOTES.replace("  view\n", "  action ninth\n  view\n");
+    let prefix = NOTES.replace("  view:\n", "  action ninth\n  view\n");
     let eight = "    add()\n".repeat(8);
     let nine = prefix.replace(
         "  action ninth\n",
@@ -242,7 +243,7 @@ fn an_action_loop_cannot_contain_a_write() {
 #[test]
 fn exclusive_arms_have_the_larger_bound_and_a_direct_ninth_is_refused() {
     let arms = NOTES.replace(
-        "  view\n",
+        "  view:\n",
         &format!(
             "  action bulk(which: bool)\n    if which\n{}    else\n{}  view\n",
             "      write notes.remove(\"left\")\n".repeat(8),
@@ -277,7 +278,7 @@ fn exclusive_arms_have_the_larger_bound_and_a_direct_ninth_is_refused() {
 #[test]
 fn match_counts_only_one_arm() {
     let arms = NOTES.replace(
-        "  view\n",
+        "  view:\n",
         &format!(
             "  action bulk(key: option<string>)\n    match key\n      case some(k)\n{}      case none\n{}  view\n",
             "        write notes.remove(k)\n".repeat(8),
@@ -298,7 +299,7 @@ fn inlined_parameters_are_locals_and_placements_share_the_authored_result() {
     let src = NOTES
         .replace(SAVE, &SAVE.replace("write ", "write saved = "))
         .replace(
-            "  view\n",
+            "  view:\n",
             concat!(
                 "  action one(n: Note)\n",
                 "    save(n)\n",
@@ -307,7 +308,7 @@ fn inlined_parameters_are_locals_and_placements_share_the_authored_result() {
                 "    save(later)\n",
                 "    save(n)\n",
                 "  derive saving = pending(saved)\n",
-                "  view\n",
+                "  view:\n",
             ),
         );
     let (opened, _) = selected(&src);
@@ -339,8 +340,8 @@ fn inlined_parameters_are_locals_and_placements_share_the_authored_result() {
 #[test]
 fn the_declared_key_field_can_follow_other_fields() {
     let src = NOTES.replace(
-        "  id: string\n  title: string",
-        "  title: string\n  id: string",
+        "  id: string,\n  title: string,",
+        "  title: string,\n  id: string,",
     );
     let (opened, _) = selected(&src);
     let plan = opened.plan();
@@ -379,7 +380,10 @@ fn development_maps_reached_write_markers_without_changing_delivery_bytes() {
             "state draft = \"\"",
             "state draft = \"Unit; Pop; None; Pop\"",
         )
-        .replace("  view\n", "  action again(n: Note)\n    save(n)\n  view\n");
+        .replace(
+            "  view:\n",
+            "  action again(n: Note)\n    save(n)\n  view\n",
+        );
     let file = contract_syntax::parse(&src).unwrap();
     let checked =
         contract_types::check_all(&file, true, contract_lower::tags::style, None).unwrap();
@@ -412,30 +416,31 @@ fn development_maps_reached_write_markers_without_changing_delivery_bytes() {
 
 #[test]
 fn named_add_binds_its_made_key_only_when_read_later_in_the_action() {
-    let src = r#"routes nav
-  list "/"
+    let src = r#"routes nav:
+  list "/":
     note "/notes/:id"
   notfound
-shape Note
-  slug: string
-  title: string
-collection notes: Note key slug origin
+type Note = {
+  slug: string,
+  title: string,
+}
+collection notes: Note key slug origin:
   order (slug)
-component Notes
+component Notes:
   state draft = ""
   derive creating = pending(added)
   derive silentBusy = pending(silent)
-  action createNote
+  action createNote:
     write added = notes.add(Note(title=draft))
     draft = ""
     nav = push(nav, path("note", added.id))
-  action addSilent
+  action addSilent:
     write silent = notes.add(Note(title=draft))
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.title
 "#;
     let (opened, _) = selected(src);

@@ -197,12 +197,12 @@ fn visit_params_follow_the_published_continuation() {
     assert!(!emits_params(&plan, false, false), "development entry");
     let forced = source
         .replace(
-            "  view\n",
-            "  action pushDetail\n    nav = push(nav, \"/detail\")\n  view\n",
+            "  view:\n",
+            "  action pushDetail:\n    nav = push(nav, \"/detail\")\n  view:\n",
         )
         .replace(
-            "      if top(nav).name == \"other\"",
-            "      button press=pushDetail\n        text \"Push detail\"\n      if top(nav).name == \"other\"",
+            "      if top(nav).name == \"other\":",
+            "      button press=pushDetail:\n        text \"Push detail\"\n      if top(nav).name == \"other\":",
         );
     let compiled = contract::compile(&forced).unwrap();
     let plan = Plan::new(&compiled);

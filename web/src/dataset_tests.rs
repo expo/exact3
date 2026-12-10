@@ -76,21 +76,22 @@ fn generated_dataset_expressions_carry_their_helpers() {
         .collect::<Vec<_>>();
     words.push("segment".into());
     let source = format!(
-        r#"routes nav
+        r#"routes nav:
   tab home "/" render=build
 
-shape Row
-  text: string
+type Row = {{
+  text: string,
+}}
 
-component App
+component App:
   state count = 1
   state slug = "old"
-  action change
+  action change:
     count = 2
     slug = "with space"
-  view
-    main
-      button press=change
+  view:
+    main:
+      button press=change:
         text "Change"
       section {fields} data-segment=encodeRouteSegment(slug)
 "#

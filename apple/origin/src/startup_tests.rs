@@ -331,7 +331,7 @@ fn an_unclassifying_request_link_refuses_a_credentialed_plan_before_leasing() {
     let source = std::fs::read_to_string(notebook.join("app.contract")).unwrap();
     let anchor = "component Notebook\n  state draft = \"\"\n";
     assert_eq!(source.matches(anchor).count(), 1);
-    let profile = "shape Profile\n  subject: string\n\nsource whoAmI() as shape Profile\n  url \"https://example.test/me\"\n  header \"Authorization\" \"Bearer test\"\n\n";
+    let profile = "type Profile = {\n  subject: string,\n}\n\nsource whoAmI() -> Profile:\n  url \"https://example.test/me\"\n  header \"Authorization\" \"Bearer test\"\n\n";
     let resource = "  resource profile = whoAmI() as shape Profile else empty(subject=\"\")\n";
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -523,28 +523,30 @@ fn a_product_whose_wake_differs_from_its_archive_refuses_before_the_lease() {
     assert_eq!(start(own).0, None);
 }
 
-pub(crate) const CLOCK_FIXTURE: &str = r#"shape Note
-  id: string
-  updatedAt: number
-collection notes: Note key id origin
+pub(crate) const CLOCK_FIXTURE: &str = r#"type Note = {
+  id: string,
+  updatedAt: number,
+}
+collection notes: Note key id origin:
   order (updatedAt desc)
-shape Clock
-  epochAtZero: number
-  utcOffset: number
-  locale: string
-component App
+type Clock = {
+  epochAtZero: number,
+  utcOffset: number,
+  locale: string,
+}
+component App:
   resource wall = exactTime() as shape Clock
   state sampled = 0
-  action sample
+  action sample:
     sampled = performanceNow()
-  action write
+  action write:
     write added = notes.add(Note(updatedAt=sampled))
-  view
-    column
+  view:
+    column:
       button "Sample" press=sample testId="sample"
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.id
 "#;
 

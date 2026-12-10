@@ -5,7 +5,7 @@ Keep money as a whole number of cents, and format it at the edge with
 the cent as `Intl.NumberFormat("en-US", {style: "currency", currency: "USD"})` prints it.
 
 ```contract
-fn money(cents: number): string = formatNumber(cents / 100, "currency", "USD")
+fn money(cents: number) -> string = formatNumber(cents / 100, "currency", "USD")
 
 component Tip
   state billCents = 148147

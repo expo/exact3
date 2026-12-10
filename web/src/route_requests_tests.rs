@@ -47,9 +47,9 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
 
 fn gates_close_on_the_other_route(at: impl Fn(&Term, &str) -> Option<Value>) -> Result<(), String> {
     let source = include_str!("../tests/route-requests/route-gate.contract");
-    let original = r#"route.name == "detail" and query != "mute""#;
+    let original = r#"route.name == "detail" && query != "mute""#;
     assert_eq!(source.matches(original).count(), 1);
-    for gate in [original, r#"query != "mute" and route.name == "detail""#] {
+    for gate in [original, r#"query != "mute" && route.name == "detail""#] {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app.contract");
         std::fs::write(&app, source.replace(original, gate)).unwrap();
@@ -116,31 +116,32 @@ fn notes_detail_gate(own: Own) {
 
 #[test]
 fn a_document_whose_rows_never_open_publishes_no_launch_script() {
-    let source = r#"routes nav
-  tab list "/"
+    let source = r#"routes nav:
+  tab list "/":
     detail "/items/:id"
   tab other "/other"
-shape Reply
-  value: string
-source item(id: string) as shape Reply
+type Reply = {
+  value: string,
+}
+source item(id: string) -> Reply:
   url "https://requests.example/api/item/{id}"
-component App
+component App:
   derive route = top(nav)
   resource answer = item(route.params.id) when route.params.id != "" as shape Reply else empty()
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action leave
+  action leave:
     nav = back(nav)
-  view
-    main navigationKey=`${route.id}` navigate=follow
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "list"
-              link href="/items/7" testId="item-link"
+  view:
+    main navigationKey=`${route.id}` navigate=follow:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "list":
+              link href="/items/7" testId="item-link":
                 text "Open detail"
-            if visit.name == "detail"
-              button press=leave testId="back"
+            if visit.name == "detail":
+              button press=leave testId="back":
                 text "Back"
               text answer.value testId="answer"
 "#;
@@ -217,11 +218,11 @@ fn an_or_gate_is_open_on_its_route(
     at: impl Fn(&Term, &str) -> Option<Value>,
 ) -> Result<(), String> {
     let source = include_str!("../tests/route-requests/route-gate.contract");
-    let original = r#"route.name == "detail" and query != "mute""#;
+    let original = r#"route.name == "detail" && query != "mute""#;
     let mut published = 0;
     for gate in [
-        r#"query == "a" or route.name == "detail""#,
-        r#"route.name == "detail" or query == "a""#,
+        r#"query == "a" || route.name == "detail""#,
+        r#"route.name == "detail" || query == "a""#,
     ] {
         let source = source.replace(original, gate);
         let (temp, mut request) = crate::regressions_tests::fixture(&source);
@@ -330,28 +331,29 @@ fn cold_transport_selection_agrees_across_publication_modes_at_the_boundary() {
 #[test]
 fn cold_split_keyed_and_typed_param_sources_emit_launch_sets() {
     // 1. Cold split region (`plan.facts.cold_region.is_some()`): launch set still emits.
-    let cold_source = r#"routes nav
-  tab list "/"
+    let cold_source = r#"routes nav:
+  tab list "/":
     detail "/items/:id" render=request
   tab other "/other"
-shape Reply
-  value: string
-source item(id: string) as shape Reply
+type Reply = {
+  value: string,
+}
+source item(id: string) -> Reply:
   url "https://requests.example/api/item/{id}"
-component App
+component App:
   derive route = top(nav)
   resource answer = item(route.params.id) when route.name == "detail" as shape Reply else empty()
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${route.id}` navigate=follow
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "list"
-              link href="/items/7"
+  view:
+    main navigationKey=`${route.id}` navigate=follow:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "list":
+              link href="/items/7":
                 text "Open"
-            if visit.name == "detail"
+            if visit.name == "detail":
               text answer.value
 "#;
     let compiled = contract::compile(cold_source).unwrap();
@@ -374,29 +376,30 @@ component App
 
     // 2. Plan with keyed (`each`) source alongside root resource: root resource launches early
     //    and wire_transport resolves the declared family index for keyed resource promotion.
-    let keyed_source = r#"routes nav
-  tab list "/"
+    let keyed_source = r#"routes nav:
+  tab list "/":
     detail "/items/:id" render=request
   tab other "/other"
-shape Reply
-  value: string
-source item(id: string) as shape Reply
+type Reply = {
+  value: string,
+}
+source item(id: string) -> Reply:
   url "https://requests.example/api/item/{id}"
-source tag(name: string) as shape Reply
+source tag(name: string) -> Reply:
   url "https://requests.example/api/tag/{name}"
-component App
+component App:
   state tagKeys = ["a", "b"]
   derive route = top(nav)
   resource answer = item(route.params.id) when route.name == "detail" as shape Reply else empty()
   resource tags = tag(k) for k in tagKeys as shape Reply
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${route.id}` navigate=follow
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "detail"
+  view:
+    main navigationKey=`${route.id}` navigate=follow:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "detail":
               text answer.value
 "#;
     let compiled_keyed = contract::compile(keyed_source).unwrap();
@@ -424,25 +427,26 @@ component App
 
     // 3. Typed `SafeUint`/`SafeInt`/`Number` and `Bool` source parameters emit launch scripts
     //    with type-matching coercions (`Number(...)` / `(...)==='true'`).
-    let typed_source = r#"routes nav
-  tab list "/"
+    let typed_source = r#"routes nav:
+  tab list "/":
     detail "/items/:id" render=request
   tab other "/other"
-shape Reply
-  value: string
-source item(id: number, active: bool) as shape Reply
+type Reply = {
+  value: string,
+}
+source item(id: number, active: bool) -> Reply:
   url "https://requests.example/api/item/{id}?active={active}"
-component App
+component App:
   derive route = top(nav)
   resource answer = item(42, true) when route.name == "detail" as shape Reply else empty()
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${route.id}` navigate=follow
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "detail"
+  view:
+    main navigationKey=`${route.id}` navigate=follow:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "detail":
               text answer.value
 "#;
     let compiled_typed = contract::compile(typed_source).unwrap();
@@ -475,25 +479,26 @@ component App
 
 #[test]
 fn seeded_route_requests_refuses_non_scalar_source_param_while_admitting_scalar_kinds() {
-    let source = r#"routes nav
-  tab list "/"
+    let source = r#"routes nav:
+  tab list "/":
     detail "/items/:id" render=request
   tab other "/other"
-shape Reply
-  value: string
-source item(id: number, active: bool) as shape Reply
+type Reply = {
+  value: string,
+}
+source item(id: number, active: bool) -> Reply:
   url "https://requests.example/api/item/{id}?active={active}"
-component App
+component App:
   derive route = top(nav)
   resource answer = item(7, false) when route.name == "detail" as shape Reply else empty()
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${route.id}` navigate=follow
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "detail"
+  view:
+    main navigationKey=`${route.id}` navigate=follow:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "detail":
               text answer.value
 "#;
     let compiled = contract::compile(source).unwrap();

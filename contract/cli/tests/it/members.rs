@@ -90,11 +90,11 @@ component App
 #[test]
 fn component_members_across_files_compile_to_the_one_file_plan() {
     let app = App::new("plan");
-    app.write("label.contract", "fn label(n: number): string = `${n}`\n");
+    app.write("label.contract", "fn label(n: number) -> string = `${n}`\n");
     // The members file's `label` is its own file's, not the root's (D5).
     app.write(
         "features/label.contract",
-        "fn label(n: number): string = `${n}!`\n",
+        "fn label(n: number) -> string = `${n}!`\n",
     );
     app.write("features/counting.contract", COUNTING);
     let root = app.write("app.contract", ROOT);
@@ -123,7 +123,7 @@ fn a_members_file_is_its_listing_components_once() {
     );
     assert!(error.message.contains("`members App`"), "{}", error.message);
 
-    app.write("more.contract", "fn step(): number = 1\n");
+    app.write("more.contract", "fn step() -> number = 1\n");
     let error = app.refuse(SMALL);
     assert_eq!(error.id, "contract-members-owner", "{error}");
     assert_eq!((error.span.line, error.span.col), (3, 3), "{error}");
@@ -137,7 +137,7 @@ fn a_members_file_is_its_listing_components_once() {
     // Reached by a `use` and listed by no line, its members are no one's.
     app.write(
         "lib.contract",
-        "fn one(): number = 1\nmembers App\n  state step = 1\n",
+        "fn one() -> number = 1\nmembers App:\n  state step = 1\n",
     );
     let error =
         app.refuse("use one from \"./lib.contract\"\ncomponent App\n  view\n    text `${one()}`\n");
@@ -291,7 +291,7 @@ fn fmt_uses_writes_no_use_back_to_the_file_that_lists_a_members_file() {
     let app = App::new("uses");
     let root = app.write(
         "app.contract",
-        "fn helper(): number = 1\ncomponent App\n  members \"./more.contract\"\n  view\n    text `${value}`\n",
+        "fn helper() -> number = 1\ncomponent App:\n  members \"./more.contract\"\n  view:\n    text `${value}`\n",
     );
     let more = app.write("more.contract", "members App\n  derive value = helper()\n");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -317,7 +317,7 @@ fn an_initializer_sees_another_files_members_as_it_sees_its_own() {
     let app = App::new("initializer");
     app.write(
         "math.contract",
-        "fn one(): number = 1\nfn helper(x: number): number = x\n",
+        "fn one() -> number = 1\nfn helper(x: number) -> number = x\n",
     );
     app.write("more.contract", "members App\n  action helper\n    n = 1\n");
     let error = app.refuse(
@@ -389,7 +389,7 @@ fn a_members_files_own_fn_is_renamed_away_from_the_components_bindings() {
     let app = App::new("capture");
     app.write(
         "more.contract",
-        "fn save(x: number): number = x + 100\nmembers App\n  state extra = 0\n",
+        "fn save(x: number) -> number = x + 100\nmembers App:\n  state extra = 0\n",
     );
     let root = "\
 component App
@@ -412,7 +412,7 @@ component Button
     // call, as it would not be had the block been written there.
     app.write(
         "more.contract",
-        "shape Item\n  value: number\nmembers App\n  state extra = 0\n",
+        "type Item = {\n  value: number,\n}\nmembers App:\n  state extra = 0\n",
     );
     let root = "\
 component App
@@ -518,7 +518,7 @@ fn a_binding_outside_the_block_still_renames_the_listing_files_declarations() {
         "component Card\n  state save = 0\n  state shown = save(1)\n  view\n    text shown.toString()\nmembers App\n  state extra = 0\n",
     );
     let error = app.refuse(
-        "use Card from \"./more.contract\"\nfn save(x: number): number = x + 100\ncomponent App\n  state n = save(1)\n  members \"./more.contract\"\n  view\n    column\n      text n.toString()\n      Card()\n",
+        "use Card from \"./more.contract\"\nfn save(x: number) -> number = x + 100\ncomponent App:\n  state n = save(1)\n  members \"./more.contract\"\n  view:\n    column:\n      text n.toString()\n      Card()\n",
     );
     assert_eq!(error.id, "type-unknown-function", "{error}");
     app.write(
@@ -526,7 +526,7 @@ fn a_binding_outside_the_block_still_renames_the_listing_files_declarations() {
         "members App\n  state extra = 0\ncomponent Card\n  state Item = 0\n  state item = Item(value=1)\n  view\n    text item.value.toString()\n",
     );
     let error = app.refuse(
-        "use Card from \"./more.contract\"\nshape Item\n  value: number\ncomponent App\n  members \"./more.contract\"\n  view\n    Card()\n",
+        "use Card from \"./more.contract\"\ntype Item = {\n  value: number,\n}\ncomponent App:\n  members \"./more.contract\"\n  view:\n    Card()\n",
     );
     assert_eq!(error.id, "type-unknown-function", "{error}");
 }

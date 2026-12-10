@@ -6,24 +6,25 @@
 
 use std::path::{Path, PathBuf};
 
-const NOTES: &str = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+const NOTES: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state draft = ""
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     draft = v
-  action add
+  action add:
     write notes.add(Note(title=draft))
-  view
-    column
+  view:
+    column:
       input value=draft input=typeTitle aria-label="New title" testId="draft"
       button "Add note" press=add testId="add"
-      list virtualized=true height=384 estimated-item-height=48 testId="notes"
-        for n in notes
-          row height=48 testId=`row-${n.id}`
+      list virtualized=true height=384 estimated-item-height=48 testId="notes":
+        for n in notes:
+          row height=48 testId=`row-${n.id}`:
             text n.title
 "#;
 

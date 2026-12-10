@@ -46,11 +46,11 @@ fn seeded_tx_single_session_fact_unblocks_workspace_pruning() {
         .collect();
     let src = format!(
         concat!(
-            "shape Task\n",
-            "  id: string\n",
-            "  title: string\n",
-            "  done: bool\n\n",
-            "fn seedTasks(): Task[] = [{items}]\n\n",
+            "type Task = {{\n",
+            "  id: string,\n",
+            "  title: string,\n",
+            "  done: bool,\n}}\n\n",
+            "fn seedTasks() -> Task[] = [{items}]\n\n",
             "component App\n",
             "  state query: string = \"\"\n",
             "  state onlyOpen: bool = false\n",
@@ -125,7 +125,7 @@ fn seeded_tx_zero_request_routed_prunes_delivery_and_each() {
         "        text \"Pricing\"\n",
         "      if top(nav).name == \"home\"\n",
         "        h1 \"Landing\"\n",
-        "      else if top(nav).name == \"pricing\"\n",
+        "      elif top(nav).name == \"pricing\":\n",
         "        column\n",
         "          h1 \"Pricing\"\n",
         "          button press=toggle testId=\"bill-btn\"\n",
@@ -317,57 +317,59 @@ fn defer_nav_and_tx_wake_admit_static_pages_param_routes() {
         format!(r#"{{"slugs":["downtown","mission"],"menu":[{menu_json}]}}"#),
     )
     .unwrap();
-    let src = r#"shape Dish
-  id: string
-  name: string
+    let src = r#"type Dish = {
+  id: string,
+  name: string,
+}
 
-shape Data
-  slugs: string[]
-  menu: Dish[]
+type Data = {
+  slugs: string[],
+  menu: Dish[],
+}
 
 data d: Data from "./items.json"
 
-routes nav
+routes nav:
   home "/" render=build
   order "/order" render=build
   location "/locations/:slug" render=build pages=d.slugs
   notfound render=build
 
-component App
+component App:
   state email = ""
   state filter = ""
 
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
 
-  action editEmail(v: string)
+  action editEmail(v: string):
     email = v
 
-  action editFilter(v: string)
+  action editFilter(v: string):
     filter = v
 
   derive current = top(nav)
-  derive filtered = d.menu.filter(x => filter == "" or x.name.includes(filter))
+  derive filtered = d.menu.filter(x => filter == "" || x.name.includes(filter))
 
-  view
-    view navigationKey=`${current.id}` navigate=follow
-      if current.name == "home"
-        column
+  view:
+    view navigationKey=`${current.id}` navigate=follow:
+      if current.name == "home":
+        column:
           text "HOME"
           input type="email" aria-label="Email" value=email input=editEmail
-          for s in d.slugs key=s
-            link href=path("location", s)
+          for s in d.slugs key=s:
+            link href=path("location", s):
               text s
-      else if current.name == "order"
-        column
+      elif current.name == "order":
+        column:
           text "ORDER"
           input type="text" aria-label="Filter" value=filter input=editFilter
-          for m in filtered key=m.id
+          for m in filtered key=m.id:
             text m.name
-      else if current.name == "location"
-        column
+      elif current.name == "location":
+        column:
           text current.params.slug
-      else
+      else:
         text "404"
 "#;
     std::fs::write(
@@ -429,60 +431,63 @@ fn tx_split_prunes_unused_data_record_fields_per_route_while_preserving_sibling_
         format!(r#"{{"menu":[{menu_json}],"faqs":[{faq_json}]}}"#),
     )
     .unwrap();
-    let src = r#"shape Dish
-  id: string
-  name: string
+    let src = r#"type Dish = {
+  id: string,
+  name: string,
+}
 
-shape Faq
-  q: string
-  a: string
+type Faq = {
+  q: string,
+  a: string,
+}
 
-shape Store
-  menu: Dish[]
-  faqs: Faq[]
+type Store = {
+  menu: Dish[],
+  faqs: Faq[],
+}
 
 data store: Store from "./store.json"
 
-routes nav
+routes nav:
   order "/" render=build
   catering "/catering" render=build
   notfound render=build
 
-component App
+component App:
   state filter = ""
   state openIdx = 0
 
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
 
-  action editFilter(v: string)
+  action editFilter(v: string):
     filter = v
 
-  action pickFaq(i: number)
+  action pickFaq(i: number):
     openIdx = i
 
   derive current = top(nav)
-  derive filtered = store.menu.filter(x => filter == "" or x.name.includes(filter))
+  derive filtered = store.menu.filter(x => filter == "" || x.name.includes(filter))
 
-  view
-    view navigationKey=`${current.id}` navigate=follow
-      if current.name == "order"
-        column
+  view:
+    view navigationKey=`${current.id}` navigate=follow:
+      if current.name == "order":
+        column:
           text "ORDER_PAGE"
           input type="text" aria-label="Filter" value=filter input=editFilter
-          for m in filtered key=m.id
+          for m in filtered key=m.id:
             text m.name
-          link href=path("catering")
+          link href=path("catering"):
             text "Catering"
-      else if current.name == "catering"
-        column
+      elif current.name == "catering":
+        column:
           text "CATERING_PAGE"
-          for f, i in store.faqs key=f.q
-            button press=pickFaq(i)
+          for f, i in store.faqs key=f.q:
+            button press=pickFaq(i):
               text f.q
-            if openIdx == i
+            if openIdx == i:
               text f.a
-      else
+      else:
         text "404"
 "#;
     std::fs::write(

@@ -6,15 +6,16 @@ const FIRST: &str = "https://example.com/feed/items?filter=recent";
 const CURRENT: &str = "https://example.com/feed/pages/two?filter=recent";
 
 fn plan_at(pointer: &str) -> Plan {
-    let source = r#"shape Item
-  id: number
-  title: string
-source feed() as shape Item[]
+    let source = r#"type Item = {
+  id: number,
+  title: string,
+}
+source feed() -> Item[]:
   url "https://example.com/feed/items?filter=recent"
   pointer "ITEMS_POINTER"
-component App
+component App:
   resource items = feed() as shape Item[] else empty()
-  view
+  view:
     text "items"
 "#;
     assert_eq!(source.matches("ITEMS_POINTER").count(), 1);

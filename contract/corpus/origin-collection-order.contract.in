@@ -1,13 +1,14 @@
-shape Note
-  id: string
-  updatedAt: number
-  title: string
-collection notes: Note
+type Note = {
+  id: string,
+  updatedAt: number,
+  title: string,
+}
+collection notes: Note:
   key id
   order (updatedAt desc)
-component Notes
-  view
-    list virtualized=true height=384 estimated-item-height=48
-      for n in notes
-        row height=48
+component Notes:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        row height=48:
           text n.title

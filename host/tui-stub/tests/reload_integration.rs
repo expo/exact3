@@ -70,17 +70,18 @@ fn wait_for_stage_result(
 #[test]
 fn in_vm_ts_hot_swap_preserves_state_runs_migrate_on_commit_and_disposes_prev_gen() {
     let contract_v1 = r#"
-shape ViewData
-  banner: string
-  count: number
-  extra: string
-  disposed: number
-  committed: number
+type ViewData = {
+  banner: string,
+  count: number,
+  extra: string,
+  disposed: number,
+  committed: number,
+}
 
-component App
+component App:
   resource data = getData() as shape ViewData
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text `banner=${data.banner} count=${data.count} extra=${data.extra} disp=${data.disposed} comm=${data.committed}`
 "#;
     let plan_v1 = compile_contract(contract_v1);
@@ -177,13 +178,14 @@ export function getData() {
 #[test]
 fn staging_guards_abort_throw_process_exit_and_missing_export_without_affecting_live_app() {
     let contract_src = r#"
-shape Info
-  label: string
+type Info = {
+  label: string,
+}
 
-component App
+component App:
   resource info = getInfo() as shape Info
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text info.label
 "#;
     let plan = compile_contract(contract_src);
@@ -260,13 +262,14 @@ export function wrongName() { return { label: "NOPE" }; }
 #[test]
 fn structural_wire_encode_failure_is_separated_from_async_rejection_and_apply_promise_resolves() {
     let contract_src = r#"
-shape Metrics
-  tokensPerSec: number
+type Metrics = {
+  tokensPerSec: number,
+}
 
-component App
+component App:
   resource m = metrics() as shape Metrics
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text `tps=${m.tokensPerSec}`
 "#;
     let plan = compile_contract(contract_src);
@@ -377,13 +380,14 @@ export function metrics() {
 #[test]
 fn release_isolation_inert_tui_hot_shim_when_disabled() {
     let contract_src = r#"
-shape Info
-  text: string
+type Info = {
+  text: string,
+}
 
-component App
+component App:
   resource info = getInfo() as shape Info
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text info.text
 "#;
     let plan = compile_contract(contract_src);
@@ -430,24 +434,26 @@ fn dev_driver_socketpair_coordinated_reload_probation_auto_rollback_and_hotkeys(
     use std::os::unix::net::UnixStream;
 
     let contract_v1 = r#"
-shape Info
-  text: string
+type Info = {
+  text: string,
+}
 
-component App
+component App:
   resource info = getInfo() as shape Info
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text "V1_UI:"
       text info.text
 "#;
     let contract_v2 = r#"
-shape Info
-  text: string
+type Info = {
+  text: string,
+}
 
-component App
+component App:
   resource info = getInfo() as shape Info
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text "V2_UI:"
       text info.text
 "#;
@@ -677,13 +683,14 @@ export type IgnoredType = { x: number };
 
     let plan = compile_contract(
         r#"
-shape Info
-  text: string
+type Info = {
+  text: string,
+}
 
-component App
+component App:
   resource info = getInfo() as shape Info
   resource extra = missingSource() as shape Info
-  view
+  view:
     text info.text
 "#,
     );
@@ -709,24 +716,26 @@ fn overlay_modes_auto_errors_only_and_off_work_via_tui_hot_set_overlay() {
     use std::os::unix::net::UnixStream;
 
     let contract_src = r#"
-shape Info
-  text: string
+type Info = {
+  text: string,
+}
 
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   resource info = getInfo() as shape Info
   mutation cmd as shape Ack
-  action onKey(k: string)
-    if k == "1"
+  action onKey(k: string):
+    if k == "1":
       send cmd = setMode("errors-only")
-    if k == "2"
+    if k == "2":
       send cmd = setMode("off")
-    if k == "3"
+    if k == "3":
       send cmd = setMode("auto")
-  view
-    column width="100%" height="100%" keydown=onKey
+  view:
+    column width="100%" height="100%" keydown=onKey:
       text info.text
 "#;
     let ts_src = r#"
@@ -859,20 +868,22 @@ fn overlapping_tui_hot_apply_calls_coalesce_and_resolve_all_promises() {
     use std::os::unix::net::UnixStream;
 
     let contract_src = r#"
-shape Info
-  text: string
+type Info = {
+  text: string,
+}
 
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   resource info = getInfo() as shape Info
   mutation cmd as shape Ack
-  action onKey(k: string)
-    if k == "a"
+  action onKey(k: string):
+    if k == "a":
       send cmd = fireTwoApplies()
-  view
-    column width="100%" height="100%" keydown=onKey
+  view:
+    column width="100%" height="100%" keydown=onKey:
       text info.text
 "#;
     let ts_src = r#"

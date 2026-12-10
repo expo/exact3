@@ -29,21 +29,17 @@ fn closed_explicit_border_color_admits_without_current_color_and_seed_refuses() 
 
 #[test]
 fn open_scalar_style_component_links_and_hello_stays_free_of_open_scalar_runtime() {
-    let open_comp = r##"component App {
+    let open_comp = r##"component App:
   state w = 40
   state h = 20
   state r = 8
-  action grow {
+  action grow:
     w = w + 10
     h = h + 4
     r = r + 2
-  }
-  view {
-    button(press=grow, aria-label="Grow") {
+  view:
+    button(press=grow, aria-label="Grow"):
       view(width=w, height=h, border-radius=r, background-color="#EDE9E3")
-    }
-  }
-}
 "##;
     let plan = contract::compile(open_comp).unwrap();
     let links = exact_core_link::emit(&plan).unwrap();

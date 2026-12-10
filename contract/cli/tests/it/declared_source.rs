@@ -1,29 +1,31 @@
 //! LLP 1162.001: a `source` declared in `app.contract` is checked, written to
 //! the plan's `fetches` table, and left out of the data module's types.
 
-const APP: &str = r#"shape Current
-  temperature_2m: number
+const APP: &str = r#"type Current = {
+  temperature_2m: number,
+}
 
-shape Ack
-  id: string
+type Ack = {
+  id: string,
+}
 
-source weather(latitude: number, place: string) as shape Current
+source weather(latitude: number, place: string) -> Current:
   url "https://API.example.test:443/v1?lat={latitude}&q={place}"
   header "X-Key" "k-{place}"
   pointer "/current"
 
-source save(title: string) as shape Ack
+source save(title: string) -> Ack:
   url "https://api.example.test/items"
   method "POST"
   body json
 
-component App
+component App:
   resource now = weather(1, "a") as shape Current
   resource other = loadOther() as shape Current
   mutation saved as shape Ack
-  action add
+  action add:
     send saved = save("Milk")
-  view
+  view:
     text `${now.temperature_2m} ${other.temperature_2m}`
 "#;
 
@@ -66,20 +68,20 @@ fn refused(src: &str) -> String {
 
 #[test]
 fn a_declaration_that_names_no_origin_or_disagrees_with_its_call_is_refused() {
-    let head = "shape S\n  n: number\n";
+    let head = "type S = {\n  n: number,\n}\n";
     let view = "component App\n  resource r = s(1) as shape S\n  view\n    text `${r.n}`\n";
     for (decl, expected) in [
-        ("source s(x: number) as shape S\n  url \"https://{x}/a\"\n", "origin is written out"),
-        ("source s(x: number) as shape S\n  url \"/a/{x}\"\n", "absolute"),
-        ("source s(x: number) as shape S\n  url \"ftp://a.test/{x}\"\n", "`https` or `http`"),
-        ("source s(x: number) as shape S\n  url \"https://a.test/{y}\"\n", "names no parameter"),
-        ("source s(x: number) as shape S\n  url \"https://a.test/{secret:t}\"\n", "never the URL"),
-        ("source s(x: number) as shape S\n  method \"GET\"\n", "needs a `url`"),
-        ("source s(x: number) as shape S\n  url \"https://a.test/\"\n  body json\n", "name its `method`"),
-        ("source s(x: number) as shape S\n  url \"https://a.test/\"\n  graphql \"{ a }\"\n  method \"POST\"\n", "takes no `method`"),
-        ("source s(x: number) as shape S\n  url \"https://a.test/\"\n  header \"Origin\" \"x\"\n", "browser sets itself"),
-        ("source s(x: number) as shape S\n  url \"https://a.test/\"\n  pointer \"data\"\n", "JSON Pointer"),
-        ("source s(x: string) as shape S\n  url \"https://a.test/{x}\"\n", "type-source-declared"),
+        ("source s(x: number) -> S:\n  url \"https://{x}/a\"\n", "origin is written out"),
+        ("source s(x: number) -> S:\n  url \"/a/{x}\"\n", "absolute"),
+        ("source s(x: number) -> S:\n  url \"ftp://a.test/{x}\"\n", "`https` or `http`"),
+        ("source s(x: number) -> S:\n  url \"https://a.test/{y}\"\n", "names no parameter"),
+        ("source s(x: number) -> S:\n  url \"https://a.test/{secret:t}\"\n", "never the URL"),
+        ("source s(x: number) -> S:\n  method \"GET\"\n", "needs a `url`"),
+        ("source s(x: number) -> S:\n  url \"https://a.test/\"\n  body json\n", "name its `method`"),
+        ("source s(x: number) -> S:\n  url \"https://a.test/\"\n  graphql \"{ a }\"\n  method \"POST\"\n", "takes no `method`"),
+        ("source s(x: number) -> S:\n  url \"https://a.test/\"\n  header \"Origin\" \"x\"\n", "browser sets itself"),
+        ("source s(x: number) -> S:\n  url \"https://a.test/\"\n  pointer \"data\"\n", "JSON Pointer"),
+        ("source s(x: string) -> S:\n  url \"https://a.test/{x}\"\n", "type-source-declared"),
     ] {
         let message = refused(&format!("{head}{decl}{view}"));
         assert!(message.contains(expected), "{decl}→ {message}");
@@ -102,7 +104,7 @@ fn a_declaration_outside_the_root_file_is_refused() {
     .unwrap();
     std::fs::write(
         dir.join("card.contract"),
-        "shape S\n  n: number\nsource s() as shape S\n  url \"https://a.test/\"\ncomponent Card\n  view\n    text \"card\"\n",
+        "type S = {\n  n: number,\n}\nsource s() -> S:\n  url \"https://a.test/\"\ncomponent Card:\n  view:\n    text \"card\"\n",
     )
     .unwrap();
     let error = contract::compile_path(&dir.join("app.contract")).unwrap_err();

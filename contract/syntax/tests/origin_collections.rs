@@ -1,7 +1,7 @@
 #[test]
 fn origin_collection_declaration_parses() {
     let file = contract_syntax::parse(
-        "shape Note\n  id: string\ncollection notes: Note key id origin\n  order (id)\ncomponent App\n  view\n    text \"ok\"\n",
+        "type Note = {\n  id: string,\n}\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  view:\n    text \"ok\"\n",
     )
     .unwrap();
     let [decl] = file.collections() else {
@@ -16,13 +16,13 @@ fn origin_collection_declaration_parses() {
         ),
         ("notes", "Note", "id", "id")
     );
-    assert_eq!(decl.origin_span, contract_syntax::Span::at(3, 31, 37, 0));
+    assert_eq!(decl.origin_span, contract_syntax::Span::at(4, 31, 37, 0));
 }
 
 #[test]
 fn origin_write_parses_four_point_operations() {
     let file = contract_syntax::parse(
-        "shape Note\n  id: string\ncollection notes: Note key id origin\n  order (id)\ncomponent App\n  state order = \"\"\n  action write(v: string)\n    order = v\n  action edit\n    write notes.add(Note())\n    write saved = notes.put(Note(id=order))\n    write notes.set(order, id=order)\n    write notes.remove(order)\n    write(order)\n  view\n    text order\n",
+        "type Note = {\n  id: string,\n}\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  state order = \"\"\n  action write(v: string):\n    order = v\n  action edit:\n    write notes.add(Note())\n    write saved = notes.put(Note(id=order))\n    write notes.set(order, id=order)\n    write notes.remove(order)\n    write(order)\n  view:\n    text order\n",
     )
     .unwrap();
     let body = &file.components[0].actions[1].body;
@@ -116,10 +116,12 @@ fn write_continuation_remedy_shows_the_result_form() {
 #[test]
 fn the_indented_order_keeps_its_direction_and_can_follow_the_repeat() {
     let source = include_str!("../../corpus/origin-collection-order.contract.in");
-    let (declarations, component) = source.split_once("component Notes\n").unwrap();
-    let (shape, collection) = declarations.split_once("collection notes: Note\n").unwrap();
+    let (declarations, component) = source.split_once("component Notes:\n").unwrap();
+    let (shape, collection) = declarations
+        .split_once("collection notes: Note:\n")
+        .unwrap();
     let reordered =
-        format!("{shape}component Notes\n{component}collection notes: Note\n{collection}");
+        format!("{shape}component Notes:\n{component}collection notes: Note:\n{collection}");
     let file = contract_syntax::parse(&reordered).unwrap();
     let decl = &file.collections()[0];
     assert_eq!((decl.order.as_str(), decl.descending), ("updatedAt", true));

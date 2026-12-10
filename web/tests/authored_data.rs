@@ -1150,17 +1150,18 @@ fn snapshot_constant_data_preserves_delivery() {
 }
 
 const RECORD_SENTINEL: &str = "unread-profile-field";
-const CONSTRUCTED_RECORD: &str = r#"shape Profile
-  name: string
-  hidden: string
+const CONSTRUCTED_RECORD: &str = r#"type Profile = {
+  name: string,
+  hidden: string,
+}
 
-component App
+component App:
   state slug = "displayed"
-  action change
+  action change:
     slug = "updated"
-  view
-    main
-      button press=change testId="change"
+  view:
+    main:
+      button press=change testId="change":
         text "Change"
       section data-name=Profile(name=slug, hidden="unread-profile-field").name testId="pane"
 "#;

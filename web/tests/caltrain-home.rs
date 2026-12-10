@@ -824,7 +824,7 @@ fn timer_clock_sample_publications() {
 fn scheme_sample_publications() {
     let sample = |rows, viewport: bool| {
         let shape = if viewport {
-            "shape Window\n  width: number\n"
+            "type Window = {\n  width: number,\n}\n"
         } else {
             ""
         };

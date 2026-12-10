@@ -335,7 +335,7 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_and_splits_1245() {
     assert!(crate::selection::fold_env(&split_plan));
 
     let plain_viewport_pointer = contract::compile(
-        "shape Viewport\n  pointer: string\ncomponent App\n  resource vp = exactViewport() as shape Viewport\n  view\n    text vp.pointer\n",
+        "type Viewport = {\n  pointer: string,\n}\ncomponent App:\n  resource vp = exactViewport() as shape Viewport\n  view:\n    text vp.pointer\n",
     )
     .unwrap();
     assert!(!crate::selection::fold_env(&plain_viewport_pointer));

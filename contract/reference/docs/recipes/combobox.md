@@ -23,8 +23,8 @@ component Combobox
     open = false
     chosen = 0
   action searchKey(k: string, e: KeyboardEvent)
-    if not e.isComposing
-      if hits.length > 0 and (k == "ArrowDown" or k == "ArrowUp" or k == "Home" or k == "End")
+    if !e.isComposing
+      if hits.length > 0 && (k == "ArrowDown" || k == "ArrowUp" || k == "Home" || k == "End")
         preventDefault()
         let next = k == "Home" ? 0 : k == "End" ? hits.length - 1 : k == "ArrowDown" ? min(chosen + 1, hits.length - 1) : max(chosen - 1, 0)
         chosen = next
@@ -34,23 +34,23 @@ component Combobox
             scrollIntoView(`option-${name}`, block="nearest")
           case none
             chosen = 0
-      else if k == "Enter" and open
+      elif k == "Enter" && open
         match hits.at(chosen)
           case some(name)
             preventDefault()
             choose(name)
           case none
             chosen = 0
-      else if k == "Escape"
+      elif k == "Escape"
         preventDefault()
         open = false
         chosen = 0
   view
     column
       input id="query" testId="query" role="combobox" aria-label="Fruit" value=query input=edit keydown=searchKey focus=began blur=ended
-        aria-expanded=(open and hits.length > 0) aria-controls="options"
+        aria-expanded=(open && hits.length > 0) aria-controls="options"
         aria-activedescendant=(open ? (match hits.at(chosen) { case some(name) => `option-${name}`, case none => "" }) : "")
-      if open and hits.length > 0
+      if open && hits.length > 0
         scroll max-height="50vh"
           column id="options" role="listbox" aria-label="Fruit" testId="options"
             for name, i in hits key=name

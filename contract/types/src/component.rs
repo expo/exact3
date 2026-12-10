@@ -93,7 +93,7 @@ fn action_checks_reuse_declarations_and_observe_prior_writes() {
 #[test]
 fn expression_let_protects_calls_from_a_prop_named_like_an_app_fn() {
     let mut file = contract_syntax::parse(
-        "fn pick(n: number): number = n + 1\ncomponent App\n  props\n    pick: action\n  derive result = pick(1)\n  view\n    text `${result}`\n",
+        "fn pick(n: number) -> number = n + 1\ncomponent App:\n  props:\n    pick: action\n  derive result = pick(1)\n  view:\n    text `${result}`\n",
     ).unwrap();
     let call = file.components[0].derives[0].expr.clone();
     let span = call.span();

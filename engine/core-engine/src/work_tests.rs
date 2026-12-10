@@ -789,7 +789,7 @@ fn a_member_reply_counts_the_aggregate_at_the_engine_boundary() {
     let count = 10_000;
     for http in [false, true] {
         let declaration = if http {
-            "source read(id: number) as shape number\n  url \"https://requests.example/{id}\"\n"
+            "source read(id: number) -> number:\n  url \"https://requests.example/{id}\"\n"
         } else {
             ""
         };

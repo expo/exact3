@@ -22,21 +22,21 @@ fn make_case(source: &str) -> Case {
 
 #[test]
 fn walk_reobserves_controls_replays_and_keeps_prefix_facts() {
-    let source = r#"component App
+    let source = r#"component App:
   state opened = false
   state note = ""
   state done = false
-  action open
+  action open:
     opened = true
-  action edit(value)
+  action edit(value):
     note = value
-  action finish
+  action finish:
     done = true
-  view
-    column
-      if not opened
+  view:
+    column:
+      if !opened:
         button "Open" testId="open" press=open
-      if opened
+      if opened:
         input testId="note" value=note input=edit aria-label="Note"
         button "Finish" testId="finish" press=finish
 "#;

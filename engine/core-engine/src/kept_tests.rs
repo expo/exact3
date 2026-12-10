@@ -662,7 +662,7 @@ fn notes_checked(seed: Seed) -> (usize, Vec<String>) {
 /// turn keeps the solver's name for the author.
 #[test]
 fn a_delivery_a_solver_refuses_keeps_the_refusals_name() {
-    let source = "shape Row\n  id: number\n\nsource rows() as shape Row[]\n  url \"https://grid.example/rows\"\n\ncomponent Grid\n  resource list = rows() as shape Row[] else empty()\n  view\n    view display=\"grid\" width=101\n      for r in list key=r.id\n        view height=1\n";
+    let source = "type Row = {\n  id: number,\n}\n\nsource rows() -> Row[]:\n  url \"https://grid.example/rows\"\n\ncomponent Grid:\n  resource list = rows() as shape Row[] else empty()\n  view:\n    view display=\"grid\" width=101:\n      for r in list key=r.id:\n        view height=1\n";
     let plan = contract::compile(source).unwrap();
     let mut host = booted(&plan);
     let work = host.engine.take_work();

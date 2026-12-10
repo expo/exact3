@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn seeded_world_runtime_hooks_require_exact_anchors() {
         let compiled = contract::compile(
-            "shape Hud\n  coins: number\ncomponent App\n  resource hud = exactSurface(\"world\") as shape Hud\n  view\n    canvas surface=world()\n      text `${hud.coins}`\n",
+            "type Hud = {\n  coins: number,\n}\ncomponent App:\n  resource hud = exactSurface(\"world\") as shape Hud\n  view:\n    canvas surface=world():\n      text `${hud.coins}`\n",
         )
         .unwrap();
         let manifest = serde_json::json!({ "worlds": { "world": "exact-game-plant-life" } });

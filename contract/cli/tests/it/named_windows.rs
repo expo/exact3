@@ -92,7 +92,7 @@ fn a_bound_target_compiles() {
 /// it is armed, or not, from the boot.
 #[test]
 fn the_pages_name_is_the_windows_from_the_first_settle() {
-    const APP: &str = "shape Page\n  name: string\ncomponent App\n  state n = 0\n  resource page = exactPage() as shape Page\n  task poll when page.name == \"main\"\n    every(1000, step)\n  action step\n    n = n + 1\n  view\n    text page.name testId=\"name\"\n";
+    const APP: &str = "type Page = {\n  name: string,\n}\ncomponent App:\n  state n = 0\n  resource page = exactPage() as shape Page\n  task poll when page.name == \"main\":\n    every(1000, step)\n  action step:\n    n = n + 1\n  view:\n    text page.name testId=\"name\"\n";
     let main = boot(APP, Launch::NONE, "/");
     assert_eq!(text(&main, "name"), "main");
     assert_eq!(main.timer_due_ms(), Some(1000.0));

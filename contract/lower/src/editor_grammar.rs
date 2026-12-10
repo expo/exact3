@@ -260,12 +260,16 @@ mod tests {
     fn llp1223_single_table_editor_grammar() {
         assert!(!KEYWORDS.contains(&"null"));
         assert!(!KEYWORDS.contains(&"out"));
+        assert!(!KEYWORDS.contains(&"shape"));
+        assert!(!KEYWORDS.contains(&"and"));
+        assert!(!KEYWORDS.contains(&"or"));
+        assert!(!KEYWORDS.contains(&"not"));
         for kw in [
-            "api", "app", "assert", "chrome", "do", "empty", "event", "expect", "fn", "fragment",
-            "from", "inject", "is", "let", "none", "preview", "provide", "query", "shape", "slot",
-            "some", "use", "uses", "where", "with",
+            "api", "app", "assert", "chrome", "do", "elif", "empty", "event", "expect", "fn",
+            "fragment", "from", "inject", "is", "let", "none", "preview", "provide", "query",
+            "slot", "some", "type", "use", "uses", "where", "with",
         ] {
-            assert!(KEYWORDS.contains(&kw), "missing vNext keyword `{kw}`");
+            assert!(KEYWORDS.contains(&kw), "missing Slate v1 keyword `{kw}`");
         }
         let tm = generate_textmate_grammar();
         let tag_rx = tm["repository"]["tag"]["match"].as_str().unwrap();

@@ -643,15 +643,15 @@ fn derive_guard() -> Case<'static> {
 fn hidden_handler() -> Case<'static> {
     Case {
         name: "hidden_handler",
-        source: r#"component App
+        source: r#"component App:
   state flag = false
-  action flip
-    flag = not flag
-  view
-    main
+  action flip:
+    flag = !flag
+  view:
+    main:
       input submit=flip aria-label="Toggle" testId="run"
-      if false
-        button press=flip testId="hidden"
+      if false:
+        button press=flip testId="hidden":
           text "Toggle"
       text flag.toString() testId="out"
 "#,
@@ -686,17 +686,17 @@ fn single_submit() -> Case<'static> {
 fn composition_cancel() -> Case<'static> {
     Case {
         name: "composition_cancel",
-        source: r#"component App
+        source: r#"component App:
   state draft = ""
   state count = 0
   state sent = false
-  action edit(value: string)
+  action edit(value: string):
     draft = value
     count = count + 1
-  action submit
-    sent = not sent
-  view
-    main
+  action submit:
+    sent = !sent
+  view:
+    main:
       input value=draft input=edit aria-label="Draft" testId="draft"
       input submit=submit aria-label="Submit" testId="run"
       text count.toString() testId="count"
@@ -713,14 +713,14 @@ fn composition_cancel() -> Case<'static> {
 fn scoped_submit() -> Case<'static> {
     Case {
         name: "scoped_submit",
-        source: r#"fn twice(x: string): string = x + x
-component App
+        source: r#"fn twice(x: string) -> string = x + x
+component App:
   state s = " a "
-  action submit
+  action submit:
     let t = twice(s.trim())
     s = t
-  view
-    main
+  view:
+    main:
       input submit=submit aria-label="Submit" testId="run"
       text s testId="out"
 "#,
@@ -737,16 +737,16 @@ component App
 fn standalone_action_scopes_a_submit_local_with_a_bound_length() {
     let case = Case {
         name: "scoped_submit_with_bound_length",
-        source: r#"fn length(x: string): string = (x + x) + "px"
-component App
+        source: r#"fn length(x: string) -> string = (x + x) + "px"
+component App:
   state s = " 1 "
-  action submit
+  action submit:
     let t = length(s == " 1 " ? "2" : "3")
     s = t
-  view
-    main
+  view:
+    main:
       input submit=submit aria-label="Submit" testId="run"
-      box width=length(s == " 1 " ? "2" : "3")
+      box width=length(s == " 1 " ? "2" : "3"):
         text s testId="out"
 "#,
         browser_event: json!({"kind":"submit","width":"out"}),
@@ -896,19 +896,20 @@ fn unread_derive() -> Case<'static> {
 fn standalone_action_ignores_an_unread_derive_in_an_unreachable_arm() {
     let case = Case {
         name: "unreachable_derive",
-        source: r#"shape GuardAnswer
-  visible: bool
+        source: r#"type GuardAnswer = {
+  visible: bool,
+}
 
-component App
+component App:
   resource guard = visibility() as shape GuardAnswer
   state n = 1
   derive limit = floor(1 / n)
-  action toggle
+  action toggle:
     n = n == 1 ? 0 : 1
-  view
-    main
+  view:
+    main:
       input submit=toggle aria-label="Toggle" testId="run"
-      if guard.visible
+      if guard.visible:
         text "Unreachable" testId="hidden"
       text n.toString() testId="out"
 "#,
@@ -948,15 +949,15 @@ component App
 fn repeated_fixed_width() -> Case<'static> {
     Case {
         name: "repeated_fixed_width",
-        source: r#"component App
+        source: r#"component App:
   state w = "12px"
   state flag = false
-  action toggle
-    flag = not flag
-  view
-    main
-      for i in [0] key=i
-        box width=w
+  action toggle:
+    flag = !flag
+  view:
+    main:
+      for i in [0] key=i:
+        box width=w:
           text "Box" testId="box"
       input submit=toggle aria-label="Toggle" testId="run"
       text flag.toString() testId="out"

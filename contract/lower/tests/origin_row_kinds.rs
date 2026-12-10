@@ -5,24 +5,25 @@
 use contract_lower::{lower_with_collection_port, LoweredPlan};
 use exact_plan::TypeKind;
 
-const HELD: &str = r#"shape Note
-  id: string
-  count: number
-  done: bool
-  mood: enum<"calm", "loud">
-  owner: Id<Person>
-  rank: Id<Person, number>
-collection notes: Note key id origin
+const HELD: &str = r#"type Note = {
+  id: string,
+  count: number,
+  done: bool,
+  mood: enum<"calm", "loud">,
+  owner: Id<Person>,
+  rank: Id<Person, number>,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
-  action remove
+component Notes:
+  action remove:
     write notes.remove("k")
-  view
-    column
+  view:
+    column:
       button "Remove" press=remove
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.id
 "#;
 

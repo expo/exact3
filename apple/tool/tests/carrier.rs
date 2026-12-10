@@ -248,7 +248,7 @@ fn boot_refusal(device: &Simulator) {
 fn declared_request_whole_number_reaches_the_wire() -> Result<(), String> {
     let _build_lock = byte_build_lock();
     let plan = contract::compile(
-        "shape Reply\n  count: number\nsource sendNumber(count: number) as shape Reply\n  url \"https://notes.example/number\"\n  method \"POST\"\n  body json\ncomponent Numbers\n  resource answer = sendNumber(24) as shape Reply else empty()\n  view\n    text `${answer.count}`\n",
+        "type Reply = {\n  count: number,\n}\nsource sendNumber(count: number) -> Reply:\n  url \"https://notes.example/number\"\n  method \"POST\"\n  body json\ncomponent Numbers:\n  resource answer = sendNumber(24) as shape Reply else empty()\n  view:\n    text `${answer.count}`\n",
     )
     .unwrap();
     build();

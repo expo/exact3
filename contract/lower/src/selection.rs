@@ -510,12 +510,12 @@ mod tests {
 
     #[test]
     fn authored_condition_ranges_survive_the_compiler_pipeline() {
-        const ROOT: &str = "fn unit(): number = 1\nfn total(): number = unit() + unit()\ncomponent App\n  state flag = true\n  view\n    column gap=(((total() > 0) and flag) ? 1 : 2)\n      Panel(show=flag)\n      Panel(show=flag)\n";
-        let root_guard = "((total() > 0) and flag)";
+        const ROOT: &str = "fn unit() -> number = 1\nfn total() -> number = unit() + unit()\ncomponent App:\n  state flag = true\n  view:\n    column gap=(((total() > 0) && flag) ? 1 : 2):\n      Panel(show=flag)\n      Panel(show=flag)\n";
+        let root_guard = "((total() > 0) && flag)";
         let mut assertions = 0;
-        for guard in ["show", "(show)", "not (show)", "not ((show))"] {
+        for guard in ["show", "(show)", "!(show)", "!((show))"] {
             let panel = format!(
-                "component Panel\n  props\n    show: bool\n  view\n    column gap=({guard} ? 1 : 2)\n"
+                "component Panel:\n  props:\n    show: bool\n  view:\n    column gap=({guard} ? 1 : 2)\n"
             );
             let mut file = contract_syntax::parse_source(ROOT, 3).unwrap();
             let child = contract_syntax::parse_source(&panel, 9).unwrap();

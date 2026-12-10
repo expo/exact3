@@ -10,32 +10,34 @@ const OPTIONS: Options = Options {
 const STORE_LINK: &str =
     "Ordinary Apple builds do not yet carry origin collections. Notebook is the only product supported by the Apple qualification build.";
 
-const ORIGIN: &str = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+const ORIGIN: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component App
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+component App:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.title
 "#;
 
-const SERVED: &str = r#"shape Product
-  id: number
-  title: string
-source products() as shape Product[]
+const SERVED: &str = r#"type Product = {
+  id: number,
+  title: string,
+}
+source products() -> Product[]:
   url "https://products.example/items"
-collection items: Product key id from products()
+collection items: Product key id from products():
   order (id)
-component App
-  view
-    list virtualized=true height=384 estimated-item-height=48
-      for item in items
-        row height=48
+component App:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for item in items:
+        row height=48:
           text item.title
 "#;
 

@@ -118,7 +118,7 @@ fn warm_session_invalidates_honestly_across_theme_fn_collision_data_and_error_re
     let data_file = tmp.path().join("items.json");
 
     fs::write(&data_file, r#"["alpha","beta"]"#).unwrap();
-    fs::write(&helper, "fn tag(s: string): string = `[${s}]`\n").unwrap();
+    fs::write(&helper, "fn tag(s: string) -> string = `[${s}]`\n").unwrap();
     fs::write(
         &entry,
         "use tag from \"./helper.contract\"\ndata items: string[] from \"./items.json\"\ntheme\n  ink = #112233\ncomponent App\n  view\n    column\n      for it in items key=it\n        text tag(it) color=\"ink\"\n",
@@ -131,7 +131,7 @@ fn warm_session_invalidates_honestly_across_theme_fn_collision_data_and_error_re
     assert_eq!(p0.encode(), fresh0.encode());
 
     // 1. Imported fn-body edit.
-    fs::write(&helper, "fn tag(s: string): string = `<${s}>`\n").unwrap();
+    fs::write(&helper, "fn tag(s: string) -> string = `<${s}>`\n").unwrap();
     let p1 = session.compile_path(&entry).expect("after fn body edit");
     let fresh1 = CompileSession::new().compile_path(&entry).unwrap();
     assert_eq!(p1.encode(), fresh1.encode());
@@ -163,7 +163,7 @@ fn warm_session_invalidates_honestly_across_theme_fn_collision_data_and_error_re
         session.compile_path(&entry).is_err(),
         "broken syntax must fail"
     );
-    fs::write(&helper, "fn tag(s: string): string = `(${s})`\n").unwrap();
+    fs::write(&helper, "fn tag(s: string) -> string = `(${s})`\n").unwrap();
     let p4 = session.compile_path(&entry).expect("after repair");
     let fresh4 = CompileSession::new().compile_path(&entry).unwrap();
     assert_eq!(p4.encode(), fresh4.encode());
@@ -172,12 +172,12 @@ fn warm_session_invalidates_honestly_across_theme_fn_collision_data_and_error_re
     // 5. Cross-file fn name-collision edit (both helper and entry declare a local helper).
     fs::write(
         &helper,
-        "fn localHelper(): string = \"from-helper\"\nfn tag(s: string): string = `${localHelper()}:${s}`\n",
+        "fn localHelper() -> string = \"from-helper\"\nfn tag(s: string) -> string = `${localHelper()}:${s}`\n",
     )
     .unwrap();
     fs::write(
         &entry,
-        "use tag from \"./helper.contract\"\ndata items: string[] from \"./items.json\"\nfn localHelper(): string = \"from-app\"\ncomponent App\n  view\n    column\n      text localHelper()\n      for it in items key=it\n        text tag(it)\n",
+        "use tag from \"./helper.contract\"\ndata items: string[] from \"./items.json\"\nfn localHelper() -> string = \"from-app\"\ncomponent App:\n  view:\n    column:\n      text localHelper()\n      for it in items key=it:\n        text tag(it)\n",
     )
     .unwrap();
     let p5 = session

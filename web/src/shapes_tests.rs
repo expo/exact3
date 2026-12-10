@@ -35,7 +35,7 @@ fn document(app: &tempfile::TempDir, development: bool) -> String {
 #[test]
 fn seeded_shared_table_follows_the_guard_and_precedes_activation() {
     let marker = r#"</script><script><script type=\"application/json\">"#;
-    let source = format!("shape Window\n  width: number\n{LABELS}")
+    let source = format!("type Window = {{\n  width: number,\n}}\n{LABELS}")
         .replace("  state title", "  resource viewport = exactViewport() as shape Window\n  state title")
         .replace("      text `${summary}`", &format!("      text `${{summary}}`\n      text `${{viewport.width}}`\n      text \"{marker}\""))
         .replace("choose(\"North\")", &format!("choose(\"{marker}\")"));

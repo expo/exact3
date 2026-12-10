@@ -55,17 +55,13 @@ impl Parser<'_> {
             .vnext()
             .and_then(|v| v.named_slots.get(&name))
             .is_some_and(|s| !s.is_empty());
-        let braced = self.eat_punct("{");
-        let bm = braced
-            .then(|| {
-                self.tokens[self.pos - 1]
-                    .raw_idx
-                    .map(super::blocks::CstMark)
-            })
-            .flatten();
-        if !braced {
-            self.eat_block_colon_newline()?;
+        if self.at_punct("{") {
+            return self.err(
+                "syntax-legacy-brace-block",
+                "braced `{ ... }` component bodies were retired in Contract Slate v1 (LLP 1247): write `component Name:` with an indented body",
+            );
         }
+        self.eat_block_colon_newline()?;
         let mut c = Component {
             name,
             props: inline_props,
@@ -89,25 +85,15 @@ impl Parser<'_> {
             members: Default::default(),
             span,
         };
-        if !braced {
-            if !matches!(self.peek_kind(), TokenKind::Indent) {
-                return self.err("syntax-empty-component", "a component needs a body");
-            }
-            self.next();
+        if !matches!(self.peek_kind(), TokenKind::Indent) {
+            return self.err("syntax-empty-component", "a component needs a body");
         }
+        self.next();
         let mut sections: Vec<(String, Span)> = Vec::new();
         loop {
             match self.peek_kind().clone() {
-                TokenKind::Dedent if !braced => {
+                TokenKind::Dedent => {
                     self.next();
-                    break;
-                }
-                TokenKind::Punct("}") if braced => {
-                    self.next();
-                    self.finish(bm, crate::cst::SyntaxKind::BraceBlock);
-                    if matches!(self.peek_kind(), TokenKind::Newline) {
-                        self.next();
-                    }
                     break;
                 }
                 TokenKind::Eof => break,
@@ -295,16 +281,14 @@ impl Parser<'_> {
                         "parts" => c.anatomy.parts = self.parts_section()?,
                         "view" => {
                             self.next();
-                            c.view = if self.at_punct("{") {
-                                let body = self.brace_view_block()?;
-                                if matches!(self.peek_kind(), TokenKind::Newline) {
-                                    self.next();
-                                }
-                                body
-                            } else {
-                                self.eat_block_colon_newline()?;
-                                self.view_block()?
-                            };
+                            if self.at_punct("{") {
+                                return self.err(
+                                    "syntax-legacy-brace-block",
+                                    "braced `view { ... }` was retired in Contract Slate v1 (LLP 1247): write `view:` with an indented body",
+                                );
+                            }
+                            self.eat_block_colon_newline()?;
+                            c.view = self.view_block()?;
                             // `part=` is the anatomy's, never a node's (LLP 1139 D2).
                             c.anatomy.marks = crate::anatomy::take_marks(&mut c.view);
                         }

@@ -34,10 +34,10 @@ fn a_deferred_publication_with_a_fetch_row_keeps_delivery_helpers() {
     let app_path = app.path().canonicalize().unwrap();
     let entry = app_path.join("app.contract");
     let source = include_str!("../tests/route-loading/app.contract").replace(
-        "component App\n",
+        "component App:\n",
         concat!(
-            "shape Answer\n  label: string\n",
-            "source unused() as shape Answer\n  url \"https://effects.invalid/answer\"\n",
+            "type Answer = {\n  label: string,\n}\n",
+            "source unused() -> Answer:\n  url \"https://effects.invalid/answer\"\n",
             "component App\n  resource unread = unused() when false as shape Answer else empty()\n"
         ),
     );

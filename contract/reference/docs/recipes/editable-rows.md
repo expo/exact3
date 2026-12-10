@@ -5,9 +5,10 @@ A poll's options, a recipe's steps: each row's remove is a red `minus-circle`
 last row. Removing a row asks nothing; the form's Save or Cancel is the commitment.
 
 ```contract
-shape Choice
-  id: number
-  text: string
+type Choice = {
+  id: number,
+  text: string,
+}
 
 component Options
   state options: Choice[] = [Choice(id=0, text=""), Choice(id=1, text="")]

@@ -303,7 +303,7 @@ fn a_library_package_never_reads_the_host() {
     let id = "lower-library-platform";
     let all = build(
         "host",
-        "shape Delivery\n  stream: string\n\ncomponent Card\n  resource delivery = exactDelivery() as shape Delivery\n  view\n    text delivery.stream\n",
+        "type Delivery = {\n  stream: string,\n}\n\ncomponent Card:\n  resource delivery = exactDelivery() as shape Delivery\n  view:\n    text delivery.stream\n",
         APP,
         PLAIN,
     );
@@ -315,7 +315,7 @@ fn a_library_package_never_reads_the_host() {
     );
     let all = build(
         "display",
-        "shape Viewport\n  displayMode: string\n  pointer: string\n\ncomponent Card\n  resource vp = exactViewport() as shape Viewport\n  view\n    text vp.displayMode\n",
+        "type Viewport = {\n  displayMode: string,\n  pointer: string,\n}\n\ncomponent Card:\n  resource vp = exactViewport() as shape Viewport\n  view:\n    text vp.displayMode\n",
         APP,
         PLAIN,
     );
@@ -326,7 +326,7 @@ fn a_library_package_never_reads_the_host() {
         "{all:?}"
     );
     // Read through an alias, or in an action.
-    let viewport = "shape Viewport\n  displayMode: string\n  pointer: string\n\ncomponent Card\n  resource vp = exactViewport() as shape Viewport\n";
+    let viewport = "type Viewport = {\n  displayMode: string,\n  pointer: string,\n}\n\ncomponent Card:\n  resource vp = exactViewport() as shape Viewport\n";
     for (name, body) in [
         ("alias", "  derive v = vp\n  derive m = v.displayMode\n  view\n    text m\n"),
         ("action", "  state m = \"\"\n  action read\n    m = vp.displayMode\n  view\n    button \"r\" press=read\n"),
@@ -411,7 +411,7 @@ fn a_library_package_never_reads_the_host() {
     // A relay of any depth.
     // Each `fn` passes it to the one before: a summary a pass deeper each
     // time, past any fixed count of passes.
-    let mut fns = String::from("fn r0(v: Viewport): string = v.displayMode\n");
+    let mut fns = String::from("fn r0(v: Viewport) -> string = v.displayMode\n");
     for i in 1..20 {
         fns += &format!("\nfn r{i}(v: Viewport): string = r{}(v)\n", i - 1);
     }
@@ -438,7 +438,7 @@ fn a_library_package_never_reads_the_host() {
     // A prop's `displayMode` is the app's data.
     let all = build(
         "display-prop",
-        "shape Item\n  displayMode: string\n\ncomponent Card\n  props\n    item: Item\n  view\n    text item.displayMode\n",
+        "type Item = {\n  displayMode: string,\n}\n\ncomponent Card:\n  props:\n    item: Item\n  view:\n    text item.displayMode\n",
         "use Card, Item from \"@acme/lib\"\n\ncomponent App\n  view\n    Card(item=Item(displayMode=\"compact\"))\n",
         PLAIN,
     );
@@ -446,7 +446,7 @@ fn a_library_package_never_reads_the_host() {
     // A capability is no platform.
     let all = build(
         "pointer",
-        "shape Viewport\n  pointer: string\n\ncomponent Card\n  resource vp = exactViewport() as shape Viewport\n  view\n    text vp.pointer\n",
+        "type Viewport = {\n  pointer: string,\n}\n\ncomponent Card:\n  resource vp = exactViewport() as shape Viewport\n  view:\n    text vp.pointer\n",
         APP,
         PLAIN,
     );

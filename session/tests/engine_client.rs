@@ -14,30 +14,31 @@ fn notes(id: u64) -> Result<exact_core_engine::CoreEngine, String> {
 }
 
 const WHY_APP: &str = r#"
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-source load() as shape Item
+source load() -> Item:
   url "https://fixture.example/item"
 
-component App
+component App:
   state count = 0
   state reference = "1@1"
   resource item = load() as shape Item else empty()
-  action increment
+  action increment:
     count = count + 1
-  action rename(value: string)
+  action rename(value: string):
     reference = value
-  view
-    column
+  view:
+    column:
       text item.title testId=reference
       input value=reference input=rename testId="reference" aria-label="Reference"
       text "Mounted" testId="list/1@2"
-      button press=increment opacity=0.8 testId="increment"
+      button press=increment opacity=0.8 testId="increment":
         text "Increment"
-      if count > 0
+      if count > 0:
         text "Qualified spelling" testId=`session/${reference}`
-      if count > 100
+      if count > 100:
         text "High" testId="high"
 "#;
 
@@ -686,25 +687,26 @@ fn an_answer_cannot_cross_the_restore_that_abandoned_its_release() {
     std::fs::write(
         app.join("app.contract"),
         r#"
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-source load(id: string) as shape Item
+source load(id: string) -> Item:
   url "https://fixture.example/{id}"
 
-component Results
+component Results:
   state key = ""
   state moved = 0
   resource item = load(key) when key != "" as shape Item else empty()
-  action release
+  action release:
     key = "item"
-  action move
+  action move:
     moved = moved + 1
-  view
-    column
-      button press=release testId="release"
+  view:
+    column:
+      button press=release testId="release":
         text "Release"
-      button press=move testId="move"
+      button press=move testId="move":
         text "Move"
       text "restore"
       text item.title testId="item"

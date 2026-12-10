@@ -153,18 +153,19 @@ fn a_malformed_window_is_refused_before_it_is_spent() {
     assert_eq!(&ordered_keys(&world)[..3], ["b", "a", "c"]);
 }
 
-const ORDERED: &str = r#"shape Note
-  id: string
-  updatedAt: number
-  title: string
-collection notes: Note
+const ORDERED: &str = r#"type Note = {
+  id: string,
+  updatedAt: number,
+  title: string,
+}
+collection notes: Note:
   key id
   order (updatedAt desc)
-component Notes
-  view
-    list virtualized=true height=384 estimated-item-height=48
-      for n in notes
-        row height=48
+component Notes:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        row height=48:
           text n.title
 "#;
 

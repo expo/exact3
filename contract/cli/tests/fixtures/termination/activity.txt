@@ -1,26 +1,27 @@
-shape State
-  items: number[]
-component App
-  view
+type State = {
+  items: number[],
+}
+component App:
+  view:
     text "App"
-component Activity
-  props
+component Activity:
+  props:
     items: number[]
-  view
-    view slot="lockScreen"
+  view:
+    view slot="lockScreen":
       text items.join(",")
-    view slot="compactLeading"
+    view slot="compactLeading":
       text "Leading"
-    view slot="compactTrailing"
+    view slot="compactTrailing":
       text "Trailing"
-    view slot="minimal"
+    view slot="minimal":
       text "Minimal"
-    view slot="expanded"
-      view slot="leading"
+    view slot="expanded":
+      view slot="leading":
         text "Leading"
-      view slot="trailing"
+      view slot="trailing":
         text "Trailing"
-      view slot="center"
+      view slot="center":
         text "Center"
-      view slot="bottom"
+      view slot="bottom":
         text "Bottom"

@@ -28,7 +28,7 @@ component App
         ),
         (
             "request",
-            "source read() as shape number\n  url \"https://fixture.example/value\"\ncomponent App\n  resource n = read() as shape number else empty()\n  view\n    text `${n}`\n",
+            "source read() -> number:\n  url \"https://fixture.example/value\"\ncomponent App:\n  resource n = read() as shape number else empty()\n  view:\n    text `${n}`\n",
             [false, true, false, false],
         ),
         (

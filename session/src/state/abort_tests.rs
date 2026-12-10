@@ -191,15 +191,15 @@ impl crate::Provenance for AbortingSibling {
 fn the_live_reply_is_journaled_after_its_aborted_sibling() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app.contract");
-    let source = r#"source first() as shape string
+    let source = r#"source first() -> string:
   url "https://example.test/first"
-source second() as shape string
+source second() -> string:
   url "https://example.test/second"
-component Notes
+component Notes:
   resource a = first() as shape string else empty()
   resource b = second() as shape string else empty()
-  view
-    column
+  view:
+    column:
       text a
       text b
 "#;

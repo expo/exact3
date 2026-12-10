@@ -94,23 +94,23 @@ fn gesture_side_table_projects_contract_dsl_raises_view_and_updates_incrementall
         spec_offset: _,
         spec_count: _,
     } = Gesture::default();
-    let source = r#"component App
+    let source = r#"component App:
   state open = true
   state detent = -220
   state h = 120
-  action toggle
+  action toggle:
     open = not open
-  action closeSheet
+  action closeSheet:
     detent = 0
     h = 64
-  view
-    column
-      button press=toggle testId="toggle"
+  view:
+    column:
+      button press=toggle testId="toggle":
         text "Toggle"
-      button press=closeSheet testId="close"
+      button press=closeSheet testId="close":
         text "Close"
-      if open
-        column testId="sheet" translate=`0px ${detent}px` height=`${h}px` gesture="detents(translate, -220, -110, 0, resistance=0.2)"
+      if open:
+        column testId="sheet" translate=`0px ${detent}px` height=`${h}px` gesture="detents(translate, -220, -110, 0, resistance=0.2)":
           text "Sheet"
 "#;
     let plan = contract::compile(source).expect("compile contract");

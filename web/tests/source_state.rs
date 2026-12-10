@@ -362,10 +362,11 @@ fn item_resources_generated_scalar_keys_all_reach_the_comparison() {
 #[test]
 #[ignore = "hourly: item resources keep keys while arguments and membership change"]
 fn item_resources_keep_keys_while_arguments_and_membership_change() {
-    let source = r#"shape Item
-  id: string
-  query: string
-  live: bool
+    let source = r#"type Item = {
+  id: string,
+  query: string,
+  live: bool,
+}
 source read(id: string) as shape string
   url "https://items.example/read/{id}"
 component App
@@ -612,7 +613,7 @@ const MOUNTED: &str = r#"source receive(id: string) as shape string
 component App
   state shown = true
   action toggle
-    shown = not shown
+    shown = !shown
   view
     column
       button press=toggle testId="toggle"
@@ -673,44 +674,37 @@ fn remounted(frames: &Value) -> Vec<String> {
 }
 /// The same instance under a view `match` arm: the two other arms show no
 /// `Card`, and each switch away unmounts it.
-const MATCHED: &str = r#"source receive(id: string) as shape string
+const MATCHED: &str = r#"source receive(id: string) -> string:
   url "https://cards.example/{id}"
 
-enum Mode {
-  Shown
-  Hidden(n: number)
-  Gone
-}
-component App {
+enum Mode =
+  | Shown
+  | Hidden(n: number)
+  | Gone
+component App:
   state mode: Mode = Mode.Shown
-  action toggle {
+  action toggle:
     mode = match mode {
       case Shown => Mode.Hidden(1)
       case _ => Mode.Shown
     }
-  }
-  view {
-    column {
-      button(press=toggle, testId="toggle") {
+  view:
+    column:
+      button(press=toggle, testId="toggle"):
         text("Toggle")
-      }
-      match mode {
-        case Hidden(n) { text("hidden") }
-        case Shown { Card(id="a") }
-        case Gone { text("gone") }
-      }
-    }
-  }
-}
-component Card(id: string) {
+      match mode:
+        Hidden(n):
+          text("hidden")
+        Shown:
+          Card(id="a")
+        Gone:
+          text("gone")
+component Card(id: string):
   resource got = receive(id) as shape string
-  view {
-    column {
+  view:
+    column:
       text(`${id}:${got}`, testId="got")
       text(`${pending(got)}`, testId="pending")
-    }
-  }
-}
 "#;
 const MOUNTED_APP: &str =
     r#"{"name":"Mounted","app":{"id":"dev.exact.web.mounted","name":"Mounted"}}"#;
@@ -818,7 +812,7 @@ fn account_mounted() -> String {
     let anchor = "  state shown = true\n";
     assert_eq!(MOUNTED.matches(anchor).count(), 1, "the reader's anchor");
     let account = "  resource account = exactAccount() as shape Account\n";
-    let shape = "shape Account\n  state: string\n  subject: string\n  error: string\n\n";
+    let shape = "type Account = {\n  state: string,\n  subject: string,\n  error: string,\n}\n\n";
     let source = MOUNTED.replace(anchor, &format!("{anchor}{account}"));
     format!("{shape}{source}")
 }
@@ -866,7 +860,7 @@ component App
   resource got = receive("a") when shown as shape string
   resource always = receive("b") as shape string
   action toggle
-    shown = not shown
+    shown = !shown
   view
     column
       button press=toggle testId="toggle"

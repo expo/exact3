@@ -553,7 +553,7 @@ fn an_origin_apps_ordinary_request_is_answered_and_an_add_still_commits() {
     let edits = [
         (
             "component Notes\n",
-            "source read() as shape number\n  url \"https://example.test/value\"\ncomponent Notes\n  resource answer = read() as shape number else empty()\n",
+            "source read() -> number:\n  url \"https://example.test/value\"\ncomponent Notes:\n  resource answer = read() as shape number else empty()\n",
         ),
         (
             "      button \"Add note\" press=add testId=\"add\"\n",

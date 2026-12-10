@@ -558,7 +558,7 @@ fn every_plan_writer_takes_the_destination_lock_and_replaces_the_package_record(
         std::fs::read(&plan).unwrap(),
         std::fs::read(&sidecar).unwrap(),
     );
-    app.write("app.contract", "shape Props\n  label: string\ncomponent App\n  view\n    text \"Hello\"\ncomponent Card\n  props\n    label: string\n  view\n    text label\n");
+    app.write("app.contract", "type Props = {\n  label: string,\n}\ncomponent App:\n  view:\n    text \"Hello\"\ncomponent Card:\n  props:\n    label: string\n  view:\n    text label\n");
     app.manifest(&json!({"app": {"id": "example.writer", "name": "Writer"},
         "widgets": [{"kind": "card", "title": "Card", "description": "A card",
             "component": "Card", "props": "Props", "families": ["systemSmall"],

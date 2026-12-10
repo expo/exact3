@@ -8,10 +8,11 @@ use crate::exact_runner::{
 use exact_kernel::{Kernel, PropId};
 
 const SRC: &str = r#"
-shape Msg
-  text: string
+type Msg = {
+  text: string,
+}
 
-component App
+component App:
   state page = 0
   state token = "a"
   mutation dm as shape Msg refreshes chats
@@ -21,23 +22,23 @@ component App
   resource chats = chats() as shape Msg[]
   resource feed = feed(page, token) as shape Msg[]
 
-  action say(t: string)
+  action say(t: string):
     send dm = say(t)
-  action tap
+  action tap:
     send like = like()
-  action favor
+  action favor:
     send fav = like()
-  action starNow
+  action starNow:
     send star = star()
-  action next
+  action next:
     page = page + 1
-  action relogin
+  action relogin:
     token = token == "a" ? "b" : "a"
-  action reload
+  action reload:
     refresh feed
 
-  view
-    column
+  view:
+    column:
       text `${chats.length}` testId="chats"
       text `${feed.length}` testId="feed"
 "#;
@@ -315,24 +316,25 @@ fn a_mutation_answered_at_once_forces_its_network_resource_in_that_commit() {
 #[test]
 fn a_send_answered_at_once_is_not_pending_to_the_gates_of_its_commit() {
     let src = r#"
-shape Msg
-  text: string
+type Msg = {
+  text: string,
+}
 
-component App
+component App:
   state token = "a"
   state n = 0
   mutation fav as shape Msg refreshes feed
   resource feed = feed(0, token) as shape Msg[]
-  action favor
+  action favor:
     send fav = like()
-  action settle
+  action settle:
     send fav = star()
-  action tick
+  action tick:
     n = n + 1
-  task t when not pending(fav)
+  task t when !pending(fav):
     after(1000, tick)
 
-  view
+  view:
     text (pending(fav) ? "pending" : "idle") testId="fav"
 "#;
     let baked = contract::bake(contract::compile(src).unwrap(), Chat::default()).unwrap();

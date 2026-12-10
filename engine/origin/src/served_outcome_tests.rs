@@ -447,26 +447,27 @@ fn a_wide_row_is_decoded_and_its_name_comparisons_are_stated() {
     println!("{readings:#?}");
 }
 
-const COMPOSITE_NESTED: &str = r#"shape Entry
-  org: string
-  id: number
-  author: string
-  tag: option<string>
-  score: option<number>
-source entries() as shape Entry[]
+const COMPOSITE_NESTED: &str = r#"type Entry = {
+  org: string,
+  id: number,
+  author: string,
+  tag: string?,
+  score: number?,
+}
+source entries() -> Entry[]:
   url "https://entries.example/list"
   pointer "/data/0/items"
-collection items: Entry key (org, id) from entries()
+collection items: Entry key (org, id) from entries():
   order (org, id)
   author from "/author/name"
   tag from "/labels/0"
   score from "/metrics/score"
-component Entries
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.org}-${item.id}`
+component Entries:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.org}-${item.id}`:
             text item.author
 "#;
 

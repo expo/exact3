@@ -45,19 +45,20 @@ fn apple_loader_refusals_copy_no_turn_record() {
 
 fn refusal_history(cloning: bool) -> [[usize; 3]; 2] {
     let plan = contract::compile(
-        r#"shape Item
-  value: string
-source read() as shape Item
+        r#"type Item = {
+  value: string,
+}
+source read() -> Item:
   url "https://items.example/item"
-component App
+component App:
   resource item = read() as shape Item else empty()
   state counter = 0
-  action increment
+  action increment:
     counter = counter + 1
-  view
-    column
+  view:
+    column:
       text item.value
-      button press=increment testId="turn"
+      button press=increment testId="turn":
         text `${counter}`
 "#,
     )

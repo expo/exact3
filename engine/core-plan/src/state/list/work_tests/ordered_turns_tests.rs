@@ -340,24 +340,24 @@ fn a_replacement_window_spends_the_released_outer_charge() {
 #[test]
 fn a_closing_window_precedes_a_later_groups_dirty_eager_loop() {
     let p = contract::compile(
-        r#"component App
+        r#"component App:
   state shown = true
   state divisor = 1
   state label = "old"
-  action hide
+  action hide:
     shown = false
     divisor = 0
     label = "new"
-  view
-    column position="relative"
-      for group in [1, 2] key=group
-        column position="relative" testId=`group-${group}`
-          if group == 1 and shown
-            list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="port"
-              for i in range(32) key=(i / divisor)
+  view:
+    column position="relative":
+      for group in [1, 2] key=group:
+        column position="relative" testId=`group-${group}`:
+          if group == 1 && shown:
+            list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="port":
+              for i in range(32) key=(i / divisor):
                 view height=24
-          column position="relative"
-            for j in [1] key=j
+          column position="relative":
+            for j in [1] key=j:
               text (group == 2 ? label : "first") testId=`label-${group}`
 "#,
     )

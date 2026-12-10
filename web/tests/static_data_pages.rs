@@ -51,72 +51,53 @@ fn seeded_static_blog_data_pages_markdown_exact_path_zero_js() {
     write(
         &app,
         "app.contract",
-        r#"shape Article {
-  slug: string
-  title: string
-  summary: string
-  body: string
+        r#"type Article = {
+  slug: string,
+  title: string,
+  summary: string,
+  body: string,
 }
 
 data articles: Article[] from "./articles.json"
 
-routes nav {
+routes nav:
   home "/" render=build HomePage
   article "/articles/:slug" render=build pages=articles.map(a => a.slug) ArticlePage
   notfound render=build NotFoundPage
-}
 
-component App {
-  view {
-    column {
+component App:
+  view:
+    column:
       outlet
-    }
-  }
-}
 
-component HomePage {
-  view {
-    main {
+component HomePage:
+  view:
+    main:
       head(title="Field Notes", description="Static blog")
       h1("Field Notes")
-      for a in articles key=a.slug {
-        link(href=path("article", a.slug)) {
+      for a in articles key=a.slug:
+        link(href=path("article", a.slug)):
           text(a.title)
-        }
-      }
-    }
-  }
-}
 
-component ArticlePage(slug: string) {
+component ArticlePage(slug: string):
   derive article = articles.find(a => a.slug == slug)
-  view {
-    match article {
-      case some(a) {
-        article {
+  view:
+    match article:
+      some(a):
+        article:
           head(title=a.title, description=a.summary)
           h1(a.title)
           text(a.body, markup="markdown")
-          link(href=path("home")) {
+          link(href=path("home")):
             text("Back home")
-          }
-        }
-      }
-      case none {
+      none:
         h1("Not found")
-      }
-    }
-  }
-}
 
-component NotFoundPage {
-  view {
-    main {
+component NotFoundPage:
+  view:
+    main:
       head(title="Missing")
       h1("Page missing")
-    }
-  }
-}
 "#,
     );
 
@@ -246,18 +227,14 @@ fn seeded_previous_build_url_continuity_refuses_dropped_slug_until_redirect_adde
     );
     write(&app, "slugs.json", r#"["intro", "guide"]"#);
     let base_contract = r#"data slugs: string[] from "./slugs.json"
-routes nav {
+routes nav:
   home "/" render=build
   doc "/docs/:slug" render=build pages=slugs
   notfound render=build
-}
-component App {
-  view {
-    column {
+component App:
+  view:
+    column:
       text(top(nav).url)
-    }
-  }
-}
 "#;
     write(&app, "app.contract", base_contract);
 
@@ -305,19 +282,15 @@ component App {
         &app,
         "app.contract",
         r#"data slugs: string[] from "./slugs.json"
-routes nav {
+routes nav:
   home "/" render=build
   doc "/docs/:slug" render=build pages=slugs
   redirect "/docs/intro" -> home
   notfound render=build
-}
-component App {
-  view {
-    column {
+component App:
+  view:
+    column:
       text(top(nav).url)
-    }
-  }
-}
 "#,
     );
     let res3 = build_recorded(
@@ -359,51 +332,47 @@ fn seeded_mixed_static_pages_and_interactive_counter_keeps_articles_zero_js() {
     write(
         &app,
         "app.contract",
-        r#"shape Article {
-  slug: string
-  title: string
-  body: string
+        r#"type Article = {
+  slug: string,
+  title: string,
+  body: string,
 }
 data articles: Article[] from "./articles.json"
 
-routes nav {
+routes nav:
   home "/" render=build
   article "/articles/:slug" render=build pages=articles.map(a => a.slug)
   counter "/counter" render=build
   notfound render=build
-}
 
-component App {
+component App:
   state count = 0
-  action inc { count = count + 1 }
+  action inc:
+    count = count + 1
   derive currentArticle = articles.find(a => a.slug == top(nav).params.slug)
-  view {
-    column {
-      if top(nav).name == "home" {
+  view:
+    column:
+      if top(nav).name == "home":
         h1("Home")
-        link(href=path("article", "intro")) { text("Read intro") }
-        link(href=path("counter")) { text("Counter") }
-      } else if top(nav).name == "article" {
-        match currentArticle {
-          case some(a) {
-            article {
+        link(href=path("article", "intro")):
+          text("Read intro")
+        link(href=path("counter")):
+          text("Counter")
+      elif top(nav).name == "article":
+        match currentArticle:
+          some(a):
+            article:
               head(title=a.title)
               h1(a.title)
               text(a.body, markup="markdown")
-            }
-          }
-          case none { h1("Missing") }
-        }
-      } else if top(nav).name == "counter" {
+          none:
+            h1("Missing")
+      elif top(nav).name == "counter":
         h1("Counter")
         text(`${count}`)
         button("Add", press=inc)
-      } else {
+      else:
         h1("Not found")
-      }
-    }
-  }
-}
 "#,
     );
 
@@ -451,22 +420,19 @@ component App {
 
 #[test]
 fn seeded_route_codec_closed_domain_matches_rust_including_empty_pages() {
-    let source = r#"routes nav {
+    let source = r#"routes nav:
   home "/" render=build
   article "/articles/:slug" render=build pages=["intro", "guide"]
   empty "/empty/:slug" render=build pages=[]
   notfound render=build
-}
-component App {
+component App:
   state count = 0
-  action inc { count = count + 1 }
-  view {
-    column {
+  action inc:
+    count = count + 1
+  view:
+    column:
       text(top(nav).url)
       button("inc", press=inc)
-    }
-  }
-}
 "#;
     let compiled = contract::compile(source).expect("compile");
     let codec_js = {

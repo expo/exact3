@@ -28,37 +28,42 @@ const BOUND: Duration = Duration::from_secs(120);
 /// The spins of a call that runs for some seconds, within the runaway backstop.
 const CRAWL: u64 = 20_000_000;
 
-const CONTRACT: &str = r#"shape Note
-  id: string
-  title: string
+const CONTRACT: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
 
-shape Account
-  state: string
-  subject: string
-  error: string
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
 
-shape AuthOutcome
-  ok: bool
-  code: string
-  message: string
-  retryable: bool
+type AuthOutcome = {
+  ok: bool,
+  code: string,
+  message: string,
+  retryable: bool,
+}
 
-shape Profile
-  subject: string
+type Profile = {
+  subject: string,
+}
 
-shape Prepared
-  title: string
-  seen: string
+type Prepared = {
+  title: string,
+  seen: string,
+}
 
-source whoAmI() as shape Profile
+source whoAmI() -> Profile:
   url "http://127.0.0.1:PORT/api/me"
   header "Authorization" "Bearer {secret:auth.access_token}"
 
-collection notes: Note key id origin
+collection notes: Note key id origin:
   order (id)
   partition account keep-sealed
 
-component Notebook
+component Notebook:
   state draft = ""
   resource account = exactAccount() as shape Account
   resource profile = whoAmI() when account.state == "signed-in" as shape Profile else empty(subject="")
@@ -69,29 +74,29 @@ component Notebook
   mutation peeked as shape Prepared
   derive title = match prepared { case some(p) => p.title, case none => "" }
   derive slowTitle = match slowed { case some(p) => p.title, case none => "" }
-  derive waiting = pending(prepared) or pending(slowed) or pending(peeked)
-  derive lost = failed(prepared) and failed(slowed) and failed(peeked)
+  derive waiting = pending(prepared) || pending(slowed) || pending(peeked)
+  derive lost = failed(prepared) && failed(slowed) && failed(peeked)
   derive peekFailed = failed(peeked)
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     draft = v
-  action add
+  action add:
     send prepared = prepareNote(draft)
-  action save
+  action save:
     write notes.add(Note(title=title))
-  action addSlow
+  action addSlow:
     send slowed = slowNote(draft, 400000)
-  action crawl
+  action crawl:
     send slowed = slowNote(draft, CRAWL)
-  action saveSlow
+  action saveSlow:
     write notes.add(Note(title=slowTitle))
-  action peek
+  action peek:
     send peeked = peekLastSeen()
-  action signIn
+  action signIn:
     send signInAttempt = exactSignIn()
-  action signOut
+  action signOut:
     send signOutAttempt = exactSignOut()
-  view
-    column
+  view:
+    column:
       text account.state testId="state"
       input value=draft input=typeTitle aria-label="Title" testId="draft"
       button "Add" press=add testId="add"
@@ -100,9 +105,9 @@ component Notebook
       button "Peek" press=peek testId="peek"
       button "Sign in" press=signIn testId="sign-in"
       button "Sign out" press=signOut testId="sign-out"
-      list virtualized=true height=384 estimated-item-height=48
-        for note in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          row height=48:
             text note.title
 "#;
 

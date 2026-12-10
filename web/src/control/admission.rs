@@ -1002,8 +1002,8 @@ mod tests {
     #[test]
     fn seeded_route_scoped_and_mutation_then_admission() {
         let with_then = concat!(
-            "shape Reply\n  ok: bool\n",
-            "source sendVip(email: string) as shape Reply\n  url \"https://example.test/vip\"\n  method \"POST\"\n  body json\n",
+            "type Reply = {\n  ok: bool,\n}\n",
+            "source sendVip(email: string) -> Reply:\n  url \"https://example.test/vip\"\n  method \"POST\"\n  body json\n",
             "routes nav\n  home \"/\" render=build\n  other \"/other\" render=build\n",
             "component App\n",
             "  state email = \"\"\n",
@@ -1066,7 +1066,7 @@ mod tests {
             "  action openItem(id: string)\n    activeItemId = id\n    modifierNotes = \"\"\n",
             "  action editNotes(v: string)\n    modifierNotes = v\n",
             "  action editName(v: string)\n    customerName = v\n",
-            "  action toggleCheckout\n    showCheckout = not showCheckout\n",
+            "  action toggleCheckout\n    showCheckout = !showCheckout\n",
             "  action submitOrder\n    placed = customerName\n",
             "  view\n    column\n",
             "      if top(nav).name == \"home\"\n",

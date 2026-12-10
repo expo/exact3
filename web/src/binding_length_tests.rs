@@ -7,7 +7,7 @@ fn a_windowed_row_reaches_live_length_selection() {
             r#"component Dimensions
   state wide = false
   action toggle
-    wide = not wide
+    wide = !wide
   view
     column
       button press=toggle

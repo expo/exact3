@@ -38,7 +38,7 @@ fn boot_plan(plan: Plan) -> Runner<EmptySource> {
 fn llp1223_first_class_typed_ast() {
     // 1. View-position `?` parses as `Node::Hole` (not a fake `text(?hole)` wrapper),
     //    reports expected `node` without cascading, and fails closed before emitting any Plan.
-    let view_hole_src = "component App {\n  view {\n    column {\n      ?\n    }\n  }\n}\n";
+    let view_hole_src = "component App:\n  view:\n    column:\n      ?\n";
     let parsed = contract_syntax::parse(view_hole_src).expect("view hole parses");
     let has_node_hole = contract_syntax::Node::walk(&parsed.components[0].view)
         .any(|n| matches!(n, contract_syntax::Node::Hole(_)));
@@ -53,61 +53,45 @@ fn llp1223_first_class_typed_ast() {
     // 2. Explicit `action()` (`Ty::Action(Some([]))`) refuses passing a 1-arg action AND
     //    refuses calling `cb(1)`, while legacy bare `action` (`Ty::Action(None)`) stays wildcard.
     let zero_arity_mismatch = r#"
-component App {
+component App:
   state n = 0
-  action takeOne(x: number) {
+  action takeOne(x: number):
     n = x
-  }
-  view {
+  view:
     Child(onDone=takeOne)
-  }
-}
-component Child(onDone: action()) {
-  view {
+component Child(onDone: action()):
+  view:
     button("go", press=onDone())
-  }
-}
 "#;
     let err = contract::compile(zero_arity_mismatch).unwrap_err();
     assert_eq!(err.id, "type-action-signature", "{err}");
 
     let zero_arity_call_err = r#"
-component App {
+component App:
   state n = 0
-  action done {
+  action done:
     n = n + 1
-  }
-  view {
+  view:
     Child(onDone=done)
-  }
-}
-component Child(onDone: action()) {
-  view {
+component Child(onDone: action()):
+  view:
     button("go", press=onDone(1))
-  }
-}
 "#;
     let err = contract::compile(zero_arity_call_err).unwrap_err();
     assert_eq!(err.id, "type-action-signature", "{err}");
 
     let legacy_wildcard = r#"
-component App {
+component App:
   state n = 0
-  action takeOne(x: number) {
+  action takeOne(x: number):
     n = x
-  }
-  view {
+  view:
     Child(cb=takeOne)
-  }
-}
-component Child {
-  props {
+component Child:
+  props:
     cb: action
-  }
-  view {
+  view:
     button("go", press=cb(5), testId="go")
-  }
-}
 "#;
     let (_plan, mut r) = boot(legacy_wildcard, EmptySource);
     let go = view_id(&r, "go");
@@ -121,12 +105,13 @@ component Child {
         r##"
 enum Sort = *"featured" | "price-asc"
 
-style Base {
+style Base:
   padding=8px
   border-radius=6px
-  :hover { opacity=0.9 }
-  @media (prefers-reduced-motion: reduce) { transition="none" }
-}
+  :hover:
+    opacity=0.9
+  when env.reducedMotion:
+    transition="none"
 "##,
     )
     .unwrap();
@@ -136,24 +121,20 @@ style Base {
         r##"
 use { Sort, Base } from "./parts.contract"
 
-style Accent = Base with {
+style Accent = Base with:
   background-color="#111111"
   color="#FFFFFF"
-}
 
-fn label(s: Sort): string = match s {
+fn label(s: Sort) -> string = match s {
   case "featured" => "Featured"
   case "price-asc" => "Price: Low"
 }
 
-component App {
+component App:
   state sort: Sort = "featured"
-  view {
-    column(testId="root") {
+  view:
+    column(testId="root"):
       text(label(sort), style=[Accent], testId="sort-label")
-    }
-  }
-}
 "##,
     )
     .unwrap();
@@ -177,14 +158,13 @@ fn llp1223_zero_silent_drop_styles_and_media() {
     std::fs::write(
         dir.join("styles.contract"),
         r##"
-style BaseChip {
+style BaseChip:
   padding=8px
-  :hover { opacity=0.85 }
-  @media (prefers-reduced-motion: reduce) {
+  :hover:
+    opacity=0.85
+  when env.reducedMotion:
     transition="none"
     animation="none"
-  }
-}
 "##,
     )
     .unwrap();
@@ -194,24 +174,18 @@ style BaseChip {
         r##"
 use { BaseChip } from "./styles.contract"
 
-style ActiveChip = BaseChip with {
+style ActiveChip = BaseChip with:
   background-color="#1C1B19"
   color="#FFFFFF"
-}
 
-component App {
+component App:
   state active = true
-  action toggle {
-    active = not active
-  }
-  view {
-    column(testId="root") {
-      button(press=toggle, style=[BaseChip, active ? ActiveChip : none], testId="chip") {
+  action toggle:
+    active = !active
+  view:
+    column(testId="root"):
+      button(press=toggle, style=[BaseChip, active ? ActiveChip : none], testId="chip"):
         text("Toggle")
-      }
-    }
-  }
-}
 "##,
     )
     .unwrap();
@@ -239,28 +213,25 @@ component App {
 
     // 3. W1 seed: nested `:hover` inside `@media (prefers-reduced-motion: reduce)` is refused.
     let nested_hover = r##"
-style Bad {
-  @media (prefers-reduced-motion: reduce) {
-    :hover { opacity=0.5 }
-  }
-}
-component App {
-  view { text("hi", class=Bad) }
-}
+style Bad:
+  when env.reducedMotion:
+    :hover:
+      opacity=0.5
+component App:
+  view:
+    text("hi", class=Bad)
 "##;
     let err = contract::compile(nested_hover).unwrap_err();
     assert_eq!(err.id, "lower-media-state-literal", "{err}");
 
     // 4. W1 seed: unsupported `@media (prefers-color-scheme: dark)` is refused loudly.
     let bad_media = r##"
-style Bad {
-  @media (prefers-color-scheme: dark) {
+style Bad:
+  @media (prefers-color-scheme: dark):
     color="#FFFFFF"
-  }
-}
-component App {
-  view { text("hi", class=Bad) }
-}
+component App:
+  view:
+    text("hi", class=Bad)
 "##;
     let err = contract::compile(bad_media).unwrap_err();
     assert_eq!(err.id, "syntax-media-unsupported", "{err}");
@@ -268,20 +239,16 @@ component App {
     // 5. W1 seed: conditional `style=[Base, active ? HoverMod : none]` with differing effective
     //    `:hover` host look is refused loudly (`lower-style-conditional-look`).
     let diff_hover = r##"
-style Base {
+style Base:
   padding=8px
-}
-style HoverMod {
-  :hover { opacity=0.5 }
-}
-component App {
+style HoverMod:
+  :hover:
+    opacity=0.5
+component App:
   state active = true
-  view {
-    button(style=[Base, active ? HoverMod : none]) {
+  view:
+    button(style=[Base, active ? HoverMod : none]):
       text("hi")
-    }
-  }
-}
 "##;
     let err = contract::compile(diff_hover).unwrap_err();
     assert_eq!(err.id, "lower-style-conditional-look", "{err}");
@@ -289,21 +256,15 @@ component App {
     // 6. Lexical `with style(...)`: applies inherited props across containers and controls without
     //    overriding explicit child attributes, and refuses non-inherited box properties.
     let with_style_ok = r##"
-component App {
-  view {
-    with style(color="#112233", color-scheme="dark", font-size=18px) {
+component App:
+  view:
+    with style(color="#112233", color-scheme="dark", font-size=18px):
       Child()
-    }
-  }
-}
-component Child {
-  view {
-    column(testId="box") {
+component Child:
+  view:
+    column(testId="box"):
       text("Inherited", testId="inh")
       text("Override", color="#FF0000", testId="ovr")
-    }
-  }
-}
 "##;
     let (_plan, r) = boot(with_style_ok, EmptySource);
     let inh = r
@@ -333,22 +294,15 @@ component Child {
 
     // 6b. `with style(color=...)` propagates onto `<svg>` (`stroke="currentColor"` icons).
     let with_style_svg = r##"
-component App {
-  view {
-    with style(color="#6E6A63") {
-      view {
+component App:
+  view:
+    with style(color="#6E6A63"):
+      view:
         Icon()
-      }
-    }
-  }
-}
-component Icon {
-  view {
-    svg(width=24, height=24, viewBox="0 0 24 24", fill="none", stroke="currentColor", testId="alert-svg") {
+component Icon:
+  view:
+    svg(width=24, height=24, viewBox="0 0 24 24", fill="none", stroke="currentColor", testId="alert-svg"):
       circle(cx=12, cy=12, r=9)
-    }
-  }
-}
 "##;
     let (_svg_plan, r_svg) = boot(with_style_svg, EmptySource);
     let svg_node = r_svg
@@ -361,13 +315,10 @@ component Icon {
     );
 
     let bad_with_style = r#"
-component App {
-  view {
-    with style(padding=16px) {
+component App:
+  view:
+    with style(padding=16px):
       text("bad")
-    }
-  }
-}
 "#;
     let err = contract::compile(bad_with_style).unwrap_err();
     assert_eq!(err.id, "syntax-with-style-non-inherited", "{err}");
@@ -382,32 +333,29 @@ component App {
 fn llp1223_honest_list_grid_chrome_a11y() {
     // 1. Non-virtualized `@grid` + `@empty` + `@sticky` inside one `<scroll><column>`.
     let grid_src = r#"
-shape Item {
+type Item = {
   id: string
   title: string
 }
-component App {
+component App:
   state items: Item[] = []
-  action fill {
+  action fill:
     items = [Item(id="1", title="Kettle"), Item(id="2", title="Mug")]
-  }
-  view {
-    column(testId="root") {
+  view:
+    column(testId="root"):
       button("Load", press=fill, testId="load")
-      list(flex=1, testId="catalog") {
-        @header { text("Catalog Header", testId="hdr") }
-        @sticky { text("Sticky Filter", testId="stk") }
-        @grid(columns=2, gap=12px) {
-          for item in items key=item.id {
+      list(flex=1, testId="catalog"):
+        @header:
+          text("Catalog Header", testId="hdr")
+        @sticky:
+          text("Sticky Filter", testId="stk")
+        @grid(columns=2, gap=12px):
+          for item in items key=item.id:
             text(item.title, testId=`it-${item.id}`)
-          }
-        }
-        @empty { text("No items yet", testId="emp") }
-        @footer { text("Catalog Footer", testId="ftr") }
-      }
-    }
-  }
-}
+        @empty:
+          text("No items yet", testId="emp")
+        @footer:
+          text("Catalog Footer", testId="ftr")
 "#;
     let (_plan, mut r) = boot(grid_src, EmptySource);
     assert_eq!(text_of(&r, "hdr"), "Catalog Header");
@@ -431,40 +379,30 @@ component App {
 
     // 2. Virtualized `list` allows `@rows` + `@empty` and refuses `@grid` / `@header`.
     let virt_ok = r#"
-shape Row { id: string }
-component App {
+type Row = { id: string }
+component App:
   state rows: Row[] = []
-  view {
-    column(flex=1) {
-      list(virtualized=true, flex=1) {
-        @rows {
-          for row in rows key=row.id {
+  view:
+    column(flex=1):
+      list(virtualized=true, flex=1):
+        @rows:
+          for row in rows key=row.id:
             text(row.id)
-          }
-        }
-        @empty { text("Empty virtual", testId="v-empty") }
-      }
-    }
-  }
-}
+        @empty:
+          text("Empty virtual", testId="v-empty")
 "#;
     let (_p, r) = boot(virt_ok, EmptySource);
     assert_eq!(text_of(&r, "v-empty"), "Empty virtual");
 
     let virt_grid = r#"
-shape Row { id: string }
-component App {
+type Row = { id: string }
+component App:
   state rows: Row[] = [Row(id="1")]
-  view {
-    list(virtualized=true, flex=1) {
-      @grid(columns=2) {
-        for row in rows key=row.id {
+  view:
+    list(virtualized=true, flex=1):
+      @grid(columns=2):
+        for row in rows key=row.id:
           text(row.id)
-        }
-      }
-    }
-  }
-}
 "#;
     assert_eq!(
         contract::compile(virt_grid).unwrap_err().id,
@@ -472,20 +410,16 @@ component App {
     );
 
     let virt_hdr = r#"
-shape Row { id: string }
-component App {
+type Row = { id: string }
+component App:
   state rows: Row[] = [Row(id="1")]
-  view {
-    list(virtualized=true, flex=1) {
-      @header { text("H") }
-      @rows {
-        for row in rows key=row.id {
+  view:
+    list(virtualized=true, flex=1):
+      @header:
+        text("H")
+      @rows:
+        for row in rows key=row.id:
           text(row.id)
-        }
-      }
-    }
-  }
-}
 "#;
     assert_eq!(
         contract::compile(virt_hdr).unwrap_err().id,
@@ -493,20 +427,16 @@ component App {
     );
 
     let grid_reachend = r#"
-shape Row { id: string }
-component App {
+type Row = { id: string }
+component App:
   state rows: Row[] = [Row(id="1")]
-  action more { rows = rows }
-  view {
-    list(flex=1, reachend=more) {
-      @grid(columns=2) {
-        for row in rows key=row.id {
+  action more:
+    rows = rows
+  view:
+    list(flex=1, reachend=more):
+      @grid(columns=2):
+        for row in rows key=row.id:
           text(row.id)
-        }
-      }
-    }
-  }
-}
 "#;
     assert_eq!(
         contract::compile(grid_reachend).unwrap_err().id,
@@ -521,66 +451,51 @@ routes nav
   home "/" HomeScreen
   product "/product" ProductRoute
 
-component App {
-  action goHome {
+component App:
+  action goHome:
     nav = push(nav, path("home"))
-  }
-  action goProduct {
+  action goProduct:
     nav = push(nav, path("product"))
-  }
-  view {
-    column(testId="shell") {
+  view:
+    column(testId="shell"):
       outlet(nav)
-      row(role="tablist", testId="root-tabs") {
-        button(role="tab", press=goHome, testId="tab-home") { text("Home") }
-        button(role="tab", press=goProduct, testId="tab-prod") { text("Product") }
-      }
-    }
-  }
-}
+      row(role="tablist", testId="root-tabs"):
+        button(role="tab", press=goHome, testId="tab-home"):
+          text("Home")
+        button(role="tab", press=goProduct, testId="tab-prod"):
+          text("Product")
 
-component HomeScreen {
-  view {
-    column(testId="home-root") {
+component HomeScreen:
+  view:
+    column(testId="home-root"):
       text("Home")
-    }
-  }
-}
 
-component ProductRoute {
+component ProductRoute:
   state ready = true
-  chrome {
+  chrome:
     title = "Product Detail"
     scroll-edge = primary
     tab-bar = false
-  }
-  view {
-    column(testId="prod-root") {
-      if ready {
+  view:
+    column(testId="prod-root"):
+      if ready:
         ProductScreen()
-      }
-    }
-  }
-}
 
-component ProductScreen {
-  action noop { }
-  view {
-    column {
-      header {
-        row(role="tablist", testId="in-route-tabs") {
-          button(role="tab", press=noop) { text("Overview") }
-        }
-      }
-      scroll(overflow-x="auto", overflow-y="hidden", testId="horiz-chips") {
-        row { text("Chip A") }
-      }
-      scroll(flex=1, testId="vert-body") {
-        column { text("Main product body") }
-      }
-    }
-  }
-}
+component ProductScreen:
+  action noop:
+    let _noop = 0
+  view:
+    column:
+      header:
+        row(role="tablist", testId="in-route-tabs"):
+          button(role="tab", press=noop):
+            text("Overview")
+      scroll(overflow-x="auto", overflow-y="hidden", testId="horiz-chips"):
+        row:
+          text("Chip A")
+      scroll(flex=1, testId="vert-body"):
+        column:
+          text("Main product body")
 "#;
     let (plan, mut r) = boot(chrome_src, EmptySource);
     let encoded = plan.encode();
@@ -638,15 +553,16 @@ component ProductScreen {
     let chrome_no_scroll = r#"
 routes nav
   p "/" P
-component App { view { outlet(nav) } }
-component P {
-  chrome { scroll-edge = primary }
-  view {
-    column {
-      scroll(overflow-x="auto", overflow-y="hidden") { text("chips") }
-    }
-  }
-}
+component App:
+  view:
+    outlet(nav)
+component P:
+  chrome:
+    scroll-edge = primary
+  view:
+    column:
+      scroll(overflow-x="auto", overflow-y="hidden"):
+        text("chips")
 "#;
     assert_eq!(
         contract::compile(chrome_no_scroll).unwrap_err().id,
@@ -656,22 +572,22 @@ component P {
     let chrome_dynamic_display = r#"
 routes nav
   p "/" P
-component App {
+component App:
   state shown = true
-  action goP { nav = push(nav, path("p")) }
-  view {
-    column {
+  action goP:
+    nav = push(nav, path("p"))
+  view:
+    column:
       outlet(nav)
-      row(role="tablist", display=(shown ? "flex" : "none")) {
-        button(role="tab", press=goP) { text("P") }
-      }
-    }
-  }
-}
-component P {
-  chrome { tab-bar = false }
-  view { column { text("P") } }
-}
+      row(role="tablist", display=(shown ? "flex" : "none")):
+        button(role="tab", press=goP):
+          text("P")
+component P:
+  chrome:
+    tab-bar = false
+  view:
+    column:
+      text("P")
 "#;
     assert_eq!(
         contract::compile(chrome_dynamic_display).unwrap_err().id,
@@ -681,11 +597,15 @@ component P {
     let chrome_unwired = r#"
 routes nav
   p "/" P
-component App { view { outlet(nav) } }
-component P {
-  chrome { tab-bar = false }
-  view { column { text("P") } }
-}
+component App:
+  view:
+    outlet(nav)
+component P:
+  chrome:
+    tab-bar = false
+  view:
+    column:
+      text("P")
 "#;
     assert_eq!(
         contract::compile(chrome_unwired).unwrap_err().id,
@@ -695,12 +615,16 @@ component P {
     let chrome_non_lit = r#"
 routes nav
   p "/" P
-component App { view { outlet(nav) } }
-component P {
+component App:
+  view:
+    outlet(nav)
+component P:
   state hide = false
-  chrome { tab-bar = hide }
-  view { column { text("P") } }
-}
+  chrome:
+    tab-bar = hide
+  view:
+    column:
+      text("P")
 "#;
     assert_eq!(
         contract::compile(chrome_non_lit).unwrap_err().id,
@@ -709,23 +633,19 @@ component P {
 
     // 4. Post-inlining control-flow-aware `a11y-merge=true` with empty-branch separator elision.
     let a11y_src = r#"
-component App {
+component App:
   state badge = ""
-  action setBadge { badge = "Sale" }
-  view {
-    column {
-      button(press=setBadge, a11y-merge=true, testId="card-btn") {
+  action setBadge:
+    badge = "Sale"
+  view:
+    column:
+      button(press=setBadge, a11y-merge=true, testId="card-btn"):
         PriceTag(label="Kettle")
-        if badge != "" {
+        if badge != "":
           text(badge, testId="badge-txt")
-        }
-      }
-    }
-  }
-}
-component PriceTag(label: string) {
-  view { text(label) }
-}
+component PriceTag(label: string):
+  view:
+    text(label)
 "#;
     let (_p, mut r) = boot(a11y_src, EmptySource);
     let btn_node = r
@@ -759,12 +679,12 @@ component PriceTag(label: string) {
 
     // Seeded `a11y-merge` refusals.
     let a11y_conflict = r#"
-component App {
-  action go { }
-  view {
-    button(press=go, a11y-merge=true, aria-label="Custom") { text("A") }
-  }
-}
+component App:
+  action go:
+    let _noop = 0
+  view:
+    button(press=go, a11y-merge=true, aria-label="Custom"):
+      text("A")
 "#;
     assert_eq!(
         contract::compile(a11y_conflict).unwrap_err().id,
@@ -772,16 +692,15 @@ component App {
     );
 
     let a11y_loop = r#"
-shape X { id: string }
-component App {
+type X = { id: string }
+component App:
   state xs = [X(id="1")]
-  action go { }
-  view {
-    button(press=go, a11y-merge=true) {
-      for x in xs key=x.id { text(x.id) }
-    }
-  }
-}
+  action go:
+    let _noop = 0
+  view:
+    button(press=go, a11y-merge=true):
+      for x in xs key=x.id:
+        text(x.id)
 "#;
     assert_eq!(
         contract::compile(a11y_loop).unwrap_err().id,
@@ -789,14 +708,12 @@ component App {
     );
 
     let a11y_empty = r#"
-component App {
-  action go { }
-  view {
-    button(press=go, a11y-merge=true) {
-      column { }
-    }
-  }
-}
+component App:
+  action go:
+    let _noop = 0
+  view:
+    button(press=go, a11y-merge=true):
+      column
 "#;
     assert_eq!(
         contract::compile(a11y_empty).unwrap_err().id,
@@ -810,36 +727,29 @@ component App {
 #[test]
 fn llp1223_shared_let_and_no_out() {
     let src = r#"
-shape Item {
+type Item = {
   id: string
   name: string
 }
-component App {
+component App:
   state items = [Item(id="a", name="Kettle"), Item(id="b", name="Mug")]
   state removed = ""
   state bannerPicked = ""
-  action remove(id: string) {
+  action remove(id: string):
     removed = id
-  }
-  action pickBanner(label: string) {
+  action pickBanner(label: string):
     bannerPicked = label
-  }
-  view {
-    column(testId="root") {
+  view:
+    column(testId="root"):
       let banner = `Count: ${items.length}`
       text(banner, testId="banner")
       button("Pick", press=pickBanner(banner), testId="pick-banner")
-      for item in items key=item.id {
+      for item in items key=item.id:
         let id = item.id
-        button(press=remove(id), testId=`rm-${id}`) {
+        button(press=remove(id), testId=`rm-${id}`):
           text(`${id}:${item.name}`, testId=`lbl-${id}`)
-        }
-      }
       text(removed, testId="removed")
       text(bannerPicked, testId="picked")
-    }
-  }
-}
 "#;
     let (_plan, mut r) = boot(src, EmptySource);
     assert_eq!(text_of(&r, "banner"), "Count: 2");
@@ -853,15 +763,12 @@ component App {
 
     // W1 seed: `let` shadowing a component state/prop/action is refused (`type-let-shadow`).
     let shadow_src = r#"
-component App {
+component App:
   state x = 1
-  view {
-    column {
+  view:
+    column:
       let x = 2
       text(`${x}`)
-    }
-  }
-}
 "#;
     assert_eq!(
         contract::compile(shadow_src).unwrap_err().id,
@@ -870,13 +777,12 @@ component App {
 
     // W1 seed: retired `out` member is refused loudly (`syntax-no-out-member`).
     let out_src = r#"
-component Child {
+component Child:
   out total: number = 1
   view { text(`${total}`) }
-}
-component App {
-  view { Child() }
-}
+component App:
+  view:
+    Child()
 "#;
     assert_eq!(
         contract::compile(out_src).unwrap_err().id,
@@ -893,27 +799,21 @@ component App {
 fn llp1223_hygienic_outcome_and_exhaustive_match() {
     // 1. Shadowed `r.ok` inside a `for` binder & arrow callback does NOT rewrite into resource `r`.
     let shadow_src = r#"
-shape Wrap { ok: string }
-api itemApi {
+type Wrap = { ok: string }
+api itemApi:
   url "https://items.example"
-  source fetch() -> string {
+  source fetch() -> string:
     get "/item"
-  }
-}
-component App {
+component App:
   state wraps = [Wrap(ok="shadowed-local")]
   resource r = itemApi.fetch()
   derive mapped = wraps.map(r => r.ok).join(",")
-  view {
-    column {
+  view:
+    column:
       text(r.ok ?? "loading", testId="real-r")
       text(mapped, testId="mapped-r")
-      for r in wraps key=r.ok {
+      for r in wraps key=r.ok:
         text(r.ok, testId="shadow-r")
-      }
-    }
-  }
-}
 "#;
     let (_plan, r) = boot(shadow_src, EmptySource);
     assert_eq!(text_of(&r, "real-r"), "loading");
@@ -922,12 +822,10 @@ component App {
 
     // 2. Non-resource `is Ok` is refused (`type-outcome-subject`).
     let bad_is = r#"
-component App {
+component App:
   state x = 1
-  view {
+  view:
     text(x is Ok ? "y" : "n")
-  }
-}
 "#;
     assert_eq!(
         contract::compile(bad_is).unwrap_err().id,
@@ -940,71 +838,61 @@ component App {
     let match_src = r#"
 enum Sort = *"featured" | "price-asc" | "price-desc"
 
-enum Status
-  Ready(label: string)
-  Paused
+enum Status =
+  | Ready(label: string)
+  | Paused
 
-api catalogApi {
+api catalogApi:
   url "https://shop.example"
-  source product() -> string {
+  source product() -> string:
     get "/product"
-  }
-}
 
-fn sortLabel(s: Sort): string = match s {
+fn sortLabel(s: Sort) -> string = match s {
   case "featured" => "Top"
   case "price-asc" | "price-desc" => "By Price"
 }
 
-component App {
+component App:
   state sort: Sort = "featured"
   state status: Status = Status.Ready("Live")
   state log = ""
   resource prod = catalogApi.product()
 
-  action flipSort {
-    match sort {
-      case "featured" {
+  action flipSort:
+    match sort:
+      "featured":
         sort = "price-asc"
         log = "asc"
-      }
-      case _ {
+      _:
         sort = "featured"
         log = "feat"
-      }
-    }
-  }
 
-  view {
-    column {
+  view:
+    column:
       text(sortLabel(sort), testId="sort-lbl")
       text(log, testId="sort-log")
       button("Flip", press=flipSort, testId="flip")
-      match status {
-        case Ready(lbl) { text(lbl, testId="status-lbl") }
-        case Paused { text("Paused", testId="status-lbl") }
-      }
-      match prod {
-        case Ok(name) { Counter(title=name) }
-        case Pending { text("Loading...", testId="prod-state") }
-        case Failed(err) { text(err.message, testId="prod-state") }
-      }
-    }
-  }
-}
+      match status:
+        Ready(lbl):
+          text(lbl, testId="status-lbl")
+        Paused:
+          text("Paused", testId="status-lbl")
+      match prod:
+        Ok(name):
+          Counter(title=name)
+        Pending:
+          text("Loading...", testId="prod-state")
+        Failed(err):
+          text(err.message, testId="prod-state")
 
-component Counter(title: string) {
+component Counter(title: string):
   state count = 0
-  action inc {
+  action inc:
     count = count + 1
-  }
-  view {
-    row {
+  view:
+    row:
       text(`${title}:${count}`, testId="counter-val")
       button("+", press=inc, testId="counter-inc")
-    }
-  }
-}
 "#;
     let (_plan, mut r) = boot(match_src, EmptySource);
     assert_eq!(text_of(&r, "sort-lbl"), "Top");
@@ -1038,42 +926,39 @@ component Counter(title: string) {
     // 4. Route-component gated `when` resource referencing route props lifts cleanly and starts
     //    `Idle` when the gate is false, then fires when navigated to a non-empty param!
     let gated_route_src = r#"
-api detailApi {
+api detailApi:
   url "https://shop.example"
-  source item(id: string) -> string {
+  source item(id: string) -> string:
     get "/item/{id}"
-  }
-}
 routes nav
   home "/" HomeScreen
   detail "/item/:id" DetailScreen
-component App {
-  action goNone { nav = push(nav, path("detail", "none")) }
-  action goReal { nav = push(nav, path("detail", "42")) }
-  view {
-    column {
+component App:
+  action goNone:
+    nav = push(nav, path("detail", "none"))
+  action goReal:
+    nav = push(nav, path("detail", "42"))
+  view:
+    column:
       outlet(nav)
       button("Idle", press=goNone, testId="go-idle")
       button("Real", press=goReal, testId="go-real")
-    }
-  }
-}
-component HomeScreen {
-  view { text("Home", testId="home") }
-}
-component DetailScreen(id: string) {
+component HomeScreen:
+  view:
+    text("Home", testId="home")
+component DetailScreen(id: string):
   resource item = detailApi.item(id) when id != "none"
-  view {
-    column {
-      match item {
-        case Idle { text("Waiting", testId="detail-state") }
-        case Pending { text("Fetching", testId="detail-state") }
-        case Ok(name) { text(name, testId="detail-state") }
-        case Failed(e) { text(e.message, testId="detail-state") }
-      }
-    }
-  }
-}
+  view:
+    column:
+      match item:
+        Idle:
+          text("Waiting", testId="detail-state")
+        Pending:
+          text("Fetching", testId="detail-state")
+        Ok(name):
+          text(name, testId="detail-state")
+        Failed(e):
+          text(e.message, testId="detail-state")
 "#;
     let (_p, mut r) = boot(gated_route_src, EmptySource);
     let go_idle = view_id(&r, "go-idle");
@@ -1115,21 +1000,22 @@ component DetailScreen(id: string) {
     // 5. W1 seeds: unreachable `Idle` on ungated resource, missing `Idle` on gated resource,
     //    non-exhaustive tagged enum, non-exhaustive string-vocab enum.
     let unreachable_idle = r#"
-api a {
+api a:
   url "https://a.example"
-  source getA() -> string { get "/a" }
-}
-component App {
+  source getA() -> string:
+    get "/a"
+component App:
   resource r = a.getA()
-  view {
-    match r {
-      case Ok(v) { text(v) }
-      case Pending { text("p") }
-      case Failed(e) { text(e.message) }
-      case Idle { text("i") }
-    }
-  }
-}
+  view:
+    match r:
+      Ok(v):
+        text(v)
+      Pending:
+        text("p")
+      Failed(e):
+        text(e.message)
+      Idle:
+        text("i")
 "#;
     assert_eq!(
         contract::compile(unreachable_idle).unwrap_err().id,
@@ -1137,21 +1023,21 @@ component App {
     );
 
     let missing_idle = r#"
-api a {
+api a:
   url "https://a.example"
-  source getA() -> string { get "/a" }
-}
-component App {
+  source getA() -> string:
+    get "/a"
+component App:
   state ready = false
   resource r = a.getA() when ready
-  view {
-    match r {
-      case Ok(v) { text(v) }
-      case Pending { text("p") }
-      case Failed(e) { text(e.message) }
-    }
-  }
-}
+  view:
+    match r:
+      Ok(v):
+        text(v)
+      Pending:
+        text("p")
+      Failed(e):
+        text(e.message)
 "#;
     assert_eq!(
         contract::compile(missing_idle).unwrap_err().id,
@@ -1159,17 +1045,15 @@ component App {
     );
 
     let missing_enum_arm = r#"
-enum Mode
-  A
-  B
-component App {
+enum Mode =
+  | A
+  | B
+component App:
   state m: Mode = Mode.A
-  view {
-    match m {
-      case A { text("a") }
-    }
-  }
-}
+  view:
+    match m:
+      A:
+        text("a")
 "#;
     assert_eq!(
         contract::compile(missing_enum_arm).unwrap_err().id,
@@ -1178,14 +1062,12 @@ component App {
 
     let missing_vocab_arm = r#"
 enum Sort = *"a" | "b"
-component App {
+component App:
   state s: Sort = "a"
-  view {
-    match s {
-      case "a" { text("a") }
-    }
-  }
-}
+  view:
+    match s:
+      "a":
+        text("a")
 "#;
     assert_eq!(
         contract::compile(missing_vocab_arm).unwrap_err().id,

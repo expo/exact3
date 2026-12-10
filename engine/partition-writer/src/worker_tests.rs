@@ -1335,17 +1335,18 @@ fn a_set_after_a_relaunch_reads_the_merged_row() {
 
 /// Notes of three fields: the runner names a set's field by its place in the row, the
 /// store by its number in the descriptor.
-const BODIES: &str = r#"shape Note
-  id: string
-  title: string
-  body: string
-collection notes: Note key id origin
+const BODIES: &str = r#"type Note = {
+  id: string,
+  title: string,
+  body: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
-  view
-    list virtualized=true height=384 estimated-item-height=48
-      for n in notes
-        row height=48
+component Notes:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        row height=48:
           text n.title
 "#;
 

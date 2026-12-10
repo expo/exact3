@@ -61,7 +61,7 @@ fn entry_is_small_pure_and_gated_at_decode() {
 fn entry_shares_route_urls_and_only_reachable_types_and_helpers() {
     let src = source(
         "    link href=path(\"home\")\n      text label(Shared(value=title))",
-        "routes nav\n  tab home \"/\" render=build pages=appPages()\nshape Shared\n  value: string\nshape Unused\n  appOnly: number\nfn label(item: Shared): string = item.value\nfn unused(): string = \"app-only-helper\"",
+        "routes nav:\n  tab home \"/\" render=build pages=appPages()\ntype Shared = {\n  value: string,\n}\ntype Unused = {\n  appOnly: number,\n}\nfn label(item: Shared) -> string = item.value\nfn unused() -> string = \"app-only-helper\"",
         "  action unusedAction\n    log(unused())\n",
     );
     let plan = compile(&src, &widget()).unwrap();
@@ -86,7 +86,8 @@ fn entry_shares_route_urls_and_only_reachable_types_and_helpers() {
 
 #[test]
 fn the_family_size_is_injected_and_no_resource_is_declared() {
-    let shape = "shape Viewport\n  width: number\n  height: number\n  prefersColorScheme: string";
+    let shape =
+        "type Viewport = {\n  width: number,\n  height: number,\n  prefersColorScheme: string,\n}";
     let inject = "  inject\n    snapshot_viewport: Viewport\n";
     let src = source(
         "    column\n      if snapshot_viewport.height < 100\n        text title testId=\"short\"\n      else\n        text `${title} ${snapshot_viewport.width}` testId=\"tall\"",
@@ -142,15 +143,15 @@ fn the_family_size_is_injected_and_no_resource_is_declared() {
     // a field the fact does not supply, or of another type, is refused.
     for (shape, edit) in [
         (
-            "shape Viewport\n  width: number\n  title: string",
+            "type Viewport = {\n  width: number,\n  title: string,\n}",
             "does not supply",
         ),
         (
-            "shape Viewport\n  width: string",
+            "type Viewport = {\n  width: string,\n}",
             "declare it `width: number`",
         ),
         (
-            "shape Viewport\n  prefersReducedMotion: string",
+            "type Viewport = {\n  prefersReducedMotion: string,\n}",
             "declare it `prefersReducedMotion: bool`",
         ),
     ] {
@@ -342,7 +343,7 @@ fn manifest_and_preview_are_checked_and_no_widgets_is_unchanged() {
 
 #[test]
 fn bounded_lists_admit_only_fitting_widget_previews() {
-    let source = "shape Props\n  tags: string[2]\ncomponent Card\n  props\n    tags: string[2]\n  view\n    text tags.length.toString()\n";
+    let source = "type Props = {\n  tags: string[2],\n}\ncomponent Card:\n  props:\n    tags: string[2]\n  view:\n    text tags.length.toString()\n";
     let mut w = widget();
     w.preview = json!({"tags":["a","b"]});
     compile(source, &w).unwrap();
@@ -361,7 +362,7 @@ fn bounded_lists_admit_only_fitting_widget_previews() {
 
 #[test]
 fn preview_refusals_name_the_field_and_written_type() {
-    let src = "shape Props\n  count: number\n  tags: string[]\ncomponent Card\n  props\n    count: number\n    tags: string[]\n  view\n    text count.toString()\n";
+    let src = "type Props = {\n  count: number,\n  tags: string[],\n}\ncomponent Card:\n  props:\n    count: number\n    tags: string[]\n  view:\n    text count.toString()\n";
     let mut w = widget();
     w.preview = json!({"count":7,"tags":[]});
     compile(src, &w).unwrap();
@@ -1188,7 +1189,7 @@ fn inline_admission_evaluates_size_branches_with_preview_props() {
     let mut w = widget();
     w.families = vec!["accessoryRectangular".into()];
     w.watch_families = vec!["accessoryInline".into()];
-    let shape = "shape Viewport\n  width: number\n  height: number";
+    let shape = "type Viewport = {\n  width: number,\n  height: number,\n}";
     let inject = "  inject\n    snapshot_viewport: Viewport\n";
     let valid = "    column\n      if snapshot_viewport.height < 40\n        text title\n        image \"symbol:sf/tram\"\n      else\n        text title\n        text \"Rectangular\"";
     let admitted = compile(&source(valid, shape, inject), &w);
@@ -1377,32 +1378,32 @@ fn a_configuration_is_read_fills_its_defaults_and_refuses_with_an_edit() {
     let inject = "  inject\n    snapshot_configuration: Configuration\n";
     for (shape, members, widget, edit) in [
         (
-            "shape Configuration\n  rows: string",
+            "type Configuration = {\n  rows: string,\n}",
             inject,
             super::tests::widget(),
             "the widget does not declare",
         ),
         ("", "", configured(), "is read by no component"),
         (
-            "shape Configuration\n  count: string",
+            "type Configuration = {\n  count: string,\n}",
             inject,
             configured(),
             "has no field `rows`",
         ),
         (
-            "shape Configuration\n  rows: string\n  more: string",
+            "type Configuration = {\n  rows: string,\n  more: string,\n}",
             inject,
             configured(),
             "exactly the configuration's parameters",
         ),
         (
-            "shape Configuration\n  rows: number",
+            "type Configuration = {\n  rows: number,\n}",
             inject,
             configured(),
             "as `string` or `enum<\"automatic\", \"one\", \"three\">`",
         ),
         (
-            "shape Configuration\n  rows: enum<\"automatic\", \"one\">",
+            "type Configuration = {\n  rows: enum<\"automatic\", \"one\">,\n}",
             inject,
             configured(),
             "the parameter's values",

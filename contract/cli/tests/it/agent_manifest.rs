@@ -6,19 +6,21 @@ use contract::agent_manifest::{
 };
 use serde_json::json;
 
-const APP_SOURCE: &str = r#"routes nav
-  notes "/"
+const APP_SOURCE: &str = r#"routes nav:
+  notes "/":
     note "/notes/:id"
   notfound
 
-shape Note
-  id: string
-  title: string
+type Note = {
+  id: string,
+  title: string,
+}
 
-shape InternalAudit
-  secret: string
+type InternalAudit = {
+  secret: string,
+}
 
-component App
+component App:
   state count = 0
   state activeTitle = ""
   derive q = searchParam(top(nav), "q")
@@ -29,25 +31,25 @@ component App
   tool renameNote writes "Rename an existing note." = renameNote
     available when count > 0
   tool purgeNote destroys "Permanently delete a note." = purgeNote
-  action peek
+  action peek:
     count = count
-  action addNote(title: string)
+  action addNote(title: string):
     activeTitle = title
     count = count + 1
-  action renameNote(id: string, title: string)
+  action renameNote(id: string, title: string):
     activeTitle = title
-  action purgeNote(id: string)
+  action purgeNote(id: string):
     count = 0
-  action uiOnlyDraft(text: string)
+  action uiOnlyDraft(text: string):
     activeTitle = text
-  view
-    main
-      for e in stack(nav) key=e.id
-        if e.name == "notes"
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        if e.name == "notes":
           text `${q}`
-        if e.name == "note"
+        if e.name == "note":
           text e.params.id
-        if e.name == "notfound"
+        if e.name == "notfound":
           text e.url
 "#;
 

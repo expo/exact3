@@ -157,21 +157,21 @@ fn its_face_is_its_children_read_live() {
 
 #[test]
 fn a_grouped_button_made_native_by_a_class_can_match_its_face() {
-    let source = r#"style Native
+    let source = r#"style Native:
   appearance="auto"
-component App
-  state name: option<string> = none
-  action go
+component App:
+  state name: string? = none
+  action go:
     name = some("Ready")
-  view
-    column width=402 height=874
-      list listStyle="inset-grouped" flex=1
-        section
-          button class=Native press=go testId="button"
-            match name
-              case some(n)
+  view:
+    column width=402 height=874:
+      list listStyle="inset-grouped" flex=1:
+        section:
+          button class=Native press=go testId="button":
+            match name:
+              some(n):
                 text n
-              case none
+              none:
                 text "None"
 "#;
     let nested = source.replace(

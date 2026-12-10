@@ -4,7 +4,7 @@ use std::time::Instant;
 
 fn source(controls: usize, order: &str) -> String {
     let mut source = format!(
-        "shape Entry\n  id: string\n  title: string\nshape Account\n  state: string\ncollection entries: Entry key id origin\n  order ({order})\n  partition account keep-sealed\ncomponent App\n  resource account = exactAccount() as shape Account\n",
+        "type Entry = {{\n  id: string,\n  title: string,\n}}\ntype Account = {{\n  state: string,\n}}\ncollection entries: Entry key id origin:\n  order ({order})\n  partition account keep-sealed\ncomponent App:\n  resource account = exactAccount() as shape Account\n",
     );
     for i in 0..controls {
         writeln!(

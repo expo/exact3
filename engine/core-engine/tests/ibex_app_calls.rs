@@ -19,18 +19,19 @@ impl StyledPlatform for FixedMeasure {
 }
 
 const NOTES_CONTRACT: &str = r#"
-shape Summary
-  title: string
-  words: number
+type Summary = {
+  title: string,
+  words: number,
+}
 
-component NotesApp
+component NotesApp:
   state query = "roadmap"
   resource summary = summarizeNote(query) as shape Summary else empty()
-  action switchQuery
+  action switchQuery:
     query = query == "roadmap" ? "shipping notes ok" : "roadmap"
-  view
-    column
-      button press=switchQuery testId="switch"
+  view:
+    column:
+      button press=switchQuery testId="switch":
         text "Switch"
       text `Title: ${summary.title}`
       text `Words: ${summary.words}`

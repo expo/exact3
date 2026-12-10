@@ -7,8 +7,9 @@ establish availability. `env(viewport-segment-<left|top|width|height> <x> <y>)`
 places a box in segment `x, y`.
 
 ```contract
-shape Viewport
-  horizontalViewportSegments: number
+type Viewport = {
+  horizontalViewportSegments: number,
+}
 
 component Reply
   resource viewport = exactViewport() as shape Viewport

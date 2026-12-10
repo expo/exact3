@@ -312,31 +312,31 @@ component App
 /// A slot component that shows its fill under an `if` of its own, twice,
 /// and once per row of a `for` over `items()` (two rows).
 const SLOTS: &str = r#"
-component Hide
+component Hide:
   slot
   state open = true
-  action flip
+  action flip:
     open = not open
-  view
-    column
+  view:
+    column:
       text "flip" press=flip testId="flip" role="button"
-      if open
+      if open:
         children
 
-component Twice
+component Twice:
   slot
-  view
-    column
+  view:
+    column:
       children
       children
 
-component Rows
-  props
+component Rows:
+  props:
     items: P[]
   slot
-  view
-    column
-      for p in items key=p.n.toString()
+  view:
+    column:
+      for p in items key=p.n.toString():
         children
 "#;
 

@@ -435,10 +435,10 @@ mod tests {
 
     #[test]
     fn repeated_palette_calls_have_a_total_work_bound() {
-        let mut source = String::from("fn f0(): number = 1\n");
+        let mut source = String::from("fn f0() -> number = 1\n");
         for n in 1..=12 {
             let p = n - 1;
-            source.push_str(&format!("fn f{n}(): number = f{p}() + f{p}() + f{p}()\n"));
+            source.push_str(&format!("fn f{n}() -> number = f{p}() + f{p}() + f{p}()\n"));
         }
         let file = contract_syntax::parse(&source).unwrap();
         assert_eq!(constant(&file.fns[12].body, &file.fns), None);
@@ -449,7 +449,7 @@ mod tests {
         for doubles in [16, 27] {
             let expression = (0..doubles).fold("\"x\"".to_owned(), |s, _| format!("double({s})"));
             let source = format!(
-                "fn double(x: string): string = x + x\nfn condition(): bool = {expression} == \"\"\n"
+                "fn double(x: string) -> string = x + x\nfn condition() -> bool = {expression} == \"\"\n"
             );
             let file = contract_syntax::parse(&source).unwrap();
             let lookup = |name: &str| {
@@ -492,7 +492,7 @@ mod tests {
     #[test]
     fn short_circuit_acceptance_refuses_the_eager_operand_seed() {
         let file =
-            contract_syntax::parse("fn selected(): bool = false and (\"a\" < \"b\")\n").unwrap();
+            contract_syntax::parse("fn selected() -> bool = false && (\"a\" < \"b\")\n").unwrap();
         let expr = &file.fns[0].body;
         let lookup = |_: &str| None;
         let accepted = |value| value == Ok(Some(false));

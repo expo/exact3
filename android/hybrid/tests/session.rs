@@ -3,27 +3,28 @@ use exact_engine_api::{SafeAreaInsets, Viewport};
 use exact_scene::flag;
 
 const LIST_APP: &str = r##"
-shape Row
-  id: string
-  title: string
+type Row = {
+  id: string,
+  title: string,
+}
 
-source fetchRows() as shape Row[200]
+source fetchRows() -> Row[200]:
   url "http://127.0.0.1:8787/rows"
 
-component App
+component App:
   resource rows = fetchRows() as shape Row[200] else empty()
   state taps = 0
 
-  action bump
+  action bump:
     taps = taps + 1
 
-  view
-    column width="100%" height="100%" background-color="#ffffff"
-      button press=bump testId="bump-btn"
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      button press=bump testId="bump-btn":
         text `Taps: ${taps}` testId="tap-count"
-      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=48 testId="main-list"
-        for row in rows key=row.id
-          column width="100%" height=48 padding=8 testId=`row-${row.id}`
+      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=48 testId="main-list":
+        for row in rows key=row.id:
+          column width="100%" height=48 padding=8 testId=`row-${row.id}`:
             text row.title font-size=14 color="#0f172a"
 "##;
 

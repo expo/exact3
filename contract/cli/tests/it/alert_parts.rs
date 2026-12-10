@@ -188,25 +188,25 @@ fn alert_part_is_the_compilers() {
 /// action.
 #[test]
 fn rows_in_a_part_keep_their_keys_bindings_and_actions() {
-    let src = r#"component App
+    let src = r#"component App:
   state order = ["a", "b", "c"]
   state picked = some("b")
-  action flip
+  action flip:
     order = ["c", "b", "a"]
     picked = none
-  view
-    column
-      dialog id="c" role="alertdialog" aria-label="Reorder" testId="c"
-        for x in order key=x
+  view:
+    column:
+      dialog id="c" role="alertdialog" aria-label="Reorder" testId="c":
+        for x in order key=x:
           text x testId=x
-        match picked
-          case some(p)
+        match picked:
+          some(p):
             text `Picked ${p}` testId="picked"
-          case none
+          none:
             text "None picked" testId="none"
-        button press=flip commandfor="c" command="close" testId="flip"
+        button press=flip commandfor="c" command="close" testId="flip":
           text "Flip"
-        button commandfor="c" command="close" testId="ok"
+        button commandfor="c" command="close" testId="ok":
           text "OK"
 "#;
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("{e}"));

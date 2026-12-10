@@ -6,20 +6,21 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CONTRACT: &str = r#"
-shape Item
-  id: string
-  enabled: bool
-  scores: number[]
-  child: option<string>
+type Item = {
+  id: string,
+  enabled: bool,
+  scores: number[],
+  child: string?,
+}
 
-component App
+component App:
   state query = ""
   resource items = search(query) as shape Item[]
-  resource found = find(query) as shape option<Item>
+  resource found = find(query) as shape Item?
   mutation outcome as shape Item
-  action save
+  action save:
     send outcome = save(query, true)
-  view
+  view:
     text `${items.length}`
 "#;
 

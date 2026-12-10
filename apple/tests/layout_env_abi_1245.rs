@@ -141,58 +141,65 @@ fn duo_fold() -> ViewportFold {
 #[test]
 fn resize_with_sample_c_abi_applies_fractional_segments_regions_and_rolls_back_on_refusal_1245() {
     let src = r##"
-routes nav
-  inbox "/" split Inbox width=240 minWidth=600 empty=Empty
+routes nav:
+  inbox "/" split Inbox width=240 minWidth=600 empty=Empty:
     item "/item/:id: uint" Item
   notfound NotFound
 
-shape Segment
-  x: number
-  y: number
-  width: number
-  height: number
+type Segment = {
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+}
 
-shape Viewport
-  width: number
-  height: number
-  devicePosture: string
-  horizontalViewportSegments: number
-  verticalViewportSegments: number
-  safeAreaTop: number
-  keyboardHeight: number
-  segments: Segment[]
+type Viewport = {
+  width: number,
+  height: number,
+  devicePosture: string,
+  horizontalViewportSegments: number,
+  verticalViewportSegments: number,
+  safeAreaTop: number,
+  keyboardHeight: number,
+  segments: Segment[],
+}
 
-component App
+component App:
   resource vp = exactViewport() as shape Viewport
-  view
-    main width="100%" height="100%" position="relative"
-      view testId="list" width="env(viewport-segment-width 0 0)" padding-top="env(-exact-layout-margins-inset-top)" height=60 box-sizing="border-box"
+  view:
+    main width="100%" height="100%" position="relative":
+      view testId="list" width="env(viewport-segment-width 0 0)" padding-top="env(-exact-layout-margins-inset-top)" height=60 box-sizing="border-box":
         view testId="inner" height=10
-      view testId="detail" position="absolute" left="env(viewport-segment-left 1 0)" top=0 width="env(viewport-segment-width 1 0)" height=40
+      view testId="detail"
+        position="absolute"
+        left="env(viewport-segment-left 1 0)"
+        top=0
+        width="env(viewport-segment-width 1 0)"
+        height=40
       text `${vp.devicePosture}:${vp.horizontalViewportSegments}x${vp.verticalViewportSegments}:${vp.segments.length}:${vp.safeAreaTop}:${vp.keyboardHeight}` testId="facts"
       outlet
 
-component Inbox
-  view
-    column position="absolute" inset=0
+component Inbox:
+  view:
+    column position="absolute" inset=0:
       text "Inbox"
 
-component Empty
-  view
-    column position="absolute" inset=0
+component Empty:
+  view:
+    column position="absolute" inset=0:
       text "Empty"
 
-component Item
-  props
+component Item:
+  props:
     id: number
-  view
-    column position="absolute" inset=0
+  view:
+    column position="absolute" inset=0:
       text `${id}`
 
-component NotFound
-  props
+component NotFound:
+  props:
     url: string
-  view
+  view:
     text url
 "##;
     let plan = contract::compile(src).unwrap().encode();
@@ -300,14 +307,15 @@ component NotFound
 #[test]
 fn resize_with_sample_c_abi_works_via_exact_session_create_for_non_split_env_app_1245() {
     let src = r#"
-shape Viewport
-  devicePosture: string
-  horizontalViewportSegments: number
+type Viewport = {
+  devicePosture: string,
+  horizontalViewportSegments: number,
+}
 
-component App
+component App:
   resource vp = exactViewport() as shape Viewport
-  view
-    view testId="box" width="env(viewport-segment-width 0 0)" height=40
+  view:
+    view testId="box" width="env(viewport-segment-width 0 0)" height=40:
       text `${vp.devicePosture}:${vp.horizontalViewportSegments}` testId="label"
 "#;
     let plan = contract::compile(src).unwrap().encode();

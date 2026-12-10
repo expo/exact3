@@ -178,6 +178,6 @@ fn a_match_among_a_paragraphs_runs_is_read_as_an_if() {
         assert_eq!(runs(&r), ["Hello, ", "stranger"], "{source}");
     }
     // A multi-column paragraph's image is refused under a `match` too.
-    let columns = "component App\n  state o: option<string> = none\n  view\n    text column-count=2\n      match o\n        case some(s)\n          image \"app:/a.png\"\n        case none\n          text \"a\"\n";
+    let columns = "component App:\n  state o: string? = none\n  view:\n    text column-count=2:\n      match o:\n        some(s):\n          image \"app:/a.png\"\n        none:\n          text \"a\"\n";
     assert_eq!(contract::compile(columns).unwrap_err().id, "lower-attr-tag");
 }

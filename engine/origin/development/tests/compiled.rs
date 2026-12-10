@@ -9,24 +9,25 @@ use exact_engine_origin_development::Development;
 use exact_origin_state::Draws;
 use std::path::Path;
 
-const NOTES: &str = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+const NOTES: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state draft = ""
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     draft = v
-  action add
+  action add:
     write notes.add(Note(title=draft))
-  view
-    column opacity=0.5 testId="column"
+  view:
+    column opacity=0.5 testId="column":
       input value=draft input=typeTitle aria-label="New title" testId="draft"
       button "Add note" press=add testId="add"
-      list virtualized=true height=384 estimated-item-height=48 testId="notes"
-        for n in notes
-          row height=48 testId=`row-${n.id}`
+      list virtualized=true height=384 estimated-item-height=48 testId="notes":
+        for n in notes:
+          row height=48 testId=`row-${n.id}`:
             text n.title
 "#;
 
@@ -100,19 +101,20 @@ fn a_style_trace_reads_the_app_compiled_again_and_refuses_a_changed_source() {
 /// succeeds.
 #[test]
 fn a_style_trace_of_a_served_collection_succeeds() {
-    const PRODUCTS: &str = r#"shape Product
-  id: number
-  title: string
-source products() as shape Product[]
+    const PRODUCTS: &str = r#"type Product = {
+  id: number,
+  title: string,
+}
+source products() -> Product[]:
   url "https://products.example/items"
-collection items: Product key id from products()
+collection items: Product key id from products():
   order (id)
-component Products
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.id}`
+component Products:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.id}`:
             text item.title
 "#;
     let dir = tempfile::tempdir().unwrap();
@@ -166,22 +168,23 @@ fn an_inner_engine_on_another_session_is_refused() {
 
 /// A served collection paged by a body cursor, as `tests/fixtures/paged_served.contract` of
 /// the origin engine declares it.
-const PAGED: &str = r#"shape Product
-  id: number
-  title: string
-source products() as shape Product[]
+const PAGED: &str = r#"type Product = {
+  id: number,
+  title: string,
+}
+source products() -> Product[]:
   url "https://products.example/items"
   pointer "/items"
   next from "/next" query "cursor"
   max-pages 4
-collection items: Product key id from products()
+collection items: Product key id from products():
   order (id)
-component Products
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.id}`
+component Products:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.id}`:
             text item.title
 "#;
 

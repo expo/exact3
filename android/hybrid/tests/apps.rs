@@ -776,21 +776,22 @@ fn shop_product_links_carry_the_native_tables_only_in_the_device_selection() {
 #[test]
 fn a_launch_get_with_its_own_headers_is_not_preloaded() {
     let src = r##"
-shape Row
-  id: string
+type Row = {
+  id: string,
+}
 
-source keyed() as shape Row[4]
+source keyed() -> Row[4]:
   url "https://api.example/keyed"
   header "X-Api-Key" "k1"
 
-source bare() as shape Row[4]
+source bare() -> Row[4]:
   url "https://api.example/bare"
 
-component App
+component App:
   resource keyedRows = keyed() as shape Row[4] else empty()
   resource bareRows = bare() as shape Row[4] else empty()
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text "rows"
 "##;
     let plan = contract::compile(src).unwrap().encode();
@@ -1026,14 +1027,15 @@ fn android_http_headers_aborts_open_pump_launch_requests_and_body_ceiling_1240_0
     // Header-preserving launch_requests includes custom-header GETs and apps/shop GraphQL POST!
     let keyed = contract::compile(
         r#"
-shape Row
-  title: string
-source keyed() as shape Row[]
+type Row = {
+  title: string,
+}
+source keyed() -> Row[]:
   url "https://items.example/keyed"
   header "X-Api-Key" "live"
-component App
+component App:
   resource rows = keyed() as shape Row[] else empty()
-  view
+  view:
     text "ok"
 "#,
     )
@@ -1048,26 +1050,27 @@ component App
     // Route navigation via open_url_at releases new route requests and cancels retired ones via take_aborted_http.
     let routed = contract::compile(
         r#"
-routes nav
+routes nav:
   home "/" Home
   other "/other" Other
-shape Row
-  title: string
-source a() as shape Row
+type Row = {
+  title: string,
+}
+source a() -> Row:
   url "https://r.example/a"
-source b() as shape Row
+source b() -> Row:
   url "https://r.example/b"
-component App
+component App:
   resource ra = a() when top(nav).name == "home" as shape Row else empty()
   resource rb = b() when top(nav).name == "other" as shape Row else empty()
-  view
-    main
+  view:
+    main:
       outlet
-component Home
-  view
+component Home:
+  view:
     text "h"
-component Other
-  view
+component Other:
+  view:
     text "o"
 "#,
     )

@@ -110,21 +110,22 @@ fn timer_free_mutation_continuation_runs() -> Result<()> {
     let source = out.join("app.contract");
     fs::write(
         &source,
-        r#"shape Answer
-  text: string
-source reply() as shape Answer
+        r#"type Answer = {
+  text: string,
+}
+source reply() -> Answer:
   url "https://notes.example/complete"
   method "POST"
-component App
+component App:
   state continued = false
   mutation answer as shape Answer then follow
-  action sendReply
+  action sendReply:
     send answer = reply()
-  action follow
+  action follow:
     continued = true
   derive label = match answer { case some(value) => value.text, case none => "No reply" }
-  view
-    column
+  view:
+    column:
       button "Send mutation" press=sendReply
       text label
       text (continued ? "Continued" : "Waiting for continuation")

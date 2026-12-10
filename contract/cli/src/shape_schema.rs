@@ -238,7 +238,7 @@ fn refusal(message: String, span: Span) -> CompileError {
 
 #[test]
 fn bounded_lists_export_each_array_maximum() {
-    let file = contract_syntax::parse("shape Props\n  rows: number[2][8]\n").unwrap();
+    let file = contract_syntax::parse("type Props = {\n  rows: number[2][8],\n}\n").unwrap();
     let shapes = file
         .shapes
         .into_iter()

@@ -591,7 +591,7 @@ mod svg_cost {
                 for conditions in [0, 8, 64] {
                     let mut source = String::new();
                     for i in 0..functions {
-                        source += &format!("fn f{i}(): bool = true\n");
+                        source += &format!("fn f{i}() -> bool = true\n");
                     }
                     source += "component App\n  view\n    svg\n";
                     for i in 0..lists {

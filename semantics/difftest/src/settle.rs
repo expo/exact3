@@ -255,7 +255,7 @@ mod tests {
     }
     #[test]
     fn mutation_clock_fires_after_one_and_repeats_for_requests_the_advance_issues() {
-        let source = "shape Ack\n  value: number\ncomponent App\n  state armed = false\n  state done = false\n  mutation saved as shape Ack\n  action start\n    armed = true\n    send saved = save()\n  action finish\n    done = true\n    send saved = save()\n  task later when armed\n    after(1, finish)\n  view\n    button \"start\" testId=\"start\" press=start\ntest \"mutation clock\"\n  tap \"start\"\n  expect state done == true\n";
+        let source = "type Ack = {\n  value: number,\n}\ncomponent App:\n  state armed = false\n  state done = false\n  mutation saved as shape Ack\n  action start:\n    armed = true\n    send saved = save()\n  action finish:\n    done = true\n    send saved = save()\n  task later when armed:\n    after(1, finish)\n  view:\n    button \"start\" testId=\"start\" press=start\ntest \"mutation clock\":\n  tap \"start\"\n  expect state done == true\n";
         let script = script::scripted("mutations", source, None)
             .unwrap()
             .remove(0);
@@ -284,14 +284,14 @@ mod tests {
 
     #[test]
     fn a_mutation_clock_bound_stops_before_the_next_authored_step() {
-        let source = "shape Ack\n  value: number\ncomponent App\n  mutation saved as shape Ack\n  action tick\n    send saved = save()\n  task repeat mount\n    every(1, tick)\n  view\n    text \"hi\"\ntest \"bound\"\n  clock +1\n  clock +100\n";
+        let source = "type Ack = {\n  value: number,\n}\ncomponent App:\n  mutation saved as shape Ack\n  action tick:\n    send saved = save()\n  task repeat mount:\n    every(1, tick)\n  view:\n    text \"hi\"\ntest \"bound\":\n  clock +1\n  clock +100\n";
         let script = script::scripted("bound", source, None).unwrap().remove(0);
         assert_eq!(script.delivery.mutation_events, 16);
         assert_eq!(script.delivery.mutation_bounds, 1);
         assert_eq!(script.delivery.taken, 1);
         assert_eq!(script.case.events.len(), 17);
         let (span, kind, _) = script.delivery.stopped.unwrap();
-        assert_eq!(span.line, 12);
+        assert_eq!(span.line, 13);
         assert_eq!(kind, "clock (mutation bound)");
     }
 }

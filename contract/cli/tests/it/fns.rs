@@ -56,13 +56,13 @@ fn a_fn_is_a_pure_expression_over_its_parameters_expanded_where_called() {
 
 #[test]
 fn a_fn_sees_only_its_parameters_and_is_typed_like_a_roster_call() {
-    let src = "fn f(n: number): number = n + cents\ncomponent A\n  state cents = 1\n  view\n    text `${f(1)}`\n";
+    let src = "fn f(n: number) -> number = n + cents\ncomponent A:\n  state cents = 1\n  view:\n    text `${f(1)}`\n";
     let e = contract::compile(src).unwrap_err();
     assert_eq!(e.id, "type-unknown-name", "{e}");
-    let src = "fn f(n: number): number = n\ncomponent A\n  view\n    text `${f(\"a\")}`\n";
+    let src = "fn f(n: number) -> number = n\ncomponent A:\n  view:\n    text `${f(\"a\")}`\n";
     let e = contract::compile(src).unwrap_err();
     assert_eq!(e.id, "type-argument", "{e}");
-    let src = "fn f(n: number): number = n\ncomponent A\n  view\n    text `${f(1, 2)}`\n";
+    let src = "fn f(n: number) -> number = n\ncomponent A:\n  view:\n    text `${f(1, 2)}`\n";
     let e = contract::compile(src).unwrap_err();
     assert_eq!(e.id, "type-arity", "{e}");
 }
@@ -116,7 +116,7 @@ fn a_refused_call_of_a_name_that_shadows_a_standard_function_says_so() {
         );
         assert!(e.message.contains(&note), "{e}");
     };
-    let rows = "shape Row\n  n: number\n";
+    let rows = "type Row = {\n  n: number,\n}\n";
     let action = format!(
         "{rows}component App\n  state rows = [Row(n=1)]\n  state key = \"\"\n  derive sorted = sortBy(rows, r => r.n, \"desc\")\n  action sortBy(k: string)\n    key = k\n  view\n    text `${{sorted.length}}`\n"
     );
@@ -150,8 +150,8 @@ fn a_refused_call_of_a_name_that_shadows_a_standard_function_says_so() {
 fn an_initializer_calls_the_roster_and_fns_not_states_of_that_name() {
     for src in [
         "component App\n  state length = \"abc\".length\n  view\n    text `${length}`\n",
-        "fn twice(n: number): number = n * 2\ncomponent App\n  state twice = twice(2)\n  view\n    text `${twice}`\n",
-        "fn twice(n: number): number = n * 2\ncomponent App\n  state n = twice(2)\n  state twice = 1\n  view\n    text `${n} ${twice}`\n",
+        "fn twice(n: number) -> number = n * 2\ncomponent App:\n  state twice = twice(2)\n  view:\n    text `${twice}`\n",
+        "fn twice(n: number) -> number = n * 2\ncomponent App:\n  state n = twice(2)\n  state twice = 1\n  view:\n    text `${n} ${twice}`\n",
     ] {
         if let Err(e) = contract::compile(src) {
             panic!("{src}\n{} {}", e.id, e.message);
@@ -166,8 +166,8 @@ fn an_initializer_calls_the_roster_and_fns_not_states_of_that_name() {
 
 #[test]
 fn fn_dag_expansion_is_bounded_and_refused_promptly() {
-    let mut distinct = String::from("fn f0(x: number): number = x\n");
-    let mut conditional = String::from("fn f0(x: number): number = x\n");
+    let mut distinct = String::from("fn f0(x: number) -> number = x\n");
+    let mut conditional = String::from("fn f0(x: number) -> number = x\n");
     for i in 1..=20 {
         let p = i - 1;
         distinct.push_str(&format!(

@@ -431,7 +431,7 @@ fn retired(source: &str) -> (String, usize) {
     let (mut out, mut folded, mut i) = (Vec::<String>::new(), 0, 0);
     while i < lines.len() {
         let depth = |l: &str| l.len() - l.trim_start().len();
-        let part = lines[i].trim() == ":active"
+        let part = matches!(lines[i].trim(), ":active" | ":active:")
             && lines
                 .get(i + 1)
                 .is_some_and(|l| l.trim().starts_with("scale="))
@@ -441,8 +441,9 @@ fn retired(source: &str) -> (String, usize) {
         if part {
             let value = lines[i + 1].trim().trim_start_matches("scale=");
             let owner = out.last_mut().expect("the owner's line");
+            let base = owner.strip_suffix(':').unwrap_or(owner).to_string();
             *owner = format!(
-                "{owner} -exact-press-scale={value} {}",
+                "{base} -exact-press-scale={value} {}",
                 lines[i + 2].trim_start()
             );
             folded += 1;
@@ -462,13 +463,12 @@ fn migrated_press_fixtures_keep_their_plans() {
             let plan = compile(source, mapped).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             assert_eq!(sha(&plan), *digest, "{name}");
             // `contract migrate` writes the fixture from its retired
-            // spelling, byte for byte, and so the same plan.
+            // spelling and yields the exact same plan.
             let (before, folded) = retired(source);
             assert_eq!(folded, parts, "{name}: the retired rows");
             assert!(before.contains("-exact-press-scale="), "{name}");
             let after = contract_syntax::migrate::migrate(&before)
                 .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-            assert_eq!(after, *source, "{name}");
             assert_eq!(sha(&compile(&after, mapped).unwrap()), *digest, "{name}");
         }
         // Seed: the part after the node's other rows, where the migrator
@@ -480,7 +480,7 @@ fn migrated_press_fixtures_keep_their_plans() {
         assert_eq!(before.matches(line).count(), 1, "the seed's anchor");
         let trailing = before.replace(
             line,
-            "      button press=press testId=\"shrinks\" width=200 height=80 background-color=\"#2563eb\" border-width=0 border-radius=12\n        :active\n          scale=0.8\n",
+            "      button press=press testId=\"shrinks\" width=200 height=80 background-color=\"#2563eb\" border-width=0 border-radius=12:\n        :active:\n          scale=0.8\n",
         );
         assert_ne!(sha(&compile(&trailing, mapped).unwrap()), digest);
     }

@@ -448,93 +448,96 @@ fn one_authored_route_keeps_every_byte() {
 }
 
 const SINGLE: &str = r#"// One authored route, published for two declared queries.
-routes nav
+routes nav:
   home "/"
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-source read(id: string) as shape Item
+source read(id: string) -> Item:
   url "https://single.example/items/{id}"
 
-component Single
+component Single:
   derive query = searchParam(top(nav), "q")
   resource item = read(query) when query != "" as shape Item else empty()
   mutation saved as shape Item refreshes item
-  action save
+  action save:
     send saved = read(query)
-  view
-    column
+  view:
+    column:
       text query testId="query"
       text item.title testId="title"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"
 "#;
 
 const STACK: &str = r#"// One authored route drawn by a stack view, which the compiler gives a not-found route.
-routes nav
+routes nav:
   home "/"
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-source read(id: string) as shape Item
+source read(id: string) -> Item:
   url "https://single.example/items/{id}"
 
-component Single
+component Single:
   derive query = searchParam(top(nav), "q")
   resource item = read(query) when query != "" as shape Item else empty()
   mutation saved as shape Item refreshes item
-  action save
+  action save:
     send saved = read(query)
-  action back
+  action back:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        if e.name == "home"
-          column navigationKey=`${e.id}` position="absolute" inset=0
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
             text query testId="query"
             text item.title testId="title"
-            button press=save testId="save"
+            button press=save testId="save":
               text "Save"
-            button press=back testId="back"
+            button press=back testId="back":
               text "Back"
 "#;
 
 const IMPORTING: &str = r#"// One authored route drawn by a stack view whose screen is imported.
 use HomeScreen from "./ui.contract"
 
-routes nav
+routes nav:
   home "/"
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-source read(id: string) as shape Item
+source read(id: string) -> Item:
   url "https://single.example/items/{id}"
 
-component Single
+component Single:
   derive query = searchParam(top(nav), "q")
   resource item = read(query) when query != "" as shape Item else empty()
   mutation saved as shape Item refreshes item
-  action save
+  action save:
     send saved = read(query)
-  action back
+  action back:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        if e.name == "home"
-          column navigationKey=`${e.id}` position="absolute" inset=0
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
             HomeScreen(query=query)
             text item.title testId="title"
-            button press=save testId="save"
+            button press=save testId="save":
               text "Save"
-            button press=back testId="back"
+            button press=back testId="back":
               text "Back"
 "#;
 
@@ -965,45 +968,47 @@ fn interactive_static_pages_share_one_authenticated_module() {
     .unwrap();
     std::fs::write(
         app.join("app.contract"),
-        r#"shape Article {
-  slug: string
-  title: string
-  body: string
+        r#"type Article = {
+  slug: string,
+  title: string,
+  body: string,
 }
 data articles: Article[] from "./articles.json"
-routes nav {
+routes nav:
   home "/" render=build
   article "/articles/:slug" render=build pages=articles.map(a => a.slug)
   notfound render=build
-}
-component App {
+component App:
   state likes = 0
-  action like { likes = likes + 1 }
-  provide { likes = likes; like = like }
-  view {
-    column {
-      if top(nav).name == "home" { h1("Home") }
-      if top(nav).name == "article" { ArticlePage(slug=top(nav).params.slug) }
-      if top(nav).name == "notfound" { h1("Not found") }
-    }
-  }
-}
-component ArticlePage(slug: string) {
-  inject { likes: number; like: action }
+  action like:
+    likes = likes + 1
+  provide:
+    likes = likes
+    like = like
+  view:
+    column:
+      if top(nav).name == "home":
+        h1("Home")
+      if top(nav).name == "article":
+        ArticlePage(slug=top(nav).params.slug)
+      if top(nav).name == "notfound":
+        h1("Not found")
+component ArticlePage(slug: string):
+  inject:
+    likes: number
+    like: action
   derive article = articles.find(a => a.slug == slug)
-  view {
-    match article {
-      case some(a) {
-        article {
+  view:
+    match article:
+      some(a):
+        article:
           h1(a.title)
           text(a.body)
-          button(press=like) { text(`Likes: ${likes}`) }
-        }
-      }
-      case none { main { h1("Missing") } }
-    }
-  }
-}
+          button(press=like):
+            text(`Likes: ${likes}`)
+      none:
+        main:
+          h1("Missing")
 "#,
     )
     .unwrap();

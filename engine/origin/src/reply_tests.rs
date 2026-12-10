@@ -1,9 +1,10 @@
 use super::*;
 
-const NOTE_APP: &str = r#"shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+const NOTE_APP: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
 "#;
 

@@ -89,7 +89,7 @@ fn notes_with_set_moves_one_byte_of_its_put_envelope() {
     );
 }
 
-const NOTE3: &str = "shape Note\n  id: string\n  title: string\n  body: string\n";
+const NOTE3: &str = "type Note = {\n  id: string,\n  title: string,\n  body: string,\n}\n";
 
 fn three(statements: &str) -> String {
     let decl = "collection notes: Note key id origin\n  order (id)\n";
@@ -128,8 +128,8 @@ fn a_set_of_some_fields_builds_one_draft_per_field_set() {
 #[test]
 fn a_set_draft_puts_the_key_first_when_the_row_does_not() {
     let source = three("    write notes.set(n.id, title=draft, body=draft)\n").replace(
-        "  id: string\n  title: string\n",
-        "  title: string\n  id: string\n",
+        "  id: string,\n  title: string,\n",
+        "  title: string,\n  id: string,\n",
     );
     let (opened, _) = selected(&source);
     let plan = opened.plan();
@@ -151,7 +151,7 @@ fn a_ninth_point_through_sets_is_refused_where_a_ninth_put_is() {
         let nine = three(&write.repeat(9));
         let errors = lower(&nine).unwrap_err();
         assert_eq!(errors[0].id, "lower-collection-write-limit", "{write}");
-        assert_eq!(errors[0].span.line, 18, "{write}");
+        assert_eq!(errors[0].span.line, 19, "{write}");
         assert!(errors[0].message.contains("split the turn"));
     }
 }

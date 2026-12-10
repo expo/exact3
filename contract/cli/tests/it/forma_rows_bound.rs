@@ -134,7 +134,7 @@ fn a_let_over_a_call_is_the_builds() {
 /// a value whose type isn't a record by its form (a call's) is the build's.
 #[test]
 fn a_records_field_is_typed_at_the_root() {
-    let shape = "shape Pick\n  scale: string\n";
+    let shape = "type Pick = {\n  scale: string,\n}\n";
     let contract = format!("{HEAD}{shape}component App\n  state card = Pick(scale=\"2\")\n  view\n    column\n      button \"Go\" -exact-press-opacity=card.scale\n      Card()\n");
     same_words(
         &reading("rows-bound-member"),
@@ -161,7 +161,7 @@ fn a_match_over_an_untyped_subject_is_the_builds() {
 /// the build accepts it.
 #[test]
 fn a_bound_records_field_has_its_own_type() {
-    let shape = "shape Pick\n  n: number\n  scale: string\n";
+    let shape = "type Pick = {\n  n: number,\n  scale: string,\n}\n";
     let row = |field: &str| {
         format!("{HEAD}{shape}component App\n  state cards = [Pick(n=2, scale=\"2\")]\n  view\n    column\n      for c in cards key=c.scale\n        button \"Go\" -exact-press-opacity=c.{field}\n      Card()\n")
     };

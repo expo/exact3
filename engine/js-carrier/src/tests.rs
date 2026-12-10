@@ -9,7 +9,7 @@ fn app() -> (tempfile::TempDir, Vec<u8>) {
     )
     .unwrap();
     let plan = contract::compile(
-        "shape Account\n  state: string\ncomponent App\n  resource account = exactAccount() as shape Account\n  resource own = appSource() as shape Account\n  view\n    text account.state + own.state\n",
+        "type Account = {\n  state: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  resource own = appSource() as shape Account\n  view:\n    text account.state + own.state\n",
     )
     .unwrap()
     .encode();

@@ -251,7 +251,7 @@ fn an_exit_animation_a_layout_transition_and_a_keyframes_timing_take_tokens() {
 /// keyframe's timing a function returns; and `uses` says when the app does not load.
 #[test]
 fn an_easing_longhand_a_hole_and_a_folded_keyframe_take_tokens() {
-    let view = "keyframes fade\n  from opacity=0 animation-timing-function=curve()\n  to opacity=1\n\nfn curve(): string = \"easing.standard\"\n\ncomponent App\n  state name = \"fade\"\n  state on = true\n  view\n    column animation=`'${name}' duration.fast`\n      text \"a\" animation-name=\"fade\" animation-timing-function=\"easing.standard\"\n      Card(d=\"duration.fast\")\n      text \"c\" transition=`opacity ${on ? \"duration.fast\" : \"1s\"}`\n      text \"d\" transition=\"opacity \" + \"duration.fast\"\n\ncomponent Card\n  props\n    d: string\n  view\n    text \"b\" transition=`opacity ${d}`\n";
+    let view = "keyframes fade:\n  from opacity=0 animation-timing-function=curve()\n  to opacity=1\n\nfn curve() -> string = \"easing.standard\"\n\ncomponent App:\n  state name = \"fade\"\n  state on = true\n  view:\n    column animation=`'${name}' duration.fast`:\n      text \"a\" animation-name=\"fade\" animation-timing-function=\"easing.standard\"\n      Card(d=\"duration.fast\")\n      text \"c\" transition=`opacity ${on ? \"duration.fast\" : \"1s\"}`\n      text \"d\" transition=\"opacity \" + \"duration.fast\"\n\ncomponent Card:\n  props:\n    d: string\n  view:\n    text \"b\" transition=`opacity ${d}`\n";
     let path = app("round3", &[("app.forma", DESIGN), ("app.contract", view)]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let strings: Vec<&str> = plan.strings.iter().collect();

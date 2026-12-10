@@ -147,12 +147,12 @@ fn exact_check_json_piped_into_exact_fix_stdin_repairs_in_one_shot() {
 
     std::fs::write(
         dir.join("parts.contract"),
-        "component Badge(label: string) {\n  view {\n    text(label)\n  }\n}\n",
+        "component Badge(label: string):\n  view:\n    text(label)\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("app.contract"),
-        "component App {\n  state n: number = 0\n  action inc { n = n + 1 }\n  view {\n    row(alignItems=\"center\") {\n      hstack {\n        Badge(label=\"ok\")\n      }\n      button(\"Go\", onClick=inc)\n    }\n  }\n}\n",
+        "component App:\n  state n: number = 0\n  action inc:\n    n = n + 1\n  view:\n    row(alignItems=\"center\"):\n      hstack:\n        Badge(label=\"ok\")\n      button(\"Go\", onClick=inc)\n",
     )
     .unwrap();
 
@@ -220,7 +220,7 @@ fn exact_check_json_piped_into_exact_fix_stdin_repairs_in_one_shot() {
     // populates `expected` / `actual: "?"` on the `exact_diag::Diagnostic`.
     std::fs::write(
         dir.join("hole.contract"),
-        "component App {\n  state msg: string = \"hi\"\n  view {\n    text(?)\n  }\n}\n",
+        "component App:\n  state msg: string = \"hi\"\n  view:\n    text(?)\n",
     )
     .unwrap();
     let check_hole = Command::new(env!("CARGO_BIN_EXE_exact"))

@@ -1,7 +1,7 @@
 use super::*;
 #[test]
 fn seeded_retained_decode_hooks_require_one_anchor() {
-    let compiled=contract::compile("shape Row\n  price: string\nsource load() as shape Row[]\n  url \"https://numbers.example/rows\"\ncomponent App\n  resource rows = load() as shape Row[] else empty()\n  view\n    text `${rows.length}`\n").unwrap();
+    let compiled=contract::compile("type Row = {\n  price: string,\n}\nsource load() -> Row[]:\n  url \"https://numbers.example/rows\"\ncomponent App:\n  resource rows = load() as shape Row[] else empty()\n  view:\n    text `${rows.length}`\n").unwrap();
     let plan = Plan::new(&compiled);
     crate::expr::Helper::Parsed.require(&plan);
     for (source, transaction) in [

@@ -814,7 +814,7 @@ fn a_deep_drawer_record_refuses_at_its_first_nested_field() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     for depth in [3, 30] {
-        let mut source = String::from("shape Row0\n  value: number\n\n");
+        let mut source = String::from("type Row0 = {\n  value: number,\n}\n\n");
         for index in 1..=depth {
             let child = index - 1;
             source.push_str(&format!(
@@ -1083,7 +1083,7 @@ fn published_carriers_link_only_the_writers_their_layouts_use() {
         ),
         (
             "list-and-record",
-            "shape Row\n  value: number\n\ncomponent App\n  state rows: Row[] = [Row(value=1)]\n  view\n    canvas surface=paint(rows)\n",
+            "type Row = {\n  value: number,\n}\n\ncomponent App:\n  state rows: Row[] = [Row(value=1)]\n  view:\n    canvas surface=paint(rows)\n",
             &["function list(", "function record(", "function span("],
             ("[[[1]]]", "view.getUint32(28,true)===1 && view.getFloat64(view.getUint32(24,true),true)===1"),
         ),

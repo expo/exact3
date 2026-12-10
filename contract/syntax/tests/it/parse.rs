@@ -6,47 +6,48 @@ use contract_syntax::{
 
 const APP: &str = r#"
 // A slice of the Caltrain app.
-shape Departure
-  id: string
-  train: number
-  at: number
+type Departure = {
+  id: string,
+  train: number,
+  at: number,
+}
 
-component App
+component App:
   state stationId = none
   state query = ""
   derive selected = match stationId { case some(id) => id, case none => "mv" }
   resource board = departures(selected) as shape Departure[]
   derive count = board.length
 
-  action selectStation(id)
+  action selectStation(id):
     stationId = some(id)
     query = ""
-  action setDark
+  action setDark:
     setScheme("dark")
 
-  task ticker mount
+  task ticker mount:
     every(1000, tick)
 
-  view
-    column gap=16 testId="main"
+  view:
+    column gap=16 testId="main":
       text `${count} trains` font-size=24 font-weight=700
-      if query == "" and count > 0
-        for d in board key=d.id
+      if query == "" && count > 0:
+        for d in board key=d.id:
           Row(dep=d, press=selectStation)
-      else
+      else:
         text "searching"
-      match stationId
-        case some(id)
+      match stationId:
+        some(id):
           text `at ${id}`
-        case none
+        none:
           text "nearest" color=colors.text
 
-component Row
-  props
+component Row:
+  props:
     dep: Departure
     press: string
-  view
-    button press=press(dep.id) aria-label=`Train ${dep.train}`
+  view:
+    button press=press(dep.id) aria-label=`Train ${dep.train}`:
       text countdownText(dep.at, nowMs) font-size=(1 + 2) * 3
 "#;
 
@@ -241,7 +242,7 @@ fn font_declarations_parse_in_shorthand_and_block_forms() {
 
 #[test]
 fn precedence_and_multiline_calls_hold() {
-    let f = parse("component A\n  derive x = 1 + 2 * 3 == 7 and not false\n  derive y = f(\n    1,\n    2)\n  view\n    text \"a\"\n").unwrap();
+    let f = parse("component A:\n  derive x = 1 + 2 * 3 == 7 && !false\n  derive y = f(\n    1,\n    2)\n  view:\n    text \"a\"\n").unwrap();
     let Expr::Binary(BinOp::And, l, r, _) = &f.components[0].derives[0].expr else {
         panic!()
     };
@@ -344,9 +345,9 @@ fn rejections_carry_stable_ids_and_spans() {
             2,
         ),
         (
-            "shape S\n  a: string\nwhatever\n",
+            "type S = {\n  a: string,\n}\nwhatever\n",
             "syntax-expected-declaration",
-            3,
+            4,
         ),
         // A list literal's items are separated by commas, and the web's
         // spread is refused with the `concat` it means (LLP 1088 §9.1).
@@ -372,7 +373,7 @@ fn unknown_declarations_name_atom_among_expected_forms() {
     assert_eq!(
         err.message,
         concat!(
-            "expected `routes`, `font`, `sound`, `shape`, `data`, `style`, `decoration`, `atom`, ",
+            "expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, ",
             "`keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, ",
             "`component`, or `members`, found `banana`"
         )
@@ -1004,19 +1005,20 @@ fn midi_bytes_keep_leading_zeroes() {
 
 #[test]
 fn maximum_list_types_share_the_list_suffix() {
-    let source = r#"shape Feed
-  rows: option<number[8][]>
-component App
+    let source = r#"type Feed = {
+  rows: option<number[8][]>,
+}
+component App:
   state saved: number[8] = [] persist
   resource rows = feed() as shape Feed[64]
-  action replace(values: number[8])
+  action replace(values: number[8]):
     saved = values
-  view
+  view:
     text "ready"
-component Row
-  props
+component Row:
+  props:
     values: number[8]
-  view
+  view:
     text "row"
 "#;
     let file = parse(source).unwrap();
@@ -1036,7 +1038,7 @@ component Row
 #[test]
 fn a_list_maximum_is_a_positive_integer_literal() {
     for invalid in ["0", "-1", "1.5", "1.0", "n", "1 + 1", "4294967296"] {
-        let source = format!("shape Feed\n  rows: number[{invalid}]\n");
+        let source = format!("type Feed = {{\n  rows: number[{invalid}],\n}}\n");
         let error = parse(&source).unwrap_err();
         assert_eq!(error.id, "syntax-list-maximum", "{invalid}: {error:?}");
     }

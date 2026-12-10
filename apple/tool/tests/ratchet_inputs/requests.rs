@@ -119,7 +119,7 @@ fn hello_device_links_no_request_or_transport() -> Result<()> {
     let source = out.join("app.contract");
     std::fs::write(
         &source,
-        "shape Reply\n  value: string\n\nsource declared() as shape Reply\n  url \"https://example.test/value\"\n\ncomponent Hello\n  resource value = declared() as shape Reply else empty()\n  view\n    text \"Hello world\"\n",
+        "type Reply = {\n  value: string,\n}\n\nsource declared() -> Reply:\n  url \"https://example.test/value\"\n\ncomponent Hello:\n  resource value = declared() as shape Reply else empty()\n  view:\n    text \"Hello world\"\n",
     )
     .map_err(|e| e.to_string())?;
     let request = build::build_app_from(options(), "hello-request-seed", &source)?;

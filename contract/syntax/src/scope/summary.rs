@@ -503,27 +503,28 @@ mod tests {
     #[test]
     fn summary_matches_legacy_mutating_collectors() {
         let src = r#"
-routes nav
+routes nav:
   articles "/a" Articles pages=loadPages()
 
-shape Item
-  name: string
+type Item = {
+  name: string,
+}
 
-fn helper(x: number): number = x + 1
+fn helper(x: number) -> number = x + 1
 
-style Chip(active: bool)
+style Chip(active: bool):
   color=active ? "red" : "blue"
 
-component App
+component App:
   state n = helper(1)
   resource items = fetchItems(n) as shape Item[] else empty()
   mutation saved as shape Item
-  action run(v: number)
+  action run(v: number):
     let tmp = v + 1
     send saved = saveItem(tmp)
-  view
-    column style=[Chip(true)]
-      for item, idx in items key=item.name
+  view:
+    column style = [Chip(true)]:
+      for item, idx in items key=item.name:
         text item.name
 "#;
         let file = crate::parse(src).unwrap();

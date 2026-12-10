@@ -12,7 +12,7 @@ component App
   state filtered = false
   state saved = 0
   action filter
-    filtered = not filtered
+    filtered = !filtered
   action save
     saved = saved + 1
   view

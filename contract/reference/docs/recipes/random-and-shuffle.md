@@ -8,17 +8,20 @@ same shuffle, its right answer in one place all game. Keep the right answer by i
 (`correct`), never by index.
 
 ```contract
-shape Choice
-  id: string
-  text: string
-  correct: bool
+type Choice = {
+  id: string,
+  text: string,
+  correct: bool,
+}
 
-shape Question
-  text: string
-  choices: Choice[]
+type Question = {
+  text: string,
+  choices: Choice[],
+}
 
-shape Time
-  seed: number
+type Time = {
+  seed: number,
+}
 
 component Quiz
   state game = 0

@@ -17,15 +17,16 @@ fn publication_declarations_keep_the_widget_from_the_compiled_entry() {
         fs::write(fixture.join("app.json"), manifest.to_string()).unwrap();
         fs::write(
             fixture.join("with-widget.contract"),
-            r#"shape Props
-  label: string
-component App
-  view
+            r#"type Props = {
+  label: string,
+}
+component App:
+  view:
     text "App"
-component Card
-  props
+component Card:
+  props:
     label: string
-  view
+  view:
     text label
 "#,
         )

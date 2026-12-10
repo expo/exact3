@@ -746,22 +746,22 @@ mod dev_tests {
     text "Hello dev" testId="greeting"
 "#;
 
-    const ROUTED_APP: &str = r#"routes nav
-  home "/" render=build
+    const ROUTED_APP: &str = r#"routes nav:
+  home "/" render=build:
     about "/about" render=build
     item "/items/:id"
   notfound render=build
 
-component Example
-  view
-    main
-      if top(nav).name == "home"
+component Example:
+  view:
+    main:
+      if top(nav).name == "home":
         text "Home screen"
-      else if top(nav).name == "about"
+      elif top(nav).name == "about":
         text "About screen"
-      else if top(nav).name == "item"
+      elif top(nav).name == "item":
         text "Item detail"
-      else
+      else:
         text "Not found"
 "#;
 

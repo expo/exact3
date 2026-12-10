@@ -973,7 +973,7 @@ fn seeded_storage_waits_for_delivery() {
 
 fn typed_failures(seed: bool) {
     use exact_core_engine::{CoreEngine, HostInputs};
-    let source = "shape Item\n  value: string\nsource read() as shape Item\n  url \"https://notes.example/item\"\ncomponent App\n  resource item = read() as shape Item else empty()\n  derive error = match failure(item) { case some(f) => f.code, case none => \"\" }\n  view\n    text error testId=\"error\"\n";
+    let source = "type Item = {\n  value: string,\n}\nsource read() -> Item:\n  url \"https://notes.example/item\"\ncomponent App:\n  resource item = read() as shape Item else empty()\n  derive error = match failure(item) { case some(f) => f.code, case none => \"\" }\n  view:\n    text error testId=\"error\"\n";
     let plan = contract::compile(source).unwrap();
     let rows = [
         (exact_engine_api::FailureKind::Network, "offline"),

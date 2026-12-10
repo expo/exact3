@@ -284,7 +284,7 @@ fn nowrap_and_tabular_nums_reach_the_kernel_and_other_numeric_keywords_are_refus
 }
 #[test]
 fn text_wrap_balance_shorthand_and_longhand_reach_the_kernel() {
-    let source = "component App\n  view\n    column text-wrap=\"balance\"\n      text \"Settle every thread in this section and keep the newest one open\" testId=\"balanced\"\n      text \"Plain\" text-wrap-style=\"auto\" testId=\"auto\"\n";
+    let source = "component App:\n  view:\n    column text-wrap=\"balance\":\n      text \"Settle every thread in this section and keep the newest one open\" testId=\"balanced\"\n      text \"Plain\" text-wrap-style=\"auto\" testId=\"auto\"\n";
     let r = boot(source);
     let row = exact_kernel::StyleId::TextWrapStyle;
     for (id, expected) in [("balanced", "balance"), ("auto", "auto")] {
@@ -426,7 +426,7 @@ fn direction_is_css_direction() {
 /// computed value, a `light-dark()` arm and a border side.
 #[test]
 fn transparent_is_a_colour() {
-    let src = "component A\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n      button testId=\"flip\" press=flip width=10 height=10 aria-label=\"Flip\"\n      box testId=\"box\" background-color=\"transparent\" color=(on ? \"#ff0000\" : \"TRANSPARENT\") border-color=\"transparent currentcolor\"\n      text \"a\" testId=\"text\" background-color=\"light-dark(transparent, #000000)\"\n";
+    let src = "component A:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column:\n      button testId=\"flip\" press=flip width=10 height=10 aria-label=\"Flip\"\n      box testId=\"box\"\n        background-color=\"transparent\"\n        color=(on ? \"#ff0000\" : \"TRANSPARENT\")\n        border-color=\"transparent currentcolor\"\n      text \"a\" testId=\"text\" background-color=\"light-dark(transparent, #000000)\"\n";
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("{e}"));
     let plan = contract::bake(plan, NoData).unwrap();
     let mut r = Runner::boot(
@@ -603,30 +603,30 @@ fn pre_and_backdrop_filter_reach_the_kernel_and_the_rest_of_css_filters_is_refus
 fn a_glass_group_may_take_its_spacing_from_its_gap() {
     use exact_kernel::{PropId, PropValue};
     let plan = contract::compile(
-        r#"component App
+        r#"component App:
   state wide = true
   state inner = true
-  action flip
-    wide = not wide
-  action turn
-    inner = not inner
-  view
-    column
+  action flip:
+    wide = !wide
+  action turn:
+    inner = !inner
+  view:
+    column:
       row testId="auto" glassGroup="auto" gap=8
       row testId="choice" glassGroup=(wide ? "auto" : 12)
       row testId="nested" glassGroup=(wide ? (inner ? 4 : "auto") : 12)
       Group(spacing="auto")
-      button testId="flip" press=flip
+      button testId="flip" press=flip:
         text "flip"
-      button testId="turn" press=turn
+      button testId="turn" press=turn:
         text "turn"
-component Group
-  props
+component Group:
+  props:
     spacing: string
   state on = true
   derive mode = "auto"
-  view
-    column
+  view:
+    column:
       row testId="forwarded" glassGroup=(on ? "auto" : spacing)
       row testId="shared" glassGroup=(on ? mode : mode)
 "#,
@@ -1119,12 +1119,12 @@ fn context_source_can_scroll_in_the_authored_root() {
 fn percentage_corner_radii_survive_boot_and_dynamic_updates() {
     let plan = contract::compile(
         r#"
-component Corners
+component Corners:
   state round = false
-  action flip
-    round = not round
-  view
-    button press=flip testId="box" width=160 height=80 border-radius=(round ? "50%" : "4px") aria-label="Box"
+  action flip:
+    round = !round
+  view:
+    button press=flip testId="box" width=160 height=80 border-radius=(round ? "50%" : "4px") aria-label="Box":
       view testId="static" border-radius="25%"
 "#,
     )

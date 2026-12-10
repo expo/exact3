@@ -261,16 +261,17 @@ fn viewport_copy_publications() {
                 "component App\n  resource viewport = exactViewport() as shape RightFacts\n",
             ),
     );
-    let nested = r#"shape Facts
-  devicePosture: string
-component App
+    let nested = r#"type Facts = {
+  devicePosture: string,
+}
+component App:
   state enabled = true
   resource viewport = exactViewport() as shape Facts
-  view
-    column testId="copies"
+  view:
+    column testId="copies":
       text "Ready" testId="ready"
-      if enabled
-        if viewport.devicePosture == "folded"
+      if enabled:
+        if viewport.devicePosture == "folded":
           text "Folded" testId="folded"
 "#;
     publish("paint-nested", nested.into());
@@ -278,20 +279,21 @@ component App
         "paint-dormant",
         nested.replace("enabled = true", "enabled = false"),
     );
-    let initializer = r#"shape Facts
-  pointer: string
-component App
+    let initializer = r#"type Facts = {
+  pointer: string,
+}
+component App:
   resource viewport = exactViewport() as shape Facts
-  view
-    column testId="copies"
+  view:
+    column testId="copies":
       text "Ready" testId="ready"
       Snapshot(pointer=viewport.pointer)
-component Snapshot
-  props
+component Snapshot:
+  props:
     pointer: string
   state initial = pointer
   state snapshot = initial
-  view
+  view:
     text snapshot testId="snapshot"
 "#;
     publish("paint-initial", initializer.into());
@@ -302,19 +304,20 @@ component Snapshot
             "      for i in [0, 1] key=i\n        Snapshot(pointer=viewport.pointer)",
         ),
     );
-    let refresh = r#"shape Facts
-  width: number
-  devicePosture: string
-component App
+    let refresh = r#"type Facts = {
+  width: number,
+  devicePosture: string,
+}
+component App:
   resource viewport = exactViewport() as shape Facts
-  action update
+  action update:
     refresh viewport
-  view
-    column testId="copies"
+  view:
+    column testId="copies":
       text "Ready" testId="ready"
       text `${viewport.width}` testId="window"
       text viewport.devicePosture testId="posture"
-      button press=update testId="refresh"
+      button press=update testId="refresh":
         text "Refresh"
 "#;
     publish("explicit-refresh", refresh.into());

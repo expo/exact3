@@ -272,44 +272,45 @@ component App
 #[test]
 fn viewport_fold_separating_vertical_crease_and_horizontal_tabletop_seam_1245() {
     let src = r##"
-routes nav
-  inbox "/" split Inbox width=240 minWidth=600 empty=Empty
+routes nav:
+  inbox "/" split Inbox width=240 minWidth=600 empty=Empty:
     item "/item/:id: uint" Item
   notfound NotFound
 
-shape Viewport
-  devicePosture: string
-  horizontalViewportSegments: number
-  verticalViewportSegments: number
+type Viewport = {
+  devicePosture: string,
+  horizontalViewportSegments: number,
+  verticalViewportSegments: number,
+}
 
-component App
+component App:
   resource vp = exactViewport() as shape Viewport
-  view
-    main width="100%" height="100%"
+  view:
+    main width="100%" height="100%":
       text `${vp.devicePosture}:${vp.horizontalViewportSegments}x${vp.verticalViewportSegments}` testId="vp-grid"
       outlet
 
-component Inbox
-  view
-    column position="absolute" inset=0
+component Inbox:
+  view:
+    column position="absolute" inset=0:
       text "Inbox"
 
-component Empty
-  view
-    column position="absolute" inset=0
+component Empty:
+  view:
+    column position="absolute" inset=0:
       text "Empty"
 
-component Item
-  props
+component Item:
+  props:
     id: number
-  view
-    column position="absolute" inset=0
+  view:
+    column position="absolute" inset=0:
       text `${id}`
 
-component NotFound
-  props
+component NotFound:
+  props:
     url: string
-  view
+  view:
     text url
 "##;
     let plan = contract::compile(src)

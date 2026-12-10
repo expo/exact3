@@ -87,7 +87,7 @@ fn a_row_s_own_lists_grouping_by_strings_and_lists_of_ids_are_not_named() {
 
 #[test]
 fn a_router_s_tabs_are_screens_not_rows() {
-    let src = "shape User\n  id: string\nroutes nav\n  tab feed \"/\"\n  tab me \"/me\"\ncomponent App\n  state users = [User(id=\"u\")]\n  view\n    main\n      for t in nav.tabs key=t.name\n        text `${users.filter(u => u.id == t.name).length}`\n";
+    let src = "type User = {\n  id: string,\n}\nroutes nav:\n  tab feed \"/\"\n  tab me \"/me\"\ncomponent App:\n  state users = [User(id=\"u\")]\n  view:\n    main:\n      for t in nav.tabs key=t.name:\n        text `${users.filter(u => u.id == t.name).length}`\n";
     assert_eq!(lookups(src), Vec::<u32>::new());
 }
 
@@ -220,10 +220,10 @@ fn a_row_that_walks_its_own_list_is_named() {
     // Not also `lower-row-lookup`, which names another list.
     assert!(warnings.iter().all(|w| w.id != "lower-row-lookup"));
     // Through a `fn` that walks its parameter, as a prefix's length does.
-    let through = "shape Token\n  id: string\n  text: string\nfn before(ts: Token[], id: string): number = ts.slice(0, max(0, ts.map(t => t.id).indexOf(id))).map(t => t.text).join(\"\").length\ncomponent App\n  state tokens = [Token(id=\"a\", text=\"x\")]\n  view\n    column\n      for t in tokens key=t.id\n        text `${before(tokens, t.id)}`\n";
+    let through = "type Token = {\n  id: string,\n  text: string,\n}\nfn before(ts: Token[], id: string) -> number = ts.slice(0, max(0, ts.map(t => t.id).indexOf(id))).map(t => t.text).join(\"\").length\ncomponent App:\n  state tokens = [Token(id=\"a\", text=\"x\")]\n  view:\n    column:\n      for t in tokens key=t.id:\n        text `${before(tokens, t.id)}`\n";
     assert_eq!(own(through), [10]);
     // Through a component's prop.
-    let prop = "shape Token\n  id: string\n  text: string\nfn before(ts: Token[], id: string): number = ts.map(t => t.id).indexOf(id)\ncomponent App\n  state tokens = [Token(id=\"a\", text=\"x\")]\n  view\n    column\n      for t in tokens key=t.id\n        Marked(value=t.text, at=before(tokens, t.id))\ncomponent Marked\n  props\n    value: string\n    at: number\n  view\n    text `${value} ${at}`\n";
+    let prop = "type Token = {\n  id: string,\n  text: string,\n}\nfn before(ts: Token[], id: string) -> number = ts.map(t => t.id).indexOf(id)\ncomponent App:\n  state tokens = [Token(id=\"a\", text=\"x\")]\n  view:\n    column:\n      for t in tokens key=t.id:\n        Marked(value=t.text, at=before(tokens, t.id))\ncomponent Marked:\n  props:\n    value: string\n    at: number\n  view:\n    text `${value} ${at}`\n";
     assert_eq!(own(prop).len(), 1, "{prop}");
     // A row's own lists, another list (`lower-row-lookup`'s) and the walk outside any row are not.
     assert!(own(&app("for p in posts key=p.id\n  text p.tags.join(\", \")")).is_empty());

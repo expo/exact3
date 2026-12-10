@@ -5,11 +5,12 @@
 no data module ([a remembered setting](persisted-setting.md)).
 
 ```contract
-shape Time
-  epochAtZero: number
+type Time = {
+  epochAtZero: number,
+}
 
-fn pad2(n: number): string = n < 10 ? `0${n}` : `${n}`
-fn clock(ms: number): string = `${floor(ms / 60000)}:${pad2(floor(ms / 1000) % 60)}`
+fn pad2(n: number) -> string = n < 10 ? `0${n}` : `${n}`
+fn clock(ms: number) -> string = `${floor(ms / 60000)}:${pad2(floor(ms / 1000) % 60)}`
 
 component Stopwatch
   state startedAt = 0 persist
@@ -36,7 +37,7 @@ component Stopwatch
       row gap=12
         button press=toggle buttonStyle="bordered-prominent" testId="start-stop"
           text (running ? "Stop" : "Start")
-        button press=reset disabled=(running or elapsed == 0) buttonStyle="bordered" testId="reset"
+        button press=reset disabled=(running || elapsed == 0) buttonStyle="bordered" testId="reset"
           text "Reset"
 ```
 
