@@ -40,6 +40,7 @@ grow = [
   [900, "Layer route over location, absorb WHATWG URL canonicalization, add SafeUint/SafeInt/Enum params, fragments, and statically acyclic redirects (LLP 1212 D1)."],
   [55, "Wire E5 tab contexts, canonical_resolved static redirects, and leading-zero SafeUint/SafeInt agreement in location/declared (LLP 1212 D1)."],
   [361, "Add WindowPolicy and canonical_entity_key for cross-window targetContentIdentifier derivation in location/src/entity.rs (LLP 1212.000 D3)."],
+  [14, "Strip URL fragment before parsing query parameters in search_param_url and add regression test."],
 ]
 
 [[piece]]
@@ -1227,6 +1228,7 @@ grow = [
   [140, "Add native absolute_clearance/inset_credit, optional grid track_limit override, O(1) definite placement and duplicate span coalescing, measured block alignment factory, fixed-size flex scrollbar-gutter handling, and receipt remaining-budget guard for exact-kernel's layout bridge."],
   [12, "Add block_factory_with_measured_leaves_and_alignment_exporting_oof so MulticolFlowFrame positions absolute children against the widened multicol outer box."],
   [10, "Reconcile layout ceiling after 9b2f365c2 relocated layout/parity fixtures and world_gen.rs onto exact-layout."],
+  [161, "Replace append-only inline_cache recency queue with bounded O(1) doubly-linked LRU and single-pass CSS grid area validation with unit tests."],
 ]
 
 [[piece]]

@@ -33,13 +33,19 @@ pub(crate) const TABLE_BYTES: usize = 1 << 20;
 const TABLE_SLOTS: usize = 256;
 
 type Place = (u32, u64);
-type Slot = (Place, Rc<Decoded>);
 
-/// Decoded table pages, in address order. The lowest address leaves when space is needed.
+struct Slot {
+    place: Place,
+    page: Rc<Decoded>,
+    last_used: u64,
+}
+
+/// Decoded table pages, in address order, evicting the least recently used page when space is needed.
 #[derive(Default)]
 pub(crate) struct PageCache {
     entries: Vec<Slot>,
     decoded: usize,
+    tick: u64,
     #[cfg(any(test, feature = "observe"))]
     pub(crate) peak: usize,
     #[cfg(any(test, feature = "observe"))]
@@ -48,21 +54,35 @@ pub(crate) struct PageCache {
 
 impl PageCache {
     fn position(&self, place: Place) -> Result<usize, usize> {
-        self.entries
-            .binary_search_by_key(&place, |(place, _)| *place)
+        self.entries.binary_search_by_key(&place, |slot| slot.place)
     }
 
-    fn get(&self, at: Ref) -> Result<Option<Rc<Decoded>>, Refusal> {
+    fn next_tick(&mut self) -> u64 {
+        self.tick = self.tick.wrapping_add(1);
+        self.tick
+    }
+
+    fn get(&mut self, at: Ref) -> Result<Option<Rc<Decoded>>, Refusal> {
         let Ok(index) = self.position((at.file, at.offset)) else {
             return Ok(None);
         };
-        let page = &self.entries[index].1;
-        page.matches(at)?;
-        Ok(Some(page.clone()))
+        self.entries[index].page.matches(at)?;
+        let tick = self.next_tick();
+        let slot = &mut self.entries[index];
+        slot.last_used = tick;
+        Ok(Some(slot.page.clone()))
     }
 
     fn bytes(&self) -> usize {
         self.entries.capacity() * size_of::<Slot>() + self.decoded
+    }
+
+    fn lru_index(&self) -> Option<usize> {
+        self.entries
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, slot)| slot.last_used)
+            .map(|(index, _)| index)
     }
 
     fn insert(&mut self, place: Place, page: Rc<Decoded>) {
@@ -74,10 +94,24 @@ impl PageCache {
         }
         let charge = page.bytes();
         while self.entries.len() == TABLE_SLOTS || self.bytes() + charge > TABLE_BYTES {
-            self.remove(0);
+            let Some(victim) = self.lru_index() else {
+                break;
+            };
+            self.remove(victim);
         }
+        if self.bytes() + charge > TABLE_BYTES {
+            return;
+        }
+        let tick = self.next_tick();
         let index = self.position(place).expect_err("a new page");
-        self.entries.insert(index, (place, page));
+        self.entries.insert(
+            index,
+            Slot {
+                place,
+                page,
+                last_used: tick,
+            },
+        );
         self.decoded += charge;
         #[cfg(any(test, feature = "observe"))]
         {
@@ -86,7 +120,7 @@ impl PageCache {
     }
 
     fn remove(&mut self, index: usize) {
-        self.decoded -= self.entries.remove(index).1.bytes();
+        self.decoded -= self.entries.remove(index).page.bytes();
     }
 
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Place, &Rc<Decoded>) -> bool) {
@@ -94,10 +128,10 @@ impl PageCache {
         if self.keep_retired {
             return;
         }
-        self.entries.retain(|(place, page)| {
-            let held = keep(place, page);
+        self.entries.retain(|slot| {
+            let held = keep(&slot.place, &slot.page);
             if !held {
-                self.decoded -= page.bytes();
+                self.decoded -= slot.page.bytes();
             }
             held
         });
@@ -107,7 +141,7 @@ impl PageCache {
     pub(crate) fn retired(&self, listed: impl Fn(u32) -> bool) -> usize {
         self.entries
             .iter()
-            .filter(|((file, _), _)| !listed(*file))
+            .filter(|slot| !listed(slot.place.0))
             .count()
     }
 }
@@ -340,7 +374,7 @@ impl<F: FileLayer + super::RunFiles> Pages for PageIo<'_, F> {
             return Ok(page);
         }
         if hold {
-            if let Some(page) = self.parts.pages.borrow().get(at)? {
+            if let Some(page) = self.parts.pages.borrow_mut().get(at)? {
                 return Ok(page);
             }
         }

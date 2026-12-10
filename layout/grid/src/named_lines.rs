@@ -90,7 +90,7 @@ impl GridLineNames {
         if width == 0 || cells.iter().any(|row| row.len() != width) {
             return Err("grid-area");
         }
-        let mut bounds: BTreeMap<&str, [usize; 4]> = BTreeMap::new();
+        let mut bounds: BTreeMap<&str, ([usize; 4], usize)> = BTreeMap::new();
         for (r, row) in cells.iter().enumerate() {
             for (c, &name) in row.iter().enumerate() {
                 if name.chars().all(|ch| ch == '.') {
@@ -99,19 +99,21 @@ impl GridLineNames {
                 if !valid_name(name) {
                     return Err("grid-area");
                 }
-                let b = bounds.entry(name).or_insert([r, r + 1, c, c + 1]);
+                let (b, count) = bounds.entry(name).or_insert(([r, r + 1, c, c + 1], 0));
                 *b = [b[0].min(r), b[1].max(r + 1), b[2].min(c), b[3].max(c + 1)];
+                *count += 1;
             }
         }
         let mut lines = [
             Self::default().with_explicit_tracks(rows.len()),
             Self::default().with_explicit_tracks(width),
         ];
-        for (&name, &[r0, r1, c0, c1]) in &bounds {
-            // A name must fill its rectangle and nothing else.
-            let filled = (r0..r1).all(|r| (c0..c1).all(|c| cells[r][c] == name));
-            let count = cells.iter().flatten().filter(|&&cell| cell == name).count();
-            if !filled || count != (r1 - r0) * (c1 - c0) {
+        for (&name, &([r0, r1, c0, c1], count)) in &bounds {
+            // Every cell holds at most one area name and all occurrences of `name`
+            // lie inside its bounding box, so `count == (r1 - r0) * (c1 - c0)` holds
+            // if and only if `name` fills its exact rectangle with no holes.
+            let area = (r1 - r0).checked_mul(c1 - c0).ok_or("grid-area")?;
+            if count != area {
                 return Err("grid-area");
             }
             for (axis, [start, end]) in [[r0, r1], [c0, c1]].into_iter().enumerate() {
@@ -525,5 +527,64 @@ mod tests {
                 "grid-line"
             );
         }
+    }
+
+    #[test]
+    fn from_areas_rejects_non_rectangular_shapes_and_scales_linearly() {
+        for bad in [
+            // Disjoint horizontal and vertical occurrences.
+            &["a b a"][..],
+            &["a", "b", "a"],
+            // L-shape and inverted L-shape.
+            &["a a", "a ."],
+            &["a a", "a b", "b b"],
+            // Hollow rectangle (hole in center).
+            &["a a a", "a . a", "a a a"],
+            &["a a a", "a b a", "a a a"],
+            // Diagonal / disconnected cells.
+            &["a .", ". a"],
+        ] {
+            assert_eq!(GridLineNames::from_areas(bad).unwrap_err(), "grid-area");
+        }
+
+        // Single row of 4,000 distinct 1-cell valid areas validates in O(N) without quadratic scans.
+        let n = 4_000usize;
+        let row: String = (0..n)
+            .map(|i| format!("a{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let [rows, cols] = GridLineNames::from_areas(&[row.as_str()]).unwrap();
+        assert_eq!(rows.resolve_edge("a0", false), Ok(GridLine::Line(1)));
+        assert_eq!(rows.resolve_edge("a0", true), Ok(GridLine::Line(2)));
+        assert_eq!(cols.resolve_edge("a0", false), Ok(GridLine::Line(1)));
+        assert_eq!(cols.resolve_edge("a0", true), Ok(GridLine::Line(2)));
+        let last = format!("a{}", n - 1);
+        assert_eq!(
+            cols.resolve_edge(&last, false),
+            Ok(GridLine::Line(n as i32))
+        );
+        assert_eq!(
+            cols.resolve_edge(&last, true),
+            Ok(GridLine::Line((n + 1) as i32))
+        );
+
+        // Multi-row multi-cell grid with many distinct 2x2 rectangular areas.
+        let blocks = 500usize;
+        let mut r0 = Vec::with_capacity(blocks * 2);
+        let mut r1 = Vec::with_capacity(blocks * 2);
+        for i in 0..blocks {
+            let name = format!("b{i}");
+            r0.push(name.clone());
+            r0.push(name.clone());
+            r1.push(name.clone());
+            r1.push(name);
+        }
+        let s0 = r0.join(" ");
+        let s1 = r1.join(" ");
+        let [mrows, mcols] = GridLineNames::from_areas(&[s0.as_str(), s1.as_str()]).unwrap();
+        assert_eq!(mrows.resolve_edge("b499", false), Ok(GridLine::Line(1)));
+        assert_eq!(mrows.resolve_edge("b499", true), Ok(GridLine::Line(3)));
+        assert_eq!(mcols.resolve_edge("b499", false), Ok(GridLine::Line(999)));
+        assert_eq!(mcols.resolve_edge("b499", true), Ok(GridLine::Line(1001)));
     }
 }

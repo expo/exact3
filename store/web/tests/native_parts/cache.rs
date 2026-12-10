@@ -39,12 +39,86 @@ fn table_cache_bounds_decoded_bytes_and_replaces_a_written_address() {
     for file in 1..=last {
         let decoded = page(file);
         unbounded.decoded += decoded.bytes();
-        unbounded.entries.push(((file, 0), decoded));
+        unbounded.entries.push(Slot {
+            place: (file, 0),
+            page: decoded,
+            last_used: u64::from(file),
+        });
     }
     assert_eq!(
         check(&unbounded),
         Err("held table pages exceed the byte bound")
     );
+}
+
+fn small_page(sum: u32) -> Rc<Decoded> {
+    let mut bytes = [0; PAGE];
+    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+    bytes[60..66].copy_from_slice(&[1, 0, 1, 1, 0, 1]);
+    Rc::new(Decoded::written(&bytes, sum).unwrap())
+}
+
+#[test]
+fn table_cache_keeps_alternating_low_address_hot_pages_after_cold_high_scan() {
+    let mut cache = PageCache::default();
+    for file in 1_000..1_000 + TABLE_SLOTS as u32 {
+        cache.insert((file, 0), small_page(file));
+    }
+    assert_eq!(cache.entries.len(), TABLE_SLOTS);
+    assert!(cache.bytes() <= TABLE_BYTES);
+
+    let hot = [
+        Ref {
+            file: 1,
+            offset: 0,
+            checksum: 1,
+        },
+        Ref {
+            file: 2,
+            offset: 0,
+            checksum: 2,
+        },
+    ];
+    let mut hits = 0usize;
+    let mut misses = 0usize;
+    for step in 0..200usize {
+        let target = hot[step % 2];
+        if cache.get(target).unwrap().is_some() {
+            hits += 1;
+        } else {
+            misses += 1;
+            cache.insert((target.file, target.offset), small_page(target.checksum));
+        }
+        assert!(cache.entries.len() <= TABLE_SLOTS);
+        assert!(cache.bytes() <= TABLE_BYTES);
+    }
+    assert_eq!(misses, 2, "each hot low-address page misses only once");
+    assert_eq!(hits, 198, "remaining alternating lookups must hit");
+    // The two oldest cold high-address pages (1000, 1001) were evicted, while 1002 stayed.
+    assert!(cache
+        .get(Ref {
+            file: 1_000,
+            offset: 0,
+            checksum: 1_000,
+        })
+        .unwrap()
+        .is_none());
+    assert!(cache
+        .get(Ref {
+            file: 1_001,
+            offset: 0,
+            checksum: 1_001,
+        })
+        .unwrap()
+        .is_none());
+    assert!(cache
+        .get(Ref {
+            file: 1_002,
+            offset: 0,
+            checksum: 1_002,
+        })
+        .unwrap()
+        .is_some());
 }
 
 #[test]

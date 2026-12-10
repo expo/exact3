@@ -130,16 +130,11 @@ pub fn decode_url(input: &str, plus: bool) -> String {
 
 /// `URLSearchParams.get` on a URL string: first occurrence, form-decoded, `""` when absent.
 pub fn search_param_url(url: &str, name: &str) -> String {
-    let Some((_, query)) = url.split_once('?') else {
+    let base = url.split('#').next().unwrap_or("");
+    let Some((_, query)) = base.split_once('?') else {
         return String::new();
     };
-    for pair in query
-        .split('#')
-        .next()
-        .unwrap_or("")
-        .split('&')
-        .filter(|p| !p.is_empty())
-    {
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         if decode_url(key, true) == name {
             return decode_url(value, true);
@@ -263,4 +258,25 @@ fn decode_bytes(input: &str, plus: bool) -> Vec<u8> {
 
 fn hex(b: u8) -> Option<u8> {
     (b as char).to_digit(16).map(|n| n as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_param_url_ignores_query_markers_inside_fragment() {
+        assert_eq!(search_param_url("/doc#tab?sort=recent", "sort"), "");
+        assert_eq!(
+            search_param_url("/doc?sort=asc#tab?sort=recent", "sort"),
+            "asc"
+        );
+        assert_eq!(search_param_url("/doc?sort=asc#tab?other=1", "other"), "");
+        assert_eq!(search_param_url("/doc?#tab?sort=recent", "sort"), "");
+        assert_eq!(search_param_url("/doc?#sort=recent", "sort"), "");
+        assert_eq!(
+            search_param_url("/doc?a=1&b=hello+world#sec?c=3", "b"),
+            "hello world"
+        );
+    }
 }
