@@ -4,7 +4,7 @@ use exact_kernel_style::PropId;
 use exact_plan::{RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Selection {
     pub(crate) enabled: bool,
     pub(crate) authored: BTreeSet<u32>,
@@ -87,13 +87,17 @@ pub(crate) fn select(plan: &Plan) -> Selection {
     Selection { enabled, authored }
 }
 
+pub(crate) fn select_arms(plan: &Plan, arms: BTreeMap<u32, usize>) -> Selection {
+    let mut selected = Plan::new(plan);
+    selected.facts.route_arms = Some(arms);
+    select(&selected)
+}
+
 pub(crate) fn applies(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
 ) -> Result<Selection, String> {
-    let mut selected = Plan::new(plan);
-    selected.facts.route_arms = Some(crate::regions::selection(plan, runner));
-    Ok(select(&selected))
+    Ok(select_arms(plan, crate::regions::selection(plan, runner)))
 }
 
 pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, authored: bool) {

@@ -663,13 +663,32 @@ impl Sheet {
         }
     }
 
-    pub(crate) fn replay_tokens(&mut self, text: &str) {
+    pub(crate) fn snapshot_uses(&self) -> Vec<usize> {
+        if !self.enabled || self.finalized {
+            return Vec::new();
+        }
+        self.entries.iter().map(|e| e.uses).collect()
+    }
+
+    pub(crate) fn diff_uses(&self, prev: &[usize]) -> Vec<(usize, usize)> {
+        if !self.enabled || self.finalized {
+            return Vec::new();
+        }
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(id, e)| {
+                let before = prev.get(id).copied().unwrap_or(0);
+                (e.uses > before).then_some((id, e.uses - before))
+            })
+            .collect()
+    }
+
+    pub(crate) fn replay_uses(&mut self, deltas: &[(usize, usize)]) {
         if !self.enabled || self.finalized {
             return;
         }
-        let mut counts = BTreeMap::new();
-        self.count_tokens(text, &mut counts);
-        for (id, count) in counts {
+        for &(id, count) in deltas {
             if let Some(entry) = self.entries.get_mut(id) {
                 entry.uses += count;
                 entry.docs.insert(self.current_doc);

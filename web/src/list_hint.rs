@@ -5,7 +5,6 @@ use crate::{
     plan::Plan,
     projection::{props, styles},
 };
-use exact_core_engine::DevStyleSnapshot;
 use exact_kernel_style::{Dimension, NodeType, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::bytecode::{instructions, MAX_LIST_STEPS};
 use exact_plan::{
@@ -32,57 +31,69 @@ pub(crate) fn attach(result: &mut serde_json::Value, hints: &BTreeMap<String, Hi
     }
 }
 
-pub(crate) fn collect(
+#[derive(Default)]
+pub(crate) struct Cache {
+    by_arms: BTreeMap<BTreeMap<u32, usize>, Vec<(String, Hint)>>,
+}
+
+pub(crate) fn collect_cached(
     plan: &Plan,
-    runner: &DevStyleSnapshot,
+    route_arms: &BTreeMap<u32, usize>,
     map: &contract::SourceMap,
     app: &Path,
     file: &str,
+    cache: &mut Cache,
     out: &mut BTreeMap<String, Hint>,
 ) {
-    // A sparse selection leaves out the other routes' name guards; the plan reads their arm.
-    let mut selected = plan.selection();
-    selected.facts.route_arms = Some(crate::regions::selection(plan, runner));
-    for (idx, region) in plan.regions.iter().enumerate() {
-        if region.kind != RegionKind::Each {
-            continue;
+    let entries = cache.by_arms.entry(route_arms.clone()).or_insert_with(|| {
+        // A sparse selection leaves out the other routes' name guards; the plan reads their arm.
+        let mut selected = plan.selection();
+        selected.facts.route_arms = Some(route_arms.clone());
+        let mut found = Vec::new();
+        for (idx, region) in plan.regions.iter().enumerate() {
+            if region.kind != RegionKind::Each {
+                continue;
+            }
+            let region_id = RegionsId(idx as u32);
+            if !reachable_on_route(plan, region_id, &selected) {
+                continue;
+            }
+            if !may_be_long(plan, region_id) {
+                continue;
+            }
+            if has_scroll_ancestor(plan, region_id) {
+                continue;
+            }
+            let Some((row_id, row)) = single_row(plan, region_id) else {
+                continue;
+            };
+            if binding(
+                plan,
+                &row,
+                BindingKind::Style,
+                StyleId::ContentVisibility as u16,
+            )
+            .is_some()
+            {
+                continue;
+            }
+            let Some(length) = declared_row_length(plan, &row) else {
+                continue;
+            };
+            found.push((
+                location(map, app, region_id, row_id),
+                Hint {
+                    hint: format!(
+                        "rows declare {length}; content-visibility=\"auto\" with contain-intrinsic-height=\"auto {length}\" lets a browser skip rows off screen (web only; a skipped row is clipped to its box)"
+                    ),
+                    rows: length,
+                },
+            ));
         }
-        let region_id = RegionsId(idx as u32);
-        if !reachable_on_route(plan, region_id, &selected) {
-            continue;
-        }
-        if !may_be_long(plan, region_id) {
-            continue;
-        }
-        if has_scroll_ancestor(plan, region_id) {
-            continue;
-        }
-        let Some((row_id, row)) = single_row(plan, region_id) else {
-            continue;
-        };
-        if binding(
-            plan,
-            &row,
-            BindingKind::Style,
-            StyleId::ContentVisibility as u16,
-        )
-        .is_some()
-        {
-            continue;
-        }
-        let Some(length) = declared_row_length(plan, &row) else {
-            continue;
-        };
-        let key = format!("{file}#{}", location(map, app, region_id, row_id));
-        out.insert(
-            key,
-            Hint {
-                hint: format!(
-                    "rows declare {length}; content-visibility=\"auto\" with contain-intrinsic-height=\"auto {length}\" lets a browser skip rows off screen (web only; a skipped row is clipped to its box)"
-                ),
-                rows: length,
-            },
-        );
+        found
+    });
+    for (loc, hint) in entries {
+        out.insert(format!("{file}#{loc}"), hint.clone());
     }
 }
 

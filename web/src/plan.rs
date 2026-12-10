@@ -132,9 +132,9 @@ pub(crate) struct Facts {
     pub(crate) binding_graph: Cell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
-    children: OnceCell<ChildrenIndex>,
-    baked_arms: OnceCell<BTreeMap<exact_plan::RegionsId, usize>>,
-    route_table: OnceCell<exact_route::Table>,
+    children: Rc<OnceCell<ChildrenIndex>>,
+    baked_arms: Rc<OnceCell<BTreeMap<exact_plan::RegionsId, usize>>>,
+    route_table: Rc<OnceCell<exact_route::Table>>,
     route_index: OnceCell<exact_route::PatternIndex>,
     #[cfg(test)]
     pub(crate) route_index_work: Cell<u64>,
@@ -176,7 +176,7 @@ pub(crate) struct Facts {
     pub(crate) ink_boundaries: OnceCell<Result<Vec<crate::mode::Ink>, String>>,
     pub(crate) live_shadow: bool,
     pub(crate) live_length: bool,
-    pub(crate) dead_length_arms: OnceCell<BTreeSet<exact_plan::ArmsId>>,
+    pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
     pub(crate) height_drag: OnceCell<Option<crate::height_drag::Shape>>,
     pub(crate) transition_css: Cell<bool>,
     pub(crate) local_insets: Cell<bool>,
@@ -190,9 +190,47 @@ pub(crate) struct Facts {
     /// Unified release single-session optimization predicate.
     pub(crate) release_single_session: bool,
     /// Build-time folded pure computed root derives.
-    pub(crate) tx_constant_derives: BTreeMap<u32, String>,
+    pub(crate) tx_constant_derives: ConstantDerives,
     /// Build-time decoded local `assets/*` image pixel dimensions.
     pub(crate) asset_dims: std::rc::Rc<BTreeMap<String, (u32, u32)>>,
+}
+
+/// Content-hashed, reference-counted map of folded constant root derives (`O(1)` clone and key).
+#[derive(Clone, Default)]
+pub(crate) struct ConstantDerives {
+    map: Rc<BTreeMap<u32, String>>,
+    hash: [u8; 32],
+}
+
+impl ConstantDerives {
+    pub(crate) fn new(map: BTreeMap<u32, String>) -> Self {
+        use sha2::{Digest, Sha256};
+        if map.is_empty() {
+            return Self::default();
+        }
+        let mut h = Sha256::new();
+        for (&id, lit) in &map {
+            h.update(id.to_le_bytes());
+            h.update((lit.len() as u64).to_le_bytes());
+            h.update(lit.as_bytes());
+        }
+        Self {
+            map: Rc::new(map),
+            hash: h.finalize().into(),
+        }
+    }
+
+    pub(crate) fn hash(&self) -> [u8; 32] {
+        self.hash
+    }
+}
+
+impl Deref for ConstantDerives {
+    type Target = BTreeMap<u32, String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
 }
 
 impl Facts {
@@ -248,6 +286,12 @@ impl<'p> Plan<'p> {
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
+        plan.facts.children.clone_from(&self.facts.children);
+        plan.facts.baked_arms.clone_from(&self.facts.baked_arms);
+        plan.facts.route_table.clone_from(&self.facts.route_table);
+        plan.facts
+            .dead_length_arms
+            .clone_from(&self.facts.dead_length_arms);
         plan.facts.route_inputs.clone_from(&self.facts.route_inputs);
         plan.facts.asset_dims.clone_from(&self.facts.asset_dims);
         #[cfg(test)]
@@ -260,6 +304,12 @@ impl<'p> Plan<'p> {
     pub(crate) fn for_projection<'a>(source: &Plan<'a>, booted: &'a exact_plan::Plan) -> Plan<'a> {
         let mut out = Plan::new(booted);
         out.facts.asset_dims.clone_from(&source.facts.asset_dims);
+        out.facts.children.clone_from(&source.facts.children);
+        out.facts.baked_arms.clone_from(&source.facts.baked_arms);
+        out.facts.route_table.clone_from(&source.facts.route_table);
+        out.facts
+            .dead_length_arms
+            .clone_from(&source.facts.dead_length_arms);
         out.facts.tx_split = source.facts.tx_split;
         out.facts.release_single_session = source.facts.release_single_session;
         out.facts

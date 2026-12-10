@@ -101,7 +101,7 @@ fn read_case_with(
     let boot_diagnostic = boot_result
         .as_ref()
         .err()
-        .map(|error| format!("Static settlement failed: {error:?}"));
+        .map(|error| format!("Static settlement failed: {error}"));
     let mut runner = boot_result.ok();
     let before = runner.as_ref().map(|runner| observe(runner, case.reads));
     let width = |runner: &Runner<()>| {
@@ -162,7 +162,7 @@ fn read_case_with(
             Ok(_) => "accepted".into(),
             Err(error) => {
                 turn_refusal = refusal(&error);
-                format!("{error:?}")
+                error
             }
         },
     );
@@ -1247,7 +1247,7 @@ fn standalone_actions_match_recorded_turns() {
         ),
         (
             option_argument,
-            r#"NonFiniteValue { name: "p" }"#,
+            r#"Action(ActionRefusal { action: Some(ActionsId(0)), error: NonFiniteValue { name: "p" }, retry: false, detail: None })"#,
             json!(["false"]),
             json!(["false"]),
             OPTION_CHECK,
@@ -1255,7 +1255,7 @@ fn standalone_actions_match_recorded_turns() {
         ),
         (
             unused_local,
-            r#"Trap(StringTooLong { pc: 6 }) in action "edit": past the 64 MiB a string may hold"#,
+            r#"Action(ActionRefusal { action: Some(ActionsId(0)), error: Trap(StringTooLong { pc: 6 }), retry: false, detail: None })"#,
             json!(["false"]),
             json!(["false"]),
             "var p0=e.target.value;var c6=$concat(p0,p0,67108864);var v0=true;s0=v0;",
@@ -1263,7 +1263,7 @@ fn standalone_actions_match_recorded_turns() {
         ),
         (
             refused_edit,
-            r#"NonFiniteValue { name: "n" }"#,
+            r#"Action(ActionRefusal { action: Some(ActionsId(0)), error: NonFiniteValue { name: "n" }, retry: false, detail: None })"#,
             json!(["", "", "1"]),
             json!(["", "", "1"]),
             r#"finite(v1,"n");s0=v0;s1=v1;"#,
@@ -1271,7 +1271,7 @@ fn standalone_actions_match_recorded_turns() {
         ),
         (
             option_derive,
-            r#"NonFiniteValue { name: "ratio" }"#,
+            r#"Action(ActionRefusal { action: Some(ActionsId(0)), error: NonFiniteDerive { name: "ratio" }, retry: false, detail: None })"#,
             json!(["true", "1"]),
             json!(["true", "1"]),
             "}d0();s0=v0;",
