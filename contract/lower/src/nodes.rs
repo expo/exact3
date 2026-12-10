@@ -363,6 +363,7 @@ impl Lowerer<'_> {
                         without_inherited: &|a| self.without_inherited(a),
                         cx: Some(&self.cx),
                     },
+                    &self.declaration_arms,
                 )?);
                 (
                     listed.as_slice(),

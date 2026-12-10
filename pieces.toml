@@ -477,6 +477,7 @@ grow = [
   [60, "Add site_of, armed_timers, is_live_slot, boot_at_with_facts, wait=idle timer tiebreak, and opt-in hostless admission in core-plan/core-link to cut semantics/difftest off exact-runner (LLP 1230 Wave 7B-3)."],
   [95, "Widen opt-in CONTROLS hostless admission/region lowering, add CoreEngine resource_args_by_name/dispatch_test_id_event and accessibilityTextSize Bool projection to cut contract/cli/tests off exact-runner (LLP 1230 Wave 6B)."],
   [-554, "Delete engine/core-engine/src/uses.rs (-997 lines, W5) and add native no_std Slice B framed component execution (local slots, curried action props, nested DAGs, and slot fills) across core, core-regions, core-plan, and core-engine (LLP 1243.002 D2)."],
+  [37, "Replace dense O(rows * total_colspan) table grid matrix with sparse downward-span intervals in engine/core-layout, decouple navigationBack guard selection from dialog_commands_required, and bound Event::Clock seek timer fires (LLP 1245 Wave 1)."],
 ]
 
 [[piece]]
@@ -1391,6 +1392,7 @@ grow = [
   [558, "Add shared session-scoped HostSession controller, unified DeliveryBootstrap schema, and streaming metadata/blob staging per LLP 1172.014 and LLP 1193."],
   [38, "Parse the embedded bootstrap at launch without the wall clock, share the crash marker through a slot the session does not own, and sample the activation clock after verification, per LLP 1172.014."],
   [25, "Take the store's file locks through flock(2) on every Unix host, because std's file locks report Unsupported on Android, per LLP 1172.014."],
+  [19, "Bound quarantine-*.json reads with read_bounded and reuse unchanged embedded assets during OTA blob staging (LLP 1245 Wave 1)."],
 ]
 
 [[piece]]

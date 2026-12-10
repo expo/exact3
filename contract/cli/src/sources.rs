@@ -978,7 +978,8 @@ impl Loader<'_, '_> {
         if self.units.len() == 1 {
             let mut file = self.units.pop().unwrap().file;
             self.vars(&mut file);
-            self.sources.motion = contract_lower::motion::substitute(&mut file, &self.motion);
+            self.sources.motion =
+                contract_lower::motion::substitute(&mut file, &self.motion, self.vars.as_ref());
             contract_syntax::resolve_clock_timelines(&mut file).map_err(|e| vec![e.into()])?;
             file.uses.clear();
             return Ok((file, vec![Scope::default()]));
@@ -1077,7 +1078,8 @@ impl Loader<'_, '_> {
         let mut units = std::mem::take(&mut self.units);
         for unit in units.iter_mut() {
             self.vars(&mut unit.file);
-            let sites = contract_lower::motion::substitute(&mut unit.file, &motion);
+            let sites =
+                contract_lower::motion::substitute(&mut unit.file, &motion, self.vars.as_ref());
             self.sources.motion.extend(sites);
         }
         self.units = units;

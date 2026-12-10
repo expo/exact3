@@ -255,7 +255,7 @@ final class ScreenController: LaunchScreen {
   #if VIEWPORT
     func fitViewport(_ session: SessionView, cover: Bool) {
       let raw = cover ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
-      let area = cover ? raw : keyboardAdjustedArea(raw)
+      let area = keyboardAdjustedArea(raw)
       let idx = sessions.firstIndex(where: { $0 === session }) ?? 0
       _ = session.resize(slot(idx, of: area))
     }

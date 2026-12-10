@@ -541,6 +541,7 @@ final class SessionView: UIView {
     #endif
     #if REPORTS
       reports.cancel()
+      rowArchetypePool.removeAll()
     #endif
     #if TRANSPORT
       transport?.close()
@@ -553,9 +554,10 @@ final class SessionView: UIView {
     #if IMAGES
       for view in views.values { (view as? SceneImageView)?.cancelImage() }
       pendingImageSizes.removeAll()
+      imageSizePosted = false
     #endif
     #if ALERTS
-      dialogues.resetRequests()
+      dialogues.dispose()
     #endif
     // The open sign-in sheet ends while the session it answers still exists.
     closeAuthHost(self)
@@ -564,13 +566,25 @@ final class SessionView: UIView {
     closeDeliveryHost(self)
     closeRowRasterHost(self)
     #if FIELD
-      for (id, view) in views { if let field = view as? UITextField { retireField(id, field) } }
+      for (id, view) in views {
+        if let field = view as? UITextField {
+          field.delegate = nil
+          retireField(id, field)
+        }
+      }
+      fieldValues.removeAll()
+      dirtyFields.removeAll()
+      composingFields.removeAll()
       postedRuns = 0
     #endif
     detachAllGestureBridges()
+    disposeAccess(self)
     views.values.forEach { $0.removeFromSuperview() }
     (views, bodyFont, typographyCache, recyclePool, inkCache) = ([:], nil, nil, nil, [:])
-    (mountedRoots, accessCustom, containerAccess, paintOrderNodes) = ([], [], [], [])
+    (mountedRoots, entryByNode, accessCustom, containerAccess, paintOrderNodes) = (
+      [], [:], [], [], []
+    )
+    (orderIndex, orderKeeps) = (nil, [:])
     #if SCROLL && VIEWPORT
       scrollInsets = ViewportScrollInsets()
     #endif
@@ -583,7 +597,11 @@ final class SessionView: UIView {
     #endif
     #if NAVIGATION
       disposeSplitHost()
+      modals.retire(keeping: [])
+      routeDetents.removeAll()
+      windowHost = nil
       navigation.values.forEach {
+        $0.delegate = nil
         $0.willMove(toParent: nil)
         $0.view.removeFromSuperview()
         $0.removeFromParent()
@@ -615,3 +633,7 @@ private func closeAuthHost<T: UIView>(_: T) {}
 // Off-main list-row raster teardown for an app that does not opt in (LLP 1238.000 D4).
 @inline(__always)
 private func closeRowRasterHost<T: UIView>(_: T) {}
+
+// Accessibility cache teardown for an app that does not link `Accessibility.swift`.
+@inline(__always)
+private func disposeAccess<T: UIView>(_: T) {}

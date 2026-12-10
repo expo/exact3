@@ -456,6 +456,103 @@ component App
     );
 }
 
+#[cfg(exact_native)]
+#[test]
+fn navigation_back_guard_runs_without_modal_dialogs() {
+    let src = r#"
+routes nav
+  home "/"
+    detail "/detail"
+
+component App
+  state intercepted = 0
+  action openDetail
+    nav = push(nav, "/detail")
+  action guardBack
+    intercepted = intercepted + 1
+  view
+    main navigationBack="back" position="absolute" inset=0
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` position="absolute" inset=0
+          if entry.name == "home"
+            button "Open" press=openDetail testId="open"
+          if entry.name == "detail"
+            button id="back" press=guardBack testId="back-btn"
+              text `${intercepted}`
+"#;
+    let plan = Plan::decode(&contract::compile(src).unwrap().encode()).unwrap();
+    assert!(!exact_core_engine::dialog_commands_required(&plan));
+    assert!(exact_core_engine::back_guards_required(&plan));
+
+    let make_engine = || {
+        let inputs = HostInputs {
+            viewport: Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            platform: Box::new(Measured),
+            column: Column::Web,
+        };
+        CoreEngine::new(&plan, 3, inputs).unwrap()
+    };
+
+    // Path 1: combined native carrier (`select_dialog_commands`) with zero modal dialogs.
+    {
+        let mut engine = make_engine();
+        assert!(!engine.select_dialog_commands().unwrap());
+        assert_eq!(engine.open("/detail").unwrap(), "/detail");
+        let r0 = engine.take_revision().unwrap().expect("initial revision");
+        assert!(
+            r0.entries.iter().any(|e| e.back_guarded()),
+            "navigationBack without dialogs must publish Entry.back_guarded()"
+        );
+        ack(&mut engine, &r0);
+
+        assert_eq!(engine.post(Event::Back), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(
+            engine.url(),
+            "/detail",
+            "Event::Back must invoke the navigationBack guard instead of popping"
+        );
+        let last = engine.turns(0).pop().unwrap();
+        assert!(
+            last.writes
+                .iter()
+                .any(|w| w.slot == "intercepted" && w.value == "1"),
+            "navigationBack guard action must commit: {:?}",
+            last.writes
+        );
+    }
+
+    // Path 2: standalone `select_back_guards` without `select_dialog_commands`.
+    {
+        let mut engine = make_engine();
+        engine.select_back_guards().unwrap();
+        assert_eq!(engine.open("/detail").unwrap(), "/detail");
+        let r0 = engine.take_revision().unwrap().expect("initial revision");
+        assert!(r0.entries.iter().any(|e| e.back_guarded()));
+        ack(&mut engine, &r0);
+
+        assert_eq!(engine.post(Event::Back), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(
+            engine.url(),
+            "/detail",
+            "select_back_guards must dispatch Event::Back to the navigationBack guard"
+        );
+        let last = engine.turns(0).pop().unwrap();
+        assert!(
+            last.writes
+                .iter()
+                .any(|w| w.slot == "intercepted" && w.value == "1"),
+            "navigationBack guard action must commit under select_back_guards: {:?}",
+            last.writes
+        );
+    }
+}
+
 #[test]
 fn visit_owned_route_resources_typed_path_queries_and_route_navigation() {
     use exact_engine_api::Reply;

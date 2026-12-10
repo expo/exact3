@@ -29,6 +29,33 @@ final class SceneBox: UIView {
     sceneHit(self, point, event)
   }
 }
+private func sceneHitChild(
+  _ view: UIView, _ child: UIView, _ point: CGPoint, _ event: UIEvent?,
+  _ scrollSurface: inout UIView?
+) -> UIView? {
+  let p = child.convert(point, from: view)
+  guard
+    let hit =
+      child is SceneControl || child is SessionView || (child.tag != 0 && !(child is UIScrollView))
+      ? sceneHit(child, p, event) : child.hitTest(p, with: event)
+  else { return nil }
+  #if VISUAL_STYLE
+    guard cssCanReceive(hit) else { return nil }
+  #endif
+  let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
+  if (!panSurface && scrollSurface == nil)
+    || sequence(first: hit, next: \.superview).prefix(while: { $0 !== view }).contains(where: {
+      $0 is UIControl
+    })
+  {
+    return hit
+  }
+  if panSurface {
+    // Keep the front scroll surface for a pan when no control takes the hit.
+    scrollSurface = scrollSurface ?? hit
+  }
+  return nil
+}
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   #if VISUAL_STYLE
     guard cssCanTraverse(view) else { return nil }
@@ -41,26 +68,19 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   let clipped =
     mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } } ?? false
   var scrollSurface: UIView?
-  for child in clipped ? [] : view.subviews.reversed() {
-    let p = child.convert(point, from: view)
-    if let hit =
-      child is SceneControl || child is SessionView || (child.tag != 0 && !(child is UIScrollView))
-      ? sceneHit(child, p, event) : child.hitTest(p, with: event)
-    {
-      #if VISUAL_STYLE
-        guard cssCanReceive(hit) else { continue }
-      #endif
-      let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
-      if (!panSurface && scrollSurface == nil)
-        || sequence(first: hit, next: \.superview).prefix(while: { $0 !== view }).contains(where: {
-          $0 is UIControl
-        })
-      {
-        return hit
+  if !clipped {
+    let subviews = view.subviews
+    if subviews.count > 1 && subviews.contains(where: { $0.layer.zPosition != 0 }) {
+      let ordered = subviews.enumerated().sorted { a, b in
+        let (za, zb) = (a.element.layer.zPosition, b.element.layer.zPosition)
+        return za == zb ? a.offset > b.offset : za > zb
       }
-      if panSurface {
-        // Keep the front scroll surface for a pan when no control takes the hit.
-        scrollSurface = scrollSurface ?? hit
+      for entry in ordered {
+        if let hit = sceneHitChild(view, entry.element, point, event, &scrollSurface) { return hit }
+      }
+    } else {
+      for child in subviews.reversed() {
+        if let hit = sceneHitChild(view, child, point, event, &scrollSurface) { return hit }
       }
     }
   }

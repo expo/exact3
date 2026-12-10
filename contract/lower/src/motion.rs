@@ -10,6 +10,7 @@
 //! token's name is that token wherever it stands in the shorthand. A word
 //! inside quotes, or touching a template's `${…}`, is left as written.
 
+use crate::var_tokens;
 use contract_syntax::{Attr, Expr, File, Node, Span, TemplatePart};
 use exact_forma as forma;
 
@@ -318,7 +319,11 @@ pub(crate) fn attrs(list: &[Attr], tokens: &[(String, String)]) -> Option<Vec<At
 /// styles, keyframes and views, and give back the sites: those rows'
 /// literals, and the component arguments whose literals name a token (an
 /// expansion writes those in, [`attrs`]).
-pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
+pub fn substitute(
+    file: &mut File,
+    tokens: &[(String, String)],
+    vars: Option<&var_tokens::Tokens>,
+) -> Vec<Site> {
     let mut sites = Vec::new();
     if tokens.is_empty() {
         return sites;
@@ -348,6 +353,7 @@ pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
     fn nodes(
         list: &mut [Node],
         tokens: &[(String, String)],
+        vars: Option<&var_tokens::Tokens>,
         rows: &mut dyn FnMut(&mut Vec<Attr>, &mut Vec<Site>),
         sites: &mut Vec<Site>,
     ) {
@@ -357,7 +363,7 @@ pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
                     attrs: a, children, ..
                 } => {
                     rows(a, sites);
-                    nodes(children, tokens, rows, sites);
+                    nodes(children, tokens, vars, rows, sites);
                 }
                 Node::Use {
                     name,
@@ -368,6 +374,9 @@ pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
                     // Read, not written: the argument may be no motion row's.
                     for a in args.iter() {
                         let mut value = a.value.clone();
+                        if let Some(vars) = vars {
+                            var_tokens::write_names(&mut value, vars);
+                        }
                         let mut found = Vec::new();
                         rewrite(&mut value, tokens, &mut found);
                         sites.extend(found.into_iter().map(|(span, tokens)| Site {
@@ -377,18 +386,18 @@ pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
                             tokens,
                         }));
                     }
-                    nodes(children, tokens, rows, sites);
+                    nodes(children, tokens, vars, rows, sites);
                 }
                 node => {
                     for list in node.child_lists_mut() {
-                        nodes(list, tokens, rows, sites);
+                        nodes(list, tokens, vars, rows, sites);
                     }
                 }
             }
         }
     }
     for c in &mut file.components {
-        nodes(&mut c.view, tokens, &mut rows, &mut sites);
+        nodes(&mut c.view, tokens, vars, &mut rows, &mut sites);
     }
     sites
 }

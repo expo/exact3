@@ -4,14 +4,15 @@
 # An absent initial gate state distinguishes a first evaluation from a closed gate.
 # Pages without live resources retain their ceilings and exact output bytes.
 # Standalone resource replies require a connected mount.
+# Non-transactional fetch carrier enforces redirect:'error', credentials:'omit', and 64 MiB streaming response ceiling (LLP 1241 / I020 / I026 / I027).
 [feed]
 # A decoded record is checked to be a plain object with its own fields: document and script
 # +207 raw, +70 / +50 Brotli. The page has no control and links no control writer.
 # +444 raw for the observation and delivery code selected for this publication.
-raw = 8383
+raw = 8980
 # +170 brotli for the observation and delivery code selected for this publication.
-brotli = 2445
+brotli = 2641
 # +427 script for the observation and delivery code selected for this publication.
-script = 7225
+script = 7823
 # +171 script_brotli for the observation and delivery code selected for this publication.
-script_brotli = 2190
+script_brotli = 2401

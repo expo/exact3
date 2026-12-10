@@ -930,6 +930,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 }
                 BinOp::Eq | BinOp::Ne => {
                     ids::check_eq(&ta, &tb, a.span(), b.span(), *span, shapes)?;
+                    held::compared(&ta, &tb, *span)?;
                     if ta.unify(&tb).is_none() {
                         return err(
                             "type-operand",

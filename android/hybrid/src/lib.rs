@@ -16,8 +16,8 @@ use exact_scene::text::AxisOffer;
 use exact_scene::Gesture;
 use exact_scene::TextStyle;
 use exact_scene::{
-    flag, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot, Table, Target,
-    Text, TextColour,
+    flag, state, Authored, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot,
+    Table, Target, Text, TextColour,
 };
 #[cfg(exact_native)]
 use exact_scene::{Effect, FieldHints};
@@ -753,9 +753,13 @@ impl Session {
                 now_inert.insert(entry.node);
             }
         }
+        let snapshot = &self.snapshot;
         let mut masks: HashMap<u32, u8> = HashMap::with_capacity(rev.nodes.len() + 16);
         let mut order: Vec<u32> = Vec::with_capacity(rev.nodes.len() + 16);
         let mut add_mask = |id: u32, bit: u8| {
+            if snapshot.item(id).is_none() {
+                return;
+            }
             let entry = masks.entry(id).or_insert_with(|| {
                 order.push(id);
                 0
@@ -765,14 +769,10 @@ impl Session {
 
         if !whole {
             for &id in self.prev_inert.symmetric_difference(&now_inert) {
-                if self.snapshot.item(id).is_some() {
-                    add_mask(id, MASK_GEOM);
-                }
+                add_mask(id, MASK_GEOM);
             }
             for &id in renewed {
-                if self.snapshot.item(id).is_some() {
-                    add_mask(id, MASK_ALL);
-                }
+                add_mask(id, MASK_ALL);
             }
             // Only re-encode scrollables whose descendants changed, after removals, or when quiet
             // intervals shifted; avoids walking unchanged subtrees on unrelated single-node edits.
@@ -781,12 +781,12 @@ impl Session {
                 for n in &rev.nodes {
                     let mut cur = n.node;
                     for _ in 0..64 {
-                        if let Some(item) = self.snapshot.item(cur) {
+                        if let Some(item) = snapshot.item(cur) {
                             if item.node.flags & flag::SCROLLS != 0 {
                                 touched_scrolls.insert(cur);
                             }
                         }
-                        let Some(p) = self.snapshot.parent(cur) else {
+                        let Some(p) = snapshot.parent(cur) else {
                             break;
                         };
                         if p == 0 {
@@ -798,7 +798,7 @@ impl Session {
             }
             let scrollable_ids: Vec<u32> = self.scrollables.iter().copied().collect();
             for id in scrollable_ids {
-                if self.snapshot.item(id).is_some() {
+                if snapshot.item(id).is_some() {
                     let q = self
                         .quiet_interval(id)
                         .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
@@ -810,80 +810,55 @@ impl Session {
                 }
             }
             for n in &rev.nodes {
-                if self.snapshot.item(n.node).is_some() {
-                    add_mask(n.node, MASK_GEOM | MASK_CHILDREN);
-                }
+                add_mask(n.node, MASK_GEOM | MASK_CHILDREN);
+            }
+            for row in &rev.roles {
+                add_mask(row.node, MASK_GEOM);
             }
             for row in &rev.paints {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_PAINT);
-                }
+                add_mask(row.node, MASK_PAINT);
             }
             for row in &rev.colours {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             for row in &rev.fonts {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             for row in &rev.headings {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             for row in &rev.typography {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             #[cfg(exact_native)]
             for row in &rev.effects {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             #[cfg(exact_canvas_images)]
             for row in &rev.images {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_META_STR);
-                }
+                add_mask(row.node, MASK_META_STR);
             }
             for row in &rev.clips {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_CLIP);
-                }
+                add_mask(row.node, MASK_CLIP);
             }
             for row in &rev.texts {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STR);
-                }
+                add_mask(row.node, MASK_TEXT_STR);
             }
             for row in &rev.labels {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_META_STR);
-                }
+                add_mask(row.node, MASK_META_STR);
             }
             #[cfg(exact_native)]
             for row in &rev.fields {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_META_STR);
-                }
+                add_mask(row.node, MASK_META_STR);
             }
             #[cfg(exact_canvas_images)]
             for row in &rev.imagery {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             for r in &rev.removals {
                 let id = r.key as u32;
-                if self.snapshot.item(id).is_none() {
-                    continue;
-                }
                 let bit = match r.table {
+                    t if t == Table::Authored as u32 => MASK_GEOM,
                     t if t == Table::Paint as u32 => MASK_PAINT,
                     t if t == Table::TextColour as u32
                         || t == Table::Font as u32
@@ -1068,10 +1043,20 @@ impl Session {
             if mask & MASK_GEOM != 0 {
                 let role = self.snapshot.role(id).unwrap_or(Role::None) as u8;
                 let parent = self.snapshot.parent(id).unwrap_or(0);
+                let ax = self
+                    .snapshot
+                    .row::<Authored>(id)
+                    .map_or(0, |(a, _)| a.state);
+                let wire_flags = n.flags
+                    | (u32::from(ax & state::SELECTED != 0) << 20)
+                    | (u32::from(ax & state::CHECKED != 0) << 21)
+                    | (u32::from(ax & state::PRESSED != 0) << 22)
+                    | (u32::from(ax & state::EXPANDED != 0) << 23)
+                    | (u32::from(ax & state::HIDDEN != 0) << 24);
                 push_u32(&mut buf, n.generation);
                 buf.push(n.kind as u8);
                 buf.push(role);
-                push_u32(&mut buf, n.flags);
+                push_u32(&mut buf, wire_flags);
                 push_u32(&mut buf, parent);
                 push_f32(&mut buf, n.x);
                 push_f32(&mut buf, n.y);

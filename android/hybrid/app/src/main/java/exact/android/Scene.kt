@@ -22,6 +22,39 @@ const val FLAG_EDITABLE = 1 shl 1
 const val FLAG_FOCUSABLE = 1 shl 2
 const val FLAG_SCROLLS = 1 shl 3
 const val FLAG_DISABLED = 1 shl 4
+const val FLAG_FIELD_POLICY = 1 shl 5
+const val FLAG_FIELD_READONLY = 1 shl 9
+const val FLAG_FIELD_FOCUS = 1 shl 12
+const val FLAG_FIELD_BLUR = 1 shl 13
+const val FLAG_AX_SELECTED = 1 shl 20
+const val FLAG_AX_CHECKED = 1 shl 21
+const val FLAG_AX_PRESSED = 1 shl 22
+const val FLAG_AX_EXPANDED = 1 shl 23
+const val FLAG_AX_HIDDEN = 1 shl 24
+
+// Canonical `exact_scene::Role` wire ordinals (`scene/tables/scene.json`).
+const val ROLE_NONE = 0
+const val ROLE_TEXT = 1
+const val ROLE_HEADING = 2
+const val ROLE_BUTTON = 3
+const val ROLE_TEXTBOX = 4
+const val ROLE_LIST = 5
+const val ROLE_IMAGE = 6
+const val ROLE_CHECKBOX = 15
+const val ROLE_COMBOBOX = 18
+const val ROLE_LINK = 39
+const val ROLE_LISTBOX = 40
+const val ROLE_MENUITEM_CHECKBOX = 50
+const val ROLE_MENUITEM_RADIO = 51
+const val ROLE_OPTION = 55
+const val ROLE_PROGRESSBAR = 57
+const val ROLE_RADIO = 58
+const val ROLE_SEARCHBOX = 66
+const val ROLE_SLIDER = 70
+const val ROLE_SPINBUTTON = 71
+const val ROLE_SWITCH = 77
+const val ROLE_TAB = 78
+const val ROLE_TABLIST = 80
 
 const val FIT_FILL = 0
 const val FIT_CONTAIN = 1
@@ -144,6 +177,15 @@ class SceneNode(var id: Int) {
     val isPressable: Boolean get() = (flags and FLAG_PRESSABLE) != 0
     val isEditable: Boolean get() = (flags and FLAG_EDITABLE) != 0 || kind == KIND_FIELD
     val isDisabled: Boolean get() = (flags and FLAG_DISABLED) != 0
+    val isFieldReadonly: Boolean get() = (flags and FLAG_FIELD_READONLY) != 0
+    val hasFieldPolicy: Boolean get() = (flags and FLAG_FIELD_POLICY) != 0
+    val listensFieldFocus: Boolean get() = (flags and FLAG_FIELD_FOCUS) != 0
+    val listensFieldBlur: Boolean get() = (flags and FLAG_FIELD_BLUR) != 0
+    val isAxSelected: Boolean get() = (flags and FLAG_AX_SELECTED) != 0
+    val isAxChecked: Boolean get() = (flags and FLAG_AX_CHECKED) != 0
+    val isAxPressed: Boolean get() = (flags and FLAG_AX_PRESSED) != 0
+    val isAxExpanded: Boolean get() = (flags and FLAG_AX_EXPANDED) != 0
+    val isAxHidden: Boolean get() = (flags and FLAG_AX_HIDDEN) != 0
     val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
 
     fun reset(newId: Int) {

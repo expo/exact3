@@ -1,9 +1,9 @@
 //! Where an action may be held. A prop or an inject of type `action` is an
 //! action reference the use site supplies (LLP 1006 §2); nothing else holds
-//! one, and the plan has no type for an action as a value.
+//! one, the plan has no type for an action as a value, and none is compared.
 
-use crate::{Shapes, Ty, TypeError};
-use contract_syntax::{Expr, Span, TypeExpr};
+use crate::{ComponentTypes, Shapes, Sink, Ty, TypeError};
+use contract_syntax::{Component, Expr, Span, TypeExpr};
 
 impl Shapes {
     /// Resolve a written type that holds a value (a shape's field, a state,
@@ -49,6 +49,32 @@ pub(crate) fn value(t: &Ty, x: &Expr, holder: &str) -> Result<(), TypeError> {
         )),
         _ => Ok(()),
     }
+}
+
+/// The expanded root's derives, of types `types`, each refused where it
+/// holds an action. Lowering keeps a derive of the root as a value, which
+/// the plan has no type for; a used child's derive that holds one is
+/// substituted where it binds it and is not checked here.
+pub(crate) fn root_derives(root: &Component, types: &ComponentTypes, sink: &mut Sink) {
+    for (d, t) in root.derives.iter().zip(&types.derives) {
+        sink.keep_unit(value(t, &d.expr, "a derive of the root"));
+    }
+}
+
+/// `==` or `!=` on operands of types `ta` and `tb`, refused when both are
+/// actions: an action is code, not a value, so it has no equality (even when
+/// their parameter signatures differ).
+pub(crate) fn compared(ta: &Ty, tb: &Ty, span: Span) -> Result<(), TypeError> {
+    if matches!(ta, Ty::Action(_)) && matches!(tb, Ty::Action(_)) {
+        return Err(TypeError {
+            id: "type-operand",
+            message: format!(
+                "cannot compare `{ta}` with `{tb}`: an action is code, not a value, and has no equality"
+            ),
+            span,
+        });
+    }
+    Ok(())
 }
 
 fn refusal(lead: &str, span: Span) -> TypeError {

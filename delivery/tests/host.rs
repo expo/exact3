@@ -328,4 +328,32 @@ mod host_session {
             "a clean exit must disarm every clone of the slot"
         );
     }
+
+    #[test]
+    fn first_ota_reuses_unchanged_embedded_assets_without_redownload() {
+        let fixture = Fixture::new();
+        let mut session = launch(&fixture);
+        let shared = PLAN;
+        let updated: &[u8] = b"v2-only-delta";
+        let manifest = fixture.manifest(&[("main.plan", shared), ("extra.plan", updated)]);
+        let signed = fixture.signed(1, &manifest);
+        let (id, missing) = session
+            .stage_metadata_json(&metadata(&signed), NOW)
+            .unwrap();
+        assert_eq!(
+            missing,
+            vec![common::blob(updated)],
+            "unchanged embedded assets must be imported locally instead of redownloaded"
+        );
+        session
+            .stage_blob_reader(id, common::blob(updated).sha256, updated)
+            .unwrap();
+        session.activate(id, || Some(NOW)).unwrap();
+        drop(session);
+
+        let session = launch(&fixture);
+        assert_eq!(session.active_release(), ActiveRelease::Staged(id));
+        assert_eq!(session.open_asset("main.plan").unwrap(), shared);
+        assert_eq!(session.open_asset("extra.plan").unwrap(), updated);
+    }
 }

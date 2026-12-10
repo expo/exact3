@@ -38,6 +38,17 @@ impl Refused {
                     .filter(|e| !self.hides(e) && e.id != "type-cannot-infer"),
             );
         }
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|e| {
+            seen.insert((
+                e.id.clone(),
+                e.file.clone(),
+                e.span.source_id,
+                e.span.line,
+                e.span.col,
+                e.message.clone(),
+            ))
+        });
         Err(all)
     }
 

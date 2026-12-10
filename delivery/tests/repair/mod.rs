@@ -1134,3 +1134,30 @@ fn explicit_pre_pixel_crashes_survive_backgrounding() {
     );
     assert_eq!(store.quarantined().unwrap()[0].release, active);
 }
+
+#[test]
+fn oversized_quarantine_record_refuses_before_json() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    let id = fixture.install(&mut store, 1, &[]);
+    let attempt = boot(&mut store, id);
+    store.mark_first_pixel(attempt, 0).unwrap();
+    assert_eq!(
+        store
+            .report_unhealthy(attempt, "broken", SCHEMA, 1)
+            .unwrap(),
+        ActiveRelease::Embedded
+    );
+    let path = fixture.dir.path().join("quarantine-1.json");
+    let saved = fs::read(&path).unwrap();
+    let mut oversized = saved.clone();
+    oversized.resize(64 * 1024, b' ');
+    fs::write(&path, &oversized).unwrap();
+    let result = store.quarantined();
+    assert!(
+        matches!(result, Err(Error::Io(ref error)) if error.kind() == std::io::ErrorKind::InvalidData),
+        "oversized quarantine record must refuse before decoding JSON: {result:?}"
+    );
+    fs::write(&path, saved).unwrap();
+    assert_eq!(store.quarantined().unwrap()[0].release, id);
+}

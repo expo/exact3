@@ -365,7 +365,7 @@ where
             }
             Event::Back if self.plan.router.is_none() => Verdict::Accepted,
             #[cfg(all(exact_native, not(exact_core_no_std)))]
-            Event::Back if self.view.dialogs.selected && self.view.dialogs.back => {
+            Event::Back if self.view.dialogs.back || self.view.sites.back_guards => {
                 self.dispatch_dialog_back(writes)
             }
             Event::Back => self.back(writes),

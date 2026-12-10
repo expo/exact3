@@ -1114,8 +1114,8 @@
         "alert-allows-inert-action"
       ],
       "infrastructure": false,
-      "find": "          #endif\n          if projectsInert && s.inert(part.node) {\n            action.isEnabled = false\n",
-      "replace": "          #endif\n          if projectsInert && !host.seeded(\"alert-allows-inert-action\") && s.inert(part.node) {\n            action.isEnabled = false\n"
+      "find": "      #endif\n      if projectsInert && s.inert(node) { return true }\n",
+      "replace": "      #endif\n      if projectsInert && !host.seeded(\"alert-allows-inert-action\") && s.inert(node) { return true }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1160,8 +1160,8 @@
         "alert-title"
       ],
       "infrastructure": false,
-      "find": "      if let alert = controllers[id] as? UIAlertController {\n        alert.title = text(id)\n        alert.message = parts(id).filter {\n          $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue\n        }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: \"\\n\")\n      } else if row(id)?.kind == 1 {\n",
-      "replace": "      if let alert = controllers[id] as? UIAlertController {\n        alert.title = host.seeded(\"alert-title\") ? \"wrong\" : text(id)\n        alert.message =\n          host.seeded(\"alert-message\")\n          ? \"wrong\"\n          : parts(id).filter { $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue }\n            .map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: \"\\n\")\n      } else if row(id)?.kind == 1 {\n"
+      "find": "      if let alert = controllers[id] as? UIAlertController {\n        alert.title = text(id)\n        alert.message = parts(id).filter {\n          $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue\n        }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: \"\\n\")\n        if alert.actions.count == actionParts.count {\n",
+      "replace": "      if let alert = controllers[id] as? UIAlertController {\n        alert.title = host.seeded(\"alert-title\") ? \"wrong\" : text(id)\n        alert.message =\n          host.seeded(\"alert-message\")\n          ? \"wrong\"\n          : parts(id).filter { $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue }\n            .map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: \"\\n\")\n        if alert.actions.count == actionParts.count {\n"
     },
     {
       "file": "Dialogs.swift",

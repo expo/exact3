@@ -285,6 +285,10 @@ pub(crate) struct Lowerer<'a> {
     /// index, with the scope in force inside it: what a lifted child state
     /// owned by that arm is initialized in (LLP 1017 P4c).
     pub arm_scopes: BTreeMap<(u32, u8), (exact_plan::ArmsId, Scope)>,
+    /// The arms that own a lifted state, resource or mutation (`grouped::declaration_arms`).
+    declaration_arms: std::collections::HashSet<(u32, u8)>,
+    /// Rows `var_tokens::carry` rewrote by this design's token names.
+    carried_rows: &'a [Attr],
     /// Every generic and declared family name to its stack id.
     pub font_stacks: BTreeMap<String, StacksId>,
     /// Declared families, for the literal weight/style synthesis diagnostic.
@@ -390,6 +394,7 @@ fn lower_with_sites(
     file: &File,
     types: &contract_types::Types,
     full_ex: &contract_syntax::Expanded,
+    carried_rows: &[Attr],
     (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
     capture: CaptureSites,
     profile: Profile,
@@ -470,6 +475,8 @@ fn lower_with_sites(
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
         arm_scopes: BTreeMap::new(),
+        declaration_arms: grouped::declaration_arms(ex),
+        carried_rows,
         font_stacks: BTreeMap::new(),
         declared_fonts: BTreeMap::new(),
         font_files: Vec::new(),

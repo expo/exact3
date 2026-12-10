@@ -551,14 +551,16 @@ public final class DeliveryHost: @unchecked Sendable {
   }
 
   /// Marks first pixel once, schedules the 30-second stability mark, and starts one
-  /// background update check from the configured origin. Later calls return at once.
+  /// background update check from the configured origin. Later calls return at once while
+  /// a request is in flight or after first pixel has been recorded; a transient failure
+  /// clears the latch so a subsequent call retries cleanly.
   public func notifyFirstPixelAndScheduleHealth() {
-    guard !firstPixelRequested else { return }
-    firstPixelRequested = true
     let nowMs = DispatchTime.now().uptimeNanoseconds / 1_000_000
     queue.async { [weak self] in
-      guard let self, let h = self.raw else { return }
+      guard let self, !self.firstPixelRequested, let h = self.raw else { return }
+      self.firstPixelRequested = true
       if !exact_delivery_mark_first_pixel(h, nowMs) {
+        self.firstPixelRequested = false
         self.reportError(Self.lastErr(h))
         return
       }

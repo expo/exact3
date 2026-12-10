@@ -532,3 +532,56 @@ fn a_resize_a_solver_refuses_names_its_refusal_and_keeps_the_revision_in_flight(
     let narrower = received(&mut engine, &mut scene);
     assert_eq!(engine.acknowledge(narrower), Verdict::Accepted);
 }
+
+#[test]
+fn large_seek_clock_advance_is_bounded_and_refuses_invalid_targets() {
+    use exact_engine_api::{Deadlines, Event};
+    let source = "component App\n  state count = 0\n  action tick\n    count = count + 1\n  task pulse mount\n    every(10, tick)\n  view\n    text `${count}`\n";
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+
+    // Non-finite, negative, and > MAX_CLOCK seeks must refuse cleanly without hanging or mutating.
+    for bad in [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        -1.,
+        exact_core_plan::MAX_CLOCK + 1.,
+    ] {
+        assert_eq!(
+            engine.post(Event::Clock { by_ms: Some(bad) }),
+            Verdict::Queued
+        );
+        assert_eq!(
+            engine.run(),
+            Verdict::AppRefused,
+            "invalid clock delta {bad:?} must be refused"
+        );
+    }
+    assert_eq!(engine.deadline().unwrap().at_ms, 10.);
+
+    // A huge seek advance (`1e9` ms with `every(10, tick)` -> 1e8 fires) must stop at the
+    // bounded commit budget rather than hanging across distinct timestamps.
+    assert_eq!(
+        engine.post(Event::Clock { by_ms: Some(1e9) }),
+        Verdict::Queued
+    );
+    let verdict = engine.run();
+    assert_eq!(
+        verdict,
+        Verdict::CommitRefused,
+        "huge seek-clock advance must stop at the timer fire limit"
+    );
+    let fired = engine
+        .turns(1)
+        .iter()
+        .filter(|t| t.verdict == Verdict::Accepted && !t.writes.is_empty())
+        .count();
+    assert_eq!(
+        fired, 4096,
+        "seek-clock advance must execute at most 4096 timer commits per call"
+    );
+    // The next timer remains resumable after the bounded chunk.
+    assert_eq!(engine.deadline().unwrap().at_ms, 40_970.);
+}

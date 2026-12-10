@@ -1,8 +1,9 @@
 # Published-site digests for source_state.rs ROOT_ONLY, ROOT_ONLY with a root `for` resource (keyed),
 # and web/tests/auth-cookie (auth), in release (false) and development (true).
-3b749f78a5f6fe59c32825d5dcf60acf7063037e12ca0732e278cb6c0f9c5854  root-false
-1de69f67cbf2eea9ea2adf476308e3a7a3b84c4dd4af0ed64b01b0b1f8fb2c66  root-true
-6f3d67c927e7284cbe63f1edb93c574601ddf2d636b725a8c16cab2347bcc610  keyed-false
-2cfa3f6b215bdc2753419276245be8a625b8bcbfb5df9bc8a0d8a7b0fdf11702  keyed-true
-88c92d3de4d8f03303236f101a60877421f332c1b9361f0f52945bbd06472253  auth-false
-4f0b112068ec895b9781f88a159f62dae246f782b37312d86ecfd20b7d0c1aa6  auth-true
+# Updated for 64 MiB streaming response body ceiling in request-transport.js (LLP 1241 / I027).
+2aabe56e9546505f7270a6b64eebc9fe988a29ef145a9e5f9d58198939baabce  root-false
+929d09d397ec4a286b6e381a3c7ec5f0650bbfb6d063049ab64af9fc1efaa52f  root-true
+a5a61691394a2a7613c28b83cfeb7d5cdf418ff646c174fa3104593c42a74083  keyed-false
+53157ef8133f756e7c51d02d708e5456081f78905c1e71dfb8ec2815c4547b1c  keyed-true
+d717ae2020359d9bd7afff6a1aaa2bfa5b5ca02a0abafd6943b9fd5831be7ddd  auth-false
+19b9ccb912f5cd9710f8544aa60366a54345e6063fbae50274803fc999d9fdc8  auth-true

@@ -206,8 +206,8 @@ pub fn perspective(text: &str) -> Option<f32> {
 pub fn font_stretch(text: &str) -> Option<f32> {
     let t = text.trim();
     if let Some(n) = t.strip_suffix('%') {
-        return exact_num::parse_f32(n.trim_end())
-            .ok()
+        return super::parse_css_number(n)
+            .and_then(|_| exact_num::parse_f32(n).ok())
             .filter(|n| n.is_finite() && *n >= 0.0);
     }
     const KEYWORDS: [(&str, f32); 9] = [

@@ -2,6 +2,8 @@ package exact.android
 
 import android.app.Application
 import java.lang.ref.WeakReference
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -18,6 +20,10 @@ interface ExactAppHost {
     fun unregisterActivity(sessionId: Long)
     fun findActivity(sessionId: Long): ExactActivity?
     fun sharedHttpBackend(): HttpBackend? = null
+    /** Mint a one-time random token authorizing internal multi-window Intent extras (`P12`). */
+    fun mintInternalLaunchToken(): String? = null
+    /** Consume and validate a previously minted internal launch token (single-use). */
+    fun consumeInternalLaunchToken(token: String?): Boolean = false
 }
 
 /**
@@ -30,9 +36,33 @@ open class ExactApplication : Application(), ExactAppHost {
     private var appHandle: Long = 0L
     private val sessionSeq = AtomicLong(1L)
     private val activities = ConcurrentHashMap<Long, WeakReference<ExactActivity>>()
+    private val launchTokens = ConcurrentHashMap<String, Long>()
+    private val tokenRng = SecureRandom()
     private val httpLock = Any()
     @Volatile
     private var httpBackend: HttpBackend? = null
+
+    override fun mintInternalLaunchToken(): String {
+        val now = System.nanoTime()
+        if (launchTokens.size >= 32) {
+            val cutoff = now - INTERNAL_LAUNCH_TOKEN_TTL_NS
+            val it = launchTokens.entries.iterator()
+            while (it.hasNext()) {
+                if (it.next().value < cutoff) it.remove()
+            }
+        }
+        val raw = ByteArray(24)
+        tokenRng.nextBytes(raw)
+        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
+        launchTokens[token] = now
+        return token
+    }
+
+    override fun consumeInternalLaunchToken(token: String?): Boolean {
+        if (token.isNullOrEmpty()) return false
+        val issuedAt = launchTokens.remove(token) ?: return false
+        return (System.nanoTime() - issuedAt) <= INTERNAL_LAUNCH_TOKEN_TTL_NS
+    }
 
     override fun sharedHttpBackend(): HttpBackend {
         val existing = httpBackend
@@ -89,6 +119,7 @@ open class ExactApplication : Application(), ExactAppHost {
             h
         }
         activities.clear()
+        launchTokens.clear()
         val backend = synchronized(httpLock) {
             val b = httpBackend
             httpBackend = null
@@ -102,5 +133,9 @@ open class ExactApplication : Application(), ExactAppHost {
             }
         }
         super.onTerminate()
+    }
+
+    private companion object {
+        const val INTERNAL_LAUNCH_TOKEN_TTL_NS = 60_000_000_000L
     }
 }

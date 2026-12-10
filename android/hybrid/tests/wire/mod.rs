@@ -25,6 +25,7 @@ pub const DISABLED: u32 = 1 << 4;
 pub struct Node {
     pub generation: u32,
     pub kind: u8,
+    pub role: u8,
     pub flags: u32,
     pub parent: u32,
     pub frame: [f32; 4],
@@ -123,7 +124,7 @@ impl Mirror {
             if mask & MASK_GEOM != 0 {
                 node.generation = r.u32();
                 node.kind = r.u8();
-                let _role = r.u8();
+                node.role = r.u8();
                 node.flags = r.u32();
                 node.parent = r.u32();
                 node.frame = [r.f32(), r.f32(), r.f32(), r.f32()];

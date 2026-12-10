@@ -36,9 +36,14 @@ export const pageGivenFiles = (src, base = document.baseURI) => {
   }
 };
 // a frame source that may give its page app files (LLP 1020.001 D7), read as the URL parser reads it: a page of the app's own origin whose query has a value beginning `app:`; picker-glue.js decides which pages are given which files
+function schemeNamed(value) {
+  const s = String(value ?? "").replace(/^[\u0000-\u0020]+/, "");
+  const m = s.match(/^([a-zA-Z][a-zA-Z0-9+.-]{0,63}):/);
+  return m ? `${m[1].toLowerCase()}:` : "<relative-or-invalid>";
+}
 /** A refused URL is never written: a link loses its `href`, an iframe shows about:blank. */
 export function refuseURL(el, name, value) {
-  console.warn(`exact: refused ${name} ${JSON.stringify(String(value).slice(0, 80))}: only http, https, mailto and tel navigate${name === "src" ? ", and data: in a sandbox without allow-same-origin" : ""}`);
+  console.warn(`exact: refused ${name} (${schemeNamed(value)}): only http, https, mailto and tel navigate${name === "src" ? ", and data: in a sandbox without allow-same-origin" : ""}`);
   if (name === "src") {
     el.setAttribute(name, "about:blank");
   } else {

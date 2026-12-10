@@ -1218,5 +1218,70 @@ fn a_tables_spacing_is_whole_cells_under_the_terminals_space_rule() {
     assert_eq!(frame(&k, 6), [32.0, 32.0, 8.0, 16.0], "its second cell");
 }
 
+/// Large `colspan` + `rowspan=0` tables track active spans sparsely and cap
+/// explicit tracks at `i16::MAX` instead of allocating O(rows × Σcolspan).
+#[test]
+fn large_colspan_rowspan_table_stays_sparse_and_capped() {
+    let wide_row = tag(
+        "tr",
+        (0..200)
+            .map(|_| cell(&[(PropId::ColSpan, 1000), (PropId::RowSpan, 0)], 10.0, 10.0))
+            .collect(),
+    );
+    let mut rows = Vec::with_capacity(1_001);
+    rows.push(wide_row);
+    for _ in 0..1_000 {
+        rows.push(tag("tr", Vec::new()));
+    }
+    let k = lay_out(tag("table", rows));
+    // Verify table laid out cleanly and its width reflects the capped column count
+    // rather than allocating 200,000 tracks.
+    let f = frame(&k, 2);
+    assert!(f[2] > 0.0 && f[3] > 0.0, "table frame={f:?}");
+    // With 200,000 tracks (2px spacing each), uncapped width would exceed 400,000;
+    // capped at LINES (32,767) with 2px spacing, width stays <= 70,000.
+    assert!(
+        f[2] < 100_000.0,
+        "uncapped column tracks leaked into table width: {}",
+        f[2]
+    );
+
+    // Overlapping downward spans with distinct expiries preserve exact HTML §4.9.12.1 placement:
+    // row 0 (4): td 5 (col 0, rowspan 1), td 7 (col 1, rowspan 3)
+    // row 1 (9): td 10 (colspan 2, rowspan 2 -> col 0, overlaps col 1), td 12 (col 2)
+    // row 2 (14): td 15 (skips 0..2 -> col 2)
+    // row 3 (17): td 18 (spans expired -> col 0)
+    let k = lay_out(tag(
+        "table",
+        vec![tag(
+            "tbody",
+            vec![
+                tag(
+                    "tr",
+                    vec![
+                        cell(&[], 10.0, 10.0),
+                        cell(&[(PropId::RowSpan, 3)], 10.0, 10.0),
+                    ],
+                ),
+                tag(
+                    "tr",
+                    vec![
+                        cell(&[(PropId::ColSpan, 2), (PropId::RowSpan, 2)], 10.0, 10.0),
+                        cell(&[], 10.0, 10.0),
+                    ],
+                ),
+                tag("tr", vec![cell(&[], 10.0, 10.0)]),
+                tag("tr", vec![cell(&[], 10.0, 10.0)]),
+            ],
+        )],
+    ));
+    let x = |id| frame(&k, id)[0];
+    assert_eq!(x(5), x(10), "td 10 starts in col 0");
+    assert_eq!(x(5), x(18), "td 18 returns to col 0 after spans expire");
+    assert!(x(7) > x(5), "td 7 is in col 1");
+    assert_eq!(x(12), x(15), "td 12 and td 15 share col 2");
+    assert!(x(12) > x(7), "col 2 is right of col 1");
+}
+
 #[path = "table/contexts.rs"]
 mod contexts;

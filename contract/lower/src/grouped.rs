@@ -33,8 +33,25 @@ pub(crate) use native::{margins_said, native_rows};
 use value::{grows, sized};
 
 use crate::{err, swipe_rows, tags, LowerError};
-use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
+use contract_syntax::{Attr, Expanded, Expr, Node, Owner, Span, TemplatePart};
 use exact_kernel_style::StyleId;
+use std::collections::HashSet;
+
+/// Every `(tag, arm)` that owns a lifted state, resource or mutation, each
+/// lowered in its arm's scope (`arm_scopes`).
+pub(crate) fn declaration_arms(ex: &Expanded) -> HashSet<(u32, u8)> {
+    let mut out = HashSet::new();
+    for owner in ex
+        .owners
+        .iter()
+        .chain(ex.requests.values().map(|(owner, _)| owner))
+    {
+        if let Owner::Arm { tag, arm } = *owner {
+            out.insert((tag, arm));
+        }
+    }
+    out
+}
 
 /// `listStyle`'s names (D2), UIKit's three list appearances.
 pub(crate) const STYLES: &[&str] = &["inset-grouped", "grouped", "plain"];
@@ -262,6 +279,7 @@ pub(crate) fn sections(
     style: &'static str,
     children: &[Node],
     class: ClassRows<'_>,
+    declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Vec<Node>, LowerError> {
     children
         .iter()
@@ -270,7 +288,9 @@ pub(crate) fn sections(
             // Only a section written first: one under control flow may
             // share its body with others, or come after nothing.
             let first = i == 0 && matches!(child, Node::Element { .. });
-            over(child, &mut |node| section(style, node, first, class))
+            over(child, &mut |node| {
+                section(style, node, first, class, declaration_arms)
+            })
         })
         .collect()
 }
@@ -301,6 +321,7 @@ fn section(
     node: &Node,
     first: bool,
     class: ClassRows<'_>,
+    declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Node, LowerError> {
     let Node::Element {
         tag,
@@ -324,7 +345,7 @@ fn section(
     // LLP 1116.017 D3, before the label's check: copied only when one folds.
     let fold = |c: &Node| {
         (is(c, "header") || is(c, "footer"))
-            .then(|| messages::fold_label(c))
+            .then(|| messages::fold_label(c, declaration_arms))
             .flatten()
     };
     let folded: Option<Vec<Node>> = children.iter().any(|c| fold(c).is_some()).then(|| {
@@ -367,7 +388,7 @@ fn section(
             ..
         } = label
         {
-            if !matches!(children.as_slice(), [only] if is(only, "text")) {
+            if !messages::text_label(children) {
                 let message = messages::label(tag, children);
                 return err("lower-grouped-list", message, *span);
             }

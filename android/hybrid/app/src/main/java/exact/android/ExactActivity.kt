@@ -12,10 +12,12 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.method.KeyListener
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.inputmethod.BaseInputConnection
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
@@ -88,7 +90,7 @@ class ExactActivity : Activity() {
     private var suppressFieldWatch = false
     private var darkMode = false
 
-    private class FieldBinding(val view: EditText) {
+    private class FieldBinding(val view: EditText, val defaultKeyListener: KeyListener?) {
         var leftPx: Int = Int.MIN_VALUE
         var topPx: Int = Int.MIN_VALUE
         var widthPx: Int = -1
@@ -102,6 +104,9 @@ class ExactActivity : Activity() {
         var hint: String = ""
         var contentDesc: String = ""
         var testId: String = ""
+        var readOnly: Boolean = false
+        var disabled: Boolean = false
+        var lastDispatchedText: String? = null
     }
 
     private val flushImagesRunnable = Runnable {
@@ -146,13 +151,13 @@ class ExactActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) {
             val metrics = windowManager.currentWindowMetrics
             val bounds = metrics.bounds
-            val bars = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
+            val safe = metrics.windowInsets.getInsetsIgnoringVisibility(SAFE_AREA_INSET_TYPES)
             initW = bounds.width() / density
             initH = bounds.height() / density
-            insetTopDp = bars.top / density
-            insetRightDp = bars.right / density
-            insetBottomDp = bars.bottom / density
-            insetLeftDp = bars.left / density
+            insetTopDp = safe.top / density
+            insetRightDp = safe.right / density
+            insetBottomDp = safe.bottom / density
+            insetLeftDp = safe.left / density
         } else {
             initW = dm.widthPixels / density
             initH = dm.heightPixels / density
@@ -169,11 +174,10 @@ class ExactActivity : Activity() {
         val bootLeft = insetLeftDp
         val bootDark = darkMode
         val appHost = application as? ExactAppHost
-        isPrimaryWindow = savedInstanceState?.getBoolean("exact_primary")
-            ?: !intent.getBooleanExtra("exact_rooted", false)
-        isRootedWindow = savedInstanceState?.getBoolean("exact_rooted")
-            ?: intent.getBooleanExtra("exact_rooted", false)
-        val initialUrl = intent.getStringExtra("exact_url") ?: "/"
+        val launchSpec = resolveLaunchIntent(intent, savedInstanceState, appHost)
+        isPrimaryWindow = launchSpec.isPrimary
+        isRootedWindow = launchSpec.isRooted
+        val initialUrl = launchSpec.initialUrl
         val savedNav = savedInstanceState?.getByteArray("exact_nav")
         if (appHost != null) {
             windowSessionId = appHost.nextSessionId()
@@ -446,21 +450,26 @@ class ExactActivity : Activity() {
 
         rootLayout.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                insetTopDp = bars.top / density
-                insetRightDp = bars.right / density
-                insetBottomDp = bars.bottom / density
-                insetLeftDp = bars.left / density
+                val safe = insets.getInsets(LIVE_INSET_TYPES)
+                insetTopDp = safe.top / density
+                insetRightDp = safe.right / density
+                insetBottomDp = safe.bottom / density
+                insetLeftDp = safe.left / density
             } else {
-                // API 29 has no inset types; the system window insets are the bars.
+                // API 29: union system window insets (bars + IME) with display cutout safe insets.
                 @Suppress("DEPRECATION")
-                insetTopDp = insets.systemWindowInsetTop / density
+                val sysT = insets.systemWindowInsetTop
                 @Suppress("DEPRECATION")
-                insetRightDp = insets.systemWindowInsetRight / density
+                val sysR = insets.systemWindowInsetRight
                 @Suppress("DEPRECATION")
-                insetBottomDp = insets.systemWindowInsetBottom / density
+                val sysB = insets.systemWindowInsetBottom
                 @Suppress("DEPRECATION")
-                insetLeftDp = insets.systemWindowInsetLeft / density
+                val sysL = insets.systemWindowInsetLeft
+                val cutout = insets.displayCutout
+                insetTopDp = unionInsetPx(sysT, cutout?.safeInsetTop ?: 0) / density
+                insetRightDp = unionInsetPx(sysR, cutout?.safeInsetRight ?: 0) / density
+                insetBottomDp = unionInsetPx(sysB, cutout?.safeInsetBottom ?: 0) / density
+                insetLeftDp = unionInsetPx(sysL, cutout?.safeInsetLeft ?: 0) / density
             }
             if (safeAreaPadded) padSafeArea()
             if (v.width > 0 && v.height > 0) {
@@ -519,7 +528,8 @@ class ExactActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val url = intent.getStringExtra("exact_url") ?: return
+        val appHost = application as? ExactAppHost
+        val url = resolveNewIntentUrl(intent, appHost) ?: return
         deliverReuseUrl(url)
     }
 
@@ -635,9 +645,12 @@ class ExactActivity : Activity() {
     }
 
     private fun launchSecondaryWindow(url: String) {
+        val appHost = application as? ExactAppHost ?: return
+        val token = appHost.mintInternalLaunchToken() ?: return
         val launch = Intent(this, ExactActivity::class.java).apply {
-            putExtra("exact_url", url)
-            putExtra("exact_rooted", true)
+            putExtra(EXTRA_INTERNAL_TOKEN, token)
+            putExtra(EXTRA_EXACT_URL, url)
+            putExtra(EXTRA_EXACT_ROOTED, true)
             var flags = Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
             if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) {
                 flags = flags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
@@ -699,7 +712,14 @@ class ExactActivity : Activity() {
     }
 
     @Deprecated("Back fallback for API < 33")
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        // Pre-API 33 devices rely on onBackPressed(); only intercept when the active stack can
+        // actually pop or dismiss a modal, otherwise delegate to super so users exit cleanly.
+        if (!shouldInterceptBack(scene.predictiveBackEnabled())) {
+            super.onBackPressed()
+            return
+        }
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
@@ -1166,13 +1186,54 @@ class ExactActivity : Activity() {
                     isSingleLine = true
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding((10 * density).roundToInt(), 0, (10 * density).roundToInt(), 0)
+                    setOnFocusChangeListener { view, hasFocus ->
+                        val target = scene.nodes[id] ?: return@setOnFocusChangeListener
+                        if (target.inert || target.isDisabled) return@setOnFocusChangeListener
+                        val bindingNow = fieldBindings[id]
+                        if (!hasFocus && bindingNow != null && view is EditText) {
+                            val live = view.text?.toString() ?: ""
+                            if (!target.isFieldReadonly && live != bindingNow.lastDispatchedText) {
+                                bindingNow.lastDispatchedText = live
+                                val revNow = scene.revision
+                                val genNow = target.generation
+                                owner.execute {
+                                    val h = sessionHandle
+                                    if (h != 0L) {
+                                        Native.text(h, revNow, id, genNow, live, nowMs())
+                                        drainOwner()
+                                    }
+                                }
+                            }
+                        }
+                        val shouldSend = !target.hasFieldPolicy ||
+                            (if (hasFocus) target.listensFieldFocus else target.listensFieldBlur)
+                        if (shouldSend) {
+                            val wireKind = if (hasFocus) NATIVE_EVENT_FOCUS else NATIVE_EVENT_BLUR
+                            val revNow = scene.revision
+                            val genNow = target.generation
+                            owner.execute {
+                                val h = sessionHandle
+                                if (h != 0L) {
+                                    Native.nativeEvent(h, revNow, id, genNow, wireKind, "", nowMs())
+                                    drainOwner()
+                                }
+                            }
+                        }
+                    }
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                         override fun afterTextChanged(s: Editable?) {
                             if (suppressFieldWatch) return
+                            val composing = s != null && BaseInputConnection.getComposingSpanStart(s) >= 0
                             val value = s?.toString() ?: ""
                             val target = scene.nodes[id] ?: return
+                            if (target.inert || target.isDisabled || target.isFieldReadonly) return
+                            val curBinding = fieldBindings[id]
+                            if (!shouldDispatchFieldEdit(composing, value, curBinding?.lastDispatchedText)) {
+                                return
+                            }
+                            curBinding?.lastDispatchedText = value
                             val rev = scene.revision
                             val gen = target.generation
                             owner.execute {
@@ -1186,7 +1247,7 @@ class ExactActivity : Activity() {
                     })
                 }
                 rootLayout.addView(edit)
-                FieldBinding(edit)
+                FieldBinding(edit, edit.keyListener)
             }
 
             val edit = binding.view
@@ -1208,6 +1269,16 @@ class ExactActivity : Activity() {
                 edit.layoutParams = lp
             }
 
+            if (binding.disabled != node.isDisabled) {
+                binding.disabled = node.isDisabled
+                edit.isEnabled = !node.isDisabled
+            }
+            if (binding.readOnly != node.isFieldReadonly) {
+                binding.readOnly = node.isFieldReadonly
+                edit.keyListener = if (node.isFieldReadonly) null else binding.defaultKeyListener
+                edit.isCursorVisible = !node.isFieldReadonly
+                edit.showSoftInputOnFocus = !node.isFieldReadonly
+            }
             if (binding.hint != node.placeholder) {
                 binding.hint = node.placeholder
                 edit.hint = node.placeholder
@@ -1248,8 +1319,12 @@ class ExactActivity : Activity() {
                     if (bPx > 0) setStroke(bPx, bColor)
                 }
             }
-            if (!edit.hasFocus() && edit.text.toString() != node.text) {
+            val editable = edit.text
+            val composing = editable != null && BaseInputConnection.getComposingSpanStart(editable) >= 0
+            val currentText = editable?.toString() ?: ""
+            if (shouldSyncFieldText(edit.hasFocus(), composing, currentText, node.text)) {
                 suppressFieldWatch = true
+                binding.lastDispatchedText = node.text
                 edit.setText(node.text)
                 suppressFieldWatch = false
             }
@@ -1323,5 +1398,101 @@ class ExactActivity : Activity() {
         if (::httpTransport.isInitialized) httpTransport.shutdown()
         if (::images.isInitialized) images.shutdown()
         super.onDestroy()
+    }
+
+    internal data class LaunchSpec(
+        val isPrimary: Boolean,
+        val isRooted: Boolean,
+        val initialUrl: String,
+    )
+
+    internal companion object {
+        const val EXTRA_EXACT_URL = "exact_url"
+        const val EXTRA_EXACT_ROOTED = "exact_rooted"
+        const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"
+        const val NATIVE_EVENT_FOCUS = 4
+        const val NATIVE_EVENT_BLUR = 5
+        val SAFE_AREA_INSET_TYPES: Int
+            get() = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        val LIVE_INSET_TYPES: Int
+            get() = SAFE_AREA_INSET_TYPES or WindowInsets.Type.ime()
+
+        fun unionInsetPx(systemPx: Int, cutoutPx: Int): Int = maxOf(systemPx, cutoutPx)
+
+        /**
+         * Validate launch Intent extras on an exported Activity (`LLP 1241`).
+         *
+         * Internal multi-window extras (`exact_url`, `exact_rooted`) are honored ONLY when the
+         * Intent carries a single-use random token minted by this process's [ExactAppHost].
+         * External callers cannot spoof rooted mode or arbitrary internal extras; they may only
+         * supply a sanctioned `ACTION_VIEW` deep-link URI whose path/query is normalized for the
+         * app's route table.
+         */
+        fun resolveLaunchIntent(
+            intent: Intent?,
+            savedInstanceState: Bundle?,
+            appHost: ExactAppHost?,
+        ): LaunchSpec {
+            val savedPrimary = savedInstanceState != null && savedInstanceState.containsKey("exact_primary")
+            val savedRooted = savedInstanceState != null && savedInstanceState.containsKey("exact_rooted")
+            val trustedInternal = intent != null &&
+                appHost?.consumeInternalLaunchToken(intent.getStringExtra(EXTRA_INTERNAL_TOKEN)) == true
+            val rooted = when {
+                savedRooted -> savedInstanceState.getBoolean("exact_rooted")
+                trustedInternal -> intent.getBooleanExtra(EXTRA_EXACT_ROOTED, false)
+                else -> false
+            }
+            val primary = when {
+                savedPrimary -> savedInstanceState.getBoolean("exact_primary")
+                else -> !rooted
+            }
+            val url = when {
+                trustedInternal -> sanitizeInternalUrl(intent.getStringExtra(EXTRA_EXACT_URL)) ?: "/"
+                else -> extractActionViewRouteUrl(intent) ?: "/"
+            }
+            return LaunchSpec(isPrimary = primary, isRooted = rooted, initialUrl = url)
+        }
+
+        /**
+         * Validate `onNewIntent` delivery: accept `exact_url` only with a valid internal launch
+         * token, or fall back to an external `ACTION_VIEW` deep-link URI.
+         */
+        fun resolveNewIntentUrl(intent: Intent?, appHost: ExactAppHost?): String? {
+            if (intent == null) return null
+            if (appHost?.consumeInternalLaunchToken(intent.getStringExtra(EXTRA_INTERNAL_TOKEN)) == true) {
+                return sanitizeInternalUrl(intent.getStringExtra(EXTRA_EXACT_URL))
+            }
+            return extractActionViewRouteUrl(intent)
+        }
+
+        private fun sanitizeInternalUrl(raw: String?): String? {
+            if (raw.isNullOrEmpty()) return null
+            return if (raw.startsWith('/')) raw else null
+        }
+
+        private fun extractActionViewRouteUrl(intent: Intent?): String? {
+            if (intent == null || intent.action != Intent.ACTION_VIEW) return null
+            val uri = intent.data ?: return null
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme != "https" && scheme != "http") return null
+            val path = uri.encodedPath?.takeIf { it.startsWith('/') } ?: "/"
+            val query = uri.encodedQuery
+            return if (query.isNullOrEmpty()) path else "$path?$query"
+        }
+
+        fun shouldInterceptBack(predictiveBackEnabled: Boolean): Boolean = predictiveBackEnabled
+
+        fun shouldDispatchFieldEdit(
+            composing: Boolean,
+            value: String,
+            lastDispatched: String?,
+        ): Boolean = !composing && value != lastDispatched
+
+        fun shouldSyncFieldText(
+            hasFocus: Boolean,
+            composing: Boolean,
+            currentText: String,
+            nodeText: String,
+        ): Boolean = !hasFocus && !composing && currentText != nodeText
     }
 }

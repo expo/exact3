@@ -210,7 +210,7 @@ pub(crate) fn with_text_styles(
         },
         &mut out,
     );
-    crate::theme::shown_errors(cx, out) // a param by the name its author wrote
+    crate::error::distinct_errors(crate::theme::shown_errors(cx, out), usize::MAX)
 }
 
 /// What the one-scheme warning knows of the app's tokens (LLP 1121 D3).

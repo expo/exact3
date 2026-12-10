@@ -73,3 +73,47 @@ fn reorder_handler_rejects_wrong_option_and_key_types_after_currying() {
     ))
     .unwrap();
 }
+
+#[test]
+fn reorderdrop_refuses_a_numeric_index_as_the_row_key() {
+    let src = r#"component App
+  state rows = ["a", "b", "c", "d", "e", "f", "g", "h"]
+  state dropped = ""
+  action receive(item: string, before: option<string>)
+    dropped = item
+  view
+    list id="arrange" testId="list" virtualized=true height=100 reorderdrop=receive
+      for name in rows key=rows.indexOf(name)
+        column reorderFor="arrange" testId=`grip-${name}` height=20
+          text name
+"#;
+    let e = contract::compile(src).unwrap_err();
+    assert_eq!(
+        (e.id.as_str(), e.message.as_str(), e.span.line, e.span.col),
+        (
+            "lower-reorder-key",
+            "`reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `number`",
+            8,
+            33,
+        )
+    );
+}
+
+#[test]
+fn numeric_keys_remain_valid_for_collections_without_reorderdrop() {
+    let base = source(
+        "item: string, before: option<string>",
+        "\"arrange\"",
+        "receive",
+    );
+    let numeric = base
+        .replace("shape string[]", "shape number[]")
+        .replace("text x", "text `${x}`");
+    assert_eq!(
+        contract::compile(&numeric).unwrap_err().id,
+        "lower-reorder-key"
+    );
+    let plain = numeric.replace(" reorderdrop=receive", "");
+    contract::compile(&plain).unwrap();
+    contract::compile(&base.replace("shape string[]", r#"shape enum<"0", "1">[]"#)).unwrap();
+}

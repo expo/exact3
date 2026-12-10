@@ -15,5 +15,4 @@ const NON_APPLIER: &[&str] = &[
     "WindowHost.swift",
     "SplitHost.swift",
     "GlyphTextView.swift",
-    "Tier2StressLab.swift",
 ];

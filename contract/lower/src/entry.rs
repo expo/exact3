@@ -334,6 +334,9 @@ fn lower_for_port_tier(
             span: checked.expanded.root.span,
         }]);
     }
+    let mut var_tokens = crate::var_tokens::FileTokens::new(checked.file);
+    let (carried, carried_fallbacks) = crate::var_tokens::carry(checked, &mut var_tokens);
+    let checked = carried.as_ref().unwrap_or(checked);
     let needs_chrome = crate::chrome::needs_pass(checked.file);
     let needs_a11y = crate::a11y_merge::needs_pass(&checked.expanded.root.view);
     let transformed_ex: Option<contract_syntax::Expanded> = if needs_chrome || needs_a11y {
@@ -375,6 +378,9 @@ fn lower_for_port_tier(
         None
     };
     if let Some(prep) = &mut selective {
+        if !var_tokens.carried_rows().is_empty() {
+            crate::var_tokens::carry_view(&mut prep.expanded.root.view, &var_tokens);
+        }
         if needs_chrome {
             crate::chrome::lower_chrome(&mut prep.expanded.root.view, checked.file)?;
         }
@@ -389,6 +395,7 @@ fn lower_for_port_tier(
         checked.file,
         &checked.types,
         full_ex,
+        var_tokens.carried_rows(),
         (asset_root, targets),
         capture,
         profile,
@@ -405,6 +412,10 @@ fn lower_for_port_tier(
         *cap = cx.take_capture();
     }
     if let Some(out) = warned {
+        let mut extra_warnings = asset_warnings;
+        if let Some(w) = crate::var_tokens::fallback_warning(&carried_fallbacks) {
+            extra_warnings.push(w);
+        }
         let warn_checked = transformed_ex.map(|ex| Checked {
             file: checked.file,
             types: checked.types.clone(),
@@ -415,7 +426,7 @@ fn lower_for_port_tier(
             &cx,
             warn_ref,
             &text_styles,
-            asset_warnings,
+            extra_warnings,
         ));
         termination::append_warnings(&result, warn_ref, out);
         let unnamed = warnings::refusals_view(&warn_ref.expanded.root.view);
@@ -429,7 +440,7 @@ fn lower_for_port_tier(
 fn finish_lower_result(
     cx: &LowerCx,
     result: Result<(Plan, Option<Sites>), Vec<LowerError>>,
-    mut asset_errors: Vec<LowerError>,
+    asset_errors: Vec<LowerError>,
     unnamed: Vec<LowerError>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let result = match result {
@@ -438,9 +449,11 @@ fn finish_lower_result(
         Err(errors) => Err(errors),
     }
     .map_err(|errors| {
-        asset_errors.extend(errors.into_iter().chain(unnamed));
-        asset_errors.truncate(MAX_REFUSALS);
-        asset_errors
+        crate::error::merge_refusals(
+            asset_errors,
+            errors.into_iter().chain(unnamed).collect(),
+            MAX_REFUSALS,
+        )
     });
     result.map_err(|errors| theme::shown_errors(cx, errors))
 }

@@ -7,7 +7,7 @@ use super::role_named;
 use contract_syntax::{Attr, Component, Expr, File, Node, Span, Stmt, TemplatePart};
 use exact_forma::Design;
 use exact_kernel_style::{StyleCodec, StyleId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// CSS's colour functions: an expression over a token is one of them.
 const COLOUR_FNS: &[&str] = &[
@@ -363,6 +363,7 @@ impl Read {
         root: &Component,
         declared: &std::sync::Arc<super::rows::Declared>,
         typing: &super::rows::Typing,
+        declaration_arms: &HashSet<(u32, u8)>,
     ) -> Read {
         let mut literals: Vec<(String, Span, bool)> = Vec::new();
         let mut computed = false;
@@ -687,7 +688,9 @@ impl Read {
                     style_judged.extend(pushed.iter().copied());
                     style_left.extend(tried.into_iter().filter(|s| !pushed.contains(s)));
                     let inside = svg || tag == "svg";
-                    let left = left || (parent == Some("section") && crate::grouped::folds(node));
+                    let left = left
+                        || (grouped == Grouped::Row
+                            && crate::grouped::folds(node, declaration_arms));
                     // A grouped list's sections, and a section's body there
                     // (`grouped::style`, `grouped::sections`).
                     let grouped = match grouped {

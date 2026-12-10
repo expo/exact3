@@ -335,10 +335,19 @@ impl Lowerer<'_> {
             self.declared_fonts.clone(),
             self.font_files.clone(),
         ));
-        let mut said = retained::scan(&mut self.cx, file, root, &design, &declared, || {
-            let scope = self.types.component_scope(root, &self.types.components[0]);
-            rows::Typing::new(scope, self.types.shapes.clone())
-        });
+        let mut said = retained::scan(
+            &mut self.cx,
+            file,
+            root,
+            &design,
+            &declared,
+            || {
+                let scope = self.types.component_scope(root, &self.types.components[0]);
+                rows::Typing::new(scope, self.types.shapes.clone())
+            },
+            &self.declaration_arms,
+            self.carried_rows,
+        );
         // D7's retention, left for the design server before the design is
         // folded, as it does not depend on the fold.
         // A component that isn't Contract reads its params outside the views:

@@ -1155,6 +1155,12 @@ fn seeded_swift_host_mutations_are_refused() {
             "    attach(host, to: view)\n",
             Some(-10),
         ),
+        (
+            "latches_first_pixel_on_failure",
+            "        self.firstPixelRequested = false\n        self.reportError(Self.lastErr(h))\n",
+            "        self.reportError(Self.lastErr(h))\n",
+            Some(-52),
+        ),
     ] {
         assert_eq!(
             source.matches(from).count(),
@@ -1251,6 +1257,24 @@ public func exactSwiftVerifyDelivery(
     DeliveryHost.loadPlan(attachedTo: view, name: "absent.plan") == nil,
     DeliveryHost.attached(to: view) == nil
   else { return -6 }
+  // A transient failure in `notifyFirstPixelAndScheduleHealth` (e.g. while suspended) must NOT
+  // latch `firstPixelRequested` forever: once resumed, a subsequent call marks first pixel.
+  if let retryHost = try? DeliveryHost(configJSON: cfg) {
+    let failed = DispatchSemaphore(value: 0)
+    retryHost.onError = { _ in failed.signal() }
+    guard (try? retryHost.suspend()) != nil else { retryHost.close(); return -49 }
+    retryHost.notifyFirstPixelAndScheduleHealth()
+    guard failed.wait(timeout: .now() + 5) == .success else { retryHost.close(); return -50 }
+    retryHost.onError = nil
+    guard (try? retryHost.resume()) != nil else { retryHost.close(); return -51 }
+    retryHost.notifyFirstPixelAndScheduleHealth()
+    guard let statusData = try? retryHost.statusJSON(),
+      let statusObj = try? JSONSerialization.jsonObject(with: statusData) as? [String: Any],
+      statusObj["first_pixel_ms"] is NSNumber
+    else { retryHost.close(); return -52 }
+    _ = try? retryHost.markCleanExit()
+    retryHost.close()
+  } else { return -53 }
   // Releasing the last reference from a block on the host's own queue must not wait on it.
   let released = DispatchSemaphore(value: 0)
   // Only `box` and that block hold the host, so the block's end runs deinit on the queue.

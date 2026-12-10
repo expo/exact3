@@ -3,7 +3,7 @@ use exact_trust::{TrustState, MAX_ROLE_KEYS, ROOT_LIMIT, TARGETS_LIMIT, TIMESTAM
 use same_file::Handle;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::SystemTime;
 use tempfile::NamedTempFile;
@@ -177,10 +177,10 @@ pub(crate) fn write_checkpoint(path: &Path, header: &impl Serialize, body: &[u8]
     write_bytes(path, &bytes)
 }
 
-pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
-    open(path)?
-        .map(|file| Ok(serde_json::from_reader(BufReader::new(file))?))
-        .transpose()
+// Quarantine entries hold a release id and a short host reason string.
+pub(crate) const QUARANTINE_BYTES: usize = 4 * 1024;
+pub(crate) fn read_quarantine<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    read_bounded(path, QUARANTINE_BYTES)
 }
 
 pub(crate) fn read_bounded<T: DeserializeOwned>(path: &Path, limit: usize) -> Result<Option<T>> {

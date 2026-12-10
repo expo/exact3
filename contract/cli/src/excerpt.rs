@@ -72,17 +72,31 @@ fn quoted(source: &str, line: u32, col: u32, end: u32) -> String {
     )
 }
 
-/// Keep the ordinary diagnostic cap without hiding read-after-write or typed-hole sites.
+/// Keep each distinct diagnostic once in first-occurrence order up to the ordinary cap,
+/// without hiding read-after-write or typed-hole sites.
 pub fn cap_diagnostics(all: Vec<CompileError>) -> Vec<CompileError> {
-    all.into_iter()
-        .enumerate()
-        .filter(|(i, e)| {
-            *i < crate::MAX_DIAGNOSTICS
-                || e.id == "analyze-read-after-assign"
-                || e.id == "type-hole"
-        })
-        .map(|(_, e)| e)
-        .collect()
+    let mut seen = std::collections::HashSet::new();
+    let mut kept = 0usize;
+    let mut out = Vec::new();
+    for e in all {
+        let key = (
+            e.id.clone(),
+            e.file.clone(),
+            e.span.source_id,
+            e.span.line,
+            e.span.col,
+            e.message.clone(),
+        );
+        if !seen.insert(key) {
+            continue;
+        }
+        let exempt = e.id == "analyze-read-after-assign" || e.id == "type-hole";
+        if kept < crate::MAX_DIAGNOSTICS || exempt {
+            out.push(e);
+            kept += 1;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
