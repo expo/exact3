@@ -1113,7 +1113,6 @@ dependencies = [
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
- "exact-textflow",
  "serde_json",
  "toml",
 ]

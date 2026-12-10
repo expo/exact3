@@ -40,9 +40,9 @@ fn sample(words: usize, repetitions: usize, wraps: bool) -> (f32, usize, std::ti
 }
 
 #[test]
-fn min_content_shapes_each_word_and_separator_once() {
+fn min_content_shapes_each_word_once() {
     for words in [8, 64] {
-        let passes = |reading: (f32, usize, _)| reading.0 == 2. && reading.1 <= 2 * words;
+        let passes = |reading: (f32, usize, _)| reading.0 == 2. && reading.1 <= words;
         let measured = sample(words, 1, true);
         let seed = sample(words, 2, true);
         eprintln!("{words} words: {measured:?}; repeated shaping: {seed:?}");

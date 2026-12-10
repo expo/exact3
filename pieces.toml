@@ -304,6 +304,7 @@ grow = [
   [84, "Route openKept/takeKept through URLCarrier in ExactTransport, export and alias captured-carrier kept entries, and verify EXLS SHA-256 plan digest prefix in Swift (LLP 1240.002 D3-D4)."],
   [1, "Decode Apple Core products through LINKS.component_decoder() so component/typed-route plans decode without linking component execution on apps/hello (LLP 1243.002 D2)."],
   [45, "Migrate apple/tool overlay compiles from legacy thread-local helpers onto explicit contract::CompileSession calls (P12, LLP 1243.003 D1)."],
+  [38, "Replace exact-textflow dependency in apple/canvas/min_content.rs with exact-text UAX #14 and grapheme boundaries so kernel/ is the sole remaining consumer of exact-textflow."],
 ]
 
 [[piece]]

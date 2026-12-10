@@ -11,14 +11,13 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 captured-archive = []
-canvas-draw = ["exact-core-engine/canvas-draw", "dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-textflow"]
+canvas-draw = ["exact-core-engine/canvas-draw", "dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-text"]
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 gestures = ["dep:exact-motion"]
 tier2-text = ["dep:exact-text-coretext", "dep:exact-text", "dep:exact-layout"]
 tier2-stress-lab = ["tier2-text", "dep:exact-text-typeset"]
 
 [dependencies]
-exact-textflow = { path = "../textflow", optional = true }
 exact-canvas = { path = "../canvas", optional = true }
 exact-engine-carrier = { path = "../engine/carrier", optional = true }
 exact-js-api = { path = "../js/api", optional = true }
