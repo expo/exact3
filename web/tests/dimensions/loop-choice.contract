@@ -1,19 +1,19 @@
-component Root
-  view
+component Root:
+  view:
     Child()
 
-component Child
+component Child:
   state wide = false
   state size = 12
   state tall = false
-  action toggle
-    tall = not tall
-  view
-    column
-      button press=toggle
+  action toggle:
+    tall = !tall
+  view:
+    column:
+      button press=toggle:
         text "Toggle"
       box height=(tall ? "20px" : "10px")
-      for row in [0] key=row
-        column
+      for row in [0] key=row:
+        column:
           box width=size
           box width=(wide ? "60px" : "30px")

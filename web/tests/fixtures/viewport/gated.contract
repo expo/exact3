@@ -1,9 +1,10 @@
-shape Window
-  width: number
-component App
+type Window = {
+  width: number,
+}
+component App:
   resource window = exactViewport() as shape Window
   resource measured = exactViewport() when window.width >= 640 as shape Window
-  view
-    column
+  view:
+    column:
       text `${window.width}` testId="window"
       text `${measured.width}` testId="measured"

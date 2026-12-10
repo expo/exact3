@@ -1,61 +1,61 @@
-component Accessibility
+component Accessibility:
   state count = 0
   state shown = true
   state named = false
   state checked = false
   state secret = ""
-  action increment
+  action increment:
     count = count + 1
-  action toggle
-    shown = not shown
-  action nameIt
+  action toggle:
+    shown = !shown
+  action nameIt:
     named = true
-  action setChecked(on: bool)
+  action setChecked(on: bool):
     checked = on
-  action writeSecret(value)
+  action writeSecret(value):
     secret = value
-  task ticker mount
+  task ticker mount:
     every(1000, toggle)
-  view
-    column
+  view:
+    column:
       text `Count ${count}` aria-live="polite" testId="live-count"
-      column aria-live="assertive" testId="live-container"
+      column aria-live="assertive" testId="live-container":
         text `Nested ${count}`
-      if shown
-        button autofocus press=increment testId="first"
+      if shown:
+        button autofocus press=increment testId="first":
           text "Increment"
       // tabindex: a tap focuses it on iOS too, where a button takes no focus from a touch
-      button press=increment tabindex=0 testId="other"
+      button press=increment tabindex=0 testId="other":
         text "Other"
-      button autofocus=false press=toggle aria-expanded=shown testId="toggle"
+      button autofocus=false press=toggle aria-expanded=shown testId="toggle":
         text "Toggle"
       text "•" aria-hidden=true testId="decoration"
-      button press=increment aria-pressed=shown testId="pressed"
+      button press=increment aria-pressed=shown testId="pressed":
         text "Shown"
-      button press=increment aria-pressed="mixed" testId="mixed"
+      button press=increment aria-pressed="mixed" testId="mixed":
         text "Mixed"
       text "20¢" role="status" aria-label="20 sheckles" testId="labelled"
       // LLP 1080.002 §3: what `tree --ax` must see, and what its findings must catch.
-      button press=increment aria-label=(named ? "Add" : "") testId="unnamed"
+      button press=increment aria-label=(named ? "Add" : "") testId="unnamed":
         image "symbol:compose" width=20 height=20
-      button press=nameIt testId="name-it"
+      button press=nameIt testId="name-it":
         text "Name it"
-      column inert=true testId="inert-box"
-        button press=increment testId="inert-button"
+      column inert=true testId="inert-box":
+        button press=increment testId="inert-button":
           text "Hidden"
-      column role="img" aria-label="Chart" testId="chart"
-        button press=increment testId="chart-button"
+      column role="img" aria-label="Chart" testId="chart":
+        button press=increment testId="chart-button":
           text "Inside"
       text "Section" role="heading" aria-level=2 testId="heading"
       // LLP 1115.000 D12.5: a level with no `role="heading"` is no heading to assistive technology on any host.
       // This line earns `lower-level-without-heading`, which is what it is here to be.
       text "Level only" aria-level=2 testId="level-only"
-      text testId="para"
+      text testId="para":
         text "Read the "
         text "guide" href="https://example.com/" testId="guide"
       input type="checkbox" checked=checked change=setChecked aria-label="Checked" testId="check"
       input type="password" value=secret input=writeSecret aria-label="Secret" testId="secret"
-      list aria-label="Destinations" testId="destinations"
-        for place in ["Orchard", "Harbor", "Meadow"] key=place
-          link href=`#${place}`
+      list aria-label="Destinations" testId="destinations":
+        for place in ["Orchard", "Harbor", "Meadow"] key=place:
+          link href=`#${place}`:
             text place

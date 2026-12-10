@@ -1,7 +1,7 @@
-component App
-  view
+component App:
+  view:
     Child()
-component Child
+component Child:
   derive base = 1
   derive alias0 = base
   derive alias1 = base
@@ -68,8 +68,8 @@ component Child
   derive alias62 = base
   derive alias63 = base
   derive alias64 = base
-  view
-    column
+  view:
+    column:
       text `${alias0}` testId="alias0"
       text `${alias1}` testId="alias1"
       text `${alias2}` testId="alias2"

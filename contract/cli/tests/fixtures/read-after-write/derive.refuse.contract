@@ -1,9 +1,9 @@
-component App
+component App:
   state n = 0
   state m = 0
   derive d = n * 2
-  action go
+  action go:
     n = 1
     m = d
-  view
+  view:
     button "go" press=go testId="go"

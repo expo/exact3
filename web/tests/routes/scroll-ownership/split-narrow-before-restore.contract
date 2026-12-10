@@ -1,37 +1,37 @@
-routes nav
-  tab home "/" render=build
+routes nav:
+  tab home "/" render=build:
     detail "/detail" render=build
     next "/next" render=build
   tab other "/other" render=build
   notfound render=build
-component NarrowRestore
-  action detail
+component NarrowRestore:
+  action detail:
     nav = push(nav, "/detail")
-  action next
+  action next:
     nav = push(nav, "/next")
-  action other
+  action other:
     nav = select(nav, "other")
-  view
-    main navigationKey=`${top(nav).id}` position="relative" min-height=400
-      button press=other testId="other"
+  view:
+    main navigationKey=`${top(nav).id}` position="relative" min-height=400:
+      button press=other testId="other":
         text "Other tab"
       text top(nav).url testId="route"
-      for visit in stack(nav) key=visit.id
-        if visit.name == "home"
-          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list"
-            button press=detail testId="detail"
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list":
+            button press=detail testId="detail":
               text "Open detail"
-            scroll height=160 overflow="auto" testId="list-scroll"
+            scroll height=160 overflow="auto" testId="list-scroll":
               text "List extent" height=900 min-height=900
-        if visit.name == "detail" && top(nav).id == visit.id
-          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail-pane"
-            button press=next testId="next"
+        if visit.name == "detail" && top(nav).id == visit.id:
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail-pane":
+            button press=next testId="next":
               text "Open next"
-            scroll height=160 overflow="auto" testId="detail-scroll"
+            scroll height=160 overflow="auto" testId="detail-scroll":
               text "Detail extent" height=900 min-height=900
-        if visit.name == "next"
-          column navigationKey=`${visit.id}` position="absolute" inset=0
+        if visit.name == "next":
+          column navigationKey=`${visit.id}` position="absolute" inset=0:
             text "Next"
-        if visit.name == "other"
-          column navigationKey=`${visit.id}` position="absolute" inset=0
+        if visit.name == "other":
+          column navigationKey=`${visit.id}` position="absolute" inset=0:
             text "Other"

@@ -1,38 +1,38 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
   notfound
 
-source read() as shape bool
+source read() -> bool:
   url "https://publication.example/read"
 
-component App
+component App:
   state show = true
   state divisor = 0
   resource answer = read() as shape bool
-  action hide
+  action hide:
     show = false
-  action goTo(url: string)
+  action goTo(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=goTo
-      button press=hide testId="recover"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=goTo:
+      button press=hide testId="recover":
         text "Hide"
-      link href="/detail"
+      link href="/detail":
         text "Detail"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column
-            if visit.name == "home" and show and failed(answer)
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column:
+            if visit.name == "home" && show && failed(answer):
               Draft()
               text `${range(1 / divisor).length}`
-            if visit.name == "detail"
+            if visit.name == "detail":
               text "Detail"
 
-component Draft
+component Draft:
   state draft = "uncommitted draft"
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
+  view:
     input value=draft input=edit testId="draft" aria-label="Draft"

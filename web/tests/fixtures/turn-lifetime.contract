@@ -1,29 +1,29 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
   notfound
-component App
+component App:
   state offset = 0
-  action next
+  action next:
     offset = offset + 1
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=next testId="next"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=next testId="next":
         text "Next"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.name == "home"
-              for id in [offset] key=id
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "home":
+              for id in [offset] key=id:
                 Item(id=id)
 
-component Item
-  props
+component Item:
+  props:
     id: number
   derive label = `Row ${id}`
-  view
-    column testId="row"
+  view:
+    column testId="row":
       text label

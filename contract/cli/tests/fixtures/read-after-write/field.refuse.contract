@@ -1,13 +1,14 @@
-shape R
-  a: number
-  b: number
+type R = {
+  a: number,
+  b: number,
+}
 
-component App
+component App:
   state n = 0
   state m = 0
   state r = R(a=0, b=0)
-  action go
+  action go:
     r = R(r, a=1)
     m = r.a
-  view
+  view:
     button "go" press=go testId="go"

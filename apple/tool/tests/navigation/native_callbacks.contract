@@ -1,8 +1,8 @@
-routes nav
-  tab first "/"
+routes nav:
+  tab first "/":
     detail "/detail"
   tab second "/second"
-component App
+component App:
   state callbacks = 0
   state publications = 0
   state divisor = 1
@@ -11,91 +11,91 @@ component App
   state sheetContent = 0
   state queueAlertClosed = false
   state alertActionKey = 0
-  action navigate(url: string)
+  action navigate(url: string):
     nav = url == "/" ? back(nav) : go(nav, url)
     callbacks = callbacks + 1
-  action record
+  action record:
     callbacks = callbacks + 1
-  action fillQueue
+  action fillQueue:
     callbacks = callbacks
-  action closeQueueAlert
+  action closeQueueAlert:
     callbacks = callbacks + 1
     queueAlertClosed = true
-  action replaceAlertAction
+  action replaceAlertAction:
     alertActionKey = alertActionKey + 1
-  action cancel
+  action cancel:
     callbacks = callbacks + 1
     preventDefault()
-  action publish
+  action publish:
     publications = publications + 1
-  action publishSheet
+  action publishSheet:
     sheetContent = sheetContent + 1
-  action abort
+  action abort:
     let denominator = divisor - 1
     callbacks = callbacks + 1
     divisor = 1 / denominator
-  action replaceSheet
+  action replaceSheet:
     sheetKey = sheetKey + 1
-  action armAbort
+  action armAbort:
     closeDivisor = 0
-  action permitClose
+  action permitClose:
     closeDivisor = 1
-  action retryClose
+  action retryClose:
     callbacks = callbacks + 1
     divisor = 1 / closeDivisor
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%" navigate=navigate color="#000000"
-      for e in stack(nav) key=e.id
-        column width="100%"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" navigate=navigate color="#000000":
+      for e in stack(nav) key=e.id:
+        column width="100%":
           text e.name
-      column position="absolute" top=140 left=10
+      column position="absolute" top=140 left=10:
         text `Callbacks: ${callbacks}, publications: ${publications}`
-        link href="/second" aria-label="Navigate Tab" color="#007aff"
+        link href="/second" aria-label="Navigate Tab" color="#007aff":
           text "Navigate Tab"
-        link href="/" aria-label="Navigate Back" color="#007aff"
+        link href="/" aria-label="Navigate Back" color="#007aff":
           text "Navigate Back"
-        button press=record
+        button press=record:
           text "Activate"
-        button press=abort
+        button press=abort:
           text "Abort"
-        button press=publish
+        button press=publish:
           text "Publish step"
-        button press=fillQueue
+        button press=fillQueue:
           text "Fill queue"
-        button press=replaceAlertAction
+        button press=replaceAlertAction:
           text "Replace alert action"
-        button commandfor="sheet" command="show-modal"
+        button commandfor="sheet" command="show-modal":
           text "Show native sheet"
-      dialog id="sheet" aria-label="Native sheet" width=320 height=220 close=record cancel=cancel
-        column width="100%" height="100%"
+      dialog id="sheet" aria-label="Native sheet" width=320 height=220 close=record cancel=cancel:
+        column width="100%" height="100%":
           text `Sheet content: ${sheetContent}`
-          button press=publish width=220 height=44
+          button press=publish width=220 height=44:
             text "Publish outside sheet"
-          button press=publishSheet width=220 height=44
+          button press=publishSheet width=220 height=44:
             text "Publish in sheet"
-          button commandfor="sheet" command="close" width=220 height=44
+          button commandfor="sheet" command="close" width=220 height=44:
             text "Close native sheet"
-      dialog id="aborting-alert" role="alertdialog" aria-label="Aborting alert" close=record
-        button press=abort commandfor="aborting-alert" command="close"
+      dialog id="aborting-alert" role="alertdialog" aria-label="Aborting alert" close=record:
+        button press=abort commandfor="aborting-alert" command="close":
           text "Abort alert action"
-      if !queueAlertClosed
-        dialog id="queue-alert" role="alertdialog" aria-label="Queue alert" close=closeQueueAlert
-          for key in [alertActionKey] key=key
-            button press=record commandfor="queue-alert" command="close"
+      if !queueAlertClosed:
+        dialog id="queue-alert" role="alertdialog" aria-label="Queue alert" close=closeQueueAlert:
+          for key in [alertActionKey] key=key:
+            button press=record commandfor="queue-alert" command="close":
               text "Dismiss queue alert"
-      button commandfor="allowed" command="show-modal"
+      button commandfor="allowed" command="show-modal":
         text "Show allowed sheet"
-      dialog id="allowed" aria-label="Allowed sheet" width=320 height=220
+      dialog id="allowed" aria-label="Allowed sheet" width=320 height=220:
         text "Allowed sheet"
-      for key in [sheetKey] key=key
-        button commandfor="retry-sheet" command="show-modal"
+      for key in [sheetKey] key=key:
+        button commandfor="retry-sheet" command="show-modal":
           text "Show retry sheet"
-        dialog id="retry-sheet" aria-label="Retry sheet" width=320 height=220 close=record cancel=retryClose
+        dialog id="retry-sheet" aria-label="Retry sheet" width=320 height=220 close=record cancel=retryClose:
           text "Retry sheet"
           text `Request mode: ${closeDivisor}`
-          button press=replaceSheet
+          button press=replaceSheet:
             text "Replace request sheet"
-          button press=armAbort
+          button press=armAbort:
             text "Arm request abort"
-          button press=permitClose
+          button press=permitClose:
             text "Permit request"

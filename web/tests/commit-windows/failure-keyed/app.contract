@@ -1,16 +1,16 @@
-source read(key: string) as shape bool
+source read(key: string) -> bool:
   url "https://publication.example/read/{key}"
 
-source extra() as shape bool
+source extra() -> bool:
   url "https://publication.example/extra"
 
-component App
+component App:
   state keys = ["one"]
   state divisor = 0
   resource answer = read(key) for key in keys as shape bool
   resource second = extra() when failed(answer) as shape bool else empty()
-  view
-    column
+  view:
+    column:
       text `${pending(answer)}` testId="pending"
       text `${pending(second)}` testId="second"
       text (failed(answer) ? `${range(1 / divisor).length}` : "Ready")

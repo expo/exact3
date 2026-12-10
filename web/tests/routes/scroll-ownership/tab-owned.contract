@@ -1,24 +1,24 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
-component TabOwned
-  action pick(tab: string)
+component TabOwned:
+  action pick(tab: string):
     nav = select(nav, tab)
-  view
-    main navigationKey=`${top(nav).id}`
-      row role="tablist"
-        button role="tab" aria-controls="panel-home" press=pick("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" press=pick("home") testId="home":
           text "Home"
-        button role="tab" aria-controls="panel-other" press=pick("other") testId="other"
+        button role="tab" aria-controls="panel-other" press=pick("other") testId="other":
           text "Other"
       text top(nav).url testId="route"
-      for tab in nav.tabs key=tab.name
-        column role="tabpanel" id=`panel-${tab.name}`
-          for visit in tab.stack key=visit.id
-            column navigationKey=`${visit.id}`
-              if visit.name == "home"
-                scroll height=160 overflow="auto" testId="tab-scroll"
+      for tab in nav.tabs key=tab.name:
+        column role="tabpanel" id=`panel-${tab.name}`:
+          for visit in tab.stack key=visit.id:
+            column navigationKey=`${visit.id}`:
+              if visit.name == "home":
+                scroll height=160 overflow="auto" testId="tab-scroll":
                   text "Pane extent" height=1200 min-height=1200
-              else
+              else:
                 text "Other tab"
       text "Page extent" height=2400 min-height=2400

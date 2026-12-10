@@ -1,15 +1,15 @@
-component App
+component App:
   state edges = 0
-  action end
+  action end:
     edges = edges + 1
-  action show
+  action show:
     showModal("details")
-  view
-    column
+  view:
+    column:
       text `Ends: ${edges}` testId="edges"
-      list virtualized=true width="100%" height=240 estimated-item-height=48 reachend=end testId="list"
-        for i in range(12) key=i
+      list virtualized=true width="100%" height=240 estimated-item-height=48 reachend=end testId="list":
+        for i in range(12) key=i:
           text `Row ${i}` height=48
       button "Show dialog" press=show
-      dialog id="details"
+      dialog id="details":
         text "Details"

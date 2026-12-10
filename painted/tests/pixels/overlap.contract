@@ -1,5 +1,10 @@
-component Overlap
-  view
-    box width=64 height=44 padding=8 background-color="#f4f1ea"
+component Overlap:
+  view:
+    box width=64 height=44 padding=8 background-color="#f4f1ea":
       box width=40 height=26 background-color="#c0392b" border-radius=10
-      box width=40 height=26 margin-left=24 margin-top=-12 background-color="#2f6f9fb3" border-radius=10
+      box width=40
+        height=26
+        margin-left=24
+        margin-top=-12
+        background-color="#2f6f9fb3"
+        border-radius=10

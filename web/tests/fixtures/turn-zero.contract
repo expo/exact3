@@ -1,6 +1,7 @@
-shape Signed
-  value: number
-component App
+type Signed = {
+  value: number,
+}
+component App:
   state flag = false
   state zero = 0
   derive z = flag ? zero : -zero
@@ -9,11 +10,11 @@ component App
   derive scalarLabel = `${1 / z}`
   derive listLabel = match values.at(0) { case some(n) => `${1 / n}`, case none => "missing" }
   derive recordLabel = `${1 / record.value}`
-  action flip
-    flag = not flag
-  view
-    column
-      button press=flip testId="flip"
+  action flip:
+    flag = !flag
+  view:
+    column:
+      button press=flip testId="flip":
         text "Flip"
       text `${scalarLabel}|${listLabel}|${recordLabel}` testId="sign"
       text `${zero == -zero}` testId="equal"

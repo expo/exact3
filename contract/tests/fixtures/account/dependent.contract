@@ -1,11 +1,13 @@
-shape Account
-  state: string
-  subject: string
-shape Note
-  subject: string
-component App
+type Account = {
+  state: string,
+  subject: string,
+}
+type Note = {
+  subject: string,
+}
+component App:
   state who = ""
-  action pick
+  action pick:
     who = account.subject
   resource account = exactAccount() as shape Account
   resource notes = notesFor(account.subject) as shape Note
@@ -14,8 +16,8 @@ component App
   resource shared = sharedNotes(owner) as shape Note
   resource picked = pickedNotes(who) as shape Note
   resource publicNote = publicNotes() as shape Note
-  view
-    column
+  view:
+    column:
       text notes.subject
       text gated.subject
       text shared.subject

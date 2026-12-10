@@ -1,21 +1,21 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     item "/items/:id"
-component PrivateVisit
+component PrivateVisit:
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action next
+  action next:
     nav = push(nav, "/items/a")
-  action previous
+  action previous:
     nav = go(nav, "/")
-  view
-    column
+  view:
+    column:
       input type="password" input=edit value=draft aria-label="Private draft" testId="private-field"
       text top(nav).url testId="private-url"
-      button press=next testId="private-next"
+      button press=next testId="private-next":
         text "Next"
-      button press=previous testId="private-back"
+      button press=previous testId="private-back":
         text "Back"
-      link href="/items/a" testId="private-link"
+      link href="/items/a" testId="private-link":
         text "Open item"

@@ -1,9 +1,9 @@
-component App
+component App:
   state entered = false
-  action readHover(inside: bool)
+  action readHover(inside: bool):
     entered = inside
-  view
-    column
+  view:
+    column:
       text "Enabled hover" hover=readHover opacity=0.5 width=200 height=32
       text "Blocked hover" hover=readHover pointer-events="none" width=200 height=32
       text "Disabled hover" hover=readHover disabled=true width=200 height=32

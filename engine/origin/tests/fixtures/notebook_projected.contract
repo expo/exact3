@@ -1,27 +1,28 @@
-shape Note
-  id: string
-  title: string
+type Note = {
+  id: string,
+  title: string,
+}
 
-collection notes: Note
+collection notes: Note:
   key id
   order (id desc)
 
-component Notebook
+component Notebook:
   state draft = ""
   state title = ""
-  action typeDraft(v: string)
+  action typeDraft(v: string):
     draft = v
-  action add
+  action add:
     write notes.add(Note(title=draft))
-  action open(n: Note)
+  action open(n: Note):
     title = n.title
-  view
-    column
+  view:
+    column:
       input value=draft input=typeDraft aria-label="New note" testId="draft"
       button "Add note" press=add testId="add"
       text title testId="title"
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
-            button press=open(n) testId=`open-${n.title}`
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            button press=open(n) testId=`open-${n.title}`:
               text n.title

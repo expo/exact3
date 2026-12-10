@@ -1,13 +1,13 @@
 // Unbounded list iteration keeps the termination claim open (`unknown`).
-routes nav
+routes nav:
   home "/"
 
-component OpenObligation
+component OpenObligation:
   state items = [1, 2]
   state ticks = 0
-  action tick
+  action tick:
     ticks = ticks + 1
-  task poll when items.map(n => n).length > 0
+  task poll when items.map(n => n).length > 0:
     every(1000, tick)
-  view
+  view:
     text ticks.toString()

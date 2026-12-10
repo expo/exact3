@@ -1,8 +1,8 @@
-routes nav
+routes nav:
   home "/"
   notfound
 
-component App
+component App:
   state value = "Start"
   state changed = ""
   state edits = 0
@@ -14,53 +14,62 @@ component App
   state mounted = true
   state disabled = false
   state readOnly = false
-  action edit(text: string)
+  action edit(text: string):
     value = text == "Raw" ? "Normalised" : text
     edits = edits + 1
-    if text == "Private Return"
+    if text == "Private Return":
       secure = false
-  action change(text: string)
+  action change(text: string):
     changed = text
     changes = changes + 1
-  action submit
+  action submit:
     submitted = changed
     submits = submits + 1
-  action publish
+  action publish:
     publications = publications + 1
-  action reveal
+  action reveal:
     secure = false
-  action conceal
+  action conceal:
     secure = true
-  action assign
+  action assign:
     value = "Assigned"
-  action remove
+  action remove:
     mounted = false
-  action disable
+  action disable:
     disabled = true
-  action lock
+  action lock:
     readOnly = true
-  view
-    main display="flex" navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for entry in stack(nav) key=entry.id
-        column navigationKey=`${entry.id}` width="100%" height="100%"
-          if mounted
-            input value=value type=(secure ? "password" : "text") input=edit change=change submit=submit disabled=disabled readonly=readOnly aria-label="Edit" autocapitalize="off" autocorrect="off"
+  view:
+    main display="flex" navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` width="100%" height="100%":
+          if mounted:
+            input value=value
+              type=(secure ? "password" : "text")
+              input=edit
+              change=change
+              submit=submit
+              disabled=disabled
+              readonly=readOnly
+              aria-label="Edit"
+              autocapitalize="off"
+              autocorrect="off"
           text `Input: ${value} (${edits})`
           text `Change: ${changed} (${changes})`
           text `Submit: ${submitted}`
           text `Submits: ${submits}`
-          button press=reveal aria-label="Reveal"
+          button press=reveal aria-label="Reveal":
             text "Reveal"
-          button press=conceal aria-label="Conceal"
+          button press=conceal aria-label="Conceal":
             text "Conceal"
-          button press=assign aria-label="Assign"
+          button press=assign aria-label="Assign":
             text "Assign"
-          button press=remove aria-label="Remove"
+          button press=remove aria-label="Remove":
             text "Remove"
-          button press=disable aria-label="Disable"
+          button press=disable aria-label="Disable":
             text "Disable"
-          button press=lock aria-label="Read only"
+          button press=lock aria-label="Read only":
             text "Read only"
-          button press=publish aria-label="Publish"
+          button press=publish aria-label="Publish":
             text "Publish"
           text `Publications: ${publications}`

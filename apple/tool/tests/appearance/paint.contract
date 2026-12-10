@@ -1,39 +1,148 @@
-component App
+component App:
   state scheme = "light"
-  action dark
+  action dark:
     scheme = "dark"
-  view
-    column gap=12 padding=16 color-scheme=scheme
-      row gap=12
+  view:
+    column gap=12 padding=16 color-scheme=scheme:
+      row gap=12:
         view aria-label="Plain" width=100 height=48 background-color="#153f6a"
         view aria-label="Circular" width=100 height=48 background-color="#153f6a" border-radius=12
-        view aria-label="Uniform border" width=100 height=48 box-sizing="border-box" background-color="#153f6a" border-radius=12 border-width=2 border-style="solid" border-color="light-dark(#b04728, #eeb859)"
-      row gap=12
-        view aria-label="Two corners" width=100 height=48 background-color="#153f6a" border-top-left-radius=12 border-bottom-right-radius=12
-        view aria-label="Separator" width=100 height=48 box-sizing="border-box" background-color="#153f6a" border-bottom-width="0.333333px" border-bottom-style="solid" border-color="light-dark(#b04728, #eeb859)"
-        view aria-label="Four colours" width=100 height=48 box-sizing="border-box" background-color="#153f6a" border-width="2px 4px 3px 5px" border-style="solid" border-color="#b04728 #68a159 #2d83a3 #eeb859" border-radius=12
-      row gap=12
-        view aria-label="Unequal radii" width=100 height=48 background-color="#153f6a" border-radius="16px 9px"
-        view aria-label="Scaled radius" width=100 height=48 background-color="#153f6a" border-radius=60
-        scroll aria-label="Clipped content" width=100 height=48 overflow="hidden"
+        view aria-label="Uniform border"
+          width=100
+          height=48
+          box-sizing="border-box"
+          background-color="#153f6a"
+          border-radius=12
+          border-width=2
+          border-style="solid"
+          border-color="light-dark(#b04728, #eeb859)"
+      row gap=12:
+        view aria-label="Two corners"
+          width=100
+          height=48
+          background-color="#153f6a"
+          border-top-left-radius=12
+          border-bottom-right-radius=12
+        view aria-label="Separator"
+          width=100
+          height=48
+          box-sizing="border-box"
+          background-color="#153f6a"
+          border-bottom-width="0.333333px"
+          border-bottom-style="solid"
+          border-color="light-dark(#b04728, #eeb859)"
+        view aria-label="Four colours"
+          width=100
+          height=48
+          box-sizing="border-box"
+          background-color="#153f6a"
+          border-width="2px 4px 3px 5px"
+          border-style="solid"
+          border-color="#b04728 #68a159 #2d83a3 #eeb859"
+          border-radius=12
+      row gap=12:
+        view aria-label="Unequal radii"
+          width=100
+          height=48
+          background-color="#153f6a"
+          border-radius="16px 9px"
+        view aria-label="Scaled radius"
+          width=100
+          height=48
+          background-color="#153f6a"
+          border-radius=60
+        scroll aria-label="Clipped content" width=100 height=48 overflow="hidden":
           view width=130 height=80 background-color="#153f6a"
-      row gap=12
-        view aria-label="Single-colour ring" width=100 height=48 box-sizing="border-box" background-color="#153f6a" border-radius=12 border-width="2px 4px 3px 5px" border-style="solid" border-color="#b04728"
-        view aria-label="Scaled uneven ring" width=100 height=48 box-sizing="border-box" background-color="#153f6a" border-radius=60 border-top-width=20 border-top-style="solid" border-color="#b04728"
-      row gap=12
-        view aria-label="Rounded pill" width=100 height=50 background-color="#153f6a" border-radius=39
-        view aria-label="Bordered rounded pill" width=100 height=50 box-sizing="border-box" background-color="#153f6a" border-radius=39 border-width=2 border-style="solid" border-color="#b04728"
-      row gap=12
-        view aria-label="Short pill" width=120 height=32 background-color="#153f6a" border-radius=999
-        view aria-label="Bordered short pill" width=120 height=32 box-sizing="border-box" background-color="#153f6a" border-radius=999 border-width=2 border-style="solid" border-color="#b04728"
-      row gap=12
+      row gap=12:
+        view aria-label="Single-colour ring"
+          width=100
+          height=48
+          box-sizing="border-box"
+          background-color="#153f6a"
+          border-radius=12
+          border-width="2px 4px 3px 5px"
+          border-style="solid"
+          border-color="#b04728"
+        view aria-label="Scaled uneven ring"
+          width=100
+          height=48
+          box-sizing="border-box"
+          background-color="#153f6a"
+          border-radius=60
+          border-top-width=20
+          border-top-style="solid"
+          border-color="#b04728"
+      row gap=12:
+        view aria-label="Rounded pill"
+          width=100
+          height=50
+          background-color="#153f6a"
+          border-radius=39
+        view aria-label="Bordered rounded pill"
+          width=100
+          height=50
+          box-sizing="border-box"
+          background-color="#153f6a"
+          border-radius=39
+          border-width=2
+          border-style="solid"
+          border-color="#b04728"
+      row gap=12:
+        view aria-label="Short pill"
+          width=120
+          height=32
+          background-color="#153f6a"
+          border-radius=999
+        view aria-label="Bordered short pill"
+          width=120
+          height=32
+          box-sizing="border-box"
+          background-color="#153f6a"
+          border-radius=999
+          border-width=2
+          border-style="solid"
+          border-color="#b04728"
+      row gap=12:
         view aria-label="Circle" width=44 height=44 background-color="#153f6a" border-radius=22
-        view aria-label="Bordered circle" width=44 height=44 box-sizing="border-box" background-color="#153f6a" border-radius=22 border-width=2 border-style="solid" border-color="#b04728"
-        view aria-label="Scaled circle" width=44 height=44 background-color="#153f6a" border-radius=9999
-        view aria-label="Bordered scaled circle" width=44 height=44 box-sizing="border-box" background-color="#153f6a" border-radius=9999 border-width=2 border-style="solid" border-color="#b04728"
-      row gap=8
-        for index in [0, 1, 2, 3, 4, 5, 6, 7] key=index
-          view aria-label=`Repeated separator ${index}` width=32 height=18 box-sizing="border-box" border-bottom-width=1 border-bottom-style="solid" border-color="#b04728"
-      view aria-label="Overlapping square bands" width=100 height=10 box-sizing="border-box" background-color="#153f6a" border-width="8px 0" border-style="solid" border-color="#b04728"
-      button press=dark
+        view aria-label="Bordered circle"
+          width=44
+          height=44
+          box-sizing="border-box"
+          background-color="#153f6a"
+          border-radius=22
+          border-width=2
+          border-style="solid"
+          border-color="#b04728"
+        view aria-label="Scaled circle"
+          width=44
+          height=44
+          background-color="#153f6a"
+          border-radius=9999
+        view aria-label="Bordered scaled circle"
+          width=44
+          height=44
+          box-sizing="border-box"
+          background-color="#153f6a"
+          border-radius=9999
+          border-width=2
+          border-style="solid"
+          border-color="#b04728"
+      row gap=8:
+        for index in [0, 1, 2, 3, 4, 5, 6, 7] key=index:
+          view aria-label=`Repeated separator ${index}`
+            width=32
+            height=18
+            box-sizing="border-box"
+            border-bottom-width=1
+            border-bottom-style="solid"
+            border-color="#b04728"
+      view aria-label="Overlapping square bands"
+        width=100
+        height=10
+        box-sizing="border-box"
+        background-color="#153f6a"
+        border-width="8px 0"
+        border-style="solid"
+        border-color="#b04728"
+      button press=dark:
         text "Dark paint"

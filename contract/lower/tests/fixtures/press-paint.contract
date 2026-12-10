@@ -4,21 +4,21 @@
 // active background-color and color (which its text
 // inherits, as `color` is, unless a text writes its own), with a press
 // scale beside them; a bound value follows its state.
-component PressPaint
+component PressPaint:
   state presses = 0
-  action press
+  action press:
     presses = presses + 1
-  view
-    column testId="root" padding=40 gap=24 background-color="#ffffff" height=900 box-sizing="border-box"
+  view:
+    column testId="root" padding=40 gap=24 background-color="#ffffff" height=900 box-sizing="border-box":
       text `${presses} presses` testId="count"
-      view press=press -exact-press-opacity=0.5 testId="painted" width=240 height=80 background-color="#2563eb" color="#ffffff" border-radius=12 padding=12 box-sizing="border-box" gap=4 role="button"
-        :active
+      view press=press -exact-press-opacity=0.5 testId="painted" width=240 height=80 background-color="#2563eb" color="#ffffff" border-radius=12 padding=12 box-sizing="border-box" gap=4 role="button":
+        :active:
           background-color="#1d4ed8"
           color="#fde047"
         text "Inherits the press colour" testId="inherits"
         text "Keeps its own" color="#bbf7d0" testId="keeps"
-      button press=press
-        :active
+      button press=press:
+        :active:
           scale=0.9
         -exact-press-opacity=(presses % 2 == 0 ? 0.4 : 0.8) testId="both" width=200 height=60 background-color="#16a34a" border-width=0 border-radius=12
         text "Scale and dim" color="#ffffff"

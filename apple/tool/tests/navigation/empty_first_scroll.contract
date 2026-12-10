@@ -1,17 +1,18 @@
-routes nav
+routes nav:
   home "/"
-shape Opening
-  label: string
-source opening() as shape Opening
+type Opening = {
+  label: string,
+}
+source opening() -> Opening:
   url "http://127.0.0.1:1/opening"
-component App
+component App:
   resource opening = opening() as shape Opening else empty()
-  action navigate(url: string)
+  action navigate(url: string):
     nav = go(nav, url)
-  view
-    main color="#17212b" display="flex" flex-direction="column" navigationKey=`${top(nav).id}` navigationBack="back" navigate=navigate viewport-fit="auto" width="100%" height="100%"
-      column navigationKey=`${top(nav).id}` navigationScroll="body" flex=1 min-height=0
-        if !pending(opening)
-          scroll id="body" flex=1 min-height=0 aria-label="Document body"
-            column height=600
+  view:
+    main color="#17212b" display="flex" flex-direction="column" navigationKey=`${top(nav).id}` navigationBack="back" navigate=navigate viewport-fit="auto" width="100%" height="100%":
+      column navigationKey=`${top(nav).id}` navigationScroll="body" flex=1 min-height=0:
+        if !pending(opening):
+          scroll id="body" flex=1 min-height=0 aria-label="Document body":
+            column height=600:
               text opening.label

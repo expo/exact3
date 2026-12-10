@@ -1,5 +1,5 @@
-component App
-  view
-    view width=120 height=40 padding=4 object-fit="contain" -exact-tint-color="#123456" box-shadow="2px 3px 4px red" background-color="light-dark(#123456, #abcdef)" border-top-right-radius="25%"
+component App:
+  view:
+    view width=120 height=40 padding=4 object-fit="contain" -exact-tint-color="#123456" box-shadow="2px 3px 4px red" background-color="light-dark(#123456, #abcdef)" border-top-right-radius="25%":
       view width="0.875em" height=4 background-color="Canvas" border-bottom-left-radius="0.25em"
       text "still" font-style="italic" font-variant-numeric="tabular-nums" line-height="24px"

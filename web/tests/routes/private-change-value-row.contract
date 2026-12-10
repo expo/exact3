@@ -1,29 +1,29 @@
-routes nav
+routes nav:
   home "/"
   detail "/detail"
   notfound render=build
-component App
+component App:
   state draft = "initial"
   state carried = "unset"
-  action carry(value: string)
+  action carry(value: string):
     carried = value
-  action depart
+  action depart:
     nav = push(nav, "/detail")
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "detail"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "detail":
         text "Detail" testId="detail"
-      else
-        column
-          column change=carry
+      else:
+        column:
+          column change=carry:
             input type="password" aria-label="Password" testId="password"
           text carried testId="carried"
-          list listStyle="none" testId="list"
-            for i in range(carried == "unset" || carried == "missing" ? 0 : 1) key=carried
-              row height=80 testId="row"
-                button press=depart testId="inside"
+          list listStyle="none" testId="list":
+            for i in range(carried == "unset" || carried == "missing" ? 0 : 1) key=carried:
+              row height=80 testId="row":
+                button press=depart testId="inside":
                   text "Open detail"
-                scroll height=44 width=100 overflow-x="auto" testId="strip"
+                scroll height=44 width=100 overflow-x="auto" testId="strip":
                   view width=360 min-width=360 height=16

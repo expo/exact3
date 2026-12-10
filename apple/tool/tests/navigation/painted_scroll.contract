@@ -1,20 +1,20 @@
-routes nav
+routes nav:
   home "/"
-component App
+component App:
   state taps = 0
-  action press
+  action press:
     taps = taps + 1
-  view
-    main width="100%" height="100%" position="relative" background-color="#fdc344"
-      scroll width=320 height=180
-        column width=320 height=450 position="relative" navigationBack="back"
-          for e in stack(nav) key=e.id
-            column width=320 height=450 navigationKey=`${e.id}` navigationBar="none"
-              row
-                button width=150 height=44 press=press
+  view:
+    main width="100%" height="100%" position="relative" background-color="#fdc344":
+      scroll width=320 height=180:
+        column width=320 height=450 position="relative" navigationBack="back":
+          for e in stack(nav) key=e.id:
+            column width=320 height=450 navigationKey=`${e.id}` navigationBar="none":
+              row:
+                button width=150 height=44 press=press:
                   text "Clipped"
-                button width=150 height=44 press=press
+                button width=150 height=44 press=press:
                   text "Behind"
               text `${taps}`
-      button position="absolute" left=150 top=0 width=150 height=44 press=press
+      button position="absolute" left=150 top=0 width=150 height=44 press=press:
         text "Overlap"

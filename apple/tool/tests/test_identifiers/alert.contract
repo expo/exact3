@@ -1,12 +1,15 @@
-component App
+component App:
   state finished = false
-  action finishAlert
+  action finishAlert:
     finished = true
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       button "Open native alert" commandfor="native-alert" command="show-modal" width=220 height=44
-      if finished
+      if finished:
         text "Native alert action ran"
-      dialog id="native-alert" role="alertdialog" aria-label="Fixture alert"
+      dialog id="native-alert" role="alertdialog" aria-label="Fixture alert":
         text "A native action"
-        button "Finish work" press=finishAlert commandfor="native-alert" command="close" testId="finish-native-alert"
+        button "Finish work" press=finishAlert
+          commandfor="native-alert"
+          command="close"
+          testId="finish-native-alert"

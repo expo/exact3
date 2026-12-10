@@ -1,25 +1,25 @@
-component App
+component App:
   state showing = true
   state log = ""
   state hot = false
-  action reveal
+  action reveal:
     showing = false
     showModal("dialog")
-  action recordFocus
+  action recordFocus:
     log = log + "F"
-  action recordBlur
+  action recordBlur:
     log = log + "B"
-  action hoverChanged(over: bool)
+  action hoverChanged(over: bool):
     hot = over
-  view
-    column
-      button press=reveal testId="reveal"
+  view:
+    column:
+      button press=reveal testId="reveal":
         text "Reveal"
-      button hover=hoverChanged testId="hover-target"
+      button hover=hoverChanged testId="hover-target":
         text "Hover target"
       text `${hot}` testId="hover"
       text log testId="log"
-      dialog id="dialog" testId="dialog"
-        if showing
-          button focus=recordFocus blur=recordBlur autofocus=true testId="child"
+      dialog id="dialog" testId="dialog":
+        if showing:
+          button focus=recordFocus blur=recordBlur autofocus=true testId="child":
             text "Focused child"

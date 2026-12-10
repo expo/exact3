@@ -1,15 +1,15 @@
-component Timers
+component Timers:
   state order = ""
   state label = "Waiting"
-  action earlier
+  action earlier:
     order = order + "a"
-  action later
+  action later:
     label = order == "a" ? "Ready" : ""
-  action idle
+  action idle:
     order = order
-  task second mount
+  task second mount:
     after(20, later)
-  task first mount
+  task first mount:
     after(10, earlier)
-  view
+  view:
     button press=idle aria-label=label testId="control" width=80 height=44

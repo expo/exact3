@@ -1,9 +1,10 @@
-shape Field
-  section: number
-  id: number
-  label: string
-  on: bool
-component App
+type Field = {
+  section: number,
+  id: number,
+  label: string,
+  on: bool,
+}
+component App:
   state fields = [
     Field(section=0, id=0, label="Field 0-0", on=true),
     Field(section=0, id=1, label="Field 0-1", on=true),
@@ -158,14 +159,14 @@ component App
     Field(section=18, id=150, label="Field 18-6", on=true),
     Field(section=18, id=151, label="Field 18-7", on=true)
   ]
-  action editField(value: string)
+  action editField(value: string):
     fields = fields.map(f => f.id % 1000 == 0 ? Field(section=f.section, id=f.id, label=value, on=f.on) : f)
-  action toggle
+  action toggle:
     fields = fields.map(f => f.id % 1000 == 0 ? Field(section=f.section, id=f.id, label=f.label, on=!f.on) : f)
-  action rekey
+  action rekey:
     fields = fields.map(f => Field(section=f.section, id=f.id + 1000, label=f.label, on=f.on))
-  view
-    column
+  view:
+    column:
       input input=editField testId="field" aria-label="Field"
       button "toggle" press=toggle testId="toggle"
       button "rekey" press=rekey testId="rekey"
@@ -188,19 +189,19 @@ component App
       Section(fields=fields, section=16, name="16")
       Section(fields=fields, section=17, name="17")
       Section(fields=fields, section=18, name="18")
-component Section
-  props
+component Section:
+  props:
     fields: Field[]
     section: number
     name: string
   state draft = ""
-  derive picked = fields.filter(f => f.section == section and f.on and f.label.length > 2)
+  derive picked = fields.filter(f => f.section == section && f.on && f.label.length > 2)
   derive labels = picked.map(f => f.label).join(", ")
   derive count = picked.length
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
-    column
+  view:
+    column:
       input value=draft input=edit testId=`edit${name}` aria-label=`Edit ${name}`
       text `${draft}`
       text `${labels}: ${count}`
@@ -215,5 +216,5 @@ component Section
       text `${labels}: ${count}`
       text `${labels}: ${count}`
       text `${labels}: ${count}`
-      for field in picked key=field.id
+      for field in picked key=field.id:
         text `${field.label} ${labels}`

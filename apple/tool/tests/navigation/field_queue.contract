@@ -1,7 +1,7 @@
-routes nav
+routes nav:
   tab home "/"
 
-component App
+component App:
   state value = "hello"
   state order = ""
   state ticking = false
@@ -9,59 +9,59 @@ component App
   state fills = 0
   state locked = false
   derive rows = [1, 2, 3, 4, 5, 6, 7, 8]
-  action assign
+  action assign:
     value = "Assigned"
-  action accent
+  action accent:
     value = value == "é" ? "é" : "é"
-  action arm
+  action arm:
     ticking = true
-  action armLive
+  action armLive:
     liveClock = true
-  action idle
+  action idle:
     fills = fills + 1
-  action lock
+  action lock:
     locked = true
-  action edit(v: string)
-    if v != "ignored"
+  action edit(v: string):
+    if v != "ignored":
       value = v
       order = order == "" ? "Edit" : order + ", edit"
-  action quiet
+  action quiet:
     order = order
-  action cancel
+  action cancel:
     value = "CANCEL"
     order = order == "" ? "Clock" : order + ", clock"
     ticking = false
     liveClock = false
-  task interrupt when ticking
+  task interrupt when ticking:
     after(30000, cancel)
-  task quietWake when liveClock
+  task quietWake when liveClock:
     after(80, quiet)
-  task realWake when liveClock
+  task realWake when liveClock:
     after(350, cancel)
-  view
-    main display="flex" navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}` navigationBar="auto" width="100%" height="100%"
-            header
+  view:
+    main display="flex" navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}` navigationBar="auto" width="100%" height="100%":
+            header:
               h1 "Queue"
-            button press=arm
+            button press=arm:
               text "Arm clock"
-            button press=armLive
+            button press=armLive:
               text "Arm live clock"
-            button press=assign
+            button press=assign:
               text "Assign"
-            button press=accent
+            button press=accent:
               text "Publish accent"
-            button press=lock
+            button press=lock:
               text "Disable editor"
-            button press=idle aria-label="Fill queue"
+            button press=idle aria-label="Fill queue":
               text "Fill queue"
             text `Fills: ${fills}` width=160
             text `Model: ${value}`
             text `Order: ${order}`
             input value=value input=edit disabled=locked aria-label="Edit"
             input value=value aria-label="Mirror"
-            list virtualized=true height="22%" width="100%" estimated-item-height=44
-              for row in rows key=row
+            list virtualized=true height="22%" width="100%" estimated-item-height=44:
+              for row in rows key=row:
                 text `Row ${row}` height=44

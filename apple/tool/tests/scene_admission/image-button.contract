@@ -1,9 +1,9 @@
-component App
+component App:
   state opened = false
-  action openPicture
+  action openPicture:
     opened = true
-  view
-    column
-      button press=openPicture aria-label="Picture control" display="block" padding=0 border-width=0 border-radius=12
+  view:
+    column:
+      button press=openPicture aria-label="Picture control" display="block" padding=0 border-width=0 border-radius=12:
         image "symbol:sf/star.fill" display="block" width=64 height=64 alt=""
       text `Opened: ${opened}`

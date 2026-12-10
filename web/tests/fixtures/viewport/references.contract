@@ -1,30 +1,31 @@
-shape Window
-  width: number
-component App
+type Window = {
+  width: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
-  view
-    column
-      link href="#branch" testId="fragment"
+  view:
+    column:
+      link href="#branch" testId="fragment":
         text "Jump"
-      if viewport.width >= 640
-        column id="branch" testId="branch"
+      if viewport.width >= 640:
+        column id="branch" testId="branch":
           input id="field" aria-label="Field"
           text "Title" id="title"
           text "Description" id="description"
           view aria-labelledby="title" aria-describedby="description" testId="references"
-          dialog role="alertdialog" testId="alert"
+          dialog role="alertdialog" testId="alert":
             text "Alert title"
             text "Alert message"
-            button
+            button:
               text "Cancel"
-          svg width=40 height=20
-            defs
-              linearGradient id="paint"
+          svg width=40 height=20:
+            defs:
+              linearGradient id="paint":
                 stop offset="0%" stop-color="red"
                 stop offset="100%" stop-color="blue"
             rect x=0 y=0 width=40 height=20 fill="url(#paint)" testId="painted"
-          for item in ["a", "b"] key=item
-            column
-              button aria-controls="row-target" testId=`row-control-${item}`
+          for item in ["a", "b"] key=item:
+            column:
+              button aria-controls="row-target" testId=`row-control-${item}`:
                 text "Show"
               text item id="row-target" testId=`row-target-${item}`

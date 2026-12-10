@@ -1,9 +1,10 @@
-shape Field
-  section: number
-  id: number
-  label: string
-  on: bool
-component App
+type Field = {
+  section: number,
+  id: number,
+  label: string,
+  on: bool,
+}
+component App:
   state fields = [
     Field(section=0, id=0, label="Field 0-0", on=true),
     Field(section=0, id=1, label="Field 0-1", on=true),
@@ -159,131 +160,131 @@ component App
     Field(section=18, id=151, label="Field 18-7", on=true)
   ]
   state draft0 = ""
-  derive picked0 = fields.filter(f => f.section == 0 and f.on and f.label.length > 2)
+  derive picked0 = fields.filter(f => f.section == 0 && f.on && f.label.length > 2)
   derive labels0 = picked0.map(f => f.label).join(", ")
   derive count0 = picked0.length
-  action edit0(value: string)
+  action edit0(value: string):
     draft0 = value
   state draft1 = ""
-  derive picked1 = fields.filter(f => f.section == 1 and f.on and f.label.length > 2)
+  derive picked1 = fields.filter(f => f.section == 1 && f.on && f.label.length > 2)
   derive labels1 = picked1.map(f => f.label).join(", ")
   derive count1 = picked1.length
-  action edit1(value: string)
+  action edit1(value: string):
     draft1 = value
   state draft2 = ""
-  derive picked2 = fields.filter(f => f.section == 2 and f.on and f.label.length > 2)
+  derive picked2 = fields.filter(f => f.section == 2 && f.on && f.label.length > 2)
   derive labels2 = picked2.map(f => f.label).join(", ")
   derive count2 = picked2.length
-  action edit2(value: string)
+  action edit2(value: string):
     draft2 = value
   state draft3 = ""
-  derive picked3 = fields.filter(f => f.section == 3 and f.on and f.label.length > 2)
+  derive picked3 = fields.filter(f => f.section == 3 && f.on && f.label.length > 2)
   derive labels3 = picked3.map(f => f.label).join(", ")
   derive count3 = picked3.length
-  action edit3(value: string)
+  action edit3(value: string):
     draft3 = value
   state draft4 = ""
-  derive picked4 = fields.filter(f => f.section == 4 and f.on and f.label.length > 2)
+  derive picked4 = fields.filter(f => f.section == 4 && f.on && f.label.length > 2)
   derive labels4 = picked4.map(f => f.label).join(", ")
   derive count4 = picked4.length
-  action edit4(value: string)
+  action edit4(value: string):
     draft4 = value
   state draft5 = ""
-  derive picked5 = fields.filter(f => f.section == 5 and f.on and f.label.length > 2)
+  derive picked5 = fields.filter(f => f.section == 5 && f.on && f.label.length > 2)
   derive labels5 = picked5.map(f => f.label).join(", ")
   derive count5 = picked5.length
-  action edit5(value: string)
+  action edit5(value: string):
     draft5 = value
   state draft6 = ""
-  derive picked6 = fields.filter(f => f.section == 6 and f.on and f.label.length > 2)
+  derive picked6 = fields.filter(f => f.section == 6 && f.on && f.label.length > 2)
   derive labels6 = picked6.map(f => f.label).join(", ")
   derive count6 = picked6.length
-  action edit6(value: string)
+  action edit6(value: string):
     draft6 = value
   state draft7 = ""
-  derive picked7 = fields.filter(f => f.section == 7 and f.on and f.label.length > 2)
+  derive picked7 = fields.filter(f => f.section == 7 && f.on && f.label.length > 2)
   derive labels7 = picked7.map(f => f.label).join(", ")
   derive count7 = picked7.length
-  action edit7(value: string)
+  action edit7(value: string):
     draft7 = value
   state draft8 = ""
-  derive picked8 = fields.filter(f => f.section == 8 and f.on and f.label.length > 2)
+  derive picked8 = fields.filter(f => f.section == 8 && f.on && f.label.length > 2)
   derive labels8 = picked8.map(f => f.label).join(", ")
   derive count8 = picked8.length
-  action edit8(value: string)
+  action edit8(value: string):
     draft8 = value
   state draft9 = ""
-  derive picked9 = fields.filter(f => f.section == 9 and f.on and f.label.length > 2)
+  derive picked9 = fields.filter(f => f.section == 9 && f.on && f.label.length > 2)
   derive labels9 = picked9.map(f => f.label).join(", ")
   derive count9 = picked9.length
-  action edit9(value: string)
+  action edit9(value: string):
     draft9 = value
   state draft10 = ""
-  derive picked10 = fields.filter(f => f.section == 10 and f.on and f.label.length > 2)
+  derive picked10 = fields.filter(f => f.section == 10 && f.on && f.label.length > 2)
   derive labels10 = picked10.map(f => f.label).join(", ")
   derive count10 = picked10.length
-  action edit10(value: string)
+  action edit10(value: string):
     draft10 = value
   state draft11 = ""
-  derive picked11 = fields.filter(f => f.section == 11 and f.on and f.label.length > 2)
+  derive picked11 = fields.filter(f => f.section == 11 && f.on && f.label.length > 2)
   derive labels11 = picked11.map(f => f.label).join(", ")
   derive count11 = picked11.length
-  action edit11(value: string)
+  action edit11(value: string):
     draft11 = value
   state draft12 = ""
-  derive picked12 = fields.filter(f => f.section == 12 and f.on and f.label.length > 2)
+  derive picked12 = fields.filter(f => f.section == 12 && f.on && f.label.length > 2)
   derive labels12 = picked12.map(f => f.label).join(", ")
   derive count12 = picked12.length
-  action edit12(value: string)
+  action edit12(value: string):
     draft12 = value
   state draft13 = ""
-  derive picked13 = fields.filter(f => f.section == 13 and f.on and f.label.length > 2)
+  derive picked13 = fields.filter(f => f.section == 13 && f.on && f.label.length > 2)
   derive labels13 = picked13.map(f => f.label).join(", ")
   derive count13 = picked13.length
-  action edit13(value: string)
+  action edit13(value: string):
     draft13 = value
   state draft14 = ""
-  derive picked14 = fields.filter(f => f.section == 14 and f.on and f.label.length > 2)
+  derive picked14 = fields.filter(f => f.section == 14 && f.on && f.label.length > 2)
   derive labels14 = picked14.map(f => f.label).join(", ")
   derive count14 = picked14.length
-  action edit14(value: string)
+  action edit14(value: string):
     draft14 = value
   state draft15 = ""
-  derive picked15 = fields.filter(f => f.section == 15 and f.on and f.label.length > 2)
+  derive picked15 = fields.filter(f => f.section == 15 && f.on && f.label.length > 2)
   derive labels15 = picked15.map(f => f.label).join(", ")
   derive count15 = picked15.length
-  action edit15(value: string)
+  action edit15(value: string):
     draft15 = value
   state draft16 = ""
-  derive picked16 = fields.filter(f => f.section == 16 and f.on and f.label.length > 2)
+  derive picked16 = fields.filter(f => f.section == 16 && f.on && f.label.length > 2)
   derive labels16 = picked16.map(f => f.label).join(", ")
   derive count16 = picked16.length
-  action edit16(value: string)
+  action edit16(value: string):
     draft16 = value
   state draft17 = ""
-  derive picked17 = fields.filter(f => f.section == 17 and f.on and f.label.length > 2)
+  derive picked17 = fields.filter(f => f.section == 17 && f.on && f.label.length > 2)
   derive labels17 = picked17.map(f => f.label).join(", ")
   derive count17 = picked17.length
-  action edit17(value: string)
+  action edit17(value: string):
     draft17 = value
   state draft18 = ""
-  derive picked18 = fields.filter(f => f.section == 18 and f.on and f.label.length > 2)
+  derive picked18 = fields.filter(f => f.section == 18 && f.on && f.label.length > 2)
   derive labels18 = picked18.map(f => f.label).join(", ")
   derive count18 = picked18.length
-  action edit18(value: string)
+  action edit18(value: string):
     draft18 = value
-  action editField(value: string)
+  action editField(value: string):
     fields = fields.map(f => f.id % 1000 == 0 ? Field(section=f.section, id=f.id, label=value, on=f.on) : f)
-  action toggle
+  action toggle:
     fields = fields.map(f => f.id % 1000 == 0 ? Field(section=f.section, id=f.id, label=f.label, on=!f.on) : f)
-  action rekey
+  action rekey:
     fields = fields.map(f => Field(section=f.section, id=f.id + 1000, label=f.label, on=f.on))
-  view
-    column
+  view:
+    column:
       input input=editField testId="field" aria-label="Field"
       button "toggle" press=toggle testId="toggle"
       button "rekey" press=rekey testId="rekey"
-      column
+      column:
         input value=draft0 input=edit0 testId="edit0" aria-label="Edit 0"
         text `${draft0}`
         text `${labels0}: ${count0}`
@@ -298,9 +299,9 @@ component App
         text `${labels0}: ${count0}`
         text `${labels0}: ${count0}`
         text `${labels0}: ${count0}`
-        for field in picked0 key=field.id
+        for field in picked0 key=field.id:
           text `${field.label} ${labels0}`
-      column
+      column:
         input value=draft1 input=edit1 testId="edit1" aria-label="Edit 1"
         text `${draft1}`
         text `${labels1}: ${count1}`
@@ -315,9 +316,9 @@ component App
         text `${labels1}: ${count1}`
         text `${labels1}: ${count1}`
         text `${labels1}: ${count1}`
-        for field in picked1 key=field.id
+        for field in picked1 key=field.id:
           text `${field.label} ${labels1}`
-      column
+      column:
         input value=draft2 input=edit2 testId="edit2" aria-label="Edit 2"
         text `${draft2}`
         text `${labels2}: ${count2}`
@@ -332,9 +333,9 @@ component App
         text `${labels2}: ${count2}`
         text `${labels2}: ${count2}`
         text `${labels2}: ${count2}`
-        for field in picked2 key=field.id
+        for field in picked2 key=field.id:
           text `${field.label} ${labels2}`
-      column
+      column:
         input value=draft3 input=edit3 testId="edit3" aria-label="Edit 3"
         text `${draft3}`
         text `${labels3}: ${count3}`
@@ -349,9 +350,9 @@ component App
         text `${labels3}: ${count3}`
         text `${labels3}: ${count3}`
         text `${labels3}: ${count3}`
-        for field in picked3 key=field.id
+        for field in picked3 key=field.id:
           text `${field.label} ${labels3}`
-      column
+      column:
         input value=draft4 input=edit4 testId="edit4" aria-label="Edit 4"
         text `${draft4}`
         text `${labels4}: ${count4}`
@@ -366,9 +367,9 @@ component App
         text `${labels4}: ${count4}`
         text `${labels4}: ${count4}`
         text `${labels4}: ${count4}`
-        for field in picked4 key=field.id
+        for field in picked4 key=field.id:
           text `${field.label} ${labels4}`
-      column
+      column:
         input value=draft5 input=edit5 testId="edit5" aria-label="Edit 5"
         text `${draft5}`
         text `${labels5}: ${count5}`
@@ -383,9 +384,9 @@ component App
         text `${labels5}: ${count5}`
         text `${labels5}: ${count5}`
         text `${labels5}: ${count5}`
-        for field in picked5 key=field.id
+        for field in picked5 key=field.id:
           text `${field.label} ${labels5}`
-      column
+      column:
         input value=draft6 input=edit6 testId="edit6" aria-label="Edit 6"
         text `${draft6}`
         text `${labels6}: ${count6}`
@@ -400,9 +401,9 @@ component App
         text `${labels6}: ${count6}`
         text `${labels6}: ${count6}`
         text `${labels6}: ${count6}`
-        for field in picked6 key=field.id
+        for field in picked6 key=field.id:
           text `${field.label} ${labels6}`
-      column
+      column:
         input value=draft7 input=edit7 testId="edit7" aria-label="Edit 7"
         text `${draft7}`
         text `${labels7}: ${count7}`
@@ -417,9 +418,9 @@ component App
         text `${labels7}: ${count7}`
         text `${labels7}: ${count7}`
         text `${labels7}: ${count7}`
-        for field in picked7 key=field.id
+        for field in picked7 key=field.id:
           text `${field.label} ${labels7}`
-      column
+      column:
         input value=draft8 input=edit8 testId="edit8" aria-label="Edit 8"
         text `${draft8}`
         text `${labels8}: ${count8}`
@@ -434,9 +435,9 @@ component App
         text `${labels8}: ${count8}`
         text `${labels8}: ${count8}`
         text `${labels8}: ${count8}`
-        for field in picked8 key=field.id
+        for field in picked8 key=field.id:
           text `${field.label} ${labels8}`
-      column
+      column:
         input value=draft9 input=edit9 testId="edit9" aria-label="Edit 9"
         text `${draft9}`
         text `${labels9}: ${count9}`
@@ -451,9 +452,9 @@ component App
         text `${labels9}: ${count9}`
         text `${labels9}: ${count9}`
         text `${labels9}: ${count9}`
-        for field in picked9 key=field.id
+        for field in picked9 key=field.id:
           text `${field.label} ${labels9}`
-      column
+      column:
         input value=draft10 input=edit10 testId="edit10" aria-label="Edit 10"
         text `${draft10}`
         text `${labels10}: ${count10}`
@@ -468,9 +469,9 @@ component App
         text `${labels10}: ${count10}`
         text `${labels10}: ${count10}`
         text `${labels10}: ${count10}`
-        for field in picked10 key=field.id
+        for field in picked10 key=field.id:
           text `${field.label} ${labels10}`
-      column
+      column:
         input value=draft11 input=edit11 testId="edit11" aria-label="Edit 11"
         text `${draft11}`
         text `${labels11}: ${count11}`
@@ -485,9 +486,9 @@ component App
         text `${labels11}: ${count11}`
         text `${labels11}: ${count11}`
         text `${labels11}: ${count11}`
-        for field in picked11 key=field.id
+        for field in picked11 key=field.id:
           text `${field.label} ${labels11}`
-      column
+      column:
         input value=draft12 input=edit12 testId="edit12" aria-label="Edit 12"
         text `${draft12}`
         text `${labels12}: ${count12}`
@@ -502,9 +503,9 @@ component App
         text `${labels12}: ${count12}`
         text `${labels12}: ${count12}`
         text `${labels12}: ${count12}`
-        for field in picked12 key=field.id
+        for field in picked12 key=field.id:
           text `${field.label} ${labels12}`
-      column
+      column:
         input value=draft13 input=edit13 testId="edit13" aria-label="Edit 13"
         text `${draft13}`
         text `${labels13}: ${count13}`
@@ -519,9 +520,9 @@ component App
         text `${labels13}: ${count13}`
         text `${labels13}: ${count13}`
         text `${labels13}: ${count13}`
-        for field in picked13 key=field.id
+        for field in picked13 key=field.id:
           text `${field.label} ${labels13}`
-      column
+      column:
         input value=draft14 input=edit14 testId="edit14" aria-label="Edit 14"
         text `${draft14}`
         text `${labels14}: ${count14}`
@@ -536,9 +537,9 @@ component App
         text `${labels14}: ${count14}`
         text `${labels14}: ${count14}`
         text `${labels14}: ${count14}`
-        for field in picked14 key=field.id
+        for field in picked14 key=field.id:
           text `${field.label} ${labels14}`
-      column
+      column:
         input value=draft15 input=edit15 testId="edit15" aria-label="Edit 15"
         text `${draft15}`
         text `${labels15}: ${count15}`
@@ -553,9 +554,9 @@ component App
         text `${labels15}: ${count15}`
         text `${labels15}: ${count15}`
         text `${labels15}: ${count15}`
-        for field in picked15 key=field.id
+        for field in picked15 key=field.id:
           text `${field.label} ${labels15}`
-      column
+      column:
         input value=draft16 input=edit16 testId="edit16" aria-label="Edit 16"
         text `${draft16}`
         text `${labels16}: ${count16}`
@@ -570,9 +571,9 @@ component App
         text `${labels16}: ${count16}`
         text `${labels16}: ${count16}`
         text `${labels16}: ${count16}`
-        for field in picked16 key=field.id
+        for field in picked16 key=field.id:
           text `${field.label} ${labels16}`
-      column
+      column:
         input value=draft17 input=edit17 testId="edit17" aria-label="Edit 17"
         text `${draft17}`
         text `${labels17}: ${count17}`
@@ -587,9 +588,9 @@ component App
         text `${labels17}: ${count17}`
         text `${labels17}: ${count17}`
         text `${labels17}: ${count17}`
-        for field in picked17 key=field.id
+        for field in picked17 key=field.id:
           text `${field.label} ${labels17}`
-      column
+      column:
         input value=draft18 input=edit18 testId="edit18" aria-label="Edit 18"
         text `${draft18}`
         text `${labels18}: ${count18}`
@@ -604,5 +605,5 @@ component App
         text `${labels18}: ${count18}`
         text `${labels18}: ${count18}`
         text `${labels18}: ${count18}`
-        for field in picked18 key=field.id
+        for field in picked18 key=field.id:
           text `${field.label} ${labels18}`

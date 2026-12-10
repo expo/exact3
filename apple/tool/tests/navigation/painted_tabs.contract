@@ -1,33 +1,33 @@
-routes nav
-  tab first "/"
+routes nav:
+  tab first "/":
     detail "/detail"
   tab second "/second"
-component App
+component App:
   state painted = false
   state presses = 0
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action toggle
-    painted = not painted
-  action inside
+  action toggle:
+    painted = !painted
+  action inside:
     presses = presses + 1
-  view
-    main display="flex" flex-direction="column" width="100%" height="100%" navigationKey=`${top(nav).id}` navigationBack="back"
-      column flex=1 min-height=0 position="relative"
-        for t in nav.tabs key=t.name
-          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
-            for e in t.stack key=e.id
-              column navigationKey=`${e.id}` navigationBar="none" navigationScroll=`scroll-${e.id}` position="absolute" inset=0
-                scroll id=`scroll-${e.id}` flex=1 min-height=0
+  view:
+    main display="flex" flex-direction="column" width="100%" height="100%" navigationKey=`${top(nav).id}` navigationBack="back":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` navigationBar="none" navigationScroll=`scroll-${e.id}` position="absolute" inset=0:
+                scroll id=`scroll-${e.id}` flex=1 min-height=0:
                   text e.name testId=`content-${e.name}`
-                  button width=140 height=44 press=inside testId=`${e.name}-inside`
+                  button width=140 height=44 press=inside testId=`${e.name}-inside`:
                     text `${e.name} inside`
-                  button width=140 height=44 press=toggle testId=`${e.name}-paint`
+                  button width=140 height=44 press=toggle testId=`${e.name}-paint`:
                     text `${e.name} paint`
                   text `Count: ${presses}`
                   column width=24 height=24 background-color="#1aab71"
-      row role="tablist" position="absolute" left=0 right=0 bottom=0 height=50
-        button role="tab" aria-controls="panel-first" aria-selected=(nav.tab == "first") press=pick("first") width=160 height=50 testId="tab-first"
+      row role="tablist" position="absolute" left=0 right=0 bottom=0 height=50:
+        button role="tab" aria-controls="panel-first" aria-selected=(nav.tab == "first") press=pick("first") width=160 height=50 testId="tab-first":
           text "First"
-        button role="tab" aria-controls="panel-second" aria-selected=(nav.tab == "second") press=pick("second") width=160 height=50 testId="tab-second"
+        button role="tab" aria-controls="panel-second" aria-selected=(nav.tab == "second") press=pick("second") width=160 height=50 testId="tab-second":
           text "Second"

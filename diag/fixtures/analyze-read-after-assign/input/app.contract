@@ -1,8 +1,8 @@
-component App
+component App:
   state count = 0
   state label = ""
-  action go
+  action go:
     count = count + 1
     label = `n=${count}`
-  view
+  view:
     text label

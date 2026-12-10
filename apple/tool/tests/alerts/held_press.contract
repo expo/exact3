@@ -1,44 +1,44 @@
-routes nav
+routes nav:
   home "/"
   detail "/detail"
-component App
+component App:
   state phase = 0
   state original = 0
   state replacement = 0
   state marker = 0
   state done = 0
-  action open
+  action open:
     showModal("editor")
-  action arm
+  action arm:
     phase = 1
     showModal("editor")
-  action retire
+  action retire:
     phase = 2
-  action vacate
+  action vacate:
     phase = 3
-  action pressOriginal
+  action pressOriginal:
     original = original + 1
-  action pressReplacement
+  action pressReplacement:
     replacement = replacement + 1
-  action pressMarker
+  action pressMarker:
     marker = marker + 1
-  action finish
+  action finish:
     done = done + 1
-  view
-    column
+  view:
+    column:
       button "Open editor" press=open
       text `Counts ${phase}|${original}|${replacement}|${marker}|${done}`
       text `Location ${top(nav).url}`
-      dialog id="editor" closedby="none" width="100%" height=300
-        column
+      dialog id="editor" closedby="none" width="100%" height=300:
+        column:
           button "Arm" press=arm
           button "Retire" press=retire
           button "Vacate" press=vacate
-          if phase < 2
+          if phase < 2:
             button "Original" appearance="none" press=pressOriginal
-          else if phase == 2
+          elif phase == 2:
             button "Replacement" commandfor="editor" command="close" press=pressReplacement
           button "Marker" press=pressMarker
           button "Done" commandfor="editor" command="close" press=finish
-          link href="/detail" color="#007aff" aria-label="Details"
+          link href="/detail" color="#007aff" aria-label="Details":
             text "Details"

@@ -1,14 +1,14 @@
-component App
+component App:
   state n = 1e308
-  action blow
+  action blow:
     n = 2
     n = n + n
-  action bump
+  action bump:
     n = n + 1
-  view
-    column
-      button press=blow testId="blow"
+  view:
+    column:
+      button press=blow testId="blow":
         text "Blow"
-      button press=bump testId="bump"
+      button press=bump testId="bump":
         text "Bump"
       text `${n}` testId="n"

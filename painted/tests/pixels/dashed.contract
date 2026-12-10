@@ -1,4 +1,9 @@
-component Dashed
-  view
-    box width=64 height=44 padding=8 background-color="#f4f1ea"
-      box width=48 height=28 background-color="#ffffff" border-style="dashed" border-color="#1b1b1b" border-width=4
+component Dashed:
+  view:
+    box width=64 height=44 padding=8 background-color="#f4f1ea":
+      box width=48
+        height=28
+        background-color="#ffffff"
+        border-style="dashed"
+        border-color="#1b1b1b"
+        border-width=4

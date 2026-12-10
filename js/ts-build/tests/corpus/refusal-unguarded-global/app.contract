@@ -1,4 +1,4 @@
-component App
+component App:
   resource host = readHost() as shape string
-  view
+  view:
     text host

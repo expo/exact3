@@ -1,15 +1,15 @@
-component App
+component App:
   state stage = 0
-  action mount
+  action mount:
     stage = 1
-  action change
+  action change:
     stage = 2
-  view
-    column
-      button press=mount
+  view:
+    column:
+      button press=mount:
         text "Mount"
-      button press=change
+      button press=change:
         text "Change"
-      if stage > 0
+      if stage > 0:
         text (stage == 1 ? "Upper first" : "Upper second") role="status"
       text (stage == 2 ? "Lower second" : "Lower first") role="status"

@@ -1,3 +1,4 @@
-component Markup
-  view
-    text "# Heading\n\n**Bold**, _italic_, ~~struck~~ and `code`.\n\n```\n<safe> & source\nsecond line\n```\n\n- one\n- two\n\n[Guide](/guide) and [Outside](https://example.invalid/guide)" markup="markdown" testId="markup"
+component Markup:
+  view:
+    text "# Heading\n\n**Bold**, _italic_, ~~struck~~ and `code`.\n\n```\n<safe> & source\nsecond line\n```\n\n- one\n- two\n\n[Guide](/guide) and [Outside](https://example.invalid/guide)" markup="markdown"
+      testId="markup"

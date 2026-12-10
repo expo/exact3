@@ -1,10 +1,10 @@
-component App
+component App:
   state rows = ["a", "b", "c"]
-  action reorder
+  action reorder:
     rows = ["c", "a", "new"]
-  action duplicate
+  action duplicate:
     rows = ["a", "a"]
-  view
-    view
-      for item in rows key=item
+  view:
+    view:
+      for item in rows key=item:
         text item testId="row"

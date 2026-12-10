@@ -1,8 +1,8 @@
-component App
+component App:
   state count = 0
-  action add
+  action add:
     count = count + 1
-  view
-    main display="flex" viewport-fit="cover"
-      button press=add width=120 height=44
+  view:
+    main display="flex" viewport-fit="cover":
+      button press=add width=120 height=44:
         text `${count}`

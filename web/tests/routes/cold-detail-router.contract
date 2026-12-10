@@ -1,19 +1,19 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     detail "/detail" render=request
-component ColdDetailRouter
+component ColdDetailRouter:
   state count = 1
-  action increment
+  action increment:
     count = 2
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
         text `${count}` testId="count"
-        button press=increment testId="increment"
+        button press=increment testId="increment":
           text "Increment"
-        link href="/detail" testId="detail"
+        link href="/detail" testId="detail":
           text "Detail"
-      else
+      else:
         text `${stack(nav).length}` testId="depth"

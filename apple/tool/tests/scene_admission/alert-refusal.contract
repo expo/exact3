@@ -1,23 +1,23 @@
-component App
+component App:
   state changed = false
   derive title = changed ? "Updated fixture" : "Platform fixture"
   derive landmark = changed ? "Updated departures" : "Departures"
   derive tint = changed ? "#0022aa" : "#aa2211"
-  action change
+  action change:
     changed = true
-  view
-    main accent-color=tint
+  view:
+    main accent-color=tint:
       head title=title
-      section role="region" aria-label=landmark
-        button press=change
+      section role="region" aria-label=landmark:
+        button press=change:
           text "First departure"
-        button press=change
+        button press=change:
           text "Second departure"
-      button press=change
+      button press=change:
         text "Default control"
-      button commandfor="confirm" command="show-modal"
+      button commandfor="confirm" command="show-modal":
         text "Open alert"
-      dialog id="confirm" role="alertdialog" aria-label="Confirm"
+      dialog id="confirm" role="alertdialog" aria-label="Confirm":
         text "Please confirm."
-        button commandfor="confirm" command="close"
+        button commandfor="confirm" command="close":
           text (changed ? "Updated action" : "Original action")

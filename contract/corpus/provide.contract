@@ -3,43 +3,43 @@
 // used in the providing component's view, without a prop at each use; a bare
 // name provides the value of that name; the nearest providing component wins,
 // a slot's fill keeps its caller's; the compiler fills it.
-component App
+component App:
   state accent = "#112233"
-  provide
+  provide:
     accent
-  view
-    column testId="root"
+  view:
+    column testId="root":
       Label(text="outer")
       Wrap()
       Inner()
 
 // Provides nothing: its use reads App's.
-component Wrap
-  view
+component Wrap:
+  view:
     Label(text="through")
 
-component Inner
-  provide
+component Inner:
+  provide:
     accent = "#ff0000"
-  view
-    column
+  view:
+    column:
       Label(text="inner")
-      Frame()
+      Frame():
         Label(text="fill")
 
-component Frame
+component Frame:
   slot
-  provide
+  provide:
     accent = "#00ff00"
-  view
-    column
+  view:
+    column:
       Label(text="framed")
       children
 
-component Label
-  props
+component Label:
+  props:
     text: string
-  inject
+  inject:
     accent: string
-  view
+  view:
     text text color=accent testId=`label-${text}`

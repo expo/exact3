@@ -1,16 +1,16 @@
-routes nav
+routes nav:
   home "/"
 
-component App
+component App:
   state turns = 0
-  action update
+  action update:
     turns = turns + 1
-  view
-    main navigationKey=`${top(nav).id}` position="absolute" inset=0
-      header
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      header:
         text "Home"
       text `Turns ${turns}`
       button "Update" press=update
-      column height=20 overflow="hidden"
-        for i in range(8) key=i
+      column height=20 overflow="hidden":
+        for i in range(8) key=i:
           text `Retained ${i}`

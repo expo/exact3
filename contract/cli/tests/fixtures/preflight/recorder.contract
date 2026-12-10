@@ -1,7 +1,7 @@
 use startAudioRecording, takePhoto from "@exact/media"
 
-component Recorder
-  action record
+component Recorder:
+  action record:
     startAudioRecording()
-  view
+  view:
     button "Record" press=record

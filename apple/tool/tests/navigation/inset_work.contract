@@ -1,42 +1,42 @@
-routes nav
+routes nav:
   small "/"
   large "/many"
 
-component App
+component App:
   state show = true
   state cover = false
   state extra = 0
   state unrelated = 0
-  action chrome
-    show = not show
-  action fit
-    cover = not cover
-  action add
+  action chrome:
+    show = !show
+  action fit:
+    cover = !cover
+  action add:
     extra = extra + 1
-  action both
-    cover = not cover
-    show = not show
-  action change
+  action both:
+    cover = !cover
+    show = !show
+  action change:
     unrelated = unrelated + 1
-  view
-    main navigationBack="back" width="100%" height="100%" viewport-fit=(cover ? "cover" : "auto")
-      scroll aria-label="Window scroll" position="absolute" top=600 left=0 width=100 height=80
+  view:
+    main navigationBack="back" width="100%" height="100%" viewport-fit=(cover ? "cover" : "auto"):
+      scroll aria-label="Window scroll" position="absolute" top=600 left=0 width=100 height=80:
         text "Window content"
-      column navigationKey=`${top(nav).id}` navigationBar=(show ? "auto" : "none") position="absolute" inset=0
-        header
+      column navigationKey=`${top(nav).id}` navigationBar=(show ? "auto" : "none") position="absolute" inset=0:
+        header:
           h1 "Inset work"
-        for row in range((top(nav).name == "small" ? 2 : 16) + extra) key=row
-          scroll aria-label="Route scroll" position="absolute" top=0 left=(row * 10) width=10 height=80
+        for row in range((top(nav).name == "small" ? 2 : 16) + extra) key=row:
+          scroll aria-label="Route scroll" position="absolute" top=0 left=(row * 10) width=10 height=80:
             text "Content"
-        column position="absolute" top=220 left=0 width="100%"
-          button press=chrome
+        column position="absolute" top=220 left=0 width="100%":
+          button press=chrome:
             text "Chrome"
-          button press=fit
+          button press=fit:
             text "Fit"
-          button press=change
+          button press=change:
             text "Unrelated"
-          button press=add
+          button press=add:
             text "Add"
-          button press=both
+          button press=both:
             text "Both"
           text `${unrelated}`

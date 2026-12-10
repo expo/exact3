@@ -1,17 +1,17 @@
-component App
+component App:
   state firstAt = -1
   state secondAt = -1
   state timerAt = -1
-  action first
+  action first:
     firstAt = performanceNow()
-  action second
+  action second:
     secondAt = performanceNow()
-  action timer
+  action timer:
     timerAt = performanceNow()
-  task due mount
+  task due mount:
     after(5, timer)
-  view
-    column
+  view:
+    column:
       button "first" press=first
       button "second" press=second
       text `${firstAt}/${secondAt}/${timerAt}`

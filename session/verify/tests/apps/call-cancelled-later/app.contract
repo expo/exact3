@@ -1,14 +1,15 @@
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-component Calls
+component Calls:
   resource first = load("First") as shape Item else empty(title="Pending")
   resource second = load(first.title) as shape Item else empty()
-  view
-    column
+  view:
+    column:
       text first.title testId="first"
       text second.title testId="second"
-      if failed(first)
+      if failed(first):
         text "First call failed" testId="first-failure"
-      if failed(second)
+      if failed(second):
         text "Second call failed" testId="second-failure"

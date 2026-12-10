@@ -1,14 +1,15 @@
-shape Window
-  width: number
-  height: number
-component App
+type Window = {
+  width: number,
+  height: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
   state count = 0
-  action add
+  action add:
     count = count + 1
-  view
-    column
+  view:
+    column:
       text `${viewport.width},${viewport.height}` testId="size"
       text (viewport.width >= 640 ? "Wide" : "Narrow") testId="class"
-      button press=add testId="add"
+      button press=add testId="add":
         text `${count}` testId="count"

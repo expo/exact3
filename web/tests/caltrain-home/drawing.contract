@@ -1,17 +1,19 @@
-shape Station
-  id: string
-  name: string
-  zone: number
-  distance: number
+type Station = {
+  id: string,
+  name: string,
+  zone: number,
+  distance: number,
+}
 
-shape Departure
-  id: string
-  train: number
-  service: string
-  headsign: string
-  at: number
+type Departure = {
+  id: string,
+  train: number,
+  service: string,
+  headsign: string,
+  at: number,
+}
 
-component App
+component App:
   state elapsed = 0
   state unrelated = 0
   state running = false
@@ -21,32 +23,32 @@ component App
   derive board = [Departure(id="first", train=1, service="Local", headsign="Alpha", at=10000), Departure(id="next", train=2, service="Local", headsign="Alpha", at=600000)]
   derive north = board.filter(d => d.at >= elapsed)
 
-  action tick
+  action tick:
     unrelated = unrelated + 1
-    if running
+    if running:
       elapsed = elapsed + 1000
-  action run
+  action run:
     running = true
-  action hide
+  action hide:
     showing = false
-  action refuse
+  action refuse:
     showing = false
     elapsed = 1 / divisor
-  task clock mount
+  task clock mount:
     every(1000, tick)
 
-  view
-    main
+  view:
+    main:
       text unrelated.toString() testId="unrelated"
       text "/*draw.end*/" testId="authored-marker"
-      button press=run testId="run"
+      button press=run testId="run":
         text "Run"
-      button press=hide testId="hide"
+      button press=hide testId="hide":
         text "Hide"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
-      if showing
-        canvas surface=line.map("a", north, elapsed, 16) width="100%" height=160 testId="line-map"
+      if showing:
+        canvas surface=line.map("a", north, elapsed, 16) width="100%" height=160 testId="line-map":
           text "Alpha" testId="station-row"
-      for i in range(8) key=i
+      for i in range(8) key=i:
         text "Retained" testId="retained"

@@ -1,14 +1,14 @@
-component App
+component App:
   state step = 0
   derive ink = step == 0 ? "red" : (step == 1 ? "blue" : "inherit")
-  action next
+  action next:
     step = step + 1
-  task once mount
+  task once mount:
     after(100000, next)
-  view
-    column color="green"
-      button press=next testId="next"
+  view:
+    column color="green":
+      button press=next testId="next":
         text "Next"
       text "Choice" color=ink width=(step == 0 ? 20 : 40) testId="choice"
-      for yes in [0, 1] key=yes
+      for yes in [0, 1] key=yes:
         text "Row" color=(yes == 0 ? "red" : "blue") testId=(yes == 0 ? "row-red" : "row-blue")

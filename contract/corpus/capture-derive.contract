@@ -1,16 +1,16 @@
 // The same through a child's derive, resolved and then substituted.
-component App
+component App:
   state x = "parent-x"
   state o = some("inner-value")
-  view
-    main
+  view:
+    main:
       Child(label=x, o=o)
 
-component Child
-  props
+component Child:
+  props:
     label: string
-    o: option<string>
+    o: string?
   derive shown = match o { case some(x) => label, case none => "none" }
-  view
-    column
+  view:
+    column:
       text shown testId="viaderive"

@@ -1,9 +1,9 @@
-routes nav
+routes nav:
   list "/"
   detail "/detail"
   notfound render=build
 
-component App
+component App:
   state count = 0
   state prepended = 0
   state picked = -1
@@ -12,50 +12,50 @@ component App
   state first = "none"
   state within = 0
   state intersects = false
-  action atStart
+  action atStart:
     starts = starts + 1
-  action seen(index: number, e: IntersectionObserverEntry)
-    if index == 83
+  action seen(index: number, e: IntersectionObserverEntry):
+    if index == 83:
       intersects = e.isIntersecting
-  action moved(x: number, y: number, e: ScrollEvent)
-    match e.firstVisibleKey
-      case some(key)
+  action moved(x: number, y: number, e: ScrollEvent):
+    match e.firstVisibleKey:
+      some(key):
         first = key
-      case none
+      none:
         first = "none"
     within = e.firstVisibleOffset
-  action fill(rows: number)
+  action fill(rows: number):
     count = rows
-  action append
+  action append:
     count = count + 12
-  action prepend
+  action prepend:
     prepended = prepended + 12
-  action reached
+  action reached:
     edges = edges + 1
-  action divide(by: number)
+  action divide(by: number):
     count = count / by
-  action pick(id: number)
+  action pick(id: number):
     picked = id
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "detail"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "detail":
         text "Details" testId="detail"
-      else
-        column
-          row height=40
-            button press=fill(24) testId="fill-24"
+      else:
+        column:
+          row height=40:
+            button press=fill(24) testId="fill-24":
               text "24"
-            button press=fill(84) testId="fill-84"
+            button press=fill(84) testId="fill-84":
               text "84"
-            button press=fill(840) testId="fill-840"
+            button press=fill(840) testId="fill-840":
               text "840"
-            button press=append testId="append"
+            button press=append testId="append":
               text "Append"
-            button press=prepend testId="prepend"
+            button press=prepend testId="prepend":
               text "Prepend"
-            button press=divide(0) testId="refuse"
+            button press=divide(0) testId="refuse":
               text "Refuse"
             text `${starts}` testId="starts"
             text first testId="first"
@@ -63,11 +63,11 @@ component App
             text (intersects ? "yes" : "no") testId="intersects"
             text `${edges}` testId="edges"
             text "/*control.window-children*/" display="none" testId="literal"
-          list virtualized=true estimated-item-height=96 listStyle="none" display="block" height=480 overflow-y="auto" reachstart=atStart reachend=reached scroll=moved reach-margin="0px" testId="list"
-            for position in range(count + prepended) key=position - prepended
-              row height=(position == 0 ? 131 : 132) overflow="hidden" intersect=seen(position - prepended) gap=8 id=`row-${position - prepended}` testId=`row-${position - prepended}`
-                for card in [(position - prepended) * 2, (position - prepended) * 2 + 1] key=card
-                  button press=pick(card) height="100%" flex=1 testId=`card-${card}`
+          list virtualized=true estimated-item-height=96 listStyle="none" display="block" height=480 overflow-y="auto" reachstart=atStart reachend=reached scroll=moved reach-margin="0px" testId="list":
+            for position in range(count + prepended) key=position - prepended:
+              row height=(position == 0 ? 131 : 132) overflow="hidden" intersect=seen(position - prepended) gap=8 id=`row-${position - prepended}` testId=`row-${position - prepended}`:
+                for card in [(position - prepended) * 2, (position - prepended) * 2 + 1] key=card:
+                  button press=pick(card) height="100%" flex=1 testId=`card-${card}`:
                     text (picked == card ? "Selected" : `Card ${card}`)
-                link href="/detail" testId=`detail-${position - prepended}`
+                link href="/detail" testId=`detail-${position - prepended}`:
                   text "Details"

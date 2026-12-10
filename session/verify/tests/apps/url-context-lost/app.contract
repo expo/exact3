@@ -1,14 +1,14 @@
-routes nav
+routes nav:
   tab search "/"
-  tab shop "/shop"
+  tab shop "/shop":
     product "/products/:id"
 
-component Product
-  action show
+component Product:
+  action show:
     nav = push(nav, "/products/7")
-  view
-    column
+  view:
+    column:
       text nav.tab testId="context"
-      if top(nav).name == "search"
-        button press=show testId="show"
+      if top(nav).name == "search":
+        button press=show testId="show":
           text "Show product"

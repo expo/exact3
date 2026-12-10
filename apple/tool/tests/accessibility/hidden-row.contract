@@ -1,48 +1,48 @@
-component App
+component App:
   state concealed = false
   state presses = 0
   state retained = 8
   state resized = false
-  action retainMore
+  action retainMore:
     retained = 64
-  action resizeRows
-    resized = not resized
-  action toggle
-    concealed = not concealed
-  action pressLeaf
+  action resizeRows:
+    resized = !resized
+  action toggle:
+    concealed = !concealed
+  action pressLeaf:
     presses = presses + 1
-  view
-    column width=320 height=340
-      button press=toggle width=160 height=44
+  view:
+    column width=320 height=340:
+      button press=toggle width=160 height=44:
         text (concealed ? "Show rows" : "Hide rows")
-      scroll testId="leaf-scroll" width=320 height=44 overflow-y="scroll"
-        row aria-hidden=concealed width=320 height=44
-          button testId="identified-leaf" press=pressLeaf width=160 height=44
+      scroll testId="leaf-scroll" width=320 height=44 overflow-y="scroll":
+        row aria-hidden=concealed width=320 height=44:
+          button testId="identified-leaf" press=pressLeaf width=160 height=44:
             text "Identified leaf"
         text `Leaf presses: ${presses}` width=320 height=120
-      scroll role="group" testId="group-scroll" width=320 height=44 overflow-y="scroll"
-        row aria-hidden=concealed width=320 height=44
-          button testId="group-leaf" press=pressLeaf width=160 height=44
+      scroll role="group" testId="group-scroll" width=320 height=44 overflow-y="scroll":
+        row aria-hidden=concealed width=320 height=44:
+          button testId="group-leaf" press=pressLeaf width=160 height=44:
             text "Group leaf"
         text `Leaf presses: ${presses}` width=320 height=120
-      scroll width=320 height=44 overflow-y="scroll"
-        row aria-hidden=concealed width=320 height=44
-          button testId="unnamed-scroll-leaf" press=pressLeaf width=160 height=44
+      scroll width=320 height=44 overflow-y="scroll":
+        row aria-hidden=concealed width=320 height=44:
+          button testId="unnamed-scroll-leaf" press=pressLeaf width=160 height=44:
             text "Unnamed scroll leaf"
         text `Leaf presses: ${presses}` width=320 height=120
-      row aria-hidden=concealed width=320 height=44
-        button testId="root-leaf" press=pressLeaf width=160 height=44
+      row aria-hidden=concealed width=320 height=44:
+        button testId="root-leaf" press=pressLeaf width=160 height=44:
           text "Root leaf"
-      row aria-hidden=concealed width=320 height=44
-        button aria-hidden=false testId="explicit-leaf" press=pressLeaf width=160 height=44
+      row aria-hidden=concealed width=320 height=44:
+        button aria-hidden=false testId="explicit-leaf" press=pressLeaf width=160 height=44:
           text "Explicitly visible leaf"
-      row aria-hidden=(not concealed) width=320 height=44
-        button testId="cold-leaf" press=pressLeaf width=160 height=44
+      row aria-hidden=(!concealed) width=320 height=44:
+        button testId="cold-leaf" press=pressLeaf width=160 height=44:
           text "Cold leaf"
-      button press=retainMore position="absolute" top=350 height=44
+      button press=retainMore position="absolute" top=350 height=44:
         text "Retain more"
-      button press=resizeRows position="absolute" top=400 height=44
+      button press=resizeRows position="absolute" top=400 height=44:
         text (resized ? "Restore retained rows" : "Resize and hide retained rows")
-      column position="absolute" top=1200 width=(resized ? 240 : 320) aria-hidden=resized
-        for n in range(retained) key=n
+      column position="absolute" top=1200 width=(resized ? 240 : 320) aria-hidden=resized:
+        for n in range(retained) key=n:
           text `Retained ${n}` width="100%" height=24

@@ -1,15 +1,15 @@
-routes nav
+routes nav:
   home "/"
   details "/details"
 
-component App
+component App:
   state painted = false
-  action paint
+  action paint:
     painted = true
-  view
-    column
+  view:
+    column:
       image "symbol:home" width=24 height=16
-      button press=paint testId="paint"
+      button press=paint testId="paint":
         text "Paint"
-      if painted
+      if painted:
         view width=40 height=20 background-color="color(display-p3 1 0 0)"

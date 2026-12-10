@@ -6,7 +6,7 @@
   "range": {
     "file": "app.contract",
     "start": 0,
-    "end": 38,
+    "end": 44,
     "line": 1,
     "column": 1
   },
@@ -24,12 +24,12 @@
         "files": [
           {
             "file": "app.contract",
-            "revision": "sha256:dd93a033ccb787a0c49db029d51b0ccabd671ac13cd6e2c9c03e9e8d726a6023",
+            "revision": "sha256:338fa59a5ca76a7c670a6661951ee8fbfd0f037905050bcef72c8405bbdbb3ef",
             "replacements": [
               {
                 "start": 0,
-                "end": 38,
-                "text": "component App {\n  view {\n    text(\"hi\")\n  }\n}\n"
+                "end": 44,
+                "text": "component App:\n  view:\n    text(\"hi\")\n"
               }
             ]
           }

@@ -1,17 +1,17 @@
-routes nav
+routes nav:
   home "/"
-component App
+component App:
   state bar = "auto"
-  action toggle
+  action toggle:
     bar = "none"
-  view
-    column
+  view:
+    column:
       head title="Fallback title"
-      main navigationBack="back"
-        for entry in stack(nav) key=entry.id
-          column navigationKey=`${entry.id}` navigationBar=bar
-            header
+      main navigationBack="back":
+        for entry in stack(nav) key=entry.id:
+          column navigationKey=`${entry.id}` navigationBar=bar:
+            header:
               h1 "Bar heading"
               head title="Document title"
-            button press=toggle
+            button press=toggle:
               text "Default control"

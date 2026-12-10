@@ -1,22 +1,22 @@
-component App
+component App:
   state changed = false
   derive scheme = changed ? "light" : "dark"
   derive tint = changed ? "#0022aa" : "#aa2211"
-  action change
+  action change:
     changed = true
-  view
-    column
-      button press=change
+  view:
+    column:
+      button press=change:
         text "Default control"
-      column color-scheme=scheme accent-color=tint
-        button commandfor="sheet" command="show-modal"
+      column color-scheme=scheme accent-color=tint:
+        button commandfor="sheet" command="show-modal":
           text "Open sheet"
-        button commandfor="menu" command="show-modal"
+        button commandfor="menu" command="show-modal":
           text "Open menu"
-        dialog id="sheet" width=250 height=220 aria-label="Edit"
-          button commandfor="sheet" command="close"
+        dialog id="sheet" width=250 height=220 aria-label="Edit":
+          button commandfor="sheet" command="close":
             text "Done"
-        dialog id="menu" role="alertdialog" closedby="any" aria-label="Menu"
+        dialog id="menu" role="alertdialog" closedby="any" aria-label="Menu":
           text "Choose an action."
-          button commandfor="menu" command="close"
+          button commandfor="menu" command="close":
             text "Dismiss"

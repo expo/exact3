@@ -1,15 +1,15 @@
-component App
+component App:
   state draft = ""
   state checked = false
-  action edit(value: string)
+  action edit(value: string):
     draft = value.trim()
-  action keep(value: bool)
+  action keep(value: bool):
     checked = false
-  action key(value: string)
+  action key(value: string):
     draft = draft
-  view
-    main
-      for i in [0] key=i
+  view:
+    main:
+      for i in [0] key=i:
         input value=draft input=edit keydown=key testId="multi" aria-label="Multiple"
         input value=draft input=edit testId="single" aria-label="Single"
       text draft testId="accepted"

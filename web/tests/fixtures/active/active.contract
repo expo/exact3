@@ -1,5 +1,5 @@
-component Active
-  action tap
+component Active:
+  action tap:
     focus()
-  view
+  view:
     button "Go" press=tap

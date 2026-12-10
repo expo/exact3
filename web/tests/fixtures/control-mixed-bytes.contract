@@ -1,4 +1,4 @@
-component App
+component App:
   state t = "A"
   state n = 0
   state zero = 0
@@ -7,14 +7,14 @@ component App
   state t_input_n = 0
   state t_input_v = ""
   state ballast = false
-  action t_input(v: string)
+  action t_input(v: string):
     t = v
     t_input_n = t_input_n + 1
     t_input_v = v
-  action ballast_input(v: bool)
+  action ballast_input(v: bool):
     ballast = v
-  view
-    column
+  view:
+    column:
       input value=t input=t_input aria-label="t" testId="t"
       input type="checkbox" checked=ballast input=ballast_input aria-label="ballast"
       text `${t}` testId="slot-t"

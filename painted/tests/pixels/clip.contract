@@ -1,5 +1,5 @@
-component Clip
-  view
-    box width=64 height=44 padding=8 background-color="#f4f1ea"
-      scroll width=40 height=28 background-color="#ffffff" border-style="solid" border-color="#1b1b1b" border-width=4
+component Clip:
+  view:
+    box width=64 height=44 padding=8 background-color="#f4f1ea":
+      scroll width=40 height=28 background-color="#ffffff" border-style="solid" border-color="#1b1b1b" border-width=4:
         box width=60 height=50 flex-shrink=0 background-color="#2f6f9f" border-radius=14

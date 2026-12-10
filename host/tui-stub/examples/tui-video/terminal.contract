@@ -3,120 +3,123 @@
 // live renderer switching (sextant/halfblock/quadrant/braille/ascii/ts-cells),
 // scannable half-block QR pairing pane for phone camera streaming, and modals over live video.
 
-shape PlayerState
-  sourceLabel: string
-  modeLabel: string
-  modeKey: string
-  fitLabel: string
-  paused: bool
-  showPanel: bool
-  fps: number
-  flushMs: number
-  dropped: number
-  paneSize: string
-  capsInfo: string
-  pairUrl: string
-  phoneStatus: string
-  notice: string
+type PlayerState = {
+  sourceLabel: string,
+  modeLabel: string,
+  modeKey: string,
+  fitLabel: string,
+  paused: bool,
+  showPanel: bool,
+  fps: number,
+  flushMs: number,
+  dropped: number,
+  paneSize: string,
+  capsInfo: string,
+  pairUrl: string,
+  phoneStatus: string,
+  notice: string,
+}
 
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   resource state = getState() as shape PlayerState
   mutation cmdRes as shape Ack
 
-  action onKey(k: string)
-    if k == "1"
+  action onKey(k: string):
+    if k == "1":
       send cmdRes = setMode("sextant")
-    if k == "2"
+    if k == "2":
       send cmdRes = setMode("halfblock")
-    if k == "3"
+    if k == "3":
       send cmdRes = setMode("quadrant")
-    if k == "4"
+    if k == "4":
       send cmdRes = setMode("braille")
-    if k == "5"
+    if k == "5":
       send cmdRes = setMode("ascii")
-    if k == "6"
+    if k == "6":
       send cmdRes = setMode("shape")
-    if k == "7"
+    if k == "7":
       send cmdRes = setMode("mosaic")
-    if k == "8"
+    if k == "8":
       send cmdRes = setMode("ts-cells")
-    if k == "Space"
+    if k == "Space":
       send cmdRes = togglePause()
-    if k == "f"
+    if k == "f":
       send cmdRes = cycleFit()
-    if k == "p"
+    if k == "p":
       send cmdRes = togglePanel()
-    if k == "m"
+    if k == "m":
       showModal("menu")
-    if k == "q"
+    if k == "q":
       send cmdRes = quitApp()
 
-  action pickMode(m: string)
+  action pickMode(m: string):
     send cmdRes = setMode(m)
     close("menu")
 
-  action pickFit
+  action pickFit:
     send cmdRes = cycleFit()
     close("menu")
 
-  action closeMenu
+  action closeMenu:
     close("menu")
 
-  view
-    column width="100%" height="100%" background-color="#101218" color="#e6edf3" keydown=onKey
-      row padding="0 1ch" background-color="#1b202b" justify-content="space-between"
-        text `EXACT3 VIDEO  [${state.modeLabel}]  ${state.sourceLabel}` font-weight=700 color="#7ee787"
+  view:
+    column width="100%" height="100%" background-color="#101218" color="#e6edf3" keydown=onKey:
+      row padding="0 1ch" background-color="#1b202b" justify-content="space-between":
+        text `EXACT3 VIDEO  [${state.modeLabel}]  ${state.sourceLabel}` font-weight=700
+          color="#7ee787"
         text `${state.fps} fps | flush ${state.flushMs}ms | ${state.paneSize}` color="#8b949e"
 
-      row flex=1 min-height=0 gap="1ch" padding="0 1ch"
-        column id="video" flex=1 min-height=0 border="1px solid #30363d" background-color="#080a0f"
-          if state.paused
-            row padding="0 1ch" background-color="#1f242d"
+      row flex=1 min-height=0 gap="1ch" padding="0 1ch":
+        column id="video" flex=1 min-height=0 border="1px solid #30363d" background-color="#080a0f":
+          if state.paused:
+            row padding="0 1ch" background-color="#1f242d":
               text " PAUSED — press Space to resume " font-weight=700 color="#f0883e"
 
-        if state.showPanel
-          column width="41ch" min-height=0 border="1px solid #30363d" padding="0 1ch" gap="1lh" background-color="#141820"
-            column
+        if state.showPanel:
+          column width="41ch" min-height=0 border="1px solid #30363d" padding="0 1ch" gap="1lh" background-color="#141820":
+            column:
               text "STREAM & RENDERER" font-weight=700 color="#79c0ff"
               text `Mode: ${state.modeLabel} (${state.modeKey}) | Fit: ${state.fitLabel}`
               text `Term: ${state.capsInfo} | Drop: ${state.dropped}`
-              if state.notice != ""
+              if state.notice != "":
                 text state.notice color="#f0883e"
 
-            column
+            column:
               text "PHONE CAMERA PAIR (SCAN QR)" font-weight=700 color="#d2a8ff"
               text state.phoneStatus color="#7ee787"
               column id="qr" width="37ch" height="19lh" background-color="#ffffff"
               text state.pairUrl color="#8b949e"
 
-      row padding="0 1ch" background-color="#1b202b" justify-content="space-between"
+      row padding="0 1ch" background-color="#1b202b" justify-content="space-between":
         text "[1]Sext [2]Half [3]Quad [4]Brail [5]Ascii [6]Shape [7]Mosaic [8]TS" color="#c9d1d9"
         text "[Space]Pause [f]Fit [p]Panel [m]Menu [q]Quit" color="#8b949e"
 
-      dialog id="menu"
-        column width="46ch" padding="1lh 2ch" gap="1lh" border="1px solid #58a6ff" background-color="#161b22"
+      dialog id="menu":
+        column width="46ch" padding="1lh 2ch" gap="1lh" border="1px solid #58a6ff" background-color="#161b22":
           text "Renderer & Playback Menu" font-weight=700 color="#58a6ff"
-          column
-            button press=pickMode("sextant")
+          column:
+            button press=pickMode("sextant"):
               text "1. Sextants (2x3, Ghostty sharp)"
-            button press=pickMode("halfblock")
+            button press=pickMode("halfblock"):
               text "2. Half-Blocks (1x2, truecolor)"
-            button press=pickMode("quadrant")
+            button press=pickMode("quadrant"):
               text "3. Quadrants (2x2)"
-            button press=pickMode("braille")
+            button press=pickMode("braille"):
               text "4. Colored Braille (2x4)"
-            button press=pickMode("ascii")
+            button press=pickMode("ascii"):
               text "5. Colored ASCII (Bayer dithered)"
-            button press=pickMode("shape")
+            button press=pickMode("shape"):
               text "6. ANSI+ASCII ShapeMatch (fg+bg)"
-            button press=pickMode("mosaic")
+            button press=pickMode("mosaic"):
               text "7. Vibrant Edge Mosaic (artistic)"
-            button press=pickMode("ts-cells")
+            button press=pickMode("ts-cells"):
               text "8. TypeScript CellFrame (ibex3)"
-            button press=pickFit
+            button press=pickFit:
               text `Cycle Aspect Fit (${state.fitLabel})`
-            button press=closeMenu
+            button press=closeMenu:
               text "Close (Esc)"

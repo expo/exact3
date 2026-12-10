@@ -1,19 +1,19 @@
-component App
+component App:
   state divisor = 1
   derive value = 10 / divisor
-  action reveal
+  action reveal:
     divisor = 2
     showModal("confirm")
-  action refuse
+  action refuse:
     divisor = 0
     showModal("confirm")
-  view
-    column
+  view:
+    column:
       text `${value}` testId="value"
-      button press=reveal testId="reveal"
+      button press=reveal testId="reveal":
         text "Reveal"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
-      dialog id="confirm" testId="dialog"
-        button commandfor="confirm" command="close" testId="close"
+      dialog id="confirm" testId="dialog":
+        button commandfor="confirm" command="close" testId="close":
           text "Close"

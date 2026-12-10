@@ -1,14 +1,22 @@
-component App
+component App:
   state amount = 2
   state locked = false
-  action edit(value: number)
+  action edit(value: number):
     amount = value == 8 ? 6 : 2
-  action toggle
-    locked = not locked
-  view
-    column
-      for i in [0] key=i
-        input type="range" value=amount min=0 max=10 step=0.5 input=edit disabled=locked aria-label="Amount" testId="amount"
-      button press=toggle testId="disable"
+  action toggle:
+    locked = !locked
+  view:
+    column:
+      for i in [0] key=i:
+        input type="range"
+          value=amount
+          min=0
+          max=10
+          step=0.5
+          input=edit
+          disabled=locked
+          aria-label="Amount"
+          testId="amount"
+      button press=toggle testId="disable":
         text "Disable"
       text `${amount}` testId="accepted"

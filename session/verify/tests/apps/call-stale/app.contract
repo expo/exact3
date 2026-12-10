@@ -1,12 +1,13 @@
-routes nav
-  old "/"
+routes nav:
+  old "/":
     next "/next"
 
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-component Calls
+component Calls:
   derive name = top(nav).name
   resource item = load(name) as shape Item else empty()
-  view
+  view:
     text item.title testId="item"

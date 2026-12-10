@@ -4,32 +4,33 @@
 // is filled by field name from this shape, so an app that wants only the
 // stream declares only `stream`. The two commands are ordinary commands:
 // they reach the host through `take_commands`, exactly as `setScheme` does.
-shape DeliveryState
-  stream: string
-  seq: number
-  embeddedSeq: number
-  staged: bool
-  sunset: string
-  interpreted: string[]
-  compatibilityId: string
+type DeliveryState = {
+  stream: string,
+  seq: number,
+  embeddedSeq: number,
+  staged: bool,
+  sunset: string,
+  interpreted: string[],
+  compatibilityId: string,
+}
 
-component App
+component App:
   resource delivery = exactDelivery() as shape DeliveryState
 
-  action check
+  action check:
     deliveryCheck()
-  action activate
+  action activate:
     deliveryActivate()
 
-  view
-    column testId="delivery" padding=16 gap=8
+  view:
+    column testId="delivery" padding=16 gap=8:
       text delivery.stream testId="delivery-stream"
       text `${delivery.seq}` testId="delivery-seq"
-      if delivery.staged
+      if delivery.staged:
         text "staged" testId="delivery-staged"
-      else
+      else:
         text "current" testId="delivery-staged"
-      button press=check aria-label="Check for an update" testId="delivery-check"
+      button press=check aria-label="Check for an update" testId="delivery-check":
         text "Check"
-      button press=activate aria-label="Activate the staged update" testId="delivery-activate"
+      button press=activate aria-label="Activate the staged update" testId="delivery-activate":
         text "Activate"

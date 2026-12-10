@@ -1,15 +1,16 @@
-shape Window
-  width: number
-component App
+type Window = {
+  width: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
   state rows = ["One"]
-  action more
-    if rows.length == 1
+  action more:
+    if rows.length == 1:
       rows = rows.concat(["Two"])
-  view
-    column
-      list virtualized=true estimated-item-height=40 reachend=more height=100 overflow-y="auto"
-        for item in rows key=item
+  view:
+    column:
+      list virtualized=true estimated-item-height=40 reachend=more height=100 overflow-y="auto":
+        for item in rows key=item:
           text item height=40
       text rows.join(",") testId="items"
       text `${viewport.width}` testId="width"

@@ -1,59 +1,61 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     homeDetail "/detail"
   tab other "/other"
   notfound
 
-shape Catalogue
-  rows: number[]
+type Catalogue = {
+  rows: number[],
+}
 
-shape Detail
-  labels: string[]
+type Detail = {
+  labels: string[],
+}
 
-source catalogue() as shape Catalogue
+source catalogue() -> Catalogue:
   url "http://127.0.0.1/answers/catalogue"
 
-source detail() as shape Detail
+source detail() -> Detail:
   url "http://127.0.0.1/answers/detail"
 
-component App
+component App:
   resource list = catalogue() as shape Catalogue else empty()
   resource answer = detail() when top(nav).name == "homeDetail" as shape Detail else empty()
-  action open
+  action open:
     nav = push(nav, "/detail")
-  action pick(tab: string)
+  action pick(tab: string):
     nav = select(nav, tab)
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
-      row role="tablist" testId="tabs"
-        button role="tab" aria-controls="panel-home" press=pick("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      row role="tablist" testId="tabs":
+        button role="tab" aria-controls="panel-home" press=pick("home") testId="home":
           text "Home"
-        button role="tab" aria-controls="panel-other" press=pick("other") testId="other"
+        button role="tab" aria-controls="panel-other" press=pick("other") testId="other":
           text "Other"
-      for tab in nav.tabs key=tab.name
-        column role="tabpanel" id=`panel-${tab.name}` testId=`tab-${tab.name}`
-          for visit in tab.stack key=visit.id
-            column navigationKey=`${visit.id}`
-              if visit.name.startsWith("home")
-                column testId=`shared-${visit.name}`
-                  for label in (answer.labels.length == 0 ? ["Old"] : answer.labels) key=label
+      for tab in nav.tabs key=tab.name:
+        column role="tabpanel" id=`panel-${tab.name}` testId=`tab-${tab.name}`:
+          for visit in tab.stack key=visit.id:
+            column navigationKey=`${visit.id}`:
+              if visit.name.startsWith("home"):
+                column testId=`shared-${visit.name}`:
+                  for label in (answer.labels.length == 0 ? ["Old"] : answer.labels) key=label:
                     text label testId="shared-answer"
-              if visit.name == "home"
-                button press=open testId="open"
+              if visit.name == "home":
+                button press=open testId="open":
                   text "Open detail"
-                for id in list.rows key=id
+                for id in list.rows key=id:
                   ListRow(id=id)
-              if visit.name.startsWith("homeDetail")
-                column testId="detail"
+              if visit.name.startsWith("homeDetail"):
+                column testId="detail":
                   text (pending(answer) ? "Waiting" : "Ready") testId="status"
-                  for label in answer.labels key=label
+                  for label in answer.labels key=label:
                     text label testId="answer"
 
-component ListRow
-  props
+component ListRow:
+  props:
     id: number
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
+  view:
     input input=edit value=draft testId=`note-${id}` aria-label="Note"

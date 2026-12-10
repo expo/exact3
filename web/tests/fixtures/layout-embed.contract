@@ -1,13 +1,17 @@
-component App
-  view
-    column
+component App:
+  view:
+    column:
       text "Embedder sets margins" role="heading" aria-level=2 font-size=20 testId="embed-heading"
-      text "Contract sets margins" role="heading" aria-level=2 font-size=20 margin="7px 0 9px" testId="spaced"
-      button width=80 padding=8 border-width=1 border-style="solid" testId="embed-button"
+      text "Contract sets margins" role="heading"
+        aria-level=2
+        font-size=20
+        margin="7px 0 9px"
+        testId="spaced"
+      button width=80 padding=8 border-width=1 border-style="solid" testId="embed-button":
         text "Embedder sets box sizing"
       input id="query" popover="auto" aria-label="Search" background-color="transparent"
-      button popovertarget="query" testId="invoker"
+      button popovertarget="query" testId="invoker":
         text "Open search"
       input display="none" aria-label="Hidden field" testId="hidden"
-      button testId="native"
+      button testId="native":
         text "Native"

@@ -1,11 +1,11 @@
-component App
+component App:
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    column
-      for item in [1, 2] key=item
-        column
-          if true
-            button press=increment testId="repeated-press"
+  view:
+    column:
+      for item in [1, 2] key=item:
+        column:
+          if true:
+            button press=increment testId="repeated-press":
               text `${count}`

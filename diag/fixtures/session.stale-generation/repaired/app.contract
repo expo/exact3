@@ -1,8 +1,9 @@
-shape Item
-  title: string
-source load() as shape Item
+type Item = {
+  title: string,
+}
+source load() -> Item:
   url "https://fixture.example/item"
-component App
+component App:
   resource item = load() as shape Item else empty()
-  view
+  view:
     text item.title testId="item"

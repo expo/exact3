@@ -1,20 +1,21 @@
-shape Ready
-  enabled: bool
-source readGate() as shape Ready
+type Ready = {
+  enabled: bool,
+}
+source readGate() -> Ready:
   url "https://fixture.example/gate"
-component App
+component App:
   state firstAt = -1
   state firstSaw = -2
   state changeAt = -1
   resource ready = readGate() as shape Ready else empty()
-  action first
+  action first:
     firstAt = performanceNow()
     firstSaw = changeAt
-  action changed
+  action changed:
     changeAt = performanceNow()
-  task gate when ready.enabled key=1
+  task gate when ready.enabled key=1:
     change(changed)
-  view
-    column
+  view:
+    column:
       button "first" press=first
       text `${ready.enabled}/${firstAt}/${firstSaw}/${changeAt}`

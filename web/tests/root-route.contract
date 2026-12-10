@@ -1,23 +1,23 @@
-routes nav
+routes nav:
   home "/" render=build
   away "/away" render=build
   notfound render=build
-component Routes
+component Routes:
   state count = 0
   state calls = 0
-  action follow(url: string)
+  action follow(url: string):
     calls = calls + 1
     nav = go(nav, url)
-  action add
+  action add:
     count = count + 1
-  view
-    column navigate=follow navigationKey=`${top(nav).id}` testId="navigator"
-      link href=path("home") testId="home"
+  view:
+    column navigate=follow navigationKey=`${top(nav).id}` testId="navigator":
+      link href=path("home") testId="home":
         text "Home"
-      link href=path("away") testId="away"
+      link href=path("away") testId="away":
         text "Away"
       text top(nav).name testId="route"
       text `${calls}` testId="calls"
       text `${count}` testId="count"
-      button press=add testId="add"
+      button press=add testId="add":
         text "Add"

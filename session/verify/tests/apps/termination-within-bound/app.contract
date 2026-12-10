@@ -1,12 +1,12 @@
-component Bounds
+component Bounds:
   state items: number[4] = [1, 2]
   state result = 0
-  action compute
+  action compute:
     result = items.map(x => items.map(y => x + y).length).length
-  view
-    column
+  view:
+    column:
       text `${result}` testId="result"
-      for item, i in items key=i
+      for item, i in items key=i:
         text item.toString()
-      button press=compute testId="compute"
+      button press=compute testId="compute":
         text "Compute"

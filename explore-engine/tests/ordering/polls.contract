@@ -1,11 +1,12 @@
-shape Reading
-  timestamp: number
-  marker: number
-  sequence: number
-  samples: number[]
-  dropped: number
-  interrupted: bool
-component App
+type Reading = {
+  timestamp: number,
+  marker: number,
+  sequence: number,
+  samples: number[],
+  dropped: number,
+  interrupted: bool,
+}
+component App:
   state timerAt = -1
   state earlyAt = -1
   state lateAt = -1
@@ -14,23 +15,23 @@ component App
   state firstLate = -1
   resource early = readEarly() as shape Reading else empty()
   resource late = readLate() as shape Reading else empty()
-  action timer
+  action timer:
     timerAt = performanceNow()
-  action earlyArrived
+  action earlyArrived:
     earlyAt = performanceNow()
-  action lateArrived
+  action lateArrived:
     lateAt = performanceNow()
-  action first
+  action first:
     firstAt = performanceNow()
     firstEarly = early.timestamp
     firstLate = late.timestamp
-  task due mount
+  task due mount:
     after(1, timer)
-  task earlyChange when early.timestamp > 0 key=early.timestamp
+  task earlyChange when early.timestamp > 0 key=early.timestamp:
     change(earlyArrived)
-  task lateChange when late.timestamp > 0 key=late.timestamp
+  task lateChange when late.timestamp > 0 key=late.timestamp:
     change(lateArrived)
-  view
-    column
+  view:
+    column:
       button "first" press=first
       text `${early.marker}/${late.marker}/${early.timestamp}/${late.timestamp}/${timerAt}/${earlyAt}/${lateAt}/${firstAt}/${firstEarly}/${firstLate}`

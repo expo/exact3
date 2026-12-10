@@ -1,22 +1,22 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     detail "/detail" render=request
     other "/other" render=request
-component ColdVisitReload
+component ColdVisitReload:
   state draft = "declared draft"
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "other"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "other":
         text draft testId="live"
-      else
+      else:
         input value=draft input=edit aria-label="Draft" testId="draft"
-        if top(nav).name == "home"
-          link href="/detail" testId="detail"
+        if top(nav).name == "home":
+          link href="/detail" testId="detail":
             text "Detail"
-        else
-          link href="/other" testId="other"
+        else:
+          link href="/other" testId="other":
             text "Other"

@@ -1,53 +1,53 @@
-routes nav
+routes nav:
   tab start "/" render=request
-  tab home "/home" render=request
+  tab home "/home" render=request:
     detail "/detail" render=request
   tab away "/away" render=request
   notfound render=request
 
-component App
+component App:
   state enabled = true
   state draft = ""
   state count = 0
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action toggle
-    enabled = not enabled
-  action edit(value: string)
+  action toggle:
+    enabled = !enabled
+  action edit(value: string):
     draft = value
-  action increment
+  action increment:
     count = count + 1
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
       text top(nav).name testId="route"
-      link href="/home" testId="home"
+      link href="/home" testId="home":
         text "Home"
-      link href="/detail" testId="detail"
+      link href="/detail" testId="detail":
         text "Detail"
-      link href="/away" testId="away"
+      link href="/away" testId="away":
         text "Away"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "start"
-              button press=increment testId="increment"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "start":
+              button press=increment testId="increment":
                 text "Increment"
               text `${count}` testId="count"
-            if visit.name == "home"
-              if enabled
-                for row in [1] key=row
+            if visit.name == "home":
+              if enabled:
+                for row in [1] key=row:
                   text "Home row" testId="home-row"
-            if visit.name == "detail"
-              if enabled
-                for row in [1] key=row
+            if visit.name == "detail":
+              if enabled:
+                for row in [1] key=row:
                   text "Detail row" testId="detail-row"
-            if top(nav).name == "detail"
-              for copy in [0] key=copy
-                if visit.name == "detail"
-                  for row in [1] key=row
+            if top(nav).name == "detail":
+              for copy in [0] key=copy:
+                if visit.name == "detail":
+                  for row in [1] key=row:
                     text "Nested row" testId="nested-row"
-            if visit.name == "away"
+            if visit.name == "away":
               input input=edit value=draft aria-label="Draft" testId="draft"
               text draft testId="edited"
-              button press=toggle testId="toggle"
+              button press=toggle testId="toggle":
                 text "Toggle"

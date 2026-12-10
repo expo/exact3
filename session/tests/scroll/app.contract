@@ -1,46 +1,46 @@
-routes nav
+routes nav:
   home "/"
 
-source nextPage(page: number) as shape number
+source nextPage(page: number) -> number:
   url "https://journey.example/page/{page}"
-source search(text: string) as shape number
+source search(text: string) -> number:
   url "https://journey.example/search/{text}"
 
-component App
+component App:
   state count = 40
   state page = 1
   state draft = ""
   state ordered = ""
   mutation loaded as shape number then append
   mutation found as shape number
-  action more
+  action more:
     send loaded = nextPage(page)
-  action append
+  action append:
     let nextCount = count + 40
     let nextPage = page + 1
     count = nextCount
     page = nextPage
-  action edit(v: string)
+  action edit(v: string):
     draft = v
-  action seek
+  action seek:
     send found = search(draft)
-  action early
+  action early:
     ordered = ordered + "a"
-  action late
+  action late:
     ordered = ordered + "b"
-  task debounce when draft != "" key=draft
+  task debounce when draft != "" key=draft:
     after(300, seek)
-  task second mount
+  task second mount:
     after(20, late)
-  task first mount
+  task first mount:
     after(10, early)
-  view
-    column height="100%" width="100%"
+  view:
+    column height="100%" width="100%":
       input value=draft input=edit testId="search" aria-label="Search"
       text ordered testId="order"
       button "Early" press=early testId="early"
       button "Late" press=late testId="late"
       button "More" press=more testId="more"
-      list virtualized=true height=320 width=640 estimated-item-height=32 reach-margin="0px" reachend=more testId="products"
-        for x in range(count) key=x
+      list virtualized=true height=320 width=640 estimated-item-height=32 reach-margin="0px" reachend=more testId="products":
+        for x in range(count) key=x:
           text `${x}` height=32

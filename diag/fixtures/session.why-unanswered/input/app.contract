@@ -1,20 +1,21 @@
 // A list over one declared source, for the session's diagnostic fixtures.
 
-routes nav
+routes nav:
   home "/"
 
-shape Item
-  id: number
-  name: string
+type Item = {
+  id: number,
+  name: string,
+}
 
-source items() as shape Item[]
+source items() -> Item[]:
   url "https://fixture.example/items"
 
-component Home
+component Home:
   state greeting = "hi"
   resource list = items() as shape Item[] else empty()
-  view
-    column testId="list"
+  view:
+    column testId="list":
       text greeting testId="greeting"
-      for i in list key=i.id
+      for i in list key=i.id:
         text i.name testId=`item-${i.id}`

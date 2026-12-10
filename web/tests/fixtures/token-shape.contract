@@ -1,9 +1,9 @@
-component App
+component App:
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    main testId="main" padding=12 interactive-widget="resizes-visual"
-      button press=increment testId="increment"
+  view:
+    main testId="main" padding=12 interactive-widget="resizes-visual":
+      button press=increment testId="increment":
         text "hostSites=authored let hostStyles=authored"
       text `${count}` testId="count"

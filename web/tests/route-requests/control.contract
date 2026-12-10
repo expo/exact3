@@ -1,24 +1,24 @@
-routes nav
-  list "/" render=build
+routes nav:
+  list "/" render=build:
     detail "/items/:id" render=request
     protected "/protected" render=request
 
-component App
+component App:
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    main
-      if top(nav).name == "list"
-        link href="/items/7?q=blue" testId="item-link"
+  view:
+    main:
+      if top(nav).name == "list":
+        link href="/items/7?q=blue" testId="item-link":
           text "Item 7"
-        button press=increment testId="increment"
+        button press=increment testId="increment":
           text `${count}`
-      else
-        if top(nav).name == "detail"
+      else:
+        if top(nav).name == "detail":
           text top(nav).params.id testId="detail"
           text searchParam(top(nav), "q") testId="query"
-          link href="/" testId="list-link"
+          link href="/" testId="list-link":
             text "List"
-        else
+        else:
           text "Protected"

@@ -1,18 +1,19 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     item "/items/:id"
-shape Answer
-  label: string
-source read(id: string) as shape Answer
+type Answer = {
+  label: string,
+}
+source read(id: string) -> Answer:
   url "https://routes.example/__visit-argument/{id}"
-component VisitResource
+component VisitResource:
   state draft = ""
   derive argument = `argument-${draft}`
   resource answer = read(argument) when draft != "" as shape Answer else empty()
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
-    column
+  view:
+    column:
       text top(nav).url testId="route"
       text "/*private-visit{*/" testId="visit-marker"
       text answer.label testId="answer"

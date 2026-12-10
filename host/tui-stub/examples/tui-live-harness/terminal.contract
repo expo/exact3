@@ -2,71 +2,80 @@
 // Run with:
 //   exact-tui-build dev --mode inline host/tui-stub/examples/tui-live-harness/terminal.contract host/tui-stub/examples/tui-live-harness/app.ts
 
-shape Turn
-  id: string
-  role: string
-  body: string
-  busy: bool
+type Turn = {
+  id: string,
+  role: string,
+  body: string,
+  busy: bool,
+}
 
-shape HarnessState
-  bannerTitle: string
-  agentVersion: string
-  gen: number
-  phase: string
-  autoReload: bool
-  canRollback: bool
-  reloads: number
-  ticks: number
-  activeJobs: number
-  lastError: string
-  turns: Turn[]
+type HarnessState = {
+  bannerTitle: string,
+  agentVersion: string,
+  gen: number,
+  phase: string,
+  autoReload: bool,
+  canRollback: bool,
+  reloads: number,
+  ticks: number,
+  activeJobs: number,
+  lastError: string,
+  turns: Turn[],
+}
 
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-component App
+component App:
   resource state = getState() as shape HarnessState
   mutation cmd as shape Ack
   state draft = ""
 
-  action writeDraft(v: string)
+  action writeDraft(v: string):
     draft = v
 
-  action onKey(k: string)
-    if k == "Enter"
-      if draft != ""
+  action onKey(k: string):
+    if k == "Enter":
+      if draft != "":
         send cmd = submitPrompt(draft)
         draft = ""
 
-  action quickTheme
+  action quickTheme:
     send cmd = submitPrompt("/theme next")
 
-  action quickRollback
+  action quickRollback:
     send cmd = submitPrompt("/rollback")
 
-  view
-    column width="100%" height="auto" color="#e6edf3"
-      column role="log" testId="transcript" width="100%"
-        for item in state.turns key=item.id
-          column id=item.id aria-busy=item.busy width="100%" padding="0 1ch"
-            row gap="1ch"
+  view:
+    column width="100%" height="auto" color="#e6edf3":
+      column role="log" testId="transcript" width="100%":
+        for item in state.turns key=item.id:
+          column id=item.id aria-busy=item.busy width="100%" padding="0 1ch":
+            row gap="1ch":
               text item.role font-weight=700 color="#7ee787"
               text item.body color="#e6edf3"
 
-      column testId="live" width="100%" border="1px solid #30363d" background-color="#10141c" padding="0 1ch"
+      column testId="live" width="100%" border="1px solid #30363d" background-color="#10141c" padding="0 1ch":
         // LIVE_THEME_HEADER (self-modifiable marker)
-        row justify-content="space-between" background-color="#1b2636" padding="0 1ch"
+        row justify-content="space-between" background-color="#1b2636" padding="0 1ch":
           text "EXACT3 LIVE HARNESS" font-weight=700 color="#58a6ff" testId="title"
           text `gen ${state.gen} | ${state.phase} | ${state.agentVersion} | ticks ${state.ticks}` color="#8b949e"
 
-        if state.lastError != ""
-          row background-color="#4c1d24" padding="0 1ch"
+        if state.lastError != "":
+          row background-color="#4c1d24" padding="0 1ch":
             text `Error: ${state.lastError}` color="#ffd7d5"
 
-        row gap="1ch" padding="0 1ch"
+        row gap="1ch" padding="0 1ch":
           text ">" font-weight=700 color="#58a6ff"
-          input id="prompt" value=draft input=writeDraft keydown=onKey flex=1 aria-label="Prompt" testId="prompt"
+          input id="prompt"
+            value=draft
+            input=writeDraft
+            keydown=onKey
+            flex=1
+            aria-label="Prompt"
+            testId="prompt"
 
-        row justify-content="space-between" padding="0 1ch"
+        row justify-content="space-between" padding="0 1ch":
           text "Cmds: /help /theme <cyan|amber|emerald|rose> /bump-ts /stream <msg> /pause /apply /rollback /break-ts /quit" color="#8b949e"
           text `jobs:${state.activeJobs} | auto:${state.autoReload}` color="#79c0ff"

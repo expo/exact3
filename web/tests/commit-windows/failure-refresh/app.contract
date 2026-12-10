@@ -1,30 +1,30 @@
-source read(key: string) as shape bool
+source read(key: string) -> bool:
   url "https://publication.example/read/{key}"
 
-source write(key: string) as shape bool
+source write(key: string) -> bool:
   url "https://publication.example/write/{key}"
   method "POST"
 
-component App
+component App:
   state keys = ["one"]
   state divisor = 0
   state show = true
   resource answer = read(key) for key in keys as shape bool
   mutation saved as shape bool refreshes answer
-  action save
+  action save:
     send saved = write("one")
-  action recover
+  action recover:
     show = false
-  action refreshAnswer
+  action refreshAnswer:
     refresh answer
-  view
-    column
-      button press=save testId="save"
+  view:
+    column:
+      button press=save testId="save":
         text "Save"
-      button press=recover testId="recover"
+      button press=recover testId="recover":
         text "Recover"
-      button press=refreshAnswer testId="refresh"
+      button press=refreshAnswer testId="refresh":
         text "Refresh"
       text `${pending(saved)}` testId="pending"
       text `${answer.length}` testId="answer"
-      text (show and failed(saved) ? `${range(1 / divisor).length}` : "Ready")
+      text (show && failed(saved) ? `${range(1 / divisor).length}` : "Ready")

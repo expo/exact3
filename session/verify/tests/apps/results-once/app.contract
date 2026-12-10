@@ -1,13 +1,14 @@
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-source load(id: string) as shape Item
+source load(id: string) -> Item:
   url "https://fixture.example/{id}"
 
-component Results
+component Results:
   resource first = load("first") as shape Item else empty()
   resource second = load("second") as shape Item else empty()
-  view
-    column
+  view:
+    column:
       text first.title testId="first"
       text second.title testId="second"

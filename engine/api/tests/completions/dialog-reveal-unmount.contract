@@ -1,17 +1,17 @@
-component App
+component App:
   state tick = 0
-  action leave
+  action leave:
     tick = tick + 1
     scrollIntoView("feed", 90)
     showModal("leaving")
-  view
-    main
-      button press=leave testId="leave"
+  view:
+    main:
+      button press=leave testId="leave":
         text `${tick}`
-      list id="feed" virtualized=true height=60 estimated-item-height=20
-        for i in range(100) key=i
-          column
+      list id="feed" virtualized=true height=60 estimated-item-height=20:
+        for i in range(100) key=i:
+          column:
             text `${i}`
-            if i == 0
-              dialog id="leaving" testId="leaving"
+            if i == 0:
+              dialog id="leaving" testId="leaving":
                 text "Leaving"

@@ -1,12 +1,12 @@
-component App
+component App:
   state draft = ""
   state submitted = ""
-  action edit(text: string)
+  action edit(text: string):
     draft = text
-  action submit
+  action submit:
     submitted = draft
     draft = ""
-  view
-    column
+  view:
+    column:
       input value=draft input=edit submit=submit aria-label="Draft"
       text `Submitted: ${submitted}`

@@ -1,4 +1,4 @@
-component PlainLengths
-  view
-    column width=300 height="200px"
+component PlainLengths:
+  view:
+    column width=300 height="200px":
       text "authored env( and calc(" padding-left="8px"

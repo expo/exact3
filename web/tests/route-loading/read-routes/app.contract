@@ -2,20 +2,21 @@
 // reads its resource, and only the item route owns local state. Clear empties the draft. The item route draws in two
 // separate branches, and the home view has a branch on the query that compares it with a
 // route's name, which selects no route.
-routes nav
-  home "/"
+routes nav:
+  home "/":
     about "/about"
     item "/items/:id"
     person "/people/:person"
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-source read(id: string) as shape Item
+source read(id: string) -> Item:
   url "https://routes.example/items/{id}"
 
-component Routes
+component Routes:
   derive entry = top(nav)
   derive query = searchParam(entry, "q")
   derive order = searchParam(entry, "sort")
@@ -24,69 +25,69 @@ component Routes
   state count = 0
   state destination = ""
   state draft = ""
-  action choose(value: string)
+  action choose(value: string):
     destination = value
-  action pushTo(url: string)
+  action pushTo(url: string):
     nav = push(nav, url)
-  action replaceTo(url: string)
+  action replaceTo(url: string):
     nav = replace(nav, url)
-  action goTo(url: string)
+  action goTo(url: string):
     nav = go(nav, url)
-  action openTo(url: string)
+  action openTo(url: string):
     nav = open(nav, url)
-  action write(value: string)
+  action write(value: string):
     draft = value
-  action clear
+  action clear:
     draft = ""
-  action increment
+  action increment:
     count = count + 1
-  action next
+  action next:
     nav = push(nav, "/items/b?q=second")
-  action replaceItem
+  action replaceItem:
     nav = replace(nav, "/items/b?q=replaced")
-  action refused
+  action refused:
     nav = push(nav, "/items/b?unread=1")
-  view
-    column
+  view:
+    column:
       text entry.url testId="url"
       text query testId="query"
       text order testId="sort"
       input value=destination input=choose testId="destination" aria-label="Destination"
-      button press=pushTo(destination) testId="push"
+      button press=pushTo(destination) testId="push":
         text "Push"
-      button press=replaceTo(destination) testId="replaceTo"
+      button press=replaceTo(destination) testId="replaceTo":
         text "Replace destination"
-      button press=goTo(destination) testId="go"
+      button press=goTo(destination) testId="go":
         text "Go"
-      button press=openTo(destination) testId="open"
+      button press=openTo(destination) testId="open":
         text "Open"
       input value=draft input=write testId="draft" aria-label="Draft"
-      button press=clear testId="clear"
+      button press=clear testId="clear":
         text "Clear"
-      button press=increment appearance="none" disabled=true testId="unavailable"
+      button press=increment appearance="none" disabled=true testId="unavailable":
         text "Unavailable"
-      if entry.name == "home"
+      if entry.name == "home":
         text "Home" testId="heading"
-      if entry.name == "about"
+      if entry.name == "about":
         text "About" testId="heading"
-      if entry.name == "person"
+      if entry.name == "person":
         text entry.params.person testId="heading"
-      if entry.name == "item"
+      if entry.name == "item":
         text item.title testId="heading"
         text `${pending(item)}` testId="pending"
         text `${failed(item)}` testId="failed"
         text `${count}` testId="count"
-        button press=increment testId="increment"
+        button press=increment testId="increment":
           text "Increment"
-        button press=next testId="next"
+        button press=next testId="next":
           text "Next"
-        button press=replaceItem testId="replace"
+        button press=replaceItem testId="replace":
           text "Replace"
-        button press=refused testId="refused"
+        button press=refused testId="refused":
           text "Refuse unread parameter"
         text "First item view" testId="item-first"
-      if query == "about"
-        column testId="query-about"
+      if query == "about":
+        column testId="query-about":
           text "Asked about: the query names a route" testId="query-about-title"
           text "This branch reads the query, not the route" testId="query-about-1"
           text "It stays with the view that every route draws" testId="query-about-2"
@@ -94,8 +95,8 @@ component Routes
           text "No route module holds it" testId="query-about-4"
           text "The comparison names a route only by its text" testId="query-about-5"
           text "So it selects nothing" testId="query-about-6"
-      if entry.name == "item"
-        column testId="item-second-view"
+      if entry.name == "item":
+        column testId="item-second-view":
           text "Second item view" testId="item-second"
           text `Second view of ${entry.params.id}` testId="item-second-id"
       text "End" testId="end" height=1800

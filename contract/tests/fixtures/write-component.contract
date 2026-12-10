@@ -1,9 +1,9 @@
-component App
-  view
+component App:
+  view:
     write title="Hi"
 
-component write
-  props
+component write:
+  props:
     title: string
-  view
+  view:
     text title

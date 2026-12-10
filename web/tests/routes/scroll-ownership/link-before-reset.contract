@@ -1,23 +1,23 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
-component LinkBeforeReset
-  action pushDetail
+component LinkBeforeReset:
+  action pushDetail:
     nav = push(nav, "/detail")
-  action home
+  action home:
     nav = select(nav, "home")
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      button press=pushDetail testId="push"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      button press=pushDetail testId="push":
         text "Push detail"
-      button press=home testId="home"
+      button press=home testId="home":
         text "Home"
-      link href="/other" testId="other"
+      link href="/other" testId="other":
         text "Follow link to Other"
       text top(nav).url testId="route"
-      scroll height=160 overflow="auto" testId="shared-scroll"
+      scroll height=160 overflow="auto" testId="shared-scroll":
         text "Pane extent" height=1200 min-height=1200
       text "Page extent" height=2400 min-height=2400

@@ -1,19 +1,19 @@
-style Yes
+style Yes:
   opacity=0.4
 
-style No
+style No:
   opacity=0.4
 
-component App
+component App:
   state on = false
-  action flip
-    on = not on
-  view
-    column
+  action flip:
+    on = !on
+  view:
+    column:
       button "Flip" press=flip testId="flip"
       text "class" class=(on ? Yes : No) testId="conditional"
-      button "state" appearance="none" press=flip opacity=0.4 disabled=on testId="folded"
-        :disabled
+      button "state" appearance="none" press=flip opacity=0.4 disabled=on testId="folded":
+        :disabled:
           opacity=0.4
-      column gap="space" -exact-mode=(on ? "density=roomy" : "density=compact") testId="mode"
+      column gap="space" -exact-mode=(on ? "density=roomy" : "density=compact") testId="mode":
         text "mode"

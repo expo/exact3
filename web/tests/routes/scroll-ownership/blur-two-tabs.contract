@@ -1,22 +1,22 @@
-routes nav
+routes nav:
   tab a "/"
   tab b "/b"
   tab c "/c"
-component BlurTwoTabs
+component BlurTwoTabs:
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action pick(tab: string)
+  action pick(tab: string):
     nav = select(nav, tab)
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=pick("c") testId="outer"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=pick("c") testId="outer":
         text "Remove A’s field"
-      button press=pick("b") testId="b"
+      button press=pick("b") testId="b":
         text "B"
-      button press=pick("c") testId="c"
+      button press=pick("c") testId="c":
         text "C"
       text top(nav).url testId="route"
       text "Page extent" height=2400 min-height=2400
-      if nav.tab == "a"
+      if nav.tab == "a":
         input input=edit value=draft testId="field" aria-label="Draft"

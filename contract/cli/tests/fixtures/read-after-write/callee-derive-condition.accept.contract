@@ -1,12 +1,12 @@
-component App
+component App:
   state n = 0
   state m = 0
   derive d = n * 2
-  action show
-    if d == 2
+  action show:
+    if d == 2:
       m = 2
-  action go
+  action go:
     show()
     n = 1
-  view
+  view:
     button "go" press=go testId="go"

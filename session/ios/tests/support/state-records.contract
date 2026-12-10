@@ -1,13 +1,14 @@
-shape Row
-  total: number
-  label: string
-component App
+type Row = {
+  total: number,
+  label: string,
+}
+component App:
   state rows = [Row(total=3, label="Before")]
   derive total = match first(rows) { case some(row) => row.total, case none => 0 }
-  action change
+  action change:
     rows = [Row(total=7, label="After")]
-  view
-    column
+  view:
+    column:
       text `${total}`
-      button press=change testId="change"
+      button press=change testId="change":
         text "Change"

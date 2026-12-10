@@ -1,10 +1,11 @@
-shape Reply
-  value: number
-  sequence: number
-  failed: bool
-  reject: bool
+type Reply = {
+  value: number,
+  sequence: number,
+  failed: bool,
+  reject: bool,
+}
 
-component App
+component App:
   state p0 = 0
   state p1 = 0
   state p2 = 0
@@ -14,75 +15,75 @@ component App
   mutation primary as shape Reply then landed
   mutation secondary as shape Reply then landedSecondary
   mutation again as shape Reply then landedAgain
-  action a0(refuse: bool)
-    if pending(primary)
+  action a0(refuse: bool):
+    if pending(primary):
       send again = reply()
-    else
+    else:
       send primary = reply()
     divisor = refuse ? 0 : 1
-  action a3(refuse: bool)
+  action a3(refuse: bool):
     send primary = reply()
     divisor = refuse ? 0 : 1
-  action a1(refuse: bool)
+  action a1(refuse: bool):
     send secondary = reply()
     divisor = refuse ? 0 : 1
-  action landed
-    match primary
-      case some(reply)
-        if reply.failed
+  action landed:
+    match primary:
+      some(reply):
+        if reply.failed:
           p2 = p2 + 1
-        else
+        else:
           p0 = p0 + reply.value
-      case none
+      none:
         p0 = p0
-  action landedSecondary
-    match secondary
-      case some(reply)
-        if reply.failed
+  action landedSecondary:
+    match secondary:
+      some(reply):
+        if reply.failed:
           p2 = p2 + 1
-        else
+        else:
           p0 = p0 + reply.value
-      case none
+      none:
         p0 = p0
-  action landedAgain
-    match again
-      case some(reply)
-        if reply.failed
+  action landedAgain:
+    match again:
+      some(reply):
+        if reply.failed:
           p2 = p2 + 1
-        else
+        else:
           p0 = p0 + reply.value
-      case none
+      none:
         p0 = p0
-  action cancelAgain
+  action cancelAgain:
     again = none
-  action cancelPrimary
+  action cancelPrimary:
     primary = none
-  action cancelSecondary
+  action cancelSecondary:
     secondary = none
-  action retire
+  action retire:
     visible = false
-  action activate
+  action activate:
     visible = true
-  action a2(refuse: bool)
+  action a2(refuse: bool):
     divisor = refuse ? 0 : 1
-  view
-    column
+  view:
+    column:
       text `${p0}/${p1}/${p2}/${valid}`
-      if visible
+      if visible:
         Sender(start=a0(false))
         SecondSender(start=a1(false), reject=a1(true))
 
-component Sender
-  props
+component Sender:
+  props:
     start: action
-  view
+  view:
     button "Ask" press=start testId="ask"
 
-component SecondSender
-  props
+component SecondSender:
+  props:
     start: action
     reject: action
-  view
-    column
+  view:
+    column:
       button "Ask again" press=start testId="ask-again"
       button "ask-again-refusing" press=reject testId="ask-again-refusing"

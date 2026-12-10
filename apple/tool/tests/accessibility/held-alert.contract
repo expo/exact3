@@ -1,13 +1,13 @@
-component AlertFixture
-  props
+component AlertFixture:
+  props:
     held: bool
   state chosen = false
-  action choose
+  action choose:
     chosen = true
-  view
-    column
+  view:
+    column:
       button "Open alert" command="show-modal" commandfor="notice"
       text (chosen ? "Chose item" : "No choice")
-      dialog id="notice" role="alertdialog" aria-label="Choose an item" inert=held
+      dialog id="notice" role="alertdialog" aria-label="Choose an item" inert=held:
         button "Choose item" press=choose command="close" commandfor="notice" testId="choose-item"
         button "Cancel" command="close" commandfor="notice"

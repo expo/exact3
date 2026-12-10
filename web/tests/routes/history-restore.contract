@@ -1,39 +1,39 @@
-routes nav
+routes nav:
   home "/" render=build
   detail "/detail" render=request
   other "/other" render=request
-component History
+component History:
   state rows = true
   state panes = true
-  action toggleRows
+  action toggleRows:
     rows = !rows
-  action togglePanes
+  action togglePanes:
     panes = !panes
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      link href="/detail" testId="detail"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link href="/detail" testId="detail":
         text "Detail"
-      link href="/other" testId="other"
+      link href="/other" testId="other":
         text "Other"
-      button press=toggleRows testId="rows"
+      button press=toggleRows testId="rows":
         text "Rows"
-      button press=togglePanes testId="pane"
+      button press=togglePanes testId="pane":
         text "Pane"
-      if top(nav).name == "home"
+      if top(nav).name == "home":
         text "/" role="heading" testId="route"
-      if top(nav).name == "other"
+      if top(nav).name == "other":
         text "/other" role="heading" testId="route"
-      if top(nav).name == "detail"
+      if top(nav).name == "detail":
         text "/detail" role="heading" testId="route"
-      if top(nav).name != "detail"
-        if panes
-          scroll width=320 height=150 overflow="auto" testId="scroll"
-            if rows
+      if top(nav).name != "detail":
+        if panes:
+          scroll width=320 height=150 overflow="auto" testId="scroll":
+            if rows:
               text "Pane extent" height=2400 min-height=2400 testId="pane-extent"
-            else
+            else:
               text "Short pane extent" height=450 min-height=450
-        if rows
-          for i in range(24) key=i
+        if rows:
+          for i in range(24) key=i:
             text `${i}` height=70 min-height=70 testId="extent-row"

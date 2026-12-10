@@ -1,23 +1,24 @@
-routes nav
-  list "/" render=build
+routes nav:
+  list "/" render=build:
     detail "/items/:id" render=request
     archive "/archive/:id" render=request
 
-shape Reply
-  value: string
+type Reply = {
+  value: string,
+}
 
-source item(id: string) as shape Reply
+source item(id: string) -> Reply:
   url "https://requests.example/api/item/{id}"
 
-component App
+component App:
   derive route = top(nav)
   derive query = searchParam(route, "q")
-  resource answer = item(route.params.id) when route.name == "detail" and query != "mute" as shape Reply else empty()
-  view
-    main
-      if route.name == "list"
-        link href="/items/7?q=blue" testId="item-link"
+  resource answer = item(route.params.id) when route.name == "detail" && query != "mute" as shape Reply else empty()
+  view:
+    main:
+      if route.name == "list":
+        link href="/items/7?q=blue" testId="item-link":
           text "Item 7"
-      else
+      else:
         text route.name testId="route"
         text answer.value testId="first"

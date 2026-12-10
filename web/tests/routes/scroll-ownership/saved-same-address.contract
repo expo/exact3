@@ -1,22 +1,22 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/a"
   tab other "/other"
-component SavedAddress
+component SavedAddress:
   state saved = nav
-  action save
+  action save:
     saved = nav
-  action pushSaved
+  action pushSaved:
     nav = push(saved, "/a")
-  action other
+  action other:
     nav = select(nav, "other")
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=save testId="save"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=save testId="save":
         text "Save Home"
-      button press=pushSaved testId="push"
+      button press=pushSaved testId="push":
         text "Open saved detail"
-      button press=other testId="other"
+      button press=other testId="other":
         text "Other"
       text top(nav).url testId="route"
       text "Page extent" height=2400 min-height=2400

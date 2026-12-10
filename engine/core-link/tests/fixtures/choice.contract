@@ -1,8 +1,8 @@
-component App
+component App:
   state shown = "flex"
-  action hide
+  action hide:
     shown = "none"
-  view
-    view display=shown width=101 height=18
+  view:
+    view display=shown width=101 height=18:
       view width=80
       view width=70

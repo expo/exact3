@@ -1,24 +1,24 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     detail "/detail" render=request
     other "/other" render=request
-component ColdVisit
+component ColdVisit:
   state ordinary = "declared public"
   state draft = "declared private"
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action update
+  action update:
     ordinary = "updated public"
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
         input type="password" value=draft input=edit aria-label="Draft" testId="draft"
-        link href="/detail" testId="detail"
+        link href="/detail" testId="detail":
           text "Detail"
-      else
+      else:
         text ordinary testId="ordinary"
         text draft testId="live"
-        button press=update testId="update"
+        button press=update testId="update":
           text "Update"

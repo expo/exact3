@@ -1,5 +1,5 @@
-component App
-  view
-    row width=101 height=18
+component App:
+  view:
+    row width=101 height=18:
       text "Leaf" display="flex" flex-direction="column"
       view width=70

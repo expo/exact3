@@ -1,45 +1,52 @@
-routes nav
+routes nav:
   tab first "/"
-  tab second "/second"
+  tab second "/second":
     secondDetail "/second/detail"
-component App
+component App:
   state sheetCloses = 0
   state alertCloses = 0
   state sessionCloses = 0
   state editor = ""
-  action edit(v: string)
+  action edit(v: string):
     editor = v
   state cancels = 0
-  action closeSheet
+  action closeSheet:
     sheetCloses = sheetCloses + 1
     editor = ""
-  action closeAlert
+  action closeAlert:
     alertCloses = alertCloses + 1
-  action closeSession
+  action closeSession:
     sessionCloses = sessionCloses + 1
-  action cancelled
+  action cancelled:
     cancels = cancels + 1
-  view
-    main display="flex" width="100%" height="100%" navigationKey=`${top(nav).id}` navigationBack="back"
-      text `Closes: ${sheetCloses}, ${alertCloses}, ${sessionCloses}, cancels: ${cancels}` position="absolute" top=4 left=4
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}` navigationBar="none" width="100%" height="100%"
+  view:
+    main display="flex" width="100%" height="100%" navigationKey=`${top(nav).id}` navigationBack="back":
+      text `Closes: ${sheetCloses}, ${alertCloses}, ${sessionCloses}, cancels: ${cancels}` position="absolute"
+        top=4
+        left=4
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}` navigationBar="none" width="100%" height="100%":
             text e.name
-            if e.name == "first"
-              if top(nav).name != "secondDetail"
-                button commandfor="visit-sheet" command="show-modal" width=160 height=44
+            if e.name == "first":
+              if top(nav).name != "secondDetail":
+                button commandfor="visit-sheet" command="show-modal" width=160 height=44:
                   text "Open visit sheet"
-                dialog id="visit-sheet" width=320 height=280 close=closeSheet cancel=cancelled
+                dialog id="visit-sheet" width=320 height=280 close=closeSheet cancel=cancelled:
                   text "Visit sheet"
-                  input type="password" value=editor input=edit aria-label="Edit" width=160 height=44
-              button commandfor="visit-alert" command="show-modal" width=160 height=44
+                  input type="password"
+                    value=editor
+                    input=edit
+                    aria-label="Edit"
+                    width=160
+                    height=44
+              button commandfor="visit-alert" command="show-modal" width=160 height=44:
                 text "Open visit alert"
-              dialog id="visit-alert" role="alertdialog" aria-label="Visit alert" close=closeAlert cancel=cancelled
+              dialog id="visit-alert" role="alertdialog" aria-label="Visit alert" close=closeAlert cancel=cancelled:
                 text "Visit alert message"
-                button commandfor="visit-alert" command="close"
+                button commandfor="visit-alert" command="close":
                   text "Close"
-      button commandfor="session-sheet" command="show-modal" position="absolute" bottom=20 left=20 width=160 height=44
+      button commandfor="session-sheet" command="show-modal" position="absolute" bottom=20 left=20 width=160 height=44:
         text "Open session sheet"
-      dialog id="session-sheet" aria-label="Session sheet" width=320 height=280 close=closeSession cancel=cancelled
+      dialog id="session-sheet" aria-label="Session sheet" width=320 height=280 close=closeSession cancel=cancelled:
         text "Session sheet"

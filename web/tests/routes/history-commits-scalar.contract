@@ -1,39 +1,39 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     item "/items/:id"
-component Scalar
+component Scalar:
   state count = 0
   state label = "plain string"
-  action increment
+  action increment:
     count = count + 1
-  action next
+  action next:
     nav = push(nav, "/items/b")
-  action third
+  action third:
     nav = push(nav, "/items/c")
-  action replaceItem
+  action replaceItem:
     nav = replace(nav, "/items/d")
-  action root
+  action root:
     nav = go(nav, "/")
-  action toB
+  action toB:
     nav = go(nav, "/items/b")
-  action toC
+  action toC:
     nav = go(nav, "/items/c")
-  view
-    column
+  view:
+    column:
       text top(nav).url testId="route"
       text `${count}` testId="value"
       text label testId="marker"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"
-      button press=next testId="next"
+      button press=next testId="next":
         text "Next"
-      button press=third testId="third"
+      button press=third testId="third":
         text "Third"
-      button press=replaceItem testId="replace"
+      button press=replaceItem testId="replace":
         text "Replace"
-      button press=root testId="root"
+      button press=root testId="root":
         text "Root"
-      button press=toB testId="to-b"
+      button press=toB testId="to-b":
         text "Return to B"
-      button press=toC testId="to-c"
+      button press=toC testId="to-c":
         text "Return to C"

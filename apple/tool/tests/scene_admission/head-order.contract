@@ -1,29 +1,29 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     detail "/detail"
-component App
+component App:
   state second = true
-  action removeTitle
+  action removeTitle:
     second = false
-  action pushDetail
+  action pushDetail:
     nav = push(nav, "/detail")
-  action popDetail
+  action popDetail:
     nav = back(nav)
-  view
-    column
-      main navigationBack="back"
-        for entry in stack(nav) key=entry.id
-          column navigationKey=`${entry.id}` navigationBar="none"
-            if entry.name == "home"
+  view:
+    column:
+      main navigationBack="back":
+        for entry in stack(nav) key=entry.id:
+          column navigationKey=`${entry.id}` navigationBar="none":
+            if entry.name == "home":
               head title="First title"
-              if second
+              if second:
                 head title="Second title"
-              button press=removeTitle
+              button press=removeTitle:
                 text "Remove title"
-              button press=pushDetail
+              button press=pushDetail:
                 text "Push detail"
-            if entry.name == "detail"
-              column
+            if entry.name == "detail":
+              column:
                 head title="Detail title"
-                button press=popDetail
+                button press=popDetail:
                   text "Pop detail"

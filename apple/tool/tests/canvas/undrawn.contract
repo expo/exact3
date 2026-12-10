@@ -1,6 +1,11 @@
-component App
-  view
-    column
-      canvas surface=shader() width=220 height=90 testId="undrawn"
-        text "Child inside surface" position="absolute" left=8 top=6 width=170 height=24 testId="surface-child"
+component App:
+  view:
+    column:
+      canvas surface=shader() width=220 height=90 testId="undrawn":
+        text "Child inside surface" position="absolute"
+          left=8
+          top=6
+          width=170
+          height=24
+          testId="surface-child"
       canvas surface=rectangle(36, "#d02020") width="100%" height=32 testId="drawing"

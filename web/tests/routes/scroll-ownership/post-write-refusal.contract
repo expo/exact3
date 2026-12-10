@@ -1,21 +1,21 @@
-routes nav
-  tab home "/" render=build
+routes nav:
+  tab home "/" render=build:
     detail "/detail" render=build
   tab other "/other" render=build
-component RefusedPlacement
+component RefusedPlacement:
   state count = 0
-  action advance
+  action advance:
     count = count + 1
     nav = push(nav, "/detail")
-  view
-    main navigationKey=`${top(nav).id}`
-      scroll height=160 overflow="auto" testId="pane"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      scroll height=160 overflow="auto" testId="pane":
         text "Pane extent" height=1200 min-height=1200
       text top(nav).url testId="route"
       text count.toString() testId="count"
-      if top(nav).name == "home"
-        button press=advance testId="advance"
+      if top(nav).name == "home":
+        button press=advance testId="advance":
           text "Advance"
-      if top(nav).name == "detail"
+      if top(nav).name == "detail":
         text "Detail" testId="detail"
       text "Page extent" height=2400 min-height=2400

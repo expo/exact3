@@ -1,12 +1,12 @@
-component App
+component App:
   state label = "before"
   state dim = true
-  action rename(value: string)
+  action rename(value: string):
     label = value
-  action lighten
+  action lighten:
     dim = false
-  view
-    column
+  view:
+    column:
       view opacity=(dim ? 0.5 : 1) aria-label=label width=32 height=24 testId="layer"
       text "edit" input=rename testId="edit"
       button aria-label="Lighten" width=50 height=20 press=lighten testId="lighten"

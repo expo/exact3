@@ -1,70 +1,70 @@
-routes nav
-  tab list "/"
+routes nav:
+  tab list "/":
     detail "/detail"
     alternate "/alternate"
   tab other "/other"
-component History
+component History:
   state count = 0
   state draft = ""
   state edits = 0
   state blurred = 0
   state focused = 0
   state divisor = 0
-  action edit(value: string)
+  action edit(value: string):
     draft = value
     edits = edits + 1
-  action bump
+  action bump:
     count = count + 1
-  action pushDetail
+  action pushDetail:
     nav = push(nav, "/detail")
-  action pushAlternate
+  action pushAlternate:
     nav = push(nav, "/alternate")
-  action replaceDetail
+  action replaceDetail:
     nav = replace(nav, "/alternate")
     showModal("notice")
-  action pushEffect
+  action pushEffect:
     nav = push(nav, "/detail")
     showModal("notice")
-  action previous
+  action previous:
     nav = back(nav)
     count = count + 1
-  action previousEffect
+  action previousEffect:
     nav = back(nav)
     count = count + 1
     showModal("notice")
-  action refuseBlur
+  action refuseBlur:
     blurred = blurred + 1
     blurred = 1 / divisor
-  action navigateBlur
+  action navigateBlur:
     blurred = blurred + 1
     nav = select(nav, "other")
-  action dialogFocus
+  action dialogFocus:
     focused = focused + 1
-  action reveal
+  action reveal:
     showModal("notice")
-  action pick(tab: string)
+  action pick(tab: string):
     nav = select(nav, tab)
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=pick("list") role="tab" aria-selected=(nav.tab == "list") testId="list"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=pick("list") role="tab" aria-selected=(nav.tab == "list") testId="list":
         text "List"
-      button press=pick("other") role="tab" aria-selected=(nav.tab == "other") testId="other"
+      button press=pick("other") role="tab" aria-selected=(nav.tab == "other") testId="other":
         text "Other"
-      button press=pushDetail testId="push"
+      button press=pushDetail testId="push":
         text "Detail"
-      button press=pushAlternate testId="alternate"
+      button press=pushAlternate testId="alternate":
         text "Alternate"
-      button press=replaceDetail testId="replace"
+      button press=replaceDetail testId="replace":
         text "Replace"
-      button press=pushEffect testId="push-effect"
+      button press=pushEffect testId="push-effect":
         text "Push and reveal"
-      button press=previous testId="back"
+      button press=previous testId="back":
         text "Back"
-      button press=previousEffect testId="back-effect"
+      button press=previousEffect testId="back-effect":
         text "Back and reveal"
-      button press=bump testId="bump"
+      button press=bump testId="bump":
         text "Count"
-      button press=reveal testId="reveal"
+      button press=reveal testId="reveal":
         text "Reveal"
       input input=edit value=draft aria-label="Draft" testId="draft"
       input blur=refuseBlur aria-label="Refuses on blur" testId="refuse-blur"
@@ -74,20 +74,20 @@ component History
       text `${blurred}` testId="blurred"
       text `${focused}` testId="focused"
       text top(nav).url role="heading" testId="route"
-      dialog id="notice" testId="notice"
+      dialog id="notice" testId="notice":
         input focus=dialogFocus autofocus=true aria-label="First modal field" testId="dialog-field"
-        button commandfor="notice" command="close" testId="close"
+        button commandfor="notice" command="close" testId="close":
           text "Close"
-      for i in range(24) key=i
+      for i in range(24) key=i:
         text `${i}:${count}` testId="retained"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.name == "alternate"
-              header
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "alternate":
+              header:
                 text e.name role="heading" testId="heading"
-            else
+            else:
               text e.name role="heading" testId="heading"
-            scroll width=320 height=150 overflow="auto" testId="scroll"
+            scroll width=320 height=150 overflow="auto" testId="scroll":
               text "Element content" height=2000 width=1200 min-height=2000
             text "Document content" width=1800 height=2200 min-height=2200 flex-shrink=0

@@ -1,20 +1,20 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     docs "/docs" render=build
-component ColdFragment
+component ColdFragment:
   state destination = "/"
   state label = "Ready"
-  action update
+  action update:
     destination = "/docs"
     label = "#heading"
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      link href=destination testId="link"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link href=destination testId="link":
         text "Destination"
       text label testId="label"
       text searchParam(top(nav), "q") testId="query"
       text "Heading" id="heading"
-      button press=update testId="update"
+      button press=update testId="update":
         text "Update"

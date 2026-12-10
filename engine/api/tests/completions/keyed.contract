@@ -1,16 +1,16 @@
-source read(id: number) as shape number
+source read(id: number) -> number:
   url "https://door.example/answer/{id}"
-component App
+component App:
   state visible = true
   resource answers = read(id) for id in [1].filter(i => visible) as shape number
-  action hide
+  action hide:
     visible = false
-  action show
+  action show:
     visible = true
-  view
-    column
-      button press=hide testId="hide"
+  view:
+    column:
+      button press=hide testId="hide":
         text "Hide"
-      button press=show testId="show"
+      button press=show testId="show":
         text "Show"
       text `${answers.length}` testId="state"

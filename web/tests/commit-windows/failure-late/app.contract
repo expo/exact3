@@ -1,33 +1,33 @@
-source read() as shape bool
+source read() -> bool:
   url "https://publication.example/read"
 
-component App
+component App:
   state requested = true
   state divisor = 0
   resource answer = read() when requested as shape bool else empty()
-  action stop
+  action stop:
     requested = false
-  action show
+  action show:
     showModal("probe")
-  action retry
+  action retry:
     requested = true
-  view
-    column
-      button press=stop testId="stop"
+  view:
+    column:
+      button press=stop testId="stop":
         text "Stop"
-      button press=retry testId="retry"
+      button press=retry testId="retry":
         text "Retry"
-      button press=show
+      button press=show:
         text "Show"
-      dialog id="probe"
+      dialog id="probe":
         text "Probe"
       Child(loaded=answer)
       text (answer ? "Loaded" : "Waiting") testId="resource"
       text (failed(answer) ? `${range(1 / divisor).length}` : "Ready")
 
-component Child
-  props
+component Child:
+  props:
     loaded: bool
   state value = loaded ? "loaded" : "placeholder"
-  view
+  view:
     text value testId="late"

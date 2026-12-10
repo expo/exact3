@@ -1,33 +1,33 @@
-component App
+component App:
   state scheme = "normal"
   state metadata = false
   derive title = metadata ? "Updated fixture" : "Platform fixture"
   derive departures = metadata ? "Updated departures" : "Departures"
-  action tap
+  action tap:
     scheme = scheme == "normal" ? "light" : "normal"
-    metadata = not metadata
-  action recolour
+    metadata = !metadata
+  action recolour:
     scheme = scheme == "normal" ? "light" : "normal"
-  view
-    main viewport-fit="cover" width="100%" height="100%" accent-color="light-dark(#aa2211, #ee8866)"
+  view:
+    main viewport-fit="cover" width="100%" height="100%" accent-color="light-dark(#aa2211, #ee8866)":
       head title=title description="Only the native title is used"
-      scroll width="100%" height="100%" padding-top="env(safe-area-inset-top)" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left="env(safe-area-inset-left)" box-sizing="border-box"
-        view width="100%" height="100%" background-color="#eeeeee" aria-label="Scroll content"
-          section role="region" aria-label=departures
-            button press=tap
+      scroll width="100%" height="100%" padding-top="env(safe-area-inset-top)" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left="env(safe-area-inset-left)" box-sizing="border-box":
+        view width="100%" height="100%" background-color="#eeeeee" aria-label="Scroll content":
+          section role="region" aria-label=departures:
+            button press=tap:
               text "First departure"
-            button press=tap
+            button press=tap:
               text "Second departure"
-          view color-scheme="dark"
-            button press=tap
+          view color-scheme="dark":
+            button press=tap:
               text "Dark scope"
             text "Dark ink" color="light-dark(#112233, #ddeeff)"
-            view color-scheme=scheme accent-color="auto" aria-label="Normal backing" background-color="light-dark(#112233, #ddeeff)"
-              button press=tap
+            view color-scheme=scheme accent-color="auto" aria-label="Normal backing" background-color="light-dark(#112233, #ddeeff)":
+              button press=tap:
                 text "Default control"
-          view color-scheme="light"
-            button press=tap
+          view color-scheme="light":
+            button press=tap:
               text "Light scope"
             text "Light ink" color="light-dark(#112233, #ddeeff)"
-          button press=recolour
+          button press=recolour:
             text "Recolour"

@@ -1,54 +1,54 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
   notfound
 
-component App
+component App:
   state count = 0
   state divisor = 0
   state editor = true
-  action advance
+  action advance:
     count = count + 1
-  action move
+  action move:
     nav = push(nav, "/detail")
-  action retireEditor
+  action retireEditor:
     editor = false
     showModal("confirm")
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action refuseMove
+  action refuseMove:
     nav = push(nav, "/detail")
     count = 1 / divisor
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
       text `${count}` testId="count"
       text top(nav).url testId="address"
-      button press=advance testId="advance"
+      button press=advance testId="advance":
         text "Advance"
-      button press=move testId="move"
+      button press=move testId="move":
         text "Move"
-      button press=retireEditor testId="retire"
+      button press=retireEditor testId="retire":
         text "Retire"
-      button press=refuseMove testId="refuse-move"
+      button press=refuseMove testId="refuse-move":
         text "Refuse move"
-      link href="/detail" testId="link"
+      link href="/detail" testId="link":
         text "Detail link"
-      dialog id="confirm" testId="dialog"
+      dialog id="confirm" testId="dialog":
         text "Confirm"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "home" and editor
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "home" && editor:
               Editor()
-            if visit.name == "detail"
+            if visit.name == "detail":
               text "Detail" testId="detail"
 
-component Editor
+component Editor:
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
-    scroll height=64 overflow="auto" testId="pane"
+  view:
+    scroll height=64 overflow="auto" testId="pane":
       input value=draft input=edit testId="draft" aria-label="Draft"
       text "Bottom" height=600 min-height=600 testId="bottom"

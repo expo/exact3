@@ -1,13 +1,13 @@
 use clearCount, silence from "@fixture/bell"
 
-component Panel
-  action clear
+component Panel:
+  action clear:
     clearCount()
-  action hush
+  action hush:
     silence(tag="t1")
-  view
-    row
-      button testId="clear" press=clear
+  view:
+    row:
+      button testId="clear" press=clear:
         text "Clear"
-      button testId="hush" press=hush
+      button testId="hush" press=hush:
         text "Hush"

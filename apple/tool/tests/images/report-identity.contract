@@ -1,11 +1,11 @@
-component App
+component App:
   state edges = 0
-  action reach
+  action reach:
     edges = edges + 1
-  view
-    column role="group" aria-label="Image and list" width=260
+  view:
+    column role="group" aria-label="Image and list" width=260:
       image "symbol:sf/star.fill" aria-label="Natural size" width=80
       text `Edges: ${edges}`
-      list virtualized=true width=200 height=120 estimated-item-height=44 reachend=reach
-        for row in range(8) key=row
+      list virtualized=true width=200 height=120 estimated-item-height=44 reachend=reach:
+        for row in range(8) key=row:
           text `Row ${row}` height=44

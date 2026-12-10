@@ -1,15 +1,15 @@
-routes nav
+routes nav:
   home "/" render=build
-component LiteralLink
+component LiteralLink:
   state presses = 0
-  action count
+  action count:
     presses = presses + 1
-  view
-    column
+  view:
+    column:
       text top(nav).url testId="route"
-      link href="/" testId="link"
+      link href="/" testId="link":
         text "Follow Home"
-      button press=count
+      button press=count:
         text `${presses}`
-      scroll height=160 overflow="auto" testId="pane"
+      scroll height=160 overflow="auto" testId="pane":
         text "List extent" height=900 min-height=900

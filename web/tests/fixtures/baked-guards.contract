@@ -1,27 +1,28 @@
-routes nav
+routes nav:
   home "/"
   detail "/detail"
 
-shape GuardAnswers
-  unavailable: bool
-  available: bool
+type GuardAnswers = {
+  unavailable: bool,
+  available: bool,
+}
 
-component App
+component App:
   resource guards = arrangementSupport() as shape GuardAnswers
-  action next
+  action next:
     nav = push(nav, path("detail"))
-  action roomy
+  action roomy:
     setMode("density", "roomy")
-  view
-    main
-      if guards.unavailable
+  view:
+    main:
+      if guards.unavailable:
         text "Unavailable" testId="unavailable"
-      if guards.available
-        column testId="available"
-          if top(nav).name == "detail"
+      if guards.available:
+        column testId="available":
+          if top(nav).name == "detail":
             text "Detail" testId="route-title"
-          else
+          else:
             text "Home" testId="route-title"
-      column gap="space" testId="mode"
+      column gap="space" testId="mode":
         button "Roomy" press=roomy testId="roomy"
       button "Next" press=next testId="next"

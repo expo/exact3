@@ -1,25 +1,26 @@
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-source load(id: string) as shape Item
+source load(id: string) -> Item:
   url "https://fixture.example/{id}"
 
-component Requests
+component Requests:
   state retry = false
   resource first = load("first") as shape Item else empty()
   resource second = load("second") when retry as shape Item else empty()
   derive offline = match failure(first) { case some(why) => why.code == "offline", case none => false }
-  action start
+  action start:
     retry = true
-  view
-    column
-      button press=start testId="start"
+  view:
+    column:
+      button press=start testId="start":
         text "Start"
       text first.title testId="first"
       text second.title testId="second"
-      if failed(first)
-        if offline
+      if failed(first):
+        if offline:
           text "Offline"
-      if second.title == "Loaded"
-        if failed(second)
+      if second.title == "Loaded":
+        if failed(second):
           text "Could not load the second item" testId="second-failure"

@@ -1,25 +1,25 @@
-component App
+component App:
   state count = 0
   state previous = 0
   state divisor = 0
   mutation answer as shape number
   derive shown = match answer { case some(n) => n, case none => -1 }
-  action ask
+  action ask:
     let was = count
     let prior = previous
     count = count + 1
     previous = 88
     previous = was
     send answer = lookup(was, prior)
-  action bad
+  action bad:
     let prior = previous
     previous = 99
     send answer = lookup(99, prior)
     count = 1 / divisor
-  action clear
+  action clear:
     answer = none
-  view
-    column
+  view:
+    column:
       button "Ask" press=ask testId="ask" width=96
       button "Bad" press=bad testId="bad" width=96
       button "Clear" press=clear testId="clear" width=96

@@ -1,13 +1,13 @@
 use Child from "./child.contract"
-component App
+component App:
   state names = ["a", "b"]
-  action reverse(value: string)
-    names = ["b","a"]
-  action remove(value: string)
+  action reverse(value: string):
+    names = ["b", "a"]
+  action remove(value: string):
     names = ["b"]
-  view
-    view
+  view:
+    view:
       text "reverse" input=reverse testId="reverse"
       text "remove" input=remove testId="remove"
-      for person in names key=person
+      for person in names key=person:
         Child(name=person)

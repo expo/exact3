@@ -1,117 +1,117 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     next "/next"
 
-component App
+component App:
   state mounted = false
   state tick = 0
   state guarded = 0
   state dirty = false
   state alternate = false
-  action pushVisit
+  action pushVisit:
     nav = push(nav, "/next")
-  action popVisit
+  action popVisit:
     nav = back(nav)
-  action advance
+  action advance:
     tick = tick + 1
-  action toggleGuard
+  action toggleGuard:
     dirty = !dirty
-  action replaceGuard
+  action replaceGuard:
     alternate = !alternate
-  action guard
+  action guard:
     guarded = guarded + 1
-  action showThenClose
+  action showThenClose:
     tick = tick + 1
     showModal("confirm")
     close("confirm")
-  action closeThenShow
+  action closeThenShow:
     tick = tick + 1
     close("confirm")
     showModal("confirm")
-  action seek
+  action seek:
     tick = tick + 1
     scrollIntoView("feed", 90)
     showModal("row-dialog")
-  action seekMissing
+  action seekMissing:
     tick = tick + 1
     scrollIntoView("feed", 90)
     showModal("absent")
-  action mountInvoker
+  action mountInvoker:
     mounted = true
-  action mount
+  action mount:
     mounted = true
     showModal("confirm")
-  action reveal
+  action reveal:
     tick = tick + 1
     showModal("confirm")
-  action dismiss
+  action dismiss:
     tick = tick + 1
     close("confirm")
-  action alert
+  action alert:
     showModal("alert")
-  action closeAlert
+  action closeAlert:
     close("alert")
-  action refused
+  action refused:
     tick = tick + 1
     showModal("confirm")
     showModal("absent")
-  view
-    main id="ordinary" navigationKey=`${top(nav).id}` navigationBack="guard"
-      for tab in nav.tabs key=tab.name
-        for entry in tab.stack key=entry.id
-          column navigationKey=`${entry.id}`
-            if entry.name == "next" && dirty
-              button id=alternate ? "other" : "guard" press=guard
+  view:
+    main id="ordinary" navigationKey=`${top(nav).id}` navigationBack="guard":
+      for tab in nav.tabs key=tab.name:
+        for entry in tab.stack key=entry.id:
+          column navigationKey=`${entry.id}`:
+            if entry.name == "next" && dirty:
+              button id=alternate ? "other" : "guard" press=guard:
                 text "Guard"
-              button id=alternate ? "guard" : "other" press=guard
+              button id=alternate ? "guard" : "other" press=guard:
                 text "Alternate"
             text entry.name
       text `${tick}`
-      button press=advance testId="tick"
+      button press=advance testId="tick":
         text "Tick"
-      button press=toggleGuard testId="toggle-guard"
+      button press=toggleGuard testId="toggle-guard":
         text "Toggle guard"
-      button press=replaceGuard testId="replace-guard"
+      button press=replaceGuard testId="replace-guard":
         text "Replace guard"
-      button press=pushVisit testId="push"
+      button press=pushVisit testId="push":
         text "Push"
-      button press=popVisit testId="pop"
+      button press=popVisit testId="pop":
         text "Pop"
-      button press=showThenClose testId="show-close"
+      button press=showThenClose testId="show-close":
         text "Show then close"
-      button press=closeThenShow testId="close-show"
+      button press=closeThenShow testId="close-show":
         text "Close then show"
-      button press=seek testId="seek"
+      button press=seek testId="seek":
         text "Seek"
-      button press=seekMissing testId="seek-missing"
+      button press=seekMissing testId="seek-missing":
         text "Seek missing"
-      list id="feed" virtualized=true height=60 estimated-item-height=20
-        for i in range(100) key=i
-          column
+      list id="feed" virtualized=true height=60 estimated-item-height=20:
+        for i in range(100) key=i:
+          column:
             text `${i}`
-            if i == 90
-              dialog id="row-dialog" testId="row-dialog"
+            if i == 90:
+              dialog id="row-dialog" testId="row-dialog":
                 text "Row dialog"
-      button press=mountInvoker testId="mount-invoker"
+      button press=mountInvoker testId="mount-invoker":
         text "Mount invoker"
-      button press=mount testId="mount"
+      button press=mount testId="mount":
         text "Mount"
-      button press=reveal testId="show"
+      button press=reveal testId="show":
         text "Show"
-      button press=dismiss testId="hide"
+      button press=dismiss testId="hide":
         text "Hide"
-      button press=alert testId="alert"
+      button press=alert testId="alert":
         text "Alert"
-      button press=closeAlert testId="close-alert"
+      button press=closeAlert testId="close-alert":
         text "Close alert"
-      column id="alert" role="alertdialog" popover="manual" testId="alert-dialog"
+      column id="alert" role="alertdialog" popover="manual" testId="alert-dialog":
         text "Alert"
-        button popovertarget="alert" popovertargetaction="hide"
+        button popovertarget="alert" popovertargetaction="hide":
           text "Close"
-      button press=refused testId="refused"
+      button press=refused testId="refused":
         text "Refused"
-      if mounted
-        button commandfor="confirm" command="show-modal" testId="invoker"
+      if mounted:
+        button commandfor="confirm" command="show-modal" testId="invoker":
           text "Invoke"
-        dialog id="confirm" testId="confirm"
+        dialog id="confirm" testId="confirm":
           text "Confirm"

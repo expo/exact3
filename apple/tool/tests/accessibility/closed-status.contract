@@ -1,13 +1,13 @@
-component App
+component App:
   state held = true
-  action uncover
+  action uncover:
     held = false
-  view
-    column
+  view:
+    column:
       button "Uncover" press=uncover
       button "Open dialog" command="show-modal" commandfor="inventory"
-      column inert=held
-        dialog id="inventory" aria-label="Inventory dialog"
+      column inert=held:
+        dialog id="inventory" aria-label="Inventory dialog":
           text "Closed inventory ready" role="status"
           button "Close dialog" command="close" commandfor="inventory"
       text (held ? "Covered" : "Uncovered")

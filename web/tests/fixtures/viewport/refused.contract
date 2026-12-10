@@ -1,14 +1,15 @@
-shape Window
-  width: number
-component App
+type Window = {
+  width: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
   state allowed = false
-  derive value = 10 / ((viewport.width >= 640 and not allowed) ? 0 : 1)
-  action fix
+  derive value = 10 / ((viewport.width >= 640 && !allowed) ? 0 : 1)
+  action fix:
     allowed = true
-  view
-    column
+  view:
+    column:
       text `${value}` testId="value"
       text (viewport.width >= 640 ? "Wide" : "Narrow") testId="class"
-      button press=fix testId="fix"
+      button press=fix testId="fix":
         text "Accept"

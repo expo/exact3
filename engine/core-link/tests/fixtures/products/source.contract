@@ -1,4 +1,4 @@
-component App
+component App:
   resource answer = read() as shape number
-  view
+  view:
     text `${answer} data: Some`

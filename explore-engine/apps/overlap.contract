@@ -1,10 +1,11 @@
-shape Reply
-  value: number
-  sequence: number
-  failed: bool
-  reject: bool
+type Reply = {
+  value: number,
+  sequence: number,
+  failed: bool,
+  reject: bool,
+}
 
-component App
+component App:
   state p0 = 0
   state p1 = 0
   state p2 = 0
@@ -13,49 +14,49 @@ component App
   derive valid = 1 / divisor + (match primary { case some(reply) => 1 / (reply.reject ? 0 : 1), case none => 1 }) + (match secondary { case some(reply) => 1 / (reply.reject ? 0 : 1), case none => 1 })
   mutation primary as shape Reply then landed
   mutation secondary as shape Reply then landedSecondary
-  action a0(refuse: bool)
+  action a0(refuse: bool):
     send primary = reply()
     send secondary = reply()
     divisor = refuse ? 0 : 1
-  action a1(refuse: bool)
+  action a1(refuse: bool):
     send secondary = reply()
     divisor = refuse ? 0 : 1
-  action landed
-    match primary
-      case some(reply)
-        if reply.failed
+  action landed:
+    match primary:
+      some(reply):
+        if reply.failed:
           p2 = p2 + 1
-        else
+        else:
           p0 = p0 + reply.value
-      case none
+      none:
         p0 = p0
-  action landedSecondary
-    match secondary
-      case some(reply)
-        if reply.failed
+  action landedSecondary:
+    match secondary:
+      some(reply):
+        if reply.failed:
           p2 = p2 + 1
-        else
+        else:
           p0 = p0 + reply.value
-      case none
+      none:
         p0 = p0
-  action cancelPrimary
+  action cancelPrimary:
     primary = none
-  action cancelSecondary
+  action cancelSecondary:
     secondary = none
-  action retire
+  action retire:
     visible = false
-  action activate
+  action activate:
     visible = true
-  action a2(refuse: bool)
+  action a2(refuse: bool):
     divisor = refuse ? 0 : 1
-  view
-    column
+  view:
+    column:
       text `${p0}/${p1}/${p2}/${valid}`
-      if visible
+      if visible:
         Sender(start=a0(false))
 
-component Sender
-  props
+component Sender:
+  props:
     start: action
-  view
+  view:
     button "Ask" press=start testId="ask"

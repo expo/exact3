@@ -1,39 +1,39 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     detail "/detail" render=request
     other "/other" render=request
-component ColdTimer
+component ColdTimer:
   state armed = false
   state answer = 0
   state phase = 0
   state homeOnly = 0
-  action arm
+  action arm:
     armed = true
-  action tick
+  action tick:
     answer = answer + 1
-  task turnOn when armed
+  task turnOn when armed:
     after(40, tick)
-  task never when false
+  task never when false:
     after(1, tick)
-  action repeat
+  action repeat:
     phase = phase + 1
-  task periodic when armed
+  task periodic when armed:
     every(60, repeat)
-  action homeTick
+  action homeTick:
     homeOnly = homeOnly + 1
-  task untilDetail when armed and top(nav).name == "home"
+  task untilDetail when armed && top(nav).name == "home":
     after(40, homeTick)
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
-        button press=arm testId="arm"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
+        button press=arm testId="arm":
           text "Arm"
-        link href="/detail" testId="detail"
+        link href="/detail" testId="detail":
           text "Detail"
       text answer.toString() testId="answer"
       text phase.toString() testId="phase"
       text homeOnly.toString() testId="home-only"
-      for i in range(8) key=i
+      for i in range(8) key=i:
         text "Retained" testId="retained"

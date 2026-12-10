@@ -1,23 +1,23 @@
-source read() as shape bool
+source read() -> bool:
   url "https://publication.example/read"
 
-component App
+component App:
   state start = 0
   resource answer = read() as shape bool
-  action recover
+  action recover:
     start = 1
-  view
-    column
-      button press=recover testId="recover"
+  view:
+    column:
+      button press=recover testId="recover":
         text "Recover"
-      if failed(answer)
+      if failed(answer):
         Child(start=start)
 
-component Child
-  props
+component Child:
+  props:
     start: number
   state n = start
-  view
-    column
+  view:
+    column:
       text `${n}` testId="local"
       text `${range(n - 1).length}`

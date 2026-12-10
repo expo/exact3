@@ -1,43 +1,45 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab away "/away"
   notfound render=build
 
-component App
+component App:
   state rows = 1
-  action clear
+  action clear:
     rows = 0
-  action fill
+  action fill:
     rows = 1
-  action away
+  action away:
     nav = select(nav, "away")
-  action home
+  action home:
     nav = select(nav, "home")
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=clear() testId="previous"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=clear() testId="previous":
         text "Clear"
-      button press=fill() testId="fill"
+      button press=fill() testId="fill":
         text "Fill"
-      button press=away() testId="away"
+      button press=away() testId="away":
         text "Away"
-      button press=home() testId="home"
+      button press=home() testId="home":
         text "Home"
-      if rows == 0
-        section testId="form"
+      if rows == 0:
+        section testId="form":
           text "Named control"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          if visit.name == "home"
-            svg navigationKey=`${visit.id}` width=480 height=200 testId="svg-pane"
-              foreignObject x=0 y=0 width=480 height=200
-                column
-                  link href="/detail" testId="open"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          if visit.name == "home":
+            svg navigationKey=`${visit.id}` width=480 height=200 testId="svg-pane":
+              foreignObject x=0 y=0 width=480 height=200:
+                column:
+                  link href="/detail" testId="open":
                     text "Detail"
-                  scroll height=70 testId="svg-scroll"
+                  scroll height=70 testId="svg-scroll":
                     box height=700 min-height=700
-                  text "```\nOne\nTwo\nThree\nFour\nFive\n```" markup="markdown" overflow-y="auto" testId="markup"
-          if visit.name == "detail"
-            column navigationKey=`${visit.id}`
+                  text "```\nOne\nTwo\nThree\nFour\nFive\n```" markup="markdown"
+                    overflow-y="auto"
+                    testId="markup"
+          if visit.name == "detail":
+            column navigationKey=`${visit.id}`:
               text "Detail"

@@ -1,20 +1,20 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     detail "/detail" render=request
-component ColdRouterValidation
+component ColdRouterValidation:
   state divisor = 1
   derive ratio = divisor / stack(nav).length
-  action accept
+  action accept:
     divisor = 2
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
         text `${divisor}` testId="divisor"
-        button press=accept testId="accept"
+        button press=accept testId="accept":
           text "Accept"
-        link href="/detail" testId="detail"
+        link href="/detail" testId="detail":
           text "Detail"
-      else
+      else:
         text "Detail" testId="arrived"

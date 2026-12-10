@@ -1,14 +1,14 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
-component ManualBack
-  action pick(tab: string)
+component ManualBack:
+  action pick(tab: string):
     nav = select(nav, tab)
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=pick("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=pick("home") testId="home":
         text "Home"
-      button press=pick("other") testId="other"
+      button press=pick("other") testId="other":
         text "Other"
       text top(nav).url testId="route"
       text "Page extent" height=2400 min-height=2400

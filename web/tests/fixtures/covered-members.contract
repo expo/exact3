@@ -1,12 +1,12 @@
-routes nav
+routes nav:
   tab home "/"
   tab search "/search"
   notfound
 
-source feed(request: number) as shape number[]
+source feed(request: number) -> number[]:
   url "https://covered.example/rows/{request}"
 
-component App
+component App:
   state request = 0
   resource rows = feed(request) as shape number[] else empty()
   state draft = ""
@@ -16,64 +16,64 @@ component App
   state shown = true
   state presses = 0
   derive members = rows.filter(row => row >= (first < 0 ? -first : first))
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action increment
+  action increment:
     count = count + 1
-  action remove
+  action remove:
     first = 1
-  action restore
+  action restore:
     first = 0
-  action rekey
+  action rekey:
     offset = 1
-  action guard
-    shown = not shown
-  action pressRow
+  action guard:
+    shown = !shown
+  action pressRow:
     presses = presses + 1
-  action reload
+  action reload:
     request = request + 1
-  action refusedRemoval
+  action refusedRemoval:
     first = -1
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=pick("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=pick("home") testId="home":
         text "Home"
-      button press=pick("search") testId="search"
+      button press=pick("search") testId="search":
         text "Search"
       text `${count}` testId="count"
       text `${presses}` testId="presses"
       text `${rows.length}` testId="loaded"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "home"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "home":
               text draft
               text `${count}`
-              column testId="rows"
-                for row in members key=(row == 0 ? offset * 1000 : row)
-                  if row != 0 or shown
-                    button press=pressRow testId=`row-${row}`
+              column testId="rows":
+                for row in members key=(row == 0 ? offset * 1000 : row):
+                  if row != 0 || shown:
+                    button press=pressRow testId=`row-${row}`:
                       text `Row ${row}`
-            if visit.name == "search"
+            if visit.name == "search":
               input value=draft input=edit testId="query" aria-label="Search"
               text "version(site,key)" testId="literal"
-              if draft == "hint"
+              if draft == "hint":
                 text "Hint"
-              button press=increment testId="increment"
+              button press=increment testId="increment":
                 text "Increment"
-              button press=remove testId="remove"
+              button press=remove testId="remove":
                 text "Remove"
-              button press=restore testId="restore"
+              button press=restore testId="restore":
                 text "Restore"
-              button press=rekey testId="rekey"
+              button press=rekey testId="rekey":
                 text "Rekey"
-              button press=guard testId="guard"
+              button press=guard testId="guard":
                 text "Guard"
-              button press=reload testId="reload"
+              button press=reload testId="reload":
                 text "Refresh"
-              button press=refusedRemoval testId="refuse"
+              button press=refusedRemoval testId="refuse":
                 text "Refuse"
-              for i in range(first) key=i
+              for i in range(first) key=i:
                 text `${i}`

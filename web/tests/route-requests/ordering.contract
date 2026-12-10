@@ -1,35 +1,36 @@
-routes nav
-  tab list "/"
+routes nav:
+  tab list "/":
     detail "/items/7"
   tab other "/other"
   notfound
 
-shape Reply
-  value: string
+type Reply = {
+  value: string,
+}
 
-source item() as shape Reply
+source item() -> Reply:
   url "https://requests.example/api/item/7"
-source extra() as shape Reply
+source extra() -> Reply:
   url "https://requests.example/api/extra/7?q=blue"
 
-component App
+component App:
   derive detail = top(nav).name == "detail"
   resource first = item() when detail as shape Reply else empty()
   resource second = extra() when detail as shape Reply else empty()
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action leave
+  action leave:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "list"
-              link href="/items/7" testId="item-link"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "list":
+              link href="/items/7" testId="item-link":
                 text "Open detail"
-            if visit.name == "detail"
-              button press=leave testId="back"
+            if visit.name == "detail":
+              button press=leave testId="back":
                 text "Back"
               text first.value testId="first"
               text second.value testId="second"

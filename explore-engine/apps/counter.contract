@@ -1,43 +1,44 @@
-shape Reply
-  value: number
-  sequence: number
-  failed: bool
-  reject: bool
+type Reply = {
+  value: number,
+  sequence: number,
+  failed: bool,
+  reject: bool,
+}
 
-component App
+component App:
   state p0 = 0
   state p1 = 0
   state p2 = 0
   state visible = true
   state divisor = 1
   derive valid = 1 / divisor
-  action a0(refuse: bool)
+  action a0(refuse: bool):
     p0 = p0 + 1
     divisor = refuse ? 0 : 1
-  action a1(refuse: bool)
+  action a1(refuse: bool):
     divisor = 0
-  action a3(refuse: bool)
+  action a3(refuse: bool):
     let before = p0
     p0 = before + 1
     p0 = before
     divisor = refuse ? 0 : 1
-  action a4(refuse: bool)
+  action a4(refuse: bool):
     p0 = p0 * 10 + 2
     divisor = refuse ? 0 : 1
-  action retire
+  action retire:
     visible = false
-  action activate
+  action activate:
     visible = true
-  action a2(refuse: bool)
+  action a2(refuse: bool):
     divisor = refuse ? 0 : 1
-  view
-    column
+  view:
+    column:
       text `${p0}/${p1}/${p2}/${valid}`
-      if visible
+      if visible:
         Sender(start=a0(false))
 
-component Sender
-  props
+component Sender:
+  props:
     start: action
-  view
+  view:
     button "Ask" press=start testId="ask"

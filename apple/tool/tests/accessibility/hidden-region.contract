@@ -1,20 +1,20 @@
-component App
+component App:
   state concealed = true
   state present = true
   state presses = 0
-  action toggle
-    concealed = not concealed
-  action pressLeaf
+  action toggle:
+    concealed = !concealed
+  action pressLeaf:
     presses = presses + 1
-  view
-    column width=320
-      button press=toggle width=160 height=44
+  view:
+    column width=320:
+      button press=toggle width=160 height=44:
         text (concealed ? "Show regions" : "Hide regions")
-      row aria-hidden=concealed width=(concealed ? 300 : 320) height=44
-        if present
-          button press=pressLeaf width=160 height=44
+      row aria-hidden=concealed width=(concealed ? 300 : 320) height=44:
+        if present:
+          button press=pressLeaf width=160 height=44:
             text "Conditional leaf"
-      row aria-hidden=concealed width=(concealed ? 300 : 320) height=44
-        for index in range(2) key=index
-          button press=pressLeaf width=160 height=44
+      row aria-hidden=concealed width=(concealed ? 300 : 320) height=44:
+        for index in range(2) key=index:
+          button press=pressLeaf width=160 height=44:
             text `Repeated leaf ${index}`

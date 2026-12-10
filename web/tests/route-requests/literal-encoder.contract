@@ -1,6 +1,6 @@
-routes nav
+routes nav:
   tab home "/" render=request
-component App
-  view
-    main
+component App:
+  view:
+    main:
       text encodeRouteSegment("x" + top(nav).fragment) testId="encoded"

@@ -1,24 +1,30 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     detail "/detail"
-component App
+component App:
   state value = ""
-  action update(next: string)
+  action update(next: string):
     value = next
-  action show
+  action show:
     nav = push(nav, "/detail")
-  view
-    main width="100%" height="100%" position="relative"
-      column width="100%" height="100%" navigationBack="back"
-        column width="100%" height="100%" background-color="#168acd"
-          for e in stack(nav) key=e.id
-            if e.name == "home"
-              column width="100%" height="100%" navigationKey=`${e.id}` navigationBar="none"
-                input value=value input=update aria-label="Draft" placeholder="Draft" inputmode="numeric" width=220 height=44
-                button press=show width=160 height=44
+  view:
+    main width="100%" height="100%" position="relative":
+      column width="100%" height="100%" navigationBack="back":
+        column width="100%" height="100%" background-color="#168acd":
+          for e in stack(nav) key=e.id:
+            if e.name == "home":
+              column width="100%" height="100%" navigationKey=`${e.id}` navigationBar="none":
+                input value=value
+                  input=update
+                  aria-label="Draft"
+                  placeholder="Draft"
+                  inputmode="numeric"
+                  width=220
+                  height=44
+                button press=show width=160 height=44:
                   text "Show detail"
-      column navigationBack="back" position="absolute" right=0 top=110 width=100 height=80
-        for e in stack(nav) key=e.id
-          if e.name == "detail"
-            column navigationKey=`${e.id}` navigationBar="none" width=100 height=80
+      column navigationBack="back" position="absolute" right=0 top=110 width=100 height=80:
+        for e in stack(nav) key=e.id:
+          if e.name == "detail":
+            column navigationKey=`${e.id}` navigationBar="none" width=100 height=80:
               text "Details"

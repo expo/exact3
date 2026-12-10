@@ -164,8 +164,8 @@ fn hello_and_anonymous_notebook_plan_bytes_are_unchanged() {
 fn seeded_account_shape_admits_access_token() {
     let source = mutate(
         SOURCE,
-        "  state: string\n",
-        "  state: string\n  accessToken: string\n",
+        "  state: string,\n",
+        "  state: string,\n  accessToken: string,\n",
     );
     let app = App::new("token", &source, Some(MANIFEST));
     let refused = compile_path_collection_mapped(&app.source()).err().unwrap();
@@ -246,8 +246,8 @@ fn account_declarations_refuse_unavailable_forms_before_output() {
         ),
         (
             "secret-keep-unauthenticated-arg",
-            "source whoAmI() as shape Profile\n  url \"http://127.0.0.1:8787/api/me\"",
-            "source whoAmI(sub: string) as shape Profile\n  url \"http://127.0.0.1:8787/api/me/{sub}\"",
+            "source whoAmI() -> Profile:\n  url \"http://127.0.0.1:8787/api/me\"",
+            "source whoAmI(sub: string) -> Profile:\n  url \"http://127.0.0.1:8787/api/me/{sub}\"",
             "whoAmI",
         ),
         (
@@ -282,8 +282,8 @@ fn account_declarations_refuse_unavailable_forms_before_output() {
         ),
         (
             "mutation-token",
-            "  retryable: bool",
-            "  retryable: bool\n  refreshToken: string",
+            "  retryable: bool,",
+            "  retryable: bool,\n  refreshToken: string,",
             "LLP 1172.009 E5",
         ),
         (

@@ -1,5 +1,3 @@
-component App {
-  view {
+component App:
+  view:
     text("Title", aria-level=2)
-  }
-}

@@ -1,53 +1,53 @@
-routes nav
+routes nav:
   home "/"
   next "/next"
 
-component App
+component App:
   state mounted = false
-  action mount
+  action mount:
     mounted = true
     showModal("confirm")
-  action reveal
+  action reveal:
     showModal("confirm")
-  action dismiss
+  action dismiss:
     close("confirm")
-  action missing
+  action missing:
     mounted = true
     showModal("missing")
-  action remove
+  action remove:
     mounted = false
     showModal("confirm")
-  action wrong
+  action wrong:
     showModal("ordinary")
-  action alert
+  action alert:
     showModal("alert")
-  action refused
+  action refused:
     showModal("confirm")
     nav = push(nav, "/next?unknown=1")
-  view
-    main id="ordinary"
-      button press=mount testId="mount"
+  view:
+    main id="ordinary":
+      button press=mount testId="mount":
         text "Mount"
-      button press=reveal testId="show"
+      button press=reveal testId="show":
         text "Show"
-      button press=dismiss testId="hide"
+      button press=dismiss testId="hide":
         text "Hide"
-      button press=missing testId="missing"
+      button press=missing testId="missing":
         text "Missing"
-      button press=remove testId="remove"
+      button press=remove testId="remove":
         text "Remove"
-      button press=wrong testId="wrong"
+      button press=wrong testId="wrong":
         text "Wrong"
-      button press=alert testId="alert"
+      button press=alert testId="alert":
         text "Alert"
-      column id="alert" role="alertdialog" popover="manual" testId="alert-dialog"
+      column id="alert" role="alertdialog" popover="manual" testId="alert-dialog":
         text "Alert"
-        button popovertarget="alert" popovertargetaction="hide"
+        button popovertarget="alert" popovertargetaction="hide":
           text "Close"
-      button press=refused testId="refused"
+      button press=refused testId="refused":
         text "Refused"
-      if mounted
-        button commandfor="confirm" command="show-modal" testId="invoker"
+      if mounted:
+        button commandfor="confirm" command="show-modal" testId="invoker":
           text "Invoke"
-        dialog id="confirm" testId="confirm"
+        dialog id="confirm" testId="confirm":
           text "Confirm"

@@ -1,14 +1,14 @@
-component App
+component App:
   state presses = 0
-  action mark
+  action mark:
     presses = presses + 1
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text "Visible sibling" width=180 height=44
-      button appearance="none" press=mark commandfor="detail" command="show-modal" width=180 height=44
+      button appearance="none" press=mark commandfor="detail" command="show-modal" width=180 height=44:
         text "Open details"
       text `Presses: ${presses}`
-      dialog id="detail" aria-label="Sheet details" width=300 height=260
+      dialog id="detail" aria-label="Sheet details" width=300 height=260:
         text "Dialog content" width=180 height=44
-        button appearance="none" press=mark commandfor="detail" command="close" width=180 height=44
+        button appearance="none" press=mark commandfor="detail" command="close" width=180 height=44:
           text "Close details"

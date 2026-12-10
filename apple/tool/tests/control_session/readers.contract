@@ -1,22 +1,22 @@
-component NativeReaders
+component NativeReaders:
   state keyCount = 0
   state lastKey = ""
   state hoverCount = 0
   state inside = false
   state touched = 0
-  action keyDown(name: string, keyboard: KeyboardEvent)
+  action keyDown(name: string, keyboard: KeyboardEvent):
     keyCount = keyCount + 1
     lastKey = `${name}|${keyboard.code}|${keyboard.repeat}`
-  action hoverMoved(entered: bool)
+  action hoverMoved(entered: bool):
     hoverCount = hoverCount + 1
     inside = entered
-  action tap
+  action tap:
     touched = touched + 1
-  view
-    column
+  view:
+    column:
       input keydown=keyDown aria-label="Keyboard field" width=240 height=36
       button "Below hover" press=tap width=240 height=48
-      column hover=hoverMoved width=240 height=48 background-color="#ffffff"
+      column hover=hoverMoved width=240 height=48 background-color="#ffffff":
         text "Pointer anchor" width=100
       text `Key ${keyCount} ${lastKey}` width=325 height=34
       text `Hover ${hoverCount} ${inside}` width=325 height=34
@@ -25,8 +25,13 @@ component NativeReaders
       input value="Initial" aria-label="Unread literal" width=180 height=32
       input aria-label="Unread unbound" width=180 height=32
       input value="Initial" readonly=false aria-label="Authored editable" width=180 height=32
-      dialog id="prompt" role="alertdialog" aria-label="Prompt"
+      dialog id="prompt" role="alertdialog" aria-label="Prompt":
         text "Enter a value."
-        input keydown=keyDown hover=hoverMoved aria-label="Prompt field" placeholder="Prompt field" width=240 height=32
+        input keydown=keyDown
+          hover=hoverMoved
+          aria-label="Prompt field"
+          placeholder="Prompt field"
+          width=240
+          height=32
         button "Done" press=tap command="close" commandfor="prompt"
         button "Cancel" command="close" commandfor="prompt"

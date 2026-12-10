@@ -1,5 +1,3 @@
-component App {
-view {
-text("hi")
-}
-}
+component App:
+    view:
+        text("hi")

@@ -1,7 +1,7 @@
 use readText, ClipboardText from "@exact/clipboard"
-component App
+component App:
   mutation pasted as shape ClipboardText
-  action paste
+  action paste:
     send pasted = readText()
-  view
+  view:
     text "Pinned"

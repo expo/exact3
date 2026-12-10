@@ -1,53 +1,59 @@
-routes nav
-  tab panes "/"
+routes nav:
+  tab panes "/":
     pushed "/pushed/:visit"
   tab other "/other"
 
-component App
+component App:
   state rows = [0, 1, 2, 3, 4, 5, 6, 7]
-  action pushVisit
+  action pushVisit:
     nav = push(nav, path("pushed", `${stack(nav).length}`))
-  action popVisit
+  action popVisit:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}`
+  view:
+    main navigationKey=`${top(nav).id}`:
       button "Push visit" press=pushVisit testId="push-visit"
       button "Back" press=popVisit testId="pop-visit"
       text "/*scoped-dialog{*/" testId="authored-dialog-marker"
-      for t in nav.tabs key=t.name
-        for entry, i in t.stack key=entry.id
-          if t.name == "panes"
-            if entry.name == "panes"
+      for t in nav.tabs key=t.name:
+        for entry, i in t.stack key=entry.id:
+          if t.name == "panes":
+            if entry.name == "panes":
               ArrangementScreen(prefix="panes", routeKey=`${entry.id}`)
-            else
+            else:
               ArrangementScreen(prefix="pushed", routeKey=`${entry.id}`)
-      for row in rows key=row
+      for row in rows key=row:
         text `${row}` testId="unrelated-row"
 
-component Pane
-  props
+component Pane:
+  props:
     prefix: string
   state count = 0
   state cleared = false
-  action confirm
+  action confirm:
     count = count + 1
     showModal(`${prefix}-confirmation`)
-  action clear
+  action clear:
     cleared = true
-  view
-    column
+  view:
+    column:
       button "Open" press=confirm testId=`${prefix}-open`
       text `${count}` testId=`${prefix}-count`
       text (cleared ? "cleared" : "draft") testId=`${prefix}-draft`
-      dialog id=`${prefix}-confirmation` role="alertdialog" aria-label="Clear draft?" testId=`${prefix}-dialog`
-        button "Keep draft" command="close" commandfor=`${prefix}-confirmation` testId=`${prefix}-cancel`
-        button "Clear draft" press=clear command="close" commandfor=`${prefix}-confirmation` destructive=true testId=`${prefix}-clear`
+      dialog id=`${prefix}-confirmation` role="alertdialog" aria-label="Clear draft?" testId=`${prefix}-dialog`:
+        button "Keep draft" command="close"
+          commandfor=`${prefix}-confirmation`
+          testId=`${prefix}-cancel`
+        button "Clear draft" press=clear
+          command="close"
+          commandfor=`${prefix}-confirmation`
+          destructive=true
+          testId=`${prefix}-clear`
 
-component ArrangementScreen
-  props
+component ArrangementScreen:
+  props:
     prefix: string
     routeKey: string
-  view
-    column navigationKey=routeKey
+  view:
+    column navigationKey=routeKey:
       Pane(prefix=`${prefix}-workspace`)
       Pane(prefix=`${prefix}-activity`)

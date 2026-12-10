@@ -1,13 +1,13 @@
-component Bounds
+component Bounds:
   state size = 257
   state items: number[] = [1, 2]
   state result = 0
-  action compute
+  action compute:
     result = range(size).map(x => range(size).map(y => x + y).length).length
-  view
-    column
+  view:
+    column:
       text `${result}` testId="result"
-      for item, i in items key=i
+      for item, i in items key=i:
         text item.toString()
-      button press=compute testId="compute"
+      button press=compute testId="compute":
         text "Compute"

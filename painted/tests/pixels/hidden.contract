@@ -1,5 +1,5 @@
-component Hidden
-  view
-    box width=64 height=44 padding=8 background-color="#f4f1ea"
-      box width=40 height=28 overflow="hidden" background-color="#ffffff"
+component Hidden:
+  view:
+    box width=64 height=44 padding=8 background-color="#f4f1ea":
+      box width=40 height=28 overflow="hidden" background-color="#ffffff":
         box width=60 height=50 flex-shrink=0 background-color="#2f6f9f" border-radius=14

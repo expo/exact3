@@ -1,9 +1,9 @@
-component App
+component App:
   state count = 0
   state sheetPx = 320
-  action snap(height: number, velocity: number)
+  action snap(height: number, velocity: number):
     count = count + 1
-  view
-    column id="sheet" height=sheetPx transition="none" box-sizing="border-box"
+  view:
+    column id="sheet" height=sheetPx transition="none" box-sizing="border-box":
       column height=40 touch-action="none" heightDragFor="sheet" heightrelease=snap
       text `${count}` testId="count"

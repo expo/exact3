@@ -1,4 +1,4 @@
-component App
-  view
-    column padding=12 testId="pad"
+component App:
+  view:
+    column padding=12 testId="pad":
       text "Pane"

@@ -1,28 +1,29 @@
-shape Row
-  id: number
-  title: string
-source rows() as shape Row[]
+type Row = {
+  id: number,
+  title: string,
+}
+source rows() -> Row[]:
   url "https://cost.example/notes"
-source refreshRows() as shape Row
+source refreshRows() -> Row:
   url "https://cost.example/refresh"
   method "PATCH"
-component App
+component App:
   resource list = rows() as shape Row[] else empty()
   mutation refreshed as shape Row refreshes list
-  action refresh
+  action refresh:
     send refreshed = refreshRows()
-  view
-    column
-      for item in list key=item.id
+  view:
+    column:
+      for item in list key=item.id:
         Counter(item=item)
-      button press=refresh testId="refresh"
+      button press=refresh testId="refresh":
         text "Refresh"
-component Counter
-  props
+component Counter:
+  props:
     item: Row
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    button press=increment testId=`row-${item.id}`
+  view:
+    button press=increment testId=`row-${item.id}`:
       text `${item.title} ${count}`

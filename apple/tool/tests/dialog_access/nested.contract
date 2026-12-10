@@ -1,23 +1,23 @@
-component App
+component App:
   state shown = true
   state marked = false
-  action mark
+  action mark:
     marked = true
-  action removeSheet
+  action removeSheet:
     shown = false
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text "Visible sibling" width=180 height=44
-      if shown
-        button appearance="none" press=mark commandfor="outer" command="show-modal" width=180 height=44
+      if shown:
+        button appearance="none" press=mark commandfor="outer" command="show-modal" width=180 height=44:
           text "Open outer"
-        dialog id="outer" aria-label="Outer sheet" width=300 height=280
+        dialog id="outer" aria-label="Outer sheet" width=300 height=280:
           text "Outer content" width=180 height=44
-          button appearance="none" press=mark commandfor="inner" command="show-modal" width=180 height=44
+          button appearance="none" press=mark commandfor="inner" command="show-modal" width=180 height=44:
             text "Open inner"
-          button appearance="none" press=removeSheet width=180 height=44
+          button appearance="none" press=removeSheet width=180 height=44:
             text "Remove outer"
-          dialog id="inner" aria-label="Inner sheet" width=280 height=200
+          dialog id="inner" aria-label="Inner sheet" width=280 height=200:
             text "Inner content" width=180 height=44
-            button appearance="none" press=mark commandfor="inner" command="close" width=180 height=44
+            button appearance="none" press=mark commandfor="inner" command="close" width=180 height=44:
               text "Close inner"

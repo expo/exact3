@@ -1,17 +1,17 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     detail "/detail"
-component Whole
+component Whole:
   state saved = nav
-  action next
+  action next:
     saved = nav
     nav = push(nav, "/detail")
-  action previous
+  action previous:
     nav = saved
-  view
-    column
+  view:
+    column:
       text top(nav).url testId="route"
-      button press=next testId="push"
+      button press=next testId="push":
         text "Open detail"
-      button press=previous testId="back"
+      button press=previous testId="back":
         text "Restore router"

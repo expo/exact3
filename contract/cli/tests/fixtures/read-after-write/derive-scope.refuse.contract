@@ -1,15 +1,15 @@
-component App
+component App:
   state n = 0
   state m = 0
   state k = "a"
   derive d = k == "b" ? n : 0
-  action go
-    match some("a")
-      case some(k)
-        if k == "a"
+  action go:
+    match some("a"):
+      some(k):
+        if k == "a":
           n = 1
         m = d
-      case none
+      none:
         m = 0
-  view
+  view:
     button "go" press=go testId="go"

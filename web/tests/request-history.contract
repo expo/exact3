@@ -1,14 +1,14 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     other "/other"
 
-component App
+component App:
   state amount = 24
-  action increment
+  action increment:
     amount = amount + 1
-  view
-    column
+  view:
+    column:
       text top(nav).url testId="url"
       text `${amount}` testId="number"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"

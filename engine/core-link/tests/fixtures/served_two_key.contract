@@ -1,16 +1,17 @@
-shape Product
-  org: string
-  id: number
-  title: string
-source products() as shape Product[]
+type Product = {
+  org: string,
+  id: number,
+  title: string,
+}
+source products() -> Product[]:
   url "https://products.example/items"
-collection items: Product key (org, id) from products()
+collection items: Product key (org, id) from products():
   order (org, id)
   title from "/name"
-component Products
-  view
-    column
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.org}-${item.id}`
+component Products:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.org}-${item.id}`:
             text item.title

@@ -1,25 +1,26 @@
-shape Product
-  id: number
-  title: string
-source products() as shape Product[]
+type Product = {
+  id: number,
+  title: string,
+}
+source products() -> Product[]:
   url "https://products.example/items"
-collection items: Product key id from products()
+collection items: Product key id from products():
   order (id)
-component Products
-  view
-    column
-      if pending(items)
+component Products:
+  view:
+    column:
+      if pending(items):
         text "Asking" testId="pending"
-      if current(items)
+      if current(items):
         text "Ready" testId="ready"
-      match failure(items)
-        case some(f)
-          column role="alert" testId="failure"
+      match failure(items):
+        some(f):
+          column role="alert" testId="failure":
             text f.code testId="failure-code"
             text f.message testId="failure-message"
-        case none
+        none:
           text "No failure" testId="no-failure"
-      list virtualized=true height=384 estimated-item-height=48 testId="items"
-        for item in items
-          row height=48 testId=`row-${item.id}`
+      list virtualized=true height=384 estimated-item-height=48 testId="items":
+        for item in items:
+          row height=48 testId=`row-${item.id}`:
             text item.title

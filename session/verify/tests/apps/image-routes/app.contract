@@ -1,16 +1,16 @@
-routes nav
+routes nav:
   home "/"
   details "/details"
 
-component App
+component App:
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    column
+  view:
+    column:
       image "symbol:home" width=24 height=16 aria-label="Station"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"
       text `${count}`
-      if count > 0
+      if count > 0:
         view width=40 height=20 background-color="-exact-fill"

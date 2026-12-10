@@ -1,7 +1,7 @@
-component App
-  view
-    scroll width=240 height=120 testId="viewport"
-      column
+component App:
+  view:
+    scroll width=240 height=120 testId="viewport":
+      column:
         text "Upper row" height=36
         view height=320
         text "Lower row" height=36

@@ -1,25 +1,25 @@
-routes nav
+routes nav:
   tab home "/"
   tab replacement "/replacement"
 
-component App
+component App:
   state armed = false
   state fired = false
   state replaced = false
-  action arm
+  action arm:
     armed = true
-  action replaceArm
+  action replaceArm:
     replaced = true
-  action expire
+  action expire:
     fired = true
-  task expiry when armed and nav.tab == "home" and not fired
+  task expiry when armed && nav.tab == "home" && !fired:
     after(30000, expire)
-  task replacementExpiry when nav.tab == "replacement" and not fired
+  task replacementExpiry when nav.tab == "replacement" && !fired:
     after(1, expire)
-  view
-    column width="100%"
+  view:
+    column width="100%":
       button "Arm timer" press=arm testId="arm-timer" width=160 height=44
       button "Replace timer arm" press=replaceArm testId="replace-arm" width=160 height=44
       text (replaced ? "Replaced" : "Original")
       text (fired ? "Fired" : "Waiting") testId="timer-state"
-      canvas surface=rectangle(20,"#14954a") width=40 height=32
+      canvas surface=rectangle(20, "#14954a") width=40 height=32

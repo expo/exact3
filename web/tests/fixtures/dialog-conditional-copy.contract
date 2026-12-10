@@ -1,24 +1,24 @@
-component App
+component App:
   state first = true
   state second = true
-  view
-    column
-      if first
+  view:
+    column:
+      if first:
         Pane(prefix="shared", side="first")
-      if second
+      if second:
         Pane(prefix="shared", side="second")
 
-component Pane
-  props
+component Pane:
+  props:
     prefix: string
     side: string
   state opened = false
-  action confirm
+  action confirm:
     opened = true
     showModal(`${prefix}-confirmation`)
-  view
-    column
+  view:
+    column:
       button "Open" press=confirm testId=side
       text (opened ? "opened" : "closed")
-      dialog id=`${prefix}-confirmation`
+      dialog id=`${prefix}-confirmation`:
         text side

@@ -1,7 +1,7 @@
-component App
-  view
+component App:
+  view:
     Child()
-component Child
+component Child:
   derive d0 = 1
   derive d1 = d0 + 1
   derive d2 = d1 + 1
@@ -67,5 +67,5 @@ component Child
   derive d62 = d61 + 1
   derive d63 = d62 + 1
   derive d64 = d63 + 1
-  view
+  view:
     text `${d64}` testId="last"

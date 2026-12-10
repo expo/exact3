@@ -1,21 +1,21 @@
-routes nav
-  tab first "/"
+routes nav:
+  tab first "/":
     detail "/detail"
   tab second "/second"
-source supplied() as shape Router
+source supplied() -> Router:
   url "https://example.com/router"
-component App
+component App:
   state accepted = false
   resource candidate = supplied() as shape Router else empty()
-  action adopt
+  action adopt:
     accepted = true
     nav = candidate
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="back"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}`
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
           text e.name
       text candidate.tab testId="candidate"
       text `${accepted}` testId="accepted"
-      button press=adopt testId="adopt"
+      button press=adopt testId="adopt":
         text "Adopt"

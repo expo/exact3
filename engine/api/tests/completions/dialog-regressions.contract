@@ -1,69 +1,69 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     next "/next"
 
-component App
+component App:
   state retargeted = false
   state shared = false
   state rename = false
   state tick = 0
   state guarded = 0
-  action retarget
+  action retarget:
     retargeted = true
-  action advance
+  action advance:
     tick = tick + 1
-  action useHeader
+  action useHeader:
     shared = true
-  action renameGuard
+  action renameGuard:
     rename = true
-  action pushVisit
+  action pushVisit:
     nav = push(nav, "/next")
-  action guard
+  action guard:
     guarded = guarded + 1
     showModal("a")
-  action localGuard
+  action localGuard:
     guarded = guarded + 2
     showModal("a")
-  action showA
+  action showA:
     showModal("a")
-  action closeA
+  action closeA:
     close("a")
-  action closeB
+  action closeB:
     close("b")
-  action refuseClose
+  action refuseClose:
     tick = tick + 1
     showModal("missing")
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="guard"
-      header
-        button id=shared ? "guard" : "header-control" press=guard testId="header-control"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="guard":
+      header:
+        button id=shared ? "guard" : "header-control" press=guard testId="header-control":
           text "Header Back"
-      for tab in nav.tabs key=tab.name
-        for entry in tab.stack key=entry.id
-          column navigationKey=`${entry.id}`
-            button id=rename && entry.name == "next" ? "guard" : "entry-control" press=localGuard
+      for tab in nav.tabs key=tab.name:
+        for entry in tab.stack key=entry.id:
+          column navigationKey=`${entry.id}`:
+            button id=rename && entry.name == "next" ? "guard" : "entry-control" press=localGuard:
               text "Entry Back"
             text entry.name
       text `${tick}`
-      button commandfor=retargeted ? "b" : "a" command="show-modal" testId="invoker"
+      button commandfor=retargeted ? "b" : "a" command="show-modal" testId="invoker":
         text "Invoke"
-      button press=retarget testId="retarget"
+      button press=retarget testId="retarget":
         text "Retarget"
-      button press=advance testId="tick"
+      button press=advance testId="tick":
         text "Tick"
-      button press=useHeader testId="use-header"
+      button press=useHeader testId="use-header":
         text "Use header"
-      button press=renameGuard testId="rename"
+      button press=renameGuard testId="rename":
         text "Rename"
-      button press=pushVisit testId="push"
+      button press=pushVisit testId="push":
         text "Push"
-      button press=showA testId="show-a"
+      button press=showA testId="show-a":
         text "Show A"
-      button press=closeA testId="close-a"
+      button press=closeA testId="close-a":
         text "Close A"
-      button press=closeB testId="close-b"
+      button press=closeB testId="close-b":
         text "Close B"
-      dialog id="a" testId="a" close=refuseClose
+      dialog id="a" testId="a" close=refuseClose:
         text "A"
-      dialog id="b" testId="b"
+      dialog id="b" testId="b":
         text "B"

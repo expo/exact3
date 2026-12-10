@@ -1,18 +1,19 @@
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-source load() as shape Item
+source load() -> Item:
   url "https://fixture.example/item"
 
-component App
+component App:
   state magnitude = 1e308
   resource item = load() as shape Item else empty(title="Loading")
-  derive score = (failed(item) or item.title != "Loading") ? magnitude + magnitude : 1
-  view
-    column
+  derive score = (failed(item) || item.title != "Loading") ? magnitude + magnitude : 1
+  view:
+    column:
       text item.title testId="status"
       text `${score}` testId="score"
 
-test "spent failure"
+test "spent failure":
   fail fetch "https://fixture.example/" as decode times 1
   expect tree has "status"

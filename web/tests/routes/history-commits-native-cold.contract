@@ -1,17 +1,17 @@
-routes nav
+routes nav:
   tab home "/" render=build
   tab other "/other" render=build
-component NativeCold
-  action previous
+component NativeCold:
+  action previous:
     nav = back(nav)
-  view
-    main navigationKey="0"
-      link href="/other" testId="other-link"
+  view:
+    main navigationKey="0":
+      link href="/other" testId="other-link":
         text "Other"
-      column navigationKey="0" testId="visit-home"
+      column navigationKey="0" testId="visit-home":
         text "Home"
-      column navigationKey="1" testId="visit-other"
+      column navigationKey="1" testId="visit-other":
         text "Other pane"
-        if top(nav).name == "other"
-          button press=previous testId="back"
+        if top(nav).name == "other":
+          button press=previous testId="back":
             text "Back"

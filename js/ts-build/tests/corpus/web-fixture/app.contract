@@ -1,18 +1,18 @@
-routes nav
+routes nav:
   quiet "/" render=build
   letters "/answer" render=build
 
-component App
+component App:
   derive current = top(nav)
   resource answer = countLetters("aaaaaabc") as shape number
-  view
-    main
-      if current.name == "letters"
+  view:
+    main:
+      if current.name == "letters":
         h1 "Letter count"
         text `${answer}` testId="data-answer"
-        link href=path("quiet")
+        link href=path("quiet"):
           text "Quiet page"
-      else
+      else:
         h1 "Quiet page"
-        link href=path("letters")
+        link href=path("letters"):
           text "Letter count"

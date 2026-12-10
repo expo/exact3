@@ -1,16 +1,16 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     detail "/detail"
-component App
-  action show
+component App:
+  action show:
     nav = push(nav, "/detail")
-  view
-    main width="100%" height="100%" position="relative" navigationBack="back"
-      for e in stack(nav) key=e.id
-        column position="absolute" inset=0 background-color=(e.name == "home" ? "#168acd" : "transparent")
-          column width="100%" height="100%" navigationKey=`${e.id}` navigationBar="auto"
-            if e.name == "home"
-              button press=show width=140 height=44
+  view:
+    main width="100%" height="100%" position="relative" navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column position="absolute" inset=0 background-color=(e.name == "home" ? "#168acd" : "transparent"):
+          column width="100%" height="100%" navigationKey=`${e.id}` navigationBar="auto":
+            if e.name == "home":
+              button press=show width=140 height=44:
                 text "Show detail"
-            else
+            else:
               text "Detail screen"

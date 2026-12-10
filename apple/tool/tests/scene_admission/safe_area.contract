@@ -1,19 +1,24 @@
-component App
+component App:
   state padded = true
-  action plain
+  action plain:
     padded = false
-  view
-    main viewport-fit="cover" width="100%" height="100%" position="relative"
-      if padded
-        scroll aria-label="Inset reader" width="100%" height="100%" box-sizing="border-box" padding-top="env(safe-area-inset-top)" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left="env(safe-area-inset-left)"
-          view width="100%" height="100%" background-color="#eeeeee" aria-label="Scroll content"
-            for index in range(16) key=index
+  view:
+    main viewport-fit="cover" width="100%" height="100%" position="relative":
+      if padded:
+        scroll aria-label="Inset reader" width="100%" height="100%" box-sizing="border-box" padding-top="env(safe-area-inset-top)" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left="env(safe-area-inset-left)":
+          view width="100%" height="100%" background-color="#eeeeee" aria-label="Scroll content":
+            for index in range(16) key=index:
               view position="absolute" left=index width=1 height=1 background-color="#111111"
-        for row in range(1) key=row
-          view width=1 height=1 position="absolute" left="env(safe-area-inset-left)" background-color="#111111" aria-label="Inset reader"
-      else
-        scroll width="100%" height="100%"
+        for row in range(1) key=row:
+          view width=1
+            height=1
+            position="absolute"
+            left="env(safe-area-inset-left)"
+            background-color="#111111"
+            aria-label="Inset reader"
+      else:
+        scroll width="100%" height="100%":
           view width="100%" height="100%" background-color="#eeeeee" aria-label="Scroll content"
           view position="absolute" top="100%" width=1 height=96 background-color="#111111"
-      button press=plain position="absolute" top=100 left=100
+      button press=plain position="absolute" top=100 left=100:
         text "Show plain"

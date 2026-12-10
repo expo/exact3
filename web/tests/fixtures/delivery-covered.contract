@@ -1,17 +1,18 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail/:id"
     alternate "/alternate"
   tab other "/other"
   notfound
 
-shape Reply
-  value: string
+type Reply = {
+  value: string,
+}
 
-source read(key: string) as shape Reply
+source read(key: string) -> Reply:
   url "https://delivery.example/reply/{key}"
 
-component App
+component App:
   state askedA = false
   state askedB = false
   state askedReplacement = false
@@ -19,45 +20,45 @@ component App
   resource a = read("a") when askedA as shape Reply else empty()
   resource b = read("b") when askedB as shape Reply else empty()
   resource replacement = read("replacement") when askedReplacement as shape Reply else empty()
-  action selectTab(name: string)
+  action selectTab(name: string):
     nav = select(nav, name)
-  action openA
+  action openA:
     askedA = true
     nav = push(nav, "/detail/a")
-  action openB
+  action openB:
     askedB = true
     nav = push(nav, "/detail/b")
-  action replaceDetail
+  action replaceDetail:
     askedReplacement = true
     nav = replace(nav, "/alternate")
-  action previous
+  action previous:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=selectTab("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=selectTab("home") testId="home":
         text "Home"
-      button press=selectTab("other") testId="other"
+      button press=selectTab("other") testId="other":
         text "Other"
-      button press=openA testId="open-a"
+      button press=openA testId="open-a":
         text "Open A"
-      button press=openB testId="open-b"
+      button press=openB testId="open-b":
         text "Open B"
-      button press=replaceDetail testId="replace"
+      button press=replaceDetail testId="replace":
         text "Replace"
-      button press=previous testId="previous"
+      button press=previous testId="previous":
         text "Back"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}` testId=`pane-${visit.id}`
-            if visit.name == "home"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}` testId=`pane-${visit.id}`:
+            if visit.name == "home":
               text (homeAnswer.value == "" ? "Empty" : homeAnswer.value) testId="home-value"
               text (pending(homeAnswer) ? "Waiting" : "Settled") testId="home-pending"
               text (failed(homeAnswer) ? "Failed" : "OK") testId="home-failed"
               text (match failure(homeAnswer) { case some(f) => f.code, case none => "none" }) testId="home-failure"
-            if visit.name == "detail"
-              if visit.params.id == "a"
+            if visit.name == "detail":
+              if visit.params.id == "a":
                 text (a.value == "" ? "Awaiting A" : a.value) testId="detail-a"
-              else
+              else:
                 text (b.value == "" ? "Awaiting B" : b.value) testId="detail-b"
-            if visit.name == "alternate"
+            if visit.name == "alternate":
               text (replacement.value == "" ? "Empty" : replacement.value) testId="replacement-value"

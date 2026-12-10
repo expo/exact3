@@ -1,26 +1,26 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail/:entry"
   tab other "/other"
 
-component App
+component App:
   state label = "Reveal"
-  action pushVisit
+  action pushVisit:
     nav = push(nav, path("detail", `${stack(nav).length}`))
-  action reveal
+  action reveal:
     showModal("confirm")
-  view
-    main navigationKey=`${top(nav).id}`
+  view:
+    main navigationKey=`${top(nav).id}`:
       button "Next" press=pushVisit testId="next"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          if tab.name == "home"
-            column navigationKey=`${visit.id}`
-              column
-                button press=reveal testId="open-one"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          if tab.name == "home":
+            column navigationKey=`${visit.id}`:
+              column:
+                button press=reveal testId="open-one":
                   text label
-              column
-                button press=reveal testId="open-two"
+              column:
+                button press=reveal testId="open-two":
                   text label
-              dialog id="confirm" testId="confirmation"
+              dialog id="confirm" testId="confirmation":
                 text "Confirmation"

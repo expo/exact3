@@ -1,45 +1,45 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   notfound
 
-component App
+component App:
   state keep = true
   state rows = 8
   state timing = false
   state firstEdges = 0
   state secondEdges = 0
-  action remove
+  action remove:
     keep = false
-  action replace
+  action replace:
     rows = 4
-  action arm
+  action arm:
     timing = true
-  action wake
+  action wake:
     timing = false
-  task timer when timing
+  task timer when timing:
     after(30000, wake)
-  action first
+  action first:
     firstEdges = firstEdges + 1
     keep = false
-  action second
+  action second:
     secondEdges = secondEdges + 1
-  view
-    main display="flex" navigationBack="back" navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationBar="none" width="100%" height="100%"
-          if e.name == "home"
+  view:
+    main display="flex" navigationBack="back" navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="none" width="100%" height="100%":
+          if e.name == "home":
             image "symbol:star" width=16 height=16
             button "Remove" press=remove testId="remove"
             button "Replace rows" press=replace testId="replace"
             button "Arm" press=arm testId="arm"
             text `First: ${firstEdges} Second: ${secondEdges}` testId="edges"
-            list virtualized=true height=120 width="100%" estimated-item-height=44 reach-margin="0px 50%" reachend=first testId="first"
-              for row in range(rows) key=`${rows}/${row}`
+            list virtualized=true height=120 width="100%" estimated-item-height=44 reach-margin="0px 50%" reachend=first testId="first":
+              for row in range(rows) key=`${rows}/${row}`:
                 text `First row ${rows}/${row}` height=44
-            if keep
-              list virtualized=true height=120 width="100%" estimated-item-height=44 reach-margin="0px 50%" reachend=second testId="second"
-                for row in range(8) key=row
+            if keep:
+              list virtualized=true height=120 width="100%" estimated-item-height=44 reach-margin="0px 50%" reachend=second testId="second":
+                for row in range(8) key=row:
                   text `Second row ${row}` height=44
-          else
+          else:
             text "Detail"

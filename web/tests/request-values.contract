@@ -1,13 +1,15 @@
-shape Payload
-  zeta: string
-  values: number[]
-  absent: option<string>
-  present: option<string>
+type Payload = {
+  zeta: string,
+  values: number[],
+  absent: string?,
+  present: string?,
+}
 
-shape Answer
-  title: string
+type Answer = {
+  title: string,
+}
 
-source read(zeta: string, payload: Payload, alpha: number, after: option<string>) as shape Answer
+source read(zeta: string, payload: Payload, alpha: number, after: string?) -> Answer:
   url "https://requests.example/read/{alpha}?n={alpha}"
   method "POST"
   header "X-Client" "page"
@@ -15,13 +17,13 @@ source read(zeta: string, payload: Payload, alpha: number, after: option<string>
   body json
   pointer "/data/answer"
 
-component App
+component App:
   state draft = Payload(zeta="quote\" slash\\ line\n tab\t é", values=[24, 24.5], absent=none, present=some("yes"))
   resource answer = read("a/b ?", draft, 24, draft.absent) as shape Answer
-  view
-    column
+  view:
+    column:
       text answer.title testId="answer"
       text `${24}` testId="numeric-text"
       input aria-label="Number" value=`${24}` aria-valuenow=`${24}` testId="numeric-input"
-      button testId=`number-${24}`
+      button testId=`number-${24}`:
         text "Number"

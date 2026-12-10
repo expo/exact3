@@ -1,25 +1,25 @@
-routes nav
+routes nav:
   tab first "/"
   tab second "/second"
-component App
+component App:
   state step = 0
   state touches = 0
   derive layers = step == 0 ? ["outlet"] : step == 2 ? ["outlet", "sibling"] : ["sibling", "outlet"]
-  action move
+  action move:
     step = step + 1
-  action touch
+  action touch:
     touches = touches + 1
-  view
-    main display="flex" width="100%" height="100%" position="relative"
-      for layer in layers key=layer
-        if layer == "outlet"
-          column navigationBack="back" position="absolute" top=0 left=0 width=220 height=240
-            for e in stack(nav) key=e.id
-              column navigationKey=`${e.id}` navigationBar="none" width="100%" height="100%"
-                button press=touch position="absolute" top=20 left=20 width=100 height=70
+  view:
+    main display="flex" width="100%" height="100%" position="relative":
+      for layer in layers key=layer:
+        if layer == "outlet":
+          column navigationBack="back" position="absolute" top=0 left=0 width=220 height=240:
+            for e in stack(nav) key=e.id:
+              column navigationKey=`${e.id}` navigationBar="none" width="100%" height="100%":
+                button press=touch position="absolute" top=20 left=20 width=100 height=70:
                   text "Route"
-        else
-          button press=touch position="absolute" top=0 left=0 width=140 height=120
+        else:
+          button press=touch position="absolute" top=0 left=0 width=140 height=120:
             text "Sibling"
-      button press=move position="absolute" bottom=20 left=20 width=100 height=44
+      button press=move position="absolute" bottom=20 left=20 width=100 height=44:
         text "Move"

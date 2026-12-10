@@ -1,11 +1,11 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     collection "/collections/:id"
     product "/products/:id"
   tab search "/search"
   tab cart "/cart"
   notfound
-component Shop
+component Shop:
   derive query = searchParam(top(nav), "q")
   state rows = 0
   state ordinaryRows = 0
@@ -13,109 +13,109 @@ component Shop
   state opener = true
   state compact = false
   state draft = ""
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action productPage
+  action productPage:
     nav = push(nav, "/products/a")
-  action collectionPage
+  action collectionPage:
     nav = push(nav, "/collections/a")
-  action replacePage
+  action replacePage:
     nav = replace(nav, "/products/b")
-  action queryPage
+  action queryPage:
     nav = replace(nav, "/products/a?q=next")
-  action refusePage
+  action refusePage:
     nav = select(nav, "missing")
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action localBack
+  action localBack:
     nav = back(nav)
-  action load(n: number)
+  action load(n: number):
     rows = n
-  action loadOrdinary(n: number)
+  action loadOrdinary(n: number):
     ordinaryRows = n
-  action updateList
+  action updateList:
     choice = !choice
-  action shrink
+  action shrink:
     compact = true
-  action expand
+  action expand:
     compact = false
-  action remove
+  action remove:
     opener = false
-  view
-    main navigationKey=`${top(nav).id}`
-      row height=56
-        button press=pick("home") aria-selected=(nav.tab == "home") testId="tab-home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      row height=56:
+        button press=pick("home") aria-selected=(nav.tab == "home") testId="tab-home":
           text "Home"
-        button press=pick("search") aria-selected=(nav.tab == "search") testId="tab-search"
+        button press=pick("search") aria-selected=(nav.tab == "search") testId="tab-search":
           text "Search"
-        button press=pick("cart") aria-selected=(nav.tab == "cart") testId="tab-cart"
+        button press=pick("cart") aria-selected=(nav.tab == "cart") testId="tab-cart":
           text "Cart"
-      row role="tablist" aria-label="Browse"
-        button press=pick("home") role="tab" aria-selected=(nav.tab == "home") testId="role-tab-home"
+      row role="tablist" aria-label="Browse":
+        button press=pick("home") role="tab" aria-selected=(nav.tab == "home") testId="role-tab-home":
           text "Home"
-        button press=pick("search") role="tab" aria-selected=(nav.tab == "search") testId="role-tab-search"
+        button press=pick("search") role="tab" aria-selected=(nav.tab == "search") testId="role-tab-search":
           text "Search"
       text "Shop" role="heading" aria-level=1 testId="global-heading"
       text query testId="query-value"
       text "/*arrival.pane*/" testId="focus-marker"
-      button press=load(1024) testId="load"
+      button press=load(1024) testId="load":
         text "Retain rows"
-      for size in [8,64] key=size
-        button press=loadOrdinary(size) testId=`load-${size}`
+      for size in [8, 64] key=size:
+        button press=loadOrdinary(size) testId=`load-${size}`:
           text "Set row count"
-      button press=updateList testId="update-list"
+      button press=updateList testId="update-list":
         text "Update list"
-      for i in range(ordinaryRows) key=i
+      for i in range(ordinaryRows) key=i:
         text `${i}:${choice}` testId=`ordinary-${i}`
-      button press=replacePage testId="replace"
+      button press=replacePage testId="replace":
         text "Replace"
-      button press=queryPage testId="query"
+      button press=queryPage testId="query":
         text "Query"
-      dialog
-        button testId="dialog-field"
+      dialog:
+        button testId="dialog-field":
           text "Dialog"
-      column popover="manual" role="menu"
-        button testId="menu-field"
+      column popover="manual" role="menu":
+        button testId="menu-field":
           text "Menu"
-      button press=refusePage testId="refuse"
+      button press=refusePage testId="refuse":
         text "Refuse"
       input value=draft input=edit aria-label="Search draft" testId="editor"
-      button press=remove testId="remove"
+      button press=remove testId="remove":
         text "Remove opener"
-      button press=localBack testId="local-back"
+      button press=localBack testId="local-back":
         text "Back"
-      button press=shrink testId="shrink"
+      button press=shrink testId="shrink":
         text "Shrink content"
-      button press=expand testId="expand"
+      button press=expand testId="expand":
         text "Expand content"
-      for i in [3,4] key=i
-        column navigationKey=`${top(nav).id}`
-          button press=load(0) testId=`global-${i}`
+      for i in [3, 4] key=i:
+        column navigationKey=`${top(nav).id}`:
+          button press=load(0) testId=`global-${i}`:
             text `${i}`
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.url == "/products/a" || e.url == "/products/a?q=next"
-              header
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.url == "/products/a" || e.url == "/products/a?q=next":
+              header:
                 text e.name role="heading" aria-level=1 testId="product-title"
-            else if e.url == "/products/b"
-              header
+            elif e.url == "/products/b":
+              header:
                 text e.name role="heading" aria-level=1 testId="replacement-title"
-            else
+            else:
               text e.name role="heading" aria-level=1 testId="heading"
-            if e.name == "collection"
+            if e.name == "collection":
               input autofocus=true aria-label="Collection draft" testId="autofocus"
-            if opener
-              button press=productPage testId="push-product"
+            if opener:
+              button press=productPage testId="push-product":
                 text "Product"
-            button press=collectionPage testId="push-collection"
+            button press=collectionPage testId="push-collection":
               text "Collection"
-            scroll height=180 overflow="auto" testId="scroller"
+            scroll height=180 overflow="auto" testId="scroller":
               text "Scroll content" height=(compact ? 100 : 1600) width=1800
-            scroll height=120 overflow="auto" testId="list-scroller"
-              for i in range(32) key=i
+            scroll height=120 overflow="auto" testId="list-scroller":
+              for i in range(32) key=i:
                 text `${i}` height=32
-            if e.name == "cart"
-              for i in range(rows) key=i
+            if e.name == "cart":
+              for i in range(rows) key=i:
                 text `${i}` testId="retained"
             text "Document content" height=1800 width=1800

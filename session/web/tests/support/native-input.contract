@@ -1,13 +1,13 @@
-component App
+component App:
   state count = 0
-  action increase
+  action increase:
     count = count + 1
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text `Count: ${count}` testId="count"
-      button testId="enabled" press=increase width=160 height=44
+      button testId="enabled" press=increase width=160 height=44:
         text "Increase"
-      button testId="disabled" disabled=true press=increase width=160 height=44
+      button testId="disabled" disabled=true press=increase width=160 height=44:
         text "Disabled"
-      button testId="hidden-button" opacity=0 press=increase width=160 height=44
+      button testId="hidden-button" opacity=0 press=increase width=160 height=44:
         text "Hidden"

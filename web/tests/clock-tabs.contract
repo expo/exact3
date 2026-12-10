@@ -1,40 +1,41 @@
-routes nav
-  tab home "/" render=build
+routes nav:
+  tab home "/" render=build:
     search "/search" render=build
   tab other "/other" render=build
   notfound render=build
 
-shape Result
-  title: string
+type Result = {
+  title: string,
+}
 
-source search(text: string) as shape Result
+source search(text: string) -> Result:
   url "https://clock.example/search/{text}"
 
-component App
+component App:
   state draft = ""
   state query = ""
   resource results = search(query) when query != "" as shape Result else empty()
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action submit
+  action submit:
     query = draft
-  action leave
+  action leave:
     nav = back(nav)
-  action enter
+  action enter:
     nav = push(nav, path("search"))
-  task debounce when top(nav).name == "search" ? draft != "" : false key=draft
+  task debounce when top(nav).name == "search" ? draft != "" : false key=draft:
     after(300, submit)
-  view
-    column
-      if top(nav).name == "home"
-        button press=enter testId="enter"
+  view:
+    column:
+      if top(nav).name == "home":
+        button press=enter testId="enter":
           text "Enter"
-      if top(nav).name == "search"
-        column
+      if top(nav).name == "search":
+        column:
           text "const session= prepared=view(); hidden=true;" testId="literal"
           input value=draft input=edit aria-label="Search" testId="search"
-          button press=leave testId="leave"
+          button press=leave testId="leave":
             text "Leave"
           text `${pending(results)}` testId="count"
-      if top(nav).name == "other"
+      if top(nav).name == "other":
         text "Other" testId="other"

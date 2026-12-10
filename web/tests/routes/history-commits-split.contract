@@ -1,26 +1,26 @@
-routes nav
+routes nav:
   home "/" render=build
   detail "/detail" render=request
   other "/other" render=request
-component History
+component History:
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      link href="/detail" testId="detail"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link href="/detail" testId="detail":
         text "Detail"
-      link href="/other" testId="other"
+      link href="/other" testId="other":
         text "Other"
       input input=edit value=draft aria-label="Draft" testId="draft"
       text draft testId="edited"
-      if top(nav).name == "home"
+      if top(nav).name == "home":
         text "List" role="heading" testId="route"
         text "List content" height=2400 min-height=2400 testId="extent"
-      if top(nav).name == "detail"
+      if top(nav).name == "detail":
         text "Detail" role="heading" testId="route"
-      if top(nav).name == "other"
+      if top(nav).name == "other":
         text "Other" role="heading" testId="route"
         text "Other content" height=2400 min-height=2400 testId="extent"

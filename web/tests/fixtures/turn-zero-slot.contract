@@ -1,26 +1,26 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
   notfound
-component App
-  view
-    main navigationKey=`${top(nav).id}`
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.name == "home"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "home":
               Editor()
-component Editor
+component Editor:
   state zero = 0
   state value = -zero
-  action positive
+  action positive:
     value = zero
-  action negative
+  action negative:
     value = -zero
-  view
-    column
-      button press=positive testId="positive"
+  view:
+    column:
+      button press=positive testId="positive":
         text "Positive"
-      button press=negative testId="negative"
+      button press=negative testId="negative":
         text "Negative"
       text `${1 / value}` testId="sign"

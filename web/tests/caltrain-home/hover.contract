@@ -1,22 +1,22 @@
-component App
+component App:
   state count = 0
   state hot = ""
   state showing = true
-  action moved(id: string, over: bool)
+  action moved(id: string, over: bool):
     count = count + 1
     hot = over ? id : ""
-  action removeSecond
+  action removeSecond:
     showing = false
-  view
-    column
-      button hover=moved("first") testId="first"
+  view:
+    column:
+      button hover=moved("first") testId="first":
         text "First"
-      if showing
-        button hover=moved("second") testId="second"
+      if showing:
+        button hover=moved("second") testId="second":
           text "Second"
-      button press=removeSecond testId="remove"
+      button press=removeSecond testId="remove":
         text "Remove the second target"
       text count.toString() testId="count"
       text hot testId="hot"
-      for i in range(8) key=i
+      for i in range(8) key=i:
         text "Retained" testId="retained"

@@ -1,32 +1,34 @@
-shape Window
-  width: number
+type Window = {
+  width: number,
+}
 
-source read() as shape bool
+source read() -> bool:
   url "https://publication.example/read"
 
-component App
+component App:
   resource measured = exactViewport() as shape Window
   resource answer = read() as shape bool
   state divisor = 0
   state show = true
   state size = 8
   derive rows = failed(answer) ? ["failed"] : ["ready"]
-  action expand
+  action expand:
     size = 64
-  action recover
+  action recover:
     show = false
-  view
-    column
-      button press=recover testId="recover"
+  view:
+    column:
+      button press=recover testId="recover":
         text "Recover"
-      button press=expand testId="expand"
+      button press=expand testId="expand":
         text "Expand"
       text (measured.width >= 640 ? "Wide" : "Narrow")
-      for index in range(size) key=index
+      for index in range(size) key=index:
         text "Stable" testId="stable-row"
-      list virtualized=true height=160 estimated-item-height=38 testId="windowed"
-        for index in range(size + (failed(answer) ? 12 : 0)) key=index
-          text `Window ${index + 0}` height=(index % 2 == 0 ? 32 : 44) testId=`window-row-${index + 0}`
-      for label in rows key=label
+      list virtualized=true height=160 estimated-item-height=38 testId="windowed":
+        for index in range(size + (failed(answer) ? 12 : 0)) key=index:
+          text `Window ${index + 0}` height=(index % 2 == 0 ? 32 : 44)
+            testId=`window-row-${index + 0}`
+      for label in rows key=label:
         text label testId="row"
-      text (show and failed(answer) ? `${range(1 / divisor).length}` : "Ready")
+      text (show && failed(answer) ? `${range(1 / divisor).length}` : "Ready")

@@ -1,16 +1,17 @@
-shape Entry
-  id: number
+type Entry = {
+  id: number,
+}
 
-source count() as shape Entry[]
+source count() -> Entry[]:
   url "https://bounds.example/entries"
 
-component Bounds
+component Bounds:
   resource size = count() as shape Entry[] else empty()
   state result = 0
-  action compute
+  action compute:
     result = range(size.length).map(x => range(size.length).map(y => x + y).length).length
-  view
-    column
+  view:
+    column:
       text `${result}` testId="result"
-      button press=compute testId="compute"
+      button press=compute testId="compute":
         text "Compute"

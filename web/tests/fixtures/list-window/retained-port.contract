@@ -1,39 +1,39 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
   notfound render=build
 
-component App
+component App:
   state collapsed = false
   state prepended = 0
-  action close
+  action close:
     collapsed = true
-  action reopen
+  action reopen:
     collapsed = false
-  action prepend
+  action prepend:
     prepended = prepended + 4
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      row height=40
-        button press=close testId="collapse"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      row height=40:
+        button press=close testId="collapse":
           text "Collapse"
-        button press=reopen testId="reopen"
+        button press=reopen testId="reopen":
           text "Open"
-        link href="/detail" testId="leave"
+        link href="/detail" testId="leave":
           text "Leave"
-      for visit in stack(nav) key=visit.id
-        if visit.name == "detail"
-          column navigationKey=`${visit.id}` height=40
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "detail":
+          column navigationKey=`${visit.id}` height=40:
             text "Details" testId="detail"
-            button press=prepend testId="away-prepend"
+            button press=prepend testId="away-prepend":
               text "Prepend"
-        else
-          column navigationKey=`${visit.id}`
-            column height=(collapsed ? 0 : 480)
-              list virtualized=true estimated-item-height=64 listStyle="none" display="block" height=480 flex-shrink=1 min-height=0 overflow-y="auto" testId="list"
-                for position in range(84 + prepended) key=position - prepended
-                  row height=(position - prepended == 0 ? 72 : 77) testId=`row-${position - prepended}`
+        else:
+          column navigationKey=`${visit.id}`:
+            column height=(collapsed ? 0 : 480):
+              list virtualized=true estimated-item-height=64 listStyle="none" display="block" height=480 flex-shrink=1 min-height=0 overflow-y="auto" testId="list":
+                for position in range(84 + prepended) key=position - prepended:
+                  row height=(position - prepended == 0 ? 72 : 77) testId=`row-${position - prepended}`:
                     text `Row ${position - prepended}`

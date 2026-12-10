@@ -1,29 +1,29 @@
-routes nav
-  tab list "/"
+routes nav:
+  tab list "/":
     detail "/detail"
   tab other "/other"
   notfound render=build
 
-component App
+component App:
   state second = true
-  action closeSecond
+  action closeSecond:
     second = false
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "detail"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "detail":
         text "Details" testId="detail"
-      else
-        column
-          button press=closeSecond testId="close-second"
+      else:
+        column:
+          button press=closeSecond testId="close-second":
             text "Close second board"
-          link href="/detail" testId="leave"
+          link href="/detail" testId="leave":
             text "Leave"
-          for board in (second ? ["a", "b"] : ["a"]) key=board
-            column testId=`board-${board}`
-              for lane in ["todo", "done"] key=lane
-                list virtualized=true estimated-item-height=64 listStyle="none" display="block" height=168 overflow-y="auto" testId=`list-${board}-${lane}`
-                  for position in range(board == "a" ? 84 : 43).filter(i => board == "a" or i != 19) key=position
-                    row height=(board == "a" ? (position == 0 ? 72 : 77) : (position == 0 ? 99 : 101)) overflow="hidden" testId=`row-${position}`
+          for board in (second ? ["a", "b"] : ["a"]) key=board:
+            column testId=`board-${board}`:
+              for lane in ["todo", "done"] key=lane:
+                list virtualized=true estimated-item-height=64 listStyle="none" display="block" height=168 overflow-y="auto" testId=`list-${board}-${lane}`:
+                  for position in range(board == "a" ? 84 : 43).filter(i => board == "a" || i != 19) key=position:
+                    row height=(board == "a" ? (position == 0 ? 72 : 77) : (position == 0 ? 99 : 101)) overflow="hidden" testId=`row-${position}`:
                       text `Row ${position}`

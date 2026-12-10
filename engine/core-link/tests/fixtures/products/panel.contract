@@ -1,14 +1,14 @@
-routes nav
+routes nav:
   tab home "/"
   tab cart "/cart"
   notfound
 
-component App
-  action cart
+component App:
+  action cart:
     nav = select(nav, "cart")
-  view
-    main navigationKey=`${top(nav).id}`
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}` display=(e.id == top(nav).id ? "flex" : "none"):
             text e.name font-style="italic"

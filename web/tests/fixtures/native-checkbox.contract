@@ -1,14 +1,19 @@
-component App
+component App:
   state checked = false
   state locked = false
-  action keep(value: bool)
+  action keep(value: bool):
     checked = false
-  action toggle
-    locked = not locked
-  view
-    column
-      for i in [0] key=i
-        input type="checkbox" checked=checked input=keep disabled=locked aria-label="Check" testId="check"
-      button press=toggle testId="disable"
+  action toggle:
+    locked = !locked
+  view:
+    column:
+      for i in [0] key=i:
+        input type="checkbox"
+          checked=checked
+          input=keep
+          disabled=locked
+          aria-label="Check"
+          testId="check"
+      button press=toggle testId="disable":
         text "Disable"
       text `${checked}` testId="accepted"

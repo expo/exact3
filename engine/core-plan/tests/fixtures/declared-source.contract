@@ -1,30 +1,32 @@
-shape Item
-  name: string
-  note: option<string>
+type Item = {
+  name: string,
+  note: string?,
+}
 
-shape Answer
-  item: Item
-  count: number
+type Answer = {
+  item: Item,
+  count: number,
+}
 
-source lookup(q: string) as shape Answer
+source lookup(q: string) -> Answer:
   url "https://source.example/graph"
   graphql "query($q: String!) { answer(q: $q) { item { name note } count } }"
   pointer "/data/answer"
 
-source plain() as shape Answer
+source plain() -> Answer:
   url "https://source.example/plain"
 
-component App
+component App:
   state q = "start / +"
   resource first = lookup(q) as shape Answer
   resource second = plain() as shape Answer
   mutation saved as shape Answer parallel
-  action edit
+  action edit:
     q = "next / +"
-  action sendOne
+  action sendOne:
     send saved = lookup(q)
-  view
-    column
+  view:
+    column:
       text `${first.item.name} ${first.count} ${pending(first)} ${failed(first)}` testId="first"
       text `${second.count} ${pending(second)}` testId="second"
       text `${pending(saved)} ${failed(saved)}` testId="saved"

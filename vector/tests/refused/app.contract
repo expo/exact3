@@ -1,10 +1,10 @@
-component App
+component App:
   state on = false
-  view
-    column
-      svg width=24 height=24 viewBox="0 0 24 24" testId="g"
-        defs
-          linearGradient id="a"
+  view:
+    column:
+      svg width=24 height=24 viewBox="0 0 24 24" testId="g":
+        defs:
+          linearGradient id="a":
             stop offset="0"
         use href="#a"
         text "x"
@@ -17,6 +17,14 @@ component App
         svg viewBox="0 0 2 2"
         path d=(on ? "M0 0h2" : "M0 0v2")
         path d="M0 0h2" fill="url(#a)" transform-origin="center"
-        path d="M0 0 L 2 2 Q" 
+        path d="M0 0 L 2 2 Q"
         circle r=(on ? 2 : 3) cx="50%"
-        rect width=4 height=4 fill=(on ? "red" : "blue") paint-order="stroke" vector-effect="non-scaling-stroke" filter="blur(2px)" mask="url(#m)" clip-path="url(#c)" marker-start="url(#k)"
+        rect width=4
+          height=4
+          fill=(on ? "red" : "blue")
+          paint-order="stroke"
+          vector-effect="non-scaling-stroke"
+          filter="blur(2px)"
+          mask="url(#m)"
+          clip-path="url(#c)"
+          marker-start="url(#k)"

@@ -1,6 +1,6 @@
-component App {
-  action tap { }
-  view {
+component App:
+  state n = 0
+  action tap:
+    n = 1
+  view:
     button("Go", onClick=tap)
-  }
-}

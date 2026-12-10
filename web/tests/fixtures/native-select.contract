@@ -1,17 +1,17 @@
-component App
+component App:
   state choice = "b"
   state locked = false
-  action edit(value: string)
+  action edit(value: string):
     choice = value == "c" ? "a" : "b"
-  action toggle
-    locked = not locked
-  view
-    column
-      for i in [0] key=i
-        select value=choice change=edit disabled=locked testId="choice" aria-label="Choice"
+  action toggle:
+    locked = !locked
+  view:
+    column:
+      for i in [0] key=i:
+        select value=choice change=edit disabled=locked testId="choice" aria-label="Choice":
           option "Alpha" value="a"
           option "Beta" value="b"
           option "Gamma" value="c"
-      button press=toggle
+      button press=toggle:
         text "Toggle"
       text choice testId="accepted"

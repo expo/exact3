@@ -1,14 +1,15 @@
 // A gate the compiler writes as an equality between a number and a string: an id of numbers
 // returned as an id of strings. The machine traps on it, so every `Open` is refused.
-shape Note
-  id: string
+type Note = {
+  id: string,
+}
 
-source kinded() as shape Note
+source kinded() -> Note:
   url "https://x.example/kinded"
 
-fn seven(): Id<Note, string> = parseId<Note, number>(7)
+fn seven() -> Id<Note, string> = parseId<Note, number>(7)
 
-component App
+component App:
   resource kinds = kinded() when seven() != parseId<Note, string>("7") as shape Note else empty()
-  view
+  view:
     text "kinds"

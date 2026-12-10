@@ -1,14 +1,14 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
-component WindowLink
-  action other
+component WindowLink:
+  action other:
     nav = select(nav, "other")
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=other testId="other"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=other testId="other":
         text "Other"
-      link href="/" testId="home-link"
+      link href="/" testId="home-link":
         text "Follow link to Home"
       text top(nav).url testId="route"
       text "Page extent" height=2400 min-height=2400

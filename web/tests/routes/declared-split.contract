@@ -1,63 +1,63 @@
-routes nav
-  tab home "/" render=build
+routes nav:
+  tab home "/" render=build:
     first "/first" render=build
     second "/second" render=build
     sheet "/sheet" render=build
   notfound render=build
-component App
+component App:
   state label = "initial"
-  action rename
+  action rename:
     label = "updated"
-  action first
+  action first:
     nav = push(nav, "/first")
-  action second
+  action second:
     nav = push(nav, "/second")
-  action sheet
+  action sheet:
     nav = push(nav, "/sheet")
-  action back
+  action back:
     nav = back(nav)
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow position="relative" min-height=380
-      if top(nav).name == "notfound"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow position="relative" min-height=380:
+      if top(nav).name == "notfound":
         text "Missing"
-      for visit in stack(nav) key=visit.id
-        if visit.name == "home"
-          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 padding=12 box-sizing="content-box" testId="list"
-            column
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 padding=12 box-sizing="content-box" testId="list":
+            column:
               head title="List" description="List description"
             text "/*split-top{*/" testId="authored-marker"
-            header
+            header:
               text "List" role="heading" testId="list-heading"
-            if label == "updated"
+            if label == "updated":
               text "updated" testId="list-label"
-            else
+            else:
               text "initial" testId="list-label"
-            scroll height=170 overflow="auto" testId="list-scroll"
-              button press=first testId="first-link"
+            scroll height=170 overflow="auto" testId="list-scroll":
+              button press=first testId="first-link":
                 text "Open first"
-              button press=second testId="second-link"
+              button press=second testId="second-link":
                 text "Open second"
-              button press=sheet testId="sheet-link"
+              button press=sheet testId="sheet-link":
                 text "Open sheet"
               text "List extent" height=900 min-height=900
-        if visit.name == "first" || visit.name == "second"
-          column navigationKey=`${visit.id}` position="absolute" inset=0 width="100%" testId=`pane-${visit.name}`
+        if visit.name == "first" || visit.name == "second":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 width="100%" testId=`pane-${visit.name}`:
             head title=visit.name description=`${visit.name} description`
-            header
+            header:
               text visit.name role="heading" testId=`heading-${visit.name}`
-            button press=second testId="more"
+            button press=second testId="more":
               text "Open second detail"
-            button press=rename testId="rename"
+            button press=rename testId="rename":
               text "Rename list"
-            button press=back testId="back"
+            button press=back testId="back":
               text "Back"
-            scroll height=170 overflow="auto" testId="detail-scroll"
+            scroll height=170 overflow="auto" testId="detail-scroll":
               text "Detail extent" height=900 min-height=900
-        if visit.name == "sheet"
-          column navigationKey=`${visit.id}` navigationPresentation="modal" position="absolute" inset=0 testId="sheet"
+        if visit.name == "sheet":
+          column navigationKey=`${visit.id}` navigationPresentation="modal" position="absolute" inset=0 testId="sheet":
             head title="Sheet"
             text "Sheet" role="heading" testId="sheet-heading"
-            button press=back
+            button press=back:
               text "Close"

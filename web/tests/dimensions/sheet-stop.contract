@@ -1,24 +1,24 @@
-fn sheetStop(projected: number): number = projected < 300 ? 200 : 400
+fn sheetStop(projected: number) -> number = projected < 300 ? 200 : 400
 
-component Sheet
+component Sheet:
   state sheetPx = 400
   state turns = 0
-  action snapSheet(height: number, velocity: number)
+  action snapSheet(height: number, velocity: number):
     sheetPx = sheetStop(height + velocity * 0.15)
-  action quiet
+  action quiet:
     turns = turns + 1
-  action refuse(divisor: number)
+  action refuse(divisor: number):
     snapSheet(250, 500)
     turns = turns / divisor
-  view
-    column testId="holder"
+  view:
+    column testId="holder":
       column id="note-sheet" testId="note-sheet" height=sheetPx
-      button press=snapSheet(250, 100) testId="collapse"
+      button press=snapSheet(250, 100) testId="collapse":
         text "Collapse"
-      button press=snapSheet(250, 500) testId="expand"
+      button press=snapSheet(250, 500) testId="expand":
         text "Expand"
-      button press=quiet testId="quiet"
+      button press=quiet testId="quiet":
         text "Quiet"
-      button press=refuse(0) testId="refuse"
+      button press=refuse(0) testId="refuse":
         text "Refuse"
       text `${turns}` testId="turns"

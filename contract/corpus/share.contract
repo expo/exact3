@@ -2,47 +2,48 @@
 // menu item, beside the `canShare` fact that decides whether to offer it;
 // and `files=` (LLP 1125 D12): an app file, a picture of the card, and a
 // file no grant covers.
-shape Page
-  visibilityState: string
-  onLine: bool
-  canShare: bool
-  canShareFiles: bool
-  canSharePictures: bool
+type Page = {
+  visibilityState: string,
+  onLine: bool,
+  canShare: bool,
+  canShareFiles: bool,
+  canSharePictures: bool,
+}
 
-component App
+component App:
   resource page = exactPage() as shape Page
-  action shareLink
+  action shareLink:
     share(title="A post", url="https://example.com/post/1")
-  action shareText
+  action shareText:
     share(text="hello from exact3")
-  action shareRelative
+  action shareRelative:
     share(url="/post/1")
-  action shareFile
+  action shareFile:
     share(title="Notes", files=["app:/data/notes.txt"])
-  action shareCard
+  action shareCard:
     share(text="A card", files=["#card", "app:/data/notes.txt"])
-  action shareUngranted
+  action shareUngranted:
     share(files=["app:/cache/notes.txt"])
-  view
-    column padding=16 gap=8
+  view:
+    column padding=16 gap=8:
       text (page.canShare ? "can share" : "cannot share") testId="can-share"
       text `files ${page.canShareFiles} pictures ${page.canSharePictures}` testId="can-share-files"
-      column id="card" padding=8 testId="card"
+      column id="card" padding=8 testId="card":
         text "A card to share"
-      button press=shareLink testId="share-link"
+      button press=shareLink testId="share-link":
         text "Share link"
-      button press=shareText testId="share-text"
+      button press=shareText testId="share-text":
         text "Share text"
-      button press=shareRelative testId="share-relative"
+      button press=shareRelative testId="share-relative":
         text "Share a relative URL"
-      button press=shareFile testId="share-file"
+      button press=shareFile testId="share-file":
         text "Share a file"
-      button press=shareCard testId="share-card"
+      button press=shareCard testId="share-card":
         text "Share the card"
-      button press=shareUngranted testId="share-ungranted"
+      button press=shareUngranted testId="share-ungranted":
         text "Share an ungranted file"
-      button popovertarget="more" testId="more"
+      button popovertarget="more" testId="more":
         text "More"
-      column id="more" popover="auto" role="menu"
-        button press=shareLink popovertarget="more" popovertargetaction="hide" testId="menu-share"
+      column id="more" popover="auto" role="menu":
+        button press=shareLink popovertarget="more" popovertargetaction="hide" testId="menu-share":
           text "Share"

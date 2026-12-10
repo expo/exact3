@@ -1,11 +1,12 @@
-shape Answer
-  value: number
-source read(id: number) as shape Answer
+type Answer = {
+  value: number,
+}
+source read(id: number) -> Answer:
   url "https://door.example/answer/{id}"
-source write() as shape Answer
+source write() -> Answer:
   url "https://door.example/write"
   method "POST"
-component App
+component App:
   state identity = 1
   state count = 0
   state draft = "start"
@@ -13,34 +14,34 @@ component App
   state divisor = 1
   resource answer = read(identity) when visible as shape Answer else empty()
   mutation saved as shape Answer refreshes answer
-  action save
+  action save:
     send saved = write()
-  action abort
+  action abort:
     identity = identity + 10
     send saved = write()
     divisor = 0
-  action change
+  action change:
     identity = identity + 1
-  action add
+  action add:
     count = count + 1
-  action edit(v: string)
+  action edit(v: string):
     draft = v
-  action hide
+  action hide:
     visible = false
-  view
-    column testId="root"
-      button press=save testId="save"
+  view:
+    column testId="root":
+      button press=save testId="save":
         text "Save"
-      button press=abort testId="abort"
+      button press=abort testId="abort":
         text "Abort"
-      button press=change testId="change"
+      button press=change testId="change":
         text "Change"
-      button press=add testId="add"
+      button press=add testId="add":
         text "Add"
-      button press=hide testId="hide"
+      button press=hide testId="hide":
         text "Hide"
-      if visible
+      if visible:
         input value=draft input=edit testId="field" aria-label="Draft"
-      for i in range(1 / divisor) key=i
+      for i in range(1 / divisor) key=i:
         text `${i}`
       text `${identity}|${count}|${draft}|${visible}|${answer.value}|${pending(answer)}|${failed(answer)}` testId="state"

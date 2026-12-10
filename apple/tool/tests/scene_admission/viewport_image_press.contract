@@ -1,15 +1,16 @@
-shape Window
-  safeAreaTop: number
-component App
+type Window = {
+  safeAreaTop: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
   state padded = true
-  action plain
+  action plain:
     padded = false
-  view
-    main viewport-fit="cover" width="100%" height="100%" position="relative"
-      scroll width="100%" height="100%" box-sizing="border-box" padding-top=(padded ? "env(safe-area-inset-top)" : "0px")
+  view:
+    main viewport-fit="cover" width="100%" height="100%" position="relative":
+      scroll width="100%" height="100%" box-sizing="border-box" padding-top=(padded ? "env(safe-area-inset-top)" : "0px"):
         view width="100%" height="100%" background-color="#eeeeee" aria-label="Scroll content"
-      if viewport.safeAreaTop < 100
-        button press=plain position="absolute" top=100 left=100
+      if viewport.safeAreaTop < 100:
+        button press=plain position="absolute" top=100 left=100:
           text "Show plain"
       image "symbol:sf/star.fill" width=1 height=1

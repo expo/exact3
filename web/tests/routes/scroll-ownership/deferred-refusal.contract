@@ -1,22 +1,22 @@
-routes nav
+routes nav:
   home "/" render=build
   item "/items/:id" render=request
   other "/other/:id" render=request
-component DeferredRefusal
+component DeferredRefusal:
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    column
-      if top(nav).name == "home"
-        link href=path("item", "one") testId="open"
+  view:
+    column:
+      if top(nav).name == "home":
+        link href=path("item", "one") testId="open":
           text "Open item"
-      link href=path("other", "two") testId="deferred"
+      link href=path("other", "two") testId="deferred":
         text "Open deferred route"
-      if top(nav).name == "item"
+      if top(nav).name == "item":
         text "Item" testId="item"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text count.toString() testId="count"
-      scroll height=160 overflow="auto" testId="pane"
+      scroll height=160 overflow="auto" testId="pane":
         text "Pane" height=1200 min-height=1200
       text "End" height=1800

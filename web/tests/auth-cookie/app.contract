@@ -2,53 +2,57 @@
 // who is signed in from the session endpoint, never a token, and its own requests carry the
 // session cookie the browser holds.
 
-shape Account
-  state: string
-  subject: string
-  error: string
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
 
-shape Who
-  subject: string
+type Who = {
+  subject: string,
+}
 
-shape AuthOutcome
-  ok: bool
-  code: string
-  message: string
-  retryable: bool
+type AuthOutcome = {
+  ok: bool,
+  code: string,
+  message: string,
+  retryable: bool,
+}
 
-shape Profile
-  subject: string
+type Profile = {
+  subject: string,
+}
 
-source whoAmI() as shape Profile
+source whoAmI() -> Profile:
   url "http://127.0.0.1:8787/api/me"
 
-source greeting() as shape Profile
+source greeting() -> Profile:
   url "http://127.0.0.1:8787/api/greeting"
 
-source ping() as shape AuthOutcome
+source ping() -> AuthOutcome:
   url "http://127.0.0.1:8787/api/ping"
   method "POST"
 
-component Notebook
+component Notebook:
   resource account = exactAccount() as shape Account
   resource who = exactAccount() as shape Who
   resource hello = greeting() as shape Profile
   resource profile = whoAmI() when account.state == "signed-in" as shape Profile else empty(subject="")
   mutation signInAttempt as shape AuthOutcome
   mutation signOutAttempt as shape AuthOutcome
-  action signIn
+  action signIn:
     send signInAttempt = exactSignIn()
-  action signOut
+  action signOut:
     send signOutAttempt = exactSignOut()
-  action pingNow
+  action pingNow:
     send signInAttempt = ping()
-  view
-    column
+  view:
+    column:
       text account.state testId="state"
       text account.subject testId="subject"
       text who.subject testId="who"
       text hello.subject testId="greeting"
-      if account.state == "signed-in" and not pending(profile)
+      if account.state == "signed-in" && !pending(profile):
         text profile.subject testId="profile"
       button "Sign in" press=signIn testId="sign-in"
       button "Sign out" press=signOut testId="sign-out"

@@ -1,17 +1,22 @@
-component Multiple
+component Multiple:
   state value = ""
   state trace = ""
-  action write(next: string)
+  action write(next: string):
     value = next
     trace = trace + "I"
-  action focus
+  action focus:
     trace = trace + "F"
-  action blur
+  action blur:
     trace = trace + "B"
-  view
-    column
-      input value=value input=write focus=focus blur=blur aria-label="Multiple events" testId="field"
+  view:
+    column:
+      input value=value
+        input=write
+        focus=focus
+        blur=blur
+        aria-label="Multiple events"
+        testId="field"
       text value testId="value"
       text trace testId="trace"
-      button testId="outside"
+      button testId="outside":
         text "Outside"

@@ -1,14 +1,14 @@
-component App
+component App:
   state draft = ""
   derive number = match parseNumber(draft) { case some(n) => n.toString(), case none => "empty" }
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action keep
+  action keep:
     draft = draft
-  task once mount
+  task once mount:
     after(100000, keep)
-  view
-    column
+  view:
+    column:
       text "r.turnWork=$work;"
       input value=draft input=edit testId="draft" aria-label="Number"
       text number testId="number"

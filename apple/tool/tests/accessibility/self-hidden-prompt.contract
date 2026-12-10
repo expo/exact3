@@ -1,16 +1,21 @@
-component App
+component App:
   state concealed = true
   state confirmed = false
-  action reveal
+  action reveal:
     concealed = false
-  action confirm
+  action confirm:
     confirmed = true
-  view
-    column width=320
+  view:
+    column width=320:
       button "Open prompt" command="show-modal" commandfor="prompt" width=180 height=44
       button "Reveal prompt field" press=reveal width=180 height=44
-      dialog id="prompt" role="alertdialog" aria-label="Field visibility"
+      dialog id="prompt" role="alertdialog" aria-label="Field visibility":
         text "Enter a value."
-        input aria-hidden=concealed aria-label="Prompt field" placeholder="Prompt field" testId="prompt-field" width=240 height=44
+        input aria-hidden=concealed
+          aria-label="Prompt field"
+          placeholder="Prompt field"
+          testId="prompt-field"
+          width=240
+          height=44
         button "Done" press=confirm command="close" commandfor="prompt"
         button "Cancel" command="close" commandfor="prompt"

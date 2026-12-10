@@ -1,10 +1,11 @@
-shape Reply
-  value: number
-  sequence: number
-  failed: bool
-  reject: bool
+type Reply = {
+  value: number,
+  sequence: number,
+  failed: bool,
+  reject: bool,
+}
 
-component App
+component App:
   state p0 = 0
   state p1 = 0
   state p2 = 0
@@ -16,43 +17,43 @@ component App
   state timerValue = 1
   state timerFailed = false
   state timerRefuse = false
-  task ticking when visible and armed key=serial
+  task ticking when visible && armed key=serial:
     after(1, fire)
-  action configure(value: number, failed: bool, refuse: bool)
+  action configure(value: number, failed: bool, refuse: bool):
     timerValue = value
     timerFailed = failed
     timerRefuse = refuse
-  action fire
-    if timerFailed
+  action fire:
+    if timerFailed:
       p2 = p2 + 1
-    else
+    else:
       p0 = p0 + timerValue
     armed = false
     divisor = timerRefuse ? 0 : 1
-  action a0(refuse: bool)
+  action a0(refuse: bool):
     serial = serial + 1
     armed = true
     divisor = refuse ? 0 : 1
-  action a1(refuse: bool)
+  action a1(refuse: bool):
     a0(refuse)
-  action disarm
+  action disarm:
     armed = false
-  action retire
+  action retire:
     armed = false
     visible = false
-  action activate
+  action activate:
     visible = true
-  action a2(refuse: bool)
+  action a2(refuse: bool):
     divisor = refuse ? 0 : 1
-  view
-    column
+  view:
+    column:
       text `${p0}/${p1}/${p2}/${valid}`
       text `timer:${serial}`
-      if visible
+      if visible:
         Sender(start=a0(false))
 
-component Sender
-  props
+component Sender:
+  props:
     start: action
-  view
+  view:
     button "Ask" press=start testId="ask"

@@ -1,18 +1,18 @@
-component App
+component App:
   state rows = ["a", "b"]
   state visible = true
-  action reorder
+  action reorder:
     rows = ["b", "a"]
-  action hide
+  action hide:
     visible = false
-  view
-    view
+  view:
+    view:
       text "start" testId="start"
-      for item in rows key=item
+      for item in rows key=item:
         text item testId="item"
-        if visible
+        if visible:
           text item testId="item"
           text "detail" testId="detail"
-      if visible
+      if visible:
         text "shown"
       text "end" testId="end"

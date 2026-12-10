@@ -1,47 +1,48 @@
-shape Row
-  id: number
-  title: string
-source rows() as shape Row[]
+type Row = {
+  id: number,
+  title: string,
+}
+source rows() -> Row[]:
   url "https://cost.example/notes"
-source refreshRows() as shape Row
+source refreshRows() -> Row:
   url "https://cost.example/refresh"
   method "PATCH"
-component App
+component App:
   state offset = 0
   resource list = rows() as shape Row[] else empty()
   mutation refreshed as shape Row queue refreshes list
   mutation queued as shape Row queue then failQueued
-  action refresh
+  action refresh:
     send refreshed = refreshRows()
-  action failQueued
+  action failQueued:
     offset = 1 / 0
-  action twice
+  action twice:
     send queued = refreshRows()
     send queued = refreshRows()
-  action scrollOne
+  action scrollOne:
     offset = offset + 32
-  view
-    column
+  view:
+    column:
       text `${pending(queued)}`
-      button press=refresh testId="refresh"
+      button press=refresh testId="refresh":
         text "Refresh"
-      button press=twice testId="twice"
+      button press=twice testId="twice":
         text "Twice"
-      button press=scrollOne testId="scroll"
+      button press=scrollOne testId="scroll":
         text "Scroll"
-      column
-        for item, i in list key=item.id
+      column:
+        for item, i in list key=item.id:
           Counter(item=item, position=i)
-component Counter
-  props
+component Counter:
+  props:
     item: Row
     position: number
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  action refuse(v: string)
+  action refuse(v: string):
     count = count + 100
     count = 1 / 0
-  view
-    button press=increment testId=`row-${position}` height=32
+  view:
+    button press=increment testId=`row-${position}` height=32:
       text `${item.title} ${count} 1 ${position}`

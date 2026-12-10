@@ -1,30 +1,37 @@
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 
-routes nav
+routes nav:
   tab quiet "/"
-  tab arrangement "/arrangement"
+  tab arrangement "/arrangement":
     deeper "/arrangement/2"
 
-shape ArrangementSupport
-  available: bool
+type ArrangementSupport = {
+  available: bool,
+}
 
-component App
+component App:
   resource paneSupport = arrangementSupport() as shape ArrangementSupport
-  action openNext(settings: ArrangementSettings, depth: number)
+  action openNext(settings: ArrangementSettings, depth: number):
     nav = push(nav, path("deeper"))
-  action navigate(url: string)
+  action navigate(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=navigate
-      link href="/" testId="quiet-link"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=navigate:
+      link href="/" testId="quiet-link":
         text "Quiet"
-      link href="/arrangement" testId="arrangement-link"
+      link href="/arrangement" testId="arrangement-link":
         text "Arrangement"
-      for tab in nav.tabs key=tab.name
-        for entry, i in tab.stack key=entry.id
-          if tab.name == "arrangement"
-            ArrangementView(routeKey=`${entry.id}`, depth=i + 1, native=paneSupport.available, seed=ArrangementSettings(layout="split", titleDisplay="automatic", barMinimization="automatic", safeAreaAdjustment="automatic", contentScroll="automatic"), openNext=openNext)
-          else
-            column navigationKey=`${entry.id}`
+      for tab in nav.tabs key=tab.name:
+        for entry, i in tab.stack key=entry.id:
+          if tab.name == "arrangement":
+            ArrangementView(
+              routeKey=`${entry.id}`,
+              depth=i + 1,
+              native=paneSupport.available,
+              seed=ArrangementSettings(layout="split", titleDisplay="automatic", barMinimization="automatic", safeAreaAdjustment="automatic", contentScroll="automatic"),
+              openNext=openNext
+            )
+          else:
+            column navigationKey=`${entry.id}`:
               text "Quiet route" testId="quiet"
               text "#app-data-guard-false" testId="authored-guard-name"

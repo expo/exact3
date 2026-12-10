@@ -1,43 +1,44 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
-shape Page
-  label: string
-source page(screen: string, generation: number) as shape Page
+type Page = {
+  label: string,
+}
+source page(screen: string, generation: number) -> Page:
   url "http://127.0.0.1:1/page/{screen}/{generation}"
-component App
+component App:
   state generation = 0
   resource page = page(top(nav).name, generation) as shape Page else empty()
-  action reload
+  action reload:
     generation = generation + 1
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action navigate(url: string)
+  action navigate(url: string):
     nav = push(nav, url)
-  view
-    main color="#17212b" display="flex" flex-direction="column" navigationKey=`${top(nav).id}` navigationBack="back" navigate=navigate viewport-fit="auto" width="100%" height="100%"
-      column flex=1 min-height=0 position="relative"
-        for t in nav.tabs key=t.name
-          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
-            for e in t.stack key=e.id
-              column navigationKey=`${e.id}` navigationScroll="body" position="absolute" inset=0
-                header background-color="#ffffff" color="#17212b" border-width=0
+  view:
+    main color="#17212b" display="flex" flex-direction="column" navigationKey=`${top(nav).id}` navigationBack="back" navigate=navigate viewport-fit="auto" width="100%" height="100%":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` navigationScroll="body" position="absolute" inset=0:
+                header background-color="#ffffff" color="#17212b" border-width=0:
                   h1 "Document"
-                if pending(page) or e.name != top(nav).name
+                if pending(page) || e.name != top(nav).name:
                   text "Loading document" testId="loading"
-                else
-                  scroll id="body" flex=1 min-height=0 aria-label="Document body"
-                    column height=1600
+                else:
+                  scroll id="body" flex=1 min-height=0 aria-label="Document body":
+                    column height=1600:
                       text page.label testId="document"
-                row position="absolute" bottom=60 left=0
-                  button press=reload testId="reload" color="#17212b"
+                row position="absolute" bottom=60 left=0:
+                  button press=reload testId="reload" color="#17212b":
                     text "Reload"
-                  if e.name == "home"
-                    link href="/detail" testId="detail" color="#295e99"
+                  if e.name == "home":
+                    link href="/detail" testId="detail" color="#295e99":
                       text "Open detail"
-      row role="tablist" position="absolute" left=0 right=0 bottom=0 height=50
-        button color="#17212b" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") width=140 height=50
+      row role="tablist" position="absolute" left=0 right=0 bottom=0 height=50:
+        button color="#17212b" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") width=140 height=50:
           text "Home"
-        button color="#17212b" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") width=140 height=50
+        button color="#17212b" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") width=140 height=50:
           text "Other"

@@ -1,21 +1,21 @@
-routes nav
+routes nav:
   tab search "/"
-  tab shop "/shop"
+  tab shop "/shop":
     product "/products/:id"
 
-component Product
+component Product:
   state count = 0
-  action show
+  action show:
     nav = open(nav, "/products/7?sort=new")
-  action increment
+  action increment:
     count = count + 1
-  view
-    column
+  view:
+    column:
       text nav.tab testId="context"
       text searchParam(top(nav), "sort") testId="sort"
       text `${count}` testId="count"
-      if top(nav).name == "search"
-        button press=show testId="show"
+      if top(nav).name == "search":
+        button press=show testId="show":
           text "Show product"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"

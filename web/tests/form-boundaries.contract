@@ -1,18 +1,18 @@
-component App
+component App:
   state n = 1
   state word = "x"
   state flag = true
-  action boundary(value: string)
+  action boundary(value: string):
     word = value
     n = 0
     flag = false
-  action refuse
+  action refuse:
     word = "Must stay uncommitted"
     n = n / n
-  view
-    main
+  view:
+    main:
       input value=word input=boundary aria-label="Boundary text" testId="word"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
       text (word == "").toString() testId="empty-eq"
       text (word != "").toString() testId="empty-ne"
@@ -25,7 +25,7 @@ component App
       text (n <= -n).toString() testId="number-le"
       text (n > -n).toString() testId="number-gt"
       text (n >= -n).toString() testId="number-ge"
-      text (not flag and word == "" or flag).toString() testId="boolean"
+      text (!flag && word == "" || flag).toString() testId="boolean"
       text (flag == true).toString() testId="boolean-eq"
       text ((flag ? some(n) : none) == (n > 0 ? some(1) : none)).toString() testId="option-eq"
       text ((flag ? some(n) : none) != (n == 0 ? some(0) : none)).toString() testId="option-ne"

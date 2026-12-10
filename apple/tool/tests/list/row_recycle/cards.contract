@@ -1,26 +1,36 @@
-component App
+component App:
   state offset = 0
   state picked = -1
   state saved = -1
   state rows: number[] = range(100)
-  action open(row: number)
+  action open(row: number):
     picked = row
-  action save(row: number)
+  action save(row: number):
     saved = row
-  view
-    column width="100%"
-      list virtualized=true height=96 width="100%" estimated-item-height=32 scrollTop=offset testId="rows"
-        for row in rows key=row
-          row height=32 width="100%"
-            button press=open((row * 2 + 0)) height=32 width="50%" display="flex" flex-direction="row" align-items="center" gap=4 background-color="#f8f8f8" aria-label=`Card ${(row * 2 + 0) + 1}` testId=`card-${(row * 2 + 0) + 1}`
+  view:
+    column width="100%":
+      list virtualized=true height=96 width="100%" estimated-item-height=32 scrollTop=offset testId="rows":
+        for row in rows key=row:
+          row height=32 width="100%":
+            button press=open((row * 2 + 0)) height=32 width="50%" display="flex" flex-direction="row" align-items="center" gap=4 background-color="#f8f8f8" aria-label=`Card ${(row * 2 + 0) + 1}` testId=`card-${(row * 2 + 0) + 1}`:
               image "assets/card.png" width=24 height=24 aria-label="Sample"
               text `Item ${(row * 2 + 0) + 1}` font-size=13
               text `Detail ${(row * 2 + 0) + 1}` font-size=12
               text `Price ${(row * 2 + 0) + 1}` font-size=12
-              button press=save((row * 2 + 0)) width=24 height=24 aria-label=`Save ${(row * 2 + 0) + 1}` testId=`save-${(row * 2 + 0) + 1}`
-            button press=open((row * 2 + 1)) height=32 width="50%" display="flex" flex-direction="row" align-items="center" gap=4 background-color="#f8f8f8" aria-label=`Card ${(row * 2 + 1) + 1}` testId=`card-${(row * 2 + 1) + 1}`
-              image (row % 2 == 1 ? "assets/card.png" : "assets/alternate.png") width=24 height=24 aria-label="Sample"
+              button press=save((row * 2 + 0))
+                width=24
+                height=24
+                aria-label=`Save ${(row * 2 + 0) + 1}`
+                testId=`save-${(row * 2 + 0) + 1}`
+            button press=open((row * 2 + 1)) height=32 width="50%" display="flex" flex-direction="row" align-items="center" gap=4 background-color="#f8f8f8" aria-label=`Card ${(row * 2 + 1) + 1}` testId=`card-${(row * 2 + 1) + 1}`:
+              image (row % 2 == 1 ? "assets/card.png" : "assets/alternate.png") width=24
+                height=24
+                aria-label="Sample"
               text `Item ${(row * 2 + 1) + 1}` font-size=13
               text `Detail ${(row * 2 + 1) + 1}` font-size=12
               text `Price ${(row * 2 + 1) + 1}` font-size=12
-              button press=save((row * 2 + 1)) width=24 height=24 aria-label=`Save ${(row * 2 + 1) + 1}` testId=`save-${(row * 2 + 1) + 1}`
+              button press=save((row * 2 + 1))
+                width=24
+                height=24
+                aria-label=`Save ${(row * 2 + 1) + 1}`
+                testId=`save-${(row * 2 + 1) + 1}`

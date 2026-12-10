@@ -1,10 +1,10 @@
-component App
+component App:
   state n = 0
   state m = 0
-  action inc
+  action inc:
     n = n + 1
-  action go
+  action go:
     inc()
     m = n
-  view
+  view:
     button "go" press=go testId="go"

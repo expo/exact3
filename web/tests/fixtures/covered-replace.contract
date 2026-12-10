@@ -1,41 +1,41 @@
-routes nav
-  tab root "/"
+routes nav:
+  tab root "/":
     first "/first"
     second "/second"
   tab away "/away"
   notfound
 
-component App
+component App:
   state firstGate = 0
   state label = 1
   state secondGate = 0
-  action open
+  action open:
     nav = push(nav, "/first")
-  action swap
+  action swap:
     nav = replace(nav, "/second")
-  action cover
+  action cover:
     nav = select(nav, "away")
-  action uncover
+  action uncover:
     nav = select(nav, "root")
-  view
-    main navigationKey=`${top(nav).id}`
+  view:
+    main navigationKey=`${top(nav).id}`:
       text top(nav).name testId="route"
       text `${top(nav).id}` testId="current"
-      button press=open testId="open"
+      button press=open testId="open":
         text "Open"
-      button press=swap testId="swap"
+      button press=swap testId="swap":
         text "Replace"
-      button press=cover testId="cover"
+      button press=cover testId="cover":
         text "Cover"
-      button press=uncover testId="uncover"
+      button press=uncover testId="uncover":
         text "Uncover"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
             text `${label}`
-            if visit.name == "first"
-              for row in (firstGate == 0 ? [1] : []) key=row
+            if visit.name == "first":
+              for row in (firstGate == 0 ? [1] : []) key=row:
                 text "First" testId="first-row"
-            if visit.name == "second"
-              for row in (secondGate == 0 ? [2] : []) key=row
+            if visit.name == "second":
+              for row in (secondGate == 0 ? [2] : []) key=row:
                 text "Second" testId="second-row"

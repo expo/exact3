@@ -1,13 +1,13 @@
-component Form
+component Form:
   state value = ""
   state trace = ""
-  action write(next: string)
+  action write(next: string):
     value = next
     trace = trace + "I"
-  action submit
+  action submit:
     trace = trace + "S"
-  view
-    column
+  view:
+    column:
       input type="email" value=value input=write submit=submit aria-label="Draft" testId="field"
       text value testId="value"
       text trace testId="trace"

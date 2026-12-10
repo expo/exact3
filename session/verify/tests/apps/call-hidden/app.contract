@@ -1,12 +1,13 @@
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
 
-component Request
+component Request:
   resource item = load() as shape Item else empty(title="Loading")
-  view
-    column
+  view:
+    column:
       text item.title testId="status"
-      if item.title == "Loaded"
-        if failed(item)
+      if item.title == "Loaded":
+        if failed(item):
           text "Could not load the item" testId="failure"

@@ -1,25 +1,25 @@
-component App
+component App:
   state draft = ""
   state count = 0
   state editor = true
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action advance
+  action advance:
     count = count + 1
-  action redraw
+  action redraw:
     count = count + 1
     editor = false
-  view
-    column
+  view:
+    column:
       text `${count}` testId="count"
-      button press=advance testId="advance"
+      button press=advance testId="advance":
         text "Advance"
-      button press=redraw testId="redraw"
+      button press=redraw testId="redraw":
         text "Redraw"
-      if editor
-        column height=64 overflow-y="scroll" testId="pane"
+      if editor:
+        column height=64 overflow-y="scroll" testId="pane":
           input value=draft input=edit testId="draft" aria-label="Draft"
           text "Bottom" height=600 min-height=600 testId="bottom"
-      else
+      else:
         canvas surface=paint(count) width=120 height=64 testId="next-canvas"
       canvas surface=paint(0) width=120 height=64 testId="first-canvas"

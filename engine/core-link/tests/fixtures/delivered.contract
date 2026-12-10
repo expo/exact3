@@ -1,13 +1,13 @@
-source numbers() as shape number[]
+source numbers() -> number[]:
   url "https://rows.example/numbers"
-component App
+component App:
   resource xs = numbers() as shape number[] else empty()
   derive positive = xs.filter(x => x > 0)
-  action again
+  action again:
     refresh xs
-  view
-    column
+  view:
+    column:
       text `${positive.length}`
-      column testId="rows"
-        for x, i in xs key=i
+      column testId="rows":
+        for x, i in xs key=i:
           text `${x}`

@@ -1,13 +1,14 @@
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-source load() as shape Item
+source load() -> Item:
   url "https://fixture.example/item"
 
-component Request
+component Request:
   resource item = load() as shape Item else empty(title="Loading")
-  view
-    column
+  view:
+    column:
       text item.title testId="status"
-      if failed(item)
+      if failed(item):
         text "Could not load the item" testId="failure"

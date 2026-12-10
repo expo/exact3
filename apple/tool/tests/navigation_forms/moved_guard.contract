@@ -1,47 +1,47 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
 
-component App
+component App:
   state moved = false
   state checked = false
-  action open
+  action open:
     nav = push(nav, "/detail")
-  action move
+  action move:
     moved = true
-  action showChoices
+  action showChoices:
     showModal("choices")
-  action check
+  action check:
     checked = true
-  action previous
+  action previous:
     nav = back(nav)
-  view
-    main position="absolute" inset=0
-      column position="absolute" left=0 top=0 bottom=0 width="50%" navigationBack="back"
-        for entry in stack(nav) key=entry.id
-          if entry.name != "detail" or not moved
-            column navigationKey=`${entry.id}` position="absolute" inset=0
-              if entry.name == "home"
+  view:
+    main position="absolute" inset=0:
+      column position="absolute" left=0 top=0 bottom=0 width="50%" navigationBack="back":
+        for entry in stack(nav) key=entry.id:
+          if entry.name != "detail" || !moved:
+            column navigationKey=`${entry.id}` position="absolute" inset=0:
+              if entry.name == "home":
                 text "First outlet root"
                 button "Show visit" press=open
                 button "Show choices" press=showChoices
-              if entry.name == "detail"
+              if entry.name == "detail":
                 text `Moving visit ${entry.id}`
                 button "Move visit" press=move
-                button id="back" press=previous
+                button id="back" press=previous:
                   text "Return"
-      if moved
-        column position="absolute" right=0 top=0 bottom=0 width="50%" navigationBack="back"
-          for entry in stack(nav) key=entry.id
-            if entry.name == "detail"
-              column navigationKey=`${entry.id}` position="absolute" inset=0
+      if moved:
+        column position="absolute" right=0 top=0 bottom=0 width="50%" navigationBack="back":
+          for entry in stack(nav) key=entry.id:
+            if entry.name == "detail":
+              column navigationKey=`${entry.id}` position="absolute" inset=0:
                 text `Moved visit ${entry.id}`
                 button "Check visit" press=check
-                if checked
+                if checked:
                   text "Visit settled"
-                button id="back" press=previous
+                button id="back" press=previous:
                   text "Return"
-      dialog id="choices" role="alertdialog" aria-label="Choices"
-        button press=check commandfor="choices" command="close"
+      dialog id="choices" role="alertdialog" aria-label="Choices":
+        button press=check commandfor="choices" command="close":
           text "Done"

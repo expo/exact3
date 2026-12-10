@@ -1,36 +1,36 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
   notfound
-component App
+component App:
   state shown = true
-  action remove
+  action remove:
     shown = false
-  action restore
+  action restore:
     shown = true
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=remove testId="remove"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=remove testId="remove":
         text "Remove"
-      button press=restore testId="restore"
+      button press=restore testId="restore":
         text "Restore"
-      button press=pick("home") testId="home"
+      button press=pick("home") testId="home":
         text "Home"
-      button press=pick("other") testId="other"
+      button press=pick("other") testId="other":
         text "Other"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.name == "home"
-              for id in (shown ? [0,1] : [1]) key=id
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "home":
+              for id in (shown ? [0, 1] : [1]) key=id:
                 Editor(id=id)
-component Editor
-  props
+component Editor:
+  props:
     id: number
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
+  view:
     input value=draft input=edit testId=`draft-${id}` aria-label="Draft"

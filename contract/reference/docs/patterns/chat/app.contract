@@ -14,32 +14,36 @@
 // way. `returning`, `atTop` and `endReturn` stay (its `pendingStart` and `anchorKey` lines go
 // with the rest).
 
-routes nav
+routes nav:
   chat "/"
 
-shape Row
-  id: string
-  body: string
-  mine: bool
-  at: number
-  day: bool
+type Row = {
+  id: string,
+  body: string,
+  mine: bool,
+  at: number,
+  day: bool,
+}
 
-shape Window
-  rows: Row[]
-  first: string
-  earlier: string
-  later: string
-  hasEarlier: bool
-  hasLater: bool
+type Window = {
+  rows: Row[],
+  first: string,
+  earlier: string,
+  later: string,
+  hasEarlier: bool,
+  hasLater: bool,
+}
 
-shape Ack
-  ok: bool
+type Ack = {
+  ok: bool,
+}
 
-shape Time
-  epochAtZero: number
-  utcOffset: number
+type Time = {
+  epochAtZero: number,
+  utcOffset: number,
+}
 
-component App
+component App:
   state draft = ""
   state cursor = ""
   state pendingStart = ""
@@ -55,93 +59,129 @@ component App
   mutation sent as shape Ack refreshes feed then toEnd
   derive firstId = feed.first
   derive lastId = match feed.rows.at(-1) { case some(r) => r.id, case none => "" }
-  task arrivals mount
+  task arrivals mount:
     every(4000, arrive)
-  action arrive
-    if cursor == ""
+  action arrive:
+    if cursor == "":
       send arrived = incoming(time.epochAtZero + performanceNow())
-    else
+    else:
       send arrivedAway = incoming(time.epochAtZero + performanceNow())
   // Not while a send returns to the end (until the list is there, or a second has passed: a gesture
   // can cut the return short): the newest window lands under the old offset, near its start.
-  action earlier
-    if feed.hasEarlier and pendingStart == "" and cursor != feed.earlier and not returning
+  action earlier:
+    if feed.hasEarlier && pendingStart == "" && cursor != feed.earlier && !returning:
       pendingStart = feed.earlier
       anchorKey = firstId
       cursor = feed.earlier
-  action later
-    if feed.hasLater and pendingStart == ""
+  action later:
+    if feed.hasLater && pendingStart == "":
       cursor = feed.later
   // A window that pages up to the end follows it again: a cursor of "" (the same rows).
-  task following when cursor != "" and not feed.hasLater
+  task following when cursor != "" && !feed.hasLater:
     after(1, follow)
-  action follow
-    if cursor != "" and not feed.hasLater
+  action follow:
+    if cursor != "" && !feed.hasLater:
       cursor = ""
-  task returned when returning
+  task returned when returning:
     after(1000, endReturn)
   // A start edge spent while the return held it off fires no more: at the very top, ask now.
-  action endReturn
+  action endReturn:
     returning = false
-    if atTop and feed.hasEarlier and pendingStart == "" and cursor != feed.earlier
+    if atTop && feed.hasEarlier && pendingStart == "" && cursor != feed.earlier:
       pendingStart = feed.earlier
       anchorKey = firstId
       cursor = feed.earlier
   // WORKAROUND, with `landing` and `landed`: see the top of the file.
-  action moved(x: number, y: number, e: ScrollEvent)
-    if (y <= 1) != atTop
+  action moved(x: number, y: number, e: ScrollEvent):
+    if (y <= 1) != atTop:
       atTop = y <= 1
-    let held = returning and e.scrollHeight - y - e.clientHeight > 1
-    if held != returning
+    let held = returning && e.scrollHeight - y - e.clientHeight > 1
+    if held != returning:
       returning = held
-    if y < e.clientHeight and feed.hasEarlier and pendingStart == "" and cursor != feed.earlier and not held
+    if y < e.clientHeight && feed.hasEarlier && pendingStart == "" && cursor != feed.earlier && !held:
       pendingStart = feed.earlier
       anchorKey = firstId
       cursor = feed.earlier
-  task landing when pendingStart != "" key=firstId
+  task landing when pendingStart != "" key=firstId:
     after(1, landed)
-  action landed
-    if firstId != anchorKey
-      if atTop
+  action landed:
+    if firstId != anchorKey:
+      if atTop:
         scrollIntoView("transcript", anchorKey, block="start")
       pendingStart = ""
-  action edit(v: string)
+  action edit(v: string):
     draft = v
-  action post
-    if draft.trim() != "" and not pending(sent)
+  action post:
+    if draft.trim() != "" && !pending(sent):
       send sent = sendMessage(draft.trim(), time.epochAtZero + performanceNow())
       draft = ""
       returning = true
       pendingStart = ""
       cursor = ""
     focus("composer")
-  action toEnd
+  action toEnd:
     scrollIntoView("transcript", lastId, block="end")
 
-  view
-    main navigationKey=`${top(nav).id}` interactive-widget="resizes-content" width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="transcript" position="absolute" inset=0
-          header
+  view:
+    main navigationKey=`${top(nav).id}` interactive-widget="resizes-content" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationScroll="transcript" position="absolute" inset=0:
+          header:
             h2 "One"
-          list id="transcript" listStyle="none" virtualized=true scroll-start="end" scrollFollowEnd=(not feed.hasLater)
-            reachstart=earlier reachend=later scroll=moved flex=1 min-height=0 testId="transcript"
-            for r in feed.rows key=r.id
-              column padding="3px 12px"
-                if r.day
+          list id="transcript"
+            listStyle="none"
+            virtualized=true
+            scroll-start="end"
+            scrollFollowEnd=(!feed.hasLater)
+            reachstart=earlier
+            reachend=later
+            scroll=moved
+            flex=1
+            min-height=0
+            testId="transcript"
+            for r in feed.rows key=r.id:
+              column padding="3px 12px":
+                if r.day:
                   text formatDay(r.at, time.epochAtZero, time.utcOffset, "section") align-self="center"
-                    padding="2px 10px" border-radius=10 background-color="-exact-fill" font="-exact-caption1"
+                    padding="2px 10px"
+                    border-radius=10
+                    background-color="-exact-fill"
+                    font="-exact-caption1"
                     testId=`day-${r.id}`
-                else
-                  text r.body align-self=(r.mine ? "flex-end" : "flex-start") padding="8px 12px" border-radius=18
-                    max-width="75%" white-space="pre-wrap" overflow-wrap="break-word"
-                    background-color=(r.mine ? "AccentColor" : "-exact-fill") color=(r.mine ? "AccentColorText" : "-exact-label")
+                else:
+                  text r.body align-self=(r.mine ? "flex-end" : "flex-start")
+                    padding="8px 12px"
+                    border-radius=18
+                    max-width="75%"
+                    white-space="pre-wrap"
+                    overflow-wrap="break-word"
+                    background-color=(r.mine ? "AccentColor" : "-exact-fill")
+                    color=(r.mine ? "AccentColorText" : "-exact-label")
                     testId=`message-${r.id}`
-          row align-items="flex-end" margin="6px 12px" padding="0 4px 0 12px" border-radius=20
+          row align-items="flex-end"
+            margin="6px 12px"
+            padding="0 4px 0 12px"
+            border-radius=20
             border="1px solid -exact-separator"
-            textarea id="composer" value=draft input=edit rows=1 field-sizing="content" max-height=140
-              placeholder="Message" aria-label="Message" testId="composer" flex=1 min-width=0 padding="12px 0"
-              border="none" background-color="transparent"
-            button press=post disabled=(draft.trim() == "" or pending(sent)) buttonStyle="filled" margin="4px 0"
-              retainFocus=true aria-label="Send" testId="send"
+            textarea id="composer"
+              value=draft
+              input=edit
+              rows=1
+              field-sizing="content"
+              max-height=140
+              placeholder="Message"
+              aria-label="Message"
+              testId="composer"
+              flex=1
+              min-width=0
+              padding="12px 0"
+              border="none"
+              background-color="transparent"
+            button press=post
+              disabled=(draft.trim() == "" || pending(sent))
+              buttonStyle="filled"
+              margin="4px 0"
+              retainFocus=true
+              aria-label="Send"
+              testId="send"
               image "symbol:send"

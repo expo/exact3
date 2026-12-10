@@ -1,35 +1,35 @@
-routes nav
+routes nav:
   list "/"
   detail "/detail"
   notfound render=build
-component App
+component App:
   state first = 0
   state second = 0
-  action prependFirst
+  action prependFirst:
     first = first + 4
-  action prependSecond
+  action prependSecond:
     second = second + 4
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "detail"
-        column
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "detail":
+        column:
           text "Details" testId="detail"
-          button press=prependFirst testId="prepend-first"
+          button press=prependFirst testId="prepend-first":
             text "Prepend first"
-          button press=prependSecond testId="prepend-second"
+          button press=prependSecond testId="prepend-second":
             text "Prepend second"
-      else
-        column
-          link href="/detail" height=40 testId="leave"
+      else:
+        column:
+          link href="/detail" height=40 testId="leave":
             text "Leave"
-          row align-items="start"
-            list virtualized=true estimated-item-height=80 listStyle="none" display="block" width="50%" max-height="none" testId="first"
-              for position in range(84 + first) key=position - first
-                row height=(position - first < 0 ? 81 : 80) overflow="hidden" testId=`row-${position - first}`
+          row align-items="start":
+            list virtualized=true estimated-item-height=80 listStyle="none" display="block" width="50%" max-height="none" testId="first":
+              for position in range(84 + first) key=position - first:
+                row height=(position - first < 0 ? 81 : 80) overflow="hidden" testId=`row-${position - first}`:
                   text `First ${position - first}`
-            list virtualized=true estimated-item-height=80 listStyle="none" display="block" width="50%" max-height="none" testId="second"
-              for position in range(84 + second) key=position - second
-                row height=(position - second < 0 ? 81 : 80) overflow="hidden" testId=`row-${position - second}`
+            list virtualized=true estimated-item-height=80 listStyle="none" display="block" width="50%" max-height="none" testId="second":
+              for position in range(84 + second) key=position - second:
+                row height=(position - second < 0 ? 81 : 80) overflow="hidden" testId=`row-${position - second}`:
                   text `Second ${position - second}`

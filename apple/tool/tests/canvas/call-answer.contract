@@ -1,15 +1,19 @@
-shape Colour
-  value: string
+type Colour = {
+  value: string,
+}
 
-component App
+component App:
   state wrong = false
-  action substituteColour
+  action substituteColour:
     wrong = true
   resource answer = colour() as shape Colour
-  view
-    column
-      button press=substituteColour testId="wrong-colour"
+  view:
+    column:
+      button press=substituteColour testId="wrong-colour":
         text "Substitute colour"
-      if not pending(answer) and not failed(answer)
+      if !pending(answer) && !failed(answer):
         text answer.value testId="answer"
-        canvas surface=rectangle(wrong ? 62 : 36, wrong ? "#2050d0" : answer.value) width="100%" height=32 testId="drawing"
+        canvas surface=rectangle(wrong ? 62 : 36, wrong ? "#2050d0" : answer.value)
+          width="100%"
+          height=32
+          testId="drawing"

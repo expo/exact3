@@ -1,74 +1,76 @@
 // Every shape the launch set refuses, one resource each, beside two it admits: `ok`, and
 // `branched`, asked on the item route with an argument `q` decides. At `/items/item` `bad` asks
 // with a non-finite argument, so `Open` there is refused.
-routes nav
-  home "/"
+routes nav:
+  home "/":
     item "/items/:id"
   notfound
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-shape Media
-  prefersReducedMotion: bool
+type Media = {
+  prefersReducedMotion: bool,
+}
 
-source plain() as shape Item
+source plain() -> Item:
   url "https://x.example/plain"
 
-source patched(id: string) as shape Item
+source patched(id: string) -> Item:
   url "https://x.example/patched/{id}"
   method "PATCH"
 
-source posted(id: string) as shape Item
+source posted(id: string) -> Item:
   url "https://x.example/posted"
   method "POST"
   body json
 
-source keyed() as shape Item
+source keyed() -> Item:
   url "https://x.example/keyed"
   header "Authorization" "Bearer {secret:api.token}"
 
-source read(id: string) as shape Item
+source read(id: string) -> Item:
   url "https://x.example/read/{id}"
   header "X-Item" "{id}"
 
-source gated() as shape Item
+source gated() -> Item:
   url "https://x.example/gated"
 
-source echo(t: string) as shape Item
+source echo(t: string) -> Item:
   url "https://x.example/echo/{t}"
 
-source timed(n: number) as shape Item
+source timed(n: number) -> Item:
   url "https://x.example/timed/{n}"
 
-source halved(n: number) as shape Item
+source halved(n: number) -> Item:
   url "https://x.example/halved/{n}"
 
-source doubled() as shape Item
+source doubled() -> Item:
   url "https://x.example/doubled"
 
-source each(id: string) as shape Item
+source each(id: string) -> Item:
   url "https://x.example/each/{id}"
 
-source twice() as shape Item
+source twice() -> Item:
   url "https://x.example/twice"
 
-source shout(t: string) as shape Item
+source shout(t: string) -> Item:
   url "https://x.example/shout/{t}"
 
-source inked(t: string) as shape Item
+source inked(t: string) -> Item:
   url "https://x.example/inked/{t}"
 
-source flagged(b: bool) as shape Item
+source flagged(b: bool) -> Item:
   url "https://x.example/flagged/{b}"
 
-source way(t: string) as shape Item
+source way(t: string) -> Item:
   url "https://x.example/way/{t}"
 
-fn twice(x: bool): bool = x == x
+fn twice(x: bool) -> bool = x == x
 
-component App
+component App:
   state flag = false
   resource ok = plain() as shape Item else empty()
   resource nonGet = patched("1") as shape Item else empty()
@@ -88,5 +90,5 @@ component App
   resource tested = flagged(top(nav).name == "item") as shape Item else empty()
   resource deep = doubled() when twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(twice(top(nav).name == "home")))))))))))))))))))) as shape Item else empty()
   resource branched = way(searchParam(top(nav), "q") == "blue" ? "B" : "M") when top(nav).name == "item" as shape Item else empty()
-  view
+  view:
     text "probe"

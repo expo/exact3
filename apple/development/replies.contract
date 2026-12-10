@@ -1,19 +1,20 @@
-shape Message
-  text: string
+type Message = {
+  text: string,
+}
 
-source message(id: string) as shape Message
+source message(id: string) -> Message:
   url "https://fixture.example/message/{id}"
 
-component App
+component App:
   state id = 0
   resource message = message(`${id}`) as shape Message
-  action advance
+  action advance:
     id = id + 1
-  view
-    column
-      button press=advance testId="advance"
+  view:
+    column:
+      button press=advance testId="advance":
         text "Next"
-      if pending(message)
+      if pending(message):
         text "Waiting" testId="message"
-      else
+      else:
         text message.text testId="message"

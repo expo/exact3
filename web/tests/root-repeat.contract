@@ -1,31 +1,31 @@
-component Repeating
+component Repeating:
   state trace = ""
   state enabled = true
   state key = 0
-  action first
+  action first:
     trace = trace + "A"
-  action second
+  action second:
     trace = trace + "B"
-  action once
+  action once:
     trace = trace + "C"
-  action rekey
+  action rekey:
     key = key + 1
-  action stop
+  action stop:
     enabled = false
-  action start
+  action start:
     enabled = true
-  task first when enabled key=key
+  task first when enabled key=key:
     every(100, first)
-  task second when enabled
+  task second when enabled:
     every(150, second)
-  task once when enabled
+  task once when enabled:
     after(300, once)
-  view
-    column
+  view:
+    column:
       text trace testId="trace"
-      button press=rekey testId="rekey"
+      button press=rekey testId="rekey":
         text "Rekey"
-      button press=stop testId="stop"
+      button press=stop testId="stop":
         text "Stop"
-      button press=start testId="start"
+      button press=start testId="start":
         text "Start"

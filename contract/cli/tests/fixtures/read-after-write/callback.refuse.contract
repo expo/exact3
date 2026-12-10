@@ -1,9 +1,9 @@
-component App
+component App:
   state n = 0
   state m = 0
   state xs = [1, 2]
-  action go
+  action go:
     n = 1
     xs = xs.map(x => x + n)
-  view
+  view:
     button "go" press=go testId="go"

@@ -1,39 +1,39 @@
 // The File System Access API's pickers (LLP 1069.010 D2): each chosen file
 // or folder arrives as a `doc:` handle, `change` on the element the command
 // names (one per line under `multiple`); a dismissed picker is `cancel`.
-component App
+component App:
   state opened = "none"
   state folder = "none"
   state saved = "none"
   state cancels = 0
-  action open
+  action open:
     showOpenFilePicker("opened")
-  action openMany
+  action openMany:
     showOpenFilePicker("opened", true)
-  action chooseFolder
+  action chooseFolder:
     showDirectoryPicker("folder")
-  action saveAs
+  action saveAs:
     showSaveFilePicker("saved", "notes.md")
-  action gotFile(value)
+  action gotFile(value):
     opened = value
-  action gotFolder(value)
+  action gotFolder(value):
     folder = value
-  action gotSave(value)
+  action gotSave(value):
     saved = value
-  action cancelled
+  action cancelled:
     cancels = cancels + 1
-  view
-    column padding=16 gap=8
+  view:
+    column padding=16 gap=8:
       input id="opened" display="none" change=gotFile cancel=cancelled aria-label="Open file"
       input id="folder" display="none" change=gotFolder cancel=cancelled aria-label="Open folder"
       input id="saved" display="none" change=gotSave cancel=cancelled aria-label="Save file"
-      button press=open testId="open"
+      button press=open testId="open":
         text "Open…"
-      button press=openMany testId="open-many"
+      button press=openMany testId="open-many":
         text "Open several…"
-      button press=chooseFolder testId="choose-folder"
+      button press=chooseFolder testId="choose-folder":
         text "Folder…"
-      button press=saveAs testId="save-as"
+      button press=saveAs testId="save-as":
         text "Save as…"
       text opened testId="opened-value"
       text folder testId="folder-value"

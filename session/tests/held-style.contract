@@ -1,29 +1,29 @@
-routes nav
+routes nav:
   home "/" render=build
   away "/away" render=build
 
-component App
-  view
-    main
-      if top(nav).name == "home"
-        row gap=24
+component App:
+  view:
+    main:
+      if top(nav).name == "home":
+        row gap=24:
           Pane(side="left")
           Pane(side="right")
-        for side in ["first", "second"] key=side
-          column padding=12 testId=`keyed-${side}`
+        for side in ["first", "second"] key=side:
+          column padding=12 testId=`keyed-${side}`:
             text side
         column width=100 height=50 padding=12 testId="literal"
-      else
+      else:
         text "Away café"
 
-component Pane
-  props
+component Pane:
+  props:
     side: string
   state faded = 1
-  view
-    if side == "left"
-      column width=120 height=80 gap=6 padding=12 opacity=(faded == 1 ? 0.7 : 1) testId=`pane-${side}`
+  view:
+    if side == "left":
+      column width=120 height=80 gap=6 padding=12 opacity=(faded == 1 ? 0.7 : 1) testId=`pane-${side}`:
         text "Left" testId="left-text"
-    else
-      column width=120 height=80 gap=9 padding=12 opacity=(faded == 1 ? 0.7 : 1) testId=`pane-${side}`
+    else:
+      column width=120 height=80 gap=9 padding=12 opacity=(faded == 1 ? 0.7 : 1) testId=`pane-${side}`:
         text "Right" testId="right-text"

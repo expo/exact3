@@ -1,56 +1,72 @@
-routes nav
+routes nav:
   home "/"
   visit "/visit/:number"
 
-component App
+component App:
   state guarded = true
   state quiet = 0
-  action retainVisits
+  action retainVisits:
     nav = push(nav, "/visit/1")
-  action unrelated
+  action unrelated:
     quiet = quiet + 1
-  action clear
+  action clear:
     guarded = false
-  action arm
+  action arm:
     guarded = true
-  action keep
-    if quiet == 0
+  action keep:
+    if quiet == 0:
       showModal("confirmation")
-    else
+    else:
       nav = back(nav)
-  action discard
+  action discard:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="back" position="absolute" inset=0 background-color="#9d20d8"
-      for entry in stack(nav) key=entry.id
-        column navigationKey=`${entry.id}` position="absolute" inset=0
-          if entry.name == "home"
-            header
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" position="absolute" inset=0 background-color="#9d20d8":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` position="absolute" inset=0:
+          if entry.name == "home":
+            header:
               text "Home"
             button "Retain visits" press=retainVisits
-          if entry.name == "visit"
-            if entry.params.number == "6"
-              column position="absolute" top=0 left=0 width="100%" height="70%" pointer-events="none" background-color="#2075f0"
-              column position="absolute" left="45%" top="48%" width="12%" height="20%" pointer-events="none" background-color="#ffee16"
-            else
+          if entry.name == "visit":
+            if entry.params.number == "6":
+              column position="absolute"
+                top=0
+                left=0
+                width="100%"
+                height="70%"
+                pointer-events="none"
+                background-color="#2075f0"
+              column position="absolute"
+                left="45%"
+                top="48%"
+                width="12%"
+                height="20%"
+                pointer-events="none"
+                background-color="#ffee16"
+            else:
               column position="absolute" inset=0 pointer-events="none" background-color="#cc2030"
-            header
+            header:
               text `Visit ${entry.params.number}`
-              if entry.id == top(nav).id
-                button id=(guarded ? "back" : "inactive-back") press=keep
+              if entry.id == top(nav).id:
+                button id=(guarded ? "back" : "inactive-back") press=keep:
                   text "Stay"
-            if entry.id == top(nav).id
+            if entry.id == top(nav).id:
               text `Quiet ${quiet}`
               text (guarded ? "Guarded" : "Guard cleared")
               button "Unrelated" press=unrelated
               button "Clear guard" press=clear
               button "Arm guard" press=arm
-              if entry.params.number == "7"
-                image "http://127.0.0.1:43189/__forms/pop-photo.png" position="absolute" left=0 top="65%" width="25%" height="26%"
-              else
+              if entry.params.number == "7":
+                image "http://127.0.0.1:43189/__forms/pop-photo.png" position="absolute"
+                  left=0
+                  top="65%"
+                  width="25%"
+                  height="26%"
+              else:
                 image "symbol:sf/star.fill" width=8 height=8
-      dialog id="confirmation" role="alertdialog" closedby="any" aria-label="Stay on this visit?"
-        button commandfor="confirmation" command="close"
+      dialog id="confirmation" role="alertdialog" closedby="any" aria-label="Stay on this visit?":
+        button commandfor="confirmation" command="close":
           text "Stay"
-        button press=discard commandfor="confirmation" command="close"
+        button press=discard commandfor="confirmation" command="close":
           text "Discard changes"

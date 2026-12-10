@@ -1,40 +1,40 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
     replacement "/replacement"
   tab other "/other"
-component LinkBeforeReset
-  action pushDetail
+component LinkBeforeReset:
+  action pushDetail:
     nav = push(nav, "/detail")
-  action home
+  action home:
     nav = select(nav, "home")
-  action otherTab
+  action otherTab:
     nav = select(nav, "other")
-  action pushNext
+  action pushNext:
     nav = push(nav, "/replacement")
-  action replaceDetail
+  action replaceDetail:
     nav = replace(nav, "/replacement")
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      button press=pushDetail testId="push"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      button press=pushDetail testId="push":
         text "Push detail"
-      button press=home testId="home"
+      button press=home testId="home":
         text "Home"
-      button press=otherTab testId="other-tab"
+      button press=otherTab testId="other-tab":
         text "Other tab"
-      button press=pushNext testId="next"
+      button press=pushNext testId="next":
         text "Push next"
-      button press=replaceDetail testId="replace"
+      button press=replaceDetail testId="replace":
         text "Replace detail"
-      link href="/other" testId="other"
+      link href="/other" testId="other":
         text "Follow link to Other"
       text top(nav).url testId="route"
-      scroll height=160 overflow="auto" testId="shared-scroll"
+      scroll height=160 overflow="auto" testId="shared-scroll":
         text "Pane extent" height=1200 min-height=1200
-      if top(nav).name == "detail"
+      if top(nav).name == "detail":
         input testId="before-field" aria-label="Start"
       text "Page extent" height=2400 min-height=2400
-      if top(nav).name == "detail"
+      if top(nav).name == "detail":
         input testId="offscreen" aria-label="Destination"

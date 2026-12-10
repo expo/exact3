@@ -1,12 +1,12 @@
 // Every URL of one segment is a page, so the not-found route is reached only at a URL of
 // more segments than any pattern has.
-routes nav
-  home "/"
+routes nav:
+  home "/":
     page "/:slug"
   notfound
 
-component Catchall
+component Catchall:
   derive entry = top(nav)
-  view
-    column
+  view:
+    column:
       text entry.url testId="url"

@@ -1,18 +1,19 @@
-shape Extent
-  width: number
-component App
+type Extent = {
+  width: number,
+}
+component App:
   state firstAt = -1
   state firstSaw = -2
   state changeAt = -1
   resource viewport = exactViewport() as shape Extent
-  action first
+  action first:
     firstAt = performanceNow()
     firstSaw = changeAt
-  action changed
+  action changed:
     changeAt = performanceNow()
-  task gate when viewport.width >= 600 key=1
+  task gate when viewport.width >= 600 key=1:
     change(changed)
-  view
-    column
+  view:
+    column:
       button "first" press=first
       text `${viewport.width}/${firstAt}/${firstSaw}/${changeAt}`

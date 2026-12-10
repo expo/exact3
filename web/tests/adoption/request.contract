@@ -1,10 +1,10 @@
-routes nav
+routes nav:
   tab start "/" render=request
   tab home "/home" render=request
   tab away "/away" render=request
   notfound render=request
 
-component App
+component App:
   state limit = 1
   state bound = "a"
   state delayed = "a"
@@ -12,31 +12,31 @@ component App
   state pressed = "a"
   state presses = 0
   state zero = 0
-  action revise
+  action revise:
     pressed = "b"
     presses = presses + 1
-  action reject
+  action reject:
     limit = -1
-  action editBound(value: string)
+  action editBound(value: string):
     bound = value
-  action editDelayed(value: string)
+  action editDelayed(value: string):
     delayed = value
-  action editOther(value: string)
+  action editOther(value: string):
     other = value
-  action refuse
+  action refuse:
     presses = 1 / zero
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
       text top(nav).name testId="route"
-      link href="/home" testId="home"
+      link href="/home" testId="home":
         text "Home"
-      button press=revise testId="revise"
+      button press=revise testId="revise":
         text "Revise"
-      button press=reject testId="reject"
+      button press=reject testId="reject":
         text "Reject"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
       text `${presses}` testId="presses"
       text pressed testId="pressed"
@@ -46,10 +46,10 @@ component App
       input value=bound input=editBound aria-label="Bound" testId="bound"
       input value=delayed input=editDelayed change=editDelayed aria-label="Change" testId="delayed"
       input value=other input=editOther aria-label="Other" testId="other"
-      if top(nav).name == "home" or top(nav).name == "away"
-        for tab in nav.tabs key=tab.name
-          for visit in tab.stack key=visit.id
-            column navigationKey=`${visit.id}`
-              if visit.name == "home"
-                for index in range(limit) key=index
+      if top(nav).name == "home" || top(nav).name == "away":
+        for tab in nav.tabs key=tab.name:
+          for visit in tab.stack key=visit.id:
+            column navigationKey=`${visit.id}`:
+              if visit.name == "home":
+                for index in range(limit) key=index:
                   text "Allowed" testId="allowed"

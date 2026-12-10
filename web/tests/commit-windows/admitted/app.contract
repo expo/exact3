@@ -1,25 +1,25 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
   notfound
 
-component App
+component App:
   state count = 0
   state draft = ""
-  action advance
+  action advance:
     count = count + 1
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
       text `${count}` testId="count"
       text draft testId="model"
       text top(nav).url testId="address"
-      button press=advance testId="advance"
+      button press=advance testId="advance":
         text "Advance"
-      scroll height=64 overflow="auto" testId="pane"
+      scroll height=64 overflow="auto" testId="pane":
         input value=draft input=edit testId="draft" aria-label="Draft"
         text "Bottom" height=600 min-height=600 testId="bottom"

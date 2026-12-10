@@ -1,23 +1,23 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     detail "/detail"
-component App
+component App:
   state publications = 0
-  action pushDetail
+  action pushDetail:
     nav = push(nav, "/detail")
-  action publish
+  action publish:
     publications = publications + 1
-  view
-    main width="100%" height="100%" position="relative" navigationBack="back"
-      for entry in stack(nav) key=entry.id
-        column position="absolute" inset=0
-          column width="100%" height="100%" padding-top=72 navigationKey=`${entry.id}` navigationBar="auto"
+  view:
+    main width="100%" height="100%" position="relative" navigationBack="back":
+      for entry in stack(nav) key=entry.id:
+        column position="absolute" inset=0:
+          column width="100%" height="100%" padding-top=72 navigationKey=`${entry.id}` navigationBar="auto":
             text `Publications: ${publications}`
-            if entry.name == "home"
+            if entry.name == "home":
               text "Home route"
-              button press=pushDetail width=180 height=44
+              button press=pushDetail width=180 height=44:
                 text "Show detail"
-            else
+            else:
               text "Detail route"
-              button press=publish width=180 height=44
+              button press=publish width=180 height=44:
                 text "Publish step"

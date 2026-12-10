@@ -1,9 +1,9 @@
-component App
+component App:
   state n = 0
   state m = 0
-  action go
+  action go:
     n = 1
     let next = n
     m = next
-  view
+  view:
     button "go" press=go testId="go"

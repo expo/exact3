@@ -1,35 +1,35 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     detail "/detail" render=build
     empty "/empty" render=build
   notfound render=build
-component App
+component App:
   state changed = false
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action change
-    changed = not changed
-  view
-    column navigate=follow navigationKey=`${top(nav).id}` testId="navigator"
-      link href=path("home") testId="home"
+  action change:
+    changed = !changed
+  view:
+    column navigate=follow navigationKey=`${top(nav).id}` testId="navigator":
+      link href=path("home") testId="home":
         text "Home"
-      link href=path("detail") testId="detail"
+      link href=path("detail") testId="detail":
         text "Detail"
-      link href=path("empty") testId="empty"
+      link href=path("empty") testId="empty":
         text "Empty"
-      if top(nav).name != "empty"
+      if top(nav).name != "empty":
         head title="Outer" description="Outer description"
-      if top(nav).name == "home"
-        section
+      if top(nav).name == "home":
+        section:
           head title="Home & room"
-          button press=change testId="change"
+          button press=change testId="change":
             text "Change"
-          if changed
+          if changed:
             head title="Changed" description="Changed description"
-      if top(nav).name == "detail"
-        section
-          section
+      if top(nav).name == "detail":
+        section:
+          section:
             head title="Deep <title>" status=503
           head title="Later shallow"
-      if top(nav).name == "notfound"
+      if top(nav).name == "notfound":
         head title="Missing" status=404

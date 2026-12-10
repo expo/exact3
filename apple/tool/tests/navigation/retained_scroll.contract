@@ -1,29 +1,29 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
-component App
+component App:
   state mounted = true
-  action toggleBody
+  action toggleBody:
     mounted = !mounted
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  view
-    main color="#17212b" display="flex" flex-direction="column" navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="auto" width="100%" height="100%"
-      column flex=1 min-height=0 position="relative"
-        for t in nav.tabs key=t.name
-          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
-            for e in t.stack key=e.id
-              column navigationKey=`${e.id}` navigationScroll="body" position="absolute" inset=0
-                header background-color="#ffffff" color="#17212b" border-width=0
+  view:
+    main color="#17212b" display="flex" flex-direction="column" navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="auto" width="100%" height="100%":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` navigationScroll="body" position="absolute" inset=0:
+                header background-color="#ffffff" color="#17212b" border-width=0:
                   h1 "Document"
-                if e.name == "other" and mounted
-                  scroll id="body" flex=1 min-height=0 aria-label="Document body"
-                    column height=1600
+                if e.name == "other" && mounted:
+                  scroll id="body" flex=1 min-height=0 aria-label="Document body":
+                    column height=1600:
                       text "Retained document"
-      row role="tablist" position="absolute" left=0 right=0 bottom=0 height=50
-        button color="#17212b" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") width=95 height=50
+      row role="tablist" position="absolute" left=0 right=0 bottom=0 height=50:
+        button color="#17212b" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") width=95 height=50:
           text "Home"
-        button color="#17212b" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") width=95 height=50
+        button color="#17212b" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") width=95 height=50:
           text "Other"
-        button color="#17212b" press=toggleBody width=150 height=50
+        button color="#17212b" press=toggleBody width=150 height=50:
           text "Toggle body"

@@ -1,45 +1,49 @@
-shape Note
-  id: string
-  title: string
+type Note = {
+  id: string,
+  title: string,
+}
 
-shape Account
-  state: string
-  subject: string
-  error: string
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
 
-shape AuthOutcome
-  ok: bool
-  code: string
-  message: string
-  retryable: bool
+type AuthOutcome = {
+  ok: bool,
+  code: string,
+  message: string,
+  retryable: bool,
+}
 
-shape Profile
-  subject: string
+type Profile = {
+  subject: string,
+}
 
-source whoAmI() as shape Profile
+source whoAmI() -> Profile:
   url "http://127.0.0.1:8787/api/me"
   header "Authorization" "Bearer {secret:auth.access_token}"
 
-collection notes: Note key id origin
+collection notes: Note key id origin:
   order (id)
   partition account keep-sealed
 
-component Notebook
+component Notebook:
   resource account = exactAccount() as shape Account
   resource profile = whoAmI() when account.state == "signed-in" as shape Profile else empty(subject="")
   mutation signInAttempt as shape AuthOutcome
   mutation signOutAttempt as shape AuthOutcome
-  action signIn
+  action signIn:
     send signInAttempt = exactSignIn()
-  action signOut
+  action signOut:
     send signOutAttempt = exactSignOut()
-  view
-    column
-      if account.state == "signed-in" and current(profile) and profile.subject == account.subject
+  view:
+    column:
+      if account.state == "signed-in" && current(profile) && profile.subject == account.subject:
         text profile.subject
       button "Sign in" press=signIn
       button "Sign out" press=signOut
-      list virtualized=true height=384 estimated-item-height=48
-        for note in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          row height=48:
             text note.title

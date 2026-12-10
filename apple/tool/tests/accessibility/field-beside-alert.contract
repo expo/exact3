@@ -1,9 +1,9 @@
-component App
+component App:
   state concealed = true
-  view
-    column width=320
+  view:
+    column width=320:
       input aria-hidden=concealed aria-label="Separate field" placeholder="Separate field"
       button "Open notice" command="show-modal" commandfor="notice"
-      dialog id="notice" role="alertdialog" aria-label="Notice"
+      dialog id="notice" role="alertdialog" aria-label="Notice":
         text "Read the notice."
         button "Close" command="close" commandfor="notice"

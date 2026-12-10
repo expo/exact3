@@ -1,13 +1,13 @@
-routes nav
+routes nav:
   tab home "/"
   tab collection "/collection"
   tab detail "/detail"
   notfound
 
-source feed(request: number) as shape number[]
+source feed(request: number) -> number[]:
   url "https://covered.example/rows/{request}"
 
-component App
+component App:
   state request = 0
   resource rows = feed(request) as shape number[] else empty()
   state draft = ""
@@ -18,94 +18,94 @@ component App
   state detailGate = true
   state limit = 0
   derive members = rows.filter(row => row >= first)
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action increment
+  action increment:
     count = count + 1
-  action changeFilter
+  action changeFilter:
     first = 1 - first
-  action rekey
+  action rekey:
     offset = 1
-  action guard
-    shown = not shown
-  action gate
-    detailGate = not detailGate
-  action refuse
+  action guard:
+    shown = !shown
+  action gate:
+    detailGate = !detailGate
+  action refuse:
     limit = -1
-  action reload
+  action reload:
     request = request + 1
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=pick("home") testId="home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=pick("home") testId="home":
         text "Home"
-      button press=pick("collection") testId="collection"
+      button press=pick("collection") testId="collection":
         text "Collection"
-      button press=pick("detail") testId="detail"
+      button press=pick("detail") testId="detail":
         text "Detail"
       input value=draft input=edit testId="query" aria-label="Search"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text "Increment"
-      button press=changeFilter testId="remove"
+      button press=changeFilter testId="remove":
         text "Filter"
-      button press=rekey testId="rekey"
+      button press=rekey testId="rekey":
         text "Change key"
-      button press=guard testId="guard"
+      button press=guard testId="guard":
         text "Collection guard"
-      button press=gate testId="gate"
+      button press=gate testId="gate":
         text "Detail guard"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse detail"
-      button press=reload testId="reload"
+      button press=reload testId="reload":
         text "Refresh"
       text `${count}` testId="count"
       text `${rows.length}` testId="loaded"
       text (pending(rows) ? "pending" : "ready") testId="status"
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "home"
-              column testId="home-list"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "home":
+              column testId="home-list":
                 text "Browse"
                 text "Recent"
-            if visit.name == "collection"
+            if visit.name == "collection":
               text draft
-              if draft == "hint"
+              if draft == "hint":
                 text "Hint"
               text `${count}`
               text "version(site,key,true)" testId="literal"
-              column testId="rows"
-                for row in members key=(row == 0 ? offset * 1000 : row)
-                  if row != 0 or shown
-                    column testId=`row-${row}`
+              column testId="rows":
+                for row in members key=(row == 0 ? offset * 1000 : row):
+                  if row != 0 || shown:
+                    column testId=`row-${row}`:
                       Editor(id=row)
-            if visit.name == "detail"
+            if visit.name == "detail":
               text draft
               text `${count}`
               Detail(gate=detailGate, limit=limit)
 
-component Detail
-  props
+component Detail:
+  props:
     gate: bool
     limit: number
   state enabled = true
-  action toggle
-    enabled = not enabled
-  view
-    column testId="detail-panel"
-      button press=toggle testId="toggle"
+  action toggle:
+    enabled = !enabled
+  view:
+    column testId="detail-panel":
+      button press=toggle testId="toggle":
         text "Toggle detail"
-      if enabled == gate
-        for row in (limit < 0 ? range(limit) : [-1]) key=row
-          column testId="detail-row"
+      if enabled == gate:
+        for row in (limit < 0 ? range(limit) : [-1]) key=row:
+          column testId="detail-row":
             Editor(id=row)
 
-component Editor
-  props
+component Editor:
+  props:
     id: number
   state draft = ""
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  view
+  view:
     input value=draft input=edit testId=`draft-${id}` aria-label="Row draft"

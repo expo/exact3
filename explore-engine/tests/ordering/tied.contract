@@ -1,13 +1,13 @@
-component App
+component App:
   state timerAt = -1
   state secondTimerAt = -1
-  action first
+  action first:
     timerAt = performanceNow()
-  action second
+  action second:
     secondTimerAt = performanceNow()
-  task firstDue mount
+  task firstDue mount:
     after(5, first)
-  task secondDue mount
+  task secondDue mount:
     after(5, second)
-  view
+  view:
     text `${timerAt}/${secondTimerAt}`

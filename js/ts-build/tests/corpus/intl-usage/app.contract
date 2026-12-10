@@ -1,4 +1,4 @@
-component App
+component App:
   resource formatted = formatPrice(1234.5) as shape string
-  view
+  view:
     text formatted

@@ -1,11 +1,12 @@
-shape Window
-  width: number
-source read(id: string) as shape string
+type Window = {
+  width: number,
+}
+source read(id: string) -> string:
   url "https://viewport.example/enable/{id}"
-component App
+component App:
   resource answers = read(id) for id in ["a"] as shape string
   resource measured = exactViewport() when answers.join(",") == "ready" as shape Window
-  view
-    column
+  view:
+    column:
       text answers.join(",") testId="answers"
       text `${measured.width}` testId="measured"

@@ -1,18 +1,18 @@
-component App
+component App:
   state offset = 0
   state draft = ""
   state rows: number[] = range(ROW_COUNT)
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action clear
+  action clear:
     draft = ""
-  task debounce when draft != "" key=draft
+  task debounce when draft != "" key=draft:
     after(300, clear)
-  view
-    column
+  view:
+    column:
       input value=draft input=edit aria-label="Draft"
-      list virtualized=true height=96 estimated-item-height=32 scrollTop=offset
-        for row in rows key=row
-          column height=32 background-color="#f8f8f8"
+      list virtualized=true height=96 estimated-item-height=32 scrollTop=offset:
+        for row in rows key=row:
+          column height=32 background-color="#f8f8f8":
             text `Row ${row + 1}` height=16
             text "Detail" height=16

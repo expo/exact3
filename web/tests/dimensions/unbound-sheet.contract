@@ -1,9 +1,9 @@
-fn sheetStop(projected: number): number = projected < 300 ? 200 : 400
+fn sheetStop(projected: number) -> number = projected < 300 ? 200 : 400
 
-component Sheet
+component Sheet:
   state sheetPx = 400
-  action snapSheet(height: number, velocity: number)
+  action snapSheet(height: number, velocity: number):
     sheetPx = sheetStop(height + velocity * 0.15)
-  view
-    column testId="holder"
+  view:
+    column testId="holder":
       column id="note-sheet" height=sheetPx

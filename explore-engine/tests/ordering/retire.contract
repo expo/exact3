@@ -1,16 +1,17 @@
-shape Answer
-  value: number
-source readAnswer() as shape Answer
+type Answer = {
+  value: number,
+}
+source readAnswer() -> Answer:
   url "https://fixture.example/answer"
-component App
+component App:
   state visible = true
   resource answer = readAnswer() when visible as shape Answer else empty()
-  action first
+  action first:
     visible = false
-  view
-    column
+  view:
+    column:
       button "first" press=first
-      if visible
+      if visible:
         text `${answer.value}`
-      else
+      else:
         text "retired"

@@ -1,4 +1,13 @@
-component Border
-  view
-    box width=64 height=44 padding=8 background-color="#f4f1ea"
-      box width=46 height=34 background-color="#2f6f9f" border-style="solid" border-color="#1b1b1b" border-top-width=4 border-right-width=8 border-bottom-width=6 border-left-width=10 border-radius="20px 12px 16px 6px"
+component Border:
+  view:
+    box width=64 height=44 padding=8 background-color="#f4f1ea":
+      box width=46
+        height=34
+        background-color="#2f6f9f"
+        border-style="solid"
+        border-color="#1b1b1b"
+        border-top-width=4
+        border-right-width=8
+        border-bottom-width=6
+        border-left-width=10
+        border-radius="20px 12px 16px 6px"

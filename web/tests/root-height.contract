@@ -1,4 +1,4 @@
-component App
-  view
-    column height="100%" testId="root"
+component App:
+  view:
+    column height="100%" testId="root":
       box height=40 flex-shrink=0 testId="content"

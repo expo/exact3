@@ -1,15 +1,16 @@
-shape Item
-  title: string
+type Item = {
+  title: string,
+}
 
-component Calls
+component Calls:
   state name = "First"
   resource item = load(name) as shape Item else empty()
   resource other = load("Other") as shape Item else empty()
-  action replace
+  action replace:
     name = "Replacement"
-  view
-    column
-      button press=replace testId="replace"
+  view:
+    column:
+      button press=replace testId="replace":
         text "Replace"
       text item.title testId="item"
       text other.title testId="other"

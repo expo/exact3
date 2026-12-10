@@ -2,14 +2,14 @@ use Recorder from "./recorder.contract"
 use dismiss from "@exact/keyboard"
 use signInWithApple, SignInCredential from "@exact/sign-in"
 
-component App
+component App:
   mutation cred as shape SignInCredential
-  action check
+  action check:
     send cred = signInWithApple(nonce="nonce-1")
-  action hide
+  action hide:
     dismiss()
-  view
-    column
+  view:
+    column:
       Recorder()
       button "Check" press=check
       button "Hide" press=hide

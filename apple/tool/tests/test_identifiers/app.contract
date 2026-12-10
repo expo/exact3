@@ -1,64 +1,103 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
 
-component App
+component App:
   state phase = 0
   state value = ""
   state firstRowUntagged = false
   state rows = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-  action advance
+  action advance:
     phase = phase + 1
-  action reorder
+  action reorder:
     rows = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
-  action swapFirstRows
+  action swapFirstRows:
     rows = [1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-  action clearFirstRowIdentifier
+  action clearFirstRowIdentifier:
     firstRowUntagged = true
-  action edit(next: string)
+  action edit(next: string):
     value = next
-  action pick(name: string)
+  action pick(name: string):
     nav = select(nav, name)
-  action show
+  action show:
     nav = push(nav, "/detail")
-  action returnHome
+  action returnHome:
     nav = back(nav)
-  action mark
+  action mark:
     phase = phase
-  view
-    column width="100%" height="100%"
-      main navigationBack="back" flex=1 min-height=0 width="100%"
-        for t in nav.tabs key=t.name
-          column position="absolute" inset=0
-            for e in t.stack key=e.id
-              column navigationKey=`${e.id}` navigationBar=(e.name == "detail" ? "auto" : "none") position="absolute" inset=0 align-items="start"
-                if e.name == "home"
-                  button "Advance identifier" press=advance testId="native-button" width=220 height=44
-                  if phase < 2
-                    column role="heading" aria-label="Drawn title" width=180 height=24 testId=(phase == 0 ? "drawn-title" : "renamed-title")
-                  else
+  view:
+    column width="100%" height="100%":
+      main navigationBack="back" flex=1 min-height=0 width="100%":
+        for t in nav.tabs key=t.name:
+          column position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` navigationBar=(e.name == "detail" ? "auto" : "none") position="absolute" inset=0 align-items="start":
+                if e.name == "home":
+                  button "Advance identifier" press=advance
+                    testId="native-button"
+                    width=220
+                    height=44
+                  if phase < 2:
+                    column role="heading"
+                      aria-label="Drawn title"
+                      width=180
+                      height=24
+                      testId=(phase == 0 ? "drawn-title" : "renamed-title")
+                  else:
                     column role="heading" aria-label="Drawn title" width=180 height=24
-                  column role="heading" aria-label="Numeric identifier heading" width=180 height=24 testId="42"
-                  input value=value input=edit aria-label="Fixture entry" testId="editor-field" width=200 height=44
-                  scroll overflow="auto" width=220 height=48 testId="empty-scroll"
+                  column role="heading"
+                    aria-label="Numeric identifier heading"
+                    width=180
+                    height=24
+                    testId="42"
+                  input value=value
+                    input=edit
+                    aria-label="Fixture entry"
+                    testId="editor-field"
+                    width=200
+                    height=44
+                  scroll overflow="auto" width=220 height=48 testId="empty-scroll":
                     text "Scroll contents" height=80
                   button "Reverse rows" press=reorder width=180 height=44
                   button "Swap first rows" press=swapFirstRows width=220 height=44
-                  button "Clear first row identifier" press=clearFirstRowIdentifier width=220 height=44
-                  list virtualized=true width=220 height=132 estimated-item-height=44 testId="recycled-list"
-                    for item, position in rows key=item
-                      row role="heading" aria-label=`Retained row ${item}` testId=(item == 0 ? (firstRowUntagged ? "" : `row-0-at-${position}`) : `row-${item}`) height=44 width=200
+                  button "Clear first row identifier" press=clearFirstRowIdentifier
+                    width=220
+                    height=44
+                  list virtualized=true width=220 height=132 estimated-item-height=44 testId="recycled-list":
+                    for item, position in rows key=item:
+                      row role="heading" aria-label=`Retained row ${item}` testId=(item == 0 ? (firstRowUntagged ? "" : `row-0-at-${position}`) : `row-${item}`) height=44 width=200:
                         text `Item ${item}` testId=`label-${item}`
-                  button "Open details" press=mark commandfor="detail-dialog" command="show-modal" width=180 height=44
+                  button "Open details" press=mark
+                    commandfor="detail-dialog"
+                    command="show-modal"
+                    width=180
+                    height=44
                   button "Show next screen" press=show width=220 height=44
-                  dialog id="detail-dialog" aria-label="Fixture dialog" width=280 height=160
+                  dialog id="detail-dialog" aria-label="Fixture dialog" width=280 height=160:
                     text "Inside the dialog" testId="dialog-content"
-                    button "Close details" press=mark commandfor="detail-dialog" command="close" width=180 height=44
-                else if e.name == "detail"
-                  button "Previous screen" id="back" press=returnHome testId="authored-back" width=220 height=44
-                else
+                    button "Close details" press=mark
+                      commandfor="detail-dialog"
+                      command="close"
+                      width=180
+                      height=44
+                elif e.name == "detail":
+                  button "Previous screen" id="back"
+                    press=returnHome
+                    testId="authored-back"
+                    width=220
+                    height=44
+                else:
                   text "Other screen"
-      row role="tablist" width="100%" height=44
-        button "Home tab" role="tab" aria-selected=(nav.tab == "home") press=pick("home") testId="home-tab" width=140 height=44
-        button "Other tab" role="tab" aria-selected=(nav.tab == "other") press=pick("other") width=140 height=44
+      row role="tablist" width="100%" height=44:
+        button "Home tab" role="tab"
+          aria-selected=(nav.tab == "home")
+          press=pick("home")
+          testId="home-tab"
+          width=140
+          height=44
+        button "Other tab" role="tab"
+          aria-selected=(nav.tab == "other")
+          press=pick("other")
+          width=140
+          height=44

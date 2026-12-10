@@ -1,12 +1,12 @@
-component App
+component App:
   state n = 0
   state m = 0
-  action show
-    if n == 2
+  action show:
+    if n == 2:
       m = n
-  action go
-    if n == 1
+  action go:
+    if n == 1:
       n = 2
     show()
-  view
+  view:
     button "go" press=go testId="go"

@@ -1,61 +1,61 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     first "/first" render=build
     second "/second" render=build
-component FallbackBack
+component FallbackBack:
   state rows = 8
   derive query = searchParam(top(nav), "q")
-  action loadRows
+  action loadRows:
     rows = 64
-  action first
+  action first:
     nav = push(nav, "/first")
-  action next
+  action next:
     nav = push(nav, "/second")
-  action previous
+  action previous:
     nav = back(nav)
-  action replaceAfterBack
+  action replaceAfterBack:
     nav = replace(back(nav), "/?q=next")
-  action replaceRoot
+  action replaceRoot:
     nav = replace(nav, "/?q=next")
-  view
-    main navigationKey=`${top(nav).id}` position="relative" min-height=400
-      button press=previous testId="back"
+  view:
+    main navigationKey=`${top(nav).id}` position="relative" min-height=400:
+      button press=previous testId="back":
         text "Back"
-      link href="/" testId="list-link"
+      link href="/" testId="list-link":
         text "List"
-      link href="/second" testId="handler-back"
+      link href="/second" testId="handler-back":
         text "Back through the navigate handler"
-      button press=replaceAfterBack testId="replace-after-back"
+      button press=replaceAfterBack testId="replace-after-back":
         text "Back and replace list"
-      button press=replaceRoot testId="replace-root"
+      button press=replaceRoot testId="replace-root":
         text "Replace list"
-      button press=loadRows testId="load-rows"
+      button press=loadRows testId="load-rows":
         text "Load rows"
       text "/*split-top{*/" testId="split-marker"
       text top(nav).url testId="route"
       text query
-      scroll height=160 overflow="auto" testId="shared-scroll"
+      scroll height=160 overflow="auto" testId="shared-scroll":
         text "Shared extent" height=900 min-height=900
       text "Window extent" height=2400 min-height=2400
-      for visit in stack(nav) key=visit.id
-        if visit.name == "home"
-          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list"
-            button press=first testId="first"
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list":
+            button press=first testId="first":
               text "Open first"
-            button press=next testId="list-next"
+            button press=next testId="list-next":
               text "Open second"
-            scroll height=160 overflow="auto" testId="list-scroll"
+            scroll height=160 overflow="auto" testId="list-scroll":
               text "List extent" height=900 min-height=900
-              for row in range(rows) key=row
-                scroll height=20 overflow="auto" testId=`list-row-${row}`
+              for row in range(rows) key=row:
+                scroll height=20 overflow="auto" testId=`list-row-${row}`:
                   text `${row}`
-        if visit.name == "first"
-          column navigationKey=`${visit.id}` position="absolute" inset=0
+        if visit.name == "first":
+          column navigationKey=`${visit.id}` position="absolute" inset=0:
             text "First"
-            scroll height=160 overflow="auto" testId="detail-scroll"
+            scroll height=160 overflow="auto" testId="detail-scroll":
               text "Detail extent" height=900 min-height=900
-        if visit.name == "second"
-          column navigationKey=`${visit.id}` position="absolute" inset=0
+        if visit.name == "second":
+          column navigationKey=`${visit.id}` position="absolute" inset=0:
             text "Second"
-            scroll height=160 overflow="auto" testId="detail-scroll"
+            scroll height=160 overflow="auto" testId="detail-scroll":
               text "Detail extent" height=900 min-height=900

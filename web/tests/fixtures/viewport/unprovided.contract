@@ -1,29 +1,31 @@
-shape Segment
-  height: number
-  x: number
-  width: number
-  y: number
-shape Window
-  width: number
-  height: number
-  devicePixelRatio: option<number>
-  safeAreaTop: number
-  safeAreaRight: number
-  safeAreaBottom: number
-  safeAreaLeft: number
-  segments: Segment[]
-  keyboardHeight: number
-  prefersReducedMotion: bool
-  prefersReducedTransparency: bool
-  prefersContrast: string
-  prefersColorScheme: string
-  colorGamut: string
-  dynamicRange: string
-  displayMode: string
-  devicePosture: string
-  horizontalViewportSegments: number
-  verticalViewportSegments: number
-  hover: string
-  gpuTier: string
-  accessibilityTextSize: bool
-  update: string
+type Segment = {
+  height: number,
+  x: number,
+  width: number,
+  y: number,
+}
+type Window = {
+  width: number,
+  height: number,
+  devicePixelRatio: number?,
+  safeAreaTop: number,
+  safeAreaRight: number,
+  safeAreaBottom: number,
+  safeAreaLeft: number,
+  segments: Segment[],
+  keyboardHeight: number,
+  prefersReducedMotion: bool,
+  prefersReducedTransparency: bool,
+  prefersContrast: string,
+  prefersColorScheme: string,
+  colorGamut: string,
+  dynamicRange: string,
+  displayMode: string,
+  devicePosture: string,
+  horizontalViewportSegments: number,
+  verticalViewportSegments: number,
+  hover: string,
+  gpuTier: string,
+  accessibilityTextSize: bool,
+  update: string,
+}

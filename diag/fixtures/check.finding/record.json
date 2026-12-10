@@ -2,12 +2,12 @@
   "id": "check.finding",
   "class": "finding",
   "severity": "error",
-  "message": "[lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 §3)",
+  "message": "[lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 \u00a73)",
   "range": {
     "file": "app.contract",
-    "start": 59,
-    "end": 66,
-    "line": 4,
+    "start": 78,
+    "end": 85,
+    "line": 6,
     "column": 18
   },
   "lost": null,
@@ -24,11 +24,11 @@
         "files": [
           {
             "file": "app.contract",
-            "revision": "sha256:248aa2fd68917b05ecc772421d5ae81f0adcb281d651697f3fdd8c510ca87e4b",
+            "revision": "sha256:6bc2b327d25e9aeed465fd4313255ba0518c1435690bef994cb963d19d4446aa",
             "replacements": [
               {
-                "start": 59,
-                "end": 66,
+                "start": 78,
+                "end": 85,
                 "text": "press"
               }
             ]

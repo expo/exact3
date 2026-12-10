@@ -1,19 +1,24 @@
-routes nav
+routes nav:
   tab home "/"
 
-component App
+component App:
   state value = ""
   state retained = "Retained"
-  action edit(v: string)
+  action edit(v: string):
     value = v
-  action clear
+  action clear:
     value = ""
-  view
-    main display="flex" navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}` width="100%" height="100%"
-            input value=value input=edit aria-label="Edit" testId="editor" autocapitalize="off" autocorrect="off"
+  view:
+    main display="flex" navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}` width="100%" height="100%":
+            input value=value
+              input=edit
+              aria-label="Edit"
+              testId="editor"
+              autocapitalize="off"
+              autocorrect="off"
             text `Model: ${value}` testId="model" width=240 height=32
-            button press=clear aria-label="Clear" width=96 height=44
+            button press=clear aria-label="Clear" width=96 height=44:
               text "Clear"

@@ -1,14 +1,14 @@
-component App
+component App:
   state n = 0
   state m = 0
-  action show
-    if n == 2
+  action show:
+    if n == 2:
       m = n
-  action go
+  action go:
     let was = n
-    if was == 1
+    if was == 1:
       n = 2
-    if was == 2
+    if was == 2:
       m = was
-  view
+  view:
     button "go" press=go testId="go"

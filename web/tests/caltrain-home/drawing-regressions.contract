@@ -1,17 +1,19 @@
-shape Station
-  id: string
-  name: string
-  zone: number
-  distance: number
+type Station = {
+  id: string,
+  name: string,
+  zone: number,
+  distance: number,
+}
 
-shape Departure
-  id: string
-  train: number
-  service: string
-  headsign: string
-  at: number
+type Departure = {
+  id: string,
+  train: number,
+  service: string,
+  headsign: string,
+  at: number,
+}
 
-component App
+component App:
   state elapsed = 0
   state extraElapsed = 0
   state selected = "a"
@@ -20,43 +22,43 @@ component App
   state showing = true
   derive line = [Station(id="a", name="Alpha", zone=1, distance=0), Station(id="b", name="Beta", zone=1, distance=0)]
   derive board = [Departure(id="first", train=1, service="Local", headsign="Alpha", at=10000)]
-  action move
+  action move:
     elapsed = elapsed + 1000
-  action rewind
+  action rewind:
     elapsed = elapsed - 1000
-  action moveExtra
+  action moveExtra:
     extraElapsed = extraElapsed + 2000
-  action select
+  action select:
     selected = "b"
-  action quiet
+  action quiet:
     unrelated = unrelated + 1
-  action hide
+  action hide:
     showing = false
-  action show
+  action show:
     showing = true
-  action refuse
+  action refuse:
     elapsed = 1 / divisor
-  view
-    main focusGuide="auto"
-      button press=move testId="move"
+  view:
+    main focusGuide="auto":
+      button press=move testId="move":
         text "Move"
-      button press=rewind testId="rewind"
+      button press=rewind testId="rewind":
         text "Rewind"
-      button press=moveExtra testId="move-extra"
+      button press=moveExtra testId="move-extra":
         text "Move extra"
-      button press=select testId="select"
+      button press=select testId="select":
         text "Select"
-      button press=quiet testId="quiet"
+      button press=quiet testId="quiet":
         text "Quiet"
-      button press=hide testId="hide"
+      button press=hide testId="hide":
         text "Hide"
-      button press=show testId="show"
+      button press=show testId="show":
         text "Show"
-      button press=refuse testId="refuse"
+      button press=refuse testId="refuse":
         text "Refuse"
       text unrelated.toString() testId="unrelated"
-      for i in range(1) key=i
+      for i in range(1) key=i:
         text selected testId="selected"
-      if showing
-        canvas surface=line.map(selected, board, elapsed, 16) width="100%" height=160 testId="map-0"
+      if showing:
+        canvas surface=line.map(selected, board, elapsed, 16) width="100%" height=160 testId="map-0":
           text "Station"

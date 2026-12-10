@@ -1,7 +1,7 @@
-component App
-  view
-    main
-      column id="alert" role="alertdialog" popover="manual"
+component App:
+  view:
+    main:
+      column id="alert" role="alertdialog" popover="manual":
         text "Alert"
-        button popovertarget="alert" popovertargetaction="hide"
+        button popovertarget="alert" popovertargetaction="hide":
           text "Close"

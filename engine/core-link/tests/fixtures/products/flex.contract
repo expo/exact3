@@ -1,5 +1,5 @@
-component App
-  view
-    row width=101 height=18
+component App:
+  view:
+    row width=101 height=18:
       view width=80
       view width=70

@@ -1,5 +1,5 @@
-component InertFixture
-  props
+component InertFixture:
+  props:
     heldRows: number
     retainedRows: number
     startsHeld: bool
@@ -8,29 +8,29 @@ component InertFixture
   state covered = startsHeld
   state count = 0
   state edited = false
-  action uncover
-    covered = not canUncover
-  action cover
+  action uncover:
+    covered = !canUncover
+  action cover:
     covered = true
-  action activate
+  action activate:
     count = count + 1
-  action edit
+  action edit:
     edited = true
-  view
-    column
+  view:
+    column:
       button "Uncover" press=uncover testId="uncover"
       button "Cover" press=cover testId="cover"
-      column inert=covered
-        column
+      column inert=covered:
+        column:
           text "Inventory ready" role="status"
           button "Count item" press=activate testId="count-item"
-        for row in range(heldRows) key=row
+        for row in range(heldRows) key=row:
           box width=0 height=0
-        if hasWork
+        if hasWork:
           InertWork()
       text (covered ? "Covered" : "Uncovered")
       text `Count: ${count}`
       button "Unrelated" press=edit
       text (edited ? "Edited" : "Unedited")
-      for row in range(retainedRows) key=row
+      for row in range(retainedRows) key=row:
         box width=0 height=0

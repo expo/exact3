@@ -1,43 +1,48 @@
-routes nav
+routes nav:
   home "/"
   detail "/detail"
   notfound
 
-component App
+component App:
   state guarded = true
   state allow = false
   state calls = 0
-  action openDetail
+  action openDetail:
     nav = push(nav, "/detail")
-  action permit
+  action permit:
     allow = true
-  action clear
+  action clear:
     guarded = false
-  action goBack
+  action goBack:
     calls = calls + 1
-    if allow
+    if allow:
       nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` navigationBack="back" position="absolute" inset=0
-      for entry in stack(nav) key=entry.id
-        column navigationKey=`${entry.id}` position="absolute" inset=0
-          if entry.name == "home"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" position="absolute" inset=0:
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` position="absolute" inset=0:
+          if entry.name == "home":
             column position="absolute" inset=0 background-color="#2075f0"
-            column position="absolute" left="45%" top="48%" width="12%" height="20%" background-color="#ffee16"
-            header
+            column position="absolute"
+              left="45%"
+              top="48%"
+              width="12%"
+              height="20%"
+              background-color="#ffee16"
+            header:
               text "Home"
             text `Home calls ${calls}`
             button "Open detail" press=openDetail
-          if entry.name == "detail"
+          if entry.name == "detail":
             column position="absolute" inset=0 background-color="#cc2030"
-            header
+            header:
               text "Detail"
-              button id=(guarded ? "back" : "inactive-back") press=goBack
+              button id=(guarded ? "back" : "inactive-back") press=goBack:
                 text "Return"
             text `Detail calls ${calls}`
             text (guarded ? "Guarded" : "Guard cleared")
             text (allow ? "Allowed" : "Held")
             button "Clear guard" press=clear
             button "Allow Back" press=permit
-          if entry.name == "notfound"
+          if entry.name == "notfound":
             text "Missing"

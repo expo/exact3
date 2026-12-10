@@ -16,34 +16,38 @@
 // rows: its transcript opens at the newest message and follows each new one (`chat-thread`).
 use Badge, EmptyState from "exact:content"
 
-routes nav
-  items "/"
+routes nav:
+  items "/":
     item "/item/:id"
     add "/add"
 
-shape Item
-  id: string
-  title: string
-  notes: string
-  locked: bool
+type Item = {
+  id: string,
+  title: string,
+  notes: string,
+  locked: bool,
+}
 
-shape Items
+type Items = {
   // Gate retained rows while another persona's list is loading.
-  owner: string
-  items: Item[]
+  owner: string,
+  items: Item[],
+}
 
-shape Reply
-  ok: bool
-  error: string
+type Reply = {
+  ok: bool,
+  error: string,
+}
 
-shape Person
-  token: string
-  name: string
+type Person = {
+  token: string,
+  name: string,
+}
 
-fn nameOf(people: Person[], token: string): string = match first(people.filter(p => p.token == token)) { case some(p) => p.name, case none => "" }
-fn titleOf(items: Item[], id: string): string = match first(items.filter(i => i.id == id)) { case some(i) => i.title, case none => "" }
+fn nameOf(people: Person[], token: string) -> string = match first(people.filter(p => p.token == token)) { case some(p) => p.name, case none => "" }
+fn titleOf(items: Item[], id: string) -> string = match first(items.filter(i => i.id == id)) { case some(i) => i.title, case none => "" }
 
-component App
+component App:
   state draftTitle = ""
   state draftNotes = ""
   // The last Save's refusal, in red under the field until a Save succeeds.
@@ -63,174 +67,218 @@ component App
   // Why Save is disabled, under the field (not red: nothing has been refused).
   derive saveHint = pending(added) ? "Saving…" : draftTitle.trim() == "" ? "Enter a title to save." : ""
 
-  task poll mount
+  task poll mount:
     every(4000, pull)
 
-  action pull
+  action pull:
     refresh lib
-  action signIn(p: string)
+  action signIn(p: string):
     persona = p
-  action openAdd
+  action openAdd:
     draftTitle = ""
     draftNotes = ""
     refusal = ""
     nav = push(nav, "/add")
-  action back
+  action back:
     nav = back(nav)
   // A row is a link to its item; the browser's Back, Forward and a deep link arrive here too.
   // A phone pushes the item; a wide window replaces the one beside the list.
-  action follow(url: string)
-    nav = top(nav).name == "item" and url.startsWith("/item/") ? replace(nav, url) : go(nav, url)
-  action editTitle(v: string)
+  action follow(url: string):
+    nav = top(nav).name == "item" && url.startsWith("/item/") ? replace(nav, url) : go(nav, url)
+  action editTitle(v: string):
     draftTitle = v
-  action editNotes(v: string)
+  action editNotes(v: string):
     draftNotes = v
-  action save
-    if draftTitle.trim() != "" and not pending(added)
+  action save:
+    if draftTitle.trim() != "" && !pending(added):
       send added = addItem(persona, draftTitle.trim(), draftNotes.trim())
   // The sheet closes only on an ok reply; a refusal keeps it open, saying why.
-  action afterSave
+  action afterSave:
     refusal = saveError
-    if saveError == "" and top(nav).name == "add"
+    if saveError == "" && top(nav).name == "add":
       nav = back(nav)
-  action setLock(on: bool)
+  action setLock(on: bool):
     send lockSaved = lockItem(persona, selected, on)
-  action askRemove
+  action askRemove:
     showModal("remove")
-  action remove
+  action remove:
     send removed = removeItem(persona, selected)
     nav = back(nav)
 
-  view
+  view:
     // A phone pushes an item; a wide window shows it beside the list by itself, because a row
     // draws the disclosure chevron (`contract vocab navigationSplit`).
-    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        if e.name == "items"
-          column navigationKey=`${e.id}` navigationScroll="items-list" position="absolute" inset=0
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "items":
+          column navigationKey=`${e.id}` navigationScroll="items-list" position="absolute" inset=0:
             // A large title (`aria-level=1`) collapses as the list scrolls: nothing sits fixed between
             // the bar and the list. A control that stays goes in the bar; one that may scroll away, in the list.
-            header display="flex" align-items="center" padding="8px 16px"
+            header display="flex" align-items="center" padding="8px 16px":
               text "Starter" role="heading" aria-level=1 flex=1
               // Who is signed in, by name: a person icon alone does not say who.
-              button popovertarget="persona-menu" aria-label=`Signed in as ${nameOf(people, persona)}` testId="persona"
+              button popovertarget="persona-menu" aria-label=`Signed in as ${nameOf(people, persona)}` testId="persona":
                 text nameOf(people, persona)
-              button press=openAdd aria-label="Add Item" testId="add-item"
+              button press=openAdd aria-label="Add Item" testId="add-item":
                 image "symbol:add"
             // Never show another persona's retained rows while this one loads or fails.
-            if not sameOwner
-              if pending(lib)
-                column flex=1 justify-content="center" align-items="center"
+            if !sameOwner:
+              if pending(lib):
+                column flex=1 justify-content="center" align-items="center":
                   progress aria-label="Loading" testId="items-loading"
-              else
-                EmptyState(symbol="symbol:alert", title="Can’t Load Items", message=(listError != "" ? listError : "Couldn't load this person's list. Try again."))
-                  button press=pull testId="retry"
+              else:
+                EmptyState(
+                  symbol="symbol:alert",
+                  title="Can’t Load Items",
+                  message=(listError != "" ? listError : "Couldn't load this person's list. Try again.")
+                ):
+                  button press=pull testId="retry":
                     text "Try Again"
-            else if lib.items.length == 0
-              column flex=1 min-height=0
-                if listError != ""
-                  row gap=8
+            elif lib.items.length == 0:
+              column flex=1 min-height=0:
+                if listError != "":
+                  row gap=8:
                     text listError color="-exact-system-red" flex=1 min-width=0 testId="list-error"
-                    button press=pull testId="retry-list"
+                    button press=pull testId="retry-list":
                       text "Try Again"
-                EmptyState(symbol="symbol:document", title="No Items", message="Items anyone adds appear here.")
-                  button press=openAdd testId="empty-add"
+                EmptyState(
+                  symbol="symbol:document",
+                  title="No Items",
+                  message="Items anyone adds appear here."
+                ):
+                  button press=openAdd testId="empty-add":
                     text "Add Item"
-            else
-              list id="items-list" listStyle="inset-grouped" flex=1 min-height=0
+            else:
+              list id="items-list" listStyle="inset-grouped" flex=1 min-height=0:
                 // A failed poll or a refused delete, in red over the rows it is about.
-                if listError != ""
-                  section
-                    row
-                      text listError color="-exact-system-red" flex=1 min-width=0 testId="list-error"
-                      button press=pull testId="retry-list"
+                if listError != "":
+                  section:
+                    row:
+                      text listError color="-exact-system-red"
+                        flex=1
+                        min-width=0
+                        testId="list-error"
+                      button press=pull testId="retry-list":
                         text "Try Again"
-                section
+                section:
                   // A title over its notes; the chevron says the row pushes. It only navigates, so it is a link.
-                  for it in lib.items key=it.id
-                    link href=path("item", it.id) testId=`item-${it.id}`
-                      column flex=1 min-width=0 gap=2 padding-top=4 padding-bottom=4
+                  for it in lib.items key=it.id:
+                    link href=path("item", it.id) testId=`item-${it.id}`:
+                      column flex=1 min-width=0 gap=2 padding-top=4 padding-bottom=4:
                         text it.title
-                        if it.notes != ""
-                          text it.notes font="-exact-subheadline" color="-exact-secondary-label" line-clamp=1
+                        if it.notes != "":
+                          text it.notes font="-exact-subheadline"
+                            color="-exact-secondary-label"
+                            line-clamp=1
                       // A status is a badge, not coloured text: `some("-exact-system-orange")` for Full.
-                      if it.locked
+                      if it.locked:
                         Badge(label="Locked", tint=none)
                       image "symbol:forward-chevron"
-        if e.name == "item"
-          column navigationKey=`${e.id}` navigationScroll="item-detail" position="absolute" inset=0
-            if sameOwner
-              header display="flex" align-items="center" padding="8px 16px"
+        if e.name == "item":
+          column navigationKey=`${e.id}` navigationScroll="item-detail" position="absolute" inset=0:
+            if sameOwner:
+              header display="flex" align-items="center" padding="8px 16px":
                 text titleOf(lib.items, e.params.id) role="heading" aria-level=2
-              list id="item-detail" listStyle="inset-grouped" flex=1 min-height=0
-                for it in lib.items.filter(x => x.id == e.params.id) key=it.id
+              list id="item-detail" listStyle="inset-grouped" flex=1 min-height=0:
+                for it in lib.items.filter(x => x.id == e.params.id) key=it.id:
                   ItemSections(item=it, setLock=setLock, askRemove=askRemove)
-            else if pending(lib)
-              column flex=1 justify-content="center" align-items="center"
+            elif pending(lib):
+              column flex=1 justify-content="center" align-items="center":
                 progress aria-label="Loading" testId="item-loading"
-            else
-              EmptyState(symbol="symbol:alert", title="Can’t Load Item", message=(listError != "" ? listError : "Couldn't load this person's list. Try again."))
-                button press=pull testId="item-retry"
+            else:
+              EmptyState(
+                symbol="symbol:alert",
+                title="Can’t Load Item",
+                message=(listError != "" ? listError : "Couldn't load this person's list. Try again.")
+              ):
+                button press=pull testId="item-retry":
                   text "Try Again"
-        if e.name == "add"
-          column navigationKey=`${e.id}` navigationPresentation="modal" navigationScroll="add-form" position="absolute" inset=0
+        if e.name == "add":
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationScroll="add-form" position="absolute" inset=0:
             // Cancel (the xmark), title and Save (the checkmark): three items, so `space-between`
             // centres the title. Each symbol's name is its word on the web and the Mac.
-            header display="flex" align-items="center" justify-content="space-between" padding="8px 16px"
-              button id="back" press=back aria-label="Cancel" testId="add-cancel"
+            header display="flex" align-items="center" justify-content="space-between" padding="8px 16px":
+              button id="back" press=back aria-label="Cancel" testId="add-cancel":
                 image "symbol:close"
               text "New Item" role="heading"
-              button press=save buttonStyle="bordered-prominent" aria-label="Save" testId="add-save"
-                disabled=(draftTitle.trim() == "" or pending(added))
+              button press=save
+                buttonStyle="bordered-prominent"
+                aria-label="Save"
+                testId="add-save"
+                disabled=(draftTitle.trim() == "" || pending(added))
                 image "symbol:checkmark"
-            list id="add-form" listStyle="inset-grouped" flex=1 min-height=0
-              section
+            list id="add-form" listStyle="inset-grouped" flex=1 min-height=0:
+              section:
                 // Red is the server's refusal, in the field's row under the field; why Save is disabled is the footer.
-                row
-                  column flex=1 min-width=0 gap=4
-                    input value=draftTitle input=editTitle placeholder="Title" aria-label="Title"
-                      autofocus=true enterkeyhint="next" aria-invalid=(refusal != "") testId="add-title"
-                    if refusal != ""
-                      text refusal font="-exact-footnote" color="-exact-system-red" testId="add-error"
-                footer
+                row:
+                  column flex=1 min-width=0 gap=4:
+                    input value=draftTitle
+                      input=editTitle
+                      placeholder="Title"
+                      aria-label="Title"
+                      autofocus=true
+                      enterkeyhint="next"
+                      aria-invalid=(refusal != "")
+                      testId="add-title"
+                    if refusal != "":
+                      text refusal font="-exact-footnote"
+                        color="-exact-system-red"
+                        testId="add-error"
+                footer:
                   text saveHint testId="add-hint"
-              section
-                header
+              section:
+                header:
                   text "Notes"
-                row padding-top=8 padding-bottom=8
-                  textarea value=draftNotes input=editNotes placeholder="Optional" aria-label="Notes"
-                    rows=4 testId="add-notes" flex=1 min-width=0
+                row padding-top=8 padding-bottom=8:
+                  textarea value=draftNotes
+                    input=editNotes
+                    placeholder="Optional"
+                    aria-label="Notes"
+                    rows=4
+                    testId="add-notes"
+                    flex=1
+                    min-width=0
       // Who is signed in: the bar button's pull-down (iOS: a UIMenu, the choice checked).
-      column id="persona-menu" popover="auto" role="menu"
-        for p in people key=p.token
-          button role="menuitemradio" aria-checked=(persona == p.token) press=signIn(p.token) popovertarget="persona-menu"
-            popovertargetaction="hide" testId=`persona-${p.token}`
+      column id="persona-menu" popover="auto" role="menu":
+        for p in people key=p.token:
+          button role="menuitemradio"
+            aria-checked=(persona == p.token)
+            press=signIn(p.token)
+            popovertarget="persona-menu"
+            popovertargetaction="hide"
+            testId=`persona-${p.token}`
             text p.name
-      dialog id="remove" role="alertdialog" aria-label="Delete Item?"
+      dialog id="remove" role="alertdialog" aria-label="Delete Item?":
         text "This can’t be undone."
-        button press=remove destructive=true commandfor="remove" command="close" testId="remove-confirm"
+        button press=remove destructive=true commandfor="remove" command="close" testId="remove-confirm":
           text "Delete"
-        button commandfor="remove" command="close" testId="remove-cancel"
+        button commandfor="remove" command="close" testId="remove-cancel":
           text "Cancel"
 
 // One item: its notes, its lock, and Delete, which asks first, or says why it can't.
-component ItemSections
-  props
+component ItemSections:
+  props:
     item: Item
     setLock: action
     askRemove: action
-  view
-    section
-      header
+  view:
+    section:
+      header:
         text "Notes"
-      row padding-top=10 padding-bottom=10
-        text (item.notes == "" ? "No notes." : item.notes) flex=1 min-width=0
-          color=(item.notes == "" ? "-exact-secondary-label" : "-exact-label") testId="detail-notes"
-    section
-      row
+      row padding-top=10 padding-bottom=10:
+        text (item.notes == "" ? "No notes." : item.notes) flex=1
+          min-width=0
+          color=(item.notes == "" ? "-exact-secondary-label" : "-exact-label")
+          testId="detail-notes"
+    section:
+      row:
         text "Locked"
-        input type="checkbox" switch checked=item.locked change=setLock aria-label="Locked" testId="lock-item"
-      button press=askRemove destructive=true disabled=item.locked testId="delete-item"
+        input type="checkbox" switch
+          checked=item.locked
+          change=setLock
+          aria-label="Locked"
+          testId="lock-item"
+      button press=askRemove destructive=true disabled=item.locked testId="delete-item":
         text "Delete Item"
-      footer
+      footer:
         text (item.locked ? "Unlock this item to delete it." : "") testId="delete-reason"

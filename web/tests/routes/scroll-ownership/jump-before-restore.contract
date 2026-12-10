@@ -1,33 +1,33 @@
-routes nav
-  tab home "/" render=build
+routes nav:
+  tab home "/" render=build:
     detail "/detail" render=request
     next "/next" render=request
   tab other "/other" render=build
-component ForwardJump
+component ForwardJump:
   state count = 0
-  action detail
+  action detail:
     count = count + 1
     nav = push(nav, "/detail")
-  action next
+  action next:
     nav = push(nav, "/next")
-  action pick(tab: string)
+  action pick(tab: string):
     nav = select(nav, tab)
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=detail testId="detail"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=detail testId="detail":
         text "Detail"
-      button press=next testId="next"
+      button press=next testId="next":
         text "Next"
-      row role="tablist"
-        button role="tab" aria-controls="panel-home" press=pick("home") testId="home"
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" press=pick("home") testId="home":
           text "Home"
-        button role="tab" aria-controls="panel-other" press=pick("other") testId="other"
+        button role="tab" aria-controls="panel-other" press=pick("other") testId="other":
           text "Other"
       text top(nav).url testId="route"
-      for tab in nav.tabs key=tab.name
-        column role="tabpanel" id=`panel-${tab.name}`
-          for visit in tab.stack key=visit.id
-            column navigationKey=`${visit.id}`
-              scroll height=160 overflow="auto" testId=`pane-${visit.name}`
+      for tab in nav.tabs key=tab.name:
+        column role="tabpanel" id=`panel-${tab.name}`:
+          for visit in tab.stack key=visit.id:
+            column navigationKey=`${visit.id}`:
+              scroll height=160 overflow="auto" testId=`pane-${visit.name}`:
                 text `${visit.name} ${count}` height=1200 min-height=1200
       text "Page extent" height=2400 min-height=2400

@@ -1,22 +1,22 @@
-component App
+component App:
   state limit = 1
   state closes = 0
-  action refuse
+  action refuse:
     limit = 0
-  action closed
+  action closed:
     closes = closes + 1
-  view
-    column width="100%" height="100%"
+  view:
+    column width="100%" height="100%":
       text `Closed ${closes}` testId="status"
-      button commandfor="sheet" command="show-modal" testId="open-sheet" width=180 height=44
+      button commandfor="sheet" command="show-modal" testId="open-sheet" width=180 height=44:
         text "Open sheet"
-      button commandfor="alert" command="show-modal" testId="open-alert" width=180 height=44
+      button commandfor="alert" command="show-modal" testId="open-alert" width=180 height=44:
         text "Open alert"
-      dialog id="sheet" width=300 height=220 close=closed
-        button commandfor="sheet" command="close" testId="close-sheet" width=180 height=44
+      dialog id="sheet" width=300 height=220 close=closed:
+        button commandfor="sheet" command="close" testId="close-sheet" width=180 height=44:
           text "Close sheet"
-      dialog id="alert" role="alertdialog" aria-label="Confirm" close=closed
-        button press=refuse commandfor="alert" command="close" testId="refuse-action"
+      dialog id="alert" role="alertdialog" aria-label="Confirm" close=closed:
+        button press=refuse commandfor="alert" command="close" testId="refuse-action":
           text "Confirm"
-      for row in range(1 / limit) key=row
+      for row in range(1 / limit) key=row:
         text "Ready"

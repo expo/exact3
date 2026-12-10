@@ -1,11 +1,11 @@
-component App
+component App:
   state n = 0
   state m = 0
   derive d = n * 2
   derive e = d + 1
-  action go
+  action go:
     let was = e
     n = 1
     m = was
-  view
+  view:
     button "go" press=go testId="go"

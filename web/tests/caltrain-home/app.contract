@@ -1,36 +1,40 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     stations "/stations" render=build
   notfound render=build
 
-fn countdownText(at: number, now: number): string = max(0, -floor(-((at - now) / 60000))).toString()
-fn tenthsText(tenths: number): string = `${floor(tenths / 10)}.${tenths - floor(tenths / 10) * 10}`
-fn distanceText(metres: number): string = metres / 1609.344 < 0.1 ? "nearby" : `${tenthsText(floor(metres / 1609.344 * 10 + 0.5))} mi`
-fn walkText(metres: number): string = `${max(1, -floor(-(metres / 80)))} min walk`
+fn countdownText(at: number, now: number) -> string = max(0, -floor(-((at - now) / 60000))).toString()
+fn tenthsText(tenths: number) -> string = `${floor(tenths / 10)}.${tenths - floor(tenths / 10) * 10}`
+fn distanceText(metres: number) -> string = metres / 1609.344 < 0.1 ? "nearby" : `${tenthsText(floor(metres / 1609.344 * 10 + 0.5))} mi`
+fn walkText(metres: number) -> string = `${max(1, -floor(-(metres / 80)))} min walk`
 
-shape Location
-  lat: number
-  lon: number
+type Location = {
+  lat: number,
+  lon: number,
+}
 
-shape Station
-  id: string
-  name: string
-  zone: number
-  distance: number
+type Station = {
+  id: string,
+  name: string,
+  zone: number,
+  distance: number,
+}
 
-shape Departure
-  id: string
-  train: number
-  service: string
-  headsign: string
-  at: number
+type Departure = {
+  id: string,
+  train: number,
+  service: string,
+  headsign: string,
+  at: number,
+}
 
-shape StationBoards
-  id: string
-  north: Departure[]
-  south: Departure[]
+type StationBoards = {
+  id: string,
+  north: Departure[],
+  south: Departure[],
+}
 
-component Caltrain
+component Caltrain:
   derive current = top(nav)
   derive screen = current.name
   state seededEpoch = 1787915400000
@@ -62,86 +66,119 @@ component Caltrain
   derive matches = allStations.filter(s => s.name.toLowerCase().includes(foldedQuery))
   derive tv = false
 
-  action tick
+  action tick:
     nowMs = seededEpoch + performanceNow()
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  action openStations
+  action openStations:
     searchFocused = false
     nav = push(nav, path("stations"))
-  action goBack
-    if screen == "stations"
+  action goBack:
+    if screen == "stations":
       query = ""
     nav = back(nav)
-  action selectStation(id)
-    if allStations.map(s => s.id).includes(id)
+  action selectStation(id):
+    if allStations.map(s => s.id).includes(id):
       stationId = some(id)
       nav = open(nav, path("home"))
       query = ""
       searchFocused = false
-  action setQuery(value)
+  action setQuery(value):
     query = value
-  action chooseScheme(scheme: string)
+  action chooseScheme(scheme: string):
     setScheme(scheme)
-  action setMaterial(m: string)
+  action setMaterial(m: string):
     material = m
-  action toggleDeck
-    deck = not deck
-  action focusDeparture(id)
+  action toggleDeck:
+    deck = !deck
+  action focusDeparture(id):
     focus = some(id)
   derive skyOn = match sky { case some(c) => true, case none => false }
   derive canvasColor = match sky { case some(c) => c, case none => "-exact-grouped-background" }
-  action hoverStation(id, over)
+  action hoverStation(id, over):
     hoverId = id
     hoverOn = over
-  action focusSearch
+  action focusSearch:
     searchFocused = true
-  action blurSearch
+  action blurSearch:
     searchFocused = false
-  action searchKey(k)
+  action searchKey(k):
     lastKey = k
-  action toggleSky
+  action toggleSky:
     sky = match sky { case some(c) => none, case none => some("#05081a") }
 
-  task ticker mount
+  task ticker mount:
     every(1000, tick)
 
-  view
-    main navigationKey=`${current.id}` navigationBack="back" navigate=follow position="relative" testId="caltrain-main" viewport-fit="cover" width="100%" height="100%" font-size=(tv ? 24 : 16) background-color=canvasColor accent-color="light-dark(#a92d21, #ff9b90)"
-      for e in stack(nav) key=e.id
-        if e.name == "notfound"
+  view:
+    main navigationKey=`${current.id}` navigationBack="back" navigate=follow position="relative" testId="caltrain-main" viewport-fit="cover" width="100%" height="100%" font-size=(tv ? 24 : 16) background-color=canvasColor accent-color="light-dark(#a92d21, #ff9b90)":
+      for e in stack(nav) key=e.id:
+        if e.name == "notfound":
           text "Page not found"
-        if e.name == "home" or e.name == "stations"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0
-            Sky(on=skyOn, material=material, selectedId=selectedId, dim=tv)
-              Content(tv=tv, station=station, selectedId=selectedId, screen=e.name, material=material, deck=deck, focus=focus, nowMs=nowMs, query=query, sky=skyOn, hoverId=hoverId, hoverOn=hoverOn, searchFocused=searchFocused, lastKey=lastKey, northBoard=northBoard, southBoard=southBoard, nearby=nearby, allStations=allStations, matches=matches, openStations=openStations, setScheme=chooseScheme, setMaterial=setMaterial, toggleDeck=toggleDeck, toggleSky=toggleSky, focusDeparture=focusDeparture, selectStation=selectStation, setQuery=setQuery, goBack=goBack, hoverStation=hoverStation, focusSearch=focusSearch, blurSearch=blurSearch, searchKey=searchKey)
+        if e.name == "home" || e.name == "stations":
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
+            Sky(on=skyOn, material=material, selectedId=selectedId, dim=tv):
+              Content(
+                tv=tv,
+                station=station,
+                selectedId=selectedId,
+                screen=e.name,
+                material=material,
+                deck=deck,
+                focus=focus,
+                nowMs=nowMs,
+                query=query,
+                sky=skyOn,
+                hoverId=hoverId,
+                hoverOn=hoverOn,
+                searchFocused=searchFocused,
+                lastKey=lastKey,
+                northBoard=northBoard,
+                southBoard=southBoard,
+                nearby=nearby,
+                allStations=allStations,
+                matches=matches,
+                openStations=openStations,
+                setScheme=chooseScheme,
+                setMaterial=setMaterial,
+                toggleDeck=toggleDeck,
+                toggleSky=toggleSky,
+                focusDeparture=focusDeparture,
+                selectStation=selectStation,
+                setQuery=setQuery,
+                goBack=goBack,
+                hoverStation=hoverStation,
+                focusSearch=focusSearch,
+                blurSearch=blurSearch,
+                searchKey=searchKey
+              )
       head description="The next Caltrain departures, north and south, from the station nearest you."
 
-component Sky
-  props
+component Sky:
+  props:
     on: bool
     material: string
     selectedId: string
     dim: bool
   slot
-  view
-    if on
-      view width="100%" height="100%" testId="sky"
-        scroll width="100%" height="100%" background-color=(dim ? "#05081a99" : "#05081a00") padding-top="env(safe-area-inset-top)" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left="env(safe-area-inset-left)" box-sizing="border-box"
+  view:
+    if on:
+      view width="100%" height="100%" testId="sky":
+        scroll width="100%" height="100%" background-color=(dim ? "#05081a99" : "#05081a00") padding-top="env(safe-area-inset-top)" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left="env(safe-area-inset-left)" box-sizing="border-box":
           children
-    else
-      scroll width="100%" height="100%" padding-top="env(safe-area-inset-top)" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left="env(safe-area-inset-left)" box-sizing="border-box"
+    else:
+      scroll width="100%" height="100%" padding-top="env(safe-area-inset-top)" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left="env(safe-area-inset-left)" box-sizing="border-box":
         children
 
-component Content
-  props
+component Content:
+  props:
     tv: bool
     station: Station
     selectedId: string
     screen: string
     material: string
     deck: bool
-    focus: option<string>
+    focus: string?
     nowMs: number
     query: string
     sky: bool
@@ -167,151 +204,240 @@ component Content
     focusSearch: action
     blurSearch: action
     searchKey: action
-  view
-    view display="flex" flex-direction=(tv ? "row" : "column") gap=(tv ? 0 : 16) padding=(tv ? 0 : 20) max-width=(tv ? 4000 : 640) align-self="center" width="100%" height=(tv ? "100%" : "auto") box-sizing="border-box"
-      column gap=16 width=(tv ? "50%" : "100%") padding=(tv ? 20 : 0) box-sizing="border-box" testId="column-station"
-        header width="100%" background-color="light-dark(#ffffffd9, #1c1c1ed9)" border-radius=16 padding=14 box-sizing="border-box"
-          row justify-content="space-between" align-items="center"
-            column gap=2
-              image "assets/caltrain.png" width=96 object-fit="contain" aria-label="A Caltrain train" testId="logo"
-              text "Caltrain" font-size="0.8125em" font-weight=700 letter-spacing=1.2 color="AccentColor" testId="brand"
-              text station.name font-size="1.5em" font-weight=700 testId="station-name" role="heading" aria-level=1
-              text `${distanceText(station.distance)} · ${walkText(station.distance)}` font-size="0.75em" color="-exact-secondary-label"
-            column gap=6 align-items="flex-end"
-              column gap=6 align-items="flex-end" width="100%"
-                button press=openStations aria-label="Change station" testId="change-station" padding=8 border-radius=8 background-color="-exact-fill"
+  view:
+    view display="flex" flex-direction=(tv ? "row" : "column") gap=(tv ? 0 : 16) padding=(tv ? 0 : 20) max-width=(tv ? 4000 : 640) align-self="center" width="100%" height=(tv ? "100%" : "auto") box-sizing="border-box":
+      column gap=16 width=(tv ? "50%" : "100%") padding=(tv ? 20 : 0) box-sizing="border-box" testId="column-station":
+        header width="100%" background-color="light-dark(#ffffffd9, #1c1c1ed9)" border-radius=16 padding=14 box-sizing="border-box":
+          row justify-content="space-between" align-items="center":
+            column gap=2:
+              image "assets/caltrain.png" width=96
+                object-fit="contain"
+                aria-label="A Caltrain train"
+                testId="logo"
+              text "Caltrain" font-size="0.8125em"
+                font-weight=700
+                letter-spacing=1.2
+                color="AccentColor"
+                testId="brand"
+              text station.name font-size="1.5em"
+                font-weight=700
+                testId="station-name"
+                role="heading"
+                aria-level=1
+              text `${distanceText(station.distance)} · ${walkText(station.distance)}` font-size="0.75em"
+                color="-exact-secondary-label"
+            column gap=6 align-items="flex-end":
+              column gap=6 align-items="flex-end" width="100%":
+                button press=openStations aria-label="Change station" testId="change-station" padding=8 border-radius=8 background-color="-exact-fill":
                   text "Change station" font-size="0.8125em" font-weight=600
-              row gap=(tv ? 12 : 6)
-                button appearance="none" press=setScheme("light") aria-label="Light" testId="scheme-light"
+              row gap=(tv ? 12 : 6):
+                button appearance="none" press=setScheme("light") aria-label="Light" testId="scheme-light":
                   text "Light" font-size="0.75em"
-                button appearance="none" press=setScheme("dark") aria-label="Dark" testId="scheme-dark"
+                button appearance="none" press=setScheme("dark") aria-label="Dark" testId="scheme-dark":
                   text "Dark" font-size="0.75em"
-                button press=toggleSky aria-label="Toggle the sky" testId="sky-toggle" padding=8 border-radius=8
-                  if sky
+                button press=toggleSky aria-label="Toggle the sky" testId="sky-toggle" padding=8 border-radius=8:
+                  if sky:
                     text "Sky off" font-size="0.75em"
-                  else
+                  else:
                     text "Sky on" font-size="0.75em"
-              row gap=(tv ? 12 : 6)
-                button press=setMaterial("glass") aria-label="Glass" testId="material-glass" padding=8 border-radius=8
+              row gap=(tv ? 12 : 6):
+                button press=setMaterial("glass") aria-label="Glass" testId="material-glass" padding=8 border-radius=8:
                   text "Glass" font-size="0.75em" font-weight=600
-                button press=setMaterial("ink") aria-label="Ink" testId="material-ink" padding=8 border-radius=8
+                button press=setMaterial("ink") aria-label="Ink" testId="material-ink" padding=8 border-radius=8:
                   text "Ink" font-size="0.75em" font-weight=600
-                button press=setMaterial("crt") aria-label="CRT" testId="material-crt" padding=8 border-radius=8
+                button press=setMaterial("crt") aria-label="CRT" testId="material-crt" padding=8 border-radius=8:
                   text "CRT" font-size="0.75em" font-weight=600
-                button press=toggleDeck aria-label="Deck" testId="deck-toggle" padding=8 border-radius=8
+                button press=toggleDeck aria-label="Deck" testId="deck-toggle" padding=8 border-radius=8:
                   text "Deck" font-size="0.75em" font-weight=600 color="AccentColor"
-        if screen == "home"
-          ArtworkScheme(on=sky, scheme=(material == "glass" ? "dark" : "light"))
-            column padding=20 gap=4 height=(tv ? 220 : "auto") box-sizing="border-box" justify-content="flex-end" testId="aurora"
-              if material == "glass"
-                text "Next stop" font-size="0.75em" font-weight=700 letter-spacing=1.2 color="-exact-secondary-label"
-                text station.name font-size="2.125em" font-weight=800 color="CanvasText" testId="aurora-title"
-                text `${distanceText(station.distance)} · ${walkText(station.distance)}` font-size="0.75em" color="-exact-secondary-label"
-              else
-                text "Next stop" font-size="0.75em" font-weight=700 letter-spacing=1.2 color="-exact-secondary-label"
-                text station.name font-size="2.125em" font-weight=800 color="CanvasText" testId="aurora-title"
-                text `${distanceText(station.distance)} · ${walkText(station.distance)}` font-size="0.75em" color="-exact-secondary-label"
-          canvas surface=allStations.map(selectedId, northBoard, nowMs, tv ? 24 : 16) width="100%" height="15em" border-radius=16 background-color="-exact-secondary-grouped-background" testId="line-map"
-            column height="100%" box-sizing="border-box" padding-top=16 padding-bottom=16 justify-content="space-between"
-              for s in allStations key=s.id
-                row align-items="center" height="1.25em" testId=`map-${s.id}`
+        if screen == "home":
+          ArtworkScheme(on=sky, scheme=(material == "glass" ? "dark" : "light")):
+            column padding=20 gap=4 height=(tv ? 220 : "auto") box-sizing="border-box" justify-content="flex-end" testId="aurora":
+              if material == "glass":
+                text "Next stop" font-size="0.75em"
+                  font-weight=700
+                  letter-spacing=1.2
+                  color="-exact-secondary-label"
+                text station.name font-size="2.125em"
+                  font-weight=800
+                  color="CanvasText"
+                  testId="aurora-title"
+                text `${distanceText(station.distance)} · ${walkText(station.distance)}` font-size="0.75em"
+                  color="-exact-secondary-label"
+              else:
+                text "Next stop" font-size="0.75em"
+                  font-weight=700
+                  letter-spacing=1.2
+                  color="-exact-secondary-label"
+                text station.name font-size="2.125em"
+                  font-weight=800
+                  color="CanvasText"
+                  testId="aurora-title"
+                text `${distanceText(station.distance)} · ${walkText(station.distance)}` font-size="0.75em"
+                  color="-exact-secondary-label"
+          canvas surface=allStations.map(selectedId, northBoard, nowMs, tv ? 24 : 16) width="100%" height="15em" border-radius=16 background-color="-exact-secondary-grouped-background" testId="line-map":
+            column height="100%" box-sizing="border-box" padding-top=16 padding-bottom=16 justify-content="space-between":
+              for s in allStations key=s.id:
+                row align-items="center" height="1.25em" testId=`map-${s.id}`:
                   view flex=1
-                  column width="0.875em" height="0.875em" align-items="center" justify-content="center"
-                    if s.id == selectedId
-                      view width="0.875em" height="0.875em" border-radius="0.4375em" background-color="AccentColor"
-                    else
-                      view width="0.4375em" height="0.4375em" border-radius="0.21875em" background-color="-exact-system-gray"
-                  view flex=1 padding-left=10
-                    text s.name font-size="0.875em" color="-exact-secondary-label" testId=`map-name-${s.id}`
-      Pane(tv=tv)
-        if screen == "home"
-          section role="region" aria-label="Departures" display="flex" flex-direction="column" gap=14 testId="home-screen"
-            if deck
-              column width="100%" height=460 testId="deck"
-                for d in northBoard key=d.id
-                  button press=focusDeparture(d.id) aria-label=`Train ${d.train}` testId=`card-${d.id}` width="100%" text-align="start"
-                    column border-radius=16 padding=16 gap=6 background-color="-exact-secondary-grouped-background" width="100%" box-sizing="border-box"
-                      row gap=8 align-items="flex-end"
+                  column width="0.875em" height="0.875em" align-items="center" justify-content="center":
+                    if s.id == selectedId:
+                      view width="0.875em"
+                        height="0.875em"
+                        border-radius="0.4375em"
+                        background-color="AccentColor"
+                    else:
+                      view width="0.4375em"
+                        height="0.4375em"
+                        border-radius="0.21875em"
+                        background-color="-exact-system-gray"
+                  view flex=1 padding-left=10:
+                    text s.name font-size="0.875em"
+                      color="-exact-secondary-label"
+                      testId=`map-name-${s.id}`
+      Pane(tv=tv):
+        if screen == "home":
+          section role="region" aria-label="Departures" display="flex" flex-direction="column" gap=14 testId="home-screen":
+            if deck:
+              column width="100%" height=460 testId="deck":
+                for d in northBoard key=d.id:
+                  button press=focusDeparture(d.id) aria-label=`Train ${d.train}` testId=`card-${d.id}` width="100%" text-align="start":
+                    column border-radius=16 padding=16 gap=6 background-color="-exact-secondary-grouped-background" width="100%" box-sizing="border-box":
+                      row gap=8 align-items="flex-end":
                         text countdownText(d.at, nowMs) font-size="1.875em" font-weight=800
                         text "min" font-size="0.8125em" color="-exact-secondary-label"
-                      text `${formatTime(d.at, 0, "short")} · Train ${d.train} · ${d.service} to ${d.headsign}` font-size="0.8125em" color="-exact-secondary-label"
-            else
-              DirectionCard(title="Northbound", board=northBoard, nowMs=nowMs, focusDeparture=focusDeparture, testId="board-north")
-            DirectionCard(title="Southbound", board=southBoard, nowMs=nowMs, focusDeparture=focusDeparture, testId="board-south")
-        else
-          section role="region" aria-label="Stations" display="flex" flex-direction="column" gap=12 testId="stations-screen" background-color="light-dark(#ffffffd9, #1c1c1ed9)" border-radius=16 padding=14 box-sizing="border-box"
-            input appearance="none" value=query input=setQuery focus=focusSearch blur=blurSearch keydown=searchKey placeholder="Search stations" aria-label="Search stations" testId="station-search" padding=12 border-radius=10 border-style="solid" border-width=1 border-color="-exact-separator"
-            if searchFocused
-              text `searching · last key ${lastKey}` font-size="0.6875em" color="-exact-tertiary-label" testId="search-hint"
-            if query == ""
-              column gap=8
-                text "Nearest" font-size="0.75em" font-weight=700 letter-spacing=0.8 color="-exact-tertiary-label"
-                for s in nearby key=s.id
-                  StationRow(station=s, press=selectStation, hover=hoverStation, hot=(hoverOn and s.id == hoverId))
-                text "All stations" font-size="0.75em" font-weight=700 letter-spacing=0.8 color="-exact-tertiary-label"
-                for s in allStations key=s.id
-                  StationRow(station=s, press=selectStation, hover=hoverStation, hot=(hoverOn and s.id == hoverId))
-            else
-              column gap=8
-                text "Matches" font-size="0.75em" font-weight=700 letter-spacing=0.8 color="-exact-tertiary-label"
-                for s in matches key=s.id
-                  StationRow(station=s, press=selectStation, hover=hoverStation, hot=(hoverOn and s.id == hoverId))
-            button appearance="none" id="back" press=goBack aria-label="Back" aria-keyshortcuts="Escape" testId="stations-back"
+                      text `${formatTime(d.at, 0, "short")} · Train ${d.train} · ${d.service} to ${d.headsign}` font-size="0.8125em"
+                        color="-exact-secondary-label"
+            else:
+              DirectionCard(
+                title="Northbound",
+                board=northBoard,
+                nowMs=nowMs,
+                focusDeparture=focusDeparture,
+                testId="board-north"
+              )
+            DirectionCard(
+              title="Southbound",
+              board=southBoard,
+              nowMs=nowMs,
+              focusDeparture=focusDeparture,
+              testId="board-south"
+            )
+        else:
+          section role="region" aria-label="Stations" display="flex" flex-direction="column" gap=12 testId="stations-screen" background-color="light-dark(#ffffffd9, #1c1c1ed9)" border-radius=16 padding=14 box-sizing="border-box":
+            input appearance="none"
+              value=query
+              input=setQuery
+              focus=focusSearch
+              blur=blurSearch
+              keydown=searchKey
+              placeholder="Search stations"
+              aria-label="Search stations"
+              testId="station-search"
+              padding=12
+              border-radius=10
+              border-style="solid"
+              border-width=1
+              border-color="-exact-separator"
+            if searchFocused:
+              text `searching · last key ${lastKey}` font-size="0.6875em"
+                color="-exact-tertiary-label"
+                testId="search-hint"
+            if query == "":
+              column gap=8:
+                text "Nearest" font-size="0.75em"
+                  font-weight=700
+                  letter-spacing=0.8
+                  color="-exact-tertiary-label"
+                for s in nearby key=s.id:
+                  StationRow(
+                    station=s,
+                    press=selectStation,
+                    hover=hoverStation,
+                    hot=(hoverOn && s.id == hoverId)
+                  )
+                text "All stations" font-size="0.75em"
+                  font-weight=700
+                  letter-spacing=0.8
+                  color="-exact-tertiary-label"
+                for s in allStations key=s.id:
+                  StationRow(
+                    station=s,
+                    press=selectStation,
+                    hover=hoverStation,
+                    hot=(hoverOn && s.id == hoverId)
+                  )
+            else:
+              column gap=8:
+                text "Matches" font-size="0.75em"
+                  font-weight=700
+                  letter-spacing=0.8
+                  color="-exact-tertiary-label"
+                for s in matches key=s.id:
+                  StationRow(
+                    station=s,
+                    press=selectStation,
+                    hover=hoverStation,
+                    hot=(hoverOn && s.id == hoverId)
+                  )
+            button appearance="none" id="back" press=goBack aria-label="Back" aria-keyshortcuts="Escape" testId="stations-back":
               text "Back" font-size="0.8125em"
 
-component Pane
-  props
+component Pane:
+  props:
     tv: bool
   slot
-  view
-    if tv
-      scroll width="50%" height="100%" testId="column-board"
-        column gap=16 padding=20 box-sizing="border-box"
+  view:
+    if tv:
+      scroll width="50%" height="100%" testId="column-board":
+        column gap=16 padding=20 box-sizing="border-box":
           children
-    else
-      column gap=16 width="100%" testId="column-board"
+    else:
+      column gap=16 width="100%" testId="column-board":
         children
 
-component DirectionCard
-  props
+component DirectionCard:
+  props:
     title: string
     board: Departure[]
     nowMs: number
     focusDeparture: action
     testId: string
-  view
-    column border-radius=16 padding=16 gap=10 background-color="light-dark(#ffffffd9, #1c1c1ed9)" testId=testId
+  view:
+    column border-radius=16 padding=16 gap=10 background-color="light-dark(#ffffffd9, #1c1c1ed9)" testId=testId:
       text title font-size="0.8125em" font-weight=700 color="AccentColor"
-      if board.isEmpty()
+      if board.isEmpty():
         text "No more trains today" font-size="0.875em" color="-exact-secondary-label"
-      else
-        for d in board key=d.id
-          row gap=8 align-items="center" focus=focusDeparture(d.id) aria-label=`Train ${d.train}` testId=`dep-${d.id}`
-            text countdownText(d.at, nowMs) font-size="1.75em" font-weight=700 testId=`countdown-${d.id}`
-            text `min · ${formatTime(d.at, 0, "short")} · Train ${d.train} · ${d.service} to ${d.headsign}` font-size="0.8125em" color="-exact-secondary-label"
+      else:
+        for d in board key=d.id:
+          row gap=8 align-items="center" focus=focusDeparture(d.id) aria-label=`Train ${d.train}` testId=`dep-${d.id}`:
+            text countdownText(d.at, nowMs) font-size="1.75em"
+              font-weight=700
+              testId=`countdown-${d.id}`
+            text `min · ${formatTime(d.at, 0, "short")} · Train ${d.train} · ${d.service} to ${d.headsign}` font-size="0.8125em"
+              color="-exact-secondary-label"
 
-component StationRow
-  props
+component StationRow:
+  props:
     station: Station
     press: action
     hover: action
     hot: bool
-  view
-    button press=press(station.id) hover=hover(station.id) aria-label=station.name testId=`station-${station.id}` width="100%" text-align="start"
-      row justify-content="space-between" align-items="center" padding-top=10 padding-bottom=10 border-bottom-style="solid" border-bottom-width=1 border-color="-exact-separator" width="100%" background-color=(hot ? "-exact-secondary-fill" : "#00000000") testId=(hot ? `station-hot-${station.id}` : `row-${station.id}`)
-        column gap=2
+  view:
+    button press=press(station.id) hover=hover(station.id) aria-label=station.name testId=`station-${station.id}` width="100%" text-align="start":
+      row justify-content="space-between" align-items="center" padding-top=10 padding-bottom=10 border-bottom-style="solid" border-bottom-width=1 border-color="-exact-separator" width="100%" background-color=(hot ? "-exact-secondary-fill" : "#00000000") testId=(hot ? `station-hot-${station.id}` : `row-${station.id}`):
+        column gap=2:
           text station.name font-size="0.9375em" font-weight=600
           text `Zone ${station.zone}` font-size="0.75em" color="-exact-tertiary-label"
         text distanceText(station.distance) font-size="0.75em" color="-exact-secondary-label"
 
-component ArtworkScheme
-  props
+component ArtworkScheme:
+  props:
     on: bool
     scheme: string
   slot
-  view
-    if on
-      view color-scheme=scheme
+  view:
+    if on:
+      view color-scheme=scheme:
         children
-    else
+    else:
       children

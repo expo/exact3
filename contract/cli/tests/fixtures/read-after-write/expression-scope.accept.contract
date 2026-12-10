@@ -1,11 +1,11 @@
-component App
+component App:
   state n = 0
   state m = 0
   state k = 1
-  action go
+  action go:
     let was = n
-    if k == 1
+    if k == 1:
       n = 1
     m = match some(2) { case some(k) => k == 2 ? was : 0, case none => 0 }
-  view
+  view:
     button "go" press=go testId="go"

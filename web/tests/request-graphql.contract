@@ -1,30 +1,31 @@
-shape Answer
-  title: string
+type Answer = {
+  title: string,
+}
 
-source read(first: number) as shape Answer
+source read(first: number) -> Answer:
   url "https://requests.example/graphql"
   header "X-Client" "page"
   graphql "query($first: Int!) { answer(first: $first, note: \"</script>\") { title } }"
   pointer "/data/answer"
 
-source write(title: string) as shape Answer
+source write(title: string) -> Answer:
   url "https://requests.example/graphql"
   graphql "mutation($title: String!) { rename(title: $title) { title } }"
   pointer "/data/rename"
 
-component App
+component App:
   resource answer = read(24) as shape Answer
   mutation saved as shape Answer refreshes answer
   derive readWhy = match failure(answer) { case some(f) => `${f.message}|${f.reason}`, case none => "" }
   derive saveWhy = match failure(saved) { case some(f) => `${f.message}|${f.reason}`, case none => "" }
-  action save
+  action save:
     send saved = write("next")
-  view
-    column
+  view:
+    column:
       text answer.title testId="answer"
       text `${pending(answer)}` testId="reading"
       text readWhy testId="failure"
       text saveWhy testId="broken"
       text (match saved { case some(a) => a.title, case none => "none" }) testId="saved"
-      button press=save testId="save"
+      button press=save testId="save":
         text "Save"

@@ -1,13 +1,13 @@
-routes nav
+routes nav:
   home "/"
-component App
-  view
-    main width="100%" height="100%" background-color="#db1769"
-      button commandfor="sheet" command="show-modal" position="absolute" top=420
+component App:
+  view:
+    main width="100%" height="100%" background-color="#db1769":
+      button commandfor="sheet" command="show-modal" position="absolute" top=420:
         text "Open sheet"
-      dialog id="sheet" width=340 height=320
-        column width="100%" height=280 background-color="#168acd"
-          column width="100%" height="100%" navigationBack="back"
-            for e in stack(nav) key=e.id
-              column width="100%" height="100%" navigationKey=`${e.id}` navigationBar="none"
+      dialog id="sheet" width=340 height=320:
+        column width="100%" height=280 background-color="#168acd":
+          column width="100%" height="100%" navigationBack="back":
+            for e in stack(nav) key=e.id:
+              column width="100%" height="100%" navigationKey=`${e.id}` navigationBar="none":
                 text "Sheet screen"

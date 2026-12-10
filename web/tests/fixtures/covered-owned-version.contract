@@ -1,37 +1,37 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail/:id"
   tab away "/away"
   notfound
 
-component App
-  action visit(url: string)
+component App:
+  action visit(url: string):
     nav = push(nav, url)
-  action previous
+  action previous:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=visit("/detail/one") testId="first"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=visit("/detail/one") testId="first":
         text "First"
-      button press=visit("/detail/two") testId="second"
+      button press=visit("/detail/two") testId="second":
         text "Second"
-      button press=previous testId="back"
+      button press=previous testId="back":
         text "Back"
-      for visit in stack(nav) key=visit.id
-        column navigationKey=`${visit.id}`
-          if visit.name == "detail"
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}`:
+          if visit.name == "detail":
             Panel(id=visit.params.id)
 
-component Panel
-  props
+component Panel:
+  props:
     id: string
   state enabled = true
-  action toggle
-    enabled = not enabled
-  view
-    column testId=`panel-${id}`
-      button press=toggle testId=`toggle-${id}`
+  action toggle:
+    enabled = !enabled
+  view:
+    column testId=`panel-${id}`:
+      button press=toggle testId=`toggle-${id}`:
         text "Toggle rows"
-      if enabled
-        for row in range(8) key=row
+      if enabled:
+        for row in range(8) key=row:
           text `${row}` testId=`member-${id}-${row}`

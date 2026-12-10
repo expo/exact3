@@ -1,12 +1,13 @@
-shape Window
-  width: number
-  height: number
-component App
+type Window = {
+  width: number,
+  height: number,
+}
+component App:
   resource viewport = exactViewport() as shape Window
-  view
-    row
-      if viewport.width >= 640
-        column testId="sidebar"
+  view:
+    row:
+      if viewport.width >= 640:
+        column testId="sidebar":
           text "Sidebar"
-      column
+      column:
         text "Content" testId="content"

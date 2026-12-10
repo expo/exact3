@@ -1,15 +1,16 @@
-shape Row
-  label: string
-  count: number
-  tags: string[]
-component App
+type Row = {
+  label: string,
+  count: number,
+  tags: string[],
+}
+component App:
   state rows = [Row(label="Ready", count=1, tags=["start"])]
   derive label = match first(rows) { case some(row) => row.label, case none => "" }
   derive ready = label == "Ready"
-  action change
+  action change:
     rows = [Row(label="Changed", count=2, tags=["end"])]
-  view
-    column
+  view:
+    column:
       text label
-      button press=change testId="change"
+      button press=change testId="change":
         text "Change"

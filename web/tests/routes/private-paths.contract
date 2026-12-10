@@ -1,48 +1,48 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   notfound render=build
-component RecordedPaths
+component RecordedPaths:
   state draft = "initial"
   state divisor = 0
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action depart
+  action depart:
     nav = push(nav, "/detail")
-  action refuse
+  action refuse:
     nav = push(nav, "/detail")
     divisor = 1 / divisor
-  action previous
+  action previous:
     nav = back(nav)
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "notfound"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "notfound":
         text "Missing"
-      else
-        for visit in stack(nav) key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "home"
+      else:
+        for visit in stack(nav) key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "home":
               text "Home" role="heading" testId="heading"
               text "/*private-paths{*/" testId="path-marker"
               input type="password" value=draft input=edit aria-label="Password" testId="password"
-              button press=depart testId="public"
+              button press=depart testId="public":
                 text "Open detail"
-              scroll height=68 width=150 overflow-y="auto" testId="public-scroll"
+              scroll height=68 width=150 overflow-y="auto" testId="public-scroll":
                 view height=600 min-height=600
-              list listStyle="none" testId="list"
-                for key, i in [draft] key=key
-                  row height=96
-                    button press=depart testId="inside"
+              list listStyle="none" testId="list":
+                for key, i in [draft] key=key:
+                  row height=96:
+                    button press=depart testId="inside":
                       text `${i} Open detail`
-                    button press=refuse testId="refuse"
+                    button press=refuse testId="refuse":
                       text "Refuse"
-                    scroll height=44 width=100 overflow-x="auto" testId="strip"
+                    scroll height=44 width=100 overflow-x="auto" testId="strip":
                       view width=360 min-width=360 height=16
               text "Window extent" height=1700 min-height=1700
-            else
+            else:
               text "Detail" role="heading" testId="detail"
-              button press=previous testId="back"
+              button press=previous testId="back":
                 text "Back"
               text "Window extent" height=1700 min-height=1700

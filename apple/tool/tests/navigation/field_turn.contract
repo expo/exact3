@@ -1,30 +1,30 @@
-component App
+component App:
   state value = "Start"
   state tick = 0
   state locked = false
-  action other
+  action other:
     tick = tick + 1
-  action replace
+  action replace:
     value = value == "Start" ? "App" : "After composition"
-  action lock
+  action lock:
     locked = true
-  action edit(v: string)
-    if v == "mixed"
+  action edit(v: string):
+    if v == "mixed":
       value = v.toUpperCase()
-    if v == "a" || v == "ab"
+    if v == "a" || v == "ab":
       value = v
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}` width="100%" height="100%"
-            if e.name == "home"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}` width="100%" height="100%":
+            if e.name == "home":
               text `Tick: ${tick}` width=96 height=22
               text `Model: ${value}` width=200 height=22
-              button press=other
+              button press=other:
                 text "Other"
-              button press=replace
+              button press=replace:
                 text "Replace"
-              button press=lock
+              button press=lock:
                 text "Disable editor"
               input value=value input=edit disabled=locked aria-label="Edit"

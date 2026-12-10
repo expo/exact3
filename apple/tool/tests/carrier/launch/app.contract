@@ -1,21 +1,22 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     note "/notes/:id"
   notfound
 
-shape Note
-  title: string
+type Note = {
+  title: string,
+}
 
-source readNote(id: Id<Note, string>) as shape Note
+source readNote(id: Id<Note, string>) -> Note:
   url "https://notes.example/notes/{id}"
 
-component LaunchNotes
+component LaunchNotes:
   derive detail = top(nav).name == "note"
   derive id = parseId<Note, string>(top(nav).params.id)
   resource answer = readNote(id) when detail as shape Note else empty()
-  view
-    column
-      if detail
+  view:
+    column:
+      if detail:
         text answer.title
-      else
+      else:
         text "Home"

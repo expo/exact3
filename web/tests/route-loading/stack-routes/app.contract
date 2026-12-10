@@ -1,42 +1,43 @@
 // A stack view of three routes with no `notfound` of its own, so the compiler writes one and
 // draws each entry's authored branches in the `else` of its screen. The item route reads its
 // resource and draws in two separate branches.
-routes nav
-  home "/"
+routes nav:
+  home "/":
     about "/about"
     item "/items/:id"
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-source read(id: string) as shape Item
+source read(id: string) -> Item:
   url "https://routes.example/items/{id}"
 
-component Stack
+component Stack:
   derive identity = top(nav).name == "item" ? top(nav).params.id : ""
   resource item = read(identity) when identity != "" as shape Item else empty()
-  action open(url: string)
+  action open(url: string):
     nav = push(nav, url)
-  action back
+  action back:
     nav = back(nav)
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        if e.name == "home"
-          column navigationKey=`${e.id}` position="absolute" inset=0
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
             text "Home" testId="heading"
-            button press=open("/items/a") testId="open-item"
+            button press=open("/items/a") testId="open-item":
               text "Open item"
-            button press=open("/about") testId="open-about"
+            button press=open("/about") testId="open-about":
               text "Open about"
-        if e.name == "about"
-          column navigationKey=`${e.id}` position="absolute" inset=0
+        if e.name == "about":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
             text "About" testId="heading"
-            button press=back testId="back"
+            button press=back testId="back":
               text "Back"
-        if e.name == "item"
-          column navigationKey=`${e.id}` position="absolute" inset=0
+        if e.name == "item":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
             text item.title testId="heading"
             text "First stack item view" testId="item-first"
             text "It is drawn by the first branch on the item route" testId="item-first-1"
@@ -44,10 +45,10 @@ component Stack
             text "So its test reads the entry one frame out" testId="item-first-3"
             text "The item module draws it" testId="item-first-4"
             text "No cold entry of home fetches it" testId="item-first-5"
-            button press=back testId="back"
+            button press=back testId="back":
               text "Back"
-        if e.name == "item"
-          column testId="item-second-view"
+        if e.name == "item":
+          column testId="item-second-view":
             text "Second stack item view" testId="item-second"
             text `Second stack view of ${e.params.id}` testId="item-second-id"
             text "It is drawn by the second branch on the item route" testId="item-second-1"

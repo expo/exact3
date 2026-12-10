@@ -1,6 +1,6 @@
-component App
+component App:
   state a = "x"
-  action edit(v: string)
+  action edit(v: string):
     a = v
-  view
+  view:
     input value=a input=edit aria-label="first" testId="a"

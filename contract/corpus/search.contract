@@ -3,23 +3,24 @@
 // the rows whose two-digit code starts with the digit typed are highlighted,
 // the rows whose name includes the typed text are counted, and a file's kind
 // is read from its suffix, all in the view and none in the data source.
-shape Session
-  code: string
-  name: string
-  file: string
+type Session = {
+  code: string,
+  name: string,
+  file: string,
+}
 
-component Search
+component Search:
   resource sessions = sessions() as shape Session[]
   state typed = ""
-  action edit(value: string)
+  action edit(value: string):
     typed = value
   derive named = sessions.filter(s => s.name.includes(typed))
-  view
-    column testId="root"
+  view:
+    column testId="root":
       input value=typed change=edit testId="typed" aria-label="Typed"
       text `${named.length} named` testId="named"
-      for s in sessions key=s.code
-        row testId=`row-${s.code}` background-color=((typed != "" and s.code.startsWith(typed)) ? "#ffe08a" : "#ffffff")
+      for s in sessions key=s.code:
+        row testId=`row-${s.code}` background-color=((typed != "" && s.code.startsWith(typed)) ? "#ffe08a" : "#ffffff"):
           text s.code
           text (s.code.startsWith(typed) ? "*" : "") testId=`hit-${s.code}`
           text s.name

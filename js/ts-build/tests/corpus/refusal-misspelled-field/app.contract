@@ -1,9 +1,10 @@
-shape Item
-  id: string
-  count: number
-  label: option<string>
+type Item = {
+  id: string,
+  count: number,
+  label: string?,
+}
 
-component App
+component App:
   resource item = loadItem("a") as shape Item
-  view
+  view:
     text `${item.id}:${item.count}`

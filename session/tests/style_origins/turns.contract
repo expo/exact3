@@ -1,18 +1,19 @@
-shape Row
-  id: number
-  title: string
+type Row = {
+  id: number,
+  title: string,
+}
 
-source loadRows() as shape Row[]
+source loadRows() -> Row[]:
   url "https://rows.example/list"
 
-component App
+component App:
   state flipped = false
   resource rows = loadRows() as shape Row[] else empty()
-  action flip
+  action flip:
     flipped = !flipped
-  view
-    column direction=(flipped ? "rtl" : "ltr") testId="root"
-      button appearance="none" press=flip testId="flip"
+  view:
+    column direction=(flipped ? "rtl" : "ltr") testId="root":
+      button appearance="none" press=flip testId="flip":
         text "Flip"
-      for row in rows key=row.id
+      for row in rows key=row.id:
         text row.title color="ink" testId=`row-${row.id}`

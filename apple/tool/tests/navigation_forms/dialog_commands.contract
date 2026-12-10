@@ -1,52 +1,52 @@
-component App
+component App:
   state mounted = false
   state quiet = 0
   state closes = 0
   state hit = "unset"
   state presses = 0
-  action showOnPress
+  action showOnPress:
     presses = presses + 1
     mounted = true
     showModal("confirmation")
-  action readStack(target: string, value: string)
+  action readStack(target: string, value: string):
     let area = frame(target)
     hit = match elementFromPoint(area.x + 10, area.y + 10) { case some(id) => id, case none => "none" }
-  action showTop(value: string)
+  action showTop(value: string):
     showModal("top")
-  action didClose
+  action didClose:
     closes = closes + 1
-  action showLower
+  action showLower:
     showModal("lower")
-  action showUpper(value: string)
+  action showUpper(value: string):
     showModal("upper")
-  action closeLower(value: string)
+  action closeLower(value: string):
     close("lower")
-  action closeUpper(value: string)
+  action closeUpper(value: string):
     close("upper")
-  action idleClose
+  action idleClose:
     quiet = quiet + 1
     close("confirmation")
-  action refused
+  action refused:
     mounted = true
     showModal("confirmation")
     showModal("absent")
-  action mount
+  action mount:
     mounted = true
     showModal("confirmation")
     showModal("confirmation")
-  action repeatShow(value: string)
+  action repeatShow(value: string):
     showModal("confirmation")
-  action dismiss(value: string)
+  action dismiss(value: string):
     close("confirmation")
     close("confirmation")
-  action discardSheet
+  action discardSheet:
     showModal("discard")
-  action showThenClose
+  action showThenClose:
     quiet = quiet + 1
     showModal("confirmation")
     close("confirmation")
-  view
-    main id="base" width="100%" height="100%" display="flex" flex-direction="column"
+  view:
+    main id="base" width="100%" height="100%" display="flex" flex-direction="column":
       text "takeDialogCommands"
       text `Quiet ${quiet}`
       text `Closed ${closes}`
@@ -61,37 +61,37 @@ component App
       button "Mount and show" press=mount
       button "Open discard sheet" press=discardSheet
       button "Show then close" press=showThenClose
-      column height=20 overflow="hidden"
-        for i in range(8) key=i
+      column height=20 overflow="hidden":
+        for i in range(8) key=i:
           text `Retained ${i}`
-      if mounted
-        dialog id="confirmation" close=didClose closedby="none" width="100%" height=220
-          column display="flex" flex-direction="column"
+      if mounted:
+        dialog id="confirmation" close=didClose closedby="none" width="100%" height=220:
+          column display="flex" flex-direction="column":
             text "Commanded confirmation"
             input aria-label="Repeat show" input=repeatShow width=180 height=44
             input aria-label="Command close" input=dismiss width=180 height=44
-      dialog id="discard" close=didClose closedby="any" role="alertdialog" aria-label="Discard changes?"
-        button commandfor="discard" command="close"
+      dialog id="discard" close=didClose closedby="any" role="alertdialog" aria-label="Discard changes?":
+        button commandfor="discard" command="close":
           text "Keep editing"
-        button press=idleClose commandfor="discard" command="close"
+        button press=idleClose commandfor="discard" command="close":
           text "Discard changes"
-      dialog id="lower" position="absolute" left=0 top=0 margin=0 aria-label="Lower sheet" width="100%" height=270
-        column
+      dialog id="lower" position="absolute" left=0 top=0 margin=0 aria-label="Lower sheet" width="100%" height=270:
+        column:
           text "Lower dialog"
           text `Hit ${hit}`
           input aria-label="Read presentation" input=readStack("lower") width=180 height=44
           input aria-label="Open upper" input=showUpper width=180 height=44
           input aria-label="Close lower" input=closeLower width=180 height=44
-      dialog id="upper" position="absolute" left=0 top=0 margin=0 aria-label="Upper sheet" width="100%" height=300
-        column
+      dialog id="upper" position="absolute" left=0 top=0 margin=0 aria-label="Upper sheet" width="100%" height=300:
+        column:
           text "Upper dialog"
           text `Hit ${hit}`
           input aria-label="Read presentation" input=readStack("upper") width=180 height=44
           input aria-label="Open third" input=showTop width=180 height=44
           input aria-label="Close covered" input=closeLower width=180 height=44
           input aria-label="Close upper" input=closeUpper width=180 height=44
-      dialog id="top" position="absolute" left=0 top=0 margin=0 aria-label="Top sheet" width="100%" height=260
-        column
+      dialog id="top" position="absolute" left=0 top=0 margin=0 aria-label="Top sheet" width="100%" height=260:
+        column:
           text "Top dialog"
           text `Hit ${hit}`
           input aria-label="Read presentation" input=readStack("top") width=180 height=44

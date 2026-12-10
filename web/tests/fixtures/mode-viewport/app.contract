@@ -1,12 +1,13 @@
-shape Window
-  width: number
-component App
+type Window = {
+  width: number,
+}
+component App:
   state on = false
   resource viewport = exactViewport() as shape Window
-  action flip
-    on = not on
-  view
-    column
+  action flip:
+    on = !on
+  view:
+    column:
       button "Flip" press=flip testId="flip"
       column -exact-mode=(on ? "density=roomy" : "density=compact") gap="space" testId="boundary"
       text `${viewport.width}` testId="width"

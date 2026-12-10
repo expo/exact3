@@ -1,12 +1,13 @@
-shape Row
-  label: string
-  title: string
-  count: number
+type Row = {
+  label: string,
+  title: string,
+  count: number,
+}
 
-component App
+component App:
   state rows: Row[8] = [Row(title="T", count=2, label="L")]
-  view
-    column
+  view:
+    column:
       canvas surface=paint(rows, true, 2)
-      for row in rows key=row.label
+      for row in rows key=row.label:
         canvas surface=paint(row, row.title)

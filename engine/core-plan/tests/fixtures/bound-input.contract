@@ -1,8 +1,8 @@
-component App
+component App:
   state n = 3
   state label = "old"
-  action pick(value: string, suffix: string)
+  action pick(value: string, suffix: string):
     label = value + suffix
     n = 0.5
-  view
+  view:
     text label input=pick(range(n).join(",")) testId="go"

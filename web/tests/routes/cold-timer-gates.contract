@@ -1,27 +1,27 @@
-routes nav
-  home "/" render=build
+routes nav:
+  home "/" render=build:
     detail "/detail" render=request
-component ColdTimerGates
+component ColdTimerGates:
   state armed = false
   state ticks = 0
   state presses = 0
-  action press
+  action press:
     presses = presses + 1
-  action tick
+  action tick:
     armed = true
     ticks = ticks + 1
-  task pending when armed
+  task pending when armed:
     after(40, tick)
-  action follow(url: string)
+  action follow(url: string):
     nav = go(nav, url)
-  view
-    main navigationKey=`${top(nav).id}` navigate=follow
-      if top(nav).name == "home"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
         text `${ticks}` testId="ticks"
         text `${presses}` testId="presses"
-        button press=press testId="press"
+        button press=press testId="press":
           text "Press"
-        link href="/detail" testId="detail"
+        link href="/detail" testId="detail":
           text "Detail"
-      else
+      else:
         text "Detail" testId="arrived"

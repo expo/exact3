@@ -1,8 +1,8 @@
-component Root
-  view
+component Root:
+  view:
     Child()
 
-component Child
+component Child:
   state wide = true
-  view
+  view:
     box width=(wide ? "60px" : "30px")

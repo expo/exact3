@@ -1,35 +1,35 @@
-component App
+component App:
   state stage = 0
   state unrelated = false
   state concealed = false
-  action mount
+  action mount:
     stage = 1
-  action change
+  action change:
     stage = 2
-  action remove
+  action remove:
     stage = 0
-  action editUnrelated
+  action editUnrelated:
     unrelated = true
-  action conceal
+  action conceal:
     concealed = true
-  action reveal
+  action reveal:
     concealed = false
-  view
-    column
-      button press=mount
+  view:
+    column:
+      button press=mount:
         text "Mount"
-      button press=change
+      button press=change:
         text "Change"
-      button press=remove
+      button press=remove:
         text "Remove"
-      button press=editUnrelated
+      button press=editUnrelated:
         text "Unrelated"
-      button press=conceal
+      button press=conceal:
         text "Conceal"
-      button press=reveal
+      button press=reveal:
         text "Reveal"
-      column aria-hidden=concealed
-        if stage > 0
+      column aria-hidden=concealed:
+        if stage > 0:
           text (stage == 1 ? "First status" : "Second status") role="status"
       text (concealed ? (stage == 0 ? "Concealed empty" : (stage == 1 ? "Concealed first" : "Concealed second")) : "Exposed")
       text (unrelated ? "Unrelated changed" : "Unrelated initial")

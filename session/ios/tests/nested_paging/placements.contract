@@ -1,20 +1,22 @@
-routes visits
-  tab start "/"
+routes visits:
+  tab start "/":
     records "/records"
   tab more "/more"
 
-shape Record
-  key: number
-  title: string
+type Record = {
+  key: number,
+  title: string,
+}
 
-shape Batch
-  records: Record[]
-  done: bool
+type Batch = {
+  records: Record[],
+  done: bool,
+}
 
-source batch(number: number) as shape Batch
+source batch(number: number) -> Batch:
   url "http://127.0.0.1:1/batches/{number}"
 
-component App
+component App:
   resource first = batch(1) when top(visits).name != "start" as shape Batch else empty()
   mutation following as shape Batch then append
   state appended: Record[] = []
@@ -23,47 +25,63 @@ component App
   state tall = false
   derive records = first.records.concat(appended)
 
-  action showRecords
+  action showRecords:
     visits = push(visits, "/records")
-  action choose(name: string)
+  action choose(name: string):
     visits = select(visits, name)
-  action enlarge
+  action enlarge:
     tall = true
-  action nextPage
-    if not finished and not pending(following)
+  action nextPage:
+    if !finished && !pending(following):
       send following = batch(index)
 
-  action append
-    match following
-      case some(reply)
+  action append:
+    match following:
+      some(reply):
         appended = appended.concat(reply.records)
         index = index + 1
         finished = reply.done
-      case none
+      none:
         finished = finished
 
-  view
-    main navigationBack="back" viewport-fit="cover" display="flex" flex-direction="column" width="100%" height="100%"
-      column flex=1 min-height=0 position="relative"
-        for t in visits.tabs key=t.name
-          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
-            for entry in t.stack key=entry.id
-              if entry.name == "start"
-                column navigationKey=`${entry.id}` navigationBar="none" position="absolute" inset=0
+  view:
+    main navigationBack="back" viewport-fit="cover" display="flex" flex-direction="column" width="100%" height="100%":
+      column flex=1 min-height=0 position="relative":
+        for t in visits.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for entry in t.stack key=entry.id:
+              if entry.name == "start":
+                column navigationKey=`${entry.id}` navigationBar="none" position="absolute" inset=0:
                   button "Open records" press=showRecords testId="open-records"
                   image "symbol:sf/folder" width=16 height=16
-              else
-                column navigationKey=`${entry.id}` navigationBar="none" navigationScroll="records" position="absolute" inset=0 bottom=48
-                  column flex=1 min-height=0
-                    button (tall ? "Tall summary" : "Small summary") height=(tall ? 102 : 42) press=enlarge testId="resize-summary"
-                    column flex=1 min-height=0
-                      text `Records: ${records.length}` height=40 background-color="#eeeeee" color="#151515"
-                      if pending(first)
+              else:
+                column navigationKey=`${entry.id}` navigationBar="none" navigationScroll="records" position="absolute" inset=0 bottom=48:
+                  column flex=1 min-height=0:
+                    button (tall ? "Tall summary" : "Small summary") height=(tall ? 102 : 42)
+                      press=enlarge
+                      testId="resize-summary"
+                    column flex=1 min-height=0:
+                      text `Records: ${records.length}` height=40
+                        background-color="#eeeeee"
+                        color="#151515"
+                      if pending(first):
                         text "Waiting for records" testId="waiting"
-                      else
-                        list id="records" testId="records" listStyle="none" virtualized=true reachend=nextPage reach-margin="0px" estimated-item-height=1000 flex=1 min-height=0
-                          for item in records key=item.key
+                      else:
+                        list id="records" testId="records" listStyle="none" virtualized=true reachend=nextPage reach-margin="0px" estimated-item-height=1000 flex=1 min-height=0:
+                          for item in records key=item.key:
                             text item.title height=1000
-      row role="tablist" position="absolute" bottom=0 left=0 right=0 height=48
-        button "Start" role="tab" aria-controls="panel-start" aria-selected=(visits.tab == "start") press=choose("start") width=130 height=48 testId="tab-start"
-        button "More" role="tab" aria-controls="panel-more" aria-selected=(visits.tab == "more") press=choose("more") width=130 height=48 testId="tab-more"
+      row role="tablist" position="absolute" bottom=0 left=0 right=0 height=48:
+        button "Start" role="tab"
+          aria-controls="panel-start"
+          aria-selected=(visits.tab == "start")
+          press=choose("start")
+          width=130
+          height=48
+          testId="tab-start"
+        button "More" role="tab"
+          aria-controls="panel-more"
+          aria-selected=(visits.tab == "more")
+          press=choose("more")
+          width=130
+          height=48
+          testId="tab-more"

@@ -1,188 +1,211 @@
-component App
-  view
-    column
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-plus"
+component App:
+  view:
+    column:
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-plus":
         path d="M12 5v14M5 12h14" testId="icon-plus-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-close"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-close":
         path d="M18 6 6 18M6 6l12 12" testId="icon-close-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-check"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-check":
         polyline points="20 6 9 17 4 12" testId="icon-check-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-chevron"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-chevron":
         path d="m9 18 6-6-6-6" testId="icon-chevron-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-menu"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-menu":
         line x1=4 y1=6 x2=20 y2=6 testId="icon-menu-0"
         line x1=4 y1=12 x2=20 y2=12 testId="icon-menu-1"
         line x1=4 y1=18 x2=20 y2=18 testId="icon-menu-2"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" aria-label="Search" testId="icon-search"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" aria-label="Search" testId="icon-search":
         circle cx=11 cy=11 r=7 testId="icon-search-0"
         path d="m20 20-4.35-4.35" testId="icon-search-1"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-clock"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-clock":
         circle cx=12 cy=12 r=10 testId="icon-clock-0"
         polyline points="12 6 12 12 16 14" testId="icon-clock-1"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-user"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-user":
         circle cx=12 cy=8 r=4 testId="icon-user-0"
         path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" testId="icon-user-1"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-bell"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-bell":
         path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" testId="icon-bell-0"
         path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" testId="icon-bell-1"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-heart"
-        path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z" testId="icon-heart-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-calendar"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-heart":
+        path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"
+          testId="icon-heart-0"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-calendar":
         rect x=3 y=4 width=18 height=18 rx=2 testId="icon-calendar-0"
         line x1=16 y1=2 x2=16 y2=6 testId="icon-calendar-1"
         line x1=8 y1=2 x2=8 y2=6 testId="icon-calendar-2"
         line x1=3 y1=10 x2=21 y2=10 testId="icon-calendar-3"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-pin"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-pin":
         path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" testId="icon-pin-0"
         circle cx=12 cy=10 r=3 testId="icon-pin-1"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-info"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-info":
         circle cx=12 cy=12 r=10 testId="icon-info-0"
         path d="M12 16v-4" testId="icon-info-1"
         path d="M12 8h.01" testId="icon-info-2"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-star"
-        polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" testId="icon-star-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-arrow"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-star":
+        polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+          testId="icon-star-0"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-linecap="round" stroke-linejoin="round" testId="icon-arrow":
         path d="M5 12h14" testId="icon-arrow-0"
         path d="m12 5 7 7-7 7" testId="icon-arrow-1"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="tree-keyboard"
-        path fill-rule="evenodd" d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM4 7v10h16V7H4ZM5 8h2v2H5V8Zm3 0h2v2H8V8Zm3 0h2v2h-2V8Zm3 0h2v2h-2V8Zm3 0h2v2h-2V8ZM5 11h2v2H5v-2Zm3 0h2v2H8v-2Zm3 0h2v2h-2v-2Zm3 0h2v2h-2v-2Zm3 0h2v2h-2v-2ZM7 14h10v2H7v-2Z" testId="tree-keyboard-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="tree-split"
-        path fill-rule="evenodd" d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 2v12h7V6H4Zm9 0v12h7V6h-7Z" testId="tree-split-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="tree-next"
-        path d="M13.3 5.3a1 1 0 0 1 1.4 0l6 6a1 1 0 0 1 0 1.4l-6 6a1 1 0 0 1-1.4-1.4l4.3-4.3H4a1 1 0 1 1 0-2h13.6l-4.3-4.3a1 1 0 0 1 0-1.4Z" testId="tree-next-0"
-      svg width=48 height=48 viewBox="0 0 64 64" fill="currentColor" testId="tree-square"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="tree-keyboard":
+        path fill-rule="evenodd"
+          d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM4 7v10h16V7H4ZM5 8h2v2H5V8Zm3 0h2v2H8V8Zm3 0h2v2h-2V8Zm3 0h2v2h-2V8Zm3 0h2v2h-2V8ZM5 11h2v2H5v-2Zm3 0h2v2H8v-2Zm3 0h2v2h-2v-2Zm3 0h2v2h-2v-2Zm3 0h2v2h-2v-2ZM7 14h10v2H7v-2Z"
+          testId="tree-keyboard-0"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="tree-split":
+        path fill-rule="evenodd"
+          d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 2v12h7V6H4Zm9 0v12h7V6h-7Z"
+          testId="tree-split-0"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="tree-next":
+        path d="M13.3 5.3a1 1 0 0 1 1.4 0l6 6a1 1 0 0 1 0 1.4l-6 6a1 1 0 0 1-1.4-1.4l4.3-4.3H4a1 1 0 1 1 0-2h13.6l-4.3-4.3a1 1 0 0 1 0-1.4Z"
+          testId="tree-next-0"
+      svg width=48 height=48 viewBox="0 0 64 64" fill="currentColor" testId="tree-square":
         path d="M4 4H28V28H4Z" testId="tree-square-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-00"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-00":
         path d="M6 12 A6 6 0 0 0 18 12" testId="case-arc-00-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-01"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-01":
         path d="M6 12 A6 6 0 0 1 18 12" testId="case-arc-01-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-10"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-10":
         path d="M6 12 A7 7 0 1 0 18 12" testId="case-arc-10-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-11"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-11":
         path d="M6 12 A7 7 0 1 1 18 12" testId="case-arc-11-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-rotated"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-rotated":
         path d="M4 12 A8 4 30 1 1 20 12" testId="case-arc-rotated-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-scaled"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-scaled":
         path d="M4 12 A2 2 0 0 1 20 12" testId="case-arc-scaled-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-relative"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-relative":
         path d="M4 14 a8 8 0 0 1 16 0 a8 3 0 0 0 -16 0" testId="case-arc-relative-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-compact"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-compact":
         path d="M4 12a8 8 0 1116 0" testId="case-arc-compact-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-zero"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-arc-zero":
         path d="M4 4 A0 5 0 0 1 20 20" testId="case-arc-zero-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-relative-lines"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-relative-lines":
         path d="m4 4 l4 0 l0 4 h4 v4 H20 V20 z" testId="case-relative-lines-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-cubic-smooth"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-cubic-smooth":
         path d="M2 12 C2 4 10 4 10 12 S18 20 22 12" testId="case-cubic-smooth-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-cubic-smooth-rel"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-cubic-smooth-rel":
         path d="m2 12 c0-8 8-8 8 0 s8 8 12 0" testId="case-cubic-smooth-rel-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-quad-smooth"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-quad-smooth":
         path d="M2 12 Q6 2 12 12 T22 12" testId="case-quad-smooth-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-quad-smooth-rel"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-quad-smooth-rel":
         path d="m2 12 q4-10 10 0 t10 0" testId="case-quad-smooth-rel-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-smooth-after-line"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-smooth-after-line":
         path d="M2 6 L8 6 S14 18 20 12 M2 18 L8 18 T20 16" testId="case-smooth-after-line-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-implicit-lines"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-implicit-lines":
         path d="M2 2 L6 6 10 2 14 6 18 2 22 6" testId="case-implicit-lines-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-implicit-cubics"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-implicit-cubics":
         path d="M2 18 c2-4 4-4 6 0 2 4 4 4 6 0 2-4 4-4 6 0" testId="case-implicit-cubics-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-subpaths"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-subpaths":
         path d="M4 4h6v6h-6z m10 0h6v6h-6z m-10 10 h6v6h-6z" testId="case-subpaths-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-exponents"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.5 testId="case-exponents":
         path d="M2e0 2E0 L1.2e1 .5e1 22 22" testId="case-exponents-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 testId="case-closed-triangle"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 testId="case-closed-triangle":
         path d="M4 20 L12 4 L20 20 Z" testId="case-closed-triangle-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-star-nonzero"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-star-nonzero":
         polygon points="12 2 18 21 3 9 21 9 6 21" testId="case-star-nonzero-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" testId="case-star-evenodd"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" testId="case-star-evenodd":
         polygon points="12 2 18 21 3 9 21 9 6 21" testId="case-star-evenodd-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" testId="case-ring-evenodd"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" testId="case-ring-evenodd":
         path d="M12 2a10 10 0 1 0 0.01 0Z M12 7a5 5 0 1 0 0.01 0Z" testId="case-ring-evenodd-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-ring-nonzero"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-ring-nonzero":
         path d="M12 2a10 10 0 1 0 0.01 0Z M12 7a5 5 0 1 0 0.01 0Z" testId="case-ring-nonzero-0"
-      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=4 stroke-linecap="butt" testId="case-cap-butt"
+      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=4 stroke-linecap="butt" testId="case-cap-butt":
         line x1=5 y1=12 x2=19 y2=12 testId="case-cap-butt-0"
-      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=4 stroke-linecap="round" testId="case-cap-round"
+      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=4 stroke-linecap="round" testId="case-cap-round":
         line x1=5 y1=12 x2=19 y2=12 testId="case-cap-round-0"
-      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=4 stroke-linecap="square" testId="case-cap-square"
+      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=4 stroke-linecap="square" testId="case-cap-square":
         line x1=5 y1=12 x2=19 y2=12 testId="case-cap-square-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 stroke-linejoin="miter" testId="case-join-miter"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 stroke-linejoin="miter" testId="case-join-miter":
         polyline points="4 18 12 6 20 18" testId="case-join-miter-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 stroke-linejoin="round" testId="case-join-round"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 stroke-linejoin="round" testId="case-join-round":
         polyline points="4 18 12 6 20 18" testId="case-join-round-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 stroke-linejoin="bevel" testId="case-join-bevel"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 stroke-linejoin="bevel" testId="case-join-bevel":
         polyline points="4 18 12 6 20 18" testId="case-join-bevel-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 stroke-miterlimit=1.5 testId="case-join-miterlimit"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=3 stroke-miterlimit=1.5 testId="case-join-miterlimit":
         polyline points="4 18 12 6 20 18" testId="case-join-miterlimit-0"
-      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=2 stroke-dasharray="4 2" testId="case-dash-line"
+      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=2 stroke-dasharray="4 2" testId="case-dash-line":
         line x1=2 y1=12 x2=22 y2=12 testId="case-dash-line-0"
-      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=2 stroke-dasharray="3" stroke-dashoffset=1 testId="case-dash-odd-offset"
+      svg width=48 height=48 viewBox="0 0 24 24" stroke="currentColor" stroke-width=2 stroke-dasharray="3" stroke-dashoffset=1 testId="case-dash-odd-offset":
         line x1=2 y1=12 x2=22 y2=12 testId="case-dash-odd-offset-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-dasharray="6 3" testId="case-dash-circle"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-dasharray="6 3" testId="case-dash-circle":
         circle cx=12 cy=12 r=9 testId="case-dash-circle-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-dasharray="5,2" testId="case-dash-rect"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=2 stroke-dasharray="5,2" testId="case-dash-rect":
         rect x=3 y=5 width=18 height=14 rx=3 testId="case-dash-rect-0"
-      svg width=48 height=48 viewBox="0 0 24 24" testId="case-group-opacity"
-        g opacity=0.5 testId="case-group-opacity-0"
+      svg width=48 height=48 viewBox="0 0 24 24" testId="case-group-opacity":
+        g opacity=0.5 testId="case-group-opacity-0":
           rect x=2 y=2 width=14 height=14 fill="#d03030" testId="case-group-opacity-0-0"
           rect x=8 y=8 width=14 height=14 fill="#3050d0" testId="case-group-opacity-0-1"
-      svg width=48 height=48 viewBox="0 0 24 24" stroke="#208020" stroke-width=4 testId="case-paint-opacity"
-        rect x=4 y=4 width=16 height=16 fill="#2040c0" fill-opacity=0.4 stroke-opacity=0.6 testId="case-paint-opacity-0"
-      svg width=48 height=48 viewBox="0 0 24 24" stroke="#208020" stroke-width=4 testId="case-shape-opacity"
+      svg width=48 height=48 viewBox="0 0 24 24" stroke="#208020" stroke-width=4 testId="case-paint-opacity":
+        rect x=4
+          y=4
+          width=16
+          height=16
+          fill="#2040c0"
+          fill-opacity=0.4
+          stroke-opacity=0.6
+          testId="case-paint-opacity-0"
+      svg width=48 height=48 viewBox="0 0 24 24" stroke="#208020" stroke-width=4 testId="case-shape-opacity":
         circle cx=12 cy=12 r=8 fill="#2040c0" opacity=0.5 testId="case-shape-opacity-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-transform-rotate"
-        g transform="translate(12 12) rotate(45)" testId="case-transform-rotate-0"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-transform-rotate":
+        g transform="translate(12 12) rotate(45)" testId="case-transform-rotate-0":
           rect x=-5 y=-5 width=10 height=10 testId="case-transform-rotate-0-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" testId="case-transform-nested"
-        g transform="scale(0.5)" testId="case-transform-nested-0"
-          g transform="translate(8 8)" testId="case-transform-nested-0-0"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="none" stroke="currentColor" testId="case-transform-nested":
+        g transform="scale(0.5)" testId="case-transform-nested-0":
+          g transform="translate(8 8)" testId="case-transform-nested-0-0":
             rect x=4 y=4 width=24 height=24 stroke-width=3 testId="case-transform-nested-0-0-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-transform-matrix"
-        path transform="matrix(1 0.3 -0.2 1 2 -1)" d="M6 6h12v12H6z" testId="case-transform-matrix-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-transform-skew"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-transform-matrix":
+        path transform="matrix(1 0.3 -0.2 1 2 -1)"
+          d="M6 6h12v12H6z"
+          testId="case-transform-matrix-0"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="currentColor" testId="case-transform-skew":
         rect transform="skewX(20)" x=2 y=6 width=12 height=12 testId="case-transform-skew-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="#c06020" stroke="currentColor" testId="case-ellipse"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="#c06020" stroke="currentColor" testId="case-ellipse":
         ellipse cx=12 cy=12 rx=10 ry=5 testId="case-ellipse-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="#20a0a0" testId="case-rect-rx-only"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="#20a0a0" testId="case-rect-rx-only":
         rect x=2 y=4 width=20 height=16 rx=4 testId="case-rect-rx-only-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="#a020a0" testId="case-rect-clamped"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="#a020a0" testId="case-rect-clamped":
         rect x=2 y=6 width=20 height=12 rx=12 ry=20 testId="case-rect-clamped-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="#808020" stroke="currentColor" testId="case-polygon"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="#808020" stroke="currentColor" testId="case-polygon":
         polygon points="12,2 22,20 2,20" testId="case-polygon-0"
-      svg width=48 height=48 viewBox="0 0 24 24" fill="light-dark(#d02020, #40e0ff)" testId="case-light-dark"
+      svg width=48 height=48 viewBox="0 0 24 24" fill="light-dark(#d02020, #40e0ff)" testId="case-light-dark":
         rect x=3 y=3 width=18 height=18 testId="case-light-dark-0"
-      svg width=48 height=48 viewBox="0 0 24 24" color="light-dark(#a01060, #f0c040)" fill="currentColor" testId="case-own-color"
+      svg width=48 height=48 viewBox="0 0 24 24" color="light-dark(#a01060, #f0c040)" fill="currentColor" testId="case-own-color":
         circle cx=12 cy=12 r=9 testId="case-own-color-0"
-      svg width=48 height=48 viewBox="0 0 24 24" testId="case-named-colors"
+      svg width=48 height=48 viewBox="0 0 24 24" testId="case-named-colors":
         rect x=2 y=2 width=9 height=20 fill="tomato" testId="case-named-colors-0"
-        rect x=13 y=2 width=9 height=20 fill="rgb(40 120 200)" stroke="rebeccapurple" stroke-width=2 testId="case-named-colors-1"
-      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="none" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-none-96x48"
+        rect x=13
+          y=2
+          width=9
+          height=20
+          fill="rgb(40 120 200)"
+          stroke="rebeccapurple"
+          stroke-width=2
+          testId="case-named-colors-1"
+      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="none" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-none-96x48":
         rect x=1 y=1 width=22 height=22 testId="fit-0-0"
         path d="M1 1L23 23M23 1L1 23" fill="none" testId="fit-0-1"
-      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMinYMin meet" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMinYMin-meet-96x48"
+      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMinYMin meet" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMinYMin-meet-96x48":
         rect x=1 y=1 width=22 height=22 testId="fit-1-0"
         path d="M1 1L23 23M23 1L1 23" fill="none" testId="fit-1-1"
-      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMidYMid-meet-96x48"
+      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMidYMid-meet-96x48":
         rect x=1 y=1 width=22 height=22 testId="fit-2-0"
         path d="M1 1L23 23M23 1L1 23" fill="none" testId="fit-2-1"
-      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMaxYMax meet" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMaxYMax-meet-96x48"
+      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMaxYMax meet" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMaxYMax-meet-96x48":
         rect x=1 y=1 width=22 height=22 testId="fit-3-0"
         path d="M1 1L23 23M23 1L1 23" fill="none" testId="fit-3-1"
-      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMinYMin slice" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMinYMin-slice-96x48"
+      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMinYMin slice" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMinYMin-slice-96x48":
         rect x=1 y=1 width=22 height=22 testId="fit-4-0"
         path d="M1 1L23 23M23 1L1 23" fill="none" testId="fit-4-1"
-      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMidYMid slice" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMidYMid-slice-96x48"
+      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMidYMid slice" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMidYMid-slice-96x48":
         rect x=1 y=1 width=22 height=22 testId="fit-5-0"
         path d="M1 1L23 23M23 1L1 23" fill="none" testId="fit-5-1"
-      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMaxYMax slice" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMaxYMax-slice-96x48"
+      svg width=96 height=48 viewBox="0 0 24 24" preserveAspectRatio="xMaxYMax slice" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMaxYMax-slice-96x48":
         rect x=1 y=1 width=22 height=22 testId="fit-6-0"
         path d="M1 1L23 23M23 1L1 23" fill="none" testId="fit-6-1"
-      svg width=32 height=72 viewBox="0 0 24 24" preserveAspectRatio="xMinYMax meet" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMinYMax-meet-32x72"
+      svg width=32 height=72 viewBox="0 0 24 24" preserveAspectRatio="xMinYMax meet" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMinYMax-meet-32x72":
         rect x=1 y=1 width=22 height=22 testId="fit-7-0"
         path d="M1 1L23 23M23 1L1 23" fill="none" testId="fit-7-1"
-      svg width=32 height=72 viewBox="0 0 24 24" preserveAspectRatio="xMaxYMid slice" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMaxYMid-slice-32x72"
+      svg width=32 height=72 viewBox="0 0 24 24" preserveAspectRatio="xMaxYMid slice" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-xMaxYMid-slice-32x72":
         rect x=1 y=1 width=22 height=22 testId="fit-8-0"
         path d="M1 1L23 23M23 1L1 23" fill="none" testId="fit-8-1"
-      svg width=48 height=48 viewBox="-12 -12 24 24" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-origin"
+      svg width=48 height=48 viewBox="-12 -12 24 24" fill="#e8a020" stroke="currentColor" stroke-width=2 testId="fit-origin":
         circle r=10 testId="fit-origin-0"
         path d="M-11 -11L11 11" fill="none" testId="fit-origin-1"

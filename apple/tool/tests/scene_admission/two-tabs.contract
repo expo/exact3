@@ -1,16 +1,16 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
-component App
-  action pick(name: string)
+component App:
+  action pick(name: string):
     nav = select(nav, name)
-  view
-    column
-      main navigationBack="back"
-        for entry in stack(nav) key=entry.id
-          column navigationKey=`${entry.id}` navigationBar="none"
+  view:
+    column:
+      main navigationBack="back":
+        for entry in stack(nav) key=entry.id:
+          column navigationKey=`${entry.id}` navigationBar="none":
             text entry.name
-      button press=pick("home")
+      button press=pick("home"):
         text "Home"
-      button press=pick("other")
+      button press=pick("other"):
         text "Other"

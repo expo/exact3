@@ -1,18 +1,18 @@
-routes nav
-  tab first "/"
+routes nav:
+  tab first "/":
     detail "/detail"
   tab second "/second"
-component App
-  action pick(tab: string)
+component App:
+  action pick(tab: string):
     nav = select(nav, tab)
-  view
-    main display="flex" width="100%" height="100%" navigationKey=`${top(nav).id}` navigationBack="back"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}` navigationBar="auto" width="100%" height="100%"
+  view:
+    main display="flex" width="100%" height="100%" navigationKey=`${top(nav).id}` navigationBack="back":
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}` navigationBar="auto" width="100%" height="100%":
             text e.name
-      row position="absolute" left=0 right=0 bottom=0 height=44
-        button press=pick("first") width=120 height=44
+      row position="absolute" left=0 right=0 bottom=0 height=44:
+        button press=pick("first") width=120 height=44:
           text "First"
-        button press=pick("second") width=120 height=44
+        button press=pick("second") width=120 height=44:
           text "Second"

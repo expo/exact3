@@ -1,12 +1,12 @@
 // A control whose name empties at run time: pressing it clears its own label.
-routes nav
+routes nav:
   home "/"
 
-component Unnamed
+component Unnamed:
   state label = "Clear"
-  action clear
+  action clear:
     label = ""
-  view
-    column
-      button press=clear testId="clear"
+  view:
+    column:
+      button press=clear testId="clear":
         text label

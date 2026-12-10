@@ -1,10 +1,11 @@
-shape Row
-  id: number
-source load() as shape Row[2]
+type Row = {
+  id: number,
+}
+source load() -> Row[2]:
   url "https://bounds.example/rows"
-component App
+component App:
   resource rows = load() as shape Row[2] else empty()
-  view
-    column
+  view:
+    column:
       text rows.length.toString() testId="rows"
       text (match failure(rows) { case some(why) => why.code, case none => "ok" }) testId="resource"

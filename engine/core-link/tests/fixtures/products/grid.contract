@@ -1,5 +1,5 @@
-component App
-  view
-    view display="grid" width=101 height=18
+component App:
+  view:
+    view display="grid" width=101 height=18:
       view width=80 height=5
       view width=70 height=5

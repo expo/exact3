@@ -1,17 +1,17 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
   notfound
 
-component App
+component App:
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    main navigationKey=`${top(nav).id}`
-      for tab in nav.tabs key=tab.name
-        for visit in tab.stack key=visit.id
-          column navigationKey=`${visit.id}`
-            if visit.name == "home"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            if visit.name == "home":
               text `${count}` testId="count"
               column testId="rows"

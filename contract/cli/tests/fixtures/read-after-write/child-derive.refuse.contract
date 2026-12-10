@@ -1,14 +1,14 @@
-component App
-  view
+component App:
+  view:
     Child()
 
-component Child
+component Child:
   state n = 0
   state m = 0
   derive d = n * 2
   derive e = d + 1
-  action go
+  action go:
     n = 1
     m = e
-  view
+  view:
     button "go" press=go testId="go"

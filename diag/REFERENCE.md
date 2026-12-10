@@ -853,23 +853,24 @@ Failing input:
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
   
-  routes nav
+  routes nav:
     home "/"
   
-  shape Item
-    id: number
-    name: string
+  type Item = {
+    id: number,
+    name: string,
+  }
   
-  source items() as shape Item[]
+  source items() -> Item[]:
     url "https://fixture.example/items"
   
-  component Home
+  component Home:
     state greeting = "hi"
     resource list = items() as shape Item[] else empty()
-    view
-      column testId="list"
+    view:
+      column testId="list":
         text greeting testId="greeting"
-        for i in list key=i.id
+        for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact show list
 
@@ -896,23 +897,24 @@ Failing input:
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
   
-  routes nav
+  routes nav:
     home "/"
   
-  shape Item
-    id: number
-    name: string
+  type Item = {
+    id: number,
+    name: string,
+  }
   
-  source items() as shape Item[]
+  source items() -> Item[]:
     url "https://fixture.example/items"
   
-  component Home
+  component Home:
     state greeting = "hi"
     resource list = items() as shape Item[] else empty()
-    view
-      column testId="list"
+    view:
+      column testId="list":
         text greeting testId="greeting"
-        for i in list key=i.id
+        for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
 exact press nowhere
@@ -938,9 +940,9 @@ mounted. Use `exact select <host> <test id | node n | --point x,y>` and retry.
 
 Failing input:
   --- app.contract
-  component App
-    view
-      column padding=12 testId="pad"
+  component App:
+    view:
+      column padding=12 testId="pad":
         text "Pane"
   $ exact open /
 exact set-style --property padding --value 16
@@ -967,9 +969,9 @@ range in the refusal and retry.
 
 Failing input:
   --- app.contract
-  component App
-    view
-      column padding=12 testId="pad"
+  component App:
+    view:
+      column padding=12 testId="pad":
         text "Pane"
   $ exact open /
 exact set-style pad --property padding --value 16 --expect 11
@@ -996,9 +998,9 @@ in the current session.
 
 Failing input:
   --- app.contract
-  component App
-    view
-      column padding=12 testId="pad"
+  component App:
+    view:
+      column padding=12 testId="pad":
         text "Pane"
   $ exact open /
 exact undo web
@@ -1023,9 +1025,9 @@ or revert the named file before retrying.
 
 Failing input:
   --- app.contract
-  component App
-    view
-      column padding=12 testId="pad"
+  component App:
+    view:
+      column padding=12 testId="pad":
         text "Pane"
   --- app.json
   {
@@ -1037,9 +1039,9 @@ exact set-style web pad --property padding --value 16
 cp moved.contract app.contract
 exact undo web
   --- moved.contract
-  component App
-    view
-      column padding=12 testId="pad"
+  component App:
+    view:
+      column padding=12 testId="pad":
         text "Saved pane"
 
 Its record:
@@ -1066,23 +1068,24 @@ Failing input:
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
   
-  routes nav
+  routes nav:
     home "/"
   
-  shape Item
-    id: number
-    name: string
+  type Item = {
+    id: number,
+    name: string,
+  }
   
-  source items() as shape Item[]
+  source items() -> Item[]:
     url "https://fixture.example/items"
   
-  component Home
+  component Home:
     state greeting = "hi"
     resource list = items() as shape Item[] else empty()
-    view
-      column testId="list"
+    view:
+      column testId="list":
         text greeting testId="greeting"
-        for i in list key=i.id
+        for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /nowhere
 
@@ -1114,13 +1117,14 @@ the restore that abandoned the old release.
 
 Failing input:
   --- app.contract
-  shape Item
-    title: string
-  source load() as shape Item
+  type Item = {
+    title: string,
+  }
+  source load() -> Item:
     url "https://fixture.example/item"
-  component App
+  component App:
     resource item = load() as shape Item else empty()
-    view
+    view:
       text item.title testId="item"
   $ exact open /
 # After answer selects the capability, the fixture restores the checkpoint
@@ -1136,13 +1140,14 @@ Its record:
 
 Repaired, by its machine-applicable fix:
   --- app.contract
-  shape Item
-    title: string
-  source load() as shape Item
+  type Item = {
+    title: string,
+  }
+  source load() -> Item:
     url "https://fixture.example/item"
-  component App
+  component App:
     resource item = load() as shape Item else empty()
-    view
+    view:
       text item.title testId="item"
   $ exact requests
 ```
@@ -1162,23 +1167,24 @@ Failing input:
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
   
-  routes nav
+  routes nav:
     home "/"
   
-  shape Item
-    id: number
-    name: string
+  type Item = {
+    id: number,
+    name: string,
+  }
   
-  source items() as shape Item[]
+  source items() -> Item[]:
     url "https://fixture.example/items"
   
-  component Home
+  component Home:
     state greeting = "hi"
     resource list = items() as shape Item[] else empty()
-    view
-      column testId="list"
+    view:
+      column testId="list":
         text greeting testId="greeting"
-        for i in list key=i.id
+        for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact answer 1 --body items.json --failed offline
   --- items.json
@@ -1208,23 +1214,24 @@ Failing input:
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
   
-  routes nav
+  routes nav:
     home "/"
   
-  shape Item
-    id: number
-    name: string
+  type Item = {
+    id: number,
+    name: string,
+  }
   
-  source items() as shape Item[]
+  source items() -> Item[]:
     url "https://fixture.example/items"
   
-  component Home
+  component Home:
     state greeting = "hi"
     resource list = items() as shape Item[] else empty()
-    view
-      column testId="list"
+    view:
+      column testId="list":
         text greeting testId="greeting"
-        for i in list key=i.id
+        for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
 exact wait list --shows Apples --within 10
@@ -1253,23 +1260,24 @@ Failing input:
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
   
-  routes nav
+  routes nav:
     home "/"
   
-  shape Item
-    id: number
-    name: string
+  type Item = {
+    id: number,
+    name: string,
+  }
   
-  source items() as shape Item[]
+  source items() -> Item[]:
     url "https://fixture.example/items"
   
-  component Home
+  component Home:
     state greeting = "hi"
     resource list = items() as shape Item[] else empty()
-    view
-      column testId="list"
+    view:
+      column testId="list":
         text greeting testId="greeting"
-        for i in list key=i.id
+        for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
 exact reopen 7.0000000000000000
@@ -1299,44 +1307,46 @@ Failing input:
   --- app-later.contract
   // A list over one declared source, for the session's diagnostic fixtures.
   
-  routes nav
+  routes nav:
     home "/"
   
-  shape Item
-    id: number
-    name: string
+  type Item = {
+    id: number,
+    name: string,
+  }
   
-  source items() as shape Item[]
+  source items() -> Item[]:
     url "https://fixture.example/items"
   
-  component Home
+  component Home:
     state greeting = "hello"
     resource list = items() as shape Item[] else empty()
-    view
-      column testId="list"
+    view:
+      column testId="list":
         text greeting testId="greeting"
-        for i in list key=i.id
+        for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
   
-  routes nav
+  routes nav:
     home "/"
   
-  shape Item
-    id: number
-    name: string
+  type Item = {
+    id: number,
+    name: string,
+  }
   
-  source items() as shape Item[]
+  source items() -> Item[]:
     url "https://fixture.example/items"
   
-  component Home
+  component Home:
     state greeting = "hi"
     resource list = items() as shape Item[] else empty()
-    view
-      column testId="list"
+    view:
+      column testId="list":
         text greeting testId="greeting"
-        for i in list key=i.id
+        for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
 cp app-later.contract app.contract
@@ -1368,23 +1378,24 @@ Failing input:
   --- app.contract
   // A list over one declared source, for the session's diagnostic fixtures.
   
-  routes nav
+  routes nav:
     home "/"
   
-  shape Item
-    id: number
-    name: string
+  type Item = {
+    id: number,
+    name: string,
+  }
   
-  source items() as shape Item[]
+  source items() -> Item[]:
     url "https://fixture.example/items"
   
-  component Home
+  component Home:
     state greeting = "hi"
     resource list = items() as shape Item[] else empty()
-    view
-      column testId="list"
+    view:
+      column testId="list":
         text greeting testId="greeting"
-        for i in list key=i.id
+        for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
 exact why nothing-declares-this
@@ -1414,16 +1425,16 @@ that has no other journal, and change the app so the fact holds there.
 Failing input:
   --- app.contract
   // A control whose name empties at run time: pressing it clears its own label.
-  routes nav
+  routes nav:
     home "/"
   
-  component Unnamed
+  component Unnamed:
     state label = "Clear"
-    action clear
+    action clear:
       label = ""
-    view
-      column
-        button press=clear testId="clear"
+    view:
+      column:
+        button press=clear testId="clear":
           text label
   $ exact verify
 
@@ -1453,17 +1464,17 @@ named obligations and rerun `exact verify`.
 Failing input:
   --- app.contract
   // Unbounded list iteration keeps the termination claim open (`unknown`).
-  routes nav
+  routes nav:
     home "/"
   
-  component OpenObligation
+  component OpenObligation:
     state items = [1, 2]
     state ticks = 0
-    action tick
+    action tick:
       ticks = ticks + 1
-    task poll when items.map(n => n).length > 0
+    task poll when items.map(n => n).length > 0:
       every(1000, tick)
-    view
+    view:
       text ticks.toString()
   $ exact verify --depth 0
 
@@ -1498,13 +1509,13 @@ Snapshot execution, the Lean semantics and proofs retain their meaning.
 
 Failing input:
   --- app.contract
-  component App
+  component App:
     state count = 0
     state label = ""
-    action go
+    action go:
       count = count + 1
       label = `n=${count}`
-    view
+    view:
       text label
 
 Its record:
@@ -1541,10 +1552,10 @@ no edit is machine-applicable.
 
 Failing input:
   --- app.contract
-  component App
+  component App:
     state email = ""
-    view
-      column
+    view:
+      column:
         text "Email"
         input value=email
 
@@ -1575,14 +1586,14 @@ does.
 
 Failing input:
   --- app.contract
-  component App
+  component App:
     state count = 0
-    action add
+    action add:
       count = count + 1
-    view
-      row
+    view:
+      row:
         text `${count}`
-        button press=add
+        button press=add:
           image "symbol:add"
 
 Its record:
@@ -1615,12 +1626,12 @@ SVG elements and hidden inputs cannot take that widget role: move their
 
 Failing input:
   --- app.contract
-  component App
+  component App:
     state count = 0
-    action add
+    action add:
       count = count + 1
-    view
-      column press=add
+    view:
+      column press=add:
         text "Add one"
         text `${count}`
 
@@ -1821,21 +1832,22 @@ still emitted.
 
 Failing input:
   --- app.contract
-  shape Entry
-    id: number
+  type Entry = {
+    id: number,
+  }
   
-  source count() as shape Entry[]
+  source count() -> Entry[]:
     url "https://bounds.example/entries"
   
-  component Bounds
+  component Bounds:
     resource size = count() as shape Entry[] else empty()
     state result = 0
-    action compute
+    action compute:
       result = range(size.length).map(x => range(size.length).map(y => x + y).length).length
-    view
-      column
+    view:
+      column:
         text `${result}` testId="result"
-        button press=compute testId="compute"
+        button press=compute testId="compute":
           text "Compute"
 
 Its record:
@@ -1886,8 +1898,8 @@ simulator, or launch the requested host. Read the message and fix, then retry
 
 Failing input:
   --- app.contract
-  component Example
-    view
+  component Example:
+    view:
       text "Hello"
   $ exact dev ios --pick --once
 
@@ -1915,32 +1927,32 @@ with `exact check app.contract --json | exact fix -`.
 
 Failing input:
   --- app.contract
-  component App {
-    action tap { }
-    view {
+  component App:
+    state n = 0
+    action tap:
+      n = 1
+    view:
       button("Go", onClick=tap)
-    }
-  }
   $ exact check app.contract
 
 Its record:
   error[check.finding] finding: Contract compiler check reported an error
     [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 §3)
-    at        app.contract:4:18 (bytes 59..66)
+    at        app.contract:6:18 (bytes 78..85)
     actual    [lower-unknown-attr]
     fix       Rename `onClick` to `press` [machine-applicable]
-                edit app.contract at sha256:248aa2fd68917b05ecc772421d5ae81f0adcb281d651697f3fdd8c510ca87e4b
-                  59..66 -> "press"
+                edit app.contract at sha256:6bc2b327d25e9aeed465fd4313255ba0518c1435690bef994cb963d19d4446aa
+                  78..85 -> "press"
     doc       diag/REFERENCE.md#check.finding
 
 Repaired, by its machine-applicable fix:
   --- app.contract
-  component App {
-    action tap { }
-    view {
+  component App:
+    state n = 0
+    action tap:
+      n = 1
+    view:
       button("Go", press=tap)
-    }
-  }
   $ exact check app.contract
 ```
 
@@ -1956,11 +1968,9 @@ warning id and authored range.
 
 Failing input:
   --- app.contract
-  component App {
-    view {
+  component App:
+    view:
       text("Title", aria-level=2)
-    }
-  }
   $ exact check --strict app.contract
 
 Its record:
@@ -1986,29 +1996,25 @@ Contract source file is not formatted. finding, error; emitted by cli.
 
 Failing input:
   --- app.contract
-  component App {
-  view {
-  text("hi")
-  }
-  }
+  component App:
+      view:
+          text("hi")
   $ exact fmt --check app.contract
 
 Its record:
   error[fmt.unformatted] finding: Contract source file is not formatted
     `app.contract` is not formatted; run `exact fmt app.contract`
-    at        app.contract:1:1 (bytes 0..38)
+    at        app.contract:1:1 (bytes 0..44)
     fix       Format `app.contract` [machine-applicable]
-                edit app.contract at sha256:dd93a033ccb787a0c49db029d51b0ccabd671ac13cd6e2c9c03e9e8d726a6023
-                  0..38 -> "component App {\n  view {\n    text(\"hi\")\n  }\n}\n"
+                edit app.contract at sha256:338fa59a5ca76a7c670a6661951ee8fbfd0f037905050bcef72c8405bbdbb3ef
+                  0..44 -> "component App:\n  view:\n    text(\"hi\")\n"
     doc       diag/REFERENCE.md#fmt.unformatted
 
 Repaired, by its machine-applicable fix:
   --- app.contract
-  component App {
-    view {
+  component App:
+    view:
       text("hi")
-    }
-  }
   $ exact fmt --check app.contract
 ```
 
@@ -2025,8 +2031,8 @@ linking on macOS with Xcode or a configured remote iOS host.
 
 Failing input:
   --- app.contract
-  component Hello
-    view
+  component Hello:
+    view:
       text "Hello"
   --- app.json
   {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}
@@ -2079,8 +2085,8 @@ each blocker.
 
 Failing input:
   --- app.contract
-  component Hello
-    view
+  component Hello:
+    view:
       text "Hello"
   --- app.json
   {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"},"worlds":{"w":"exact-world"}}

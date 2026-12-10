@@ -1,19 +1,20 @@
-shape Label
-  title: string
+type Label = {
+  title: string,
+}
 
-source message() as shape Label
+source message() -> Label:
   url "https://fixture.example/message"
 
-component App
+component App:
   resource remote = message() as shape Label
   resource local = greet("First") as shape Label
-  view
-    column
-      if pending(remote)
+  view:
+    column:
+      if pending(remote):
         text "Waiting for HTTP" testId="remote"
-      else
+      else:
         text remote.title testId="remote"
-      if pending(local)
+      if pending(local):
         text "Waiting for app" testId="local"
-      else
+      else:
         text local.title testId="local"

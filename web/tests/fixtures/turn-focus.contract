@@ -1,32 +1,32 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     detail "/detail"
   tab other "/other"
   notfound
-component App
+component App:
   state saves = 0
   state n = 0
-  action load(size: number)
+  action load(size: number):
     n = size
-  action save
+  action save:
     saves = saves + 1
-  action jump
+  action jump:
     nav = push(nav, "/detail")
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=load(8) testId="load-8"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button press=load(8) testId="load-8":
         text "Eight"
-      button press=load(64) testId="load-64"
+      button press=load(64) testId="load-64":
         text "Sixty four"
       input blur=save testId="focus" aria-label="Draft"
-      button press=jump testId="jump"
+      button press=jump testId="jump":
         text "Detail"
-      link href="/other"
+      link href="/other":
         text "Other"
       text `${saves}` testId="saves"
-      for i in range(n) key=i
+      for i in range(n) key=i:
         text `${i}` testId="retained"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
             text e.name

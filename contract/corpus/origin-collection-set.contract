@@ -1,27 +1,28 @@
-shape Note
-  id: string
-  title: string
-collection notes: Note key id origin
+type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
   order (id)
-component Notes
+component Notes:
   state draft = ""
-  action typeTitle(v: string)
+  action typeTitle(v: string):
     draft = v
-  action add
+  action add:
     write notes.add(Note(title=draft))
-  action save(n: Note)
+  action save(n: Note):
     write notes.set(n.id, title=draft)
-  action remove(k: string)
+  action remove(k: string):
     write notes.remove(k)
-  view
-    column
+  view:
+    column:
       input value=draft input=typeTitle aria-label="New or replacement title"
       button "Add note" press=add
-      if failed(notes)
+      if failed(notes):
         text "Notes are unavailable." role="status"
-      list virtualized=true height=384 estimated-item-height=48
-        for n in notes
-          row height=48
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
             text n.title
             button "Save edit" press=save(n) aria-label=`Replace title of ${n.title}`
             button "Remove" press=remove(n.id) aria-label=`Remove ${n.title}`

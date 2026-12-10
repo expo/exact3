@@ -1,7 +1,7 @@
-component App
+component App:
   state on = false
-  action flip
-    on = not on
-  view
-    view
+  action flip:
+    on = !on
+  view:
+    view:
       text "carried" aria-keyshortcuts="K" aria-busy=on

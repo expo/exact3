@@ -1,11 +1,11 @@
-component App
+component App:
   state on = true
-  action flip
-    on = not on
-  view
-    view
-      view height=24 background-color="Canvas" content-visibility="auto"
+  action flip:
+    on = !on
+  view:
+    view:
+      view height=24 background-color="Canvas" content-visibility="auto":
         text "head"
-      if on
-        view height=24 content-visibility="auto"
+      if on:
+        view height=24 content-visibility="auto":
           text "shown"

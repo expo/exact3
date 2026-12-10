@@ -1,20 +1,20 @@
-routes nav
+routes nav:
   home "/" render=build
   item "/items/:id" render=request
 
-component App
+component App:
   state count = 0
-  action increment
+  action increment:
     count = count + 1
-  view
-    column
-      if top(nav).name == "home"
-        link href=path("item", "one") testId="open"
+  view:
+    column:
+      if top(nav).name == "home":
+        link href=path("item", "one") testId="open":
           text "Open item"
-      if top(nav).name == "item"
+      if top(nav).name == "item":
         text "Item" testId="item"
-        link href=path("home") testId="home"
+        link href=path("home") testId="home":
           text "Home"
-      button press=increment testId="increment"
+      button press=increment testId="increment":
         text count.toString() testId="count"
       text "End" height=1800

@@ -1,29 +1,29 @@
-routes nav
+routes nav:
   tab home "/"
   tab other "/other"
   notfound
-component App
-  view
-    main navigationKey=`${top(nav).id}`
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.name == "home"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "home":
               Editor()
-component Editor
+component Editor:
   state count = 0
   state limit = 1
-  action refuse
+  action refuse:
     count = 1
     limit = -1
-  action accept
+  action accept:
     count = 2
-  view
-    column
-      button press=refuse testId="refuse"
+  view:
+    column:
+      button press=refuse testId="refuse":
         text "Refuse"
-      button press=accept testId="accept"
+      button press=accept testId="accept":
         text "Accept"
       text `${count}` testId="count"
-      for i in range(limit) key=i
+      for i in range(limit) key=i:
         text `${i}`

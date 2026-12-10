@@ -1,29 +1,30 @@
-shape Reply
-  value: string
-  ok: bool
+type Reply = {
+  value: string,
+  ok: bool,
+}
 
-source item(id: string) as shape Reply
+source item(id: string) -> Reply:
   url "https://requests.example/api/item/{id}"
-source extra(id: string, query: string) as shape Reply
+source extra(id: string, query: string) -> Reply:
   url "https://requests.example/api/extra/{id}?q={query}"
-source late(id: string, suffix: string) as shape Reply
+source late(id: string, suffix: string) -> Reply:
   url "https://requests.example/api/late/{id}?suffix={suffix}"
-source followup(answer: string) as shape Reply
+source followup(answer: string) -> Reply:
   url "https://requests.example/api/followup/{answer}"
 
-component App
+component App:
   derive route = top(nav)
   derive detail = route.name == "detail"
   derive id = detail ? route.params.id : ""
   derive query = searchParam(route, "q")
   state suffix = "local"
   resource first = item(id) when detail as shape Reply else empty()
-  resource second = extra(id, query) when detail and query != "mute" as shape Reply else empty()
+  resource second = extra(id, query) when detail && query != "mute" as shape Reply else empty()
   resource byState = late(id, suffix) when detail as shape Reply else empty()
-  resource byAnswer = followup(first.value) when detail and first.value != "" as shape Reply else empty()
-  view
-    main
-      if detail
+  resource byAnswer = followup(first.value) when detail && first.value != "" as shape Reply else empty()
+  view:
+    main:
+      if detail:
         text id testId="detail"
         text first.value testId="first"
         text second.value testId="second"
@@ -32,8 +33,8 @@ component App
         text (match failure(byState) { case some(f) => f.code, case none => "none" }) testId="late-failure"
         text (match failure(first) { case some(f) => f.code, case none => "none" }) testId="failure"
         text "/*request.transport*/" testId="marker"
-        link href="/" testId="list-link"
+        link href="/" testId="list-link":
           text "List"
-      else
-        link href="/items/7?q=blue" testId="item-link"
+      else:
+        link href="/items/7?q=blue" testId="item-link":
           text "Item 7"

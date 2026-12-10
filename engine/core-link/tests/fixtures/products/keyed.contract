@@ -1,8 +1,8 @@
-component App
+component App:
   state rows = ["a", "b"]
-  action add
+  action add:
     rows = ["c", "a", "b"]
-  view
-    view
-      for row in rows key=row
+  view:
+    view:
+      for row in rows key=row:
         text row

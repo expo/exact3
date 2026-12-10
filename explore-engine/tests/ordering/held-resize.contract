@@ -1,11 +1,12 @@
-shape Extent
-  width: number
-component App
+type Extent = {
+  width: number,
+}
+component App:
   state firstWidth = -1
   resource viewport = exactViewport() as shape Extent
-  action first
+  action first:
     firstWidth = viewport.width
-  view
-    column
+  view:
+    column:
       button "first" press=first
       text `${viewport.width}/${firstWidth}`

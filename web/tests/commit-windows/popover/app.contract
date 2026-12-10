@@ -1,63 +1,63 @@
-component App
+component App:
   state draft = ""
   state count = 0
   state editor = true
   state extra = false
   state armed = false
   state divisor = 0
-  action edit(value: string)
+  action edit(value: string):
     draft = value
-  action advance
+  action advance:
     count = count + 1
-  action invalid
+  action invalid:
     count = 1 / divisor
-  action reveal
+  action reveal:
     count = count + 1
     editor = false
     showModal("confirm")
-  action revealTwo
+  action revealTwo:
     count = count + 1
     editor = false
     showModal("confirm")
     showModal("second")
-  action insert
+  action insert:
     count = count + 1
     extra = true
-  action arm
+  action arm:
     count = count + 1
     armed = true
-  action onClock
+  action onClock:
     count = count + 1
     editor = false
     showModal("confirm")
-  task timer when armed key=count
+  task timer when armed key=count:
     after(300, onClock)
-  view
-    column
+  view:
+    column:
       text `${count}` testId="count"
-      button press=advance testId="advance"
+      button press=advance testId="advance":
         text "Advance"
-      button press=invalid testId="invalid"
+      button press=invalid testId="invalid":
         text "Invalid"
-      button press=reveal testId="reveal"
+      button press=reveal testId="reveal":
         text "Reveal"
-      button press=revealTwo testId="reveal-two"
+      button press=revealTwo testId="reveal-two":
         text "Reveal two"
-      button press=insert testId="insert"
+      button press=insert testId="insert":
         text "Insert"
-      button press=arm testId="arm"
+      button press=arm testId="arm":
         text "Arm timer"
-      column testId="rows"
-        if extra
+      column testId="rows":
+        if extra:
           text "Extra" testId="extra"
         text "Cursor" testId="cursor"
-      dialog id="confirm" testId="dialog"
+      dialog id="confirm" testId="dialog":
         text "Confirm"
-      dialog id="second" testId="dialog2"
+      dialog id="second" testId="dialog2":
         text "Second"
-      column popover="auto" role="menu" testId="authored-popover"
+      column popover="auto" role="menu" testId="authored-popover":
         text "Menu"
-      if editor
-        column height=64 overflow-y="scroll" testId="pane"
+      if editor:
+        column height=64 overflow-y="scroll" testId="pane":
           input value=draft input=edit testId="draft" aria-label="Draft"
           text "Bottom" height=600 min-height=600 testId="bottom"
