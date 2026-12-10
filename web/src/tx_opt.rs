@@ -401,6 +401,7 @@ pub(crate) fn cold_patch_eligible(
         && !mode_sheet
         && !count_platform
         && !viewport_lists
+        && !crate::leaf_updates::enabled(plan)
 }
 
 /// True when node `id` in a cold `tx_split` document is a maximal static-pure subtree whose
