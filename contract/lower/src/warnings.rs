@@ -60,13 +60,14 @@ pub(crate) fn refusals_view(view: &[Node]) -> Vec<LowerError> {
 
 /// Every warning the checked file earns, in source order of its checks.
 pub fn warnings(checked: &Checked<'_>) -> Vec<LowerError> {
-    crate::control_roles::unlowered();
-    with_text_styles(checked, &TextStyles::new(), Vec::new())
+    let cx = crate::cx::LowerCx::default();
+    with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
 }
 
 pub(crate) use text_styles::{TextStyle, TextStyles};
 
 pub(crate) fn with_text_styles(
+    cx: &crate::cx::LowerCx,
     checked: &Checked<'_>,
     lowered: &TextStyles,
     mut out: Vec<LowerError>,
@@ -94,7 +95,7 @@ pub(crate) fn with_text_styles(
                 let fresh = seen.insert((span.source_id, span.line, span.col, span.end_col));
                 // @ref LLP 1116.007 D3.1 — a symbol by another spelling than its role.
                 if let (true, "image", Some(source)) = (fresh, tag.as_str(), positional.first()) {
-                    out.extend(crate::symbols::image_source(source, &mut platform));
+                    out.extend(crate::symbols::image_source(cx, source, &mut platform));
                 }
                 out.extend(roles::button(tag, children).filter(|_| fresh));
                 out.extend(roles::dialog_role(tag, attrs, span).filter(|_| fresh));
@@ -196,8 +197,8 @@ pub(crate) fn with_text_styles(
     }
     crate::warning_rank::keep_first(&mut out);
     out.extend(platform);
-    crate::control_roles::unreachable(&root.view, &checked.file.styles, &mut out);
-    crate::style_hosts::undrawn(&root.view, &checked.file.styles, &mut out);
+    crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &mut out);
+    crate::style_hosts::undrawn(cx, &root.view, &checked.file.styles, &mut out);
     one_scheme(
         root,
         &checked.file.styles,
@@ -209,7 +210,7 @@ pub(crate) fn with_text_styles(
         },
         &mut out,
     );
-    crate::theme::shown_errors(out) // a param by the name its author wrote
+    crate::theme::shown_errors(cx, out) // a param by the name its author wrote
 }
 
 /// What the one-scheme warning knows of the app's tokens (LLP 1121 D3).

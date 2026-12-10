@@ -74,7 +74,7 @@ impl GraphBase {
         let root = self.root_key.as_path();
         // (A package design that can't be read, a link out of its package with the same bytes, fails the load,
         // design or none: said first, in every case.)
-        let read = packages::read(&self.sources, false);
+        let read = packages::read(None, &self.sources, false);
         let unread = read.as_ref().err().map(|e| format!("{e:?}"));
         let Some(path) = design_path(root) else {
             return format!("no design\npackages unread {unread:?}\n");
@@ -136,7 +136,7 @@ impl GraphBase {
         }));
         // A package design's components' too: an icon param's SVG is read by the build as the
         // app's own are.
-        let package_designs: Vec<_> = packages::read(&self.sources, false)
+        let package_designs: Vec<_> = packages::read(None, &self.sources, false)
             .unwrap_or_default()
             .into_iter()
             .map(|(d, _)| d)
@@ -154,7 +154,7 @@ impl GraphBase {
         // The app's design is a source too: a capture copies it, a watcher
         // watches it (LLP 1121 D2).
         // An icon token's SVG too, which the build reads (LLP 1121 D10).
-        let text = match design.and_then(|d| read_design(d).ok()) {
+        let text = match design.and_then(|d| std::fs::read_to_string(d).ok()) {
             Some(text) => Some(text),
             // Its packages' designs alone fold too: their icons' SVGs are read.
             None => (!params.is_empty() || !package_designs.is_empty())
@@ -175,7 +175,7 @@ impl GraphBase {
                     |i| contract_lower::icons::Home::of(i, Some(app), &package_designs, &params);
                 // A package's file, by its root (a Contract component's
                 // package may ship no design).
-                let all = packages::packages(&self.sources).0;
+                let all = packages::packages(None, &self.sources).0;
                 // One vendored in the app and reached by a relative `use` is no resolved
                 // package, but the named package its identity names.
                 let origin = |i| {
@@ -183,7 +183,7 @@ impl GraphBase {
                         contract_lower::icons::written_in(i, &package_designs, &params)?;
                     let root = root.map(Path::new)?;
                     let found = all.iter().find(|p| p.root == root).map(packages::origin);
-                    Some(found.unwrap_or_else(|| packages::named(name, root)))
+                    Some(found.unwrap_or_else(|| packages::named(None, name, root)))
                 };
                 folding
                     .icons
@@ -250,7 +250,7 @@ impl GraphBase {
         }));
         // Each linked package's design too (D11); one not there yet is looked
         // for, so adding it rebuilds.
-        let (designs, unmade) = packages::sources(&self.sources);
+        let (designs, unmade) = packages::sources(None, &self.sources);
         sources.extend(designs);
         // The files that say which components are the library's (LLP 1139 D0).
         let library = library::read(&self.sources, &self.app_root).read;

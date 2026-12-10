@@ -476,8 +476,9 @@ fn expanded_style_refusals<'a>(
             Some((p.name.as_str(), descriptor("src")?, intent))
         }),
     );
-    crate::theme::bind_axes(file);
-    let (_theme, _) = crate::theme::lint_scope_folded(file, folding());
+    let mut cx = crate::cx::LowerCx::default();
+    crate::theme::bind_axes(&mut cx, file);
+    let (_theme, _) = crate::theme::lint_scope_folded(&mut cx, file, folding());
     let root = &expanded.root;
     let scope = types.component_scope(root, &types.components[0]);
     for node in Node::walk(&root.view) {
@@ -500,7 +501,8 @@ fn expanded_style_refusals<'a>(
             } else {
                 let ty = contract_types::infer(&a.value, &scope, &types.shapes)
                     .unwrap_or(contract_types::Ty::Unknown);
-                crate::values::check_style_value(a, rows, &ty, &[], &scope, &types.shapes).is_err()
+                crate::values::check_style_value(&cx, a, rows, &ty, &[], &scope, &types.shapes)
+                    .is_err()
             };
             if fails {
                 refused.insert(name);
@@ -1208,13 +1210,14 @@ mod admission_tests {
     fn a_component_choosing_its_designs_tokens_and_modes_stays_compiled_once() {
         let file = designed(CHOOSING, Some(CHOOSING_DESIGN));
         assert_eq!(kept(&file).0, ["Badge"]);
-        // Another design bound on this thread before admission changes nothing.
+        // Another design bound in its own context changes nothing for `file`.
         let other = designed(
             "component App\n  view\n    text \"x\"\n",
             Some(OTHER_DESIGN),
         );
-        crate::theme::bind_axes(&other);
-        let _scope = crate::theme::lint_scope(&other);
+        let mut other_cx = crate::cx::LowerCx::default();
+        crate::theme::bind_axes(&mut other_cx, &other);
+        let _scope = crate::theme::lint_scope(&mut other_cx, &other);
         assert_eq!(kept(&file).0, ["Badge"]);
     }
 
@@ -1227,11 +1230,13 @@ mod admission_tests {
             "component App\n  view\n    text \"x\"\n",
             Some(OTHER_DESIGN),
         );
-        let _scope = crate::theme::lint_scope(&other);
-        assert!(crate::theme::measure_named("gap.big").is_some());
+        let mut other_cx = crate::cx::LowerCx::default();
+        let _scope = crate::theme::lint_scope(&mut other_cx, &other);
+        assert!(crate::theme::measure_named(&other_cx, "gap.big").is_some());
         assert!(kept(&file).0.is_empty());
-        let _none = crate::theme::lint_scope(&file);
-        assert!(crate::theme::measure_named("gap.big").is_none());
+        let mut file_cx = crate::cx::LowerCx::default();
+        let _none = crate::theme::lint_scope(&mut file_cx, &file);
+        assert!(crate::theme::measure_named(&file_cx, "gap.big").is_none());
     }
 
     #[test]

@@ -30,7 +30,17 @@ pub(super) fn compile(
     target: Target<'_>,
     compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<(Plan, SourceMap)> {
-    compile_for_build(source, target, false, compiler_error).map(|(compiled, _)| compiled)
+    compile_in(None, source, target, compiler_error)
+}
+
+pub(super) fn compile_in(
+    session: Option<&mut contract::CompileSession>,
+    source: &Path,
+    target: Target<'_>,
+    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
+) -> Result<(Plan, SourceMap)> {
+    compile_for_build_in(session, source, target, false, compiler_error)
+        .map(|(compiled, _)| compiled)
 }
 
 pub(super) fn compile_for_build(
@@ -39,8 +49,21 @@ pub(super) fn compile_for_build(
     qualify: bool,
     compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<((Plan, SourceMap), Option<Origin>)> {
-    let compiled =
-        contract::compile_path_ported_for_target(source, "ios").map_err(&compiler_error)?;
+    compile_for_build_in(None, source, target, qualify, compiler_error)
+}
+
+pub(super) fn compile_for_build_in(
+    session: Option<&mut contract::CompileSession>,
+    source: &Path,
+    target: Target<'_>,
+    qualify: bool,
+    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
+) -> Result<((Plan, SourceMap), Option<Origin>)> {
+    let compiled = match session {
+        Some(session) => session.compile_path_ported_for_target(source, "ios"),
+        None => contract::compile_path_ported_for_target(source, "ios"),
+    }
+    .map_err(&compiler_error)?;
     let (plan, map) = match &compiled {
         PortCompiled::Ordinary(plan, map) => (plan, map),
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
@@ -140,11 +163,14 @@ impl Origin {
 /// The envelope names the declaration but carries no source coordinates. Reuse the
 /// compiler's unported diagnostic over the same source texts for its declaration range.
 pub(super) fn declaration_range(source: &Path, map: &SourceMap) -> Option<Range> {
-    let texts = map
+    let texts: Vec<(std::path::PathBuf, String)> = map
         .compiled_sources()
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
         .collect();
-    let diagnostic = contract::with_contract_texts(texts, || contract::compile_path_mapped(source))
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlays(texts);
+    let diagnostic = session
+        .compile_path_mapped(source)
         .err()
         .filter(|error| error.id == "lower-collection-port")?;
     let file = diagnostic.file?;

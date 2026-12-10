@@ -8,7 +8,8 @@
 
 mod rewrite;
 
-pub use rewrite::{escaped, owned, reached, rewrite, unused, Owned};
+pub(crate) use rewrite::reached;
+pub use rewrite::{escaped, owned, rewrite, unused, Owned};
 
 use crate::LowerError;
 use contract_syntax::params::{ComponentParam, ParamAttr, ParamValue, ATTRIBUTES};

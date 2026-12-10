@@ -23,6 +23,7 @@ pub(crate) mod scan;
 mod scheme;
 pub(crate) use scheme::one_scheme_tokens;
 
+use crate::cx::LowerCx;
 use crate::{LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, File, Span};
 use exact_forma as forma;
@@ -243,22 +244,23 @@ impl Lowerer<'_> {
         asset_root: Option<&std::path::Path>,
         targets: Vec<crate::icons::Target>,
     ) -> exact_kernel_style::style::theme::ThemeScope {
-        crate::var_tokens::note(file);
-        crate::icons::clear(targets);
-        ROLES.with(|r| r.borrow_mut().clear());
-        crate::control_roles::note_accent(None);
-        AXES.with(|axes| axes.borrow_mut().clear());
-        CANDIDATES.with(|c| c.borrow_mut().clear());
-        rows::note(Vec::new());
-        MEASURES.with(|m| m.borrow_mut().clear());
-        crate::scale::declare(Vec::new());
-        RETENTION.with(|r| *r.borrow_mut() = None);
-        MOTION.with(|m| m.borrow_mut().clear());
+        crate::var_tokens::note(&mut self.cx, file);
+        crate::icons::clear(&mut self.cx, targets);
+        self.cx.roles.clear();
+        crate::control_roles::note_accent(&mut self.cx, None);
+        self.cx.axes.clear();
+        self.cx.candidates.clear();
+        self.cx.rows.clear();
+        self.cx.left = rows::Left::default();
+        self.cx.measures.clear();
+        crate::scale::declare(&mut self.cx, Vec::new());
+        self.cx.retention = None;
+        self.cx.motion.clear();
         // The components' params, tokens of the design (D15): an app with
         // params and no design has one of them alone.
         let params = crate::params::tokens(file);
-        PARAMS.with(|p| *p.borrow_mut() = params.clone());
-        SHOWN.with(|p| *p.borrow_mut() = params.clone());
+        self.cx.params = params.clone();
+        self.cx.shown = params.clone();
         let found = self.design(file).or_else(|| {
             (!params.is_empty()).then(|| (forma::Design::default(), Origin::Inline(Vec::new())))
         });
@@ -268,13 +270,11 @@ impl Lowerer<'_> {
         // The axes it declares, before its fold: a refused token leaves them
         // for `setMode` and the pins, so the build says the design's refusal
         // and not that the design declares no axes.
-        AXES.with(|axes| {
-            *axes.borrow_mut() = design
-                .axes
-                .iter()
-                .map(|a| (a.name.value.clone(), a.values.clone()))
-                .collect()
-        });
+        self.cx.axes = design
+            .axes
+            .iter()
+            .map(|a| (a.name.value.clone(), a.values.clone()))
+            .collect();
         for t in design.tokens.iter().chain(&design.icons) {
             if t.name.value.starts_with(crate::params::PREFIX) {
                 self.push(LowerError {
@@ -285,7 +285,7 @@ impl Lowerer<'_> {
             }
         }
         // A param passed through a prop to a place no row reads (D15).
-        for e in crate::params::reached(root, &params) {
+        for e in crate::params::reached(&self.cx, root, &params) {
             self.push(e);
         }
         // Each param as declared, then those of a kind, into the design.
@@ -301,7 +301,7 @@ impl Lowerer<'_> {
             .filter(|(i, _)| !unkinded.contains(i))
             .map(|(_, p)| p.clone())
             .collect();
-        PARAMS.with(|p| *p.borrow_mut() = kinded.clone());
+        self.cx.params = kinded.clone();
         // The app's values of its params, the design's `params` block (D15,
         // stage 7 B): `add_to` lays each in place of its param's default and
         // `when` lines. One naming no param is a warning (`params::unknown`):
@@ -335,7 +335,7 @@ impl Lowerer<'_> {
             self.declared_fonts.clone(),
             self.font_files.clone(),
         ));
-        let mut said = retained::scan(file, root, &design, &declared, || {
+        let mut said = retained::scan(&mut self.cx, file, root, &design, &declared, || {
             let scope = self.types.component_scope(root, &self.types.components[0]);
             rows::Typing::new(scope, self.types.shapes.clone())
         });
@@ -357,15 +357,13 @@ impl Lowerer<'_> {
             native_params: designed.map(|p| p.token).collect(),
             folded: said.folded.clone(),
         };
-        RETENTION.with(|r| *r.borrow_mut() = Some(retention.clone()));
-        CANDIDATES.with(|c| {
-            *c.borrow_mut() = said
-                .synthetic
-                .iter()
-                .map(|s| (s.expr.clone(), s.strict))
-                .collect();
-        });
-        if retained::stops_at_retention() {
+        self.cx.retention = Some(retention.clone());
+        self.cx.candidates = said
+            .synthetic
+            .iter()
+            .map(|s| (s.expr.clone(), s.strict))
+            .collect();
+        if self.cx.stops_at_retention() {
             return exact_kernel_style::style::theme::declarations([]);
         }
         let roots = retention.retain_native_params(&design);
@@ -393,13 +391,19 @@ impl Lowerer<'_> {
         }
         let Some(folding) = folding else {
             // Its icons' uses say no more than the design's refusal.
-            crate::icons::mark_refused(design.icons.iter().map(|t| t.name.value.clone()));
+            crate::icons::mark_refused(
+                &mut self.cx,
+                design.icons.iter().map(|t| t.name.value.clone()),
+            );
             return exact_kernel_style::style::theme::declarations([]);
         };
         if self.package_references(&folding, file) {
             return exact_kernel_style::style::theme::declarations([]);
         }
-        crate::control_roles::note_accent(forma::white_over(&folding.tokens, "AccentColor"));
+        crate::control_roles::note_accent(
+            &mut self.cx,
+            forma::white_over(&folding.tokens, "AccentColor"),
+        );
         for e in crate::params::folded(&kinded, &folding, &overridden, None) {
             self.push(e);
         }
@@ -418,12 +422,12 @@ impl Lowerer<'_> {
         let home = |icon: &forma::Icon| {
             crate::icons::Home::of(icon, asset_root, &file.package_designs, &kinded)
         };
-        let refused = crate::icons::declare(
-            &folding.icons,
-            &home,
-            &|line, col| self.token_span(&origin, line, col),
-            &exported,
-        );
+        let package_sources = self.cx.package_sources.clone();
+        let params_snapshot = self.cx.params.clone();
+        let span_of =
+            |line, col| token_span_in(&package_sources, &params_snapshot, &origin, line, col);
+        let refused =
+            crate::icons::declare(&mut self.cx, &folding.icons, &home, &span_of, &exported);
         self.errors.extend(refused);
         let synthetic: Vec<String> = said.synthetic.iter().map(|x| x.expr.clone()).collect();
         let mut sink = Lowering {
@@ -468,24 +472,7 @@ impl Lowerer<'_> {
     /// Where a design's token line is: its entry's span, or its place in
     /// the design file.
     fn token_span(&self, origin: &Origin, line: u32, col: u32) -> Span {
-        // A package's token: its line in its package's design (D11).
-        if let Some(span) = packages::span(line, col) {
-            return span;
-        }
-        // A param's token: its default, where its component declares it.
-        if (crate::params::LINE..SYNTHETIC).contains(&line) {
-            let at = (line - crate::params::LINE) as usize;
-            if let Some(span) = PARAMS.with(|p| p.borrow().get(at).map(|p| p.param.default_span)) {
-                return span;
-            }
-        }
-        match origin {
-            Origin::Inline(spans) => spans
-                .get(line.saturating_sub(1) as usize)
-                .copied()
-                .unwrap_or_default(),
-            Origin::File(source_id) => Span::at(line, col, col, *source_id),
-        }
+        token_span_in(&self.cx.package_sources, &self.cx.params, origin, line, col)
     }
 
     /// The crate's refusal, where it was written: an inline entry, a
@@ -496,14 +483,16 @@ impl Lowerer<'_> {
         origin: &Origin,
         synthetic: &[scan::Synthetic],
     ) {
-        let param = (crate::params::LINE..SYNTHETIC).contains(&d.line).then(|| {
-            PARAMS.with(|p| {
-                p.borrow()
+        let param = (crate::params::LINE..SYNTHETIC)
+            .contains(&d.line)
+            .then(|| {
+                self.cx
+                    .params
                     .get((d.line - crate::params::LINE) as usize)
                     .cloned()
             })
-        });
-        let (span, message) = if let Some(p) = param.flatten() {
+            .flatten();
+        let (span, message) = if let Some(p) = param {
             (
                 p.param.default_span,
                 format!("param `{}`: {}", p.full, d.message),
@@ -535,83 +524,57 @@ impl Lowerer<'_> {
     }
 }
 
-thread_local! {
-    /// The roles the last design lowered on this thread overrides, each
-    /// by its schema name (`AccentColor`, `placeholder`) and its token's
-    /// span: what `forma-unreachable` judges (LLP 1121 D9).
-    static ROLES: std::cell::RefCell<Vec<(String, Span)>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The app's axes while its styles are lowered, each with its values:
-    /// what a `-exact-mode` pin may name.
-    static AXES: std::cell::RefCell<Vec<(String, Vec<String>)>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The synthetic tokens the last design lowered on this thread could
-    /// have (D3), each its expression, before those that do not fold are
-    /// dropped: what the design server re-folds (LLP 1121 stage 4).
-    static CANDIDATES: std::cell::RefCell<Vec<(String, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The design's length and number tokens while its styles are lowered
-    /// (LLP 1121 D3): each name, kind and distinct values over the tuples.
-    static MEASURES: std::cell::RefCell<Vec<(String, forma::Kind, Vec<String>)>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The last design's view retention and native-param roots (D7): what
-    /// the design server closes over each proposed design.
-    static RETENTION: std::cell::RefCell<Option<forma::Retention>> = const { std::cell::RefCell::new(None) };
-    /// The design's duration and easing tokens while its styles are lowered
-    /// (D3): each name and its value, which the build writes in its place.
-    static MOTION: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The app's components' params as tokens while its styles are lowered
-    /// (D15): what a refusal names by full name, and what checks them.
-    static PARAMS: std::cell::RefCell<Vec<crate::params::ParamToken>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Every param, a bad kind's too: what a refusal names by full name.
-    static SHOWN: std::cell::RefCell<Vec<crate::params::ParamToken>> = const { std::cell::RefCell::new(Vec::new()) };
+fn token_span_in(
+    package_sources: &[u32],
+    params: &[crate::params::ParamToken],
+    origin: &Origin,
+    line: u32,
+    col: u32,
+) -> Span {
+    // A package's token: its line in its package's design (D11).
+    if let Some(span) = packages::span(package_sources, line, col) {
+        return span;
+    }
+    // A param's token: its default, where its component declares it.
+    if (crate::params::LINE..SYNTHETIC).contains(&line) {
+        let at = (line - crate::params::LINE) as usize;
+        if let Some(span) = params.get(at).map(|p| p.param.default_span) {
+            return span;
+        }
+    }
+    match origin {
+        Origin::Inline(spans) => spans
+            .get(line.saturating_sub(1) as usize)
+            .copied()
+            .unwrap_or_default(),
+        Origin::File(source_id) => Span::at(line, col, col, *source_id),
+    }
 }
 
-/// Forget the last design's roles.
-pub(crate) fn forget_roles() {
-    ROLES.with(|r| r.borrow_mut().clear());
-}
-
-/// The roles the last design overrides, each with its token's span.
-pub(crate) fn overridden_roles() -> Vec<(String, Span)> {
-    ROLES.with(|r| r.borrow().clone())
+/// The roles the design overrides, each with its token's span.
+pub(crate) fn overridden_roles(cx: &LowerCx) -> Vec<(String, Span)> {
+    cx.roles.clone()
 }
 
 /// `errors` with each param's token name written as its full name (D15):
 /// an author never reads the hash.
-pub(crate) fn shown_errors(errors: Vec<LowerError>) -> Vec<LowerError> {
-    SHOWN.with(|p| {
-        let params = p.borrow();
-        if params.is_empty() {
-            return errors;
-        }
-        errors
-            .into_iter()
-            .map(|mut e| {
-                e.message = crate::params::shown(&e.message, &params);
-                e
-            })
-            .collect()
-    })
-}
-
-/// The synthetic tokens the last build on this thread could have, folding
-/// or not, each its expression and whether a colour row writes it (then
-/// the build refuses it unfolded, where another is dropped), taken: a build
-/// that stops before its design leaves none, never an earlier build's. A
-/// value edit that changes which fold changes the plan's table, so it is a
-/// rebuild.
-pub fn synthetic_candidates() -> Vec<(String, bool)> {
-    CANDIDATES.with(|c| std::mem::take(&mut *c.borrow_mut()))
-}
-
-/// The last build's view retention and native-param roots (D7), taken:
-/// none when it stopped before its design. Close the roots over the current
-/// design with [`forma::Retention::retain_native_params`] before querying it.
-pub fn retention() -> Option<forma::Retention> {
-    RETENTION.with(|r| r.borrow_mut().take())
+pub(crate) fn shown_errors(cx: &LowerCx, errors: Vec<LowerError>) -> Vec<LowerError> {
+    if cx.shown.is_empty() {
+        return errors;
+    }
+    errors
+        .into_iter()
+        .map(|mut e| {
+            e.message = crate::params::shown(&e.message, &cx.shown);
+            e
+        })
+        .collect()
 }
 
 /// Bind `file`'s design's axes for the pins a pass checks before lowering
 /// (the lint): none for an inline `theme` or no design.
-pub(crate) fn bind_axes(file: &File) {
-    let axes = file
+pub(crate) fn bind_axes(cx: &mut LowerCx, file: &File) {
+    cx.axes = file
         .design
         .as_ref()
         .and_then(|d| forma::parse(&d.text).ok())
@@ -622,23 +585,21 @@ pub(crate) fn bind_axes(file: &File) {
                 .collect()
         })
         .unwrap_or_default();
-    AXES.with(|a| *a.borrow_mut() = axes);
 }
 
 /// `-exact-mode`'s pins (LLP 1121 D5): `axis=value`,
 /// space- or comma-separated, each axis once, every one the design's. A computed pin
 /// is the runner's to read; one it cannot is unset, as an invalid row is.
-pub(crate) fn mode_pins(a: &Attr) -> Result<(), LowerError> {
+pub(crate) fn mode_pins(cx: &LowerCx, a: &Attr) -> Result<(), LowerError> {
     let mut literals = Vec::new();
     scan::literal_leaves(&a.value, &mut literals);
     // An empty pin declares nothing: the tuple around (`StyleValue::text_unsets`).
     for (text, span) in literals.into_iter().filter(|(t, _)| !t.trim().is_empty()) {
-        AXES.with(|axes| check_pins(&text, &axes.borrow()))
-            .map_err(|message| LowerError {
-                id: "forma-mode",
-                message: format!("`-exact-mode=\"{text}\"`: {message}"),
-                span,
-            })?;
+        check_pins(&text, &cx.axes).map_err(|message| LowerError {
+            id: "forma-mode",
+            message: format!("`-exact-mode=\"{text}\"`: {message}"),
+            span,
+        })?;
     }
     Ok(())
 }
@@ -646,7 +607,7 @@ pub(crate) fn mode_pins(a: &Attr) -> Result<(), LowerError> {
 /// `setMode(axis, value)`'s literal arguments name an axis of the design
 /// and one of its values (LLP 1121 D5): an axis literal by itself, a value
 /// with its axis; a computed one is the runner's.
-pub(crate) fn set_mode_args(args: &[Expr], span: Span) -> Result<(), LowerError> {
+pub(crate) fn set_mode_args(cx: &LowerCx, args: &[Expr], span: Span) -> Result<(), LowerError> {
     let [axis, value] = args else {
         return Ok(());
     };
@@ -657,22 +618,28 @@ pub(crate) fn set_mode_args(args: &[Expr], span: Span) -> Result<(), LowerError>
         Expr::Str(v, _) => Some(v.as_str()),
         _ => None,
     };
-    let refused = AXES.with(|axes| {
-        let axes = axes.borrow();
-        let Some((_, values)) = axes.iter().find(|(name, _)| name == axis) else {
-            let known: Vec<&str> = axes.iter().map(|(n, _)| n.as_str()).collect();
-            return Some(match known.is_empty() {
-                true => format!("this app's design declares no axes, so `{axis}` is none"),
-                false => format!(
-                    "`{axis}` is no axis of this app's design ({})",
-                    known.join(", ")
+    let refused = {
+        let Some((_, values)) = cx.axes.iter().find(|(name, _)| name == axis) else {
+            let known: Vec<&str> = cx.axes.iter().map(|(n, _)| n.as_str()).collect();
+            return Err(LowerError {
+                id: "forma-mode",
+                message: format!(
+                    "`setMode`: {}",
+                    match known.is_empty() {
+                        true => format!("this app's design declares no axes, so `{axis}` is none"),
+                        false => format!(
+                            "`{axis}` is no axis of this app's design ({})",
+                            known.join(", ")
+                        ),
+                    }
                 ),
+                span,
             });
         };
         value
             .filter(|v| !values.iter().any(|x| x == v))
             .map(|v| format!("`{v}` is no value of `{axis}` ({})", values.join(" | ")))
-    });
+    };
     match refused {
         Some(message) => Err(LowerError {
             id: "forma-mode",
@@ -752,16 +719,18 @@ pub(crate) fn lint_folding(file: &File) -> Option<forma::Folding> {
 
 /// Bind default token values and the kinds and tuple values style checks read.
 pub(crate) fn lint_scope(
+    cx: &mut LowerCx,
     file: &File,
 ) -> (
     exact_kernel_style::style::theme::ThemeScope,
     Vec<(String, forma::Kind)>,
 ) {
-    lint_scope_folded(file, lint_folding(file).as_ref())
+    lint_scope_folded(cx, file, lint_folding(file).as_ref())
 }
 
 /// [`lint_scope`] of a design already folded by [`lint_folding`].
 pub(crate) fn lint_scope_folded(
+    cx: &mut LowerCx,
     file: &File,
     folding: Option<&forma::Folding>,
 ) -> (
@@ -769,9 +738,9 @@ pub(crate) fn lint_scope_folded(
     Vec<(String, forma::Kind)>,
 ) {
     let Some(folding) = folding else {
-        // No design: no measures or scale either, whatever an earlier compile bound.
-        MEASURES.with(|m| m.borrow_mut().clear());
-        crate::scale::declare(Vec::new());
+        // No design: no measures or scale either.
+        cx.measures.clear();
+        crate::scale::declare(cx, Vec::new());
         let theme = theme_decl(file);
         let entries: Vec<String> = theme
             .iter()
@@ -785,23 +754,21 @@ pub(crate) fn lint_scope_folded(
             Vec::new(),
         );
     };
-    crate::scale::declare(folding.tokens.iter().map(|t| t.name.clone()).collect());
-    MEASURES.with(|m| {
-        *m.borrow_mut() = folding
-            .tokens
-            .iter()
-            .filter(|t| t.kind != forma::Kind::Color && kind_code(t.kind).is_some())
-            .map(|t| {
-                let mut values: Vec<String> = Vec::new();
-                for v in t.values.iter().map(|v| v.css()) {
-                    if !values.contains(&v) {
-                        values.push(v);
-                    }
+    crate::scale::declare(cx, folding.tokens.iter().map(|t| t.name.clone()).collect());
+    cx.measures = folding
+        .tokens
+        .iter()
+        .filter(|t| t.kind != forma::Kind::Color && kind_code(t.kind).is_some())
+        .map(|t| {
+            let mut values: Vec<String> = Vec::new();
+            for v in t.values.iter().map(|v| v.css()) {
+                if !values.contains(&v) {
+                    values.push(v);
                 }
-                (t.name.clone(), t.kind, values)
-            })
-            .collect()
-    });
+            }
+            (t.name.clone(), t.kind, values)
+        })
+        .collect();
     let inherited = folding
         .tokens
         .iter()
@@ -929,43 +896,39 @@ pub(crate) fn stand_in_profiles(design: &mut forma::Design) {
 /// scale's length, its values every column's that draws in px.
 /// An expression over base names it leaves unset (stage 12 B2) is each
 /// column's px.
-pub(crate) fn measure_values(text: &str) -> Option<(forma::Kind, Vec<String>)> {
-    measure_written(text)
+pub(crate) fn measure_values(cx: &LowerCx, text: &str) -> Option<(forma::Kind, Vec<String>)> {
+    measure_written(cx, text)
         .map(|(kind, values)| (kind, crate::scale::expanded(kind, &values)))
-        .or_else(|| crate::scale::values(text).map(|values| (forma::Kind::Length, values)))
+        .or_else(|| crate::scale::values(cx, text).map(|values| (forma::Kind::Length, values)))
 }
 
 /// The design's length or number token `text` names: its kind and its
 /// distinct values over the app's tuples, as the plan carries them.
-pub(crate) fn measure_written(text: &str) -> Option<(forma::Kind, Vec<String>)> {
-    MEASURES.with(|m| {
-        m.borrow()
-            .iter()
-            .find(|(name, ..)| name == text.trim())
-            .map(|(_, kind, values)| (*kind, values.clone()))
-    })
+pub(crate) fn measure_written(cx: &LowerCx, text: &str) -> Option<(forma::Kind, Vec<String>)> {
+    cx.measures
+        .iter()
+        .find(|(name, ..)| name == text.trim())
+        .map(|(_, kind, values)| (*kind, values.clone()))
 }
 
 /// The design's length or number token `text` names, while its styles are
 /// lowered: its kind.
-pub(crate) fn measure_named(text: &str) -> Option<forma::Kind> {
-    measure_values(text).map(|(kind, _)| kind)
+pub(crate) fn measure_named(cx: &LowerCx, text: &str) -> Option<forma::Kind> {
+    measure_values(cx, text).map(|(kind, _)| kind)
 }
 
 /// Whether the design has a number token (a computed string may name one
 /// in a number row, LLP 1121 D7).
-pub(crate) fn number_tokens() -> bool {
-    MEASURES.with(|m| {
-        m.borrow()
-            .iter()
-            .any(|(_, kind, _)| *kind == forma::Kind::Number)
-    })
+pub(crate) fn number_tokens(cx: &LowerCx) -> bool {
+    cx.measures
+        .iter()
+        .any(|(_, kind, _)| *kind == forma::Kind::Number)
 }
 
 /// The design's motion tokens while its styles are lowered, by name and
 /// value ([`crate::motion`] writes them in).
-pub(crate) fn motion_tokens() -> Vec<(String, String)> {
-    MOTION.with(|m| m.borrow().clone())
+pub(crate) fn motion_tokens(cx: &LowerCx) -> &[(String, String)] {
+    &cx.motion
 }
 
 /// What a value may be, through `?:`, `match` and `let` (a `let`'s name
@@ -1005,10 +968,10 @@ pub(crate) fn leaves<'e>(
 
 /// Whether every string a value may be, through `?:`, `match` and `let`,
 /// names a length or number token, and one does (LLP 1121 D3).
-pub(crate) fn names_measures(v: &Expr) -> bool {
+pub(crate) fn names_measures(cx: &LowerCx, v: &Expr) -> bool {
     let mut out = Vec::new();
     leaves(v, &mut Vec::new(), &mut out);
-    let named = |e: &&Expr| matches!(e, Expr::Str(text, _) if measure_named(text).is_some());
+    let named = |e: &&Expr| matches!(e, Expr::Str(text, _) if measure_named(cx, text).is_some());
     out.iter().any(named)
         && out
             .iter()
@@ -1022,6 +985,7 @@ pub(crate) fn names_measures(v: &Expr) -> bool {
 /// since only colours re-select at a mode boundary. The kernel then reads
 /// the token's value as the row's (a text style only as a font size, …).
 pub(crate) fn measure_row(
+    cx: &LowerCx,
     a: &Attr,
     rows: &[exact_kernel_style::StyleId],
     string: bool,
@@ -1038,13 +1002,12 @@ pub(crate) fn measure_row(
             .iter()
             .any(|e| !matches!(e, Expr::Str(..) | Expr::Number(..)));
     if computed && rows.iter().all(|r| theme::admits(theme::Kind::Number, *r)) {
-        let numbers: Vec<(String, Vec<String>)> = MEASURES.with(|m| {
-            m.borrow()
-                .iter()
-                .filter(|(_, kind, _)| *kind == forma::Kind::Number)
-                .map(|(name, _, values)| (name.clone(), values.clone()))
-                .collect()
-        });
+        let numbers: Vec<(String, Vec<String>)> = cx
+            .measures
+            .iter()
+            .filter(|(_, kind, _)| *kind == forma::Kind::Number)
+            .map(|(name, _, values)| (name.clone(), values.clone()))
+            .collect();
         for (name, values) in numbers {
             for value in values {
                 let Ok(n) = exact_num::parse_f64(&value) else {
@@ -1075,7 +1038,7 @@ pub(crate) fn measure_row(
     for (text, span) in found {
         // A motion token is a component of a transition or animation only,
         // written in there before this check (D3).
-        if MOTION.with(|m| m.borrow().iter().any(|(name, _)| name == text.trim())) {
+        if cx.motion.iter().any(|(name, _)| name == text.trim()) {
             return Err(LowerError {
                 id: "forma-kind",
                 message: format!("`{}=\"{}\"`: `{}` is a motion token, a component of a `transition` or `animation` value (`transition=\"opacity {} ease\"`)", a.name, text.trim(), text.trim(), text.trim()),
@@ -1084,7 +1047,9 @@ pub(crate) fn measure_row(
         }
         // A type token is `font`'s, a family `font-family`'s (stage 6 C),
         // each lowered there before this check.
-        if let Some((kind @ (forma::Kind::Type | forma::Kind::Family), _)) = measure_values(text) {
+        if let Some((kind @ (forma::Kind::Type | forma::Kind::Family), _)) =
+            measure_values(cx, text)
+        {
             let row = if kind == forma::Kind::Type {
                 "font"
             } else {
@@ -1103,7 +1068,7 @@ pub(crate) fn measure_row(
                 span,
             });
         }
-        let Some((kind, values)) = measure_values(text) else {
+        let Some((kind, values)) = measure_values(cx, text) else {
             continue;
         };
         let text = text.trim();
@@ -1133,7 +1098,7 @@ pub(crate) fn measure_row(
                         .rsplit_once(": ")
                         .map_or(e.message.as_str(), |(_, why)| why);
                     // An expression over base names: the column it fails in.
-                    let place = measure_written(text)
+                    let place = measure_written(cx, text)
                         .and_then(|(_, written)| crate::scale::place(kind, &written, value))
                         .unwrap_or_else(|| "in some app mode".into());
                     return refuse("forma-kind", format!("`{}=\"{text}\"`: `{text}` is the {kind_name} `{value}` {place}, which `{}` does not take: {why}", a.name, a.name));
@@ -1141,7 +1106,7 @@ pub(crate) fn measure_row(
             }
             // By its tuples: a base, or an expression over one, varies by
             // column, never by an app axis.
-            if measure_written(text).is_some_and(|(_, written)| written.len() > 1)
+            if measure_written(cx, text).is_some_and(|(_, written)| written.len() > 1)
                 && rows.iter().any(|r| r.inherited())
             {
                 return refuse("forma-inherited-axis", format!("`{}=\"{text}\"`: `{text}` varies by an app axis, and `{}` is inherited: only a colour is chosen again at a mode boundary, so an inherited row names a token with one value (LLP 1121 D7)", a.name, a.name));
@@ -1180,6 +1145,7 @@ pub(crate) fn measure_row(
 /// literal the kernel refused, while a theme is bound: a name no token has,
 /// in a colour row; a token's name in a row that takes no colour.
 pub(crate) fn token_error(
+    cx: &LowerCx,
     a: &Attr,
     rows: &[exact_kernel_style::StyleId],
     e: LowerError,
@@ -1209,7 +1175,7 @@ pub(crate) fn token_error(
             .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     // A word among others: a shadow's, a border's, a gradient's (stage 12 B3).
     if e.id == "lower-attr-value" && !name_like {
-        if let Some(e) = scan::literal_word(&a.name, text, rows, span) {
+        if let Some(e) = scan::literal_word(cx, &a.name, text, rows, span) {
             return e;
         }
     }
@@ -1218,7 +1184,7 @@ pub(crate) fn token_error(
     }
     // A length token whose form the row does not take (a text style is a
     // font size only, a hairline no font's): the kernel's reason.
-    if let Some(kind) = measure_named(text) {
+    if let Some(kind) = measure_named(cx, text) {
         let value = exact_kernel_style::style::theme::declared(text).unwrap_or_default();
         let why = e
             .message

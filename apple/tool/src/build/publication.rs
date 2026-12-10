@@ -116,7 +116,19 @@ impl Publication {
         source: &Path,
         input: Option<BuildInput>,
     ) -> Result<Self> {
-        prebuilt::stamp_with(
+        self.replace_in(None, session, out, source, input)
+    }
+
+    pub fn replace_in(
+        &self,
+        compile_session: Option<&mut contract::CompileSession>,
+        session: &str,
+        out: &Path,
+        source: &Path,
+        input: Option<BuildInput>,
+    ) -> Result<Self> {
+        prebuilt::stamp_with_session(
+            compile_session,
             session,
             || Output::claim(out),
             source,

@@ -44,7 +44,8 @@ pub fn compile_path_ported_for_target(
     path: &Path,
     target: &str,
 ) -> Result<PortCompiled, Vec<CompileError>> {
-    ported(path, CaptureSites::from(true), Some(target))
+    let mut cx = crate::cx::CompileCx::empty();
+    ported_in(&mut cx, path, CaptureSites::from(true), Some(target))
 }
 
 impl PortCompiled {
@@ -52,17 +53,19 @@ impl PortCompiled {
     /// caller that builds passes [`compile_path_ported`]'s capture.
     #[doc(hidden)]
     pub fn captured(path: &Path, capture: CaptureSites) -> Result<Self, CompileError> {
-        ported(path, capture, None).map_err(first)
+        let mut cx = crate::cx::CompileCx::empty();
+        ported_in(&mut cx, path, capture, None).map_err(first)
     }
 }
 
-fn ported(
+pub(crate) fn ported_in(
+    cx: &mut crate::cx::CompileCx<'_>,
     path: &Path,
     capture: CaptureSites,
     target: Option<&str>,
 ) -> Result<PortCompiled, Vec<CompileError>> {
     let (lowered, map) =
-        lowered::compile_publication(path, None, capture, true, target, None, None)?;
+        lowered::compile_publication_in(cx, path, None, capture, true, target, None, None)?;
     let map = map.expect("a mapped compile has a map");
     Ok(match lowered {
         contract_lower::LoweredPlan::Ordinary(plan) => PortCompiled::Ordinary(plan, map),
@@ -75,6 +78,15 @@ fn ported(
             })
         }
     })
+}
+
+fn ported(
+    path: &Path,
+    capture: CaptureSites,
+    target: Option<&str>,
+) -> Result<PortCompiled, Vec<CompileError>> {
+    let mut cx = crate::cx::CompileCx::empty();
+    ported_in(&mut cx, path, capture, target)
 }
 
 /// Compile `path`, an app's `app.contract` that declares an origin collection, as

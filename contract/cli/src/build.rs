@@ -188,10 +188,11 @@ fn parent(path: &Path) -> &Path {
 fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
     let (input, json) = (options.input, options.json);
     let dir = parent(Path::new(input));
+    let session = contract::CompileSession::new();
     let (manifest, entries) =
         match contract::snapshot::compile_entries_for_build(dir, kind, options.target) {
             Ok((manifest, Ok(entries))) => (manifest, entries),
-            Ok((_, Err(errors))) => return report_all(&errors, &[], json, 1),
+            Ok((_, Err(errors))) => return report_all(&session, &errors, &[], json, 1),
             Err(errors) => return report_preflight(&errors, json),
         };
     let Some(entry) = entries.get(kind) else {
@@ -224,14 +225,14 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
         return report(&error, json, 1);
     }
     if json {
-        return report_all(&[], &warnings, true, 0);
+        return report_all(&session, &[], &warnings, true, 0);
     }
     println!(
         "{input}: entry {kind}, {} nodes, {} bytes",
         entry.plan.nodes.len(),
         bytes.len()
     );
-    print_warnings(&warnings);
+    print_warnings(&session, &warnings);
     ExitCode::SUCCESS
 }
 
@@ -247,12 +248,14 @@ fn error(id: &str, message: String, file: Option<&str>) -> contract::CompileErro
 }
 
 fn report(error: &contract::CompileError, json: bool, code: u8) -> ExitCode {
-    report_all(std::slice::from_ref(error), &[], json, code)
+    let session = contract::CompileSession::new();
+    report_all(&session, std::slice::from_ref(error), &[], json, code)
 }
 
 /// Every diagnostic, the refusals and then the warnings (LLP 1116 D6): one
 /// JSON array, or each on its own lines.
 fn report_all(
+    session: &contract::CompileSession,
     errors: &[contract::CompileError],
     warnings: &[contract::CompileError],
     json: bool,
@@ -263,9 +266,9 @@ fn report_all(
         println!("[{}]", all.join(","));
     } else {
         for error in errors {
-            eprintln!("{error}{}", contract::excerpt(error));
+            eprintln!("{error}{}", session.excerpt(error));
         }
-        print_warnings(warnings);
+        print_warnings(session, warnings);
     }
     ExitCode::from(code)
 }
@@ -274,7 +277,7 @@ fn report_all(
 /// with the SF Symbols only the web draws blank in one line
 /// (`contract::web_only_line`), and the literal colours that stay one in
 /// dark mode in one line past one (`warning_rank::one_scheme_line`).
-fn print_warnings(warnings: &[contract::CompileError]) {
+fn print_warnings(session: &contract::CompileSession, warnings: &[contract::CompileError]) {
     use contract_lower::warning_rank::{one_scheme_close, one_scheme_line, one_scheme_site};
     let (web, rest): (Vec<_>, Vec<_>) = warnings.iter().partition(|w| contract::web_only(w));
     let sites: Vec<String> = rest
@@ -294,12 +297,12 @@ fn print_warnings(warnings: &[contract::CompileError]) {
                 || one_scheme_close(&warning.id, &warning.message)
         }) {
             if !said {
-                eprintln!("{line}{}", contract::excerpt(warning));
+                eprintln!("{line}{}", session.excerpt(warning));
                 said = true;
             }
             continue;
         }
-        eprintln!("{warning}{}", contract::excerpt(warning));
+        eprintln!("{warning}{}", session.excerpt(warning));
     }
     if let Some(first) = web.first() {
         eprintln!("{}", contract::web_only_line(&first.to_string(), web.len()));
@@ -334,8 +337,9 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         }
         return build_entry(&options, kind, output);
     }
+    let mut session = contract::CompileSession::new();
     if !options.stdin {
-        return build(&options);
+        return build(&mut session, &options);
     }
     let mut text = String::new();
     if let Err(cause) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut text) {
@@ -347,10 +351,11 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         );
     }
     let held = options.stdin_as.unwrap_or(options.input);
-    contract::with_contract_texts(vec![(held.into(), text)], || build(&options))
+    session.set_contract_overlay(held, text);
+    build(&mut session, &options)
 }
 
-fn build(options: &Options) -> ExitCode {
+fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode {
     let &Options {
         input,
         output,
@@ -363,7 +368,7 @@ fn build(options: &Options) -> ExitCode {
     } = options;
     // A game's surface arguments are checked apart: against a declaration older than the
     // game's Rust they are warnings, never hiding the compile's own refusals.
-    let advised = match contract::compile_path_for_build(Path::new(input), profile, target) {
+    let advised = match session.compile_path_for_build(Path::new(input), profile, target) {
         Ok(advised) => advised,
         Err(errors) => return report_preflight(&errors, json),
     };
@@ -411,7 +416,7 @@ fn build(options: &Options) -> ExitCode {
         warnings.clear();
     }
     let (plan, map) = match compiled {
-        Ok(_) if !refused.is_empty() => return report_all(&refused, &warnings, json, 1),
+        Ok(_) if !refused.is_empty() => return report_all(session, &refused, &warnings, json, 1),
         Ok(compiled) => compiled,
         Err(mut errors) => {
             errors.extend(refused);
@@ -421,13 +426,13 @@ fn build(options: &Options) -> ExitCode {
             {
                 errors = contract::cap_diagnostics(errors);
             }
-            return report_all(&errors, &warnings, json, 1);
+            return report_all(session, &errors, &warnings, json, 1);
         }
     };
     if let Some(errors) = target.and_then(|target| {
         contract::check_plan_target(&plan, target, map.as_ref(), Path::new(input)).err()
     }) {
-        return report_all(&errors, &warnings, json, 1);
+        return report_all(session, &errors, &warnings, json, 1);
     }
     // When app.ts exists beside the contract, type-check, bundle, and admit it
     // before touching declarations, the plan, or any bundle output (LLP 1207 D3).
@@ -450,7 +455,7 @@ fn build(options: &Options) -> ExitCode {
         let source_plan = declarations.widget_sources.as_ref().unwrap_or(&plan);
         match ts::build(options, source_plan, &module, &declarations.text) {
             Ok(built) => Some(built),
-            Err(refusal) => return report_all(&[refusal], &warnings, json, 1),
+            Err(refusal) => return report_all(session, &[refusal], &warnings, json, 1),
         }
     } else {
         None
@@ -512,7 +517,7 @@ fn build(options: &Options) -> ExitCode {
     if json {
         // A complete JSON value even on success, the warnings its only
         // entries; no prose on either stream.
-        return report_all(&[], &warnings, true, 0);
+        return report_all(session, &[], &warnings, true, 0);
     } else {
         println!(
             "{input}: {} slots, {} derives, {} resources, {} actions, {} nodes, {} regions, {} bytes",
@@ -554,7 +559,7 @@ fn build(options: &Options) -> ExitCode {
                 );
             }
         }
-        print_warnings(&warnings);
+        print_warnings(session, &warnings);
     }
     ExitCode::SUCCESS
 }

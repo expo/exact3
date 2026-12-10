@@ -14,6 +14,7 @@ use std::path::Path;
 pub(crate) type Loaded = Result<(File, Sources), Vec<CompileError>>;
 
 pub(crate) fn load_admitted(
+    cx: &mut crate::cx::CompileCx<'_>,
     path: &Path,
     source: &EntrySource,
     source_root: &Path,
@@ -26,7 +27,7 @@ pub(crate) fn load_admitted(
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
     let EntrySource { key, text } = source;
-    let mut loader = Loader::new(source_root, path, path.to_path_buf(), text, key);
+    let mut loader = Loader::new(cx, source_root, path, path.to_path_buf(), text, key);
     loader.sources.admission_root = crate::module_targets::relative_source_root(app, source_root)
         .ok_or_else(|| {
         vec![source_diagnostic(
@@ -61,7 +62,7 @@ fn has_manifest_refusal(diagnostics: &[PreflightDiagnostic]) -> bool {
         .any(|issue| !issue.pointer.is_empty() || issue.code.starts_with("manifest-"))
 }
 
-fn finish_admission(mut loader: Loader<'_>, path: &Path, refused: &mut Refused) -> Loaded {
+fn finish_admission(mut loader: Loader<'_, '_>, path: &Path, refused: &mut Refused) -> Loaded {
     let edge_errors = std::mem::take(&mut loader.edge_errors);
     *refused = std::mem::take(&mut loader.refused);
     if !edge_errors.is_empty() {
@@ -104,7 +105,8 @@ pub(crate) fn preflight_saved(
     carried_watch: bool,
 ) -> Result<Manifest, Vec<PreflightDiagnostic>> {
     let entry = root.join("app.contract");
-    let mut loader = Loader::new(root, &entry, entry.clone(), "", &entry);
+    let mut cx = crate::cx::CompileCx::empty();
+    let mut loader = Loader::new(&mut cx, root, &entry, entry.clone(), "", &entry);
     let diagnostics = loader.admit_document(
         root,
         &entry,
@@ -158,7 +160,7 @@ fn with_admitted_entry<T>(
     app: &Path,
     target: Option<&str>,
     snapshot: Option<(Option<&str>, Option<&Manifest>)>,
-    accepted: impl FnOnce(Loader<'_>) -> T,
+    accepted: impl FnOnce(Loader<'_, '_>) -> T,
 ) -> Result<T, Vec<PreflightDiagnostic>> {
     let root = app.canonicalize().map_err(|error| {
         vec![source_diagnostic(
@@ -189,7 +191,8 @@ fn with_admitted_entry<T>(
         _ => "app.contract",
     };
     let entry = app.join(selected);
-    let (source, read_error) = match read_entry_source(&root, &entry) {
+    let mut cx = crate::cx::CompileCx::empty();
+    let (source, read_error) = match read_entry_source(&mut cx, &root, &entry) {
         Ok(source) => (source, None),
         Err(error) => (
             EntrySource {
@@ -200,7 +203,7 @@ fn with_admitted_entry<T>(
         ),
     };
     let EntrySource { key, text } = source;
-    let mut loader = Loader::new(&root, &entry, entry.clone(), &text, &key);
+    let mut loader = Loader::new(&mut cx, &root, &entry, entry.clone(), &text, &key);
     let src = read_error.is_none().then_some(text.as_str());
     loader.edge_errors.extend(read_error);
     let diagnostics = loader.admit_document(
@@ -225,7 +228,7 @@ fn watch_source(manifest: &Manifest) -> Option<String> {
     manifest.watch().ok().flatten().map(|watch| watch.source)
 }
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     fn admit_document(
         &mut self,
         app_root: &Path,
@@ -291,7 +294,7 @@ impl Loader<'_> {
             let (primary, names) = roots(key);
             self.load_for_admission(key, src, primary, &names, data_module)
         });
-        let mut entries = Vec::new();
+        let mut other_results = Vec::new();
         let mut roster_complete = self.complete();
         let mut entry_paths = BTreeSet::new();
         if src.is_some() && watch_key.as_deref() == Some(key) {
@@ -304,29 +307,107 @@ impl Loader<'_> {
             if other_key == admitted {
                 continue;
             }
-            match read_entry_source(app_root, &entry) {
+            match read_entry_source(self.cx, app_root, &entry) {
                 Ok(EntrySource {
                     key: other_key,
                     text: src,
                 }) => {
                     let (primary, names) = roots(&other_key);
-                    let mut loader = Loader::new(app_root, &entry, entry.clone(), &src, &other_key);
-                    std::mem::swap(&mut loader.declaration_files, &mut self.declaration_files);
-                    let boundary = loader
-                        .declaration_files
-                        .boundary
-                        .replace(app_root.to_path_buf());
-                    let calls = loader.load_for_admission(
-                        &other_key,
-                        &src,
-                        primary,
-                        &names,
-                        Some(&app_root.join("app.ts")),
-                    );
-                    loader.declaration_files.boundary = boundary;
-                    std::mem::swap(&mut loader.declaration_files, &mut self.declaration_files);
-                    roster_complete &= loader.complete();
-                    entries.push((loader, calls));
+                    let mut decl_files = std::mem::take(&mut self.declaration_files);
+                    let (
+                        pkgs,
+                        providers,
+                        admitted_watch,
+                        edge_errors,
+                        refused_errors,
+                        decl_diags,
+                        complete,
+                    ) = {
+                        let mut loader =
+                            Loader::new(self.cx, app_root, &entry, entry.clone(), &src, &other_key);
+                        std::mem::swap(&mut loader.declaration_files, &mut decl_files);
+                        let boundary = loader
+                            .declaration_files
+                            .boundary
+                            .replace(app_root.to_path_buf());
+                        let calls = loader.load_for_admission(
+                            &other_key,
+                            &src,
+                            primary,
+                            &names,
+                            Some(&app_root.join("app.ts")),
+                        );
+                        let complete = loader.complete();
+                        let borrowed_pkgs = loader.packages(&calls);
+                        let providers = crate::module_targets::source_web_providers(
+                            app_root,
+                            &manifest,
+                            &loader.sources,
+                            borrowed_pkgs.iter().map(|(index, _)| *index),
+                        );
+                        let pkgs: Vec<(
+                            usize,
+                            String,
+                            BTreeSet<String>,
+                            Option<crate::preflight::PackageRequirements>,
+                        )> = borrowed_pkgs
+                            .iter()
+                            .map(|(idx, p)| {
+                                (
+                                    *idx,
+                                    p.name.to_owned(),
+                                    p.operations.iter().map(|s| (*s).to_owned()).collect(),
+                                    p.metadata.cloned(),
+                                )
+                            })
+                            .collect();
+                        let admitted_watch = if capture_watch
+                            && watch_path.as_ref() == Some(&loader.root_given)
+                            && complete
+                        {
+                            loader.sources.package_admission =
+                                loader.package_records(&borrowed_pkgs, &providers);
+                            loader.sources.admission_importer = loader.sources.paths[0]
+                                .canonicalize()
+                                .ok()
+                                .and_then(|path| {
+                                    path.parent()?
+                                        .strip_prefix(app_root)
+                                        .ok()
+                                        .map(Path::to_path_buf)
+                                })
+                                .unwrap_or_default();
+                            loader.sources.manifest = Some(manifest.clone());
+                            let path = loader.root_given.clone();
+                            let loaded = loader.finish(&path, Ok(()));
+                            let refused = std::mem::take(&mut loader.refused);
+                            Some(Box::new(
+                                refused.join(loaded).map(|file| (file, loader.sources)),
+                            ))
+                        } else {
+                            None
+                        };
+                        loader.declaration_files.boundary = boundary;
+                        std::mem::swap(&mut loader.declaration_files, &mut decl_files);
+                        (
+                            pkgs,
+                            providers,
+                            admitted_watch,
+                            loader.edge_errors,
+                            loader.refused.errors,
+                            loader.declaration_diagnostics,
+                            complete,
+                        )
+                    };
+                    self.declaration_files = decl_files;
+                    roster_complete &= complete;
+                    if let Some(watch_loaded) = admitted_watch {
+                        self.sources.admitted_watch = Some(watch_loaded);
+                    }
+                    self.edge_errors.extend(edge_errors);
+                    self.edge_errors.extend(refused_errors);
+                    self.declaration_diagnostics.extend(decl_diags);
+                    other_results.push((pkgs, providers));
                 }
                 Err(mut error) => {
                     roster_complete = false;
@@ -338,23 +419,29 @@ impl Loader<'_> {
         let own = self.packages(&calls);
         // Each loaded interface's web provider is selected once: admission
         // checks its requirements and the package record keeps the same one.
-        let web_providers = |sources: &Sources, packages: &[(usize, PackageUse<'_>)]| {
-            crate::module_targets::source_web_providers(
-                app_root,
-                &manifest,
-                sources,
-                packages.iter().map(|(index, _)| *index),
-            )
-        };
-        let own_providers = web_providers(&self.sources, &own);
+        let own_providers = crate::module_targets::source_web_providers(
+            app_root,
+            &manifest,
+            &self.sources,
+            own.iter().map(|(index, _)| *index),
+        );
         let admission = self.package_records(&own, &own_providers);
-        let others: Vec<_> = entries
+        let others: Vec<Vec<(usize, PackageUse<'_>)>> = other_results
             .iter()
-            .map(|(loader, calls)| (loader, loader.packages(calls)))
-            .collect();
-        let other_providers: Vec<_> = others
-            .iter()
-            .map(|(loader, packages)| web_providers(&loader.sources, packages))
+            .map(|(pkgs, _)| {
+                pkgs.iter()
+                    .map(|(idx, name, ops, meta)| {
+                        (
+                            *idx,
+                            PackageUse {
+                                name: name.as_str(),
+                                metadata: meta.as_ref(),
+                                operations: ops.iter().map(String::as_str).collect(),
+                            },
+                        )
+                    })
+                    .collect()
+            })
             .collect();
         // The provider's requirements apply to what the interface reaches
         // wherever web is among the targets the requirements are checked for.
@@ -364,8 +451,7 @@ impl Loader<'_> {
             .chain(
                 others
                     .iter()
-                    .map(|(_, packages)| packages)
-                    .zip(&other_providers),
+                    .zip(other_results.iter().map(|(_, provs)| provs)),
             )
             .filter(|_| web)
             .flat_map(|(packages, selected)| {
@@ -378,7 +464,7 @@ impl Loader<'_> {
             .collect();
         let mut selected: Vec<_> = own
             .into_iter()
-            .chain(others.into_iter().flat_map(|(_, packages)| packages))
+            .chain(others.iter().flat_map(|packages| packages.iter().cloned()))
             .map(|(_, package)| package)
             .collect();
         for (name, operations, provider) in &providers {
@@ -409,41 +495,6 @@ impl Loader<'_> {
             saved,
             roster_complete,
         );
-        for ((mut loader, calls), providers) in entries.into_iter().zip(other_providers) {
-            if capture_watch && watch_path.as_ref() == Some(&loader.root_given) && loader.complete()
-            {
-                loader.sources.package_admission =
-                    loader.package_records(&loader.packages(&calls), &providers);
-                loader.sources.admission_importer = loader.sources.paths[0]
-                    .canonicalize()
-                    .ok()
-                    .and_then(|path| {
-                        path.parent()?
-                            .strip_prefix(app_root)
-                            .ok()
-                            .map(Path::to_path_buf)
-                    })
-                    .unwrap_or_default();
-                loader.sources.manifest = Some(manifest.clone());
-                let path = loader.root_given.clone();
-                std::mem::swap(&mut loader.declaration_files, &mut self.declaration_files);
-                let boundary = loader
-                    .declaration_files
-                    .boundary
-                    .replace(app_root.to_path_buf());
-                // Finish the already loaded watch while the same declarations are held.
-                let loaded = loader.finish(&path, Ok(()));
-                loader.declaration_files.boundary = boundary;
-                std::mem::swap(&mut loader.declaration_files, &mut self.declaration_files);
-                let refused = std::mem::take(&mut loader.refused);
-                let loaded = refused.join(loaded).map(|file| (file, loader.sources));
-                self.sources.admitted_watch = Some(Box::new(loaded));
-            }
-            self.edge_errors.extend(loader.edge_errors);
-            self.edge_errors.extend(loader.refused.errors);
-            self.declaration_diagnostics
-                .extend(loader.declaration_diagnostics);
-        }
         issues.diagnostics.append(&mut self.declaration_diagnostics);
         issues.diagnostics.extend(
             self.refused
@@ -825,7 +876,8 @@ mod tests {
             }
             source.push_str(&hello);
             let start = Instant::now();
-            let mut loader = Loader::new(&root, &path, path.clone(), &source, &path);
+            let mut cx = crate::cx::CompileCx::empty();
+            let mut loader = Loader::new(&mut cx, &root, &path, path.clone(), &source, &path);
             assert_eq!(
                 loader
                     .admit_document(

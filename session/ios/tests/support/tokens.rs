@@ -157,15 +157,21 @@ fn token_product_round_trip_and_three_seeds() {
             }
             // Rebuild independently and replay exactly the journal taken before the edit.
             let source = root.join(&name).join("source/app.contract");
-            let product = contract::with_design_text(
-                &source.with_extension("forma"),
-                host.design.clone().unwrap(),
-                || {
-                    host.publication()
-                        .replace(&name, &root.join("comparison"), &source, None)
-                },
-            )
-            .unwrap();
+            let mut compile_session = contract::CompileSession::new();
+            compile_session.set_design_overlay(Some((
+                source.with_extension("forma"),
+                host.design.clone().unwrap().into(),
+            )));
+            let product = host
+                .publication()
+                .replace_in(
+                    Some(&mut compile_session),
+                    &name,
+                    &root.join("comparison"),
+                    &source,
+                    None,
+                )
+                .unwrap();
             let mut journal = host.journal.clone();
             journal.pop(); // The completion proved above follows the comparison checkpoint.
             host.restart(Some(product)).unwrap();

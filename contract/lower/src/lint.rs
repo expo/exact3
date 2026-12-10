@@ -482,7 +482,7 @@ impl<'a> Substituted<'a> {
 /// tokens are judged across the arms, as lowering judges them
 /// (`type_tokens`), with what a lint does not know left out: declared fonts
 /// and the node's children.
-fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
+fn shorthand(cx: &crate::cx::LowerCx, a: &Attr, names: &Substituted) -> Result<(), LowerError> {
     let mut budget = DERIVE_READS;
     let Some(value) = known_arms(&a.value, names, &mut budget) else {
         return Ok(());
@@ -490,6 +490,7 @@ fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
     let a = Attr { value, ..a.clone() };
     if a.name == "font"
         && crate::type_tokens::tokens_named(
+            cx,
             &a,
             exact_forma::Kind::Type,
             &[],
@@ -572,7 +573,15 @@ fn known_arms(v: &Expr, names: &Substituted, budget: &mut usize) -> Option<Expr>
 /// rows. The driver runs this when an earlier pass refused, so a misspelled
 /// tag or a bad colour is reported in the same run as a type error.
 pub fn lint(file: &File) -> Vec<LowerError> {
-    lint_components(file, |_| true)
+    lint_components(file, None, |_| true)
+}
+
+/// [`lint`] with the app's declared package views so view props are not reported as unknown.
+pub fn lint_with_views(
+    file: &File,
+    views: &std::collections::BTreeMap<String, crate::DeclaredView>,
+) -> Vec<LowerError> {
+    lint_components(file, Some(views), |_| true)
 }
 
 /// A bad literal value (`color="notacolor"`) in a component of the root's
@@ -580,6 +589,14 @@ pub fn lint(file: &File) -> Vec<LowerError> {
 /// from the root, so without this it built clean and was refused only at the
 /// component's first use, far from the edit.
 pub fn lint_unused(file: &File) -> Vec<LowerError> {
+    lint_unused_with_views(file, None)
+}
+
+/// [`lint_unused`] with optional declared package views.
+pub fn lint_unused_with_views(
+    file: &File,
+    views: Option<&std::collections::BTreeMap<String, crate::DeclaredView>>,
+) -> Vec<LowerError> {
     let Some(root) = file.components.first() else {
         return Vec::new();
     };
@@ -651,17 +668,26 @@ pub fn lint_unused(file: &File) -> Vec<LowerError> {
     if spans.is_empty() {
         return Vec::new();
     }
-    let mut errors = lint_components(file, unused);
+    let mut errors = lint_components(file, views, unused);
     errors.retain(|e| e.id == "lower-attr-value" && spans.contains(&e.span));
     errors
 }
 
-fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerError> {
+fn lint_components(
+    file: &File,
+    views: Option<&std::collections::BTreeMap<String, crate::DeclaredView>>,
+    checked: impl Fn(usize) -> bool,
+) -> Vec<LowerError> {
+    let mut cx = crate::cx::LowerCx::default();
+    if let Some(views) = views {
+        cx.declared_views = views.clone();
+    }
     // A theme's names are colours (LLP 1095 D4); the lint asks only whether a
     // row's value is one, so each stands for any.
-    crate::theme::bind_axes(file);
-    let (_theme, inherited) = crate::theme::lint_scope(file);
+    crate::theme::bind_axes(&mut cx, file);
+    let (_theme, inherited) = crate::theme::lint_scope(&mut cx, file);
     fn walk(
+        cx: &crate::cx::LowerCx,
         nodes: &[Node],
         names: &Substituted,
         inherited: &[(String, exact_forma::Kind)],
@@ -689,7 +715,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                 && a.name != "slot"
                                 && a.name != crate::row_look::ROW_LOOK
                                 && !native::leftover(tag, a)
-                                && !native::declared(tag, a)
+                                && !native::declared(cx, tag, a)
                                 && !names.imported.contains(&a.name.as_str())
                         }) {
                             if a.name == "a11y-merge" {
@@ -702,7 +728,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                 }
                                 continue;
                             }
-                            if let Some(e) = native::refused(tag, a) {
+                            if let Some(e) = native::refused(cx, tag, a) {
                                 errors.push(e);
                                 continue;
                             }
@@ -745,6 +771,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                     if rows != [StyleId::FontFamily] =>
                                 {
                                     values::check_style_value(
+                                        cx,
                                         a,
                                         rows,
                                         &Ty::Unknown,
@@ -763,6 +790,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                             let value = values::flex_component(&a.value, index)?;
                                             let part = contract_syntax::Attr { value, ..a.clone() };
                                             values::check_style_value(
+                                                cx,
                                                 &part,
                                                 &[row],
                                                 &Ty::Unknown,
@@ -772,7 +800,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                             )
                                         })
                                 }
-                                Some(tags::AttrTarget::Shorthand) => shorthand(a, names),
+                                Some(tags::AttrTarget::Shorthand) => shorthand(cx, a, names),
                                 Some(_) => Ok(()),
                             };
                             // An expression over a token is folded by the
@@ -797,14 +825,14 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                             }
                         }
                     }
-                    walk(children, names, inherited, errors);
+                    walk(cx, children, names, inherited, errors);
                 }
                 node => {
                     for (list, binds) in node.scoped_child_lists() {
                         if binds.is_empty() {
-                            walk(list, names, inherited, errors);
+                            walk(cx, list, names, inherited, errors);
                         } else {
-                            walk(list, &names.hiding(binds.iter()), inherited, errors);
+                            walk(cx, list, &names.hiding(binds.iter()), inherited, errors);
                         }
                     }
                 }
@@ -843,7 +871,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                 imported: imported.clone(),
             },
         };
-        walk(&c.view, &names, &inherited, &mut errors);
+        walk(&cx, &c.view, &names, &inherited, &mut errors);
     }
     // A component's anatomy, which no type is needed to check (LLP 1139 D2).
     for (_, c) in

@@ -98,6 +98,7 @@ impl Lowerer<'_> {
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<bool, LowerError> {
         let Some(rows) = tokens_named(
+            &self.cx,
             a,
             forma::Kind::Type,
             font,
@@ -130,6 +131,7 @@ impl Lowerer<'_> {
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<bool, LowerError> {
         if tokens_named(
+            &self.cx,
             a,
             forma::Kind::Family,
             &[],
@@ -215,6 +217,7 @@ fn bundled_faces(
 /// refused, and so is a token that varies by an app axis on a node with element children,
 /// which would inherit its rows (a pin re-selects a colour, not inherited type).
 pub(crate) fn tokens_named(
+    cx: &crate::cx::LowerCx,
     a: &Attr,
     kind: forma::Kind,
     font: &[FontUse],
@@ -226,7 +229,7 @@ pub(crate) fn tokens_named(
     let named: Vec<(String, Vec<String>, Span)> = leaves
         .iter()
         .filter_map(|e| match e {
-            Expr::Str(text, span) => crate::theme::measure_values(text)
+            Expr::Str(text, span) => crate::theme::measure_values(cx, text)
                 .filter(|(k, _)| *k == kind)
                 .map(|(_, values)| (text.trim().to_string(), values, *span)),
             _ => None,
@@ -237,7 +240,7 @@ pub(crate) fn tokens_named(
     for e in &leaves {
         if let Expr::Str(text, span) = e {
             if let Some((other @ (forma::Kind::Type | forma::Kind::Family), _)) =
-                crate::theme::measure_values(text)
+                crate::theme::measure_values(cx, text)
             {
                 if other != kind {
                     let row = if other == forma::Kind::Type {

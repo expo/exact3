@@ -93,7 +93,7 @@ impl Lowerer<'_> {
         // The props the tag's package declares, written on the tag, are the
         // module's; nothing below sees them, so a class's rows of the same
         // names stay its box's (LLP 1024 D1).
-        let split = native::split_declared(tag, attrs);
+        let split = native::split_declared(&self.cx, tag, attrs);
         let (declared, attrs) = match &split {
             Some((declared, rest)) => (declared.as_slice(), rest),
             None => (&[][..], attrs),
@@ -220,13 +220,13 @@ impl Lowerer<'_> {
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
         values::check_position_area(expanded)?;
         menus::check_invoker(tag, expanded)?;
-        crate::tips::check(expanded, *span)?;
+        crate::tips::check(&mut self.cx, expanded, *span)?;
         crate::alert_parts::check_authored(expanded)?;
         tags::check_exclusion(&t, expanded, self.parent_positioned)?;
         // @ref LLP 1121 D3 — a motion token an expansion carried in (a
         // component's prop, a sheet) is written in before the longhands
         // compose with their shorthand.
-        let timed = crate::motion::attrs(expanded, &crate::theme::motion_tokens());
+        let timed = crate::motion::attrs(expanded, crate::theme::motion_tokens(&self.cx));
         let expanded = timed.as_deref().unwrap_or(expanded);
         let composed = self.compose_animation(expanded)?;
         if shadow_part == Some(false) {
@@ -361,6 +361,7 @@ impl Lowerer<'_> {
                     grouped::ClassRows {
                         rows: &|a| self.class_rows(a),
                         without_inherited: &|a| self.without_inherited(a),
+                        cx: Some(&self.cx),
                     },
                 )?);
                 (
@@ -649,11 +650,11 @@ impl Lowerer<'_> {
             };
             // @ref LLP 1116.007 D3.1 — a symbol by another spelling is its role.
             let role = (values::prop_syntax(tag, prop) == values::PropSyntax::Symbol)
-                .then(|| crate::symbols::roles(first))
+                .then(|| crate::symbols::roles(&mut self.cx, first))
                 .flatten();
             let first = role.as_ref().unwrap_or(first);
             let (code, ty) = self.typed_code(first, scope, locals)?;
-            values::check_prop_value(tag, first, first.span(), prop, &ty)?;
+            values::check_prop_value(&self.cx, tag, first, first.span(), prop, &ty)?;
             bindings.push(prop_row(prop, code, true));
         }
         if positional.len() > 1 {
@@ -677,11 +678,11 @@ impl Lowerer<'_> {
         let own: Vec<&Attr> = attrs.iter().filter(|a| a.name != "class").collect();
         let refused: Vec<&str> = own
             .iter()
-            .filter(|a| native::refused(tag, a).is_some())
+            .filter(|a| native::refused(&self.cx, tag, a).is_some())
             .map(|a| a.name.as_str())
             .collect();
         for a in &own {
-            self.errors.extend(native::refused(tag, a));
+            self.errors.extend(native::refused(&self.cx, tag, a));
         }
         let flex = tags::flex_container(tag, expanded);
         self.element_children = !children.is_empty();

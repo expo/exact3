@@ -7,7 +7,7 @@ use super::{accessory, hidden, symbol};
 use contract_syntax::{Expr, Node};
 
 /// A row's shown parts between a leading symbol and a trailing accessory.
-fn texts(children: &[Node]) -> Vec<Node> {
+fn texts(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Vec<Node> {
     // What the kernel reads at a row's ends, or a condition between it and
     // nothing (a checkmark shown by an `if`).
     fn either(node: &Node, part: &dyn Fn(&Node) -> bool) -> bool {
@@ -20,15 +20,15 @@ fn texts(children: &[Node]) -> Vec<Node> {
             other => part(other),
         }
     }
-    let leading = |n: &Node| symbol(n).is_some_and(|s| accessory(s).is_none());
+    let leading = |n: &Node| symbol(cx, n).is_some_and(|s| accessory(s).is_none());
     let trailing = |n: &Node| match n {
         Node::Element { tag, children, .. } => match tag.as_str() {
-            "image" => symbol(n).is_some_and(|s| accessory(s).is_some()),
+            "image" => symbol(cx, n).is_some_and(|s| accessory(s).is_some()),
             // A checkbox or switch, as the kernel's toggle is.
             "input" => matches!(n, Node::Element { attrs, .. }
                 if attrs.iter().any(|a| a.name == "type" && matches!(&a.value, Expr::Str(v, _) if v.eq_ignore_ascii_case("checkbox")))),
             "button" => {
-                matches!(children.as_slice(), [only] if symbol(only).is_some_and(|s| s == "info.circle" || s == "info.circle.fill"))
+                matches!(children.as_slice(), [only] if symbol(cx, only).is_some_and(|s| s == "info.circle" || s == "info.circle.fill"))
             }
             _ => false,
         },
@@ -52,16 +52,16 @@ pub(super) fn lines(nodes: &[Node]) -> bool {
 
 /// Whether a row's parts are one `column` of one or two texts between its
 /// ends: the subtitle cell. A `column` in any other row is the author's.
-pub(super) fn text_stack(children: &[Node]) -> bool {
-    matches!(texts(children).as_slice(), [Node::Element { tag, children, .. }]
+pub(super) fn text_stack(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bool {
+    matches!(texts(cx, children).as_slice(), [Node::Element { tag, children, .. }]
         if tag == "column" && lines(children))
 }
 
 /// Whether a row's parts are the standard cell's, whose texts the
 /// platform's list draws: a title, a title and its value, or the subtitle
 /// cell.
-pub(super) fn standard(children: &[Node]) -> bool {
-    lines(&texts(children)) || text_stack(children)
+pub(super) fn standard(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bool {
+    lines(&texts(cx, children)) || text_stack(cx, children)
 }
 
 /// How many texts `nodes` show, fewest and most, an `if` or a `match`

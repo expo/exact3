@@ -453,20 +453,20 @@ fn reused_lowering_matches_fresh_lowering_after_design_and_source_edits() {
         )
         .unwrap();
         for after in &proposals {
-            contract::with_design_text(&path, after.clone(), || {
-                let built = diagnostic(contract::compile_path(&root).map(|_| ()));
-                let first = contract::check_path_reusing(&root, &mut kept, contract::Stop::Refusal);
-                assert_eq!(
-                    diagnostic(first.first.map_or(Ok(()), Err)),
-                    built,
-                    "{after}\n{package_source}"
-                );
-                // A refusal before the view is the build's first.
-                let view = contract::check_path_reusing(&root, &mut kept, contract::Stop::View);
-                if let Some(e) = view.first {
-                    assert_eq!(diagnostic(Err(e)), built, "{after}\n{package_source}");
-                }
-            });
+            let mut session = contract::CompileSession::new();
+            session.set_design_overlay(Some((path.clone(), after.clone().into())));
+            let built = diagnostic(session.compile_path(&root).map(|_| ()));
+            let first = session.check_path_reusing(&root, &mut kept, contract::Stop::Refusal);
+            assert_eq!(
+                diagnostic(first.first.map_or(Ok(()), Err)),
+                built,
+                "{after}\n{package_source}"
+            );
+            // A refusal before the view is the build's first.
+            let view = session.check_path_reusing(&root, &mut kept, contract::Stop::View);
+            if let Some(e) = view.first {
+                assert_eq!(diagnostic(Err(e)), built, "{after}\n{package_source}");
+            }
             assert_eq!(std::fs::read_to_string(&path).unwrap(), design);
         }
     }

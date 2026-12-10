@@ -13,7 +13,11 @@ use std::path::{Path, PathBuf};
 /// `package.json`, vendored) that a relative `use` reached, as a
 /// component's identity names it (`home`).
 /// With each vendored package's `package.json` read, a build's input.
-pub(crate) fn packages(sources: &Sources) -> (Vec<Package>, Vec<PathBuf>) {
+pub(crate) fn packages(
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    sources: &Sources,
+) -> (Vec<Package>, Vec<PathBuf>) {
+    let mut policy = policy;
     let mut all = sources.packages.clone();
     let mut read = Vec::new();
     for (path, origin) in sources.paths.iter().zip(&sources.origins) {
@@ -29,8 +33,9 @@ pub(crate) fn packages(sources: &Sources) -> (Vec<Package>, Vec<PathBuf>) {
             if manifest.is_file() && !read.contains(&manifest) {
                 read.push(manifest.clone());
             }
-            let Some(json) = crate::workspace_policy::read_for_diagnostics(&manifest)
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            let Some(json) =
+                crate::workspace_policy::read_for_diagnostics(policy.as_deref_mut(), &manifest)
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             else {
                 continue;
             };
@@ -72,9 +77,13 @@ pub(super) fn origin(package: &Package) -> Origin {
 /// The origin of a file of the named package `name` at `root` that no
 /// resolution reached as a package (one vendored in the app, reached by a
 /// relative `use`): its manifest's version, read where it is.
-pub(super) fn named(name: &str, root: &Path) -> Origin {
+pub(super) fn named(
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    name: &str,
+    root: &Path,
+) -> Origin {
     let manifest = root.join("package.json");
-    let version = crate::workspace_policy::read_for_diagnostics(&manifest)
+    let version = crate::workspace_policy::read_for_diagnostics(policy, &manifest)
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|m| m["version"].as_str().map(str::to_string))
         .unwrap_or_default();
@@ -105,17 +114,18 @@ fn refusal(id: &str, path: &Path, message: String) -> CompileError {
 /// can tell their tokens apart. `bindable`: the app has code that can name
 /// a token outside its views (D7), as its own design's `bindable`.
 pub(super) fn designs(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
     sources: &mut Sources,
     bindable: bool,
 ) -> Result<Vec<contract_syntax::DesignSource>, CompileError> {
     // A vendored package's `package.json` is an input as a `use`d one's is.
-    let manifests = packages(sources).1;
+    let manifests = packages(policy.as_deref_mut(), sources).1;
     for m in manifests {
         if !sources.consulted.contains(&m) {
             sources.consulted.push(m);
         }
     }
-    let read = read(sources, bindable)?;
+    let read = read(policy, sources, bindable)?;
     Ok(read
         .into_iter()
         .map(|(mut design, package)| {
@@ -139,12 +149,14 @@ pub(super) fn designs(
 /// [`designs`], read and checked but no source of the app's yet (each
 /// source id 0): what the source graph folds for an icon's file.
 pub(super) fn read(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
     sources: &Sources,
     bindable: bool,
 ) -> Result<Vec<(contract_syntax::DesignSource, Package)>, CompileError> {
     let mut found: Vec<(contract_syntax::DesignSource, Package)> = Vec::new();
-    for package in packages(sources).0 {
-        let Some(design) = package_design(&package.root, &package.manifest) else {
+    for package in packages(policy.as_deref_mut(), sources).0 {
+        let Some(design) = package_design(policy.as_deref_mut(), &package.root, &package.manifest)
+        else {
             continue;
         };
         let path = design.path;
@@ -212,11 +224,15 @@ pub(super) fn read(
 /// Each package's design as a source of the app's, and what else a build
 /// of it reads: where each package without one would have it (making it
 /// rebuilds), and each vendored package's `package.json`.
-pub(super) fn sources(sources: &Sources) -> (Vec<Source>, Vec<PathBuf>) {
-    let (all, manifests) = packages(sources);
+pub(super) fn sources(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    sources: &Sources,
+) -> (Vec<Source>, Vec<PathBuf>) {
+    let (all, manifests) = packages(policy.as_deref_mut(), sources);
     let (mut found, mut missing) = (Vec::new(), manifests);
     for package in all {
-        let Some(design) = package_design(&package.root, &package.manifest) else {
+        let Some(design) = package_design(policy.as_deref_mut(), &package.root, &package.manifest)
+        else {
             continue;
         };
         if design.path.is_file() {

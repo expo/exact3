@@ -646,38 +646,48 @@ pub fn check_path_source_with_policy(
     src: &str,
     policy: &crate::WorkspacePolicy,
 ) -> CheckReport {
-    crate::workspace_policy::with_workspace_policy(policy, || check_path_source(path, src))
+    let mut cx = crate::cx::CompileCx::empty();
+    cx.policy = Some(crate::workspace_policy::ActivePolicy::from_policy(policy));
+    check_path_source_in(&mut cx, path, src)
 }
 
 /// Multi-file check entrypoint over an in-memory root snapshot `src` at `path` (supports `--stdin`).
 pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
+    let mut cx = crate::cx::CompileCx::empty();
+    check_path_source_in(&mut cx, path, src)
+}
+
+pub(crate) fn check_path_source_in(
+    cx: &mut crate::cx::CompileCx<'_>,
+    path: &Path,
+    src: &str,
+) -> CheckReport {
     let display = path.to_string_lossy().to_string();
     let mut files = BTreeMap::new();
     files.insert(display.clone(), src.to_string());
 
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let overlays: Vec<(std::path::PathBuf, String)> = if canonical == path {
-        vec![(path.to_path_buf(), src.to_string())]
-    } else {
-        vec![
-            (canonical.clone(), src.to_string()),
-            (path.to_path_buf(), src.to_string()),
-        ]
-    };
+    let prev_canon = cx
+        .contract_overlays
+        .insert(canonical.clone(), std::sync::Arc::<str>::from(src));
+    let prev_raw = (canonical != path)
+        .then(|| {
+            cx.contract_overlays
+                .insert(path.to_path_buf(), std::sync::Arc::<str>::from(src))
+        })
+        .flatten();
 
-    let ((compiled, warnings), typed_holes) = crate::sources::with_contract_texts(overlays, || {
-        let mut warnings = Vec::new();
-        let (compiled, holes) = crate::lowered::compile_path_warned_with_holes(
-            path,
-            src,
-            contract_lower::CaptureSites::None,
-            false,
-            contract_lower::Profile::Web,
-            Some(&mut warnings),
-        );
-        warnings.sort_by_key(crate::warning_rank);
-        ((compiled, warnings), holes)
-    });
+    let mut warnings = Vec::new();
+    let (compiled, typed_holes) = crate::lowered::compile_path_warned_with_holes_in(
+        cx,
+        path,
+        src,
+        contract_lower::CaptureSites::None,
+        false,
+        contract_lower::Profile::Web,
+        Some(&mut warnings),
+    );
+    warnings.sort_by_key(crate::warning_rank);
 
     // Harvest multi-file missing-`use` fixes when any `contract-use-missing` fired.
     let mut use_fixes_by_file: BTreeMap<String, Vec<DiagnosticFix>> = BTreeMap::new();
@@ -694,13 +704,14 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
                         .unwrap_or_else(|| Path::new("."))
                         .to_path_buf()
                 });
-            if let Ok(ufixes) = crate::sources::collect_use_fixes(path, src, &app_root) {
+            if let Ok(ufixes) = crate::sources::collect_use_fixes(cx, path, src, &app_root) {
                 for uf in ufixes {
                     let fdisp = display_for_target(path, &uf.path);
                     let ftext = if uf.path == canonical || uf.path == path {
                         src.to_string()
                     } else {
-                        crate::workspace_policy::read_for_diagnostics(&uf.path).unwrap_or_default()
+                        crate::workspace_policy::read_for_diagnostics(cx.policy.as_mut(), &uf.path)
+                            .unwrap_or_default()
                     };
                     files.entry(fdisp.clone()).or_insert_with(|| ftext.clone());
                     if let Some(df) = use_fix_to_diagnostic_fix(&fdisp, &ftext, &uf.lines) {
@@ -731,7 +742,8 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
                     if p == path || p == canonical {
                         src.to_string()
                     } else {
-                        crate::workspace_policy::read_for_diagnostics(p).unwrap_or_default()
+                        crate::workspace_policy::read_for_diagnostics(cx.policy.as_mut(), p)
+                            .unwrap_or_default()
                     }
                 } else {
                     src.to_string()
@@ -770,7 +782,7 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
         }
         if fixes.is_empty() && !ftext.is_empty() {
             let err_path = err.file.as_deref().unwrap_or(path);
-            if let Some(fix) = sibling_use_fix(&err, err_path, &fdisp, &ftext) {
+            if let Some(fix) = sibling_use_fix(cx.policy.as_mut(), &err, err_path, &fdisp, &ftext) {
                 fixes.push(fix);
             }
         }
@@ -779,6 +791,19 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
             hole,
             fixes,
         });
+    }
+
+    if let Some(prev) = prev_canon {
+        cx.contract_overlays.insert(canonical.clone(), prev);
+    } else {
+        cx.contract_overlays.remove(&canonical);
+    }
+    if canonical != path {
+        if let Some(prev) = prev_raw {
+            cx.contract_overlays.insert(path.to_path_buf(), prev);
+        } else {
+            cx.contract_overlays.remove(path);
+        }
     }
 
     CheckReport {
@@ -865,9 +890,7 @@ pub(crate) fn fixes_for_compile_error(error: &CompileError) -> Vec<DiagnosticFix
     let Some(path) = error.file.as_deref() else {
         return Vec::new();
     };
-    let text = crate::sources::contract_text(path)
-        .or_else(|| crate::workspace_policy::read_for_diagnostics(path));
-    let Some(text) = text else {
+    let Some(text) = std::fs::read_to_string(path).ok() else {
         return Vec::new();
     };
     fixes_for_error(error, &path.to_string_lossy(), &text)
@@ -1249,6 +1272,7 @@ fn find_match_close_brace(text: &str, start: usize) -> Option<usize> {
 /// and uniquely declared in a sibling `*.contract` file in the same directory, harvest a
 /// `MachineApplicable` `use <Name> from "./<sibling.contract>"` edit.
 fn sibling_use_fix(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
     error: &CompileError,
     file_path: &Path,
     file_display: &str,
@@ -1271,11 +1295,11 @@ fn sibling_use_fix(
         .or_else(|| extract_backticked_after(&error.message, "unknown name `"))
         .or_else(|| extract_backticked_after(&error.message, "`"))?;
     let dir = file_path.parent()?;
-    if let Some(pr) = crate::workspace_policy::active_root() {
+    if let Some(pr) = policy.as_ref().map(|p| p.root.as_path()) {
         let Ok(canon_dir) = dir.canonicalize() else {
             return None;
         };
-        if !canon_dir.starts_with(&pr) {
+        if !canon_dir.starts_with(pr) {
             return None;
         }
     }
@@ -1293,7 +1317,9 @@ fn sibling_use_fix(
         {
             continue;
         }
-        let Some(sib_text) = crate::workspace_policy::read_for_diagnostics(&p) else {
+        let Some(sib_text) =
+            crate::workspace_policy::read_for_diagnostics(policy.as_deref_mut(), &p)
+        else {
             continue;
         };
         let Ok(sib_file) = contract_syntax::parse(&sib_text) else {

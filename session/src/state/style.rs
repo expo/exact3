@@ -125,22 +125,19 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             _ => None,
         };
-        let replayed = contract::with_contract_texts(texts, || {
-            let replay_design = saved_design.is_some();
-            let rebuild = || {
-                self.rebuild(
-                    self.journal.len(),
-                    self.between.len(),
-                    None,
-                    Some((staged, replay_design)),
-                )
-            };
-            if let Some((path, text)) = saved_design {
-                contract::with_design_text(&path, text, rebuild)
-            } else {
-                rebuild()
-            }
-        });
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlays(texts);
+        let replay_design = saved_design.is_some();
+        if let Some((path, text)) = saved_design {
+            session.set_design_overlay(Some((path, text.into())));
+        }
+        let replayed = self.rebuild_with_session(
+            self.journal.len(),
+            self.between.len(),
+            None,
+            Some((staged, replay_design)),
+            Some(&mut session),
+        );
         if let Err(error) = replayed {
             return compile(error.message);
         }

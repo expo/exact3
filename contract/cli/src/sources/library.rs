@@ -29,7 +29,7 @@ pub(super) struct Library {
 
 /// The library of the packages `sources` links.
 pub(super) fn read(sources: &Sources, app_root: &Path) -> Library {
-    let all = packages::packages(sources).0;
+    let all = packages::packages(None, sources).0;
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let roots: Vec<PathBuf> = all.iter().map(|p| real(&p.root)).collect();
     let mut out = Library::default();
@@ -41,7 +41,7 @@ pub(super) fn read(sources: &Sources, app_root: &Path) -> Library {
         else {
             continue;
         };
-        let ships = package_design(&p.root, &p.manifest).is_some_and(|d| d.path.is_file());
+        let ships = package_design(None, &p.root, &p.manifest).is_some_and(|d| d.path.is_file());
         if json["private"] != serde_json::Value::Bool(true) || !ships {
             continue;
         }

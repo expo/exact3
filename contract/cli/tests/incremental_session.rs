@@ -224,3 +224,82 @@ fn concurrent_sessions_with_conflicting_overlays_stay_strictly_isolated() {
     t1.join().unwrap();
     t2.join().unwrap();
 }
+
+/// W1 (`1243.003/zero-compiler-thread-locals`, `P12`): asserts that non-test production source
+/// under `contract/{syntax,types,analyze,lower,cli}/src` contains **zero** `thread_local!`
+/// statics (test-only `#[cfg(test)]` meters and `*tests.rs` files excluded).
+#[test]
+fn zero_non_test_compiler_thread_locals() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let contract_root = manifest_dir
+        .parent()
+        .expect("contract/cli has contract/ parent");
+    let crates = ["syntax", "types", "analyze", "lower", "cli"];
+    let mut violations = Vec::new();
+    for krate in crates {
+        let src = contract_root.join(krate).join("src");
+        collect_non_test_thread_locals(&src, &mut violations);
+    }
+    assert!(
+        violations.is_empty(),
+        "P12 violation: found non-test `thread_local!` under contract/: {violations:#?}"
+    );
+}
+
+fn collect_non_test_thread_locals(dir: &Path, violations: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_non_test_thread_locals(&path, violations);
+            continue;
+        }
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let fname = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if fname == "tests.rs" || fname.ends_with("_tests.rs") {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        let mut cfg_test_pending = false;
+        let mut cfg_test_depth: Option<i32> = None;
+        let mut brace_depth: i32 = 0;
+        for (idx, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            if trimmed.starts_with("#[cfg(test)]") {
+                cfg_test_pending = true;
+            }
+            let opens = line.matches('{').count() as i32;
+            let closes = line.matches('}').count() as i32;
+            if cfg_test_pending && opens > 0 && cfg_test_depth.is_none() {
+                cfg_test_depth = Some(brace_depth);
+                cfg_test_pending = false;
+            }
+            let in_test = cfg_test_depth.is_some() || cfg_test_pending;
+            if !in_test && trimmed.contains("thread_local!") {
+                violations.push(format!("{}:{}: {}", path.display(), idx + 1, trimmed));
+            }
+            brace_depth += opens - closes;
+            if let Some(depth) = cfg_test_depth {
+                if brace_depth <= depth {
+                    cfg_test_depth = None;
+                }
+            }
+            if cfg_test_pending && trimmed.ends_with(';') {
+                cfg_test_pending = false;
+            }
+        }
+    }
+}

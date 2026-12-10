@@ -118,6 +118,7 @@ pub fn compile_assert_plan(
         part_names: Vec::new(),
         library_nodes: Vec::new(),
         components: components::Compiled::default(),
+        cx: crate::cx::LowerCx::default(),
     };
 
     if let Err(e) = l.declare_shapes(file) {
@@ -288,6 +289,7 @@ pub fn compile_route_pages_plan(
         part_names: Vec::new(),
         library_nodes: Vec::new(),
         components: components::Compiled::default(),
+        cx: crate::cx::LowerCx::default(),
     };
 
     if let Err(e) = l.declare_shapes(file) {

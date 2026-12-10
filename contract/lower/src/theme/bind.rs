@@ -174,6 +174,8 @@ pub(crate) trait Sink: Refusals {
     fn plan(&mut self, entries: &[ThemeEntry], folding: &forma::Folding);
     /// The kernel's value of each of `entries`.
     fn stacks(&mut self, entries: &[ThemeEntry]) -> Vec<String>;
+    /// Mutable access to the lowering's per-compile context.
+    fn cx(&mut self) -> &mut crate::cx::LowerCx;
 }
 
 /// Bind `folding` (its synthetic tokens `~i` named by `exprs`, its
@@ -271,7 +273,7 @@ pub(crate) fn bind(
         if let Some((_, row)) = &role {
             let span = sink.span(origin, at.line, at.col);
             let role = row.strip_prefix("-exact-").unwrap_or(row).to_string();
-            ROLES.with(|r| r.borrow_mut().push((role, span)));
+            sink.cx().roles.push((role, span));
         }
         entries.push(ThemeEntry {
             inherited,
@@ -284,18 +286,17 @@ pub(crate) fn bind(
         });
     }
     // A motion token is written into its rows here (D3): by name.
-    MOTION.with(|m| {
-        *m.borrow_mut() = entries
+    {
+        let cx = sink.cx();
+        cx.motion = entries
             .iter()
             .filter(|e| {
                 !e.inherited && matches!(e.kind, forma::Kind::Duration | forma::Kind::Easing)
             })
             .map(|e| (e.name.clone(), e.value.clone()))
-            .collect()
-    });
-    crate::scale::declare(folding.tokens.iter().map(|t| t.name.clone()).collect());
-    MEASURES.with(|m| {
-        *m.borrow_mut() = entries
+            .collect();
+        crate::scale::declare(cx, folding.tokens.iter().map(|t| t.name.clone()).collect());
+        cx.measures = entries
             .iter()
             .filter(|e| !e.inherited && e.kind != forma::Kind::Color && kind_code(e.kind).is_some())
             .map(|e| {
@@ -307,17 +308,15 @@ pub(crate) fn bind(
                 }
                 (e.name.clone(), e.kind, values)
             })
-            .collect()
-    });
-    // The app's axes, which a pin and `setMode` name (D5).
-    AXES.with(|axes| {
-        *axes.borrow_mut() = folding
+            .collect();
+        // The app's axes, which a pin and `setMode` name (D5).
+        cx.axes = folding
             .design
             .axes
             .iter()
             .map(|a| (a.name.value.clone(), a.values.clone()))
-            .collect()
-    });
+            .collect();
+    }
     sink.plan(&entries, folding);
     // A type or family token's family is a stack the plan declares, as
     // a literal `font-family`'s is, and a bound table holds its id
@@ -453,5 +452,8 @@ impl Sink for Lowering<'_, '_> {
     fn stacks(&mut self, entries: &[ThemeEntry]) -> Vec<String> {
         self.l.theme = entries.to_vec();
         self.l.theme_stacks()
+    }
+    fn cx(&mut self) -> &mut crate::cx::LowerCx {
+        &mut self.l.cx
     }
 }

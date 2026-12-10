@@ -493,10 +493,14 @@ fn everything(list: &mut [Node], visit: &mut dyn FnMut(&mut Expr, bool)) {
 /// attribute that is no row, a computation in a row (a function's
 /// argument, a condition), a state, a derive or an action. Refused
 /// (`forma-param-scope`), naming the param in full.
-pub fn reached(root: &Component, params: &[ParamToken]) -> Vec<LowerError> {
+pub(crate) fn reached(
+    cx: &crate::cx::LowerCx,
+    root: &Component,
+    params: &[ParamToken],
+) -> Vec<LowerError> {
     // A refusal, which the design server's build, stopped at the design's
-    // retention, never says (`retention_only`).
-    if params.is_empty() || crate::theme::retained::stops_at_retention() {
+    // retention, never says (`StopMode::RetentionOnly`).
+    if params.is_empty() || cx.stops_at_retention() {
         return Vec::new();
     }
     let mut found: Vec<(String, Span)> = Vec::new();

@@ -3,25 +3,14 @@
 //! as a role's name does, and the kernel reads its length in the process's column. The plan
 //! keeps nothing for one: the kernel holds every column.
 
+use crate::cx::LowerCx;
 use exact_forma as forma;
 use exact_kernel_style::style::{metrics::Column, scale};
 
-thread_local! {
-    /// Every token name the design declares, of any kind, while its styles
-    /// are lowered: a base name in it is the design's, never the scale's.
-    static DECLARED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
 /// The design's declared token names, for [`values`] (`theme::declare_theme`
 /// and the lint's scope set them).
-pub(crate) fn declare(names: Vec<String>) {
-    DECLARED.with(|d| *d.borrow_mut() = names);
-}
-
-/// The names [`declare`] last set (the design server's write check puts
-/// them back after its own).
-pub(crate) fn declared() -> Vec<String> {
-    DECLARED.with(|d| d.borrow().clone())
+pub(crate) fn declare(cx: &mut LowerCx, names: Vec<String>) {
+    cx.scale_declared = names;
 }
 
 /// The base scale's values for `text` when it is a base name the design
@@ -29,10 +18,10 @@ pub(crate) fn declared() -> Vec<String> {
 /// over the tuples are (what a row checks). A base varies by column, never
 /// by an app axis, so it is no `forma-inherited-axis`. `None` for any
 /// other text.
-pub(crate) fn values(text: &str) -> Option<Vec<String>> {
+pub(crate) fn values(cx: &LowerCx, text: &str) -> Option<Vec<String>> {
     let text = text.trim();
     let row = scale::row(text)?;
-    if DECLARED.with(|d| d.borrow().iter().any(|n| n == text)) {
+    if cx.scale_declared.iter().any(|n| n == text) {
         return None;
     }
     let mut values: Vec<String> = Vec::new();

@@ -109,9 +109,12 @@ fn build_prepares_the_rust_sources_selected_in_each_publication_mode() {
                     release
                 };
                 let text = selected.map_or_else(|| no_data.to_owned(), source);
-                contract::with_contract_texts(vec![(path.into(), text)], || {
-                    compile_publication(path, development)
-                })
+                let mut session = contract::CompileSession::new();
+                session.set_contract_overlay(path, text);
+                session
+                    .compile_path_mapped_with_omissions(path, development)
+                    .map(|(plan, _)| plan)
+                    .map_err(|errors| protocol(contract::format_compile_errors(&errors)))
             },
             |path, package, names| {
                 assert_eq!(path, app);

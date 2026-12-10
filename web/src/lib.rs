@@ -212,6 +212,7 @@ fn prepare_for(
         };
         census.asset_cache = previous.asset_cache;
         census.agent_manifest = previous.agent_manifest;
+        census.compile_session = previous.compile_session;
         #[cfg(test)]
         {
             census.omit = previous.omit;
@@ -277,7 +278,10 @@ fn compile_publication(
     let development = census.development;
     #[cfg(test)]
     let development = development || census.seed_release_omissions;
-    let (plan, map) = contract::compile_path_mapped_with_omissions(entry, development)?;
+    let (plan, map) = match census.compile_session.as_mut() {
+        Some(session) => session.compile_path_mapped_with_omissions(entry, development)?,
+        None => contract::compile_path_mapped_with_omissions(entry, development)?,
+    };
     #[cfg(test)]
     {
         census.omitted_records += map.omitted_style_record_count();

@@ -1165,23 +1165,26 @@ impl Web {
         };
         let beginning = exact_static_web::edit_timing::start();
         let overlays = self.design.source_overlays();
-        let edit = self.design.with_held_design(|| match place {
-            Some(place) => exact_session::edit::locate_at(
+        let design = self.design.selected_design();
+        let edit = match place {
+            Some(place) => exact_session::edit::locate_at_with_design(
                 self.design.app(),
                 place,
                 test_id,
                 property,
                 value,
                 &overlays,
+                design,
             ),
-            None => exact_session::edit::locate_in(
+            None => exact_session::edit::locate_in_with_design(
                 self.design.app(),
                 test_id,
                 property,
                 value,
                 &overlays,
+                design,
             ),
-        });
+        };
         let edit = match edit {
             Ok(edit) => edit,
             Err(r @ exact_session::edit::Refusal::TargetAt(..)) => {
@@ -1206,9 +1209,8 @@ impl Web {
                 serde_json::json!({"source_bytes":edit.after.len()}),
             );
         }
-        let compiled = self
-            .design
-            .with_held_design(|| exact_session::edit::mapped(&edit));
+        let compiled =
+            exact_session::edit::mapped_with_design(&edit, self.design.selected_design());
         let compiled = match compiled {
             Ok(compiled) => compiled,
             Err(error) => {

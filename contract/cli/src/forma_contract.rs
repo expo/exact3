@@ -619,7 +619,7 @@ pub(crate) fn plan(
         return Ok(());
     }
     if !undo {
-        let overlays = written
+        let overlays: Vec<_> = written
             .iter()
             .map(|(p, t)| (dir.join(p), t.clone()))
             .collect();
@@ -654,12 +654,12 @@ pub(crate) fn plan(
                 }
             }
         }
-        let built = contract::with_contract_texts(overlays, || match design_text {
-            Some(text) => contract::with_design_text(&dir.join(design), text, || {
-                contract::compile_path_all(&root, false)
-            }),
-            None => contract::compile_path_all(&root, false),
-        });
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlays(overlays);
+        if let Some(text) = design_text {
+            session.set_design_overlay(Some((dir.join(design), text.into())));
+        }
+        let built = session.compile_path_all(&root, false);
         if let Err(all) = built {
             // A param added or removed alone: D15 refuses an unread one, so
             // it goes with the row that reads it (LLP 1122 D6).

@@ -39,19 +39,19 @@ pub(crate) fn said(attrs: &[contract_syntax::Attr]) -> Option<bool> {
         })
 }
 
-pub(super) fn action_cell(children: &[Node]) -> bool {
+pub(super) fn action_cell(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bool {
     let shown: Vec<&Node> = children.iter().filter(|c| !hidden(c)).collect();
     let text = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "text");
     match shown.as_slice() {
         [title] => text(title),
-        [icon, title] => leading(icon) && text(title),
+        [icon, title] => leading(cx, icon) && text(title),
         _ => false,
     }
 }
 
 /// A symbol that is no accessory, or an `if` whose every branch shows one
 /// such at most.
-fn leading(node: &Node) -> bool {
+fn leading(cx: Option<&crate::cx::LowerCx>, node: &Node) -> bool {
     match node {
         Node::When {
             then, otherwise, ..
@@ -59,11 +59,11 @@ fn leading(node: &Node) -> bool {
             let shown: Vec<&Node> = branch.iter().filter(|c| !hidden(c)).collect();
             match shown.as_slice() {
                 [] => true,
-                [one] => leading(one),
+                [one] => leading(cx, one),
                 _ => false,
             }
         }),
-        _ => symbol(node).is_some_and(|s| accessory(s).is_none()),
+        _ => symbol(cx, node).is_some_and(|s| accessory(s).is_none()),
     }
 }
 
@@ -75,8 +75,8 @@ fn leading(node: &Node) -> bool {
 /// symbol is drawn in (LLP 1081 stage 2), so a colour its author wrote on
 /// it wins, and one on the link does not reach it, as UIKit's disclosure
 /// stays grey in a row of any colour. Sheet rows, so the author's win.
-pub(super) fn disclosure(node: &Node) -> Node {
-    let chevron = |n: &Node| symbol(n).is_some_and(|s| accessory(s) == Some("disclosure"));
+pub(super) fn disclosure(cx: Option<&crate::cx::LowerCx>, node: &Node) -> Node {
+    let chevron = |n: &Node| symbol(cx, n).is_some_and(|s| accessory(s) == Some("disclosure"));
     let result = over(node, &mut |el| {
         let Node::Element {
             tag,
@@ -103,7 +103,7 @@ pub(super) fn disclosure(node: &Node) -> Node {
         };
         let mut out = with(el, sheet);
         if let Node::Element { children, .. } = &mut out {
-            *children = children.iter().map(disclosure).collect();
+            *children = children.iter().map(|n| disclosure(cx, n)).collect();
         }
         Ok(out)
     });

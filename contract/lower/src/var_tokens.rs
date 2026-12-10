@@ -174,29 +174,22 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
 /// An app's design as [`Tokens::of`] reads it: `app.forma`'s text, its
 /// packages' designs and an inline `theme`, plus lazily computed [`Tokens`]
 /// so [`carried`] never re-parses/re-folds the design per `var(` attribute.
-struct Noted {
+pub(crate) struct Noted {
     design: Option<String>,
     packages: Vec<DesignSource>,
     theme: Option<ThemeDecl>,
     tokens: Option<Tokens>,
 }
 
-thread_local! {
-    /// The design a `var()` may name while the app's styles are lowered,
-    /// read into [`Tokens`] only when a row needs them ([`carried`]).
-    static DESIGN: std::cell::RefCell<Option<Noted>> = const { std::cell::RefCell::new(None) };
-}
-
 /// Note `file`'s design for the rows [`carried`] checks, as lowering starts.
-pub(crate) fn note(file: &File) {
+pub(crate) fn note(cx: &mut crate::cx::LowerCx, file: &File) {
     let design = file.design.as_ref().map(|d| d.text.clone());
-    let noted = Noted {
+    cx.var_design = Some(Noted {
         design,
         packages: file.package_designs.clone(),
         theme: file.theme.clone(),
         tokens: None,
-    };
-    DESIGN.with(|d| *d.borrow_mut() = Some(noted));
+    });
 }
 
 /// A style row's `var()` that reached it through a component's argument,
@@ -204,7 +197,7 @@ pub(crate) fn note(file: &File) {
 /// token: one naming no token is refused as the loader refuses it in a row,
 /// naming the tokens the row takes. A `var()` among other words of an
 /// argument, naming a token, is left for the row's own check.
-pub(crate) fn carried(a: &Attr) -> Result<(), LowerError> {
+pub(crate) fn carried(cx: &mut crate::cx::LowerCx, a: &Attr) -> Result<(), LowerError> {
     fn mentions(e: &Expr) -> bool {
         let named = |s: &str| {
             s.as_bytes()
@@ -227,30 +220,26 @@ pub(crate) fn carried(a: &Attr) -> Result<(), LowerError> {
     if !tags::style(&a.name) || !mentions(&a.value) {
         return Ok(());
     }
-    let Some(tokens) = DESIGN.with(|d| {
-        let mut guard = d.borrow_mut();
-        let noted = guard.as_mut()?;
-        if noted.tokens.is_none() {
-            noted.tokens = Some(Tokens::of(
-                noted.design.as_deref(),
-                &noted.packages,
-                noted.theme.as_ref(),
-            ));
-        }
-        noted.tokens.clone()
-    }) else {
+    let Some(noted) = cx.var_design.as_mut() else {
         return Ok(());
     };
+    let tokens = noted.tokens.get_or_insert_with(|| {
+        Tokens::of(
+            noted.design.as_deref(),
+            &noted.packages,
+            noted.theme.as_ref(),
+        )
+    });
     let (mut out, mut refused) = (Rewritten::default(), None);
     value(
         &mut a.value.clone(),
-        &tokens,
+        tokens,
         Mode::Row,
         &mut out,
         &mut refused,
     );
     match refused {
-        Some((why, literal, span)) => Err(refusal(a, why, &literal, span, &tokens)),
+        Some((why, literal, span)) => Err(refusal(a, why, &literal, span, tokens)),
         None => Ok(()),
     }
 }

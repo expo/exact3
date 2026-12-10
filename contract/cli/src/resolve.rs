@@ -58,8 +58,17 @@ pub(crate) struct Resolved {
 
 impl Resolved {
     pub(crate) fn read(&self, app: &Path) -> io::Result<String> {
+        self.read_in(None, app)
+    }
+
+    pub(crate) fn read_in(
+        &self,
+        policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+        app: &Path,
+    ) -> io::Result<String> {
         if matches!(self.origin, Origin::Pinned(_)) {
             return crate::workspace_policy::read_bounded_under(
+                policy,
                 &pinned_declarations(),
                 &self.key,
                 true,
@@ -69,14 +78,22 @@ impl Resolved {
             .origin
             .root(app)
             .ok_or_else(|| exact_filesystem::refuse("built-ins have no source file"))?;
-        read_under(root, &self.key)
+        read_under_in(policy, root, &self.key)
     }
 }
 
 /// The key was resolved within this root. Open each canonical component
 /// through an owned parent so later pathname changes cannot redirect the read.
 pub(crate) fn read_under(root: &Path, key: &Path) -> io::Result<String> {
-    crate::workspace_policy::read_bounded_under(root, key, false)
+    read_under_in(None, root, key)
+}
+
+pub(crate) fn read_under_in(
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    root: &Path,
+    key: &Path,
+) -> io::Result<String> {
+    crate::workspace_policy::read_bounded_under(policy, root, key, false)
 }
 
 /// A refusal: its id and message; the caller adds the span.
@@ -92,7 +109,18 @@ pub(crate) fn resolve(
     app_root: &Path,
     consulted: &mut Vec<PathBuf>,
 ) -> Result<Resolved, Refusal> {
-    resolve_within(spec, dir, from, app_root, consulted, false)
+    resolve_in(None, spec, dir, from, app_root, consulted)
+}
+
+pub(crate) fn resolve_in(
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    spec: &str,
+    dir: &Path,
+    from: &Origin,
+    app_root: &Path,
+    consulted: &mut Vec<PathBuf>,
+) -> Result<Resolved, Refusal> {
+    resolve_within_in(policy, spec, dir, from, app_root, consulted, false)
 }
 
 pub(crate) fn resolve_within(
@@ -103,7 +131,21 @@ pub(crate) fn resolve_within(
     consulted: &mut Vec<PathBuf>,
     bounded: bool,
 ) -> Result<Resolved, Refusal> {
-    resolve_reading(spec, dir, from, app_root, consulted, bounded, &mut None)
+    resolve_within_in(None, spec, dir, from, app_root, consulted, bounded)
+}
+
+pub(crate) fn resolve_within_in(
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    spec: &str,
+    dir: &Path,
+    from: &Origin,
+    app_root: &Path,
+    consulted: &mut Vec<PathBuf>,
+    bounded: bool,
+) -> Result<Resolved, Refusal> {
+    resolve_reading_in(
+        policy, spec, dir, from, app_root, consulted, bounded, &mut None,
+    )
 }
 
 /// A file a `use` leads to that cannot be read: a file of the importer's
@@ -115,7 +157,8 @@ pub(crate) enum Unreadable {
 
 /// [`resolve_within`], setting `unreadable` to the file `spec` leads to when
 /// that file cannot be read, so a refusal can name it.
-pub(crate) fn resolve_reading(
+pub(crate) fn resolve_reading_in(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
     spec: &str,
     dir: &Path,
     from: &Origin,
@@ -175,10 +218,13 @@ pub(crate) fn resolve_reading(
     } else {
         importer
     };
-    let policy_root = crate::workspace_policy::active_root();
+    let policy_root = policy.as_ref().map(|p| p.root.clone());
     let effective_bounded = bounded || policy_root.is_some();
+    let ws = effective_bounded
+        .then(|| workspace_root(policy.as_deref_mut(), app_root))
+        .flatten();
     let boundary = effective_bounded.then(|| {
-        let mut bound = package_boundary(spec, dir, boundary, importer, workspace_root(app_root));
+        let mut bound = package_boundary(policy.as_deref_mut(), spec, dir, boundary, importer, ws);
         if let Some(pr) = policy_root.as_deref() {
             if !bound.starts_with(pr) {
                 bound = pr;
@@ -186,7 +232,7 @@ pub(crate) fn resolve_reading(
         }
         bound
     });
-    package(spec, dir, consulted, boundary, true, unreadable)
+    package(policy, spec, dir, consulted, boundary, true, unreadable)
 }
 
 /// Implicit tags are served by a declared package view interface.
@@ -196,10 +242,23 @@ pub(crate) fn resolve_view(
     consulted: &mut Vec<PathBuf>,
     bounded: bool,
 ) -> Result<Resolved, Refusal> {
-    let policy_root = crate::workspace_policy::active_root();
+    resolve_view_in(None, spec, app, consulted, bounded)
+}
+
+pub(crate) fn resolve_view_in(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    spec: &str,
+    app: &Path,
+    consulted: &mut Vec<PathBuf>,
+    bounded: bool,
+) -> Result<Resolved, Refusal> {
+    let policy_root = policy.as_ref().map(|p| p.root.clone());
     let effective_bounded = bounded || policy_root.is_some();
+    let ws = effective_bounded
+        .then(|| workspace_root(policy.as_deref_mut(), app))
+        .flatten();
     let boundary = effective_bounded.then(|| {
-        let mut bound = package_boundary(spec, app, app, app, workspace_root(app));
+        let mut bound = package_boundary(policy.as_deref_mut(), spec, app, app, app, ws);
         if let Some(pr) = policy_root.as_deref() {
             if !bound.starts_with(pr) {
                 bound = pr;
@@ -207,7 +266,7 @@ pub(crate) fn resolve_view(
         }
         bound
     });
-    package(spec, app, consulted, boundary, false, &mut None)
+    package(policy, spec, app, consulted, boundary, false, &mut None)
 }
 
 fn relative(
@@ -303,13 +362,16 @@ fn contract_file(spec: &str, key: &Path, in_package: bool) -> Result<(), Refusal
     }
 }
 
-fn workspace_root(app: &Path) -> Option<&Path> {
-    let policy_root = crate::workspace_policy::active_root();
+fn workspace_root<'a>(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    app: &'a Path,
+) -> Option<&'a Path> {
+    let policy_root = policy.as_ref().map(|p| p.root.clone());
     app.ancestors()
         .skip(1)
         .take_while(|root| policy_root.as_deref().is_none_or(|pr| root.starts_with(pr)))
         .find(|root| {
-            let manifest = read_under(root, &root.join("package.json"))
+            let manifest = read_under_in(policy.as_deref_mut(), root, &root.join("package.json"))
                 .ok()
                 .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
             let Some(manifest) = manifest else {
@@ -350,6 +412,7 @@ fn workspace_root(app: &Path) -> Option<&Path> {
 }
 
 fn package_boundary<'a>(
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
     spec: &str,
     dir: &Path,
     boundary: &'a Path,
@@ -362,20 +425,23 @@ fn package_boundary<'a>(
         .nth(slashes)
         .map_or(spec, |(at, _)| &spec[..at]);
     workspace
-        .filter(|root| dir.starts_with(root) && member_declares(importer, name))
+        .filter(|root| {
+            dir.starts_with(root) && declared(policy, importer, name, Some(importer)).is_some()
+        })
         .unwrap_or(boundary)
 }
 
 /// Whether the package at `member`, a canonical directory, declares `name`
 /// in its own `package.json`, in any of its dependency lists.
 pub(crate) fn member_declares(member: &Path, name: &str) -> bool {
-    declared(member, name, Some(member)).is_some()
+    declared(None, member, name, Some(member)).is_some()
 }
 
 /// The nearest directory above `dir` whose `package.json` names `name` as a
 /// dependency (exact3's own packages are `workspace:*` ones). The install
 /// itself is watched (`package`).
 fn declared(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
     dir: &Path,
     name: &str,
     boundary: Option<&Path>,
@@ -389,7 +455,7 @@ fn declared(
                 if !path.starts_with(bound) {
                     return None;
                 }
-                read_under(bound, &path).ok()?
+                read_under_in(policy.as_deref_mut(), bound, &path).ok()?
             } else {
                 std::fs::read_to_string(path).ok()?
             };
@@ -409,6 +475,7 @@ fn declared(
 /// `@scope/name[/sub]` or `name[/sub]`, found in the nearest `node_modules`
 /// above `dir` that has it, then mapped through its `package.json`.
 fn package(
+    mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
     spec: &str,
     dir: &Path,
     consulted: &mut Vec<PathBuf>,
@@ -442,18 +509,23 @@ fn package(
             .take_while(|root| boundary.is_none_or(|bound| root.starts_with(bound)))
     };
     let mut nearer = Vec::new();
-    let specified = std::cell::LazyCell::new(|| declared(dir, &name, boundary));
+    let mut specified_cache: Option<Option<(PathBuf, serde_json::Value)>> = None;
     let found = ancestors()
         .map(|a| a.join("node_modules").join(&name))
         .find(|candidate| {
             let manifest = candidate.join("package.json");
             let allowed = pinned.is_none()
                 || candidate.is_symlink()
-                    && specified.as_ref().is_some_and(|(_, version)| {
-                        version
-                            .as_str()
-                            .is_some_and(|version| version.starts_with("workspace:"))
-                    });
+                    && specified_cache
+                        .get_or_insert_with(|| {
+                            declared(policy.as_deref_mut(), dir, &name, boundary)
+                        })
+                        .as_ref()
+                        .is_some_and(|(_, version)| {
+                            version
+                                .as_str()
+                                .is_some_and(|version| version.starts_with("workspace:"))
+                        });
             let here = allowed && manifest.is_file();
             if !here {
                 nearer.push(manifest);
@@ -487,7 +559,7 @@ fn package(
             );
             // Declared above but never installed (a fresh checkout or
             // worktree): the fix is the install, not adding it again.
-            let message = match declared(dir, &name, boundary) {
+            let message = match declared(policy.as_deref_mut(), dir, &name, boundary) {
                 Some(_) => format!(
                     "package `{name}` is declared in an enclosing `package.json` but not installed: run `bun install --frozen-lockfile` in that directory"
                 ),
@@ -510,23 +582,26 @@ fn package(
             format!("{name}/package.json: {e}"),
         )
     })?;
-    if let Some(pr) = crate::workspace_policy::active_root() {
-        if !manifest.starts_with(&pr) {
+    if let Some(pr) = policy.as_ref().map(|p| p.root.as_path()) {
+        if !manifest.starts_with(pr) {
             return Err(outside(spec));
         }
     }
     if boundary.is_some_and(|bound| !manifest.starts_with(bound)) {
-        let linked = specified.as_ref().and_then(|(at, version)| {
-            let path = version.as_str()?.strip_prefix("file:")?;
-            at.join(path).join("package.json").canonicalize().ok()
-        });
+        let linked = specified_cache
+            .get_or_insert_with(|| declared(policy.as_deref_mut(), dir, &name, boundary))
+            .as_ref()
+            .and_then(|(at, version)| {
+                let path = version.as_str()?.strip_prefix("file:")?;
+                at.join(path).join("package.json").canonicalize().ok()
+            });
         if linked.as_deref() != Some(&manifest) {
             return Err(outside(spec));
         }
     }
     consulted.push(manifest.clone());
     let root = manifest.parent().map(Path::to_path_buf).unwrap_or_default();
-    let text = read_under(&root, &manifest).map_err(|e| {
+    let text = read_under_in(policy, &root, &manifest).map_err(|e| {
         (
             "contract-use-unreadable",
             format!("{name}/package.json: {e}"),
@@ -622,9 +697,15 @@ pub(crate) struct PackageDesign {
     pub(crate) name: String,
 }
 
-pub(crate) fn package_design(root: &Path, manifest: &Path) -> Option<PackageDesign> {
-    let json: serde_json::Value =
-        serde_json::from_str(&crate::workspace_policy::read_for_diagnostics(manifest)?).ok()?;
+pub(crate) fn package_design(
+    policy: Option<&mut crate::workspace_policy::ActivePolicy>,
+    root: &Path,
+    manifest: &Path,
+) -> Option<PackageDesign> {
+    let json: serde_json::Value = serde_json::from_str(
+        &crate::workspace_policy::read_for_diagnostics(policy, manifest)?,
+    )
+    .ok()?;
     let name = json["name"].as_str()?.to_owned();
     if let Some(named) = json["forma"].as_str() {
         return Some(PackageDesign {

@@ -85,9 +85,9 @@ impl Sources {
         includes: impl Fn(&Path) -> bool,
         refuse: impl Fn(contract::CompileError, &[contract::Source]) -> String,
     ) -> Result<Self, String> {
-        let graph = contract::with_contract_texts(overlays.to_vec(), || {
-            contract::source_graph(&root.join("app.contract"))
-        });
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlays(overlays.to_vec());
+        let graph = session.source_graph(&root.join("app.contract"));
         if let Some(error) = graph.errors.into_iter().next() {
             return Err(refuse(error, &graph.sources));
         }

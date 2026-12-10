@@ -1082,6 +1082,22 @@ pub(super) fn stamp_with<'a>(
     output: impl FnOnce() -> Result<Output<'a>>,
     source: &Path,
     data_app: &Path,
+    stage: impl FnMut(&str) -> Result<()>,
+    previous: Option<&Publication>,
+    input: Option<BuildInput>,
+) -> Result<Publication> {
+    stamp_with_session(
+        None, session, output, source, data_app, stage, previous, input,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stamp_with_session<'a>(
+    compile_session: Option<&mut contract::CompileSession>,
+    session: &str,
+    output: impl FnOnce() -> Result<Output<'a>>,
+    source: &Path,
+    data_app: &Path,
     mut stage: impl FnMut(&str) -> Result<()>,
     previous: Option<&Publication>,
     input: Option<BuildInput>,
@@ -1097,16 +1113,21 @@ pub(super) fn stamp_with<'a>(
         );
     }
     let plan_started = Instant::now();
-    let (plan, map) = origin::compile(source, origin::Target::Resident, |errors| {
-        Failure::Admission(
-            errors
-                .into_iter()
-                .map(|error| {
-                    crate::failure::check_failed(error.to_string(), &["exact", "build", "ios"])
-                })
-                .collect(),
-        )
-    })?;
+    let (plan, map) = origin::compile_in(
+        compile_session,
+        source,
+        origin::Target::Resident,
+        |errors| {
+            Failure::Admission(
+                errors
+                    .into_iter()
+                    .map(|error| {
+                        crate::failure::check_failed(error.to_string(), &["exact", "build", "ios"])
+                    })
+                    .collect(),
+            )
+        },
+    )?;
     if previous.is_some() {
         resident::Resident::check(session, app)?;
     }

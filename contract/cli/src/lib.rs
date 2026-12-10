@@ -12,6 +12,7 @@
 #![deny(missing_docs)]
 mod cache;
 pub use cache::CacheStats;
+mod cx;
 mod session;
 pub use session::CompileSession;
 mod build_advice;
@@ -129,10 +130,7 @@ pub use map::{
 pub use module_rust::module_rust;
 pub use resolve::Origin;
 pub use rust::{compile_path_for_rust, rust};
-pub use sources::{
-    code_beside, design_path, with_contract_texts, with_design_text, GraphBase, Package, Source,
-    SourceGraph,
-};
+pub use sources::{code_beside, design_path, GraphBase, Package, Source, SourceGraph};
 pub use symbols::{editor_symbols_json, symbols_json, PartialSymbols};
 pub use typescript::{design_exports, typescript, typescript_exporting};
 pub use vnext::{previews_json, why_json, why_path_json};
@@ -148,7 +146,7 @@ pub fn strings_tables(app_root: &Path) -> Result<Option<std::sync::Arc<Strings>>
     })
 }
 use contract_syntax::{File, Span};
-use exact_kernel::{Dimension, Kernel, NodeType, Offer, PropValue};
+use exact_kernel::Kernel;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{Plan, ResourcesId};
 use exact_runner::{Runner, RunnerError};
@@ -476,20 +474,53 @@ pub fn compile_terminal(src: &str) -> Result<Plan, CompileError> {
 /// brought from two files' declarations, however alike, is refused; a cycle
 /// is refused.
 pub fn compile_path(path: &Path) -> Result<Plan, CompileError> {
-    compile_path_source(path, &read_source(path)?)
+    let mut cx = cx::CompileCx::empty();
+    compile_path_in(&mut cx, path)
 }
+
+pub(crate) fn compile_path_in(
+    cx: &mut cx::CompileCx<'_>,
+    path: &Path,
+) -> Result<Plan, CompileError> {
+    let src = read_source_in(cx, path)?;
+    compile_path_output_in(cx, path, &src, false)
+        .map(|(plan, _)| plan)
+        .map_err(first)
+}
+
 /// Compile a file with the development map of the nodes it produces.
 pub fn compile_path_mapped(path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-    if sources::is_verification_edit(path) {
-        compile_path_for_verification(path)
+    let mut cx = cx::CompileCx::empty();
+    compile_path_mapped_in(&mut cx, path)
+}
+
+pub(crate) fn compile_path_mapped_in(
+    cx: &mut cx::CompileCx<'_>,
+    path: &Path,
+) -> Result<(Plan, SourceMap), CompileError> {
+    if cx.is_verification_edit(path) {
+        compile_path_for_verification_in(cx, path)
     } else {
-        compile_path_source_mapped(path, &read_source(path)?)
+        let src = read_source_in(cx, path)?;
+        compile_path_output_in(cx, path, &src, true)
+            .map(|(plan, map)| (plan, map.expect("map requested")))
+            .map_err(first)
     }
 }
+
 /// Compile with declaration sites for verification, omitting component caller locations.
 pub fn compile_path_for_verification(path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-    let source = read_source(path)?;
-    compile_path_warned(
+    let mut cx = cx::CompileCx::empty();
+    compile_path_for_verification_in(&mut cx, path)
+}
+
+pub(crate) fn compile_path_for_verification_in(
+    cx: &mut cx::CompileCx<'_>,
+    path: &Path,
+) -> Result<(Plan, SourceMap), CompileError> {
+    let source = read_source_in(cx, path)?;
+    lowered::compile_path_warned_in(
+        cx,
         path,
         &source,
         CaptureSites::Verification,
@@ -516,16 +547,20 @@ pub fn edit_design_token_for_verification(
     value: &str,
     publish: impl FnOnce(Plan, SourceMap) -> Result<(), String>,
 ) -> Result<exact_forma::FileEdit, String> {
-    // Only the edit's own checked compile captures for verification: what `publish` compiles
-    // is its caller's, an independent development engine included.
-    let publish = |plan, map| sources::outside_verification_edit(|| publish(plan, map));
-    sources::with_verification_edit(app, || {
-        forma_params::edit_design_token(app, name, value, publish)
-    })
+    let mut cx = cx::CompileCx::empty();
+    cx.verification_entry = Some(app.to_owned());
+    forma_params::edit_design_token_in(&mut cx, app, name, value, publish)
 }
 
 fn read_source(path: &Path) -> Result<String, CompileError> {
-    let read = sources::contract_text(path).map_or_else(|| std::fs::read_to_string(path), Ok);
+    let cx = cx::CompileCx::empty();
+    read_source_in(&cx, path)
+}
+
+pub(crate) fn read_source_in(cx: &cx::CompileCx<'_>, path: &Path) -> Result<String, CompileError> {
+    let read = cx
+        .contract_text(path)
+        .map_or_else(|| std::fs::read_to_string(path), Ok);
     let src = read.map_err(|e| CompileError {
         pass: "use",
         id: "contract-use-unreadable".into(),
@@ -558,8 +593,17 @@ pub fn compile_path_all(
     path: &Path,
     mapped: bool,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    let src = read_source(path).map_err(|e| vec![e])?;
-    compile_path_output(path, &src, mapped)
+    let mut cx = cx::CompileCx::empty();
+    compile_path_all_in(&mut cx, path, mapped)
+}
+
+pub(crate) fn compile_path_all_in(
+    cx: &mut cx::CompileCx<'_>,
+    path: &Path,
+    mapped: bool,
+) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
+    let src = read_source_in(cx, path).map_err(|e| vec![e])?;
+    compile_path_output_in(cx, path, &src, mapped)
 }
 
 /// [`compile_path_all`] with inline expansion for a host without component frames.
@@ -614,6 +658,14 @@ pub fn source_graph(path: &Path) -> SourceGraph {
 /// [`source_graph`]'s Contract half ([`sources::GraphBase`]), which reads no design file, or its refusal (the root
 /// unreadable) as the whole graph: the design server's walk keeps it across a design-only edit.
 pub fn source_graph_base(path: &Path) -> Result<GraphBase, SourceGraph> {
+    let mut cx = cx::CompileCx::empty();
+    source_graph_base_in(&mut cx, path)
+}
+
+pub(crate) fn source_graph_base_in(
+    cx: &mut cx::CompileCx<'_>,
+    path: &Path,
+) -> Result<GraphBase, SourceGraph> {
     // The server's planned text of the root, where it has one (stage 8 D).
     let refused = |message: String| SourceGraph {
         sources: Vec::new(),
@@ -629,7 +681,10 @@ pub fn source_graph_base(path: &Path) -> Result<GraphBase, SourceGraph> {
             related: Box::new([]),
         }],
     };
-    let src = match sources::contract_text(path).map_or_else(|| std::fs::read_to_string(path), Ok) {
+    let src = match cx
+        .contract_text(path)
+        .map_or_else(|| std::fs::read_to_string(path), Ok)
+    {
         Ok(src) => src,
         Err(e) => return Err(refused(format!("{}: {e}", path.display()))),
     };
@@ -638,7 +693,7 @@ pub fn source_graph_base(path: &Path) -> Result<GraphBase, SourceGraph> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     match source_root.canonicalize() {
-        Ok(app_root) => Ok(sources::graph_base(path, &src, &app_root)),
+        Ok(app_root) => Ok(sources::graph_base_in(cx, path, &src, &app_root)),
         Err(e) => Err(refused(format!("{}: {e}", source_root.display()))),
     }
 }
@@ -648,7 +703,7 @@ pub fn source_graph_base(path: &Path) -> Result<GraphBase, SourceGraph> {
 pub fn unreached(path: &Path) -> Vec<PathBuf> {
     let graph = source_graph(path);
     let root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    sources::unreached(&root, |p| graph.sources.iter().any(|s| s.path == p))
+    sources::unreached(&root, None, |p| graph.sources.iter().any(|s| s.path == p))
 }
 
 /// A file [`fix_uses`] wrote, and the `use` lines it wrote there.
@@ -678,8 +733,9 @@ pub fn fix_uses(path: &Path) -> Result<(Vec<WrittenUses>, Vec<CompileError>), Ve
     // A written line can only bring names, never hide one, so a second
     // pass finds nothing new; the third is a bound, not a loop.
     for _ in 0..3 {
-        let src = read_source(path).map_err(|e| vec![e])?;
-        let fixes = sources::use_fixes(path, &src, &app_root)?;
+        let mut cx = cx::CompileCx::empty();
+        let src = read_source_in(&cx, path).map_err(|e| vec![e])?;
+        let fixes = sources::use_fixes(&mut cx, path, &src, &app_root)?;
         let mut wrote = false;
         let mut refused = Vec::new();
         for fix in fixes {
@@ -956,17 +1012,30 @@ pub fn compile_web_source_captured(
 }
 
 fn compile_path_all_warned_with(path: &Path, mapped: bool, surfaces: bool) -> Warned {
+    let mut cx = cx::CompileCx::empty();
+    compile_path_all_warned_in(&mut cx, path, mapped, surfaces)
+}
+
+pub(crate) fn compile_path_all_warned_in(
+    cx: &mut cx::CompileCx<'_>,
+    path: &Path,
+    mapped: bool,
+    surfaces: bool,
+) -> Warned {
     let mut warned = Vec::new();
-    let result = read_source(path).map_err(|e| vec![e]).and_then(|src| {
-        compile_path_warned(
-            path,
-            &src,
-            mapped.into(),
-            surfaces,
-            contract_lower::Profile::Web,
-            Some(&mut warned),
-        )
-    });
+    let result = read_source_in(cx, path)
+        .map_err(|e| vec![e])
+        .and_then(|src| {
+            lowered::compile_path_warned_in(
+                cx,
+                path,
+                &src,
+                mapped.into(),
+                surfaces,
+                contract_lower::Profile::Web,
+                Some(&mut warned),
+            )
+        });
     warned.sort_by_key(warning_rank);
     (result, warned)
 }
@@ -1038,7 +1107,17 @@ fn compile_path_output(
     src: &str,
     mapped: bool,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_checked(path, src, mapped, true, contract_lower::Profile::Web)
+    let mut cx = cx::CompileCx::empty();
+    compile_path_output_in(&mut cx, path, src, mapped)
+}
+
+pub(crate) fn compile_path_output_in(
+    cx: &mut cx::CompileCx<'_>,
+    path: &Path,
+    src: &str,
+    mapped: bool,
+) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
+    compile_path_checked_in(cx, path, src, mapped, true, contract_lower::Profile::Web)
 }
 
 fn compile_path_checked(
@@ -1048,7 +1127,19 @@ fn compile_path_checked(
     surfaces: bool,
     profile: contract_lower::Profile,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_warned(path, src, mapped.into(), surfaces, profile, None)
+    let mut cx = cx::CompileCx::empty();
+    compile_path_checked_in(&mut cx, path, src, mapped, surfaces, profile)
+}
+
+pub(crate) fn compile_path_checked_in(
+    cx: &mut cx::CompileCx<'_>,
+    path: &Path,
+    src: &str,
+    mapped: bool,
+    surfaces: bool,
+    profile: contract_lower::Profile,
+) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
+    lowered::compile_path_warned_in(cx, path, src, mapped.into(), surfaces, profile, None)
 }
 
 fn compile_file(file: File, asset_root: Option<&Path>) -> Result<Plan, CompileError> {
@@ -1325,124 +1416,8 @@ fn lint<D: DataSource>(runner: &mut Runner<D>, answered: bool) -> Result<(), Bak
     lint_at(runner, LINT_VIEWPORT, answered)
 }
 
-/// Lay out the runner's first frame at an explicit `(width, height)` viewport and run
-/// the layout lint (`bake-layout`, `bake-scroll-unbounded`, `bake-zero-size`).
-pub(crate) fn lint_at<D: DataSource>(
-    runner: &mut Runner<D>,
-    viewport: (f32, f32),
-    answered: bool,
-) -> Result<(), BakeError> {
-    let (w, h) = viewport;
-    let roots = runner.roots();
-    for root in &roots {
-        let site = runner.site_of(*root).map(|(site, _)| site);
-        runner
-            .kernel_mut()
-            .compute_layout(*root, Offer::definite(w, h))
-            .map_err(|e| BakeError::Lint {
-                site,
-                id: "bake-layout",
-                message: format!("the first frame does not lay out: {e:?}"),
-            })?;
-    }
-    let kernel = runner.kernel();
-    for row in kernel.rows(None).unwrap_or_default() {
-        let Some(node) = kernel.node(row.id) else {
-            continue;
-        };
-        let test_id = node.props.iter().find_map(|(id, v)| match v {
-            PropValue::Str(s) if id.name() == "testId" => Some(s.to_string()),
-            _ => None,
-        });
-        let at = match &test_id {
-            Some(t) => format!("`{}` testId=\"{t}\"", node.node_type.name()),
-            None => format!("`{}` #{}", node.node_type.name(), node.id),
-        };
-        match node.node_type {
-            NodeType::ScrollView | NodeType::List if answered => {
-                if node.node_type == NodeType::List
-                    && !node.props.iter().any(|(id, value)| {
-                        id == exact_kernel::PropId::Virtualized
-                            && matches!(value, PropValue::Bool(true))
-                    })
-                {
-                    continue;
-                }
-                let s = node.style;
-                if matches!(s.overflow_y, exact_kernel::Overflow::Hidden) {
-                    continue;
-                }
-                let unbounded = matches!(s.height, Dimension::Auto)
-                    && matches!(s.max_height, Dimension::Auto)
-                    && s.flex_grow == 0.0;
-                if !unbounded {
-                    continue;
-                }
-                // The children's extent below the node's top, in its own space.
-                let extent = node
-                    .children()
-                    .iter()
-                    .filter_map(|c| kernel.node(*c))
-                    .map(|c| c.frame.y + c.frame.height - node.frame.y)
-                    .fold(0.0f32, f32::max);
-                let bottom_padding = match s.padding_bottom {
-                    Dimension::Points(p) => p,
-                    _ => 0.0,
-                };
-                if extent > 0.0 && (node.frame.height - (extent + bottom_padding)).abs() < 0.5 {
-                    return Err(BakeError::Lint {
-                        site: runner.site_of(node.id).map(|(site, _)| site),
-                        id: "bake-scroll-unbounded",
-                        message: format!(
-                            "{at} is exactly as tall as its children ({:.0} pt) at {w:.0}×{h:.0} and nothing bounds it, so it grows with its content and never scrolls — give it a `height`, `max-height`, or `flex`",
-                            node.frame.height
-                        ),
-                    });
-                }
-            }
-            NodeType::Pressable | NodeType::Control
-                if node.node_type == NodeType::Pressable
-                    || node.props.str(exact_kernel::PropId::Type) == Some("button") =>
-            {
-                if hidden(kernel, node) {
-                    continue;
-                }
-                if node.frame.width > 0.0 && node.frame.height > 0.0 {
-                    continue;
-                }
-                if (!answered && !has_zero_dimension(node)) || in_placeholder(kernel, node) {
-                    continue;
-                }
-                let mut stack = node.children();
-                let mut replaced = false;
-                while let Some(id) = stack.pop() {
-                    if let Some(c) = kernel.node(id) {
-                        if matches!(c.node_type, NodeType::Image | NodeType::Canvas) {
-                            replaced = true;
-                            break;
-                        }
-                        stack.extend(c.children());
-                    }
-                }
-                if !replaced {
-                    return Err(BakeError::Lint {
-                        site: runner.site_of(node.id).map(|(site, _)| site),
-                        id: "bake-zero-size",
-                        message: format!(
-                            "{at} has zero area ({:.0}×{:.0}) at {w:.0}×{h:.0}, so nothing can press it — give it children or a size",
-                            node.frame.width, node.frame.height
-                        ),
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 mod bake_lint;
-use bake_lint::{has_zero_dimension, hidden, in_placeholder};
+pub(crate) use bake_lint::lint_at;
 
 mod module_targets;
 pub use module_targets::{

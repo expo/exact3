@@ -179,7 +179,8 @@ mod entry_boundary_tests {
         let app_root = crate::app_root(&missing).unwrap();
         assert_eq!(app_root, root);
         // A missing nested entry must not read an unrelated same-named file at the app root.
-        let err = crate::sources::read_entry_source(&app_root, &missing)
+        let mut cx = crate::cx::CompileCx::empty();
+        let err = crate::sources::read_entry_source(&mut cx, &app_root, &missing)
             .err()
             .expect("missing components/Card.contract must be refused");
         assert_eq!(err.id, "contract-use-unreadable", "{err:?}");
@@ -188,8 +189,12 @@ mod entry_boundary_tests {
         let unsaved =
             "use Badge from \"../shared/Badge.contract\"\ncomponent Card\n  view\n    Badge()\n";
         let mut refused = crate::sources::Refused::default();
-        let (file, _) = crate::sources::load_partial(&missing, unsaved, &app_root, &mut refused)
-            .expect("unsaved nested entry must resolve ../shared/Badge.contract from components/");
+        let mut cx = crate::cx::CompileCx::empty();
+        let (file, _) =
+            crate::sources::load_partial_in(&mut cx, &missing, unsaved, &app_root, &mut refused)
+                .expect(
+                    "unsaved nested entry must resolve ../shared/Badge.contract from components/",
+                );
         assert!(refused.errors.is_empty(), "{:?}", refused.errors);
         assert!(
             file.components.iter().any(|c| c.name == "Badge"),

@@ -1,3 +1,4 @@
+use crate::cx::{LowerCapture, LowerCx, LowerOptions};
 use crate::{
     bundled, check_collection_port, lower_with_sites, origin::Origin, termination, theme, warnings,
     CaptureSites, LowerError, Profile, Sites, MAX_REFUSALS,
@@ -50,6 +51,8 @@ pub fn lower_at_tier(
         None,
         None,
         tier,
+        LowerOptions::default(),
+        None,
     )
     .map(|(plan, _)| plan)
     .map_err(|mut all| all.swap_remove(0))
@@ -140,6 +143,35 @@ pub fn lower_all_inline(
     )
 }
 
+/// [`lower_all`] with explicit per-compilation options and optional design-server capture
+/// (`LLP 1243.003` D1).
+#[allow(clippy::too_many_arguments)]
+pub fn lower_all_with_options(
+    checked: &Checked<'_>,
+    _analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: impl Into<CaptureSites>,
+    profile: Profile,
+    warned: Option<&mut Vec<LowerError>>,
+    tier: ComponentTier,
+    options: LowerOptions,
+    capture_out: Option<&mut LowerCapture>,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    check_no_typed_holes(checked.file)?;
+    check_collection_port(checked.file).map_err(|error| vec![error])?;
+    lower_for_port_tier(
+        checked,
+        (asset_root, None),
+        capture.into(),
+        profile,
+        warned,
+        None,
+        tier,
+        options,
+        capture_out,
+    )
+}
+
 /// Lower with the app manifest already read by the publication compiler.
 #[allow(clippy::too_many_arguments)]
 pub fn lower_admitted(
@@ -152,6 +184,40 @@ pub fn lower_admitted(
     warned: Option<&mut Vec<LowerError>>,
     finalize_account: Option<&mut dyn FnMut(&mut Plan) -> Result<(), LowerError>>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let tier = if compile_components {
+        ComponentTier::Defs
+    } else {
+        ComponentTier::Inline
+    };
+    lower_admitted_with_options(
+        checked,
+        (root, manifest),
+        capture,
+        profile,
+        port,
+        tier,
+        warned,
+        finalize_account,
+        LowerOptions::default(),
+        None,
+    )
+}
+
+/// [`lower_admitted`] with explicit [`ComponentTier`], [`LowerOptions`], and optional
+/// design-server [`LowerCapture`] (`LLP 1243.003` D1).
+#[allow(clippy::too_many_arguments)]
+pub fn lower_admitted_with_options(
+    checked: &Checked<'_>,
+    (root, manifest): (&Path, &serde_json::Value),
+    capture: CaptureSites,
+    profile: Profile,
+    port: bool,
+    tier: ComponentTier,
+    warned: Option<&mut Vec<LowerError>>,
+    finalize_account: Option<&mut dyn FnMut(&mut Plan) -> Result<(), LowerError>>,
+    options: LowerOptions,
+    capture_out: Option<&mut LowerCapture>,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     check_no_typed_holes(checked.file)?;
     let assets = (Some(root), Some(manifest));
     if port && !checked.file.collections().is_empty() {
@@ -160,45 +226,54 @@ pub fn lower_admitted(
             assets,
             capture,
             profile,
-            compile_components,
+            tier,
             warned,
             finalize_account,
+            options,
+            capture_out,
         );
     }
     check_collection_port(checked.file)?;
-    lower_for_port(
+    lower_for_port_tier(
         checked,
         assets,
         capture,
         profile,
         warned,
         None,
-        compile_components,
+        tier,
+        options,
+        capture_out,
     )
     .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_admitted_port(
     checked: &Checked<'_>,
     assets: (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
     profile: Profile,
-    compile_components: bool,
+    tier: ComponentTier,
     warned: Option<&mut Vec<LowerError>>,
     finalize_account: Option<&mut dyn FnMut(&mut Plan) -> Result<(), LowerError>>,
+    options: LowerOptions,
+    capture_out: Option<&mut LowerCapture>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     let mut origin = Origin::new(checked.file)?;
     if let Some(origin) = origin.as_mut() {
         origin.finalize_account = finalize_account;
     }
-    let (plan, sites) = lower_for_port(
+    let (plan, sites) = lower_for_port_tier(
         checked,
         assets,
         capture,
         profile,
         warned,
         origin.as_mut(),
-        compile_components,
+        tier,
+        options,
+        capture_out,
     )?;
     let plan = if let Some(mut origin) = origin {
         let (plan, bytes) = origin.encode(plan)?;
@@ -223,9 +298,20 @@ fn lower_for_port(
     } else {
         ComponentTier::Inline
     };
-    lower_for_port_tier(checked, assets, capture, profile, warned, origin, tier)
+    lower_for_port_tier(
+        checked,
+        assets,
+        capture,
+        profile,
+        warned,
+        origin,
+        tier,
+        LowerOptions::default(),
+        None,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_for_port_tier(
     checked: &Checked<'_>,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
@@ -234,9 +320,12 @@ fn lower_for_port_tier(
     warned: Option<&mut Vec<LowerError>>,
     origin: Option<&mut Origin>,
     tier: ComponentTier,
+    options: LowerOptions,
+    capture_out: Option<&mut LowerCapture>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     let _allow_frames = tier.compiles_frames();
+    let mut cx = LowerCx::from_options(options);
     check_no_typed_holes(checked.file)?;
     if capture.is_mapped() && checked.expanded.instances.is_empty() {
         return Err(vec![LowerError {
@@ -262,7 +351,7 @@ fn lower_for_port_tier(
     let full_ex = transformed_ex.as_ref().unwrap_or(&checked.expanded);
     let targets = crate::icons::targets(asset_root, manifest);
     let (asset_errors, asset_warnings) = asset_root
-        .filter(|_| !theme::retained::stops_at_retention())
+        .filter(|_| !cx.stops_at_retention())
         .map(|root| {
             bundled::check(
                 &full_ex.root.view,
@@ -305,11 +394,15 @@ fn lower_for_port_tier(
         warned.as_ref().map(|_| &mut text_styles),
         origin,
         selective.as_ref(),
+        &mut cx,
         #[cfg(test)]
         None,
         #[cfg(test)]
         None,
     );
+    if let Some(cap) = capture_out {
+        *cap = cx.take_capture();
+    }
     if let Some(out) = warned {
         let warn_checked = transformed_ex.map(|ex| Checked {
             file: checked.file,
@@ -318,20 +411,22 @@ fn lower_for_port_tier(
         });
         let warn_ref = warn_checked.as_ref().unwrap_or(checked);
         out.extend(warnings::with_text_styles(
+            &cx,
             warn_ref,
             &text_styles,
             asset_warnings,
         ));
         termination::append_warnings(&result, warn_ref, out);
         let unnamed = warnings::refusals_view(&warn_ref.expanded.root.view);
-        return finish_lower_result(result, asset_errors, unnamed);
+        return finish_lower_result(&cx, result, asset_errors, unnamed);
     }
     // A control with no name (LLP 1172.024 V11) follows lowering's own refusals.
     let unnamed = warnings::refusals_view(&full_ex.root.view);
-    finish_lower_result(result, asset_errors, unnamed)
+    finish_lower_result(&cx, result, asset_errors, unnamed)
 }
 
 fn finish_lower_result(
+    cx: &LowerCx,
     result: Result<(Plan, Option<Sites>), Vec<LowerError>>,
     mut asset_errors: Vec<LowerError>,
     unnamed: Vec<LowerError>,
@@ -346,7 +441,7 @@ fn finish_lower_result(
         asset_errors.truncate(MAX_REFUSALS);
         asset_errors
     });
-    result.map_err(theme::shown_errors)
+    result.map_err(|errors| theme::shown_errors(cx, errors))
 }
 /// The output of compiling for a target with the origin collection port.
 #[derive(Debug)]

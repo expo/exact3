@@ -66,8 +66,13 @@ fn rows(a: &Attr) -> Vec<StyleId> {
 }
 
 /// Every undrawn row, once a row, scope and reason, naming each target.
-pub(crate) fn undrawn(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
-    let targets = crate::icons::shipped();
+pub(crate) fn undrawn(
+    cx: &crate::cx::LowerCx,
+    view: &[Node],
+    styles: &[StyleDecl],
+    out: &mut Vec<LowerError>,
+) {
+    let targets = crate::icons::shipped(cx);
     if !targets.iter().any(|t| column(&t.name).is_some()) {
         return;
     }

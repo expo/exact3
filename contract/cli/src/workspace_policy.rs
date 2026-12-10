@@ -5,7 +5,6 @@
 //! and provides workspace-relative path normalization and message scrubbing.
 
 use exact_filesystem::Directory;
-use std::cell::RefCell;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -22,15 +21,24 @@ pub struct WorkspacePolicy {
     max_total_read_bytes: usize,
 }
 
-struct ActivePolicy {
-    root: PathBuf,
-    max_file_bytes: usize,
-    max_total_read_bytes: usize,
-    total_read_bytes: usize,
+/// Per-compile active policy state owned by [`crate::cx::CompileCx`] (`LLP 1243.003` D1, `P12`).
+#[derive(Clone, Debug)]
+pub(crate) struct ActivePolicy {
+    pub(crate) root: PathBuf,
+    pub(crate) max_file_bytes: usize,
+    pub(crate) max_total_read_bytes: usize,
+    pub(crate) total_read_bytes: usize,
 }
 
-std::thread_local! {
-    static ACTIVE_POLICY: RefCell<Option<ActivePolicy>> = const { RefCell::new(None) };
+impl ActivePolicy {
+    pub(crate) fn from_policy(policy: &WorkspacePolicy) -> Self {
+        Self {
+            root: policy.root.clone(),
+            max_file_bytes: policy.max_file_bytes,
+            max_total_read_bytes: policy.max_total_read_bytes,
+            total_read_bytes: 0,
+        }
+    }
 }
 
 impl WorkspacePolicy {
@@ -338,59 +346,28 @@ fn walk_contract_dir(
     Ok(())
 }
 
-/// Runs `f` with `policy` active on the current thread, restoring any prior policy on drop/panic.
-pub(crate) fn with_workspace_policy<R>(policy: &WorkspacePolicy, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<ActivePolicy>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let prev = self.0.take();
-            ACTIVE_POLICY.with(|cell| *cell.borrow_mut() = prev);
-        }
-    }
-    let next = ActivePolicy {
-        root: policy.root.clone(),
-        max_file_bytes: policy.max_file_bytes,
-        max_total_read_bytes: policy.max_total_read_bytes,
-        total_read_bytes: 0,
-    };
-    let prev = ACTIVE_POLICY.with(|cell| cell.borrow_mut().replace(next));
-    let _restore = Restore(prev);
-    f()
-}
-
-/// Returns the active [`WorkspacePolicy`] root if one is scoped on this thread.
-pub(crate) fn active_root() -> Option<PathBuf> {
-    ACTIVE_POLICY.with(|cell| cell.borrow().as_ref().map(|p| p.root.clone()))
-}
-
 /// Reads raw bytes for `key` under `root` via handle-relative [`Directory`], enforcing both
 /// `max_bytes` (e.g. `16 MiB` static data limit) and any active [`WorkspacePolicy`] root
 /// containment and per-file / aggregate byte budgets (`LLP 1234` D2, `LLP 1238.001` D3).
 pub(crate) fn read_static_data_bytes(
+    policy: Option<&mut ActivePolicy>,
     root: &Path,
     key: &Path,
     max_bytes: usize,
 ) -> Result<Vec<u8>, StaticDataReadError> {
-    let policy_limits = ACTIVE_POLICY.with(|cell| {
-        cell.borrow().as_ref().map(|p| {
-            (
-                p.root.clone(),
-                p.max_file_bytes,
-                p.max_total_read_bytes,
-                p.total_read_bytes,
-            )
-        })
-    });
-    let (effective_root, cap, under_policy) =
-        if let Some((policy_root, max_file, max_total, used)) = policy_limits {
-            if !key.starts_with(&policy_root) {
-                return Err(StaticDataReadError::OutsidePolicyRoot);
-            }
-            let remaining = max_total.saturating_sub(used);
-            (policy_root, max_bytes.min(max_file).min(remaining), true)
-        } else {
-            (root.to_path_buf(), max_bytes, false)
-        };
+    let (effective_root, cap, under_policy) = if let Some(ref p) = policy {
+        if !key.starts_with(&p.root) {
+            return Err(StaticDataReadError::OutsidePolicyRoot);
+        }
+        let remaining = p.max_total_read_bytes.saturating_sub(p.total_read_bytes);
+        (
+            p.root.clone(),
+            max_bytes.min(p.max_file_bytes).min(remaining),
+            true,
+        )
+    } else {
+        (root.to_path_buf(), max_bytes, false)
+    };
     let root_str = utf8(&effective_root).map_err(StaticDataReadError::Io)?;
     let relative = key.strip_prefix(&effective_root).map_err(|_| {
         if under_policy {
@@ -409,12 +386,8 @@ pub(crate) fn read_static_data_bytes(
             StaticDataReadError::Io(err)
         }
     })?;
-    if under_policy {
-        ACTIVE_POLICY.with(|cell| {
-            if let Some(active) = cell.borrow_mut().as_mut() {
-                active.total_read_bytes = active.total_read_bytes.saturating_add(bytes.len());
-            }
-        });
+    if let Some(active) = policy {
+        active.total_read_bytes = active.total_read_bytes.saturating_add(bytes.len());
     }
     Ok(bytes)
 }
@@ -429,44 +402,33 @@ pub(crate) enum StaticDataReadError {
 /// Reads `key` under `root` via handle-relative [`Directory`], enforcing the active
 /// [`WorkspacePolicy`] containment and per-file / aggregate byte budgets when active.
 pub(crate) fn read_bounded_under(
+    policy: Option<&mut ActivePolicy>,
     root: &Path,
     key: &Path,
     allow_pinned: bool,
 ) -> io::Result<String> {
-    let policy_limits = ACTIVE_POLICY.with(|cell| {
-        cell.borrow().as_ref().map(|p| {
-            (
-                p.root.clone(),
-                p.max_file_bytes,
-                p.max_total_read_bytes,
-                p.total_read_bytes,
-            )
-        })
-    });
-    if let Some((policy_root, max_file, max_total, used)) = policy_limits {
+    if let Some(active) = policy {
         let effective_root = if allow_pinned {
             root
         } else {
-            if !key.starts_with(&policy_root) {
+            if !key.starts_with(&active.root) {
                 return Err(exact_filesystem::refuse(
                     "source read leaves active workspace policy root",
                 ));
             }
-            policy_root.as_path()
+            active.root.as_path()
         };
-        let remaining = max_total.saturating_sub(used);
-        let cap = max_file.min(remaining);
+        let remaining = active
+            .max_total_read_bytes
+            .saturating_sub(active.total_read_bytes);
+        let cap = active.max_file_bytes.min(remaining);
         let root_str = utf8(effective_root)?;
         let relative = key
             .strip_prefix(effective_root)
             .map_err(|_| exact_filesystem::refuse("source leaves its authorized root"))?;
         let directory = Directory::root(root_str, false)?;
         let bytes = read_relative_bounded(directory, relative, cap)?;
-        ACTIVE_POLICY.with(|cell| {
-            if let Some(active) = cell.borrow_mut().as_mut() {
-                active.total_read_bytes = active.total_read_bytes.saturating_add(bytes.len());
-            }
-        });
+        active.total_read_bytes = active.total_read_bytes.saturating_add(bytes.len());
         return String::from_utf8(bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
     }
@@ -481,13 +443,17 @@ pub(crate) fn read_bounded_under(
 /// Reads a single file for diagnostic/fix harvesting: when a [`WorkspacePolicy`] is active,
 /// enforces containment and read budgets through [`Directory`]; otherwise falls back to
 /// `std::fs::read_to_string`.
-pub(crate) fn read_for_diagnostics(path: &Path) -> Option<String> {
-    if let Some(policy_root) = active_root() {
+pub(crate) fn read_for_diagnostics(
+    policy: Option<&mut ActivePolicy>,
+    path: &Path,
+) -> Option<String> {
+    if let Some(active) = policy {
         let canon = path.canonicalize().ok()?;
-        if !canon.starts_with(&policy_root) {
+        let root = active.root.clone();
+        if !canon.starts_with(&root) {
             return None;
         }
-        return read_bounded_under(&policy_root, &canon, false).ok();
+        return read_bounded_under(Some(active), &root, &canon, false).ok();
     }
     std::fs::read_to_string(path).ok()
 }

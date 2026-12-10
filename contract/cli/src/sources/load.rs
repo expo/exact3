@@ -1,6 +1,6 @@
 //! Loading the file a `use` or a `members` line resolved to.
 
-use super::{entry_file::held_contract_text, name_error, File, Kind, Loader, Sources, Unit};
+use super::{name_error, File, Kind, Loader, Sources, Unit};
 use crate::resolve::Resolved;
 use crate::CompileError;
 use contract_syntax::Span;
@@ -13,7 +13,7 @@ impl Sources {
     }
 }
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     /// The unit of the file `resolved` names, loaded and linked unless an
     /// earlier line loaded it. `described` is the line as a refusal names
     /// it, and `span` where it is written.
@@ -40,9 +40,11 @@ impl Loader<'_> {
         let used_src = match resolved.builtin {
             Some(text) => Ok(std::sync::Arc::<str>::from(text)),
             None if is_declaration => self.declaration_files.read(&resolved, self.app_root),
-            None => match held_contract_text(&key) {
+            None => match self.cx.held_contract_text(&key) {
                 Some(text) => Ok(text.into()),
-                None => resolved.read(self.app_root).map(Into::into),
+                None => resolved
+                    .read_in(self.cx.policy.as_mut(), self.app_root)
+                    .map(Into::into),
             },
         }
         .map_err(|error| {

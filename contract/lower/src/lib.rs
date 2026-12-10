@@ -40,6 +40,8 @@ mod contain;
 mod containment;
 mod control_roles;
 pub mod controls;
+pub mod cx;
+pub use cx::{LowerCapture, LowerOptions, StopMode};
 pub mod dataset;
 mod decorations;
 mod disabled_look;
@@ -47,10 +49,10 @@ pub mod editor_grammar;
 mod edits;
 mod entry;
 pub use entry::{
-    lower, lower_admitted, lower_all, lower_all_inline, lower_at_tier, lower_inline,
-    lower_with_collection_port, lower_with_collection_port_captured,
-    lower_with_collection_port_finalizing_account, lower_with_collection_port_mapped,
-    ComponentTier, LoweredPlan,
+    lower, lower_admitted, lower_admitted_with_options, lower_all, lower_all_inline,
+    lower_all_with_options, lower_at_tier, lower_inline, lower_with_collection_port,
+    lower_with_collection_port_captured, lower_with_collection_port_finalizing_account,
+    lower_with_collection_port_mapped, ComponentTier, LoweredPlan,
 };
 mod error;
 pub mod expr;
@@ -131,10 +133,10 @@ pub(crate) use error::{err, err_one, next_local, operand};
 pub use error::{LowerError, OPERAND_LIMIT};
 pub use fields::Profile;
 pub use identity::compiler_identity;
-pub use lint::{lint, lint_unused};
+pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views};
 use lint::{unknown_attr, unknown_tag};
 pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
-pub use native_typed::{DeclaredView, DeclaredViews, EVENT_MARKER};
+pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{ButtonSite, CaptureSites, Declared, NodeSite, Origin, Sites, Written};
 pub use states::PRESS_OPACITY_TO;
@@ -185,12 +187,8 @@ pub use termination::{
 /// `line N` in a band as its file's line (LLP 1121 D11).
 pub use theme::packages::{banded as package_band_line, unband as package_unband};
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
-pub use theme::retained::{
-    before_view, first_refusal, offer_design_scan, retention_only, take_design_scan,
-    with_design_scan, DesignScan,
-};
+pub use theme::retained::DesignScan;
 pub use theme::rows;
-pub use theme::{retention, synthetic_candidates};
 pub use warnings::{warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
@@ -357,6 +355,7 @@ pub(crate) struct Lowerer<'a> {
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
     pub(crate) components: components::Compiled<'a>,
+    pub(crate) cx: cx::LowerCx,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -395,12 +394,10 @@ fn lower_with_sites(
     text_styles: Option<&mut warnings::TextStyles>,
     origin: Option<&mut origin::Origin<'_>>,
     selective: Option<&components::Prepared>,
+    cx: &mut cx::LowerCx,
     #[cfg(test)] svg_meter: Option<&mut sharing::SvgFold>,
     #[cfg(test)] sharing_meter: Option<&mut sharing::SharingMeter>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
-    // An earlier compile's targets and roles go first: lowering may stop
-    // before the design is read, and the warnings still run.
-    control_roles::unlowered();
     let ex = selective.map_or(full_ex, |p| &p.expanded);
     let root = &ex.root;
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);
@@ -485,6 +482,7 @@ fn lower_with_sites(
         part_names: Vec::new(),
         library_nodes: Vec::new(),
         components: components::Compiled::default(),
+        cx: std::mem::take(cx),
     };
     // A refusal that stops lowering is said after those collected before it
     // (a refused token, then a statement no plan can hold), never in their
@@ -503,6 +501,7 @@ fn lower_with_sites(
     );
     #[cfg(test)] if let Some(meter) = svg_meter { *meter = std::mem::take(&mut l.sharing.svg_fold); }
     #[cfg(test)] if let Some(meter) = sharing_meter { *meter = std::mem::take(&mut l.sharing.meter); }
+    *cx = std::mem::take(&mut l.cx);
     match lowered {
         Ok(()) => {
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
@@ -557,11 +556,11 @@ fn lower_body<'a>(
         asset_root,
         targets,
     );
-    // The design server's build: what it reads is known (`retention_only`).
-    if theme::retained::stops_at_retention() {
+    // The design server's build: what it reads is known (`StopMode::RetentionOnly`).
+    if l.cx.stops_at_retention() {
         return Err(Vec::new());
     }
-    if theme::retained::stops_at_refusal() && !l.errors.is_empty() {
+    if l.cx.stops_at_refusal() && !l.errors.is_empty() {
         return Err(Vec::new());
     }
     l.declare_decorations(file)?;
@@ -787,7 +786,7 @@ fn lower_body<'a>(
             root_view[0].span(),
         ));
     }
-    if theme::retained::stops_before_view() {
+    if l.cx.stops_before_view() {
         return Err(Vec::new());
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
@@ -845,7 +844,7 @@ fn lower_body<'a>(
         return Err(Vec::new());
     }
     // @ref LLP 1121 D10 — the icons a computed source may name.
-    for icon in icons::kept() {
+    for icon in icons::kept(&l.cx) {
         l.b.icon(&icon.name, &icon.sf, &icon.view_box, &icon.path, &icon.svg);
     }
     Ok(())
@@ -1209,7 +1208,7 @@ impl<'a> Lowerer<'a> {
         if self.inherited_attr(a) {
             return Ok(());
         }
-        crate::var_tokens::carried(a)?;
+        crate::var_tokens::carried(&mut self.cx, a)?;
         // @ref LLP 1021 §5.3, LLP 1133.025 D11 item 4 — stable menu ids,
         // never localized titles.
         if a.name == "-exact-menu" {
@@ -1405,9 +1404,9 @@ impl<'a> Lowerer<'a> {
                 let written = match syntax {
                     StyleSyntax::Motion => crate::motion::attrs(
                         std::slice::from_ref(a),
-                        &crate::theme::motion_tokens(),
+                        crate::theme::motion_tokens(&self.cx),
                     ),
-                    StyleSyntax::Grid => values::grid_tokens(a).map(|g| vec![g]),
+                    StyleSyntax::Grid => values::grid_tokens(&self.cx, a).map(|g| vec![g]),
                     _ => None,
                 };
                 let a = written.as_ref().map_or(a, |m| &m[0]);
@@ -1434,7 +1433,7 @@ impl<'a> Lowerer<'a> {
                 let ty = expr::compile(self, &mut asm, &a.value, scope, &mut depth)?;
                 asm.simple(exact_plan::Opcode::Not);
                 let code = self.b.code(asm);
-                values::check_prop_value(&a.name, &a.value, a.span, prop, &ty)?;
+                values::check_prop_value(&self.cx, &a.name, &a.value, a.span, prop, &ty)?;
                 bindings.push(prop_row(prop, code, a.written));
             }
             tags::AttrTarget::Prop(prop) => {
@@ -1445,7 +1444,7 @@ impl<'a> Lowerer<'a> {
                         Some(crate::intersect::margin(&a.value, a.span)?)
                     }
                     PropSyntax::SplitWidth => values::split_width(&a.value),
-                    PropSyntax::Symbol => symbols::roles(&a.value),
+                    PropSyntax::Symbol => symbols::roles(&mut self.cx, &a.value),
                     PropSyntax::AriaBool => values::aria_bool_literal(&a.value),
                     _ => None,
                 };
@@ -1460,7 +1459,7 @@ impl<'a> Lowerer<'a> {
                     asm.call(exact_plan::Stdlib::Join);
                     ty = Ty::String;
                 }
-                values::check_prop_value(&a.name, value, a.span, prop, &ty)?;
+                values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
                 // ARIA's word-valued states; a bool is written as `true`/`false`.
                 if values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
                     && ty == Ty::Bool

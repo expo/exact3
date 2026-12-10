@@ -8,8 +8,12 @@ pub(crate) struct EntrySource {
     pub(crate) text: String,
 }
 
-pub(crate) fn read_entry_source(root: &Path, path: &Path) -> Result<EntrySource, CompileError> {
-    resolve_entry(root, path)?.read()
+pub(crate) fn read_entry_source(
+    cx: &mut crate::cx::CompileCx<'_>,
+    root: &Path,
+    path: &Path,
+) -> Result<EntrySource, CompileError> {
+    resolve_entry(root, path)?.read(cx)
 }
 
 struct ValidatedEntry<'a> {
@@ -20,7 +24,7 @@ struct ValidatedEntry<'a> {
 }
 
 impl ValidatedEntry<'_> {
-    fn read(self) -> Result<EntrySource, CompileError> {
+    fn read(self, cx: &mut crate::cx::CompileCx<'_>) -> Result<EntrySource, CompileError> {
         let Self {
             directory,
             root,
@@ -30,10 +34,13 @@ impl ValidatedEntry<'_> {
         let relative = key
             .strip_prefix(root)
             .expect("entry checked inside its root");
-        let text = match held_contract_text(&key).or_else(|| held_contract_text(path)) {
+        let text = match cx
+            .held_contract_text(&key)
+            .or_else(|| cx.held_contract_text(path))
+        {
             Some(text) => text,
-            None => if crate::workspace_policy::active_root().is_some() {
-                crate::workspace_policy::read_bounded_under(root, &key, false)
+            None => if cx.policy.is_some() {
+                crate::workspace_policy::read_bounded_under(cx.policy.as_mut(), root, &key, false)
             } else {
                 read_relative(directory, relative)
             }
@@ -83,10 +90,6 @@ fn entry_error(path: &Path, id: &str, message: String) -> CompileError {
     error
 }
 
-pub(super) fn held_contract_text(key: &Path) -> Option<String> {
-    super::overlays::held_contract_text(key)
-}
-
 fn utf8(path: &Path) -> io::Result<&str> {
     path.to_str()
         .ok_or_else(|| exact_filesystem::refuse("entry path must be UTF-8"))
@@ -130,7 +133,8 @@ mod tests {
             fs::write(outside.join("main.contract"), "outside").unwrap();
             let alias = app.join("app.contract");
             symlink("ui/main.contract", &alias).unwrap();
-            let captured = read_entry_source(&app, &alias).unwrap();
+            let mut cx = crate::cx::CompileCx::empty();
+            let captured = read_entry_source(&mut cx, &app, &alias).unwrap();
             assert_eq!(captured.text, "inside");
             assert_eq!(captured.key, app.join("ui/main.contract"));
             let before_alias_swap = resolve_entry(&app, &alias).unwrap();
@@ -138,15 +142,15 @@ mod tests {
 
             fs::remove_file(&alias).unwrap();
             symlink(outside.join("main.contract"), &alias).unwrap();
-            assert_eq!(before_alias_swap.read().unwrap().text, "inside");
+            assert_eq!(before_alias_swap.read(&mut cx).unwrap().text, "inside");
             assert_eq!(
-                read_entry_source(&app, &alias).err().unwrap().id,
+                read_entry_source(&mut cx, &app, &alias).err().unwrap().id,
                 "contract-use-path"
             );
 
             fs::rename(app.join("ui"), app.join("previous")).unwrap();
             symlink(outside, app.join("ui")).unwrap();
-            let error = before_parent_swap.read().err().unwrap();
+            let error = before_parent_swap.read(&mut cx).err().unwrap();
             assert!(error.to_string().contains("cannot be symlinks"), "{error}");
         });
         fs::remove_dir_all(fixture).unwrap();

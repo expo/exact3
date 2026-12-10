@@ -1,5 +1,5 @@
 //! Share instance expressions after type and shape checks have seen substitution.
-use crate::{expr, theme, LowerError, Lowerer};
+use crate::{expr, LowerError, Lowerer};
 use contract_syntax::{
     inline::{Owner, Thunk},
     Expr, Node, Span,
@@ -136,7 +136,7 @@ impl Lowerer<'_> {
             nodes.iter().map(|node| (node, None)).collect()
         };
         for (n, svg_limit) in selected {
-            if theme::retained::stops_at_refusal() && !self.errors.is_empty() {
+            if self.cx.stops_at_refusal() && !self.errors.is_empty() {
                 break;
             }
             if let Node::Let {
@@ -611,6 +611,7 @@ mod svg_cost {
                             clone_seed: seed,
                             ..Default::default()
                         };
+                        let mut cx = crate::cx::LowerCx::default();
                         let (plan, _) = crate::lower_with_sites(
                             checked.file,
                             &checked.types,
@@ -621,6 +622,7 @@ mod svg_cost {
                             None,
                             None,
                             None,
+                            &mut cx,
                             Some(&mut fold),
                             None,
                         )
@@ -656,6 +658,7 @@ mod tests {
         let file = contract_syntax::parse(source).unwrap();
         let checked = contract_types::check(&file, crate::tags::style).unwrap();
         contract_analyze::check(&checked).unwrap();
+        let mut cx = crate::cx::LowerCx::default();
         let (plan, _) = crate::lower_with_sites(
             checked.file,
             &checked.types,
@@ -666,6 +669,7 @@ mod tests {
             None,
             None,
             None,
+            &mut cx,
             None,
             Some(&mut meter),
         )

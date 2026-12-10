@@ -8,7 +8,11 @@ const PARTS: [&str; 3] = ["tipMessage", "tipImage", "tipDone"];
 
 /// D1: the platform remembers a tip by its element's `id`, so a tip needs
 /// one; the other parts belong beside a `tip`; and its image is a symbol.
-pub(crate) fn check(attrs: &[Attr], span: Span) -> Result<(), LowerError> {
+pub(crate) fn check(
+    cx: &mut crate::cx::LowerCx,
+    attrs: &[Attr],
+    span: Span,
+) -> Result<(), LowerError> {
     let tip = attrs.iter().find(|a| a.name == "tip");
     if tip.is_none() {
         if let Some(part) = attrs.iter().find(|a| PARTS.contains(&a.name.as_str())) {
@@ -40,8 +44,8 @@ pub(crate) fn check(attrs: &[Attr], span: Span) -> Result<(), LowerError> {
                 );
             }
         }
-        let roles = crate::symbols::roles(&image.value);
-        crate::symbols::check(roles.as_ref().unwrap_or(&image.value), image.span)?;
+        let roles = crate::symbols::roles(cx, &image.value);
+        crate::symbols::check(cx, roles.as_ref().unwrap_or(&image.value), image.span)?;
     }
     Ok(())
 }

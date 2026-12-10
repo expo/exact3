@@ -814,13 +814,12 @@ fn llp1223_real_app_vnext_dogfooding() {
     let widget_path = repo_root.join("apps/caltrain/widget.contract");
     let widget_src = std::fs::read_to_string(&widget_path).unwrap();
     let widget_stripped = widget_src.split("\npreview ").next().unwrap().to_string() + "\n";
-    let caltrain_stripped_bytes = contract::with_contract_texts(
-        vec![
-            (caltrain_app.canonicalize().unwrap(), caltrain_src_stripped),
-            (widget_path.canonicalize().unwrap(), widget_stripped),
-        ],
-        || contract::compile_path(&caltrain_app).unwrap().encode(),
-    );
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlays(vec![
+        (caltrain_app.canonicalize().unwrap(), caltrain_src_stripped),
+        (widget_path.canonicalize().unwrap(), widget_stripped),
+    ]);
+    let caltrain_stripped_bytes = session.compile_path(&caltrain_app).unwrap().encode();
     assert_eq!(
         caltrain_bytes, caltrain_stripped_bytes,
         "assert === and preview in apps/caltrain must emit 0 B into shipped Plan"

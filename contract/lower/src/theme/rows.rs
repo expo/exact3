@@ -33,19 +33,12 @@
 //! row judged here ([`Left`]) and the build before it passed, and only a build otherwise.
 
 use super::{bind, fold, profiles, scan, Origin, Refusals, Sink, ThemeEntry};
+use crate::cx::LowerCx;
 use crate::{DeclaredFont, LowerError};
 use contract_syntax::{Attr, Expr, Span};
 use exact_forma as forma;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-thread_local! {
-    /// The literal rows the last design lowered on this thread names.
-    static ROWS: RefCell<Vec<Row>> = const { RefCell::new(Vec::new()) };
-    /// What those rows leave to the build.
-    static LEFT: RefCell<Left> = RefCell::new(Left::default());
-}
 
 /// The design's uses the row map leaves to the build: every word a literal
 /// writes outside a judged row (a role's other name inside one too), each
@@ -67,16 +60,6 @@ impl Left {
                 .iter()
                 .any(|h| self.words.contains(h) || self.roles.contains(h))
     }
-}
-
-/// Leave `left` for [`left`] beside the rows.
-pub(crate) fn note_left(left: Left) {
-    LEFT.with(|l| *l.borrow_mut() = left);
-}
-
-/// What the last build's rows on this thread leave to the build, taken.
-pub fn left() -> Left {
-    LEFT.with(|l| std::mem::take(&mut *l.borrow_mut()))
 }
 
 /// A literal row, and every place it is written alike (one name, one
@@ -461,6 +444,7 @@ fn expanded(a: &Attr) -> Option<Vec<exact_kernel_style::StyleId>> {
 /// `values::check_style_value` on the one row, in row order, the first
 /// refusal the row's.
 fn judge_expanded(
+    cx: &LowerCx,
     a: &Attr,
     rows: &[exact_kernel_style::StyleId],
     uses: &[crate::FontUse],
@@ -471,7 +455,7 @@ fn judge_expanded(
         let value = component_of(a, index)?;
         let component = Attr { value, ..a.clone() };
         let ty = literal_ty(&component.value);
-        crate::values::check_style_value(&component, &[*row], &ty, uses, scope, shapes)?;
+        crate::values::check_style_value(cx, &component, &[*row], &ty, uses, scope, shapes)?;
     }
     Ok(true)
 }
@@ -595,21 +579,6 @@ pub(crate) struct Said {
     pub order: usize,
     /// Its row's place among the element's rows (`Place::index`).
     pub index: usize,
-}
-
-/// Leave `rows` for [`rows`] (the design server's build reads it).
-pub(crate) fn note(rows: Vec<Said>) {
-    ROWS.with(|r| *r.borrow_mut() = grouped(rows));
-}
-
-pub(crate) fn note_grouped(rows: Vec<Row>) {
-    ROWS.with(|r| *r.borrow_mut() = rows);
-}
-
-/// The literal rows the last build on this thread names, taken: the map
-/// the design server checks a write's rows from.
-pub fn rows() -> Vec<Row> {
-    ROWS.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
 /// A row a write breaks: the row, and the compiler's refusal of it.
@@ -863,7 +832,9 @@ fn reads_numbers(r: &Row) -> bool {
 
 /// The design server's [`Sink`]: its refusals are the fold's, not the
 /// write's, and it keeps no plan.
-struct Quiet;
+struct Quiet {
+    cx: LowerCx,
+}
 
 impl Refusals for Quiet {
     fn push(&mut self, _: LowerError) {}
@@ -879,6 +850,9 @@ impl Sink for Quiet {
     fn plan(&mut self, _: &[ThemeEntry], _: &forma::Folding) {}
     fn stacks(&mut self, entries: &[ThemeEntry]) -> Vec<String> {
         entries.iter().map(|e| e.value.clone()).collect()
+    }
+    fn cx(&mut self) -> &mut LowerCx {
+        &mut self.cx
     }
 }
 
@@ -896,7 +870,10 @@ fn judged(
 ) -> Option<Vec<Result<bool, LowerError>>> {
     let mut design = design.clone();
     let origin = Origin::Inline(Vec::new());
-    let profiled = profiles(&mut Quiet, &mut design, &origin);
+    let mut quiet = Quiet {
+        cx: LowerCx::default(),
+    };
+    let profiled = profiles(&mut quiet, &mut design, &origin);
     let mut synthetic: Vec<scan::Synthetic> = exprs
         .iter()
         .map(|(expr, strict)| scan::Synthetic {
@@ -916,14 +893,13 @@ fn judged(
         }
     };
     let names: Vec<String> = synthetic.iter().map(|s| s.expr.clone()).collect();
-    // The server thread's tables as they were, put back however this ends.
-    let _kept = Kept::take();
-    super::SHOWN.with(|p| *p.borrow_mut() = params.to_vec());
-    super::PARAMS.with(|p| *p.borrow_mut() = params.to_vec());
-    let (entries, _scope) = bind(&mut Quiet, folding, &names, &profiled, &origin);
+    quiet.cx.shown = params.to_vec();
+    quiet.cx.params = params.to_vec();
+    let (entries, _scope) = bind(&mut quiet, folding, &names, &profiled, &origin);
     let dials = super::inherit::dials(&entries);
     let shapes = contract_types::Shapes::default();
     let scope = contract_types::Scope::default();
+    let cx = &quiet.cx;
     let out = rows
         .iter()
         .map(|r| {
@@ -935,7 +911,8 @@ fn judged(
             ) {
                 Ok(true)
             } else {
-                judge(r, &scope, &shapes).map_err(|e| super::shown_errors(vec![e]).remove(0))
+                judge(cx, r, &scope, &shapes)
+                    .map_err(|e| super::shown_errors(cx, vec![e]).remove(0))
             }
         })
         .collect();
@@ -950,6 +927,7 @@ fn judged(
 /// `fonts::font_use` reads them, and a computed row's type as the walk
 /// knew it. `Ok(false)` when it isn't judged here.
 fn judge(
+    cx: &LowerCx,
     r: &Row,
     scope: &contract_types::Scope,
     shapes: &contract_types::Shapes,
@@ -957,13 +935,13 @@ fn judge(
     let (a, fonts) = (&r.attr, r.fonts.as_ref());
     // A `font-family` lowering can't read stops its element before any
     // row, and every element inside it.
-    let unread = |f: &Fonts| crate::fonts::font_use(&f.declared.fonts, &f.attrs).is_err();
+    let unread = |f: &Fonts| crate::fonts::font_use(cx, &f.declared.fonts, &f.attrs).is_err();
     if r.within.iter().flat_map(|w| w.iter()).any(unread) {
         return Ok(false);
     }
     // A family list lowering refuses stops the element before any font
     // check (`nodes.rs`'s `font_use(expanded)?`): not judged here.
-    let uses = match fonts.map(|f| crate::fonts::font_use(&f.declared.fonts, &f.attrs)) {
+    let uses = match fonts.map(|f| crate::fonts::font_use(cx, &f.declared.fonts, &f.attrs)) {
         Some(Err(_)) => return Ok(false),
         Some(Ok(uses)) => uses,
         None => Vec::new(),
@@ -974,11 +952,11 @@ fn judge(
         _ => None,
     };
     if let (Some((kind, uses)), Some(f)) = (kind, fonts) {
-        return crate::type_tokens::tokens_named(a, kind, uses, &f.declared.fonts, f.children)
+        return crate::type_tokens::tokens_named(cx, a, kind, uses, &f.declared.fonts, f.children)
             .map(|named| named.is_some());
     }
     if let Some(rows) = expanded(a).filter(|_| r.computed.is_none()) {
-        return judge_expanded(a, &rows, &uses, scope, shapes);
+        return judge_expanded(cx, a, &rows, &uses, scope, shapes);
     }
     let rows = crate::tags::rows(a);
     let mut leaves = Vec::new();
@@ -991,63 +969,16 @@ fn judge(
         (None, true) => (contract_types::Ty::Number, scope, shapes),
         (None, false) => (contract_types::Ty::String, scope, shapes),
     };
-    crate::values::check_style_value(a, &rows, &ty, &uses, scope, shapes).map(|()| true)
-}
-
-/// The tables [`bind`] and the params set, as they were before a check,
-/// put back when it ends: the design server's thread keeps no check's.
-struct Kept {
-    shown: Vec<crate::params::ParamToken>,
-    params: Vec<crate::params::ParamToken>,
-    measures: Vec<(String, forma::Kind, Vec<String>)>,
-    motion: Vec<(String, String)>,
-    axes: Vec<(String, Vec<String>)>,
-    roles: Vec<(String, Span)>,
-    declared: Vec<String>,
-}
-
-impl Kept {
-    fn take() -> Kept {
-        Kept {
-            shown: super::SHOWN.with(|c| std::mem::take(&mut *c.borrow_mut())),
-            params: super::PARAMS.with(|c| std::mem::take(&mut *c.borrow_mut())),
-            measures: super::MEASURES.with(|c| std::mem::take(&mut *c.borrow_mut())),
-            motion: super::MOTION.with(|c| std::mem::take(&mut *c.borrow_mut())),
-            axes: super::AXES.with(|c| std::mem::take(&mut *c.borrow_mut())),
-            roles: super::ROLES.with(|c| std::mem::take(&mut *c.borrow_mut())),
-            declared: crate::scale::declared(),
-        }
-    }
-}
-
-impl Drop for Kept {
-    fn drop(&mut self) {
-        super::SHOWN.with(|c| *c.borrow_mut() = std::mem::take(&mut self.shown));
-        super::PARAMS.with(|c| *c.borrow_mut() = std::mem::take(&mut self.params));
-        super::MEASURES.with(|c| *c.borrow_mut() = std::mem::take(&mut self.measures));
-        super::MOTION.with(|c| *c.borrow_mut() = std::mem::take(&mut self.motion));
-        super::AXES.with(|c| *c.borrow_mut() = std::mem::take(&mut self.axes));
-        super::ROLES.with(|c| *c.borrow_mut() = std::mem::take(&mut self.roles));
-        crate::scale::declare(std::mem::take(&mut self.declared));
-    }
+    crate::values::check_style_value(cx, a, &rows, &ty, &uses, scope, shapes).map(|()| true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A check leaves the thread's tables as they were: the design server's later builds read
-    /// none of its binding.
+    /// A check uses its own isolated `LowerCx` and carries no cross-call state.
     #[test]
-    fn a_check_puts_the_threads_tables_back() {
-        let sentinel = vec![(
-            "kept".to_string(),
-            forma::Kind::Length,
-            vec!["1px".to_string()],
-        )];
-        super::super::MEASURES.with(|m| *m.borrow_mut() = sentinel.clone());
-        super::super::ROLES.with(|r| *r.borrow_mut() = vec![("label".into(), Span::default())]);
-        crate::scale::declare(vec!["kept".into()]);
+    fn a_check_is_isolated_with_no_shared_state() {
         let design = forma::parse("forma t\n\ntheme\n  gap = 10px\n").unwrap();
         let folded = forma::check_design(design.clone(), &super::super::vocab()).unwrap();
         let row = Row {
@@ -1064,12 +995,6 @@ mod tests {
         };
         let broken = check(&[row], &["gap"], &design, &folded, || None, &[], &[]);
         assert!(broken.is_empty());
-        assert_eq!(
-            super::super::MEASURES.with(|m| m.borrow().clone()),
-            sentinel
-        );
-        assert_eq!(super::super::ROLES.with(|r| r.borrow().len()), 1);
-        assert_eq!(crate::scale::declared(), vec!["kept".to_string()]);
     }
 
     /// A style's row is keyed by the element applying it too: one already failing where one

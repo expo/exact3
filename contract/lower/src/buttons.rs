@@ -80,7 +80,7 @@ impl Lowerer<'_> {
         }
         let face = crate::grouped::unsheet(children);
         let children = face.as_deref().unwrap_or(children);
-        let timed = crate::motion::attrs(&attrs, &crate::theme::motion_tokens());
+        let timed = crate::motion::attrs(&attrs, crate::theme::motion_tokens(&self.cx));
         let timed = timed.as_deref().unwrap_or(&attrs);
         let composed = self.compose_animation(timed)?;
         let checked = composed.as_deref().unwrap_or(timed);

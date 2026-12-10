@@ -3,7 +3,7 @@
 //! component bound, and spliced into the component at its line.
 
 use super::{name_error, Loader};
-use crate::resolve::resolve_within;
+use crate::resolve::resolve_within_in;
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::members::{declared, splice};
 use contract_syntax::{File, Span};
@@ -29,7 +29,7 @@ impl super::Unit {
     }
 }
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     /// Load the file each `members` line of unit `index` names (D1).
     pub(super) fn link_members(
         &mut self,
@@ -74,7 +74,8 @@ impl Loader<'_> {
             return Err(vec![name_error("contract-use-path", message, span)]);
         }
         let consulted = &mut self.sources.consulted;
-        let resolved = resolve_within(
+        let resolved = resolve_within_in(
+            self.cx.policy.as_mut(),
             &written,
             dir,
             from,

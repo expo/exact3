@@ -65,7 +65,7 @@ pub(crate) fn source_diagnostic(error: CompileError, path: &Path) -> PreflightDi
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ModuleRequirements {
     pub(crate) operations: Vec<ModuleOperation>,
@@ -77,14 +77,14 @@ pub(crate) struct ModuleRequirements {
     target_requirements: BTreeMap<String, Requirements>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct ModuleOperation {
     #[serde(flatten)]
     operation: Operation,
     slice: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct Operation {
     pub(crate) name: String,
     #[serde(default)]
@@ -93,7 +93,7 @@ pub(crate) struct Operation {
     alternatives: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Requirements {
     #[serde(default)]
@@ -108,12 +108,13 @@ struct Requirements {
     target_refusals: BTreeMap<String, String>,
 }
 
+#[derive(Clone)]
 pub(crate) enum PackageRequirements {
     Module(ModuleRequirements),
     Interface(InterfaceRequirements),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct InterfaceRequirements {
     #[serde(default)]
     config: LegacyConfig,
@@ -123,7 +124,7 @@ pub(crate) struct InterfaceRequirements {
 
 type LegacyConfig = BTreeMap<String, BTreeMap<String, LegacySetting>>;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct LegacySetting {
     #[serde(default)]
     required: Value,
@@ -324,6 +325,7 @@ pub(crate) fn selected_targets<'a>(manifest: &Value, target: Option<&'a str>) ->
     )
 }
 
+#[derive(Clone)]
 pub(crate) struct PackageUse<'a> {
     pub(crate) name: &'a str,
     pub(crate) metadata: Option<&'a PackageRequirements>,

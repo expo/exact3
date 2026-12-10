@@ -5,11 +5,20 @@
 //! [`SessionCache`] (parsed files, `FileRefSummary`, parsed designs, and static data).
 //!
 //! Multiple [`CompileSession`] instances may run concurrently on separate threads with
-//! conflicting overlays and policies without cross-talk.
+//! conflicting overlays and policies without cross-talk or process-wide/thread-local state.
 
+use crate::build_advice::Advised;
 use crate::cache::{CacheStats, SessionCache};
+use crate::cx::{canonical_or_raw, design_key, CompileCx};
 use crate::edits::CheckReport;
-use crate::{CompileError, Kept, SourceMap, WorkspacePolicy};
+use crate::forma_params::AppParams;
+use crate::retained::{Check, Retained, Stop};
+use crate::symbols::PartialSymbols;
+use crate::workspace_policy::ActivePolicy;
+use crate::{
+    CompileError, GraphBase, Kept, PortCompiled, PreflightDiagnostic, SourceGraph, SourceMap,
+    WorkspacePolicy,
+};
 use exact_plan::Plan;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -51,8 +60,13 @@ impl CompileSession {
 
     /// Installs or updates an in-memory `.contract` overlay for `path`.
     pub fn set_contract_overlay(&mut self, path: impl Into<PathBuf>, text: impl Into<Arc<str>>) {
-        let path = canonical_or_lexical(&path.into());
-        self.contract_overlays.insert(path, text.into());
+        let raw = path.into();
+        let canon = canonical_or_raw(&raw);
+        let text: Arc<str> = text.into();
+        if canon != raw {
+            self.contract_overlays.insert(raw, text.clone());
+        }
+        self.contract_overlays.insert(canon, text);
     }
 
     /// Replaces all `.contract` overlays for this session.
@@ -75,7 +89,23 @@ impl CompileSession {
 
     /// Sets or clears the in-memory `.forma` design overlay for `path`.
     pub fn set_design_overlay(&mut self, overlay: Option<(PathBuf, Arc<str>)>) {
-        self.design_overlay = overlay.map(|(p, t)| (canonical_or_lexical(&p), t));
+        self.design_overlay = overlay.map(|(p, t)| (design_key(&p), t));
+    }
+
+    /// Returns the current `.forma` design overlay text for `path`, if set.
+    pub fn design_overlay(&self, path: &Path) -> Option<&str> {
+        let key = design_key(path);
+        let (held, text) = self.design_overlay.as_ref()?;
+        (*held == key).then_some(text.as_ref())
+    }
+
+    /// Returns the current `.contract` overlay text for `path`, if set.
+    pub fn contract_overlay(&self, path: &Path) -> Option<&str> {
+        let key = canonical_or_raw(path);
+        self.contract_overlays
+            .get(&key)
+            .or_else(|| self.contract_overlays.get(path))
+            .map(Arc::as_ref)
     }
 
     /// Parse a `.forma` design through this session's content-addressed `ParsedDesignCache`.
@@ -111,52 +141,41 @@ impl CompileSession {
         &mut self.retained
     }
 
-    /// Execute `f` with this session's overlays, workspace policy, and Layer 1 cache active.
-    pub(crate) fn run_with_context<R>(&mut self, f: impl FnOnce() -> R) -> R {
-        let contract_list: Vec<(PathBuf, String)> = self
-            .contract_overlays
-            .iter()
-            .map(|(p, t)| (p.clone(), t.to_string()))
-            .collect();
-        let design = self
-            .design_overlay
-            .as_ref()
-            .map(|(p, t)| (p.clone(), t.to_string()));
-        let policy = self.workspace_policy.clone();
-        // Temporarily move the session's Layer 1 cache into the scoped runner for the duration
-        // of this single compile, restoring it unconditionally on return/panic.
-        let cache = std::mem::take(&mut self.cache);
-        let (result, cache) = crate::sources::with_session_cache(cache, || {
-            let run_policy = || {
-                let run_design = || {
-                    if contract_list.is_empty() {
-                        f()
-                    } else {
-                        crate::sources::with_contract_texts(contract_list, f)
-                    }
-                };
-                match design {
-                    Some((path, text)) => crate::sources::with_design_text(&path, text, run_design),
-                    None => run_design(),
-                }
-            };
-            match policy {
-                Some(ref p) => crate::workspace_policy::with_workspace_policy(p, run_policy),
-                None => run_policy(),
-            }
-        });
-        self.cache = cache;
+    /// Run `f` with a fresh [`CompileCx`] referencing this session's overlays, policy, and cache.
+    pub(crate) fn with_cx<R>(&mut self, f: impl FnOnce(&mut CompileCx<'_>) -> R) -> R {
+        let mut cx = CompileCx {
+            contract_overlays: self.contract_overlays.clone(),
+            design_overlay: self.design_overlay.clone(),
+            policy: self
+                .workspace_policy
+                .as_ref()
+                .map(ActivePolicy::from_policy),
+            cache: Some(&mut self.cache),
+            retention: None,
+            verification_entry: None,
+        };
+        let result = f(&mut cx);
+        self.design_overlay = cx.design_overlay;
         result
     }
 
     /// Compile the Contract program at `path` inside this session, reusing Layer 1 caches.
     pub fn compile_path(&mut self, path: &Path) -> Result<Plan, CompileError> {
-        self.run_with_context(|| crate::compile_path(path))
+        self.with_cx(|cx| crate::compile_path_in(cx, path))
+    }
+
+    /// Compile the Contract program at `path` with all diagnostics inside this session.
+    pub fn compile_path_all(
+        &mut self,
+        path: &Path,
+        mapped: bool,
+    ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
+        self.with_cx(|cx| crate::compile_path_all_in(cx, path, mapped))
     }
 
     /// Compile the Contract program at `path` with source provenance inside this session.
     pub fn compile_path_mapped(&mut self, path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-        self.run_with_context(|| crate::compile_path_mapped(path))
+        self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))
     }
 
     /// Compile for web publication inside this session, reusing Layer 1 parse/design/data caches
@@ -166,15 +185,113 @@ impl CompileSession {
         path: &Path,
         development_provenance: bool,
     ) -> Result<(Plan, SourceMap), Vec<CompileError>> {
-        self.run_with_context(|| {
-            crate::compile_path_mapped_with_omissions(path, development_provenance)
+        self.with_cx(|cx| {
+            crate::map::compile_path_mapped_with_omissions_in(cx, path, development_provenance)
         })
+    }
+
+    /// Compile a ported publication for `target` inside this session.
+    pub fn compile_path_ported_for_target(
+        &mut self,
+        path: &Path,
+        target: &str,
+    ) -> Result<PortCompiled, Vec<CompileError>> {
+        self.with_cx(|cx| {
+            crate::collection::ported_in(
+                cx,
+                path,
+                contract_lower::CaptureSites::from(true),
+                Some(target),
+            )
+        })
+    }
+
+    /// Compile a ported publication inside this session.
+    pub fn compile_path_ported(&mut self, path: &Path) -> Result<PortCompiled, Vec<CompileError>> {
+        self.with_cx(|cx| {
+            crate::collection::ported_in(cx, path, contract_lower::CaptureSites::from(true), None)
+        })
+    }
+
+    /// Compile for `contract build` with offline preflight inside this session.
+    pub fn compile_path_for_build(
+        &mut self,
+        path: &Path,
+        profile: contract_lower::Profile,
+        target: Option<&str>,
+    ) -> Result<Advised, Vec<PreflightDiagnostic>> {
+        self.with_cx(|cx| crate::build_advice::compile_in(cx, path, true, profile, Some(target)))
+    }
+
+    /// Build the source graph for `path` inside this session.
+    pub fn source_graph(&mut self, path: &Path) -> SourceGraph {
+        self.source_graph_base(path)
+            .map_or_else(|refused| refused, |base| base.tail())
+    }
+
+    /// Build the Contract half of the source graph inside this session.
+    pub fn source_graph_base(&mut self, path: &Path) -> Result<GraphBase, SourceGraph> {
+        self.with_cx(|cx| crate::source_graph_base_in(cx, path))
+    }
+
+    /// Compute the app's Forma component params inside this session.
+    pub fn params_of(&mut self, app_contract: &Path) -> AppParams {
+        self.with_cx(|cx| crate::forma_params::params_of_in(cx, app_contract))
+    }
+
+    /// Check and publish a token edit inside this session (updating any staged design overlay).
+    pub fn edit_design_token(
+        &mut self,
+        app: &Path,
+        name: &str,
+        value: &str,
+        publish: impl FnOnce(Plan, SourceMap) -> Result<(), String>,
+    ) -> Result<exact_forma::FileEdit, String> {
+        self.with_cx(|cx| crate::forma_params::edit_design_token_in(cx, app, name, value, publish))
+    }
+
+    /// Run a design-server retention build inside this session.
+    pub fn retention_build(&mut self, path: &Path, offered: Option<Kept>) -> Retained {
+        self.with_cx(|cx| crate::retained::retention_build_in(cx, path, offered))
+    }
+
+    /// Run a design-server incremental write check inside this session.
+    pub fn check_path_reusing(
+        &mut self,
+        path: &Path,
+        kept: &mut Option<Kept>,
+        stop: Stop,
+    ) -> Check {
+        self.with_cx(|cx| crate::retained::check_path_reusing_in(cx, path, kept, stop))
+    }
+
+    /// Query `symbols_json` inside this session.
+    pub fn symbols_json(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+    ) -> Result<String, PartialSymbols> {
+        self.with_cx(|cx| crate::symbols::symbols_in(cx, path, name, false))
+    }
+
+    /// Query `editor_symbols_json` inside this session.
+    pub fn editor_symbols_json(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+    ) -> Result<String, PartialSymbols> {
+        self.with_cx(|cx| crate::symbols::symbols_in(cx, path, name, true))
+    }
+
+    /// Render a source excerpt for `error`, reading any overlaid text held by this session.
+    pub fn excerpt(&self, error: &CompileError) -> String {
+        crate::excerpt::excerpt_with(error, |p| self.contract_overlay(p).map(str::to_owned))
     }
 
     /// Check `src` at `path` under this session's workspace policy, overlays, and Layer 1 cache
     /// (`LLP 1238.001`, `LLP 1243.003` D3).
     pub fn check_path_source(&mut self, path: &Path, src: &str) -> CheckReport {
-        self.run_with_context(|| crate::check_path_source(path, src))
+        self.with_cx(|cx| crate::edits::check_path_source_in(cx, path, src))
     }
 
     /// Run `check_path_source` with a temporary per-call overlay map merged on top of the
@@ -196,9 +313,4 @@ impl CompileSession {
         self.contract_overlays = saved;
         report
     }
-}
-
-fn canonical_or_lexical(path: &Path) -> PathBuf {
-    path.canonicalize()
-        .unwrap_or_else(|_| crate::resolve::lexical(path))
 }

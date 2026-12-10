@@ -406,19 +406,18 @@ fn symbols(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     let path = std::path::Path::new(input);
-    let query = match editor {
-        0 => contract::symbols_json,
-        _ => contract::editor_symbols_json,
-    };
-    let symbols = if stdin == 1 {
+    let mut session = contract::CompileSession::new();
+    if stdin == 1 {
         let mut text = String::new();
         if let Err(cause) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut text) {
             eprintln!("contract symbols: stdin: {cause}");
             return ExitCode::from(1);
         }
-        contract::with_contract_texts(vec![(path.into(), text)], || query(path, name))
-    } else {
-        query(path, name)
+        session.set_contract_overlay(path, text);
+    }
+    let symbols = match editor {
+        0 => session.symbols_json(path, name),
+        _ => session.editor_symbols_json(path, name),
     };
     match symbols {
         Ok(json) => {

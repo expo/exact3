@@ -1,5 +1,5 @@
 use super::*;
-use exact_session::edit::{compile_refusal, input_refusal, locate_in_capture, Edit, Refusal};
+use exact_session::edit::{compile_refusal, input_refusal, Edit, Refusal};
 #[cfg(test)]
 use exact_session_host::Verdict;
 use exact_session_host::{Applied, BuildInput, ReplayDrafts, StagedStyle, StyleAccepted};
@@ -76,22 +76,19 @@ pub(super) fn prepare_style(
                 ));
         }
     }
-    let locate = || {
-        let edit = locate_in_capture(
+    let result = (|| {
+        let edit = exact_session::edit::locate_in_capture_with_design(
             app,
             "iOS",
             test_id,
             property,
             value,
             &[(source.to_owned(), before)],
+            design,
         )?;
         edit.entry_only()?;
         Ok(edit)
-    };
-    let result = match design {
-        Some((path, text)) => contract::with_design_text(path, text.to_owned(), locate),
-        None => locate(),
-    };
+    })();
     result.map_err(|r| {
         let id = if matches!(r, Refusal::Target(_)) {
             ids::SESSION_NO_TARGET
@@ -111,29 +108,22 @@ pub(super) fn replace_publication(
     design: Option<(&Path, &str)>,
     change: Option<BuildInput>,
 ) -> Result<Publication, String> {
-    let overlay = typed
-        .map(|text| (source.to_owned(), text.to_owned()))
-        .into_iter()
-        .collect();
     let app = source.parent().expect("private app directory");
-    contract::with_contract_texts(overlay, || {
-        let stamp = || {
-            active
-                .replace(session, out, source, change)
-                .map_err(|error| match error {
-                    exact_apple_tool::Failure::Compile(error) => {
-                        compile_refusal(*error, app, Some("iOS"))
-                            .message()
-                            .to_owned()
-                    }
-                    other => other.to_string(),
-                })
-        };
-        match design {
-            Some((path, text)) => contract::with_design_text(path, text.to_owned(), stamp),
-            None => stamp(),
-        }
-    })
+    let mut compile_session = contract::CompileSession::new();
+    if let Some(text) = typed {
+        compile_session.set_contract_overlay(source.to_owned(), text);
+    }
+    if let Some((path, text)) = design {
+        compile_session.set_design_overlay(Some((path.to_owned(), text.into())));
+    }
+    active
+        .replace_in(Some(&mut compile_session), session, out, source, change)
+        .map_err(|error| match error {
+            exact_apple_tool::Failure::Compile(error) => compile_refusal(*error, app, Some("iOS"))
+                .message()
+                .to_owned(),
+            other => other.to_string(),
+        })
 }
 
 fn edit_refusal(id: exact_diag::Id, reason: impl Into<String>) -> Box<Diagnostic> {
@@ -229,24 +219,22 @@ impl Ios {
             return Err(edit_refusal(ids::SESSION_REFUSED, "Use set-token web"));
         }
         let source = self.private_source();
-        let overlay = self
-            .source
-            .clone()
-            .map(|text| (source.clone(), text))
-            .into_iter()
-            .collect::<Vec<_>>();
         let active = self.publication();
-        let prepare = || {
-            contract::with_contract_texts(overlay, || {
-                design::prepare(&active.bundle, &source, self.design.as_deref(), name, value)
-            })
-        };
-        let prepared = match self.design.as_deref() {
-            Some(text) => {
-                contract::with_design_text(&self.design_file(&source), text.into(), prepare)
-            }
-            None => prepare(),
-        };
+        let mut compile_session = contract::CompileSession::new();
+        if let Some(text) = self.source.as_deref() {
+            compile_session.set_contract_overlay(source.clone(), text);
+        }
+        if let Some(text) = self.design.as_deref() {
+            compile_session.set_design_overlay(Some((self.design_file(&source), text.into())));
+        }
+        let prepared = design::prepare_in(
+            &mut compile_session,
+            &active.bundle,
+            &source,
+            self.design.as_deref(),
+            name,
+            value,
+        );
         let (text, publication, change) =
             prepared.map_err(|e| edit_refusal(ids::SESSION_REFUSED, e))?;
         if let (Some(publication), Some(input)) = (publication, &change) {

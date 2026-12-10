@@ -501,10 +501,9 @@ fn a_hostless_edit_aborts_if_the_checked_source_changes_during_replay() {
         .replace("\"A\"", "\"B\"");
     let saved = external.clone();
     let source = path.canonicalize().unwrap();
-    state.make = Box::new(move || {
+    state.before_replay = Some(Box::new(move || {
         std::fs::write(&source, &external).unwrap();
-        exact_core_engine::CoreEngine::from_app(&source, 7)
-    });
+    }));
     let prior = state.checkpoint();
     let refused = state.handle(edit_opacity("0.7")).unwrap();
     assert!(
@@ -1393,7 +1392,7 @@ fn posted_arrival_is_written_to_the_session_record() {
     assert!(old.arrival.is_none());
     state.journal[1] = Entry::Event(Event::Press { node }, old.arrival);
     let (mut restored, ..) = state
-        .replay(2, state.between.len(), true, &state.engine.turns(0))
+        .replay(2, state.between.len(), true, &state.engine.turns(0), None)
         .unwrap();
     assert_eq!(restored.turns(1), [old]);
     assert_eq!(restored.post_at(Event::Back, 2.), Verdict::Queued);

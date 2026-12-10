@@ -286,9 +286,11 @@ fn checked(
     // which reads this text in place of the file's.
     let whole = !app.tokens.is_empty() || app.failed || !app.packages.is_empty();
     let compiled = match whole && path.is_file() {
-        true => contract::with_design_text(path, text.to_string(), || {
-            crate::forma::admission(text, &svgs, Some(built.to_path_buf()))
-        })?,
+        true => crate::forma::admission_with_overlay(
+            text,
+            &svgs,
+            Some((built.to_path_buf(), path.to_path_buf())),
+        )?,
         false => crate::forma::admission(text, &svgs, None)?,
     };
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());

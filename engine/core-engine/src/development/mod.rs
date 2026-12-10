@@ -102,6 +102,17 @@ impl Compiled {
         Self::from_map(app, plan, &map)
     }
 
+    /// Compile `app` (`app.contract`) inside an explicit [`contract::CompileSession`].
+    pub fn with_session(
+        session: &mut contract::CompileSession,
+        app: &Path,
+    ) -> Result<Self, String> {
+        let (plan, map) = session
+            .compile_path_mapped(app)
+            .map_err(|e| e.to_string())?;
+        Self::from_map(app, plan, &map)
+    }
+
     /// Keep declaration provenance for checks, without recording caller locations.
     pub fn for_verification(app: &Path) -> Result<Self, String> {
         Self::verification_with_refusal(app, |error| error.to_string())
@@ -1061,6 +1072,41 @@ where
         }
         .map_err(|_| Verdict::AppRefused)?;
         Ok(Answered::Texts(edit.changed_lines()))
+    }
+
+    /// Replay a design token edit against an explicit [`contract::CompileSession`] (for
+    /// staged-overlay replay with no disk mutation).
+    pub fn replay_design_token(
+        &mut self,
+        session: &mut contract::CompileSession,
+        name: &str,
+        value: &str,
+    ) -> Result<Vec<String>, Verdict> {
+        let Some(dev) = self.inspect.dev.as_ref() else {
+            return Err(Verdict::AppRefused);
+        };
+        let entry = dev.directory.join("app.contract");
+        let publish = |plan: Plan, map: SourceMap| -> Result<(), String> {
+            let bytes = plan.encode();
+            let (table_bytes, uses) = if map.captures_callers() {
+                (
+                    map.development_table_with_uses(&bytes, false)?,
+                    Some(map.component_locations()?),
+                )
+            } else {
+                (map.verification_table(&bytes)?, None)
+            };
+            let table = SourceMap::read_development_table(&table_bytes, &bytes)?;
+            self.replace_design_plan(&bytes)?;
+            if let Some(dev) = self.inspect.dev.as_mut() {
+                dev.locations = Rc::new(Locations { table, uses });
+            }
+            Ok(())
+        };
+        let edit = session
+            .edit_design_token(&entry, name, value, publish)
+            .map_err(|_| Verdict::AppRefused)?;
+        Ok(edit.changed_lines())
     }
 
     /// Observe whether any visible host node in `visible` evaluates `FailedResource`/

@@ -429,9 +429,12 @@ impl Lowerer<'_> {
                         continue;
                     };
                     // @ref LLP 1121 D3 — a motion token the fold returned.
-                    let value =
-                        crate::motion::folded(&a.name, &value, &crate::theme::motion_tokens())
-                            .unwrap_or(value);
+                    let value = crate::motion::folded(
+                        &a.name,
+                        &value,
+                        crate::theme::motion_tokens(&self.cx),
+                    )
+                    .unwrap_or(value);
                     // @ref LLP 1081 D2 — a keyframe value is checked as an
                     // attribute's is: an old spelling, and a bare role in a
                     // colour, are refused with their new names.

@@ -358,6 +358,7 @@ impl Read {
     /// judge a computed row as lowering does; a `for` or `match` arm's
     /// typing pushes its names on it as lowering does.
     pub(crate) fn of(
+        cx: &crate::cx::LowerCx,
         file: &File,
         root: &Component,
         declared: &std::sync::Arc<super::rows::Declared>,
@@ -536,7 +537,7 @@ impl Read {
                         !left
                             && !(tag == "audio" && r.name == "display")
                             && !(yields && crate::row_look::look(r))
-                            && crate::native::refused(tag, r).is_none()
+                            && crate::native::refused(cx, tag, r).is_none()
                     }) {
                         let computed = match super::rows::kept(r) {
                             Some(false) => None,
@@ -642,7 +643,7 @@ impl Read {
                         .flat_map(|(_, rows)| rows)
                         .enumerate()
                     {
-                        if crate::native::refused(tag, r).is_some() {
+                        if crate::native::refused(cx, tag, r).is_some() {
                             unjudged.insert(r.span);
                             continue;
                         }
@@ -1252,6 +1253,7 @@ pub(crate) fn dotted_name(word: &str) -> bool {
 /// don't read, pointing to a shadow token. `None` otherwise: the kernel's
 /// refusal stands.
 pub(crate) fn literal_word(
+    cx: &crate::cx::LowerCx,
     attr: &str,
     text: &str,
     rows: &[StyleId],
@@ -1270,8 +1272,8 @@ pub(crate) fn literal_word(
         .split(|c: char| c.is_whitespace() || matches!(c, ',' | '(' | ')' | '/'))
         .filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
     for word in words {
-        let length =
-            scale::is_base(word) || super::measure_named(word) == Some(exact_forma::Kind::Length);
+        let length = scale::is_base(word)
+            || super::measure_named(cx, word) == Some(exact_forma::Kind::Length);
         let (id, message) = match shadow {
             Some(kind) if length => (
                 "forma-kind",

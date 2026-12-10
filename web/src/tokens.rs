@@ -367,27 +367,25 @@ impl Design {
             install_ranges: true,
             ..Default::default()
         });
-        let result = with_edit_inputs(
+        census.compile_session = Some(edit_session(
             &self.app,
             self.design_path.as_deref(),
             &self.current,
             &self.source,
             &self.imported,
-            || {
-                crate::build_for(
-                    &crate::Build {
-                        app: self.app.clone(),
-                        out: out.into(),
-                        development: true,
-                        fragment: self.fragment.clone(),
-                    },
-                    None,
-                    crate::ColdEntries::Automatic,
-                    crate::drawing::Transport::Worker,
-                    crate::Measure::ExactBrotli,
-                    &mut census,
-                )
+        ));
+        let result = crate::build_for(
+            &crate::Build {
+                app: self.app.clone(),
+                out: out.into(),
+                development: true,
+                fragment: self.fragment.clone(),
             },
+            None,
+            crate::ColdEntries::Automatic,
+            crate::drawing::Transport::Worker,
+            crate::Measure::ExactBrotli,
+            &mut census,
         );
         if result.exit_code == 0 {
             self.assets = census.asset_cache.take();
@@ -463,13 +461,6 @@ impl Design {
     }
     pub fn source_overlays(&self) -> Vec<(PathBuf, String)> {
         overlays(&self.app, &self.source, &self.imported)
-    }
-    /// Compile a replay candidate against the design accepted by this page.
-    pub fn with_held_design<T>(&self, compile: impl FnOnce() -> T) -> T {
-        match self.selected_design() {
-            Some((path, text)) => contract::with_design_text(path, text.into(), compile),
-            None => compile(),
-        }
     }
     pub fn check_imports(&self) -> Result<(), String> {
         for (path, before) in self.imported.iter() {
@@ -654,14 +645,14 @@ fn prepare_design(
         development: true,
         fragment: host.fragment.clone(),
     };
-    with_edit_inputs(
+    census.compile_session = Some(edit_session(
         &host.app,
         host.design_path.as_deref(),
         design,
         source,
         imported,
-        || crate::prepare_checked(&build, census, checked),
-    )
+    ));
+    crate::prepare_checked(&build, census, checked)
 }
 
 fn overlays(
@@ -678,18 +669,19 @@ fn overlays(
         .collect()
 }
 
-fn with_edit_inputs<T>(
+fn edit_session(
     app: &Path,
     design_path: Option<&Path>,
     design: &str,
     source: &str,
     imported: &BTreeMap<PathBuf, String>,
-    prepare: impl FnOnce() -> T,
-) -> T {
-    contract::with_contract_texts(overlays(app, source, imported), || match design_path {
-        Some(path) => contract::with_design_text(path, design.into(), prepare),
-        None => prepare(),
-    })
+) -> contract::CompileSession {
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlays(overlays(app, source, imported));
+    if let Some(path) = design_path {
+        session.set_design_overlay(Some((path.to_path_buf(), design.into())));
+    }
+    session
 }
 
 fn range_shift(before: &str, after: &str, token: bool) -> Option<crate::paint_ranges::Shift> {
@@ -782,12 +774,10 @@ fn edit_tokens(
         return Err("The page's selected design changed. Reopen it before editing.".into());
     }
     let source = design.source.as_str();
-    let texts = || design.source_overlays();
-    let params = contract::with_contract_texts(texts(), || {
-        contract::with_design_text(path, before.into(), || {
-            contract::forma_params::params_of(&entry)
-        })
-    });
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlays(design.source_overlays());
+    session.set_design_overlay(Some((path.to_path_buf(), before.into())));
+    let params = session.params_of(&entry);
     if params.failed {
         return Err("The launched app did not load; repair its source before editing".into());
     }
