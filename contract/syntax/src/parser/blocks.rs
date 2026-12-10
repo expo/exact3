@@ -179,6 +179,7 @@ impl Parser<'_> {
             }
             Ok(items)
         } else {
+            self.eat_block_colon();
             self.newline()?;
             let m = self.mark();
             let mut items = Vec::new();
@@ -248,6 +249,9 @@ impl Parser<'_> {
                 Ok(())
             })?;
             self.finish(sm, SyntaxKind::SlashdashItem);
+        } else if self.peek_past_newlines_is("elif") {
+            self.skip_newlines();
+            otherwise = vec![self.stmt_if_kw(action, "elif")?];
         } else if self.peek_past_newlines_is("else") {
             self.skip_newlines();
             self.next();
@@ -258,6 +262,36 @@ impl Parser<'_> {
             } else if self.at_punct("{") {
                 otherwise = self.required_block_or_brace(span, "else", |p| p.stmt(action))?;
             } else {
+                self.eat_block_colon();
+                self.after_else("if")?;
+                otherwise = self.required_block(span, "else", |p| p.stmt(action))?;
+            }
+        }
+        Ok(Stmt::If {
+            cond,
+            then,
+            otherwise,
+            span,
+        })
+    }
+
+    pub(super) fn stmt_if_kw(&mut self, action: Span, kw: &'static str) -> R<Stmt> {
+        let span = self.expect_word(kw)?;
+        let cond = self.expr()?;
+        let then = self.required_block_or_brace(span, kw, |p| p.stmt(action))?;
+        let mut otherwise = Vec::new();
+        if self.peek_past_newlines_is("elif") {
+            self.skip_newlines();
+            otherwise = vec![self.stmt_if_kw(action, "elif")?];
+        } else if self.peek_past_newlines_is("else") {
+            self.skip_newlines();
+            self.next();
+            if self.at_ident("if") {
+                otherwise = vec![self.stmt(action)?];
+            } else if self.at_punct("{") {
+                otherwise = self.required_block_or_brace(span, "else", |p| p.stmt(action))?;
+            } else {
+                self.eat_block_colon();
                 self.after_else("if")?;
                 otherwise = self.required_block(span, "else", |p| p.stmt(action))?;
             }
@@ -278,11 +312,16 @@ impl Parser<'_> {
         let subject = self.expr()?;
         if self.is_enum_match_ahead() {
             let arms = self.block_or_brace(|p| {
-                let case_span = p.expect_word("case")?;
+                let case_span = if p.at_ident("case") {
+                    p.next().span
+                } else {
+                    p.peek().span
+                };
                 let pattern = p.parse_match_pattern(case_span)?;
                 let body = if p.at_punct("{") {
                     p.block_or_brace(|q| q.stmt(action))?
                 } else {
+                    p.eat_block_colon();
                     p.case_end(None, "statements")?;
                     p.block(|q| q.stmt(action))?
                 };
@@ -309,7 +348,11 @@ impl Parser<'_> {
         let mut some = None;
         let mut none = None;
         self.block_or_brace(|p| {
-            let case_span = p.expect_word("case")?;
+            let case_span = if p.at_ident("case") {
+                p.next().span
+            } else {
+                p.peek().span
+            };
             if p.at_ident("some") {
                 if some.is_some() {
                     return duplicate("match arm", "some", case_span, span);
@@ -321,6 +364,7 @@ impl Parser<'_> {
                 let arm_body = if p.at_punct("{") {
                     p.block_or_brace(|q| q.stmt(action))?
                 } else {
+                    p.eat_block_colon();
                     p.case_end(Some(&var), "statements")?;
                     p.block(|q| q.stmt(action))?
                 };
@@ -333,6 +377,7 @@ impl Parser<'_> {
                 let arm_body = if p.at_punct("{") {
                     p.block_or_brace(|q| q.stmt(action))?
                 } else {
+                    p.eat_block_colon();
                     p.case_end(None, "statements")?;
                     p.block(|q| q.stmt(action))?
                 };

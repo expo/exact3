@@ -64,7 +64,7 @@ impl Parser<'_> {
             })
             .flatten();
         if !braced {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
         }
         let mut c = Component {
             name,
@@ -302,7 +302,7 @@ impl Parser<'_> {
                                 }
                                 body
                             } else {
-                                self.newline()?;
+                                self.eat_block_colon_newline()?;
                                 self.view_block()?
                             };
                             // `part=` is the anatomy's, never a node's (LLP 1139 D2).

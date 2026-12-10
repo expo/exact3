@@ -22,7 +22,7 @@ impl Parser<'_> {
             _ => unreachable!(),
         };
         let name = self.str_lit("the property's name")?;
-        self.newline()?;
+        self.eat_block_colon_newline()?;
         let lines = if kind == PropertyKind::NeverRefuses {
             Vec::new()
         } else {

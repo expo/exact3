@@ -425,23 +425,58 @@ impl Lexer {
                     let text = rt.text(src);
                     let span = span_of(rt);
                     let body = &text[1..];
-                    let valid = matches!(body.len(), 3 | 4 | 6 | 8)
-                        && body.bytes().all(|b| b.is_ascii_hexdigit());
-                    if !valid {
-                        return Err(LexError {
-                            id: "syntax-unexpected-char",
-                            message: "unexpected `#`: a hex color is `#` and 3, 4, 6 or 8 hex digits (`#1f9d62`), and a comment starts with `//`".into(),
-                            span: Span {
-                                end_col: span.col + 1,
-                                ..span
-                            },
+                    // Slate `tag#id` shorthand: `#id` directly touching a preceding identifier
+                    // token emits a `Punct("#")` + `Ident(id)` pair so `button#save(...)` parses
+                    // cleanly while standalone `#rrggbb` remains a hex color literal (`LLP 1247` D1).
+                    let touching_prev_ident = out.last().is_some_and(|prev| {
+                        matches!(prev.kind, TokenKind::Ident(_))
+                            && prev.span.line == span.line
+                            && prev.span.end_col == span.col
+                    });
+                    if touching_prev_ident
+                        && !body.is_empty()
+                        && body
+                            .as_bytes()
+                            .first()
+                            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                    {
+                        let hash_span = Span {
+                            end_col: span.col + 1,
+                            ..span
+                        };
+                        let id_span = Span {
+                            col: span.col + 1,
+                            ..span
+                        };
+                        out.push(Token {
+                            kind: TokenKind::Punct("#"),
+                            span: hash_span,
+                            raw_idx: Some(raw_idx),
+                        });
+                        out.push(Token {
+                            kind: TokenKind::Ident(body.to_string()),
+                            span: id_span,
+                            raw_idx: Some(raw_idx),
+                        });
+                    } else {
+                        let valid = matches!(body.len(), 3 | 4 | 6 | 8)
+                            && body.bytes().all(|b| b.is_ascii_hexdigit());
+                        if !valid {
+                            return Err(LexError {
+                                id: "syntax-unexpected-char",
+                                message: "unexpected `#`: a hex color is `#` and 3, 4, 6 or 8 hex digits (`#1f9d62`), and a comment starts with `//`".into(),
+                                span: Span {
+                                    end_col: span.col + 1,
+                                    ..span
+                                },
+                            });
+                        }
+                        out.push(Token {
+                            kind: TokenKind::Str(text.to_string()),
+                            span,
+                            raw_idx: Some(raw_idx),
                         });
                     }
-                    out.push(Token {
-                        kind: TokenKind::Str(text.to_string()),
-                        span,
-                        raw_idx: Some(raw_idx),
-                    });
                 }
                 RawKind::Punct => {
                     let text = rt.text(src);

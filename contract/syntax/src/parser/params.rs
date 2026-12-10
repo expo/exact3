@@ -9,7 +9,7 @@ impl Parser<'_> {
     /// `params` and its block of params.
     pub(super) fn params_section(&mut self) -> R<Vec<ComponentParam>> {
         let section = self.next().span;
-        self.newline()?;
+        self.eat_block_colon_newline()?;
         let list = self.required_block(section, "a `params` section", |p| p.param())?;
         let mut seen: Vec<&ComponentParam> = Vec::new();
         for param in &list {

@@ -9,7 +9,7 @@ impl Parser<'_> {
     /// `parts` and its block of parts.
     pub(super) fn parts_section(&mut self) -> R<Vec<PartDecl>> {
         let section = self.next().span;
-        self.newline()?;
+        self.eat_block_colon_newline()?;
         let list = self.required_block(section, "a `parts` section", |p| p.part_decl())?;
         let mut seen: Vec<&PartDecl> = Vec::new();
         for part in &list {

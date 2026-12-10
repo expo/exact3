@@ -55,7 +55,7 @@ impl Parser<'_> {
         Ok(body)
     }
 
-    /// `if cond`, with `else if` and `else` as an action's (@ref LLP 1116.015 D1).
+    /// `if cond` / `elif cond` / `else`, as an action's (@ref LLP 1116.015 D1, LLP 1247 D1).
     #[inline(never)]
     pub(super) fn node_if(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
         let (cond, braced) = self.node_if_head()?;
@@ -64,7 +64,12 @@ impl Parser<'_> {
         } else {
             self.required_view(span, "if")?
         };
-        let otherwise = if self.at_ident("else") {
+        let otherwise = if self.at_ident("elif") {
+            let mut branch = Vec::new();
+            let elif_span = self.peek().span;
+            self.node_if(elif_span, &mut branch)?;
+            branch
+        } else if self.at_ident("else") {
             self.node_if_else(span)?
         } else {
             if braced && matches!(self.peek_kind(), TokenKind::Newline) {
@@ -89,7 +94,7 @@ impl Parser<'_> {
         let cond = self.expr()?;
         let braced = self.at_punct("{");
         if !braced {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
         }
         Ok((cond, braced))
     }
@@ -98,7 +103,7 @@ impl Parser<'_> {
     fn node_if_braced_then(&mut self) -> R<Vec<Node>> {
         let body = self.brace_view_block()?;
         if matches!(self.peek_kind(), TokenKind::Newline)
-            && matches!(self.peek2(), TokenKind::Ident(w) if w == "else")
+            && matches!(self.peek2(), TokenKind::Ident(w) if w == "else" || w == "elif")
         {
             self.next();
         }
@@ -123,6 +128,7 @@ impl Parser<'_> {
                 self.next();
             }
         } else {
+            self.eat_block_colon();
             self.after_else("if")?;
             otherwise = self.required_view(span, "else")?;
         }
@@ -171,7 +177,7 @@ impl Parser<'_> {
             }
             b
         } else {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
             self.view_block()?
         };
         let each_node = Node::Each {
@@ -185,6 +191,15 @@ impl Parser<'_> {
         };
         let has_empty_clause = self.at_ident("empty")
             && (matches!(self.peek2(), TokenKind::Punct("{"))
+                || (matches!(self.peek2(), TokenKind::Punct(":"))
+                    && matches!(
+                        self.tokens.get(self.pos + 2).map(|t| &t.kind),
+                        Some(TokenKind::Newline)
+                    )
+                    && matches!(
+                        self.tokens.get(self.pos + 3).map(|t| &t.kind),
+                        Some(TokenKind::Indent)
+                    ))
                 || (matches!(self.peek2(), TokenKind::Newline)
                     && matches!(
                         self.tokens.get(self.pos + 2).map(|t| &t.kind),
@@ -199,7 +214,7 @@ impl Parser<'_> {
                 }
                 b
             } else {
-                self.newline()?;
+                self.eat_block_colon_newline()?;
                 self.view_block()?
             };
             self.record_extent(span);
@@ -225,7 +240,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             self.node_match_option_braced(span, &mut some, &mut none)?;
         } else {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
             if matches!(self.peek_kind(), TokenKind::Indent) {
                 self.next();
                 loop {
@@ -291,16 +306,22 @@ impl Parser<'_> {
 
     #[inline(never)]
     fn match_case_header(&mut self, span: Span) -> R<(Option<String>, Span)> {
-        let case_span = self.expect_word("case")?;
+        let case_span = if self.at_ident("case") {
+            self.next().span
+        } else {
+            self.peek().span
+        };
         if self.at_ident("some") {
             self.next();
             self.expect_punct("(")?;
             let var = self.named_ident(span)?;
             self.expect_punct(")")?;
+            self.eat_block_colon();
             self.case_end(Some(&var), "elements")?;
             Ok((Some(var), case_span))
         } else {
             self.case_word("none")?;
+            self.eat_block_colon();
             self.case_end(None, "elements")?;
             Ok((None, case_span))
         }
@@ -349,7 +370,11 @@ impl Parser<'_> {
     ) -> R<()> {
         let braced = self.at_punct("{");
         let arms = self.block_or_brace(|p| {
-            let case_span = p.expect_word("case")?;
+            let case_span = if p.at_ident("case") {
+                p.next().span
+            } else {
+                p.peek().span
+            };
             let pattern = p.parse_match_pattern(case_span)?;
             let body = if p.at_punct("{") {
                 let b = p.brace_view_block()?;
@@ -358,6 +383,7 @@ impl Parser<'_> {
                 }
                 b
             } else {
+                p.eat_block_colon();
                 p.case_end(None, "elements")?;
                 p.view_block()?
             };
@@ -421,7 +447,7 @@ impl Parser<'_> {
             }
             body
         } else {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
             self.view_block()?
         };
         self.record_extent(span);
@@ -438,12 +464,13 @@ impl Parser<'_> {
         self.next();
         let mut positional = Vec::new();
         let mut attrs = Vec::new();
+        let head_span = self.eat_tag_hash_id(span, &mut attrs)?;
         let paren_touching = self.at_punct("(")
-            && self.peek().span.line == span.line
-            && self.peek().span.col == span.end_col;
+            && self.peek().span.line == head_span.line
+            && self.peek().span.col == head_span.end_col;
         if paren_touching {
             self.parse_paren_element_args(&word, &mut positional, &mut attrs)?;
-        } else {
+        } else if !self.at_punct(":") {
             self.attr_line(&mut positional, &mut attrs, false, Some((&word, span)))?;
         }
         let mut children = Vec::new();
@@ -453,7 +480,7 @@ impl Parser<'_> {
                 self.next();
             }
         } else {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
             if matches!(self.peek_kind(), TokenKind::Indent) {
                 self.next();
                 while self.at_continuation() || self.at_part() || self.at_state() {

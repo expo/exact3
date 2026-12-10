@@ -25,6 +25,7 @@ pub const KEYWORDS: &[&str] = &[
     "decoration",
     "derive",
     "do",
+    "elif",
     "else",
     "empty",
     "enum",
@@ -69,6 +70,7 @@ pub const KEYWORDS: &[&str] = &[
     "test",
     "theme",
     "true",
+    "type",
     "use",
     "uses",
     "view",
@@ -101,6 +103,7 @@ pub const TOP_LEVEL_KEYWORDS: &[&str] = &[
     "style",
     "test",
     "theme",
+    "type",
     "use",
 ];
 

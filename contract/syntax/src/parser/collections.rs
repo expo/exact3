@@ -199,7 +199,7 @@ impl Parser<'_> {
         let name = self.named_ident(span)?;
         self.expect_punct(":")?;
         let (shape, shape_span) = self.ident()?;
-        let implicit_origin = self.peek_kind() == &TokenKind::Newline;
+        let implicit_origin = self.eat_block_colon() || self.peek_kind() == &TokenKind::Newline;
         if implicit_origin {
             self.newline()?;
             if !matches!(self.peek_kind(), TokenKind::Indent) {
@@ -235,7 +235,7 @@ impl Parser<'_> {
                 );
             }
         }
-        self.newline()?;
+        self.eat_block_colon_newline()?;
         let is_served = served.is_some();
         let (pair, ranked, mapped) = (
             PAIR,

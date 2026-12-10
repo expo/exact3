@@ -837,7 +837,7 @@ impl<'a> Layout<'a> {
             .and_then(|s| s.iter().position(ordinary))
         {
             let next_tok = &self.tokens[close_idx + 1 + after];
-            if next_tok.kind == TokenKind::Punct("{")
+            if matches!(next_tok.kind, TokenKind::Punct("{" | ":"))
                 && next_tok.span.line == self.tokens[close_idx].span.line
             {
                 measure_end = close_idx + 1 + after + 1;
@@ -963,7 +963,13 @@ impl<'a> Layout<'a> {
             self.append(&mut one, previous, t);
             previous = Some(t);
         }
-        if indent * 2 + one.chars().count() > WIDTH {
+        let ends_with_colon = !component
+            && self.tokens[start..end]
+                .iter()
+                .rev()
+                .find(|t| ordinary(t))
+                .is_some_and(|t| t.kind == TokenKind::Punct(":"));
+        if !ends_with_colon && indent * 2 + one.chars().count() > WIDTH {
             for (at, a) in attrs.iter().enumerate().skip(usize::from(!component)) {
                 // Positional expressions are legal anywhere on the element's
                 // head, but not on an attribute-only continuation. Keep that
@@ -1041,6 +1047,7 @@ impl<'a> Layout<'a> {
                 || matches!(b, ")" | "]" | "," | ";")
                 || matches!(a, "(" | "[" | "::" | "@" | "?." | "..")
                 || matches!(b, "?." | "..")
+                || (a == "#" || b == "#")
                 || (a == "&" && b == ":")
                 || (self.prefixes.contains(&previous.span) && !(a == "-" && b == "-"))
                 || a == "."
@@ -1053,8 +1060,8 @@ impl<'a> Layout<'a> {
                             && !self.space_before_paren.contains(&previous.span)
                             && !matches!(
                                 a,
-                                "when" | "if" | "for" | "match" | "not" | "and" | "or" | "in"
-                                    | "with" | "else" | "return"
+                                "when" | "if" | "elif" | "for" | "match" | "not" | "and" | "or"
+                                    | "in" | "with" | "else" | "return"
                             ))))
                 || (b == ":" && !self.ternary_colons.contains(&token.span))
                 // A state part's name against its `:` at the start of its line (`:disabled`,

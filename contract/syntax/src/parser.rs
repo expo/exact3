@@ -33,6 +33,7 @@ mod properties;
 #[path = "routes.rs"]
 mod routes;
 mod sequence;
+mod slate;
 mod sounds;
 mod source_decl;
 mod states;
@@ -617,6 +618,7 @@ impl Parser<'_> {
                     file.routes = Some(self.routes_decl()?);
                 }
                 TokenKind::Ident(w) if w == "shape" => file.shapes.push(self.shape()?),
+                TokenKind::Ident(w) if w == "type" => file.shapes.push(self.slate_type_decl()?),
                 TokenKind::Ident(w) if w == "collection" => {
                     self.collection(collections::ORDER_DIRECTIONS)?
                 }
@@ -625,9 +627,13 @@ impl Parser<'_> {
                         self.tokens.get(self.pos + 2).map(|t| &t.kind),
                         Some(TokenKind::Punct("="))
                     ) {
-                        let span = self.expect_word("enum")?;
-                        let name = self.named_ident(span)?;
-                        self.parse_enum_vocab(name, span)?;
+                        if self.is_slate_enum_eq_ahead() {
+                            file.enums.push(self.slate_enum_eq_decl()?);
+                        } else {
+                            let span = self.expect_word("enum")?;
+                            let name = self.named_ident(span)?;
+                            self.parse_enum_vocab(name, span)?;
+                        }
                     } else {
                         file.enums.push(self.enum_decl()?);
                     }
@@ -813,7 +819,9 @@ impl Parser<'_> {
             }
         }
         self.expect_punct(")")?;
-        self.expect_punct(":")?;
+        if !self.eat_punct("->") {
+            self.expect_punct(":")?;
+        }
         let ret = self.type_expr()?;
         self.parse_optional_refinement(crate::ast::vnext::RefinementTarget::FnRet {
             func: name.clone(),
@@ -828,6 +836,16 @@ impl Parser<'_> {
                 self.next();
             }
             b
+        } else if self.eat_block_colon() {
+            self.newline()?;
+            if !matches!(self.peek_kind(), TokenKind::Indent) {
+                return self.err(
+                    "syntax-empty-block",
+                    "`fn` body after `:` needs an indented block",
+                );
+            }
+            self.next();
+            self.parse_indented_fn_body()?
         } else {
             self.expect_punct("=")?;
             // LLP 1116.017 D2: the body may start on the next line, indented: one
@@ -1224,7 +1242,7 @@ impl Parser<'_> {
     ) -> R<()> {
         while !matches!(
             self.peek_kind(),
-            TokenKind::Newline | TokenKind::Eof | TokenKind::Punct("{")
+            TokenKind::Newline | TokenKind::Eof | TokenKind::Punct("{" | ":")
         ) {
             let platform = self.platform_attr_ahead();
             if let (true, _, _) | (_, TokenKind::Ident(_), TokenKind::Punct("=")) =

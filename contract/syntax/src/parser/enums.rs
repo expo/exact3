@@ -117,7 +117,7 @@ impl Parser<'_> {
     }
 
     /// Whether the `match` block ahead starts with a multi-arm pattern
-    /// (`case Uppercase…`, `case "lit"`, or `case _`) rather than Option `case some`/`none`.
+    /// (`[case] Uppercase…`, `[case] "lit"`, or `[case] _`) rather than Option `some`/`none`.
     pub(super) fn is_enum_match_ahead(&self) -> bool {
         let mut i = self.pos;
         loop {
@@ -127,7 +127,7 @@ impl Parser<'_> {
                     TokenKind::Newline
                         | TokenKind::Indent
                         | TokenKind::Dedent
-                        | TokenKind::Punct("{" | ";")
+                        | TokenKind::Punct("{" | ";" | ":")
                 )
             ) {
                 i += 1;
@@ -136,25 +136,18 @@ impl Parser<'_> {
                 self.tokens.get(i).map(|t| &t.kind),
                 Some(TokenKind::Punct("/-"))
             ) {
-                // Skip past the slashdashed arm's `case` token to peek at it? Even simpler:
-                // check the token right after `/-` if it's `case` — no, inspect next non-comment arm;
-                // conservatively inspect the token after `/- case` if no better arm exists.
                 i += 1;
                 continue;
             }
             break;
         }
-        if !matches!(self.tokens.get(i).map(|t| &t.kind), Some(TokenKind::Ident(w)) if w == "case")
-        {
-            return false;
+        if matches!(self.tokens.get(i).map(|t| &t.kind), Some(TokenKind::Ident(w)) if w == "case") {
+            i += 1;
         }
         matches!(
-            self.tokens.get(i + 1).map(|t| &t.kind),
+            self.tokens.get(i).map(|t| &t.kind),
             Some(TokenKind::Ident(w)) if w == "_" || w.starts_with(|c: char| c.is_ascii_uppercase())
-        ) || matches!(
-            self.tokens.get(i + 1).map(|t| &t.kind),
-            Some(TokenKind::Str(_))
-        )
+        ) || matches!(self.tokens.get(i).map(|t| &t.kind), Some(TokenKind::Str(_)))
     }
 
     /// Parse a single multi-arm match pattern after `case` has been consumed:

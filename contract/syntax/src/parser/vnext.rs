@@ -1083,7 +1083,7 @@ impl Parser<'_> {
             }
             body
         } else if !in_braces {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
             let body = self.view_block()?;
             if body.is_empty() && attrs.is_empty() && when.is_none() {
                 // Slot placeholder `@header` inside a component definition!
@@ -1126,7 +1126,7 @@ impl Parser<'_> {
             }
             body
         } else {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
             self.view_block()?
         };
         out.push(Node::WithStyle { attrs, body, span });

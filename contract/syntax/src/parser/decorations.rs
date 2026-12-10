@@ -6,8 +6,10 @@ impl Parser<'_> {
         let span = self.expect_word("decoration")?;
         let name = self.named_ident(span)?;
         let owner = format!("decoration {name}");
-        let attrs = if matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
-            self.newline()?;
+        let attrs = if self.at_punct(":")
+            || matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof)
+        {
+            self.eat_block_colon_newline()?;
             self.block(|parser| parser.literal_line(&owner))?
                 .into_iter()
                 .flatten()

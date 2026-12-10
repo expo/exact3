@@ -41,7 +41,7 @@ impl Parser<'_> {
                 format!("`sequence {name}` plays from `mount`, or while a condition holds: `when cond`, `when cond key=expr` or `key=expr`"),
             );
         };
-        self.newline()?;
+        self.eat_block_colon_newline()?;
         let mut play = None;
         self.block(|p| {
             let at = p.peek().span;

@@ -506,6 +506,9 @@ impl Parser<'_> {
     fn match_expression(&mut self, span: Span) -> R<Expr> {
         let subject = self.expr()?;
         let below = self.last;
+        if self.at_punct(":") {
+            return self.slate_indented_match_expr(subject, below, span);
+        }
         self.expect_punct("{")?;
         self.skip_newlines();
         if self.is_enum_match_ahead() {

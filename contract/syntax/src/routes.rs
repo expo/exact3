@@ -395,6 +395,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             self.block_or_brace(parse_child)?;
         } else {
+            self.eat_block_colon();
             self.item_end()?;
             if matches!(self.peek_kind(), TokenKind::Indent) {
                 self.block(parse_child)?;

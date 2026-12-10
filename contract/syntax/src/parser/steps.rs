@@ -28,7 +28,7 @@ impl Parser<'_> {
                 span,
             });
         }
-        self.newline()?;
+        self.eat_block_colon_newline()?;
         let faces = self.block(|p| {
             let token = p.next();
             let weight = |n: f64, span| {
@@ -109,7 +109,7 @@ impl Parser<'_> {
         let span = self.expect_word("test")?;
         let name = self.str_lit("the test's name")?;
         let hosts = self.test_hosts()?;
-        self.newline()?;
+        self.eat_block_colon_newline()?;
         let steps = self.block(|p| p.step())?;
         // The viewport, the date, the zone, the locale and the seed are the
         // session's: it opens with them, before any other step.

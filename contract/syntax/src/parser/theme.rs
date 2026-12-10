@@ -7,7 +7,7 @@ impl Parser<'_> {
     /// The file's one `theme` block.
     pub(super) fn theme(&mut self, file: &mut File) -> R<()> {
         let span = self.expect_word("theme")?;
-        self.newline()?;
+        self.eat_block_colon_newline()?;
         let entries = self.required_block(span, "theme", |p| {
             let (name, at) = match (p.peek_kind().clone(), p.peek2().clone()) {
                 (TokenKind::Ident(n), TokenKind::Punct("=")) => (n, p.next().span),

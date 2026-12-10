@@ -42,7 +42,7 @@ impl Parser<'_> {
             }
             b
         } else {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
             self.view_block()?
         };
         let key = (comp_name.to_string(), name.clone());
@@ -343,7 +343,7 @@ impl Parser<'_> {
                 }
                 rows
             } else {
-                self.newline()?;
+                self.eat_block_colon_newline()?;
                 self.parse_indented_style_rows(&owner, true)?
             };
             unique_attrs(&attrs, &owner)?;
@@ -383,7 +383,7 @@ impl Parser<'_> {
                 }
                 rows
             } else {
-                self.newline()?;
+                self.eat_block_colon_newline()?;
                 self.parse_indented_style_rows(&owner, true)?
             };
             unique_attrs(&attrs, &owner)?;
@@ -407,7 +407,7 @@ impl Parser<'_> {
             }
             rows
         } else {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
             self.parse_indented_style_rows(&owner, false)?
         };
         unique_attrs(&attrs, &owner)?;
@@ -421,6 +421,22 @@ impl Parser<'_> {
         });
         self.finish(sm, crate::cst::SyntaxKind::StyleDecl);
         Ok(())
+    }
+
+    pub(super) fn parse_brace_style_rows_pub(
+        &mut self,
+        owner: &str,
+        allow_expr: bool,
+    ) -> R<(Vec<Attr>, Vec<Attr>)> {
+        self.parse_brace_style_rows(owner, allow_expr)
+    }
+
+    pub(super) fn parse_indented_style_rows_pub(
+        &mut self,
+        owner: &str,
+        allow_expr: bool,
+    ) -> R<(Vec<Attr>, Vec<Attr>)> {
+        self.parse_indented_style_rows(owner, allow_expr)
     }
 
     fn parse_brace_style_rows(
@@ -511,6 +527,9 @@ impl Parser<'_> {
                 if matches!(p.peek_kind(), TokenKind::Newline) {
                     p.next();
                 }
+                Ok(())
+            } else if p.at_ident("when") {
+                p.parse_slate_style_when(owner, allow_expr, &mut reduced_motion)?;
                 Ok(())
             } else if p.at_punct("@") && matches!(p.peek2(), TokenKind::Ident(w) if w == "media") {
                 p.parse_media_style_block(owner, allow_expr, &mut reduced_motion)?;
@@ -612,7 +631,12 @@ impl Parser<'_> {
                 },
             });
         }
-        let (rows, _) = self.parse_brace_style_rows(&format!("{owner} {state}"), allow_expr)?;
+        let (rows, _) = if self.at_punct("{") {
+            self.parse_brace_style_rows(&format!("{owner} {state}"), allow_expr)?
+        } else {
+            self.eat_block_colon_newline()?;
+            self.parse_indented_style_rows(&format!("{owner} {state}"), allow_expr)?
+        };
         for a in rows {
             let name = crate::state::state_attr(&state, &a.name);
             attrs.push(Attr { name, ..a });
@@ -744,6 +768,7 @@ impl Parser<'_> {
                 let ep_lines = if p.at_punct("{") {
                     p.block_or_brace(parse_ep_line)?
                 } else {
+                    p.eat_block_colon();
                     p.item_end()?;
                     if matches!(p.peek_kind(), TokenKind::Indent) {
                         p.block(parse_ep_line)?
@@ -952,7 +977,11 @@ impl Parser<'_> {
                     if depth == 0 {
                         let next = self.tokens.get(i + 1).map(|t| &t.kind);
                         let after = self.tokens.get(i + 2).map(|t| &t.kind);
+                        let after2 = self.tokens.get(i + 3).map(|t| &t.kind);
                         return matches!(next, Some(TokenKind::Punct("{")))
+                            || (matches!(next, Some(TokenKind::Punct(":")))
+                                && matches!(after, Some(TokenKind::Newline))
+                                && matches!(after2, Some(TokenKind::Indent)))
                             || (matches!(next, Some(TokenKind::Newline))
                                 && matches!(after, Some(TokenKind::Indent)));
                     }
@@ -1104,7 +1133,7 @@ impl Parser<'_> {
             }
             b
         } else {
-            self.newline()?;
+            self.eat_block_colon_newline()?;
             if matches!(self.peek_kind(), TokenKind::Indent) {
                 self.next();
                 if self.at_ident("provide") {

@@ -8,7 +8,7 @@ impl Parser<'_> {
     pub(super) fn keyframes_decl(&mut self) -> R<KeyframesDecl> {
         let span = self.expect_word("keyframes")?;
         let name = self.named_ident(span)?;
-        self.newline()?;
+        self.eat_block_colon_newline()?;
         let frames = self.required_block(span, "keyframes", |p| {
             let line = p.peek().span;
             let mut selectors = Vec::new();

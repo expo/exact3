@@ -48,7 +48,9 @@ impl Parser<'_> {
                 span,
             });
         }
-        if matches!(self.peek_kind(), TokenKind::Punct(":")) {
+        if matches!(self.peek_kind(), TokenKind::Punct(":"))
+            && !matches!(self.peek2(), TokenKind::Newline | TokenKind::Eof)
+        {
             return Err(SyntaxError {
                 id: "syntax-state",
                 message: format!("`{state}` stands alone: a state part names one state, never a combination (LLP 1121 D8)"),

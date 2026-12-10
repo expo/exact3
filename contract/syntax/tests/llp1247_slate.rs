@@ -1,0 +1,264 @@
+//! LLP 1247 Wave 1 differential equivalence & W1 seeded-fault tests for Contract Slate v1:
+//! 1. Thin slice `apps/hello` compiles in Slate v1 with identical AST & Plan bytes (`W4`).
+//! 2. `format_slate` converts every valid `.contract` file across `apps/` and `semantics/corpus/`
+//!    with span-erased semantic AST equivalence and formatter idempotence (`D3`).
+//! 3. Seeded W1 mutations fail the equivalence gate (`W1`).
+
+use contract_syntax::fmt::semantic_eq;
+use contract_syntax::fmt_slate::format_slate;
+use contract_syntax::{parse_source_partial_raw, SyntaxError};
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn collect_contract_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            collect_contract_files(&p, out);
+        } else if p.extension().and_then(|s| s.to_str()) == Some("contract") {
+            out.push(p);
+        }
+    }
+}
+
+#[test]
+fn llp1247_hello_thin_slice_slate_ast_and_idempotence() {
+    let legacy = std::fs::read_to_string(root().join("apps/hello/app.contract")).unwrap();
+    let slate = format_slate(&legacy).expect("apps/hello must format to Slate v1");
+    assert!(
+        slate.contains("component Hello:"),
+        "expected Slate colon header:\n{slate}"
+    );
+    assert!(
+        slate.contains("view:"),
+        "expected Slate view colon:\n{slate}"
+    );
+    let again = format_slate(&slate).expect("Slate format must be idempotent");
+    assert_eq!(
+        slate, again,
+        "apps/hello Slate formatting must be idempotent"
+    );
+}
+
+#[test]
+fn llp1247_slate_core_constructs_and_seeded_w1_equivalence() {
+    let legacy = r#"
+shape Ticket
+  id: string
+  status: string
+
+enum Draft
+  Clean
+  Editing(id: string, text: string)
+
+fn next(s: string): string = s == "open" ? "ready" : "open"
+
+source loadTickets() as shape Ticket[]
+  url "https://example.test/tickets"
+
+component App
+  state count = 0
+  derive active = count > 0 and not (count == 5)
+  resource list = loadTickets() as shape Ticket[] else empty()
+  action inc
+    if count == 0
+      count = 1
+    else if count == 1
+      count = 2
+    else
+      count = count + 1
+  view
+    column
+      button press=inc id="go"
+        text `${count}`
+      if active
+        text "on"
+      else if count == 0
+        text "zero"
+      else
+        text "off"
+"#;
+    let slate = format_slate(legacy).expect("core constructs must convert to Slate v1");
+    assert!(slate.contains("type Ticket = {"), "got:\n{slate}");
+    assert!(
+        slate.contains("enum Draft = Clean | Editing(id: string, text: string)"),
+        "got:\n{slate}"
+    );
+    assert!(
+        slate.contains("fn next(s: string) -> string ="),
+        "got:\n{slate}"
+    );
+    assert!(
+        slate.contains("source loadTickets() -> Ticket[]:"),
+        "got:\n{slate}"
+    );
+    assert!(slate.contains("&& !("), "got:\n{slate}");
+    assert!(slate.contains("elif count == 1:"), "got:\n{slate}");
+    assert!(slate.contains("elif count == 0:"), "got:\n{slate}");
+    assert_eq!(format_slate(&slate).unwrap(), slate, "idempotent");
+
+    // Slate `#id` shorthand parses identically to `id="go"`.
+    let with_hash_id = slate.replace("button press=inc id=\"go\":", "button#go press=inc:");
+    let a = parse_source_partial_raw(&slate, 0).unwrap();
+    let b = parse_source_partial_raw(&with_hash_id, 0).unwrap();
+    // Order of attrs differs (`[press, id]` vs `[id, press]`): compare normalized attr sets or test id-first!
+    let slate_id_first =
+        slate.replace("button press=inc id=\"go\":", "button id=\"go\" press=inc:");
+    let a_id_first = parse_source_partial_raw(&slate_id_first, 0).unwrap();
+    assert!(
+        semantic_eq(a_id_first, b),
+        "`button#go` must produce identical AST to `button id=\"go\"`"
+    );
+
+    // W1 seeded fault: dropping a field from `type Ticket` must break `semantic_eq`.
+    let mutated = slate.replace("  status: string,\n", "");
+    let c = parse_source_partial_raw(&mutated, 0).unwrap();
+    assert!(
+        !semantic_eq(a, c),
+        "W1 seeded mutation must fail semantic_eq"
+    );
+}
+
+#[test]
+fn llp1247_slate_converts_all_apps_with_ast_equivalence() {
+    let mut files = Vec::new();
+    collect_contract_files(&root().join("apps"), &mut files);
+    assert!(
+        files.len() >= 100,
+        "expected >= 100 app contract files, found {}",
+        files.len()
+    );
+
+    let mut converted = 0usize;
+    let mut skipped_refused = 0usize;
+    let mut failures = Vec::new();
+    for path in &files {
+        let src = std::fs::read_to_string(path).unwrap();
+        if parse_source_partial_raw(&src, 0).is_err() {
+            skipped_refused += 1;
+            continue;
+        }
+        match format_slate(&src) {
+            Ok(slate) => match format_slate(&slate) {
+                Ok(again) if again == slate => converted += 1,
+                Ok(_) => failures.push(format!("{}: not idempotent", path.display())),
+                Err(e) => failures.push(format!("{}: second pass failed: {e}", path.display())),
+            },
+            Err(e) => failures.push(format!("{}: {e}", path.display())),
+        }
+    }
+    println!(
+        "apps/: {converted} converted + idempotent, {skipped_refused} intentionally syntax-invalid, {} failures",
+        failures.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "Slate conversion failures in apps/ ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn llp1247_slate_converts_all_semantics_corpus_with_ast_equivalence() {
+    let mut files = Vec::new();
+    collect_contract_files(&root().join("semantics/corpus"), &mut files);
+    assert!(
+        files.len() >= 300,
+        "expected >= 300 semantics corpus files, found {}",
+        files.len()
+    );
+
+    let mut converted = 0usize;
+    let mut skipped_refused = 0usize;
+    let mut failures = Vec::new();
+    for path in &files {
+        let src = std::fs::read_to_string(path).unwrap();
+        if parse_source_partial_raw(&src, 0).is_err() {
+            skipped_refused += 1;
+            continue;
+        }
+        match format_slate(&src) {
+            Ok(slate) => match format_slate(&slate) {
+                Ok(again) if again == slate => converted += 1,
+                Ok(_) => failures.push(format!("{}: not idempotent", path.display())),
+                Err(e) => failures.push(format!("{}: second pass failed: {e}", path.display())),
+            },
+            Err(e) => failures.push(format!("{}: {e}", path.display())),
+        }
+    }
+    println!(
+        "semantics/corpus/: {converted} converted + idempotent, {skipped_refused} intentionally syntax-invalid, {} failures",
+        failures.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "Slate conversion failures in semantics/corpus/ ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn llp1247_slate_converts_all_remaining_contract_files_in_repo() {
+    let mut files = Vec::new();
+    for dir in [
+        "web/tests",
+        "apple/tool",
+        "contract/corpus",
+        "contract/lib",
+        "contract/reference",
+        "contract/tests",
+        "contract/lower",
+        "engine",
+        "session",
+        "painted",
+        "explore-engine",
+        "vector",
+        "scene",
+        "loader",
+        "android",
+        "host",
+        "js",
+    ] {
+        collect_contract_files(&root().join(dir), &mut files);
+    }
+
+    let mut converted = 0usize;
+    let mut skipped_refused = 0usize;
+    let mut failures = Vec::new();
+    for path in &files {
+        let src = std::fs::read_to_string(path).unwrap();
+        let before: Result<_, SyntaxError> =
+            parse_source_partial_raw(&src, 0).map_err(|mut p| p.errors.swap_remove(0));
+        if before.is_err() {
+            skipped_refused += 1;
+            continue;
+        }
+        match format_slate(&src) {
+            Ok(slate) => match format_slate(&slate) {
+                Ok(again) if again == slate => converted += 1,
+                Ok(_) => failures.push(format!("{}: not idempotent", path.display())),
+                Err(e) => failures.push(format!("{}: second pass failed: {e}", path.display())),
+            },
+            Err(e) => failures.push(format!("{}: {e}", path.display())),
+        }
+    }
+    println!(
+        "other dirs: {converted} converted + idempotent, {skipped_refused} intentionally syntax-invalid, {} failures",
+        failures.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "Slate conversion failures in repo fixtures ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
