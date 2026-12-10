@@ -6,11 +6,11 @@
 //! `exact-plan-analysis`, `exact-plan-kernel-helpers`, and `exact-kernel` with zero
 //! `exact-runner` dependency and zero Cargo cycle with `exact-core-engine`.
 
-use exact_core_eval::{lower, run, ResourcePart, Scope, Step, Trap};
+use exact_core_eval::{lower, run, run_at_depth, ResourcePart, Scope, Step, Trap};
 use exact_core_route::Routes;
 use exact_data_seam::{Answer, DataError, DataSource, Store};
 use exact_kernel::{Kernel, KernelError, ViewId};
-use exact_plan::{Code, NodesId, Opcode, Plan, PlanError, ResourceSource, SlotsId, Value};
+use exact_plan::{ArmsId, Code, NodesId, Opcode, Plan, PlanError, ResourceSource, SlotsId, Value};
 use exact_plan_analysis::viewport;
 mod facts;
 mod tree;
@@ -117,23 +117,47 @@ pub(crate) struct BakedSession {
 pub(super) enum BakeFrame {
     When {
         region: u32,
+        slots: HashMap<u32, Value>,
     },
     Row {
         region: u32,
         item: Value,
         index: usize,
+        slots: HashMap<u32, Value>,
     },
     Bound {
         region: u32,
         value: Value,
+        slots: HashMap<u32, Value>,
     },
     ComponentUse {
-        #[allow(dead_code)]
+        def_id: u32,
         carrier_region: u32,
+        slot_arm: Option<ArmsId>,
         args: HashMap<u32, Code>,
         values: HashMap<u32, Value>,
         slots: HashMap<u32, Value>,
     },
+}
+
+impl BakeFrame {
+    pub(super) fn slots(&self) -> &HashMap<u32, Value> {
+        match self {
+            Self::When { slots, .. }
+            | Self::Row { slots, .. }
+            | Self::Bound { slots, .. }
+            | Self::ComponentUse { slots, .. } => slots,
+        }
+    }
+
+    pub(super) fn slots_mut(&mut self) -> &mut HashMap<u32, Value> {
+        match self {
+            Self::When { slots, .. }
+            | Self::Row { slots, .. }
+            | Self::Bound { slots, .. }
+            | Self::ComponentUse { slots, .. } => slots,
+        }
+    }
 }
 
 pub(super) struct BakeEval {
@@ -199,44 +223,24 @@ struct BakeScope<'a> {
 }
 
 impl<'a> BakeScope<'a> {
-    fn component_arg(&self, derive: u32) -> Option<(&'a Code, Option<&'a Value>)> {
-        for f in self.frames.iter().rev() {
+    fn component_arg(&self, derive: u32) -> Option<(usize, &'a Code, Option<&'a Value>)> {
+        for (i, f) in self.frames.iter().enumerate().rev() {
             if let BakeFrame::ComponentUse { args, values, .. } = f {
                 if let Some(code) = args.get(&derive) {
-                    return Some((code, values.get(&derive)));
+                    return Some((i, code, values.get(&derive)));
                 }
             }
         }
         None
     }
 
-    fn component_slot(&self, slot_id: u32) -> Option<&'a Value> {
+    fn owner_slot(&self, slot_id: u32) -> Option<&'a Value> {
         for f in self.frames.iter().rev() {
-            if let BakeFrame::ComponentUse { slots, .. } = f {
-                if let Some(v) = slots.get(&slot_id) {
-                    return Some(v);
-                }
+            if let Some(v) = f.slots().get(&slot_id) {
+                return Some(v);
             }
         }
         None
-    }
-
-    fn caller_frames_for(&self, derive: u32) -> &'a [BakeFrame] {
-        for i in (0..self.frames.len()).rev() {
-            if let BakeFrame::ComponentUse { args, .. } = &self.frames[i] {
-                if args.contains_key(&derive) {
-                    return &self.frames[..i];
-                }
-            }
-        }
-        self.frames
-    }
-
-    fn row_or_bound_frames(&self) -> impl Iterator<Item = &'a BakeFrame> {
-        self.frames
-            .iter()
-            .rev()
-            .filter(|f| !matches!(f, BakeFrame::ComponentUse { .. }))
     }
 }
 
@@ -250,7 +254,7 @@ impl Scope for BakeScope<'_> {
     }
 
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
-        if let Some(v) = self.component_slot(slot.0) {
+        if let Some(v) = self.owner_slot(slot.0) {
             return Ok(v.clone());
         }
         self.state
@@ -260,22 +264,38 @@ impl Scope for BakeScope<'_> {
             .ok_or(Trap::Malformed { pc })
     }
 
+    fn component_prop(
+        &mut self,
+        plan: &Plan,
+        index: u32,
+        pc: usize,
+        depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        let Some((frame_idx, code, pre)) = self.component_arg(index) else {
+            return Ok(None);
+        };
+        if let Some(v) = pre {
+            return Ok(Some(v.clone()));
+        }
+        if depth >= 64 || self.depth >= 64 {
+            return Err(Trap::CallDepth { pc });
+        }
+        let steps = lower(plan.code(*code)).map_err(|_| Trap::Malformed { pc })?;
+        let mut inner = BakeScope {
+            plan,
+            state: self.state,
+            frames: &self.frames[..frame_idx],
+            depth: self.depth + 1,
+        };
+        run_at_depth(&steps, plan, &mut inner, depth + 1).map(Some)
+    }
+
     fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
         if self.depth >= 64 {
             return Err(Trap::CallDepth { pc });
         }
-        if let Some((code, pre)) = self.component_arg(index) {
-            if let Some(v) = pre {
-                return Ok(v.clone());
-            }
-            let steps = lower(self.plan.code(*code)).map_err(|_| Trap::Malformed { pc })?;
-            let mut inner = BakeScope {
-                plan: self.plan,
-                state: self.state,
-                frames: self.caller_frames_for(index),
-                depth: self.depth + 1,
-            };
-            return run(&steps, self.plan, &mut inner);
+        if let Some(val) = self.component_prop(self.plan, index, pc, self.depth)? {
+            return Ok(val);
         }
         let i = index as usize;
         let row = self.plan.derives.get(i).ok_or(Trap::Malformed { pc })?;
@@ -364,20 +384,20 @@ impl Scope for BakeScope<'_> {
     }
 
     fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
-        if let Some((code, _)) = self.component_arg(id) {
-            return lower(self.plan.code(*code)).ok().map(Rc::from);
-        }
         self.state.derives.get(id as usize).and_then(|s| s.clone())
     }
 
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         let mut depth = 0u16;
-        for f in self.row_or_bound_frames() {
+        for f in self.frames.iter().rev() {
             let f_reg = match f {
-                BakeFrame::When { region }
+                BakeFrame::When { region, .. }
                 | BakeFrame::Row { region, .. }
-                | BakeFrame::Bound { region, .. } => Some(*region),
-                BakeFrame::ComponentUse { .. } => None,
+                | BakeFrame::Bound { region, .. }
+                | BakeFrame::ComponentUse {
+                    carrier_region: region,
+                    ..
+                } => Some(*region),
             };
             if region.is_some() && region == f_reg {
                 return Some(depth);
@@ -388,7 +408,9 @@ impl Scope for BakeScope<'_> {
     }
 
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.row_or_bound_frames()
+        self.frames
+            .iter()
+            .rev()
             .nth(depth as usize)
             .and_then(|f| match f {
                 BakeFrame::Row { item, .. } => Some(item.clone()),
@@ -398,7 +420,9 @@ impl Scope for BakeScope<'_> {
     }
 
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.row_or_bound_frames()
+        self.frames
+            .iter()
+            .rev()
             .nth(depth as usize)
             .and_then(|f| match f {
                 BakeFrame::Row { index, .. } => Some(Value::Number(*index as f64)),
@@ -408,7 +432,9 @@ impl Scope for BakeScope<'_> {
     }
 
     fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.row_or_bound_frames()
+        self.frames
+            .iter()
+            .rev()
             .nth(depth as usize)
             .and_then(|f| match f {
                 BakeFrame::Bound { value, .. } => Some(value.clone()),
@@ -1133,4 +1159,145 @@ fn resource_deps_ready(plan: &Plan, row: &exact_plan::ResourcesRow, settled: &[b
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_kernel::PropId;
+
+    struct NoData;
+    impl DataSource for NoData {
+        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(source.into()))
+        }
+    }
+
+    #[test]
+    fn bake_projects_framed_components_slots_and_arm_local_state_without_traps() {
+        let text_of = |session: &BakedSession, tid: &str| -> String {
+            let k = session.kernel();
+            let key = *k
+                .find_by_test_id(tid)
+                .first()
+                .unwrap_or_else(|| panic!("missing testId {tid}"));
+            k.node_by_key(key)
+                .unwrap()
+                .props
+                .str(PropId::Text)
+                .unwrap()
+                .to_string()
+        };
+
+        // 1. Default compile(): compiled-once pure component inside `for` + `if` (with props &
+        //    def-local derive) alongside an inlined stateful component inside the same region arm.
+        let default_src = r#"
+component App
+  state show = true
+  view
+    column
+      for item in ["a", "b"] key=item
+        if show
+          PureCard(title=item, tag="p")
+          PureCard(title=`alt-${item}`, tag="q")
+          PureCard(title=`third-${item}`, tag="r")
+          PureCard(title=`fourth-${item}`, tag="s")
+          InlineCounter(label=item)
+
+component PureCard
+  props
+    title: string
+    tag: string
+  derive heading = `${title}:${tag}`
+  view
+    column
+      text heading testId=`heading-${title}`
+
+component InlineCounter
+  props
+    label: string
+  state taps = 0
+  action inc
+    taps = taps + 1
+  view
+    column
+      text `${label}:${taps}` testId=`inline-${label}`
+      button press=inc appearance="none"
+        text "Inc"
+"#;
+        let plan = crate::compile(default_src).unwrap();
+        assert!(
+            !plan.component_defs.is_empty(),
+            "PureCard must compile as a component_def"
+        );
+        let session = BakedSession::boot(plan, NoData, BootOptions::default()).unwrap();
+        let traps: Vec<_> = session
+            .journal()
+            .filter(|l| l.contains(" trapped Trap("))
+            .collect();
+        assert!(traps.is_empty(), "unexpected default bake traps: {traps:?}");
+        assert_eq!(text_of(&session, "heading-a"), "a:p");
+        assert_eq!(text_of(&session, "heading-b"), "b:p");
+        assert_eq!(text_of(&session, "heading-alt-a"), "alt-a:q");
+        assert_eq!(text_of(&session, "inline-a"), "a:0");
+        assert_eq!(text_of(&session, "inline-b"), "b:0");
+
+        // 2. ComponentTier::Frames: framed stateful component + caller-scoped `slot` wrapper.
+        let framed_src = r#"
+component App
+  state picked = "none"
+  action choose(id: string)
+    picked = id
+  view
+    column
+      for item in ["a", "b"] key=item
+        SlotWrap()
+          text `slot-${item}` testId=`slot-${item}`
+        SlotWrap()
+          text `slot2-${item}` testId=`slot2-${item}`
+      ItemCard(id="alpha", title="Alpha", onPick=choose)
+      ItemCard(id="beta", title="Beta", onPick=choose)
+
+component SlotWrap
+  slot
+  view
+    column
+      children
+
+component ItemCard
+  props
+    id: string
+    title: string
+    onPick: action(string)
+  state open = false
+  action toggle
+    open = !open
+  derive header = open ? `${title}:open` : `${title}:closed`
+  view
+    column
+      text header testId=`card-${id}`
+      button press=toggle appearance="none"
+        text "Toggle"
+      button press=onPick(id) appearance="none"
+        text "Pick"
+"#;
+        let framed_plan = crate::compile_at_tier(framed_src, crate::ComponentTier::Frames).unwrap();
+        assert!(
+            !framed_plan.component_def_frames.is_empty() && !framed_plan.component_slots.is_empty(),
+            "framed plan must emit component_def_frames and component_slots"
+        );
+        let framed_session =
+            BakedSession::boot(framed_plan, NoData, BootOptions::default()).unwrap();
+        let traps: Vec<_> = framed_session
+            .journal()
+            .filter(|l| l.contains(" trapped Trap("))
+            .collect();
+        assert!(traps.is_empty(), "unexpected framed bake traps: {traps:?}");
+        assert_eq!(text_of(&framed_session, "slot-a"), "slot-a");
+        assert_eq!(text_of(&framed_session, "slot-b"), "slot-b");
+        assert_eq!(text_of(&framed_session, "slot2-a"), "slot2-a");
+        assert_eq!(text_of(&framed_session, "slot2-b"), "slot2-b");
+        assert_eq!(text_of(&framed_session, "card-alpha"), "Alpha:closed");
+        assert_eq!(text_of(&framed_session, "card-beta"), "Beta:closed");
+    }
 }

@@ -26,6 +26,7 @@ enum ChildItem {
     Node(NodesId),
     Region(RegionsId),
     Use(ComponentUsesId),
+    Slot(u32),
 }
 
 impl<'a> TreeBuilder<'a> {
@@ -59,6 +60,12 @@ impl<'a> TreeBuilder<'a> {
                 .entry((u.parent, u.arm))
                 .or_default()
                 .push((u.order, ChildItem::Use(ComponentUsesId(i as u32))));
+        }
+        for (i, sl) in plan.component_slots.iter().enumerate() {
+            items_by_parent
+                .entry((sl.parent, sl.arm))
+                .or_default()
+                .push((sl.order, ChildItem::Slot(i as u32)));
         }
         let mut children_by_parent = HashMap::with_capacity(items_by_parent.len());
         for (key, mut items) in items_by_parent {
@@ -103,6 +110,19 @@ impl<'a> TreeBuilder<'a> {
         }
     }
 
+    fn init_arm_slots(&self, arm: ArmsId, frames: &mut Vec<BakeFrame>) {
+        if let Some(owned_slots) = self.slots_by_owner.get(&arm) {
+            for &sid in owned_slots {
+                let s = self.plan.slot(sid);
+                if let Ok(v) = self.eval.eval_in(self.plan, s.init, frames) {
+                    if let Some(top) = frames.last_mut() {
+                        top.slots_mut().insert(sid.0, v);
+                    }
+                }
+            }
+        }
+    }
+
     fn collect_children(
         &mut self,
         parent: Option<NodesId>,
@@ -137,31 +157,38 @@ impl<'a> TreeBuilder<'a> {
                             }
                         }
                     }
-                    let mut local_slots = HashMap::new();
-                    if let Some(owned_slots) = self.slots_by_owner.get(&def.arm).cloned() {
-                        frames.push(BakeFrame::ComponentUse {
-                            carrier_region,
-                            args: args.clone(),
-                            values: values.clone(),
-                            slots: HashMap::new(),
-                        });
-                        for sid in owned_slots {
-                            let s = self.plan.slot(sid);
-                            if let Ok(v) = self.eval.eval_in(self.plan, s.init, frames) {
-                                local_slots.insert(sid.0, v);
-                            }
-                        }
-                        frames.pop();
-                    }
+                    let slot_arm = self.plan.use_frame(cid).and_then(|uf| uf.slot_arm);
                     frames.push(BakeFrame::ComponentUse {
+                        def_id: u.def.0,
                         carrier_region,
+                        slot_arm,
                         args,
                         values,
-                        slots: local_slots,
+                        slots: HashMap::new(),
                     });
+                    self.init_arm_slots(def.arm, frames);
                     let children = self.collect_children(None, Some(def.arm), frames, tuple);
                     out.extend(children);
                     frames.pop();
+                }
+                ChildItem::Slot(slot_idx) => {
+                    let sl = &self.plan.component_slots[slot_idx as usize];
+                    let found = frames
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find_map(|(idx, f)| match f {
+                            BakeFrame::ComponentUse {
+                                def_id, slot_arm, ..
+                            } if *def_id == sl.def.0 => Some((idx, *slot_arm)),
+                            _ => None,
+                        });
+                    if let Some((use_idx, Some(fill_arm))) = found {
+                        let mut caller_frames = frames[..use_idx].to_vec();
+                        let children =
+                            self.collect_children(None, Some(fill_arm), &mut caller_frames, tuple);
+                        out.extend(children);
+                    }
                 }
             }
         }
@@ -190,7 +217,9 @@ impl<'a> TreeBuilder<'a> {
                 if let Some(arm) = r.arms.iter().nth(idx) {
                     frames.push(BakeFrame::When {
                         region: region_id.0,
+                        slots: HashMap::new(),
                     });
+                    self.init_arm_slots(arm, frames);
                     let children = self.collect_children(None, Some(arm), frames, tuple);
                     frames.pop();
                     out.extend(children);
@@ -207,12 +236,15 @@ impl<'a> TreeBuilder<'a> {
                         frames.push(BakeFrame::Bound {
                             region: region_id.0,
                             value: val,
+                            slots: HashMap::new(),
                         });
                     } else {
                         frames.push(BakeFrame::When {
                             region: region_id.0,
+                            slots: HashMap::new(),
                         });
                     }
+                    self.init_arm_slots(arm, frames);
                     let children = self.collect_children(None, Some(arm), frames, tuple);
                     frames.pop();
                     out.extend(children);
@@ -230,7 +262,9 @@ impl<'a> TreeBuilder<'a> {
                         region: region_id.0,
                         item: item.clone(),
                         index,
+                        slots: HashMap::new(),
                     });
+                    self.init_arm_slots(arm, frames);
                     let children = self.collect_children(None, Some(arm), frames, tuple);
                     frames.pop();
                     out.extend(children);
@@ -369,7 +403,9 @@ impl<'a> TreeBuilder<'a> {
                 region: region_id.0,
                 item: item.clone(),
                 index,
+                slots: HashMap::new(),
             });
+            self.init_arm_slots(row_arm, frames);
             children.extend(self.collect_children(None, Some(row_arm), frames, tuple));
             frames.pop();
         }
