@@ -511,28 +511,24 @@ fn seeded_new_package_substitute_in_runtime_is_refused() {
     let repo = Repo::new();
     repo.write("packages/geolocation/src/lib.rs", "const PKG: &str = \"@exact/geolocation\";\n");
     repo.write("apps/demo/app.contract", "use read from \"@exact/geolocation\"\n");
-    repo.write("runner/src/process.rs", "const LEGACY: &str = \"@exact/geolocation\";\n");
     let clean = check(&options(&repo)).unwrap();
     assert!(
         !clean.by_category.contains_key("package-substitute"),
-        "packages, apps and the frozen legacy allowlist must pass: {clean:?}"
+        "packages and apps must pass: {clean:?}"
     );
 
     repo.write("engine/src/door.rs", "const BAD: &str = \"@exact/geolocation\";\n");
     repo.write("apple/src/host.swift", "final class AgentStore {}\n");
-    repo.write("runner/src/new_sub.rs", "const BAD: &str = \"@exact/recording\";\n");
-    repo.write(
-        "runner/src/process.rs",
-        "const LEGACY: &str = \"@exact/geolocation\";\nstruct AgentCalendar;\n",
-    );
+    repo.write("session/src/new_sub.rs", "const BAD: &str = \"@exact/recording\";\n");
+    repo.write("host/src/calendar.rs", "struct AgentCalendar;\n");
     let seeded = check(&options(&repo)).unwrap();
     assert!(!seeded.passed);
     assert_eq!(seeded.by_category.get("package-substitute"), Some(&4), "{seeded:?}");
     for expected in [
         "engine/src/door.rs",
         "apple/src/host.swift",
-        "runner/src/new_sub.rs",
-        "runner/src/process.rs",
+        "session/src/new_sub.rs",
+        "host/src/calendar.rs",
     ] {
         assert!(
             seeded

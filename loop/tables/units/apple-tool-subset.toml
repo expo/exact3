@@ -33,7 +33,6 @@ paths = [
     "apps/notes",
     "apps/product-tabs",
     "kernel/tables/schema.json",
-    "runner/src/runner/links.rs",
     "scene/tables/scene.json",
     "toolchain/device",
 ]

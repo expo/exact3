@@ -674,11 +674,6 @@ exception = "record"
 reason = "Repository rules bind changes and name their checks."
 
 [[piece]]
-path = "runner"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/runner.toml)."
-
-[[piece]]
 path = "semantics"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/semantics.toml)."

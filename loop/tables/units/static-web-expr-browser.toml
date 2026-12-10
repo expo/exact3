@@ -8,6 +8,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/expr", "engine", "runner", "plan"]
+paths = ["web", "apps/web-fixture/expr", "engine", "plan"]
 
 reason = "Every lowered expression row's cases and its seeds compare Chrome's presented texts with the hostless engine's; the blocking slice holds the build to the recorded texts."

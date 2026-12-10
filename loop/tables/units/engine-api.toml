@@ -18,10 +18,6 @@ paths = [
   "explore-engine/tests/regression/restored-timer-instance-alias.control",
     "engine/carrier",
     "logic/abi",
-    "runner/src/runner/canvas2d",
-    "runner/src/runner/canvas2d.rs",
-    "runner/src/runner/commit.rs",
-    "runner/src/runner/held.rs",
 ]
 
 package = "exact-engine-api"

@@ -11,6 +11,6 @@ platform = "linux"
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture", "engine", "runner", "plan", "tools/browser/launch.mjs", "package.json", "bun.lock"]
+paths = ["web", "apps/web-fixture", "engine", "plan", "tools/browser/launch.mjs", "package.json", "bun.lock"]
 
 reason = "The Linux web bar reads the OS and DMI profile from the declared system files; other hosts skip this row by requirement. It reruns every exact delivered closure, five lab samples, real cold and warm inputs, HTTP cache and bfcache. It refuses missing readings and script on static entries, including the four declared product-list URLs. Phone and field readings need their named hardware and deployment."

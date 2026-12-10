@@ -1,8 +1,0 @@
-{
-  "kind": "interface",
-  "name": "@fixture/incremental-events",
-  "version": "1.0.0",
-  "names": [
-    { "event": "pulse", "on": "root", "raised": "emit", "args": ["number"], "hold": 4 }
-  ]
-}

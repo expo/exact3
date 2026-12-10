@@ -7,6 +7,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "runner"]
+paths = ["web", "apps", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model"]
 
 reason = "The whole library suite runs hourly: thirty of its tests take most of its processor time, and its blocking subset runs the rest."

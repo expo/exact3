@@ -149,7 +149,7 @@ oracle = "Asset sniffing, module-view admission and snapshot envelope compiler t
 check = "cargo test --locked --config profile.dev.package.exact-forma.opt-level=3 -p contract --no-fail-fast"
 gate = false
 package = "contract"
-paths = ["llp/1172.024-verifiability-at-full-speed.rfc.md", "web/src/list_maximum.rs", "web/src/output_tests.rs", "web/tests", "runner/src/runner/activities.rs", "session/src/observed_tests.rs", "modules/registry/declarations"]
+paths = ["llp/1172.024-verifiability-at-full-speed.rfc.md", "web/src/list_maximum.rs", "web/src/output_tests.rs", "web/tests", "session/src/observed_tests.rs", "modules/registry/declarations"]
 warm_wall_seconds = 35.07
 passed = 2957
 ignored = 2

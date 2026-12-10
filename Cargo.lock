@@ -1510,6 +1510,7 @@ name = "exact-core-eval"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-lower",
  "exact-core",
  "exact-core-route",
  "exact-motion",
@@ -1518,6 +1519,7 @@ dependencies = [
  "exact-route",
  "exact-stdlib",
  "libm",
+ "serde_json",
 ]
 
 [[package]]
@@ -2787,37 +2789,6 @@ dependencies = [
  "exact-plan",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "exact-runner"
-version = "0.1.0"
-dependencies = [
- "contract",
- "contract-analyze",
- "contract-lower",
- "contract-syntax",
- "contract-types",
- "exact-canvas",
- "exact-core-eval",
- "exact-data-seam",
- "exact-engine-cost",
- "exact-forma",
- "exact-grants",
- "exact-js-value",
- "exact-kernel",
- "exact-model",
- "exact-motion",
- "exact-num",
- "exact-origin-state",
- "exact-plan",
- "exact-plan-analysis",
- "exact-plan-kernel-helpers",
- "exact-plan-observe",
- "exact-route",
- "exact-stdlib",
- "serde_json",
- "sha2 0.10.9",
 ]
 
 [[package]]

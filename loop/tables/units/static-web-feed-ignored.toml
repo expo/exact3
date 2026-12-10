@@ -4,6 +4,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/feed", "engine", "model", "runner"]
+paths = ["web", "apps/web-fixture/feed", "engine", "model"]
 
 reason = "Every feed word through four events and every feed program case compares the emitted hostless page with the engine; only Chrome is sampled."

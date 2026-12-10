@@ -8,7 +8,7 @@ builds = "The browser comparison uses the CLI to publish the fixture pages."
 gate = false
 daily = true
 
-paths = ["web", "contract", "cli", "runner", "kernel", "tools/browser", "package.json", "bun.lock"]
+paths = ["web", "contract", "cli", "kernel", "tools/browser", "package.json", "bun.lock"]
 
 requires = ["command -v bun"]
 

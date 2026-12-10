@@ -414,7 +414,7 @@ function oracle() {
   const join = (v, depth) => (Array.isArray(v) ? v.map((x) => join(x, depth + 1)).join(depth ? "\u001d" : "\u001f") : v);
   const order = Object.keys(record("en"));
   const records = Object.fromEntries(LOCALES.map((l) => { const f = fields(find(l)); return [l, order.map((k) => join(f[k], 0)).join("\u001e")]; }));
-  const out = resolve(dirname(OUT), "../../../runner/tests/it/format_locales.json");
+  const out = resolve(dirname(OUT), "../../../engine/core-eval/tests/format_locales.json");
   writeFileSync(out, `{"_about":"Written by contract/lower/cldr/formats.mjs --oracle from Bun 1.4.2's Intl (ICU 78.1); do not edit. Each row: the format locale, the entry, its arguments, Intl's string. Each record: a table's format data as the compiler bakes it.",\n"records":${JSON.stringify(records)},\n"rows":[\n${rows.map((r) => JSON.stringify(r)).join(",\n")}\n]}\n`);
   console.error(`${rows.length} rows`);
 }

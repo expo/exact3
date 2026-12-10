@@ -14,6 +14,6 @@ builds = "The candidates can compile the browser fixtures, WebAssembly store pub
 exclusive = ["browser", "build-directory", "bun-install"]
 requires = ["command -v bun"]
 
-paths = ["defects/defects.toml", "loop", "web", "store", "apps/web-fixture", "engine", "runner", "plan", "tools/browser", "package.json", "bun.lock"]
+paths = ["defects/defects.toml", "loop", "web", "store", "apps/web-fixture", "engine", "plan", "tools/browser", "package.json", "bun.lock"]
 
 reason = "Re-run the active Chromium defect candidates and require their recorded refusal diagnostics."

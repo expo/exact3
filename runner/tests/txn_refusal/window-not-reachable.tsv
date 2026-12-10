@@ -1,1 +1,0 @@
-# An entry here must fail; a listed pass refuses acceptance. None is listed: the single accept point (LLP 1196 D1b) restores the edge tails' state, which no host sequence reaches (host-boundary.md).

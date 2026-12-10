@@ -100,10 +100,6 @@ path = "canvas-painter/checks"
 owner = "web"
 
 [[owner]]
-path = "runner"
-owner = "runner"
-
-[[owner]]
 path = "contract"
 owner = "contract"
 

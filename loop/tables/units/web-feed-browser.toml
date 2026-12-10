@@ -10,6 +10,6 @@ platform = "linux"
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/feed", "engine", "model", "runner"]
+paths = ["web", "apps/web-fixture/feed", "engine", "model"]
 
 reason = "Every feed word through four events and the closed fixture product compare Chrome with Engine::deliver, including cache, styles, gates and repeated keys."

@@ -235,7 +235,6 @@ paths = [
     "piece-table/tests",
     "plan/tests",
     "route/tests",
-    "runner/tests",
     "scene/focus/tests",
     "scene/tests",
     "sdui/host/tests",

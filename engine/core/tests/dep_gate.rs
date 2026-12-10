@@ -274,6 +274,12 @@ fn llp1230_shipping_product_graphs_are_runner_free() {
         assert_denied(root, pkg, &no_std_denied, Some("--cfg exact_core_no_std"));
     }
 
+    // Verify `runner/` is completely deleted (LLP 1230 Wave 8).
+    assert!(
+        !ws.join("runner").exists(),
+        "runner/ directory must stay deleted after LLP 1230 retirement"
+    );
+
     // Verify no raw `#[path]` / `include!` bridge into `runner/src/` remains in core crates.
     for rel in [
         "engine/core-eval/src/lib.rs",

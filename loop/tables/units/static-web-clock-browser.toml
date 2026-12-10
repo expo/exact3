@@ -10,6 +10,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/clock", "engine", "model", "runner", "tools/browser/launch.mjs"]
+paths = ["web", "apps/web-fixture/clock", "engine", "model", "tools/browser/launch.mjs"]
 
 reason = "A real browser compares one-shot deadlines with the runner and refuses five emitted behavioral seeds through the shared browser launcher."

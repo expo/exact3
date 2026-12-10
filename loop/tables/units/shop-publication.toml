@@ -8,6 +8,6 @@ requires = ["command -v python3", "command -v bun"]
 gate = false
 platform = "linux"
 hourly_seconds = 97
-paths = ["apps/shop", "web", "cli", "contract", "runner", "tools/browser", "package.json", "bun.lock"]
+paths = ["apps/shop", "web", "cli", "contract", "tools/browser", "package.json", "bun.lock"]
 
 reason = "The reply inventory and browser journeys check catalogue completeness and recovery from missing products and failed page requests."

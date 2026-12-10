@@ -9,6 +9,6 @@ platform = "linux"
 
 package = "exact-static-web"
 
-paths = ["web", "runner/src/viewport.rs", "runner/src/viewport_reads.rs", "tools/browser/launch.mjs"]
+paths = ["web", "tools/browser/launch.mjs"]
 
 reason = "The pinned Linux Chromium drives posture and both segments, including adoption, refusal, retirement and coalescing beside retained lists. The test also refuses seeded delivery, selection and work defects."

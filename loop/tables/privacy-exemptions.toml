@@ -60,12 +60,6 @@ line_pattern = '\b(?:p|self|prior|o|n|play)[.]local\b'
 reason = "Local animation clocks are method calls."
 
 [[exemption]]
-path = "runner"
-category = "internal-host"
-line_pattern = 'play[.]local'
-reason = "Animation clocks are method calls."
-
-[[exemption]]
 path = "plan/analysis"
 category = "internal-host"
 line_pattern = 'purpose[.]lan'

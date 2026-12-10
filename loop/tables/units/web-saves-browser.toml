@@ -10,6 +10,6 @@ daily = true
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/saves", "engine", "model", "runner"]
+paths = ["web", "apps/web-fixture/saves", "engine", "model"]
 
 reason = "Seed 7086118 samples 256 saves histories in Chrome; named shapes and retained behavioral seeds run alongside the sample."

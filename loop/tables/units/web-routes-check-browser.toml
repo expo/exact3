@@ -8,6 +8,6 @@ gate = false
 
 package = "exact-web-routes-check"
 
-paths = ["web", "apps/web-fixture/routes", "location", "route", "runner", "engine"]
+paths = ["web", "apps/web-fixture/routes", "location", "route", "engine"]
 
 reason = "Native routed anchors, scalar and row arguments, cold addresses, browser entries and authored navigate compare with the copied runner; six emitted behavior seeds are refused. The history commit matrix runs development and release publications against the awaited assertion ledger, including Navigation API compatibility and cold window restoration."

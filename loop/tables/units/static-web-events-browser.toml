@@ -13,6 +13,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/events", "apps/web-fixture/form", "engine", "runner", "plan", "tools/browser/launch.mjs"]
+paths = ["web", "apps/web-fixture/events", "apps/web-fixture/form", "engine", "plan", "tools/browser/launch.mjs"]
 
 reason = "Chrome's own listeners and frames compare eleven accepted event kinds with the copied runner, count a real source request, and refuse wrong payloads, duplicate frame work and beforeinput cancellation. Paging, routed links and native forms retain named dependencies. Chrome also compares contact form submission, draft settlement and refusal with the runner."

@@ -5,6 +5,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps", "contract/corpus", "engine", "model", "runner"]
+paths = ["web", "apps", "contract/corpus", "engine", "model"]
 
 reason = "contract/corpus/z-index.contract selects 30.5 s after the other dependency and tier changes. This complete hostless partition remains selected hourly; the web library and binaries block."

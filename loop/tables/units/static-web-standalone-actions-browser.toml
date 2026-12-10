@@ -8,6 +8,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "contract", "engine", "kernel", "runner", "plan", "tools/browser", "package.json", "bun.lock"]
+paths = ["web", "contract", "engine", "kernel", "plan", "tools/browser", "package.json", "bun.lock"]
 
 reason = "Chrome compares standalone turns with the runner through both publications, and Bun compares the generated handler bodies with the runner."

@@ -9,6 +9,6 @@ platform = "linux"
 
 package = "exact-static-web"
 
-paths = ["web", "runner/src/viewport.rs", "runner/src/viewport_reads.rs", "tools/browser/launch.mjs"]
+paths = ["web", "tools/browser/launch.mjs"]
 
 reason = "Document width and height, baked adoption, conditional first paint, atomic observations, retained ranges and coalesced subscriptions compare with real Chrome; malformed publication and excess-work seeds use the same acceptance checks."

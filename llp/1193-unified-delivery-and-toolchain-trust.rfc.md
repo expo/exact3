@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Draft, 2026-11-25
 **Systems:** `trust/`, `toolchain/`, `runner/`, `data/`, `studio/server/`, `session/`, `plan/`, `game/`, `store/`, `apple/`, `web/`
-**Governs:** `trust/`, `toolchain/src/fetch.rs`, `toolchain/src/release.rs`, `runner/src/delivery.rs`, `data/crypto/src/lib.rs`, `studio/server/src/main.rs`, `game/store/src/lib.rs`, `game/store/src/page.rs`
+**Governs:** `trust/`, `toolchain/src/fetch.rs`, `toolchain/src/release.rs`, `plan/analysis/src/delivery.rs`, `data/crypto/src/lib.rs`, `studio/server/src/main.rs`, `game/store/src/lib.rs`, `game/store/src/page.rs`
 **Related:** LLP 1172 (P9, P11, P12, P13, P16, P18), LLP 1172.008, LLP 1172.009, LLP 1172.010, LLP 1172.014, LLP 1172.017, LLP 1172.024, LLP 1172.025, LLP 1172.025.001, LLP 1177, LLP 1177.010, LLP 1177.023, LLP 1185, LLP 1185.005, LLP 1197 (D6), LLP 1191, LLP 1192, LLP 1194
 
 ## Properties
