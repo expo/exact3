@@ -118,6 +118,7 @@ grow = [
   [20, "Fix searchParam/routeQ/routeWinKey query truncation on embedded ? and =, preserve caret on controlled single-line inputs with selectable-type guard, close auth BroadcastChannel on pagehide, and guard motion-runtime m_in null pointer (LLP 1245 Wave 2)."],
   [6928, "Add single-session transactional route splitting, cold-dormant wake and high-priority defer preload, route-scoped field-level data pruning, CSS shorthand collapsing and class hoisting with ActivationCache replay, scalar-leaf binding elision, in-place fresh patching, intrinsic local image dimensions, route-scoped early control admission, per-route static proving, and type-aware URL input analysis."],
   [11, "Assert apps/shop Slice B admits all 6 repeated components (BackIcon, ErrorState, Price$a11y, ProductCard, Skeleton, Spinner) with framed action props (LLP 1243.002 D4)."],
+  [618, "Cache tx_split activation scripts across folded constant derives with exact css_sheet use-delta replay, memoize route-shape tab_keys/list_hint/tx facts and plan-invariant OnceCells across multi-page projections, deduplicate heavily shared multi-page lazy boot scripts via parameterized router initializers, and update standalone-actions turn assertions to CoreEngine refusal strings."],
 ]
 
 [[piece]]

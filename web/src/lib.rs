@@ -833,9 +833,21 @@ fn prepare_inner(
     let mut region_links = BTreeMap::new();
     let mut region_scripts = BTreeMap::new();
     let mut data_activations = BTreeMap::new();
-    census.activation_cache = Some(std::rc::Rc::new(
-        std::cell::RefCell::new(Default::default()),
-    ));
+    #[cfg(not(test))]
+    {
+        census.activation_cache = Some(std::rc::Rc::new(std::cell::RefCell::new(
+            Default::default(),
+        )));
+    }
+    #[cfg(test)]
+    if !census.publication_work.disable_activation_cache {
+        census.activation_cache = Some(std::rc::Rc::new(std::cell::RefCell::new(
+            Default::default(),
+        )));
+    }
+    let mut tab_cache: BTreeMap<BTreeMap<u32, usize>, tab_keys::Selection> = BTreeMap::new();
+    let mut list_hint_cache = list_hint::Cache::default();
+    let mut tx_route_cache = activation_cache::TxRouteCache::default();
     let mut tx_docs = Vec::new();
     census.css_sheet.init_for_build(
         &plan,
@@ -924,13 +936,18 @@ fn prepare_inner(
                     && (!request_regions
                         || pattern_shell
                         || regions::continues(&plan, &runner).map_err(projection::unsupported)?);
+                let mut route_arms: Option<BTreeMap<u32, usize>> = None;
                 let current;
                 let tabs = if all_tabs.enabled && plan.router.is_some() {
                     if can_change_route && !tx_split {
                         &all_tabs
                     } else {
-                        current =
-                            tab_keys::applies(&plan, &runner).map_err(projection::unsupported)?;
+                        let arms =
+                            route_arms.get_or_insert_with(|| regions::selection(&plan, &runner));
+                        current = tab_cache
+                            .entry(arms.clone())
+                            .or_insert_with(|| tab_keys::select_arms(&plan, arms.clone()))
+                            .clone();
                         &current
                     }
                 } else {
@@ -960,6 +977,8 @@ fn prepare_inner(
                     options.development,
                     census,
                     !region_scripts.is_empty(),
+                    &mut route_arms,
+                    &mut tx_route_cache,
                     &mut projection_plan,
                     &mut own_selection,
                 );
@@ -994,7 +1013,16 @@ fn prepare_inner(
                     );
                 }
                 if !options.development && options.fragment.is_none() {
-                    list_hint::collect(&plan, &runner, map, &app, file, &mut long_list_hints);
+                    let arms = route_arms.get_or_insert_with(|| regions::selection(&plan, &runner));
+                    list_hint::collect_cached(
+                        &plan,
+                        arms,
+                        map,
+                        &app,
+                        file,
+                        &mut list_hint_cache,
+                        &mut long_list_hints,
+                    );
                 }
                 Ok((page, proof, route_draws, tx_route_name))
             })
