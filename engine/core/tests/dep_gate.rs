@@ -297,6 +297,11 @@ fn llp1230_shipping_product_graphs_are_runner_free() {
         !ws.join("textflow").exists(),
         "textflow/ directory must stay deleted"
     );
+    // Verify `scene/focus/` is completely deleted (retired unshipped Kernel focus publisher).
+    assert!(
+        !ws.join("scene/focus").exists(),
+        "scene/focus/ directory must stay deleted"
+    );
     let root_lock = fs::read_to_string(ws.join("Cargo.lock")).unwrap();
     assert!(
         !root_lock.contains("name = \"taffy\""),

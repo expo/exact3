@@ -1,6 +1,0 @@
-check = "cargo test -p exact-scene-focus --test host_publication -- --ignored"
-
-gate = false
-package = "exact-scene-focus"
-paths = ["scene/focus"]
-awaited = { reason = "The host publishes the base scene without the selected focus extension.", until = "A compiled plan with authored tabindex selects the focus publisher through the ordinary host.", diagnostic = "host publication lacks authored focus rank" }

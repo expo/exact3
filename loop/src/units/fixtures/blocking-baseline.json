@@ -221,7 +221,6 @@
   {"id": "partition-writer", "check": "cargo test -p exact-partition-writer", "package": "exact-partition-writer"},
   {"id": "piece-table", "check": "cargo test -p exact-piece-table", "package": "exact-piece-table", "platform": "linux"},
   {"id": "pin", "check": "bun test ./toolchain/tests/pin.test.mjs"},
-  {"id": "scene-focus", "check": "cargo test -p exact-scene-focus", "package": "exact-scene-focus"},
   {"id": "scene-lib-tests-subset", "check": "cargo test -p exact-scene --lib --tests -- --skip product::generated_receipt_shapes", "package": "exact-scene"},
   {"id": "scene-navigation", "check": "env RUSTFLAGS='--cfg exact_native --cfg exact_typography' cargo test -p exact-scene --test navigation -- --exact presented_stack::cold_and_live_tab_urls_publish_the_router_stack presented_stack::first_second_and_opening_the_current_url_publish_no_extra_revision", "package": "exact-scene", "prepare": "cargo build -p exact-scene && env RUSTFLAGS='--cfg exact_native --cfg exact_typography' cargo test -p exact-scene --test navigation --no-run"},
   {"id": "session-api", "check": "cargo test -p exact-session-api", "package": "exact-session-api"},

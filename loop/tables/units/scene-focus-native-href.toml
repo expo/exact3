@@ -1,6 +1,0 @@
-check = "cargo test -p exact-scene-focus --test publication awaited_native_href_view_is_focusable_in_both_readers -- --ignored"
-
-gate = false
-package = "exact-scene-focus"
-paths = ["scene/focus"]
-awaited = { reason = "The native scene admits an href view whose node omits implicit focusability.", until = "The native scene and the kernel agree on href eligibility without tabindex.", diagnostic = "NodeRef omits a native href view from focus eligibility" }

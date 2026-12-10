@@ -191,5 +191,11 @@ mod record_layout;
 #[doc(hidden)]
 pub use record_layout::{FieldLayout, RecordLayout};
 
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub mod focus_record_layouts {
+    include!(concat!(env!("OUT_DIR"), "/scene-focus-layouts.rs"));
+}
+
 #[cfg(target_os = "android")]
 include!(concat!(env!("OUT_DIR"), "/scene-android.rs"));

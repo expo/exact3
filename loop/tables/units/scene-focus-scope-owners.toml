@@ -1,6 +1,0 @@
-check = "cargo test -p exact-scene-focus --test publication awaited_scope_flag_edit_skips_unchanged_nested_owners -- --ignored"
-
-gate = false
-package = "exact-scene-focus"
-paths = ["scene/focus"]
-awaited = { reason = "A single scope flag edit re-queries unchanged owners throughout its branch.", until = "Changing a scope flag preserves unchanged descendant owner answers within the work bound.", diagnostic = "one scope flag edit queries every nested owner: 5 calls" }

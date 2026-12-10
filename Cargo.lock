@@ -2791,22 +2791,9 @@ dependencies = [
  "exact-engine-slice",
  "exact-kernel",
  "exact-plan",
- "exact-scene-focus",
+ "exact-scene",
  "exact-scene-images",
  "exact-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-scene-focus"
-version = "0.1.0"
-dependencies = [
- "contract",
- "exact-core-engine",
- "exact-engine-api",
- "exact-kernel",
- "exact-scene",
  "serde",
  "serde_json",
 ]

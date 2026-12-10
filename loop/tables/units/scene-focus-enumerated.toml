@@ -1,7 +1,0 @@
-check = "cargo test --release -p exact-scene-focus --test publication generated::generated_ -- --include-ignored --nocapture"
-
-gate = false
-package = "exact-scene-focus"
-paths = ["scene/focus"]
-
-reason = "The release enumeration compares all 353 generated focus publications with the live kernel."

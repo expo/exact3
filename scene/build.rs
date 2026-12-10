@@ -484,9 +484,6 @@ mod image_body;
 mod native_build;
 mod vector_build;
 fn main() {
-    if env::var("CARGO_PKG_NAME").as_deref() == Ok("exact-scene-focus") {
-        return focus_extension();
-    }
     println!("cargo:rustc-check-cfg=cfg(exact_apple_canvas)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_images)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_measure)");
@@ -595,6 +592,9 @@ fn main() {
     omit_images(&mut table);
     table["version"] = table["core_version"].clone();
     generate(&table, "");
+    if !images {
+        focus_extension_layouts(&table);
+    }
 }
 
 pub(crate) fn read_table(path: &str) -> Value {
@@ -707,67 +707,25 @@ pub(crate) fn assert_focus_layout(focus: &Value) {
     }
 }
 
-fn focus_extension() {
-    println!("cargo:rustc-check-cfg=cfg(exact_native)");
-    let path = "../tables/scene.json";
-    println!("cargo:rerun-if-changed={path}");
-    let table: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-    println!("cargo:rerun-if-changed=../codegen_layout.rs");
+fn focus_extension_layouts(table: &Value) {
     let focus = &table["focus_extension"];
-    let tag = &focus["tag"];
-    let mut rust = format!("pub const TAG: u32 = {tag};\n");
-    let mut c = format!("#pragma once\n#include <stdint.h>\n#define EXACT_SCENE_FOCUS_TAG {tag}\n");
-    for (name, value) in focus["kinds"].as_object().unwrap() {
-        let name = name.to_uppercase();
-        w!(rust, "pub const {name}: u32 = {value};\n");
-        w!(c, "#define EXACT_SCENE_FOCUS_{name} {value}\n");
-    }
-    let policy =
-        list(&focus["policy"]).iter().map(s).enumerate().map(|(index, name)| (name, index + 8));
-    let node_flags = focus["node_flags"].as_object().unwrap().iter().map(|(name, bit)| {
-        let bit = bit.as_u64().unwrap() as usize;
-        assert!(bit >= list(&table["flags"]).len(), "focus flag {name} overlaps core flags");
-        (name.as_str(), bit)
-    });
-    let mut bits = |group, flags: Vec<(&str, usize)>| {
-        let distinct: std::collections::BTreeSet<_> = flags.iter().map(|&(_, bit)| bit).collect();
-        assert!(flags.len() == distinct.len(), "{group} repeats a bit");
-        w!(rust, "pub mod {group} {{\n");
-        for (name, bit) in flags {
-            assert!(bit < 32, "{group}.{name} exceeds its u32 field");
-            let (name, value) = (name.to_uppercase(), 1u32 << bit);
-            w!(rust, "pub const {name}: u32 = {value};\n");
-            w!(c, "#define EXACT_SCENE_FOCUS_{name} {value}u\n");
-        }
-        w!(rust, "}}\n");
-    };
-    bits("policy", policy.collect());
-    bits("node_flags", node_flags.collect());
+    let mut rust = String::new();
+    let mut c = String::new();
     let layouts = codegen_layout::records(list(&focus["records"]), false);
     for (row, layout) in list(&focus["records"]).iter().zip(layouts) {
         let (name, fields) = (s(row), list(&row["fields"]));
         record(&mut rust, &mut c, name, fields, &[]);
         layout.rust(&mut rust);
-        let (decode, encode, bytes) = focus_wire(&layout);
-        w!(
-            rust,
-            "impl {name} {{\npub const BYTES: usize = {bytes};\n\
-            pub fn read(input: &mut &[u8]) -> Option<Self> {{\n\
-            let (head, tail) = input.split_at_checked(Self::BYTES)?;\n\
-            *input = tail;\nSome(Self {{ {decode} }})\n}}\n\
-            pub fn write(self, out: &mut Vec<u8>) {{ {encode} }}\n}}\n"
-        );
     }
     codegen_layout::rust_catalogue(
         &mut rust,
         "FOCUS_RECORD_LAYOUTS",
-        "exact_scene",
+        "crate",
         list(&focus["records"]),
         false,
     );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    fs::write(out.join("scene-focus.rs"), rust).unwrap();
-    fs::write(out.join("SceneFocus.h"), c).unwrap();
+    fs::write(out.join("scene-focus-layouts.rs"), rust).unwrap();
 }
 
 fn generate_tier2_headers(source: &Value) {

@@ -139,7 +139,6 @@ members = [
     "painted",
     "route",
     "scene",
-    "scene/focus",
     "scene/images",
     "secrets",
     "session",

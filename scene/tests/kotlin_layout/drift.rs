@@ -96,7 +96,7 @@ pub(super) fn expected() -> Vec<(&'static RecordLayout, Vec<Getter>)> {
             .collect();
     let rust: Records = RECORD_LAYOUTS
         .iter()
-        .chain(exact_scene_focus::FOCUS_RECORD_LAYOUTS)
+        .chain(exact_scene::focus_record_layouts::FOCUS_RECORD_LAYOUTS)
         .map(|r| (r.name, r))
         .collect();
     assert!(

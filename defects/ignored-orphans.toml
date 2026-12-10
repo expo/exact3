@@ -210,7 +210,6 @@ rust = [
     "plan/tests/collection.rs#selected_collection_symbols_are_detected_by_the_link_check",
     "plan/tests/collection_allocation.rs#damaged_tail_allocates_no_full_body_copy",
     "plan/tests/list_maxima.rs#a_plan_without_a_collection_never_reaches_selected_code",
-    "scene/focus/tests/publication/random.rs#random_owner_work_stays_bounded_with_more_retained_groups",
     "scene/tests/authored_inert.rs#a_head_record_carries_its_kernel_inert_flag",
     "session/host/tests/conformance/tests/notes.rs#the_interim_answers_scroll_and_clock_records",
     "session/ios/tests/awaited_build_why.rs#why_replays_a_saved_journal_containing_a_build_read",

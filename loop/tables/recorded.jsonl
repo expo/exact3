@@ -496,25 +496,14 @@
 {"command":"bun test web/tests/navigation-forms-browser.test.mjs","build_prepare":"bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact","seconds":75,"build_seconds":0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-tiles","seconds":1.6,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-explore-engine -- --nocapture","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-scene-focus","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-scene-focus --test product_bytes -- --ignored --nocapture","seconds":9.11,"build_seconds":0.08,"evidence":"measured"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-session","seconds":0.405,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-session-ios --test navigation_forms -- --ignored navigation_forms_host_conforms","seconds":420.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-scene-focus --test host_publication -- --ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-scene-focus --test publication awaited_membership_edits_skip_retained_child_edges -- --ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-audio-player","seconds":0.556,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native-sound --lib --test ring --test output","seconds":0.784,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-sound","seconds":0.325,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-scene","seconds":0.439,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-scene-text --lib --test acceptance --test values --test names --test refusals --test delivery --test bake","seconds":0.468,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-post --tests","seconds":1.493,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-scene-focus --lib awaited_direct_inline_role_marks_the_owner_unprojected -- --ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test --release -p exact-scene-focus --test publication generated::generated_ -- --include-ignored --nocapture","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-scene-focus --test publication awaited_random_generator_builds_image_members -- --ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-scene-focus --test publication awaited_native_href_view_is_focusable_in_both_readers -- --ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-scene-focus --test publication awaited_presentation_excludes_tabs_outside_the_selected_root -- --ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test --release -p exact-scene-focus --test publication random_structural_focus_publications_agree -- --ignored --nocapture","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-scene-focus --test publication awaited_scope_flag_edit_skips_unchanged_nested_owners -- --ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: bun install --frozen-lockfile\ncheck: bun test web/tests/navigation-forms-browser.test.mjs","build_prepare":"cargo build --locked -p exact-cli --bin exact","seconds":75,"build_seconds":0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-session-ios --test navigation_forms -- --ignored --exact --test-threads=1 dialogs::uikit_presents_an_acknowledged_action_dialog","seconds":420.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-kernel --no-fail-fast -- --ignored --skip table_publication_cost --skip layout_cost_by_shape_and_size --skip measure_calls_by_depth --skip feed_layout_heap --skip layout::size_cache::row_edit_tests::button_findings::an_invalid_host_block_answer_leaves_the_page_publication_intact","seconds":89.25,"build_seconds":30.05}

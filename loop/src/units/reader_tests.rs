@@ -133,7 +133,6 @@ const RETAINED: &[(&str, &[&str])] = &[
     ("loop-queue-regressions", &["owners.toml"]),
     ("loop-receipts", &["owners.toml"]),
     ("loop-revision-checks", &["owners.toml"]),
-    ("scene-focus", &["scene/src/receipts.rs", "scene/src/snapshot.rs"]),
     ("scene-lib-tests-subset", &["apple/tool/tests/navigation/tabbed.contract"]),
     ("scene-navigation", &["apps/caltrain"]),
     (
