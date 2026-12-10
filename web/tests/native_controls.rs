@@ -105,15 +105,12 @@ fn select_semantics_from_the_copied_runner() {
                 .dispatch(id, core_engine::TestEvent::Change(value.into()))
                 .unwrap();
         }
-        let mut producer = exact_scene::Producer::new(1, 1).unwrap();
-        producer
-            .publish(runner.kernel(), &exact_scene::Facts::default())
-            .unwrap();
-        let snapshot = producer.snapshot();
+        let snapshot = runner.scene();
+        let core_id = runner.core_node(id);
         let node = runner.kernel().node(id).unwrap();
         let value = node.props.str(PropId::Value).unwrap();
         let choices = runner.kernel().select_choices(id);
-        expected.push(json!({"role":format!("{:?}",snapshot.role(id).unwrap()).to_lowercase(),"name":snapshot.name(id).unwrap(),"value":choices.iter().find(|c| c.value==value).unwrap().label,"model":value,"disabled":node.props.bool(PropId::Disabled).unwrap_or(false)}));
+        expected.push(json!({"role":format!("{:?}",snapshot.role(core_id).unwrap()).to_lowercase(),"name":snapshot.name(core_id).unwrap(),"value":choices.iter().find(|c| c.value==value).unwrap().label,"model":value,"disabled":node.props.bool(PropId::Disabled).unwrap_or(false)}));
     }
     if let Some(dest) = std::env::var_os("EXACT_NATIVE_CONTROLS") {
         fs::create_dir_all(&dest).unwrap();
@@ -213,12 +210,9 @@ fn checkbox_semantics_from_the_copied_runner() {
                         .dispatch(id, core_engine::TestEvent::Input(value.into()))
                         .unwrap();
                 }
-                let mut producer = exact_scene::Producer::new(1, 1).unwrap();
-                producer
-                    .publish(runner.kernel(), &exact_scene::Facts::default())
-                    .unwrap();
-                let snap = producer.snapshot();
-                expected.push(json!({"role":format!("{:?}",snap.role(id).unwrap()).to_lowercase(),"name":snap.name(id).unwrap(),"checked":runner.kernel().node(id).unwrap().props.bool(PropId::Checked).unwrap().to_string()}));
+                let snap = runner.scene();
+                let core_id = runner.core_node(id);
+                expected.push(json!({"role":format!("{:?}",snap.role(core_id).unwrap()).to_lowercase(),"name":snap.name(core_id).unwrap(),"checked":runner.kernel().node(id).unwrap().props.bool(PropId::Checked).unwrap().to_string()}));
             }
             if let Some(dest) = std::env::var_os("EXACT_NATIVE_CONTROLS") {
                 fs::create_dir_all(&dest).unwrap();
@@ -365,14 +359,11 @@ fn range_semantics_from_the_copied_runner() {
                 .dispatch(id, core_engine::TestEvent::Input(value.into()))
                 .unwrap();
         }
-        let mut producer = exact_scene::Producer::new(1, 1).unwrap();
-        producer
-            .publish(runner.kernel(), &exact_scene::Facts::default())
-            .unwrap();
-        let snap = producer.snapshot();
+        let snap = runner.scene();
+        let core_id = runner.core_node(id);
         let node = runner.kernel().node(id).unwrap();
         let range = exact_kernel::Range::of(node.props);
-        expected.push(json!({"role":format!("{:?}",snap.role(id).unwrap()).to_lowercase(),"name":snap.name(id).unwrap(),"value":range.shown(node.props),"min":range.min,"max":range.max}));
+        expected.push(json!({"role":format!("{:?}",snap.role(core_id).unwrap()).to_lowercase(),"name":snap.name(core_id).unwrap(),"value":range.shown(node.props),"min":range.min,"max":range.max}));
         assert!(node.props.str(PropId::Value).is_some());
     }
     if let Some(dest) = std::env::var_os("EXACT_NATIVE_CONTROLS") {

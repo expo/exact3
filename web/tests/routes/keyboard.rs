@@ -9,7 +9,7 @@ use exact_engine_api::{
     Engine, Measurement, Metrics, Platform, Reply, StyledPlatform, Verdict, DEFAULT_VIEWPORT,
 };
 use exact_kernel_style::PropId;
-use exact_scene::{flag, walk, Facts, Producer, Snapshot};
+use exact_scene::{flag, Snapshot};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -87,38 +87,12 @@ fn expected(name: &str, app: &str, entry: &str, site: &Path) -> Value {
         }
     }
     let snap = engine.style_snapshot().unwrap();
-    let visits: Vec<(u64, String)> = snap
-        .plan()
-        .router
-        .and_then(|slot| {
-            let routes = exact_core_route::Routes::new(snap.plan()).ok()?;
-            let val = snap.slot(snap.plan().str(snap.plan().slot(slot).name))?;
-            let router = routes.router(val)?;
-            Some(
-                router
-                    .tabs
-                    .iter()
-                    .flat_map(|t| &t.stack)
-                    .map(|e| (e.id, e.url.clone()))
-                    .collect(),
-            )
-        })
-        .unwrap_or_default();
-    let tables = walk(
-        snap.kernel(),
-        &Facts {
-            visits: &visits,
-            ..Facts::default()
-        },
-    )
-    .unwrap();
     let mut scene = Snapshot::default();
-    scene
-        .apply(&Producer::new(1, 1).unwrap().next(tables).unwrap().unwrap())
-        .unwrap();
-    let kernel = snap.kernel();
+    if let Some(rev) = engine.take_revision().unwrap() {
+        scene.apply(&rev).unwrap();
+    }
     let id = |node: u32| {
-        let props = &kernel.node(node).unwrap().props;
+        let props = &snap.node(node).unwrap().props;
         let id = props.str(PropId::TestId);
         id.unwrap_or_else(|| panic!("{name}: node {node} takes input with no testId; give it one"))
             .to_owned()

@@ -238,6 +238,7 @@ pub struct TestRunner<D: DataSource = ()> {
     pub engine: CoreEngine,
     pub data: D,
     snapshot: DevStyleSnapshot,
+    scene: exact_scene::Snapshot,
     store: Store,
     pending_http: Vec<PendingRequest>,
     live_caps: BTreeMap<Ticket, Capability>,
@@ -282,6 +283,16 @@ impl<D: DataSource> TestRunner<D> {
         }
         let store = Store::new(data.grants(), []);
         let snapshot = engine.style_snapshot()?;
+        let mut scene = exact_scene::Snapshot::default();
+        if let Some(rev) = engine.take_revision()? {
+            let ack = exact_scene::Acknowledgement {
+                session: rev.header.session,
+                generation: rev.header.generation,
+                revision: rev.header.revision,
+            };
+            scene.apply(&rev)?;
+            let _ = engine.acknowledge(ack);
+        }
         let last_url = engine.url();
         let last_top = engine
             .committed_router()
@@ -291,6 +302,7 @@ impl<D: DataSource> TestRunner<D> {
             engine,
             data,
             snapshot,
+            scene,
             store,
             pending_http: Vec::new(),
             live_caps: BTreeMap::new(),
@@ -309,6 +321,21 @@ impl<D: DataSource> TestRunner<D> {
     fn refresh(&mut self) {
         self.pump_data();
         self.snapshot = self.engine.style_snapshot().expect("style_snapshot");
+        if let Ok(Some(rev)) = self.engine.take_revision() {
+            let ack = exact_scene::Acknowledgement {
+                session: rev.header.session,
+                generation: rev.header.generation,
+                revision: rev.header.revision,
+            };
+            if self.scene.header.revision != 0
+                && (self.scene.header.session != rev.header.session
+                    || self.scene.header.generation != rev.header.generation)
+            {
+                self.scene = exact_scene::Snapshot::default();
+            }
+            let _ = self.scene.apply(&rev);
+            let _ = self.engine.acknowledge(ack);
+        }
         let url = self.engine.url();
         let top = self
             .engine
@@ -401,6 +428,14 @@ impl<D: DataSource> TestRunner<D> {
 
     pub fn snapshot(&self) -> &DevStyleSnapshot {
         &self.snapshot
+    }
+
+    pub fn scene(&self) -> &exact_scene::Snapshot {
+        &self.scene
+    }
+
+    pub fn core_node(&self, view: ViewId) -> u32 {
+        self.snapshot.map_back(view)
     }
 
     pub fn head(&self) -> exact_plan_kernel_helpers::head::Head {
