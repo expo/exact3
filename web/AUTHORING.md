@@ -101,7 +101,7 @@ A page outside these conditions still builds and works, without the recorder: a 
 - Use `input type="text"` for a single line and `textarea` for multiple lines.
 - For a heading with a related link, place the `link` beside the heading.
 - For light and dark colours, write a `light-dark(light, dark)` pair and leave `color-scheme` unset to inherit the scheme. Use a single `light` or `dark` to fix a subtree's scheme.
-- Show times as formatted `text`. Use `markup="markdown"` on constant text. Write numeric `line-height` without quotes. Omit unsupported CSS such as `text-underline-offset`.
+- Show times as formatted `text`. Use `markup="markdown"` on constant text. Write numeric `line-height` without quotes. Local `assets/*` `image` tags emit intrinsic `width`/`height` (PNG/JPEG/WebP/GIF) with responsive `auto` CSS when one axis is set; pass `loading="eager"` for above-the-fold hero images. Omit unsupported CSS such as `text-underline-offset`.
 - `content-visibility` (`visible` or `auto`) and `contain-intrinsic-height` (`none` or `auto <n>px`) are written to the web as authored and read by no other host: a native list is the platform's and lays out only what it shows. While a browser skips a row, the row is clipped to its box and sized by the declared length, so a row that paints outside itself, or whose real height differs from the declaration, differs between the web and a native host; the author who writes them answers for that.
 
 The tables show how Contract elements and styles map to the web. Some properties, values and interactions have further limits. For build errors, see the [refusal codes](README.md#refusals).

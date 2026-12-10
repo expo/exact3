@@ -584,7 +584,7 @@ impl Hooks {
         }
         let mut managed = 0;
         for (site, node) in plan.view_nodes() {
-            if !crate::regions::included(plan, node.parent, node.arm) {
+            if !plan.facts.tx_split && !crate::regions::included(plan, node.parent, node.arm) {
                 continue;
             }
             let textarea = textarea(plan, &node);

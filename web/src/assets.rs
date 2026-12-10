@@ -34,6 +34,7 @@ impl Stamp {
 pub(crate) struct Fingerprint {
     stamp: Stamp,
     pub digest: String,
+    pub dims: Option<Option<(u32, u32)>>,
     emitted: Option<Emitted>,
 }
 
@@ -80,6 +81,15 @@ pub(crate) struct Collected {
     pub fingerprints: Cache,
     pub reads: usize,
     pub hashed: usize,
+}
+
+impl Collected {
+    pub(crate) fn dims(&self) -> BTreeMap<String, (u32, u32)> {
+        self.fingerprints
+            .iter()
+            .filter_map(|(name, fp)| fp.dims.flatten().map(|d| (name.clone(), d)))
+            .collect()
+    }
 }
 
 pub(crate) fn collect(
@@ -130,9 +140,9 @@ pub(crate) fn collect(
         };
         let stamp = Stamp::of(&fs::metadata(&path).map_err(refused)?);
         let prior = installed.and_then(|assets| assets.get(name));
-        if let Some(previous) =
-            prior.filter(|asset| asset.stamp == stamp && (!emit || asset.emitted.is_some()))
-        {
+        if let Some(previous) = prior.filter(|asset| {
+            asset.stamp == stamp && asset.dims.is_some() && (!emit || asset.emitted.is_some())
+        }) {
             result.fingerprints.insert(name.into(), previous.clone());
             continue;
         }
@@ -145,6 +155,7 @@ pub(crate) fn collect(
         result.reads += 1;
         result.hashed += bytes.len();
         let digest = format!("{:x}", Sha256::digest(&bytes));
+        let dims = Some(crate::img_dims::decode(&bytes));
         let emitted = prior
             .filter(|asset| asset.digest == digest)
             .and_then(|asset| asset.emitted.clone());
@@ -153,6 +164,7 @@ pub(crate) fn collect(
             Fingerprint {
                 stamp,
                 digest,
+                dims,
                 emitted,
             },
         );

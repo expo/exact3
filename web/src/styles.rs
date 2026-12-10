@@ -528,15 +528,15 @@ pub(crate) fn value(
             css
         }
         (Printer::Number, RowValue::Number(n)) if id == StyleId::StrokeMiterlimit => {
-            format!("{}", n.max(1.))
+            crate::css_sheet::fmt_css_num(n.max(1.))
         }
         (Printer::Number, RowValue::Number(0.)) if id == StyleId::ColumnCount => "auto".into(),
-        (Printer::Number, RowValue::Number(n)) => format!("{n}"),
+        (Printer::Number, RowValue::Number(n)) => crate::css_sheet::fmt_css_num(n),
         (Printer::Px, RowValue::Number(0.)) if id == StyleId::Perspective => "none".into(),
-        (Printer::Px, RowValue::Number(n)) => format!("{n}px"),
-        (Printer::Percent, RowValue::Number(n)) => format!("{n}%"),
+        (Printer::Px, RowValue::Number(n)) => format!("{}px", crate::css_sheet::fmt_css_num(n)),
+        (Printer::Percent, RowValue::Number(n)) => format!("{}%", crate::css_sheet::fmt_css_num(n)),
         (Printer::Clamp, RowValue::Number(0.)) => "none".into(),
-        (Printer::Clamp, RowValue::Number(n)) => format!("{n}"),
+        (Printer::Clamp, RowValue::Number(n)) => crate::css_sheet::fmt_css_num(n),
         (Printer::Length, RowValue::Dimension(dimension)) => {
             let mut css = String::new();
             exact_kernel::style::css::dimension_into(&mut css, &dimension);

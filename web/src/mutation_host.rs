@@ -171,3 +171,73 @@ pub(super) fn host_reply(template: &str, reply_cause: bool) -> Checked<String> {
     };
     crate::active::events::replace_once(template, "/*reply.host*/", reply)
 }
+
+pub(super) fn reply_recovery(
+    template: &str,
+    reply_source: bool,
+    reply_cause: bool,
+) -> Checked<String> {
+    let recovery = "turn(apply({failure:['error',turn.error.message,'']}))";
+    let observe = if reply_cause {
+        "reply.refused?.(turn.error),"
+    } else {
+        ""
+    };
+    let with_verdict = format!("({observe}{recovery},verdict=result)");
+    crate::active::events::replace_once(
+        template,
+        "/*reply.recovery*/",
+        if reply_source {
+            &with_verdict
+        } else {
+            recovery
+        },
+    )
+}
+
+// Local turns omit delivery and scheduling from the same turn template.
+pub(super) const DELIVERY_MARKERS: [&str; 3] = ["/*delivery{*/", "/*}else{*/", "/*}delivery*/"];
+
+#[cfg(test)]
+pub(crate) fn transaction_template(source: &str, local: bool) -> Checked<String> {
+    transaction_with_requests(
+        &reply_recovery(source, true, false)?,
+        local,
+        false,
+        None,
+        false,
+        false,
+        None,
+    )
+}
+
+pub(super) fn transaction_with_requests(
+    source: &str,
+    local: bool,
+    launch: bool,
+    startup: Option<crate::routes::requests::Startup>,
+    normalized: bool,
+    keyed: bool,
+    drawing_runtime: Option<(&str, bool)>,
+) -> Checked<String> {
+    if DELIVERY_MARKERS
+        .iter()
+        .any(|marker| source.matches(marker).count() != 30)
+    {
+        return Err("Restore the delivery alternatives in the transaction template".into());
+    }
+    let source = crate::drawing::turn(source, drawing_runtime)?;
+    let source =
+        crate::routes::requests::wire_transport(&source, launch, startup, normalized, keyed)?;
+    let source = if local {
+        crate::active::events::replace_once(&source, crate::resource::sources::GATES_END, "")?
+    } else {
+        source
+    };
+    Ok(crate::routes::select_template(&source, "delivery", !local))
+}
+
+#[cfg(test)]
+pub(crate) fn full_transaction() -> String {
+    transaction_template(include_str!("mutation.js"), false).unwrap()
+}

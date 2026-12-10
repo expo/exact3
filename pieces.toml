@@ -116,6 +116,7 @@ grow = [
   [1465, "Add Measure::RawOnly/ExactBrotli parallel Brotli measurement, lazy finite condition derive unfolding (expr_finite.rs), activation memoization (activation_cache.rs), widened data_split for tabbed/apps/shop and interactive pages=@static apps, compiled-once ES component factories (component_factories.rs), build_in_session entrypoint, and file-cap extractions (LLP 1243.001, 1243.002 A2, 1243.003 D3)."],
   [455, "Add Slice B framed Web ES component factories (curried action props, hoisted slot thunks, per-instance component-local state in route_instances.rs, O(N) DAG-visited binding traversal), explicit CompileSession overlay migration, and file-cap extractions (LLP 1243.002 D3, 1243.003 D1)."],
   [20, "Fix searchParam/routeQ/routeWinKey query truncation on embedded ? and =, preserve caret on controlled single-line inputs with selectable-type guard, close auth BroadcastChannel on pagehide, and guard motion-runtime m_in null pointer (LLP 1245 Wave 2)."],
+  [6928, "Add single-session transactional route splitting, cold-dormant wake and high-priority defer preload, route-scoped field-level data pruning, CSS shorthand collapsing and class hoisting with ActivationCache replay, scalar-leaf binding elision, in-place fresh patching, intrinsic local image dimensions, route-scoped early control admission, per-route static proving, and type-aware URL input analysis."],
 ]
 
 [[piece]]

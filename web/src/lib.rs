@@ -16,6 +16,7 @@ mod baked_arms;
 #[doc(hidden)]
 pub use app_data::rust_plan::{Entry as RustBakeEntry, Refusal as RustBakeRefusal};
 pub(crate) mod assets;
+pub(crate) mod binding_elide;
 pub(crate) mod bindings;
 mod build_entry;
 pub(crate) use build_entry::build_for;
@@ -31,6 +32,7 @@ pub(crate) mod component_factories;
 mod control;
 #[path = "control/emission.rs"]
 mod control_emission;
+pub(crate) mod css_sheet;
 mod delivery;
 pub(crate) mod derive;
 pub(crate) mod diagnostic;
@@ -46,6 +48,7 @@ pub(crate) mod expr;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
+pub(crate) mod img_dims;
 pub(crate) mod leaf_updates;
 mod list_maximum;
 pub(crate) mod lowering;
@@ -68,6 +71,7 @@ pub(crate) mod provenance;
 #[cfg(test)]
 #[path = "../tests/support/record-index.rs"]
 pub(crate) mod recorded;
+pub(crate) mod region_tx;
 pub(crate) mod regions;
 pub(crate) mod resource;
 mod resource_heading;
@@ -83,6 +87,10 @@ mod static_pages;
 mod tab_keys;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
+pub(crate) mod tx_lazy;
+mod tx_opt;
+mod tx_patch;
+mod tx_wake;
 pub(crate) mod url_inputs;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
@@ -539,6 +547,7 @@ fn prepare_inner(
     {
         census.asset_work = (collected.reads, collected.hashed);
     }
+    plan.facts.asset_dims = std::rc::Rc::new(collected.dims());
     let mut assets = collected.files;
     let mut external_inputs = BTreeMap::new();
     let snapshot = snapshot::Snapshot::read(manifest.get("web"), &app, &mut external_inputs)?;
@@ -705,23 +714,8 @@ fn prepare_inner(
         (routes::literal_documents(&plan)?, None, Default::default())
     };
     if let Some(table) = &mut route_table {
-        let mut known = head::KnownUrls::new(&plan, &routes, &shells);
-        head::cold_documents(&plan, &mut routes, table, &mut known)
-            .map_err(|why| refusal(diagnostic::STATIC, why, "Provide a finite cold URL closure"))?;
-        head::entry_documents(
-            &plan,
-            manifest.get("web_entries"),
-            &mut routes,
-            table,
-            &mut known,
-        )
-        .map_err(|why| {
-            refusal(
-                diagnostic::INPUT,
-                why,
-                "Declare canonical web_entries within the cold URL ceiling",
-            )
-        })?;
+        head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table)
+            .map_err(|(code, why, fix)| refusal(code, why, fix))?;
     }
     if let Some(snapshot) = &snapshot {
         for url in &snapshot.url_states {
@@ -779,7 +773,7 @@ fn prepare_inner(
             json!({"nodes":plan.nodes.len(),"routes":routes.len()}),
         );
     }
-    let (mut statuses, mut document_statuses) = (BTreeMap::new(), BTreeMap::new());
+    let mut statuses = BTreeMap::new();
     let all_tabs = tab_keys::select(&plan);
     plan.facts.authored_tab_keys.clone_from(&all_tabs.authored);
     let mut tabs_by_document = BTreeMap::new();
@@ -800,9 +794,19 @@ fn prepare_inner(
             ColdEntries::CompareDeferred => regions::eligible(&plan),
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
+    let tx_split = region_tx::check_eligible(
+        &plan,
+        options,
+        census,
+        snapshot.is_some(),
+        literal_regions,
+        request_regions,
+    );
+    census.tx_split = tx_split;
+    let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     census.data_regions = supports_regions
         && routed
-        && !(options.development || census.split_regions || census.edit_only)
+        && !(options.development || census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
     census.shared_region_url = census.split_regions
@@ -832,7 +836,16 @@ fn prepare_inner(
     census.activation_cache = Some(std::rc::Rc::new(
         std::cell::RefCell::new(Default::default()),
     ));
+    let mut tx_docs = Vec::new();
+    census.css_sheet.init_for_build(
+        &plan,
+        options,
+        census.embed.is_some(),
+        census.edit_only,
+        census.paint.is_some(),
+    );
     for (url, file) in &routes {
+        census.css_sheet.next_doc();
         census.mode_css.clear();
         let pattern_shell = shells.contains(file) || file == "404.html";
         census.defer_route_links = pattern_shell && census.shared_region_url;
@@ -855,7 +868,7 @@ fn prepare_inner(
         }
         let projecting = timed();
         let mut own_selection = false;
-        let (mut page, route_proof, route_draws) = runner
+        let (mut page, route_proof, route_draws, tx_route_name) = runner
             .and_then(|mut runner| {
                 if !readers.is_empty() {
                     let bake =
@@ -913,7 +926,7 @@ fn prepare_inner(
                         || regions::continues(&plan, &runner).map_err(projection::unsupported)?);
                 let current;
                 let tabs = if all_tabs.enabled && plan.router.is_some() {
-                    if can_change_route {
+                    if can_change_route && !tx_split {
                         &all_tabs
                     } else {
                         current =
@@ -927,8 +940,7 @@ fn prepare_inner(
                 if tabs.enabled {
                     tabs_by_document.insert(file.clone(), !tabs.authored.is_empty());
                 }
-                let mut projection_plan = plan::Plan::new(runner.plan());
-                projection_plan.locations = plan.locations;
+                let mut projection_plan = plan::Plan::for_projection(&plan, runner.plan());
                 projection_plan.facts.embed_non_doc.set(
                     census
                         .embed
@@ -936,28 +948,21 @@ fn prepare_inner(
                         .is_some_and(|e| e.history != route_embed::HistoryMode::Document),
                 );
                 let live_page = development_view || activates && base_live;
-                // A later document of a shared publication that the split replaces needs
-                // only its own route's guards; the first, which the continuation is built
-                // from, and each document the split keeps whole need every route's.
-                let arms = (census.shared_region_url && !region_scripts.is_empty())
-                    .then(|| regions::own_selection(&plan, &runner))
-                    .flatten()
-                    .or_else(|| {
-                        static_pages::live_route_arms(
-                            &plan,
-                            &runner,
-                            live_page,
-                            options.development,
-                        )
-                    });
-                own_selection = arms.is_some();
-                if let Some(arms) = arms {
-                    projection_plan.facts.route_arms = Some(arms);
-                    projection_plan
-                        .facts
-                        .name_guards
-                        .clone_from(&plan.facts.name_guards);
-                }
+                let tx_route_name = region_tx::TxDoc::prepare_projection_plan(
+                    tx_split,
+                    release_single_session,
+                    &plan,
+                    &runner,
+                    url,
+                    live_page,
+                    activates,
+                    base_live,
+                    options.development,
+                    census,
+                    !region_scripts.is_empty(),
+                    &mut projection_plan,
+                    &mut own_selection,
+                );
                 let mut page = projection::project_plan(
                     projection_plan,
                     &runner,
@@ -991,7 +996,7 @@ fn prepare_inner(
                 if !options.development && options.fragment.is_none() {
                     list_hint::collect(&plan, &runner, map, &app, file, &mut long_list_hints);
                 }
-                Ok((page, proof, route_draws))
+                Ok((page, proof, route_draws, tx_route_name))
             })
             .map_err(|mut d| {
                 if file == "404.html" {
@@ -1067,10 +1072,17 @@ fn prepare_inner(
             );
         }
         use projection::styles::{html_css, local_insets, HtmlCss};
-        let mut layout_css = census.layout_defaults.css()
-            + html_css(&mode_css, HtmlCss::StyleElement).as_ref()
-            + html_css(&census.pointer.css, HtmlCss::StyleElement).as_ref()
-            + html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref();
+        let mut layout_css =
+            census.layout_defaults.css() + html_css(&mode_css, HtmlCss::StyleElement).as_ref();
+        census.css_sheet.apply_doc(
+            &mut layout_css,
+            page.covered,
+            !page.drag_style.is_empty(),
+            !census.sites.is_empty(),
+            census.paint.is_some(),
+        );
+        layout_css.push_str(html_css(&census.pointer.css, HtmlCss::StyleElement).as_ref());
+        layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
         layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
         if page.destructive_ink {
             let button_scheme =
@@ -1190,73 +1202,40 @@ fn prepare_inner(
                 );
             }
         }
+        region_tx::TxDoc::record(
+            &mut tx_docs,
+            tx_route_name,
+            &page.activation,
+            url,
+            file,
+            tabs_by_document.contains_key(file),
+        );
         document_files.insert(file.clone());
         files.insert(file.clone(), html.into_bytes());
     }
-    if !files.contains_key("routes.json") {
-        document_statuses = std::mem::take(&mut statuses);
-    }
-    if !statuses.is_empty() {
-        if let Some(bytes) = files.get_mut("routes.json") {
-            let mut rows: serde_json::Value = serde_json::from_slice(bytes)
-                .map_err(|e| refusal(INPUT, e.to_string(), "Restore the route table"))?;
-            if let Some(rows) = rows.as_array_mut() {
-                if let Some(status) = statuses.get("404.html") {
-                    rows.push(json!({"notfound":true,"document":"404.html","status":status}));
-                }
-                for row in rows {
-                    if row.get("redirect").is_none() {
-                        if let Some(status) = row["document"].as_str().and_then(|f| statuses.get(f))
-                        {
-                            row["status"] = json!(status);
-                        }
-                    }
-                }
-            }
-            *bytes = serde_json::to_vec(&rows).unwrap();
-        }
-    }
-    let mut split = native_route::SplitOutcome::default();
+    census
+        .css_sheet
+        .finalize_files(&mut files, &mut region_scripts, &mut data_activations);
+    let document_statuses = head::apply_statuses(&mut files, statuses)
+        .map_err(|e| refusal(INPUT, e, "Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
-    if census.split_regions {
-        split = regions::split(
-            &plan,
-            literal_regions,
-            &routes,
-            &region_links,
-            &region_scripts,
-            &mut files,
-            census,
-            &mut import_map,
-        )
-        .map_err(|why| {
-            refusal(
-                diagnostic::STATIC,
-                why,
-                "Restore the region emission boundary",
-            )
-        })?;
-        if all_tabs.enabled {
-            tabs_by_document.extend(
-                split
-                    .shells
-                    .iter()
-                    .map(|(_, file)| (file.clone(), !all_tabs.authored.is_empty())),
-            );
-        }
-        document_files.extend(split.shells.iter().map(|(_, file)| file.clone()));
-    }
-    if census.data_regions {
-        split = regions::data_split::split(
-            &plan,
-            &routes,
-            &data_activations,
-            &mut files,
-            census,
-            &mut import_map,
-        )
-        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the data split boundary"))?;
-    }
+    let split = region_tx::TxDoc::run_splits(
+        &plan,
+        literal_regions,
+        tx_split,
+        &routes,
+        &region_links,
+        &region_scripts,
+        &tx_docs,
+        &data_activations,
+        &all_tabs,
+        &mut tabs_by_document,
+        &mut document_files,
+        &mut files,
+        census,
+        &mut import_map,
+    )?;
+    tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
     let mut tab_scripted = std::collections::BTreeSet::new();
     for file in &document_files {
         let bytes = files.get_mut(file).expect("a published document exists");

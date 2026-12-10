@@ -22,6 +22,7 @@ const script=document.body.exactLaunchScript=document.currentScript;
 script.exactLaunch={routeRows,paramNames,routePathname,urlEncode,encode,formatters,fetchRequest,retire,requestArgs,
   attach(){if(globalThis.navigation?.currentEntry?.key!==launchEntry?.key)retire();},
   routeURL(raw,external){if(external&&raw===address&&entry)return entry;return routeURL(raw,external);},
+  onSettled(cb){if(held.size)Promise.allSettled([...held.values()].map(p=>p.reply)).then(()=>cb());},
   /*work{*/work,/*}else{*//*}work*/take(index,request,forced,url){
     const pending=held.get(index);
     /*work{*/work.probes++;/*}else{*//*}work*/

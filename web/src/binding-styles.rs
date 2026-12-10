@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(crate) struct Parts {
     pub static_css: Vec<String>,
-    pub live_css: Vec<String>,
+    pub live_css: Vec<(u16, String)>,
     pub declared: StyleMask,
     pub tokens: BTreeMap<&'static str, String>,
     pub link_ink: Option<String>,
@@ -79,7 +79,7 @@ impl Site<'_> {
                 if let Some(css_expr) =
                     crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
                 {
-                    live_styles.push(css_expr);
+                    live_styles.push((b.id, css_expr));
                     return Ok(());
                 }
             }
@@ -94,7 +94,10 @@ impl Site<'_> {
             declared.set(StyleId::from_bit(b.id as u32).expect("validated style"));
             return Ok(());
         }
-        if crate::resource::link_color(plan, b, tag) {
+        let link_color_fallback = |census: &mut Census,
+                                   styles: &mut Vec<String>,
+                                   link_ink: &mut Option<String>|
+         -> Result<(), String> {
             let native = exact_plan::Value::str("LinkText");
             let (color, _) = mode::leaf(plan, b, &native, &[0].into(), census)?;
             let color = demand.color(plan, ink, color.text, None)?;
@@ -112,7 +115,11 @@ impl Site<'_> {
             *link_ink = Some(ink.clone());
             styles.push(ink);
             census.record(format!("binding {}", id.0), "script");
-            return Ok(());
+            Ok(())
+        };
+        let is_link_color = crate::resource::link_color(plan, b, tag);
+        if is_link_color && !b.written {
+            return link_color_fallback(census, styles, link_ink);
         }
         let mut color_scope = scope.clone();
         color_scope.dimension_strings = crate::bindings::length(b);
@@ -136,7 +143,7 @@ impl Site<'_> {
             if let Some(css_expr) =
                 crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
             {
-                live_styles.push(css_expr);
+                live_styles.push((b.id, css_expr));
                 return Ok(());
             }
         }
@@ -163,7 +170,13 @@ impl Site<'_> {
         } else if let Some(stops) = stops {
             super::stops::print(plan, b.expr, &color_scope, &stops, &mut leaf)?
         } else {
-            crate::expr::finite(plan, b.expr, &color_scope, &mut leaf)?.0
+            match crate::expr::finite(plan, b.expr, &color_scope, &mut leaf) {
+                Ok((css, _)) => css,
+                Err(_) if is_link_color => {
+                    return link_color_fallback(census, styles, link_ink);
+                }
+                Err(err) => return Err(err),
+            }
         };
         if declares_defaults {
             declared.set(exact_kernel::StyleId::from_bit(b.id as u32).expect("validated style"));
@@ -183,9 +196,10 @@ impl Site<'_> {
             }
             styles.push(css);
         } else {
-            live_styles.push(crate::bindings::value(
-                plan, b.expr, scope, id, css, census,
-            )?);
+            live_styles.push((
+                b.id,
+                crate::bindings::value(plan, b.expr, scope, id, css, census)?,
+            ));
         }
         Ok(())
     }

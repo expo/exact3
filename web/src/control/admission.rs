@@ -1,9 +1,14 @@
 //! Admission to ordered early input: a document whose every control and gesture target is
 //! plain (LLP 1172.011.000 §9). The verdict is a function of the authored plan alone.
 use crate::{active, plan::Plan, projection::props};
+use exact_core_eval::{lower as lower_eval, run as eval_run, Scope, Step, Trap};
 use exact_kernel::{NodeType, PropId};
-use exact_plan::{ArmsId, BindingKind, Code, EventKind, HandlersRow, NodesId, NodesRow, Opcode};
+use exact_plan::{
+    ArmsId, BindingKind, Code, EventKind, HandlersRow, NodesId, NodesRow, Opcode, RegionKind,
+    SlotsId, Stdlib, Value,
+};
 use serde::Deserialize;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -263,15 +268,201 @@ fn codes(plan: &Plan, node: &NodesRow) -> Vec<(exact_plan::BindingsRow, Code)> {
     codes
 }
 
+/// Evaluates pure `When`/`Match` guard expressions at initial root state `S_0` for routed
+/// cold documents so controls and gesture targets inside provably unmounted cold-absent
+/// branches (e.g. a closed modal) are excluded from `owners` and `judged`.
+struct ColdS0<'a> {
+    plan: &'a Plan<'a>,
+    slots: Vec<Value>,
+    known_slots: Vec<bool>,
+    derives: RefCell<Vec<Option<Value>>>,
+}
+
+struct S0Scope<'a>(&'a ColdS0<'a>);
+
+impl Scope for S0Scope<'_> {
+    fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
+        let idx = slot.0 as usize;
+        if self.0.known_slots.get(idx).copied().unwrap_or(false) {
+            Ok(self.0.slots[idx].clone())
+        } else {
+            Err(Trap::Malformed { pc })
+        }
+    }
+    fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
+        if let Some(val) = self.0.derives.borrow()[index as usize].clone() {
+            return Ok(val);
+        }
+        let d = &self.0.plan.derives[index as usize];
+        if d.owner.is_some() || d.unsettled {
+            return Err(Trap::Malformed { pc });
+        }
+        let val = self.0.eval(d.body).ok_or(Trap::Malformed { pc })?;
+        self.0.derives.borrow_mut()[index as usize] = Some(val.clone());
+        Ok(val)
+    }
+    fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
+        let body = self.0.plan.derives.get(id as usize)?.body;
+        lower_eval(self.0.plan.code(body)).ok().map(Rc::from)
+    }
+    fn cut(&self, _region: Option<u32>) -> Option<u16> {
+        Some(0)
+    }
+}
+
+impl<'a> ColdS0<'a> {
+    fn new(plan: &'a Plan<'a>) -> Option<Self> {
+        if plan.facts.route_arms.is_none() || !plan.resources.is_empty() {
+            return None;
+        }
+        let mut s0 = Self {
+            plan,
+            slots: vec![Value::Unit; plan.slots.len()],
+            known_slots: vec![false; plan.slots.len()],
+            derives: RefCell::new(vec![None; plan.derives.len()]),
+        };
+        for (i, s) in plan.slots.iter().enumerate() {
+            if plan.router == Some(SlotsId(i as u32)) || s.owner.is_some() || s.persist {
+                continue;
+            }
+            let ops = active::walk(plan, vec![s.init]);
+            if ops.iter().any(|ins| {
+                matches!(
+                    ins.op,
+                    Opcode::LoadSlot
+                        | Opcode::LoadDerive
+                        | Opcode::LoadResource
+                        | Opcode::PendingResource
+                        | Opcode::FailedResource
+                        | Opcode::FailureResource
+                        | Opcode::CurrentResource
+                        | Opcode::PendingMutation
+                        | Opcode::FailedMutation
+                        | Opcode::FailureMutation
+                )
+            }) {
+                continue;
+            }
+            if let Ok(steps) = lower_eval(plan.code(s.init)) {
+                if let Ok(val) = eval_run(&steps, plan, &mut S0Scope(&s0)) {
+                    s0.slots[i] = val;
+                    s0.known_slots[i] = true;
+                }
+            }
+        }
+        Some(s0)
+    }
+
+    fn pure_s0(&self, code: Code) -> bool {
+        active::walk(self.plan, vec![code])
+            .iter()
+            .all(|ins| match ins.op {
+                Opcode::LoadSlot => self
+                    .known_slots
+                    .get(ins.args[0] as usize)
+                    .copied()
+                    .unwrap_or(false),
+                Opcode::LoadResource
+                | Opcode::PendingResource
+                | Opcode::FailedResource
+                | Opcode::FailureResource
+                | Opcode::CurrentResource
+                | Opcode::PendingMutation
+                | Opcode::FailedMutation
+                | Opcode::FailureMutation
+                | Opcode::LoadParam
+                | Opcode::LoadItem
+                | Opcode::LoadIndex
+                | Opcode::LoadBound => false,
+                Opcode::LoadDerive => {
+                    let Some(d) = self.plan.derives.get(ins.args[0] as usize) else {
+                        return false;
+                    };
+                    d.owner.is_none() && !d.unsettled
+                }
+                Opcode::Call => !Stdlib::from_wire(ins.args[0] as u8).is_some_and(|f| {
+                    matches!(
+                        f,
+                        Stdlib::PerformanceNow
+                            | Stdlib::SearchParam
+                            | Stdlib::Fragment
+                            | Stdlib::SharedFiles
+                            | Stdlib::Frame
+                            | Stdlib::Measure
+                            | Stdlib::RangeFrame
+                            | Stdlib::ElementFromPoint
+                            | Stdlib::ElementsFromPoint
+                            | Stdlib::QuerySelectorAll
+                            | Stdlib::Top
+                            | Stdlib::Stack
+                    )
+                }),
+                _ => true,
+            })
+    }
+
+    fn eval(&self, code: Code) -> Option<Value> {
+        if !self.pure_s0(code) {
+            return None;
+        }
+        let steps = lower_eval(self.plan.code(code)).ok()?;
+        eval_run(&steps, self.plan, &mut S0Scope(self)).ok()
+    }
+
+    fn absent(&self, mut parent: Option<NodesId>, mut arm: Option<ArmsId>) -> bool {
+        loop {
+            if let Some(arm_id) = arm {
+                let reg_id = self.plan.arm(arm_id).region;
+                let region = self.plan.region(reg_id);
+                if self.plan.route_arm(reg_id.0).is_none()
+                    && matches!(region.kind, RegionKind::When | RegionKind::Match)
+                {
+                    if let Some(arm_idx) = region.arms.iter().position(|a| a == arm_id) {
+                        if let Some(val) = self.eval(region.subject) {
+                            let unmatched = match (region.kind, val) {
+                                (RegionKind::When, Value::Bool(cond)) => {
+                                    (arm_idx == 0 && !cond) || (arm_idx == 1 && cond)
+                                }
+                                (RegionKind::Match, Value::Option(None)) => arm_idx == 0,
+                                (RegionKind::Match, Value::Option(Some(_))) => arm_idx == 1,
+                                _ => false,
+                            };
+                            if unmatched {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                parent = region.parent;
+                arm = region.arm;
+            } else if let Some(pid) = parent {
+                let node = self.plan.node(pid);
+                parent = node.parent;
+                arm = node.arm;
+            } else {
+                return false;
+            }
+        }
+    }
+}
+
 fn classify(plan: &Plan) -> Admission {
     let mut facts = BTreeSet::new();
     let routed = plan.router.is_some();
     let reads = |code: Code| active::access(plan, code, Opcode::LoadSlot);
+    let cold_s0 = ColdS0::new(plan);
+    let in_doc = |parent: Option<NodesId>, arm: Option<ArmsId>| {
+        (plan.facts.route_arms.is_none() || crate::regions::included(plan, parent, arm))
+            && !cold_s0.as_ref().is_some_and(|s0| s0.absent(parent, arm))
+    };
     // Each control: its one binding to state is its value or checked, loading directly a
     // root slot that no other control binds.
     let mut owners = BTreeMap::new();
     let mut controls = BTreeMap::new();
     for (site, node) in plan.nodes.iter().enumerate() {
+        if !in_doc(node.parent, node.arm) {
+            continue;
+        }
         let Some(kind) = control(plan, site, &node) else {
             continue;
         };
@@ -345,9 +536,48 @@ fn classify(plan: &Plan) -> Admission {
             }
         }
     }
+    // Actions reachable ONLY from `mutation.then` cannot fire before cold adoption and
+    // drain complete, because no network reply is delivered before boot.
+    let mut live_triggers = BTreeSet::new();
+    let mut excluded_route_handlers = BTreeSet::new();
+    for node in plan.nodes.iter() {
+        let included = in_doc(node.parent, node.arm);
+        for id in node.handlers.iter() {
+            let aid = plan.handler(id).action.0;
+            if included {
+                live_triggers.insert(aid);
+            } else {
+                excluded_route_handlers.insert(aid);
+            }
+        }
+    }
+    let async_elsewhere: Vec<u32> = plan
+        .timers
+        .iter()
+        .map(|t| t.action.0)
+        .chain(plan.module_events.iter().map(|m| m.action.0))
+        .chain(plan.tools.iter().map(|t| t.action.0))
+        .chain(plan.sequences.iter().filter_map(|s| s.ended).map(|a| a.0))
+        .collect();
+    live_triggers.extend(async_elsewhere.iter().copied());
+    let then_only: BTreeSet<u32> = plan
+        .mutations
+        .iter()
+        .filter_map(|m| m.then)
+        .map(|a| a.0)
+        .filter(|aid| !live_triggers.contains(aid) && !excluded_route_handlers.contains(aid))
+        .collect();
     for (action, row) in plan.actions.iter().enumerate() {
+        let aid = action as u32;
+        if then_only.contains(&aid)
+            || (plan.facts.route_arms.is_some()
+                && excluded_route_handlers.contains(&aid)
+                && !live_triggers.contains(&aid))
+        {
+            continue;
+        }
         let assigned = row.writes.iter().map(|w| plan.write(w).slot.0);
-        let reader = own.get(&(action as u32));
+        let reader = own.get(&aid);
         if assigned
             .filter(|slot| owners.contains_key(slot))
             .any(|slot| reader.is_none_or(|(own, _)| *own != slot))
@@ -355,17 +585,9 @@ fn classify(plan: &Plan) -> Admission {
             facts.insert("foreign");
         }
     }
-    let elsewhere = plan
-        .timers
+    if async_elsewhere
         .iter()
-        .map(|t| t.action.0)
-        .chain(plan.mutations.iter().filter_map(|m| m.then).map(|a| a.0))
-        .chain(plan.module_events.iter().map(|m| m.action.0))
-        .chain(plan.tools.iter().map(|t| t.action.0))
-        .chain(plan.sequences.iter().filter_map(|s| s.ended).map(|a| a.0));
-    if elsewhere
-        .into_iter()
-        .any(|action| own.contains_key(&action))
+        .any(|action| own.contains_key(action))
         || plan
             .mutations
             .iter()
@@ -380,6 +602,9 @@ fn classify(plan: &Plan) -> Admission {
     let mut replayed: BTreeSet<u32> = owners.keys().copied().collect();
     let mut recorded = false;
     for (site, node) in plan.nodes.iter().enumerate() {
+        if !in_doc(node.parent, node.arm) {
+            continue;
+        }
         for id in node.handlers.iter() {
             let handler = plan.handler(id);
             if own.get(&handler.action.0).is_some_and(|(_, owner)| {
@@ -468,6 +693,9 @@ fn classify(plan: &Plan) -> Admission {
     }
     // Its options and children, and the regions among them.
     for (site, node) in plan.nodes.iter().enumerate() {
+        if !in_doc(node.parent, node.arm) {
+            continue;
+        }
         let (elements, _) = enclosing(plan, node.parent, node.arm);
         if judged.contains(&site) || !elements.iter().any(|element| judged.contains(element)) {
             continue;
@@ -480,6 +708,9 @@ fn classify(plan: &Plan) -> Admission {
         }
     }
     for region in plan.regions.iter() {
+        if !in_doc(region.parent, region.arm) {
+            continue;
+        }
         let (elements, _) = enclosing(plan, region.parent, region.arm);
         if elements.iter().any(|element| judged.contains(element))
             && (changes(region.subject) || changes(region.key))
@@ -766,5 +997,124 @@ mod tests {
         mark(&mut text, &mut result, Some(WRITER_ABSENT));
         assert_eq!(text, format!("{WRITER_ABSENT}\nrefused"));
         assert!(result.is_null(), "{result}");
+    }
+
+    #[test]
+    fn seeded_route_scoped_and_mutation_then_admission() {
+        let with_then = concat!(
+            "shape Reply\n  ok: bool\n",
+            "source sendVip(email: string) as shape Reply\n  url \"https://example.test/vip\"\n  method \"POST\"\n  body json\n",
+            "routes nav\n  home \"/\" render=build\n  other \"/other\" render=build\n",
+            "component App\n",
+            "  state email = \"\"\n",
+            "  state other = \"\"\n",
+            "  state sent = false\n",
+            "  mutation vip as shape Reply then afterVip\n",
+            "  action editEmail(v: string)\n    email = v\n",
+            "  action editOther(v: string)\n    other = v\n",
+            "  action submitVip\n    send vip = sendVip(email)\n",
+            "  action afterVip\n    sent = true\n    email = \"\"\n",
+            "  view\n    column\n",
+            "      if top(nav).name == \"home\"\n",
+            "        input value=email input=editEmail aria-label=\"Email\"\n",
+            "        button \"Join\" press=submitVip\n",
+            "      if top(nav).name == \"other\"\n",
+            "        input value=other input=editOther aria-label=\"A\"\n",
+            "        input value=other input=editOther aria-label=\"B\"\n",
+        );
+        let raw = contract::compile(with_then).unwrap();
+        let base = Plan::new(&raw);
+        assert_eq!(for_plan(&base).decision.class, "shared-slot");
+
+        let home_runner = base.boot("/").unwrap();
+        let mut home_plan = Plan::for_projection(&base, home_runner.plan());
+        home_plan.facts.route_arms = Some(crate::regions::selection(&base, &home_runner));
+        assert_eq!(for_plan(&home_plan).decision.class, "editors");
+        assert!(!outside(&home_plan));
+
+        let other_runner = base.boot("/other").unwrap();
+        let mut other_plan = Plan::for_projection(&base, other_runner.plan());
+        other_plan.facts.route_arms = Some(crate::regions::selection(&base, &other_runner));
+        assert_eq!(for_plan(&other_plan).decision.class, "shared-slot");
+        assert!(outside(&other_plan));
+
+        let sync_clear = with_then.replace(
+            "button \"Join\" press=submitVip",
+            "button \"Join\" press=submitVip\n        button \"Reset\" press=afterVip",
+        );
+        let raw_sync = contract::compile(&sync_clear).unwrap();
+        let base_sync = Plan::new(&raw_sync);
+        let home_sync_runner = base_sync.boot("/").unwrap();
+        let mut home_sync_plan = Plan::for_projection(&base_sync, home_sync_runner.plan());
+        home_sync_plan.facts.route_arms =
+            Some(crate::regions::selection(&base_sync, &home_sync_runner));
+        assert_eq!(for_plan(&home_sync_plan).decision.class, "foreign-writer");
+        assert!(outside(&home_sync_plan));
+    }
+
+    #[test]
+    fn seeded_cold_absent_modal_control_exclusion() {
+        let base_src = concat!(
+            "routes nav\n  home \"/\" render=build\n  order \"/order\" render=build\n",
+            "component App\n",
+            "  state activeItemId = \"\"\n",
+            "  state modifierNotes = \"\"\n",
+            "  state customerName = \"\"\n",
+            "  state showCheckout = true\n",
+            "  state placed = \"\"\n",
+            "  derive activeItem = activeItemId == \"\" ? none : some(activeItemId)\n",
+            "  action openItem(id: string)\n    activeItemId = id\n    modifierNotes = \"\"\n",
+            "  action editNotes(v: string)\n    modifierNotes = v\n",
+            "  action editName(v: string)\n    customerName = v\n",
+            "  action toggleCheckout\n    showCheckout = not showCheckout\n",
+            "  action submitOrder\n    placed = customerName\n",
+            "  view\n    column\n",
+            "      if top(nav).name == \"home\"\n",
+            "        text \"Home\"\n",
+            "      if top(nav).name == \"order\"\n",
+            "        button \"Customize\" press=openItem(\"d0\")\n",
+            "        input value=customerName input=editName aria-label=\"Customer name\"\n",
+            "        button \"Place Order\" press=submitOrder\n",
+            "        match activeItem\n",
+            "          case some(item)\n",
+            "            input value=modifierNotes input=editNotes aria-label=\"Notes\"\n",
+            "          case none\n",
+            "            column\n",
+        );
+        {
+            let raw = contract::compile(base_src).unwrap();
+            let base = Plan::new(&raw);
+            let runner = base.boot("/order").unwrap();
+            let mut order_plan = Plan::for_projection(&base, runner.plan());
+            order_plan.facts.route_arms = Some(crate::regions::selection(&base, &runner));
+            assert_eq!(for_plan(&order_plan).decision.class, "editors");
+            assert!(!outside(&order_plan));
+        }
+        {
+            let seed1 = base_src.replace(
+                "        match activeItem\n          case some(item)\n            input value=modifierNotes input=editNotes aria-label=\"Notes\"\n          case none\n            column\n",
+                "        input value=modifierNotes input=editNotes aria-label=\"Notes\"\n",
+            );
+            let raw = contract::compile(&seed1).unwrap();
+            let base = Plan::new(&raw);
+            let runner = base.boot("/order").unwrap();
+            let mut order_plan = Plan::for_projection(&base, runner.plan());
+            order_plan.facts.route_arms = Some(crate::regions::selection(&base, &runner));
+            assert_eq!(for_plan(&order_plan).decision.class, "foreign-writer");
+            assert!(outside(&order_plan));
+        }
+        {
+            let seed2 = base_src.replace(
+                "        input value=customerName input=editName aria-label=\"Customer name\"\n",
+                "        button \"Toggle\" press=toggleCheckout\n        if showCheckout\n          input value=customerName input=editName aria-label=\"Customer name\"\n",
+            );
+            let raw = contract::compile(&seed2).unwrap();
+            let base = Plan::new(&raw);
+            let runner = base.boot("/order").unwrap();
+            let mut order_plan = Plan::for_projection(&base, runner.plan());
+            order_plan.facts.route_arms = Some(crate::regions::selection(&base, &runner));
+            assert_eq!(for_plan(&order_plan).decision.class, "dependent-presence");
+            assert!(outside(&order_plan));
+        }
     }
 }

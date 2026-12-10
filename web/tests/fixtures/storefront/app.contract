@@ -1,0 +1,261 @@
+routes nav
+  home "/" render=build
+  order "/order" render=build
+  catering "/catering" render=build
+  about "/about" render=build
+  notfound render=build
+
+shape Dish
+  id: string
+  category: string
+  title: string
+  detail: string
+  priceCents: number
+  addonCents: number
+
+shape Reply
+  ok: bool
+  message: string
+
+source postVip(email: string) as shape Reply
+  url "https://storefront.example/api/vip"
+  method "POST"
+  body json
+
+source postOrder(name: string, totalCents: number) as shape Reply
+  url "https://storefront.example/api/order"
+  method "POST"
+  body json
+
+source postCatering(email: string) as shape Reply
+  url "https://storefront.example/api/catering"
+  method "POST"
+  body json
+
+component Storefront
+  derive current = top(nav)
+  derive menuItems = [
+    Dish(id="d0", category="starters", title="Whipped Ricotta", detail="CATALOG_MARKER_0 wood-fired flatbread and honey", priceCents=1400, addonCents=300),
+    Dish(id="d1", category="starters", title="Charred Octopus", detail="CATALOG_MARKER_1 fingerling potato and lemon", priceCents=1900, addonCents=400),
+    Dish(id="d2", category="starters", title="Roasted Beets", detail="CATALOG_MARKER_2 pistachio dukkah and labneh", priceCents=1500, addonCents=250),
+    Dish(id="d3", category="pizzas", title="Margherita", detail="CATALOG_MARKER_3 san marzano tomato and basil", priceCents=2100, addonCents=350),
+    Dish(id="d4", category="pizzas", title="Spicy Soppressata", detail="CATALOG_MARKER_4 Calabrian chili and hot honey", priceCents=2400, addonCents=400),
+    Dish(id="d5", category="pizzas", title="Wild Mushroom", detail="CATALOG_MARKER_5 thyme fontina and truffle oil", priceCents=2300, addonCents=450),
+    Dish(id="d6", category="pizzas", title="Fennel Sausage", detail="CATALOG_MARKER_6 broccolini and smoked provolone", priceCents=2400, addonCents=400),
+    Dish(id="d7", category="pastas", title="Cacio e Pepe", detail="CATALOG_MARKER_7 tonnarelli cracked pepper pecorino", priceCents=2200, addonCents=300),
+    Dish(id="d8", category="pastas", title="Lamb Ragu", detail="CATALOG_MARKER_8 pappardelle rosemary and mint", priceCents=2600, addonCents=500),
+    Dish(id="d9", category="pastas", title="Lemon Ricotta Ravioli", detail="CATALOG_MARKER_9 brown butter and sage", priceCents=2300, addonCents=350),
+    Dish(id="d10", category="sides", title="Wood-Fired Broccolini", detail="CATALOG_MARKER_10 garlic chili and lemon zest", priceCents=1200, addonCents=200),
+    Dish(id="d11", category="sides", title="Crispy Potatoes", detail="CATALOG_MARKER_11 rosemary sea salt and aioli", priceCents=1100, addonCents=200),
+    Dish(id="d12", category="sides", title="Hearth Focaccia", detail="CATALOG_MARKER_12 olive oil and flaky salt", priceCents=900, addonCents=150),
+    Dish(id="d13", category="drinks", title="Blood Orange Spritz", detail="CATALOG_MARKER_13 sparkling citrus zero proof", priceCents=800, addonCents=100),
+    Dish(id="d14", category="drinks", title="Rosemary Lemonade", detail="CATALOG_MARKER_14 house pressed lemon and herb", priceCents=700, addonCents=100),
+    Dish(id="d15", category="drinks", title="Espresso Tonic", detail="CATALOG_MARKER_15 double ristretto over tonic", priceCents=800, addonCents=100)
+  ]
+  derive featured = menuItems.filter(d => d.category == "starters")
+
+  state vipEmail = ""
+  state vipStatus = ""
+  state cateringEmail = ""
+  state cateringStatus = ""
+  state faqOpen = false
+
+  state selectedCat = "all"
+  state activeItemId = ""
+  state addExtra = false
+  state modifierNotes = ""
+  state cartCount = 0
+  state cartTotal = 0
+  state customerName = ""
+  state orderStatus = ""
+
+  mutation vipReply as shape Reply then afterVip
+  mutation cateringReply as shape Reply then afterCatering
+  mutation orderReply as shape Reply then afterOrder
+
+  derive filteredMenu = selectedCat == "all" ? menuItems : menuItems.filter(d => d.category == selectedCat)
+  derive activeItem = activeItemId == "" ? none : first(menuItems.filter(d => d.id == activeItemId))
+  derive modifierTotal = match activeItem { case some(item) => item.priceCents + (addExtra ? item.addonCents : 0), case none => 0 }
+  derive cartGrand = cartTotal + (cartTotal > 0 ? 250 : 0)
+
+  action goTo(url: string)
+    nav = go(nav, url)
+
+  action editVip(value: string)
+    vipEmail = value
+
+  action submitVip
+    if vipEmail.trim() != ""
+      send vipReply = postVip(vipEmail.trim())
+
+  action afterVip
+    match vipReply
+      case some(r)
+        vipStatus = r.message
+        vipEmail = ""
+      case none
+        vipStatus = "Retry"
+
+  action editCatering(value: string)
+    cateringEmail = value
+
+  action toggleFaq
+    faqOpen = not faqOpen
+
+  action submitCatering
+    if cateringEmail.trim() != ""
+      send cateringReply = postCatering(cateringEmail.trim())
+
+  action afterCatering
+    match cateringReply
+      case some(r)
+        cateringStatus = r.message
+        cateringEmail = ""
+      case none
+        cateringStatus = "Retry"
+
+  action pickCat(cat: string)
+    selectedCat = cat
+
+  action openItem(id: string)
+    activeItemId = id
+    addExtra = false
+    modifierNotes = ""
+
+  action closeItem
+    activeItemId = ""
+
+  action toggleExtra
+    addExtra = not addExtra
+
+  action editNotes(value: string)
+    modifierNotes = value
+
+  action addToCart
+    match activeItem
+      case some(item)
+        cartCount = cartCount + 1
+        cartTotal = cartTotal + modifierTotal
+        activeItemId = ""
+      case none
+        activeItemId = ""
+
+  action editName(value: string)
+    customerName = value
+
+  action submitOrder
+    if customerName.trim() != "" and cartCount > 0
+      send orderReply = postOrder(customerName.trim(), cartGrand)
+
+  action afterOrder
+    match orderReply
+      case some(r)
+        orderStatus = r.message
+        customerName = ""
+        cartCount = 0
+        cartTotal = 0
+      case none
+        orderStatus = "Retry"
+
+  view
+    column navigationKey="main" navigate=goTo
+      header testId="site-header" padding="12 20" background-color="#fffdf9"
+        row gap=16
+          link href="/" testId="nav-home"
+            text "Kitchen Home"
+          link href="/order" testId="nav-order"
+            text "Order Direct"
+          link href="/catering" testId="nav-catering"
+            text "Catering"
+          link href="/about" testId="nav-about"
+            text "About"
+
+      if current.name == "home"
+        column testId="home-page"
+          head title="Storefront Home" description="Wood-fired kitchen storefront"
+          column testId="home-hero" padding="24 20"
+            text "Wood-Fired Neighborhood Kitchen" font-size=28 font-weight=700
+            text "Order direct for fast pickup and zero marketplace fees." font-size=16
+          column testId="home-featured"
+            for d in featured key=d.id
+              article testId="featured-card" padding=12
+                text d.title font-weight=700
+                text d.detail
+          column testId="vip-section" padding=16
+            input type="email" value=vipEmail input=editVip submit=submitVip aria-label="VIP email" testId="vip-input" placeholder="you@example.com"
+            button press=submitVip testId="vip-submit"
+              text "Join VIP"
+            if vipStatus != ""
+              text vipStatus testId="vip-status"
+
+      if current.name == "order"
+        column testId="order-page"
+          head title="Order Online" description="Direct online ordering menu"
+          column testId="order-banner" padding=16
+            text "Direct Online Ordering" font-size=24 font-weight=700
+            text "Fresh from the wood-fired oven." font-size=14
+          row role="tablist" testId="cat-tabs"
+            button role="tab" press=pickCat("all") testId="cat-all"
+              text "All"
+            button role="tab" press=pickCat("starters") testId="cat-starters"
+              text "Starters"
+            button role="tab" press=pickCat("pizzas") testId="cat-pizzas"
+              text "Pizzas"
+          column testId="menu-grid"
+            for d in filteredMenu key=d.id
+              article testId="menu-card" padding=12
+                column testId="card-copy"
+                  text d.title font-weight=700
+                  text d.detail
+                button press=openItem(d.id) testId="customize-btn"
+                  text "Customize"
+          column testId="cart-panel" padding=16
+            text `Items: ${cartCount}` testId="cart-count"
+            text `Total: ${cartGrand}` testId="cart-total"
+            input type="text" value=customerName input=editName submit=submitOrder aria-label="Customer name" testId="checkout-name" placeholder="Your name"
+            button press=submitOrder testId="checkout-submit"
+              text "Place Order"
+            if orderStatus != ""
+              text orderStatus testId="order-status"
+          match activeItem
+            case some(item)
+              column testId="modifier-modal" padding=16
+                text item.title testId="modal-title"
+                button press=toggleExtra testId="modal-extra"
+                  text addExtra ? "Extra Added" : "Add Extra"
+                input type="text" value=modifierNotes input=editNotes aria-label="Special notes" testId="modifier-notes" placeholder="Special notes"
+                button press=addToCart testId="modal-add"
+                  text `Add (${modifierTotal})`
+                button press=closeItem testId="modal-close"
+                  text "Close"
+            case none
+              column
+
+      if current.name == "catering"
+        column testId="catering-page"
+          head title="Event Catering" description="Office and event catering"
+          column testId="catering-intro" padding=16
+            text "Catering Packages" font-size=24 font-weight=700
+            text "Served hot for groups of 15 to 200." font-size=14
+          button press=toggleFaq testId="faq-toggle"
+            text "How much notice do you need?"
+          if faqOpen
+            text "24 hours notice for standard orders." testId="faq-answer"
+          input type="email" value=cateringEmail input=editCatering submit=submitCatering aria-label="Catering email" testId="catering-input" placeholder="events@example.com"
+          button press=submitCatering testId="catering-submit"
+            text "Request Catering"
+          if cateringStatus != ""
+            text cateringStatus testId="catering-status"
+
+      if current.name == "about"
+        column testId="about-page"
+          head title="About Us" description="Our story and hours"
+          text "Baked fresh daily since 2018." testId="about-copy"
+
+      if current.name == "notfound"
+        column testId="notfound-page"
+          text "Page not found"
+
+      footer testId="site-footer" padding=20 background-color="#1c1917" color="#ffffff"
+        text "Storefront Kitchen — Direct Online Ordering"
+        text "Open daily 11am to 10pm"

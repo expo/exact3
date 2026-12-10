@@ -832,15 +832,42 @@ fn emit_checked(
     page.cold.press |= records_press;
     page.cold.control_press |= records_press && control_press;
     let reset = if pressable { RESET } else { "" };
-    let css = styles(
+    let default_css = nodes::default_css(node.node_type, node.style.mask.has(StyleId::OverflowY));
+    let img_auto = crate::img_dims::auto_css(plan, site.0 as usize, tag);
+    let prefix = format!("{reset}{default_css}{img_auto}");
+    let excluded = if census.development {
+        std::collections::BTreeSet::new()
+    } else {
+        crate::css_sheet::dynamic_style_ids(plan, site.0 as usize, tag, &census.pointer)
+    };
+    let split_prefix = !census.development
+        && census.css_sheet.enabled
+        && !excluded.is_empty()
+        && crate::css_sheet::can_hoist_prefix(plan, site.0 as usize, tag, &census.pointer);
+    let (body_css, dyn_css) = styles(
         &node,
         site.0,
         plan,
         census,
         census.literal_window.map(|_| runner),
+        if split_prefix { Some(&excluded) } else { None },
     )
-    .map(|css| format!("{reset}{css}"))
     .map_err(|e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone()))?;
+    let (css, prefix_split) = if census.development {
+        (format!("{prefix}{body_css}"), None)
+    } else if split_prefix {
+        let static_css = crate::css_sheet::normalize_css(&prefix, &body_css, &excluded);
+        if !static_css.is_empty() {
+            (String::new(), Some((static_css, dyn_css)))
+        } else {
+            (dyn_css, None)
+        }
+    } else {
+        (
+            crate::css_sheet::normalize_css(&prefix, &body_css, &excluded),
+            None,
+        )
+    };
     page.paired_paint |= node
         .style
         .mask
@@ -922,6 +949,7 @@ fn emit_checked(
         }
     }
     let mut region_link = None;
+    let mut img_src_at = None;
     for (id, value) in node.props.iter() {
         let key = format!("property {}:{}", site.0, id.name());
         census.want(key.clone());
@@ -1034,7 +1062,9 @@ fn emit_checked(
                     if href.starts_with('/')
                         && !href.starts_with("//")
                         && (!runner.route_matches(target)
-                            || (!*live && !routes.iter().any(|(url, _)| url == target)))
+                            || (!*live
+                                && !census.native
+                                && !routes.iter().any(|(url, _)| url == target)))
                     {
                         return Err(unsupported(format!("Unreachable link {href}"))
                             .range(range.clone())
@@ -1126,7 +1156,19 @@ fn emit_checked(
                     if id == PropId::Inert && !attr.is_empty() {
                         collect_links = false;
                     }
-                    attrs.push_str(&attr);
+                    if tag == "img" && id == PropId::ImageSource {
+                        img_src_at = Some(attrs.len());
+                    }
+                    if tag == "img" && id == PropId::Loading {
+                        if let Some(pos) = img_src_at {
+                            attrs.insert_str(pos, &attr);
+                            img_src_at = Some(pos + attr.len());
+                        } else {
+                            attrs.push_str(&attr);
+                        }
+                    } else {
+                        attrs.push_str(&attr);
+                    }
                 }
             }
             Ok(())
@@ -1197,9 +1239,21 @@ fn emit_checked(
     }
     page.elements.insert(path.into(), range);
     page.html.push_str(&format!("<{tag}{attrs}"));
-    if !css.is_empty() {
-        let css = styles::html_css(&css, styles::HtmlCss::Attribute);
-        page.html.push_str(&format!(" style=\"{css}\""));
+    if let Some((static_css, dyn_css)) = prefix_split {
+        page.html
+            .push_str(&census.css_sheet.html_prefix_attr(&static_css));
+        page.html
+            .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
+        page.html.push('"');
+    } else if !css.is_empty() {
+        if census.css_sheet.enabled
+            && crate::css_sheet::can_hoist_site(plan, site.0 as usize, tag, &census.pointer)
+        {
+            page.html.push_str(&census.css_sheet.html_attr(&css));
+        } else {
+            let css = styles::html_css(&css, styles::HtmlCss::Attribute);
+            page.html.push_str(&format!(" style=\"{css}\""));
+        }
     }
     page.html.push('>');
     if let Some(href) = region_link.filter(|_| collect_links) {
@@ -1359,9 +1413,10 @@ fn styles(
     plan: &crate::plan::Plan,
     census: &mut crate::census::Census,
     mode_runner: Option<&DevStyleSnapshot>,
-) -> Result<String, String> {
-    let mut css =
-        nodes::default_css(node.node_type, node.style.mask.has(StyleId::OverflowY)).to_owned();
+    split_dyn: Option<&std::collections::BTreeSet<StyleId>>,
+) -> Result<(String, String), String> {
+    let mut css = String::new();
+    let mut dyn_css = String::new();
     let mut gaps = [String::new(), String::new()];
     for id in node.style.mask.union(node.style.written).iter() {
         if id == StyleId::Mode {
@@ -1398,10 +1453,14 @@ fn styles(
         } else {
             styles::declaration(node.style, id, plan)?
         };
-        match id {
-            StyleId::RowGap if census.literal_window.is_some() => gaps[0] = declaration,
-            StyleId::ColumnGap if census.literal_window.is_some() => gaps[1] = declaration,
-            _ => css.push_str(&declaration),
+        if split_dyn.is_some_and(|s| s.contains(&id)) {
+            dyn_css.push_str(&declaration);
+        } else {
+            match id {
+                StyleId::RowGap if census.literal_window.is_some() => gaps[0] = declaration,
+                StyleId::ColumnGap if census.literal_window.is_some() => gaps[1] = declaration,
+                _ => css.push_str(&declaration),
+            }
         }
         census.record(key, "markup");
     }
@@ -1413,7 +1472,7 @@ fn styles(
         (Some(row), Some(column)) if row == column => css.push_str(&format!("gap:{row}")),
         _ => css.push_str(&(row + &column)),
     }
-    Ok(css)
+    Ok((css, dyn_css))
 }
 
 pub(crate) fn boot(
