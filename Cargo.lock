@@ -1177,6 +1177,7 @@ dependencies = [
  "exact-engine-slice",
  "exact-image-api",
  "exact-kernel",
+ "exact-kernel-style",
  "exact-loader",
  "exact-op",
  "exact-partition-writer",
@@ -2187,7 +2188,6 @@ dependencies = [
  "exact-schema",
  "exact-svg-filter",
  "exact-svg-parse",
- "exact-textflow",
  "serde",
  "serde_json",
 ]

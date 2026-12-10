@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+extern crate alloc;
+
 pub use exact_schema::{bars, confirmation};
 
 /// Grouped-list row box predicates re-exported from `exact-schema`.
@@ -29,14 +31,15 @@ pub mod gradient;
 pub mod position_try;
 pub mod ratio;
 pub mod row_json;
+pub mod shape;
 pub mod style;
 pub mod svg;
 pub mod timeline;
 pub mod wire;
 
 pub use error::{DecodeError, StyleDomainError, StyleValueError};
-pub use exact_textflow::ShapeOutside;
 pub use generated::*;
+pub use shape::ShapeOutside;
 pub use style::{
     link_segments, uses_env, BoxShadow, Color, ColorValue, Dimension, Edge, Env, EnvRefusal,
     GridFitContent, GridLine, GridPlacement, GridRepeat, GridRepeatCount, GridTrack,
