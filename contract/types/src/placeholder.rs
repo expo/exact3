@@ -99,7 +99,7 @@ fn build(
         return None;
     };
     let mut owned = slots.to_vec();
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen = vec![false; fields.len()];
     for arg in args {
         let Expr::NamedArg(name, inner, at) = arg else {
             error(
@@ -110,7 +110,7 @@ fn build(
             );
             continue;
         };
-        let Some(index) = fields.iter().position(|(f, _)| f == name) else {
+        let Some((index, _)) = shapes.field(shape, name) else {
             error(
                 errors,
                 "type-placeholder-field",
@@ -119,7 +119,7 @@ fn build(
             );
             continue;
         };
-        if seen.contains(&name.as_str()) {
+        if seen[index] {
             error(
                 errors,
                 "type-placeholder-duplicate",
@@ -128,7 +128,7 @@ fn build(
             );
             continue;
         }
-        seen.push(name);
+        seen[index] = true;
         let field_path = format!("{path}.{name}");
         if let Some(v) = constant(&fields[index].1, inner, shapes, &field_path, errors) {
             owned[index] = v;

@@ -209,6 +209,8 @@ pub struct Shapes {
     pub route_tabs: std::collections::BTreeSet<String>,
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
+    /// Lazily populated field-name → position index per wide shape (`records::ShapeFieldIndexes`).
+    pub(crate) field_indexes: Arc<std::sync::Mutex<records::ShapeFieldIndexes>>,
     /// Declared payload-bearing `enum`s: name → variants `(variant, [(field, ty)])`.
     pub tagged_enums: BTreeMap<String, Vec<TaggedEnumVariant>>,
     /// The shapes the app declares, which `Shape(field=…)` builds
@@ -276,12 +278,7 @@ impl Shapes {
 
     /// A field's position and borrowed type in a shape.
     pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
-        self.map
-            .get(shape)?
-            .iter()
-            .enumerate()
-            .find(|(_, (n, _))| n == name)
-            .map(|(i, (_, ty))| (i, ty))
+        records::field(self, shape, name)
     }
 }
 

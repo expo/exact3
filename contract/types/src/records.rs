@@ -6,7 +6,81 @@
 
 use super::{checks, err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+#[cfg(test)]
+std::thread_local! {
+    /// Field-name comparisons and index probes performed during record field checks and lookups.
+    static RECORD_FIELD_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn count_field_work(steps: usize) {
+    RECORD_FIELD_WORK.with(|count| count.set(count.get() + steps));
+}
+
+/// Lazily built `field_name -> position` cache per shape, keyed by shape name
+/// and validated against the shape's current field count so test-only mutations
+/// to `Shapes::map` never observe a stale index.
+#[derive(Debug, Default)]
+pub(crate) struct ShapeFieldIndexes {
+    by_shape: HashMap<String, (usize, Arc<HashMap<String, usize>>)>,
+}
+
+const INDEXED_SHAPE_FIELDS: usize = 16;
+
+fn field_index(
+    shapes: &Shapes,
+    shape: &str,
+    fields: &[(String, Ty)],
+) -> Arc<HashMap<String, usize>> {
+    if let Ok(mut guard) = shapes.field_indexes.lock() {
+        if let Some((len, index)) = guard.by_shape.get(shape) {
+            if *len == fields.len() {
+                return Arc::clone(index);
+            }
+        }
+        let mut built = HashMap::with_capacity(fields.len());
+        for (i, (name, _)) in fields.iter().enumerate() {
+            built.entry(name.clone()).or_insert(i);
+        }
+        #[cfg(test)]
+        count_field_work(fields.len());
+        let arc = Arc::new(built);
+        guard
+            .by_shape
+            .insert(shape.to_owned(), (fields.len(), Arc::clone(&arc)));
+        return arc;
+    }
+    let mut built = HashMap::with_capacity(fields.len());
+    for (i, (name, _)) in fields.iter().enumerate() {
+        built.entry(name.clone()).or_insert(i);
+    }
+    #[cfg(test)]
+    count_field_work(fields.len());
+    Arc::new(built)
+}
+
+/// Resolve a field's position and borrowed type in `shape`.
+pub(crate) fn field<'a>(shapes: &'a Shapes, shape: &str, name: &str) -> Option<(usize, &'a Ty)> {
+    let fields = shapes.map.get(shape)?;
+    if fields.len() < INDEXED_SHAPE_FIELDS {
+        for (i, (n, ty)) in fields.iter().enumerate() {
+            #[cfg(test)]
+            count_field_work(1);
+            if n == name {
+                return Some((i, ty));
+            }
+        }
+        return None;
+    }
+    let index = field_index(shapes, shape, fields);
+    #[cfg(test)]
+    count_field_work(1);
+    let &i = index.get(name)?;
+    fields.get(i).map(|(_, ty)| (i, ty))
+}
 
 /// The compiler shapes an app builds as it builds its own: the Media
 /// Session's `MediaMetadata`, by the API's constructor (LLP 1098 D1), and a
@@ -164,8 +238,9 @@ pub(crate) fn infer_fields(
     if base.is_none() && !matches!(mode, Fields::Set(_) | Fields::Update) {
         let missing: Vec<&str> = fields
             .iter()
-            .map(|(f, _)| f.as_str())
-            .filter(|f| Some(*f) != generated_key && !given.contains(f))
+            .enumerate()
+            .filter(|(i, (f, _))| Some(f.as_str()) != generated_key && !given[*i])
+            .map(|(_, (f, _))| f.as_str())
             .collect();
         if !missing.is_empty() {
             let fields = missing
@@ -188,13 +263,13 @@ pub(crate) fn infer_fields(
     Ok(Ty::Record(shape.to_owned()))
 }
 
-fn check_named_fields<'a>(
+fn check_named_fields(
     shape: &str,
-    args: &'a [Expr],
+    args: &[Expr],
     scope: &Scope,
     shapes: &Shapes,
     mode: Fields<'_>,
-) -> Result<Vec<&'a str>, TypeError> {
+) -> Result<Vec<bool>, TypeError> {
     let generated_key = match mode {
         Fields::Add(key) => Some(key),
         _ => None,
@@ -212,7 +287,8 @@ fn check_named_fields<'a>(
         Fields::Update => "with { … }",
         _ => "",
     };
-    let mut given: Vec<&'a str> = Vec::new();
+    let index = (fields.len() >= INDEXED_SHAPE_FIELDS).then(|| field_index(shapes, shape, fields));
+    let mut given = vec![false; fields.len()];
     for arg in args {
         let Expr::NamedArg(name, value, at) = arg else {
             continue;
@@ -233,14 +309,33 @@ fn check_named_fields<'a>(
                 *at,
             );
         }
-        let Some((_, want)) = shapes.field(shape, name) else {
+        let found = if let Some(index) = &index {
+            #[cfg(test)]
+            count_field_work(1);
+            index
+                .get(name.as_str())
+                .copied()
+                .and_then(|i| fields.get(i).map(|(_, ty)| (i, ty)))
+        } else {
+            let mut hit = None;
+            for (i, (n, ty)) in fields.iter().enumerate() {
+                #[cfg(test)]
+                count_field_work(1);
+                if n == name {
+                    hit = Some((i, ty));
+                    break;
+                }
+            }
+            hit
+        };
+        let Some((pos, want)) = found else {
             return err(
                 "type-record-unknown-field",
                 format!("`{shape}` has no field `{name}`; its fields are {}", list()),
                 *at,
             );
         };
-        if given.contains(&name.as_str()) {
+        if given[pos] {
             let where_in = if call.is_empty() {
                 format!("`{shape}(…)`")
             } else {
@@ -252,7 +347,7 @@ fn check_named_fields<'a>(
                 *at,
             );
         }
-        given.push(name);
+        given[pos] = true;
         let t = infer(value, scope, shapes)?;
         if !checks::accepts_expr(want, value, &t, scope, shapes) {
             return err(
@@ -309,4 +404,145 @@ pub(crate) fn nominal(e: &mut TypeError, shapes: &Shapes, file: &contract_syntax
     e.message.push_str(&format!(
         "; `{a}` and `{b}` have the same fields, but a shape matches only itself, by name: {edit}"
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RECORD_FIELD_WORK;
+    use std::fmt::Write as _;
+
+    fn wide_record_source(field_count: usize, update_tail: &str) -> String {
+        let mut src = String::from("type Wide = {\n");
+        for i in 0..field_count {
+            writeln!(src, "  f{i}: number,").unwrap();
+        }
+        src.push_str("}\ncomponent App:\n  state w = Wide(");
+        // Supply fields in reverse order so declaration-order and linear-scan
+        // worst cases are exercised.
+        for (idx, i) in (0..field_count).rev().enumerate() {
+            if idx > 0 {
+                src.push_str(", ");
+            }
+            write!(src, "f{i}={i}").unwrap();
+        }
+        src.push_str(")\n  derive u = ");
+        if update_tail.is_empty() {
+            src.push_str("w with { ");
+            for (idx, i) in (0..field_count).rev().enumerate() {
+                if idx > 0 {
+                    src.push_str(", ");
+                }
+                write!(src, "f{i}: {}", i + 1).unwrap();
+            }
+            src.push_str(" }");
+        } else {
+            src.push_str(update_tail);
+        }
+        src.push_str("\n  view:\n    text `${u.f0}`\n");
+        src
+    }
+
+    fn seeded_quadratic_field_comparisons(field_count: usize) -> usize {
+        // One constructor + one full `with` update, each doing linear shape
+        // lookups + linear `seen.contains` checks across reverse-ordered fields.
+        let one_expr =
+            (field_count * (field_count + 1)) / 2 + (field_count * (field_count - 1)) / 2;
+        2 * one_expr
+    }
+
+    #[test]
+    fn wide_record_constructor_and_update_work_scales_linearly() {
+        for field_count in [64usize, 128, 256, 512] {
+            let src = wide_record_source(field_count, "");
+            let file = contract_syntax::parse(&src).unwrap();
+            RECORD_FIELD_WORK.with(|count| count.set(0));
+            crate::check(&file, |_| false)
+                .unwrap_or_else(|e| panic!("field_count={field_count} refused: {e}"));
+            let work = RECORD_FIELD_WORK.with(|count| count.get());
+            // One shape-index build (N) + constructor probes (N) + update probes (N)
+            // + member read + small constant slack for multi-pass checks.
+            let linear_bound = 8 * field_count + 32;
+            assert!(
+                work <= linear_bound,
+                "field_count={field_count}: work={work} exceeded linear bound {linear_bound}"
+            );
+            let seeded = seeded_quadratic_field_comparisons(field_count);
+            assert!(
+                seeded > linear_bound,
+                "field_count={field_count}: seeded quadratic count {seeded} must exceed bound {linear_bound}"
+            );
+        }
+    }
+
+    #[test]
+    fn wide_record_retains_duplicate_unknown_and_missing_diagnostics() {
+        let field_count = 64;
+
+        // Duplicate field in constructor (span points at the duplicate NamedArg).
+        let mut dup_ctor = String::from("type Wide = {\n");
+        for i in 0..field_count {
+            writeln!(dup_ctor, "  f{i}: number,").unwrap();
+        }
+        dup_ctor.push_str("}\ncomponent App:\n  state w = Wide(");
+        for i in 0..field_count {
+            if i > 0 {
+                dup_ctor.push_str(", ");
+            }
+            write!(dup_ctor, "f{i}={i}").unwrap();
+        }
+        dup_ctor.push_str(", f0=999)\n  view:\n    text `${w.f0}`\n");
+        let err = crate::check(&contract_syntax::parse(&dup_ctor).unwrap(), |_| false)
+            .err()
+            .expect("duplicate constructor field must fail");
+        assert_eq!(err.id, "type-record-duplicate", "{err}");
+        assert!(
+            err.message.contains("`f0` is given twice in `Wide(…)`"),
+            "{err}"
+        );
+
+        // Duplicate field in `with` update.
+        let dup_update = wide_record_source(field_count, "w with { f63: 1, f0: 2, f63: 3 }");
+        let err = crate::check(&contract_syntax::parse(&dup_update).unwrap(), |_| false)
+            .err()
+            .expect("duplicate update field must fail");
+        assert_eq!(err.id, "type-record-duplicate", "{err}");
+        assert!(
+            err.message.contains("`f63` is given twice in `with { … }`"),
+            "{err}"
+        );
+
+        // Unknown field in `with` update.
+        let unknown_update = wide_record_source(field_count, "w with { f0: 1, nope: 2 }");
+        let err = crate::check(&contract_syntax::parse(&unknown_update).unwrap(), |_| false)
+            .err()
+            .expect("unknown update field must fail");
+        assert_eq!(err.id, "type-record-unknown-field", "{err}");
+        assert!(err.message.contains("`Wide` has no field `nope`"), "{err}");
+
+        // Missing fields in constructor reported in declaration order.
+        let mut missing_ctor = String::from("type Wide = {\n");
+        for i in 0..field_count {
+            writeln!(missing_ctor, "  f{i}: number,").unwrap();
+        }
+        missing_ctor.push_str("}\ncomponent App:\n  state w = Wide(");
+        for (idx, i) in (0..field_count)
+            .filter(|&i| i != 7 && i != 50)
+            .rev()
+            .enumerate()
+        {
+            if idx > 0 {
+                missing_ctor.push_str(", ");
+            }
+            write!(missing_ctor, "f{i}={i}").unwrap();
+        }
+        missing_ctor.push_str(")\n  view:\n    text `${w.f0}`\n");
+        let err = crate::check(&contract_syntax::parse(&missing_ctor).unwrap(), |_| false)
+            .err()
+            .expect("missing constructor fields must fail");
+        assert_eq!(err.id, "type-record-missing", "{err}");
+        assert!(
+            err.message.contains("`f7`, `f50` are missing"),
+            "missing fields must stay in declaration order: {err}"
+        );
+    }
 }

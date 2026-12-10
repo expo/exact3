@@ -570,3 +570,119 @@ fn seeded_post_tree_shake_env_branch_admitted_while_bare_process_refused() {
         assert!(err.message.contains("process"), "{err}");
     }
 }
+
+#[test]
+fn seeded_build_ignores_unreferenced_assets_and_unimported_broken_sources() {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+    use std::{cell::RefCell, fs, process::Output};
+
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "export function count(text: string) { return text.length; }\n",
+    )
+    .unwrap();
+    fs::create_dir_all(app.path().join("archive")).unwrap();
+    fs::write(
+        app.path().join("archive/recording.bin"),
+        vec![0u8; 16 * 1024 * 1024],
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("archive/unfinished.ts"),
+        "export const unfinished =\n//# sourceMappingURL=unused.map\n",
+    )
+    .unwrap();
+
+    let tool_dir = tempfile::tempdir().unwrap();
+    for name in ["bin/esbuild", "lib/tsc"] {
+        let path = tool_dir
+            .path()
+            .join(name)
+            .with_extension(std::env::consts::EXE_EXTENSION);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "fixture").unwrap();
+    }
+    let tools = Tools::resolve_in(tool_dir.path()).unwrap();
+    let seen_archive = RefCell::new(false);
+    let runner = |command: &mut std::process::Command| {
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap().to_owned())
+            .collect();
+        if args.iter().any(|arg| arg == "--bundle") {
+            let stage = command.get_current_dir().unwrap();
+            if stage.join("archive/recording.bin").exists()
+                || stage.join("archive/unfinished.ts").exists()
+            {
+                *seen_archive.borrow_mut() = true;
+            }
+            fs::write(
+                stage.join("app.bundle.mjs"),
+                "function count(text) { return text.length; }\nexport { count };\n",
+            )?;
+            fs::write(
+                stage.join("app.bundle.mjs.map"),
+                simple_sourcemap(&["app.ts"], &[Some(0), Some(0)]),
+            )?;
+            fs::write(
+                stage.join("meta.json"),
+                serde_json::json!({
+                    "inputs": {"app.ts": {}},
+                    "outputs": {
+                        "app.bundle.mjs": {"imports": [], "exports": ["count"],
+                            "inputs": {"app.ts": {"bytesInOutput": 32}}},
+                        "app.bundle.mjs.map": {}
+                    }
+                })
+                .to_string(),
+            )?;
+        }
+        Ok(Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: if args == ["--version"] {
+                b"1.0.0\n".to_vec()
+            } else {
+                Vec::new()
+            },
+            stderr: Vec::new(),
+        })
+    };
+
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { count(text: string): number }",
+        expected_sources: &["count".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Development {
+            skip_typecheck: true,
+        },
+    };
+    let built = build_with_output(&tools, &req, &runner)
+        .expect("development build must succeed beside unreferenced assets and unfinished files");
+    assert_eq!(built.manifest.exports, ["count"]);
+    assert!(
+        !*seen_archive.borrow(),
+        "unreferenced archive files must not be copied into the build snapshot"
+    );
+
+    // Seed: importing the broken file with `//# sourceMappingURL=` must still refuse.
+    fs::write(
+        app.path().join("app.ts"),
+        "import { unfinished } from './archive/unfinished';\nexport function count(text: string) { return text.length + unfinished; }\n",
+    )
+    .unwrap();
+    let err = build_with_output(&tools, &req, &runner)
+        .expect_err("importing broken source with sourceMappingURL must fail staging");
+    assert_eq!(err.code(), "contract-ts-bundle");
+    assert!(
+        err.message
+            .contains("cannot identify source map comments in invalid module syntax"),
+        "{err}"
+    );
+}

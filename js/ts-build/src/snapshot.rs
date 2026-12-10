@@ -1,92 +1,755 @@
 use crate::{bundle_error, BuildError, BuildRequest};
 use exact_js_admit::GrantedCapabilities;
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{Declaration, Expression, Statement};
+use oxc_ast::ast::{
+    Argument, CallExpression, Declaration, ExportAllDeclaration, ExportFromDeclaration, Expression,
+    ImportDeclaration, ImportExpression, Statement, StringLiteral, TSImportEqualsDeclaration,
+    TSImportType, TSModuleReference,
+};
+use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
+use serde_json::Value;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
+/// Stage only the entry module, its transitively reachable modules and assets,
+/// and the `package.json` metadata needed to resolve them (LLP 1184).
 pub fn copy(req: &BuildRequest<'_>) -> Result<tempfile::TempDir, BuildError> {
     let stage = tempfile::tempdir()?;
     let app = req.app_dir.canonicalize()?;
-    for entry in fs::read_dir(&app)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let display = name.to_string_lossy();
-        if matches!(
-            &*display,
-            "app.contract.d.ts" | "tsconfig.json" | "meta.json" | ".git"
-        ) || display.starts_with("__exact_")
-            || display.starts_with("app.bundle.")
-            || display == "node_modules" && req.dep_root.is_some()
-        {
-            continue;
+    let dep_root = match req.dep_root {
+        Some(root) => {
+            let nm = root.join("node_modules");
+            Some(if nm.is_dir() { nm.as_path() } else { root }.canonicalize()?)
         }
-        copy_input(
-            &app,
-            &entry.path(),
-            &stage.path().join(name),
-            &mut Vec::new(),
-        )?;
+        None => None,
+    };
+
+    let mut stager = Stager {
+        app,
+        dep_root,
+        stage: stage.path().to_path_buf(),
+        staged: BTreeSet::new(),
+        queue: VecDeque::new(),
+    };
+
+    let entry_rel = normalize_relative(Path::new(req.entry_file)).ok_or_else(|| {
+        bundle_error(format!(
+            "input {:?} is outside the staged sources",
+            req.entry_file
+        ))
+    })?;
+    if is_reserved_top_level(&entry_rel) || !stager.is_existing_file(&entry_rel) {
+        return Err(bundle_error(format!(
+            "input {:?} is outside the staged sources",
+            req.entry_file
+        )));
     }
-    if let Some(root) = req.dep_root {
-        let nm = root.join("node_modules");
-        let root = if nm.is_dir() { nm.as_path() } else { root }.canonicalize()?;
-        copy_input(
-            &root,
-            &root,
-            &stage.path().join("node_modules"),
-            &mut Vec::new(),
-        )?;
-    }
+    stager.stage_app_package_jsons(&entry_rel)?;
+    stager.enqueue_file(&entry_rel)?;
+    stager.drain()?;
     Ok(stage)
 }
 
-fn copy_input(
-    root: &Path,
-    source: &Path,
-    dest: &Path,
-    ancestors: &mut Vec<std::path::PathBuf>,
-) -> Result<(), BuildError> {
-    let path = source.canonicalize()?;
-    if !path.starts_with(root) || ancestors.contains(&path) {
-        return Err(bundle_error(format!(
-            "input {} escapes its source root or forms a cycle",
-            source.display()
-        )));
-    }
-    let ty = fs::metadata(&path)?.file_type();
-    if ty.is_dir() {
-        fs::create_dir(dest)?;
-        ancestors.push(path);
-        for entry in fs::read_dir(ancestors.last().unwrap())? {
-            let entry = entry?;
-            copy_input(
-                root,
-                &entry.path(),
-                &dest.join(entry.file_name()),
-                ancestors,
-            )?;
-        }
-        ancestors.pop();
-    } else if ty.is_file() {
-        if let Ok(ty) = SourceType::from_path(dest) {
-            let text = fs::read_to_string(path)?;
-            fs::write(dest, without_input_map(text, ty)?)?;
-        } else {
-            fs::copy(path, dest)?;
-        }
-    } else {
-        return Err(bundle_error(format!(
-            "input {} must be a regular file or directory",
-            source.display()
-        )));
-    }
-    Ok(())
+struct Stager {
+    app: PathBuf,
+    dep_root: Option<PathBuf>,
+    stage: PathBuf,
+    staged: BTreeSet<PathBuf>,
+    queue: VecDeque<PathBuf>,
 }
 
-pub fn input(stage: &Path, path: &str) -> Result<std::path::PathBuf, BuildError> {
+impl Stager {
+    fn source_location(&self, rel: &Path) -> Option<(PathBuf, &Path)> {
+        let mut comps = rel.components();
+        let first = comps.next()?;
+        if first.as_os_str() == "node_modules" {
+            if let Some(dep_root) = &self.dep_root {
+                return Some((dep_root.join(comps.as_path()), dep_root.as_path()));
+            }
+        }
+        if is_reserved_top_level(rel) {
+            return None;
+        }
+        Some((self.app.join(rel), self.app.as_path()))
+    }
+
+    /// Check whether `rel` is a file (or a symlink that does not target a directory).
+    fn is_existing_file(&self, rel: &Path) -> bool {
+        let Some((src, _)) = self.source_location(rel) else {
+            return false;
+        };
+        match fs::metadata(&src) {
+            Ok(meta) => meta.file_type().is_file(),
+            Err(_) => fs::symlink_metadata(&src).is_ok_and(|meta| meta.file_type().is_symlink()),
+        }
+    }
+
+    fn is_existing_dir(&self, rel: &Path) -> bool {
+        let Some((src, _)) = self.source_location(rel) else {
+            return false;
+        };
+        fs::metadata(&src).is_ok_and(|meta| meta.file_type().is_dir())
+    }
+
+    fn stage_app_package_jsons(&mut self, entry_rel: &Path) -> Result<(), BuildError> {
+        let mut dir = entry_rel.parent();
+        loop {
+            let pkg = match dir {
+                Some(d) if !d.as_os_str().is_empty() => d.join("package.json"),
+                _ => PathBuf::from("package.json"),
+            };
+            if self.is_existing_file(&pkg) {
+                self.stage_file_raw(&pkg)?;
+            }
+            match dir.and_then(Path::parent) {
+                Some(parent) if Some(parent) != dir => dir = Some(parent),
+                _ => break,
+            }
+        }
+        Ok(())
+    }
+
+    fn enqueue_file(&mut self, rel: &Path) -> Result<(), BuildError> {
+        let Some(rel) = normalize_relative(rel) else {
+            return Ok(());
+        };
+        if !self.staged.insert(rel.clone()) {
+            return Ok(());
+        }
+        if self.stage_file(&rel)? {
+            self.queue.push_back(rel);
+        }
+        Ok(())
+    }
+
+    fn stage_file_raw(&mut self, rel: &Path) -> Result<(), BuildError> {
+        let Some(rel) = normalize_relative(rel) else {
+            return Ok(());
+        };
+        if !self.staged.insert(rel.clone()) {
+            return Ok(());
+        }
+        let _ = self.stage_file(&rel)?;
+        Ok(())
+    }
+
+    /// Stage one file into `self.stage`, enforcing source-root containment and
+    /// stripping input `sourceMappingURL` directives on JS/TS sources.
+    /// Returns `true` if the staged file is a JS/TS source that should be scanned
+    /// for transitive imports.
+    fn stage_file(&self, rel: &Path) -> Result<bool, BuildError> {
+        let Some((source, root)) = self.source_location(rel) else {
+            return Err(bundle_error(format!(
+                "input {:?} is outside the staged sources",
+                rel.display()
+            )));
+        };
+        let canonical = source.canonicalize()?;
+        if !canonical.starts_with(root) {
+            return Err(bundle_error(format!(
+                "input {} escapes its source root or forms a cycle",
+                source.display()
+            )));
+        }
+        let ty = fs::metadata(&canonical)?.file_type();
+        if !ty.is_file() {
+            return Err(bundle_error(format!(
+                "input {} must be a regular file or directory",
+                source.display()
+            )));
+        }
+        let dest = self.stage.join(rel);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if let Ok(source_type) = SourceType::from_path(&dest) {
+            let text = fs::read_to_string(&canonical)?;
+            let cleaned = without_input_map(text, source_type)?;
+            fs::write(&dest, &cleaned)?;
+            Ok(true)
+        } else {
+            fs::copy(&canonical, &dest)?;
+            Ok(false)
+        }
+    }
+
+    fn drain(&mut self) -> Result<(), BuildError> {
+        while let Some(rel) = self.queue.pop_front() {
+            let dest = self.stage.join(&rel);
+            let Ok(source_type) = SourceType::from_path(&dest) else {
+                continue;
+            };
+            let text = fs::read_to_string(&dest)?;
+            let dir = rel.parent().unwrap_or_else(|| Path::new(""));
+            let refs = extract_references(&text, source_type);
+
+            for path_ref in refs.reference_paths {
+                self.resolve_relative(dir, &path_ref)?;
+            }
+            for types_pkg in refs.reference_types {
+                self.resolve_bare_specifier(dir, &types_pkg, true)?;
+            }
+            for spec in refs.specifiers {
+                if spec.is_empty()
+                    || spec.starts_with("node:")
+                    || spec.starts_with("exact:")
+                    || spec.starts_with("data:")
+                    || spec.starts_with("http:")
+                    || spec.starts_with("https:")
+                {
+                    continue;
+                }
+                if spec.starts_with('.') {
+                    self.resolve_relative(dir, &spec)?;
+                } else if spec.starts_with('#') {
+                    self.resolve_package_import(dir, &spec)?;
+                } else if !spec.starts_with('/') {
+                    self.resolve_bare_specifier(dir, &spec, false)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn resolve_relative(&mut self, from_dir: &Path, spec: &str) -> Result<(), BuildError> {
+        let spec = strip_query_and_fragment(spec);
+        let Some(base) = normalize_relative(&from_dir.join(spec)) else {
+            return Ok(());
+        };
+        if base == Path::new("app.contract") || base == Path::new("app.contract.d.ts") {
+            return Ok(());
+        }
+        self.stage_enclosing_package_jsons(&base)?;
+        self.stage_candidates_for_path(&base)?;
+        Ok(())
+    }
+
+    fn stage_enclosing_package_jsons(&mut self, rel: &Path) -> Result<(), BuildError> {
+        let mut cur = rel.parent();
+        while let Some(dir) = cur {
+            if dir.as_os_str().is_empty() {
+                break;
+            }
+            let pkg = dir.join("package.json");
+            if self.is_existing_file(&pkg) {
+                self.stage_file_raw(&pkg)?;
+            }
+            cur = dir.parent();
+        }
+        Ok(())
+    }
+
+    fn stage_candidates_for_path(&mut self, base: &Path) -> Result<(), BuildError> {
+        for candidate in module_file_candidates(base) {
+            if self.is_existing_file(&candidate) {
+                self.enqueue_file(&candidate)?;
+            }
+        }
+        if self.is_existing_dir(base) {
+            let pkg_json = base.join("package.json");
+            if self.is_existing_file(&pkg_json) {
+                self.stage_package_manifest_targets(base, &pkg_json, None)?;
+            }
+            for index in directory_index_candidates(base) {
+                if self.is_existing_file(&index) {
+                    self.enqueue_file(&index)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn resolve_package_import(&mut self, from_dir: &Path, spec: &str) -> Result<(), BuildError> {
+        let mut dir = Some(from_dir);
+        while let Some(cur) = dir {
+            let pkg_json = cur.join("package.json");
+            if self.is_existing_file(&pkg_json) {
+                self.stage_file_raw(&pkg_json)?;
+                if let Some(json) = self.read_json(&pkg_json) {
+                    if let Some(imports) = json.get("imports").and_then(Value::as_object) {
+                        for target in collect_subpath_map_targets(imports, spec) {
+                            if target.starts_with('.') {
+                                self.resolve_relative(cur, &target)?;
+                            } else {
+                                self.resolve_bare_specifier(cur, &target, false)?;
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+            if cur.as_os_str().is_empty() {
+                break;
+            }
+            dir = cur.parent();
+        }
+        Ok(())
+    }
+
+    fn resolve_bare_specifier(
+        &mut self,
+        from_dir: &Path,
+        spec: &str,
+        types_only: bool,
+    ) -> Result<(), BuildError> {
+        let spec = strip_query_and_fragment(spec);
+        let (pkg_name, subpath) = split_package_specifier(spec);
+        if pkg_name.is_empty() {
+            return Ok(());
+        }
+
+        // Walk ancestor `node_modules` directories from `from_dir` up to stage root.
+        let mut search_dirs = Vec::new();
+        let mut cur = Some(from_dir);
+        while let Some(dir) = cur {
+            search_dirs.push(dir.to_path_buf());
+            if dir.as_os_str().is_empty() {
+                break;
+            }
+            cur = dir.parent();
+        }
+
+        for ancestor in &search_dirs {
+            let pkg_dir = ancestor.join("node_modules").join(pkg_name);
+            if self.is_existing_dir(&pkg_dir) {
+                self.stage_package_entry(&pkg_dir, subpath)?;
+                break;
+            }
+        }
+
+        // Look up `@types/<mangled>` for type checking when a bare package is imported
+        // or referenced via `/// <reference types="..." />`.
+        let types_name = types_package_name(pkg_name);
+        if types_only || !pkg_name.starts_with("@types/") {
+            for ancestor in &search_dirs {
+                let types_dir = ancestor
+                    .join("node_modules")
+                    .join("@types")
+                    .join(&types_name);
+                if self.is_existing_dir(&types_dir) {
+                    self.stage_package_entry(&types_dir, subpath)?;
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn stage_package_entry(
+        &mut self,
+        pkg_dir: &Path,
+        subpath: Option<&str>,
+    ) -> Result<(), BuildError> {
+        let pkg_json = pkg_dir.join("package.json");
+        let staged_manifest_targets = if self.is_existing_file(&pkg_json) {
+            self.stage_package_manifest_targets(pkg_dir, &pkg_json, subpath)?
+        } else {
+            false
+        };
+        if !staged_manifest_targets {
+            match subpath {
+                Some(sub) => {
+                    if let Some(target) = normalize_relative(&pkg_dir.join(sub)) {
+                        self.stage_candidates_for_path(&target)?;
+                    }
+                }
+                None => {
+                    for index in directory_index_candidates(pkg_dir) {
+                        if self.is_existing_file(&index) {
+                            self.enqueue_file(&index)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn stage_package_manifest_targets(
+        &mut self,
+        pkg_dir: &Path,
+        pkg_json: &Path,
+        subpath: Option<&str>,
+    ) -> Result<bool, BuildError> {
+        self.stage_file_raw(pkg_json)?;
+        let Some(json) = self.read_json(pkg_json) else {
+            return Ok(false);
+        };
+        let mut targets = Vec::new();
+        if let Some(exports) = json.get("exports") {
+            let key = match subpath {
+                Some(sub) => format!("./{sub}"),
+                None => ".".to_owned(),
+            };
+            targets.extend(collect_exports_targets(exports, &key));
+        }
+        if subpath.is_none() {
+            for field in ["module", "main", "types", "typings", "browser"] {
+                match json.get(field) {
+                    Some(Value::String(s)) => targets.push(s.clone()),
+                    Some(Value::Object(map)) if field == "browser" => {
+                        for val in map.values() {
+                            if let Some(s) = val.as_str() {
+                                targets.push(s.to_owned());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(types_versions) = json.get("typesVersions") {
+            targets.extend(collect_types_versions_targets(types_versions, subpath));
+        }
+        let mut staged_any = false;
+        for target in targets {
+            let cleaned = target.trim_start_matches("./");
+            if cleaned.is_empty() || cleaned.contains('*') {
+                continue;
+            }
+            if let Some(rel) = normalize_relative(&pkg_dir.join(cleaned)) {
+                self.stage_candidates_for_path(&rel)?;
+                staged_any = true;
+            }
+        }
+        Ok(staged_any)
+    }
+
+    fn read_json(&self, rel: &Path) -> Option<Value> {
+        let dest = self.stage.join(rel);
+        let text = fs::read_to_string(dest).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+}
+
+fn is_reserved_top_level(rel: &Path) -> bool {
+    let Some(first) = rel.components().next() else {
+        return true;
+    };
+    let display = first.as_os_str().to_string_lossy();
+    matches!(
+        &*display,
+        "app.contract.d.ts" | "tsconfig.json" | "meta.json" | ".git"
+    ) || display.starts_with("__exact_")
+        || display.starts_with("app.bundle.")
+}
+
+fn normalize_relative(path: &Path) -> Option<PathBuf> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => parts.push(part),
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for part in parts {
+        out.push(part);
+    }
+    Some(out)
+}
+
+fn strip_query_and_fragment(spec: &str) -> &str {
+    let spec = spec.split('#').next().unwrap_or(spec);
+    spec.split('?').next().unwrap_or(spec)
+}
+
+fn split_package_specifier(spec: &str) -> (&str, Option<&str>) {
+    if spec.starts_with('@') {
+        let mut parts = spec.splitn(3, '/');
+        let Some(scope) = parts.next() else {
+            return ("", None);
+        };
+        let Some(name) = parts.next() else {
+            return ("", None);
+        };
+        let pkg_len = scope.len() + 1 + name.len();
+        let pkg = &spec[..pkg_len];
+        let sub = parts.next().filter(|s| !s.is_empty());
+        (pkg, sub)
+    } else {
+        match spec.split_once('/') {
+            Some((pkg, sub)) if !sub.is_empty() => (pkg, Some(sub)),
+            Some((pkg, _)) => (pkg, None),
+            None => (spec, None),
+        }
+    }
+}
+
+fn types_package_name(pkg_name: &str) -> String {
+    if let Some(rest) = pkg_name.strip_prefix('@') {
+        rest.replace('/', "__")
+    } else {
+        pkg_name.to_owned()
+    }
+}
+
+const SOURCE_EXTENSIONS: &[&str] = &[
+    ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs",
+    ".json",
+];
+
+fn module_file_candidates(base: &Path) -> Vec<PathBuf> {
+    let mut out = vec![base.to_path_buf()];
+    let raw = base.to_string_lossy();
+    for ext in SOURCE_EXTENSIONS {
+        out.push(PathBuf::from(format!("{raw}{ext}")));
+    }
+    // TypeScript ESM extension substitution: `./foo.js` -> `./foo.ts`, `./foo.tsx`, `./foo.d.ts`,
+    // `./foo.mjs` -> `./foo.mts`/`./foo.d.mts`, `./foo.cjs` -> `./foo.cts`/`./foo.d.cts`.
+    for (from, replacements) in [
+        (".js", &[".ts", ".tsx", ".d.ts"][..]),
+        (".jsx", &[".tsx", ".ts", ".d.ts"][..]),
+        (".mjs", &[".mts", ".d.mts", ".d.ts"][..]),
+        (".cjs", &[".cts", ".d.cts", ".d.ts"][..]),
+        (".d.ts", &[".js", ".mjs", ".cjs"][..]),
+        (".d.mts", &[".mjs"][..]),
+        (".d.cts", &[".cjs"][..]),
+    ] {
+        if let Some(stem) = raw.strip_suffix(from) {
+            for ext in replacements {
+                out.push(PathBuf::from(format!("{stem}{ext}")));
+            }
+        }
+    }
+    out
+}
+
+fn directory_index_candidates(dir: &Path) -> Vec<PathBuf> {
+    [
+        "index.ts",
+        "index.tsx",
+        "index.mts",
+        "index.cts",
+        "index.d.ts",
+        "index.d.mts",
+        "index.d.cts",
+        "index.js",
+        "index.jsx",
+        "index.mjs",
+        "index.cjs",
+    ]
+    .into_iter()
+    .map(|name| dir.join(name))
+    .collect()
+}
+
+fn collect_exports_targets(exports: &Value, key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    match exports {
+        Value::String(s) if key == "." => out.push(s.clone()),
+        Value::Array(items) if key == "." => {
+            for item in items {
+                collect_condition_targets(item, &mut out);
+            }
+        }
+        Value::Object(map) => {
+            if map.keys().any(|k| k.starts_with('.')) {
+                return collect_subpath_map_targets(map, key);
+            }
+            if key == "." {
+                collect_condition_targets(exports, &mut out);
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn collect_subpath_map_targets(map: &serde_json::Map<String, Value>, key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(exact) = map.get(key) {
+        collect_condition_targets(exact, &mut out);
+    }
+    // Match wildcard subpath patterns like `"./*"`, `"./sub/*.js"`, or `"#*"`.
+    for (pattern, val) in map {
+        let Some((prefix, suffix)) = pattern.split_once('*') else {
+            continue;
+        };
+        if let Some(matched) = key
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+        {
+            let mut raw = Vec::new();
+            collect_condition_targets(val, &mut raw);
+            for target in raw {
+                out.push(target.replace('*', matched));
+            }
+        }
+    }
+    out
+}
+
+fn collect_condition_targets(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(items) => {
+            for item in items {
+                collect_condition_targets(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for val in map.values() {
+                collect_condition_targets(val, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_types_versions_targets(types_versions: &Value, subpath: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(versions) = types_versions.as_object() else {
+        return out;
+    };
+    let lookup = subpath.unwrap_or("*");
+    for mapping in versions.values() {
+        let Some(map) = mapping.as_object() else {
+            continue;
+        };
+        for (pattern, targets) in map {
+            let Some(arr) = targets.as_array() else {
+                continue;
+            };
+            if pattern == lookup {
+                for target in arr.iter().filter_map(Value::as_str) {
+                    out.push(target.to_owned());
+                }
+            } else if let Some((prefix, suffix)) = pattern.split_once('*') {
+                if let Some(sub) = subpath {
+                    if let Some(matched) = sub
+                        .strip_prefix(prefix)
+                        .and_then(|rest| rest.strip_suffix(suffix))
+                    {
+                        for target in arr.iter().filter_map(Value::as_str) {
+                            out.push(target.replace('*', matched));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct ModuleRefs {
+    specifiers: Vec<String>,
+    reference_paths: Vec<String>,
+    reference_types: Vec<String>,
+}
+
+fn literal_string(literal: &StringLiteral<'_>) -> String {
+    literal
+        .value
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| literal.value.display().to_string())
+}
+
+impl<'a> Visit<'a> for ModuleRefs {
+    fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+        self.specifiers.push(literal_string(&it.source));
+    }
+
+    fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+        self.specifiers.push(literal_string(&it.source));
+    }
+
+    fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
+        self.specifiers.push(literal_string(&it.source));
+    }
+
+    fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
+        if let Expression::StringLiteral(source) = &it.source {
+            self.specifiers.push(literal_string(source));
+        }
+        walk::walk_import_expression(self, it);
+    }
+
+    fn visit_ts_import_type(&mut self, it: &TSImportType<'a>) {
+        self.specifiers.push(literal_string(&it.source));
+        walk::walk_ts_import_type(self, it);
+    }
+
+    fn visit_ts_import_equals_declaration(&mut self, it: &TSImportEqualsDeclaration<'a>) {
+        if let TSModuleReference::ExternalModuleReference(ext) = &it.module_reference {
+            self.specifiers.push(literal_string(&ext.expression));
+        }
+        walk::walk_ts_import_equals_declaration(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if let Expression::Identifier(callee) = &it.callee {
+            if callee.name == "require" {
+                if let Some(Argument::StringLiteral(source)) = it.arguments.first() {
+                    self.specifiers.push(literal_string(source));
+                }
+            }
+        }
+        walk::walk_call_expression(self, it);
+    }
+}
+
+fn extract_references(text: &str, ty: SourceType) -> ModuleRefs {
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, text, ty).parse();
+    let mut refs = ModuleRefs::default();
+    refs.visit_program(&parsed.program);
+    for comment in &parsed.program.comments {
+        let content = comment.content_span().source_text(text).trim();
+        let Some(rest) = content.strip_prefix('/') else {
+            continue;
+        };
+        let rest = rest.trim();
+        let Some(inner) = rest.strip_prefix("<reference") else {
+            continue;
+        };
+        if let Some(path) = extract_xml_attr(inner, "path") {
+            refs.reference_paths.push(path.to_owned());
+        }
+        if let Some(types) = extract_xml_attr(inner, "types") {
+            refs.reference_types.push(types.to_owned());
+        }
+    }
+    refs
+}
+
+fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
+    let mut rest = tag;
+    while let Some(idx) = rest.find(attr) {
+        let before_ok = idx == 0 || rest.as_bytes()[idx - 1].is_ascii_whitespace();
+        rest = &rest[idx + attr.len()..];
+        if !before_ok {
+            continue;
+        }
+        let after = rest.trim_start();
+        let Some(after) = after.strip_prefix('=') else {
+            continue;
+        };
+        let after = after.trim_start();
+        let quote = after.as_bytes().first().copied()?;
+        if quote != b'"' && quote != b'\'' {
+            continue;
+        }
+        let body = &after[1..];
+        let end = body.find(quote as char)?;
+        return Some(&body[..end]);
+    }
+    None
+}
+
+pub fn input(stage: &Path, path: &str) -> Result<PathBuf, BuildError> {
     let relative = Path::new(path);
     let joined = stage.join(relative);
     if relative

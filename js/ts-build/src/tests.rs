@@ -121,3 +121,182 @@ fn compile_to_ibc_emits_verified_ibex_bytecode_for_admitted_bundle() {
     let ibc = compile_to_ibc(&built).expect("compile admitted bundle to .ibc");
     assert!(ibc.starts_with(b"IBC0"), "expected IBC0 magic header");
 }
+
+#[test]
+fn snapshot_skips_unreferenced_assets_and_unimported_broken_sources() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "import { add } from './helper';\nexport function run(x: number) { return add(x, 1); }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("helper.ts"),
+        "export function add(a: number, b: number) { return a + b; }\n",
+    )
+    .unwrap();
+    fs::create_dir_all(app.path().join("archive")).unwrap();
+    // 16 MiB unreferenced binary asset must not be copied into the snapshot.
+    fs::write(
+        app.path().join("archive/recording.bin"),
+        vec![0xABu8; 16 * 1024 * 1024],
+    )
+    .unwrap();
+    // Unimported broken `.ts` with `//# sourceMappingURL=...` must not refuse the build.
+    fs::write(
+        app.path().join("archive/unfinished.ts"),
+        "export const unfinished =\n//# sourceMappingURL=unused.map\n",
+    )
+    .unwrap();
+
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &["run".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Development {
+            skip_typecheck: true,
+        },
+    };
+    let stage = snapshot::copy(&req).expect("unreferenced files must not break snapshot staging");
+    assert!(stage.path().join("app.ts").is_file());
+    assert!(stage.path().join("helper.ts").is_file());
+    assert!(
+        !stage.path().join("archive/recording.bin").exists(),
+        "unreferenced binary asset must not be staged"
+    );
+    assert!(
+        !stage.path().join("archive/unfinished.ts").exists(),
+        "unimported broken source must not be staged"
+    );
+}
+
+#[test]
+fn snapshot_refuses_imported_broken_source_with_sourcemap_and_strips_valid_maps() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "import { unfinished } from './archive/unfinished';\nexport function run() { return unfinished; }\n",
+    )
+    .unwrap();
+    fs::create_dir_all(app.path().join("archive")).unwrap();
+    fs::write(
+        app.path().join("archive/unfinished.ts"),
+        "export const unfinished =\n//# sourceMappingURL=unused.map\n",
+    )
+    .unwrap();
+
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &["run".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Development {
+            skip_typecheck: true,
+        },
+    };
+    let err = snapshot::copy(&req).expect_err("imported broken source with sourcemap must refuse");
+    assert_eq!(err.code(), "contract-ts-bundle");
+    assert!(
+        err.message
+            .contains("cannot identify source map comments in invalid module syntax"),
+        "{err}"
+    );
+
+    // Valid imported source with `//# sourceMappingURL=` has its directive neutralized.
+    fs::write(
+        app.path().join("archive/unfinished.ts"),
+        "export const unfinished = 42;\n//# sourceMappingURL=unused.map\n",
+    )
+    .unwrap();
+    let stage = snapshot::copy(&req).expect("valid imported source with sourcemap must stage");
+    let staged = fs::read_to_string(stage.path().join("archive/unfinished.ts")).unwrap();
+    assert!(!staged.contains("//# sourceMappingURL"));
+    assert!(staged.contains("export const unfinished = 42;"));
+}
+
+#[test]
+fn snapshot_stages_reachable_dep_packages_and_skips_unrelated_dep_files() {
+    let app = tempfile::tempdir().unwrap();
+    let deps = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        concat!(
+            "/// <reference path=\"./ambient.d.ts\" />\n",
+            "import { parse } from 'tiny-schema';\n",
+            "export function run(x: string) { return parse(x); }\n",
+        ),
+    )
+    .unwrap();
+    fs::write(app.path().join("ambient.d.ts"), "declare module '*.css';\n").unwrap();
+    fs::create_dir_all(deps.path().join("tiny-schema")).unwrap();
+    fs::write(
+        deps.path().join("tiny-schema/package.json"),
+        r#"{"name":"tiny-schema","exports":{".":{"types":"./index.d.ts","import":"./index.mjs"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        deps.path().join("tiny-schema/index.d.ts"),
+        "export function parse(s: string): number;\n",
+    )
+    .unwrap();
+    fs::write(
+        deps.path().join("tiny-schema/index.mjs"),
+        "import { inner } from './internal.mjs';\nexport function parse(s) { return inner(s); }\n",
+    )
+    .unwrap();
+    fs::write(
+        deps.path().join("tiny-schema/internal.mjs"),
+        "export function inner(s) { return s.length; }\n",
+    )
+    .unwrap();
+    fs::write(
+        deps.path().join("tiny-schema/unused.bin"),
+        b"unreferenced dep asset",
+    )
+    .unwrap();
+    fs::create_dir_all(deps.path().join("unused-pkg")).unwrap();
+    fs::write(
+        deps.path().join("unused-pkg/broken.ts"),
+        "export const broken =\n//# sourceMappingURL=bad.map\n",
+    )
+    .unwrap();
+
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &["run".into()],
+        dep_root: Some(deps.path()),
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let stage = snapshot::copy(&req).expect("reachable dep graph must stage cleanly");
+    assert!(stage.path().join("app.ts").is_file());
+    assert!(stage.path().join("ambient.d.ts").is_file());
+    assert!(stage
+        .path()
+        .join("node_modules/tiny-schema/package.json")
+        .is_file());
+    assert!(stage
+        .path()
+        .join("node_modules/tiny-schema/index.d.ts")
+        .is_file());
+    assert!(stage
+        .path()
+        .join("node_modules/tiny-schema/index.mjs")
+        .is_file());
+    assert!(stage
+        .path()
+        .join("node_modules/tiny-schema/internal.mjs")
+        .is_file());
+    assert!(!stage
+        .path()
+        .join("node_modules/tiny-schema/unused.bin")
+        .exists());
+    assert!(!stage.path().join("node_modules/unused-pkg").exists());
+}
