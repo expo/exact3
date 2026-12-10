@@ -19,13 +19,14 @@ fn padding_boxes_match_chromium() {
         .unwrap();
         fs::write(app.join("app.contract"), input).unwrap();
         let runner = support::source(input);
-        let s = support::snapshot(runner.kernel(), &[]);
+        let s = runner.snapshot();
+        let snap = runner.engine.style_snapshot().unwrap();
         let tables = s.tables();
         let mut clips = Vec::new();
         for (r, _) in tables.sides.clips.values() {
             let (x, y, _, _) = s.window_frame(r.node).unwrap();
-            let n = runner.kernel().node(r.node).unwrap();
-            let id = n.props.str(exact_kernel::PropId::TestId).unwrap();
+            let n = snap.node(r.node).unwrap();
+            let id = n.props.str(exact_kernel_style::PropId::TestId).unwrap();
             clips.push(json!([id, [x + r.x, y + r.y, r.width, r.height]]));
         }
         let result = exact_static_web::build(&exact_static_web::Build {

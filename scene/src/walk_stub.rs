@@ -15,6 +15,23 @@ impl Facts<'_> {
     }
 }
 
+impl Role {
+    /// Parse an authored ARIA `role` attribute token list against `scene/tables/scene.json`.
+    pub fn authored(value: &str) -> Refused<Option<Role>> {
+        if value.trim().is_empty() {
+            return Ok(None);
+        }
+        let named = |token: &str| {
+            let alias = ROLE_ALIASES.iter().find(|(a, _)| a.eq_ignore_ascii_case(token));
+            Role::named(token).or(alias.map(|(_, r)| *r))
+        };
+        match value.split_ascii_whitespace().find_map(named) {
+            Some(role) => Ok(Some(role)),
+            None => Err(format!("role `{value}` is not in scene/tables/scene.json; add it there")),
+        }
+    }
+}
+
 pub(crate) trait Sink {
     #[allow(dead_code)]
     const TABLES: u64;

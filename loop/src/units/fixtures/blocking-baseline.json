@@ -222,7 +222,6 @@
   {"id": "piece-table", "check": "cargo test -p exact-piece-table", "package": "exact-piece-table", "platform": "linux"},
   {"id": "pin", "check": "bun test ./toolchain/tests/pin.test.mjs"},
   {"id": "scene-lib-tests-subset", "check": "cargo test -p exact-scene --lib --tests -- --skip product::generated_receipt_shapes", "package": "exact-scene"},
-  {"id": "scene-navigation", "check": "env RUSTFLAGS='--cfg exact_native --cfg exact_typography' cargo test -p exact-scene --test navigation -- --exact presented_stack::cold_and_live_tab_urls_publish_the_router_stack presented_stack::first_second_and_opening_the_current_url_publish_no_extra_revision", "package": "exact-scene", "prepare": "cargo build -p exact-scene && env RUSTFLAGS='--cfg exact_native --cfg exact_typography' cargo test -p exact-scene --test navigation --no-run"},
   {"id": "session-api", "check": "cargo test -p exact-session-api", "package": "exact-session-api"},
   {"id": "session-build-why-standalone", "check": "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --test build_why_standalone", "prepare": "cargo build -p exact-cli --bins && cargo test -p exact-session --test build_why_standalone --no-run"},
   {"id": "session-calls-cli-lib-ignored", "check": "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_", "prepare": "cargo build -p exact-cli --bins && cargo test -p exact-session --no-run"},

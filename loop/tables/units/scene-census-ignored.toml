@@ -1,7 +1,0 @@
-check = "cargo test -p exact-scene --test census -- --ignored --nocapture"
-
-gate = false
-
-paths = ["apps", "scene", "contract", "kernel"]
-
-reason = "The route corpus census reports every undeclared scene fact together, including the compiler fallback and source-admission refusals."

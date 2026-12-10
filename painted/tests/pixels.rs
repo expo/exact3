@@ -6,7 +6,7 @@ mod support;
 use exact_painted::{Clip, Drawing, Frame};
 use exact_scene::Paint;
 use std::path::PathBuf;
-use support::{snapshot, source};
+use support::source;
 use tiny_skia::{Color, FillRule, Mask, PathBuilder, Pixmap, Rect, Transform};
 
 const FIXTURES: [&str; 6] = [
@@ -58,9 +58,7 @@ fn directory() -> PathBuf {
 fn list(name: &str) -> Vec<Drawing> {
     let page = std::fs::read_to_string(directory().join(format!("{name}.contract"))).unwrap();
     let runner = source(&page);
-    exact_painted::read(&snapshot(runner.kernel(), &[]))
-        .unwrap()
-        .display
+    exact_painted::read(runner.snapshot()).unwrap().display
 }
 
 /// A border's inner edge: each radius less the widths beside it (CSS Backgrounds 3 §5.3).

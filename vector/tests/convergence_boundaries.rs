@@ -67,16 +67,14 @@ fn check_root_isolation(meta: &serde_json::Value) -> Result<(), String> {
 ///   (`exact-textflow`, `exact-svg-filter`, `exact-engine-host`,
 ///   `exact-scene-focus`, `exact-runner`, `taffy`).
 /// - Only `contract` may have an unconditional direct normal dependency on
-///   `exact-kernel` (the remaining 3 crates — `exact-core-engine`, `exact-scene`,
-///   `exact-scene-images` — keep `exact-kernel` strictly optional behind opt-in
-///   features).
+///   `exact-kernel` (only `exact-core-engine` keeps `exact-kernel` strictly
+///   optional behind opt-in `ssr` features).
 fn check_root_painter_allowlist(meta: &serde_json::Value) -> Result<(), String> {
     const PAINTER_TARGETS: &[&str] = &["exact-canvas-painter", "exact-gpu-painter"];
     const PAINTER_ALLOWLIST: &[&str] = &["exact-canvas-painter", "exact-canvas-painter-dash"];
     const RETIRED_CRATES: &[&str] =
         &["exact-textflow", "exact-svg-filter", "exact-engine-host", "exact-scene-focus", "exact-runner", "taffy"];
-    const DIRECT_KERNEL_ALLOWLIST: &[&str] =
-        &["contract", "exact-core-engine", "exact-scene", "exact-scene-images"];
+    const DIRECT_KERNEL_ALLOWLIST: &[&str] = &["contract", "exact-core-engine"];
 
     let mut id_to_name: BTreeMap<&str, &str> = BTreeMap::new();
     for pkg in meta["packages"].as_array().expect("packages") {

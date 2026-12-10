@@ -155,7 +155,7 @@ ceiling = 900
 [[piece]]
 path = "scene"
 check = "cargo test -p exact-scene"
-seeded = "cargo test -p exact-scene --test changes seeded_"
+seeded = "cargo test -p exact-scene --test apply seeded_"
 interface = "scene/src/lib.rs"
 ceiling = 11195
 grow = [

@@ -134,7 +134,6 @@ const RETAINED: &[(&str, &[&str])] = &[
     ("loop-receipts", &["owners.toml"]),
     ("loop-revision-checks", &["owners.toml"]),
     ("scene-lib-tests-subset", &["apple/tool/tests/navigation/tabbed.contract"]),
-    ("scene-navigation", &["apps/caltrain"]),
     (
         "session-lib-tests-subset",
         &["apps/caltrain", "apps/web-fixture/feed", "tools/browser/launch.mjs"],

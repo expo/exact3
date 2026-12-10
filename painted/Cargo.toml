@@ -12,9 +12,10 @@ exact-scene = { path = "../scene" }
 contract = { path = "../contract/cli" }
 exact-engine-api = { path = "../engine/api" }
 exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
+exact-core-plan = { path = "../engine/core-plan" }
 exact-core-route = { path = "../engine/core-route" }
 exact-engine-slice = { path = "../engine/slice" }
-exact-kernel = { path = "../kernel" }
+exact-kernel-style = { path = "../kernel/style" }
 exact-op = { path = "../cli/op" }
 exact-plan = { path = "../plan" }
 exact-static-web = { path = "../web" }

@@ -10,13 +10,13 @@ pub struct PresentedStack<'a> {
 }
 
 /// Pre-indexed selected stack for O(1) per-visit selection lookup (LLP 1209 D3).
-#[cfg(any(all(exact_native, feature = "kernel", not(exact_core_no_std)), test))]
+#[cfg(test)]
 pub(crate) struct PresentedIndex {
     route: u32,
     positions: std::collections::HashMap<u64, u32>,
 }
 
-#[cfg(any(all(exact_native, feature = "kernel", not(exact_core_no_std)), test))]
+#[cfg(test)]
 impl PresentedStack<'_> {
     pub(crate) fn index(&self) -> crate::Refused<PresentedIndex> {
         self.index_counted(|| {})
@@ -41,12 +41,12 @@ impl crate::Entry {
         (self.presented_stack != 0).then_some(self.presented_stack)
     }
 
-    #[cfg(any(all(exact_native, feature = "kernel", not(exact_core_no_std)), test))]
+    #[cfg(test)]
     pub(crate) fn with_indexed_selection(self, selection: Option<&PresentedIndex>) -> Self {
         self.select_indexed_counted(selection, || {})
     }
 
-    #[cfg(any(all(exact_native, feature = "kernel", not(exact_core_no_std)), test))]
+    #[cfg(test)]
     #[inline(always)]
     fn select_indexed_counted(
         mut self,

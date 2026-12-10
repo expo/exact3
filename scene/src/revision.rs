@@ -83,7 +83,7 @@ fn len32(n: usize) -> Refused<u32> {
     u32::try_from(n).map_err(|_| "a revision table exceeds u32; split the screen".into())
 }
 
-#[cfg(any(all(feature = "kernel", not(exact_core_no_std)), test))]
+#[cfg(test)]
 fn entry_order(n: usize) -> Refused<u32> {
     let order = len32(n)?;
     if order >= Entry::BACK_GUARDED {
@@ -99,13 +99,9 @@ fn dimensions_entry_order_leaves_room_for_the_back_guard() {
     assert!(entry_order(1 << 31).is_err(), "the order consumes the guard bit");
 }
 
-/// A revision written as the walk or the producer goes, with no table kept beside it. It
+/// A revision written as the producer goes, with no table kept beside it. It
 /// takes the side tables `T` names.
 struct Pack<const T: u64>(Revision);
-
-/// What hello's records need: the node, text and font tables, which nearly every app uses.
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-const CORE: u64 = (1u64 << Table::Text as u32) | (1u64 << Table::Font as u32);
 
 impl<const T: u64> Sink for Pack<T> {
     const TABLES: u64 = T;
@@ -180,22 +176,5 @@ impl Revision {
                 r.map_or("a value outside the scene's table", |r| r.1)
             )),
         }
-    }
-
-    /// A whole snapshot of the settled kernel that follows revision `base` (0 for the first),
-    /// in generation 1, carrying the core tables only. A [`Producer`] sends changes.
-    #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-    pub fn after(kernel: &exact_kernel::Kernel, session: u64, base: u64) -> Refused<Self> {
-        if session == 0 {
-            return Err("session identity is zero; supply a nonzero session identity".into());
-        }
-        let exhausted = "revision sequence exhausted; restart the session";
-        let revision = base.checked_add(1).ok_or(exhausted)?;
-        let (schema, generation, whole) = (SCHEMA, 1, 1);
-        let header =
-            Header { session, revision, base, schema, generation, whole, ..<_>::default() };
-        let mut pack = Pack::<CORE>(Revision { header, ..Revision::default() });
-        walk_into(kernel, &Facts::default(), &mut pack)?;
-        Ok(pack.0)
     }
 }

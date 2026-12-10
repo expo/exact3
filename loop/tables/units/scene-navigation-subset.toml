@@ -1,9 +1,0 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography' cargo test -p exact-scene --test navigation -- --skip presented_stack::cold_and_live_tab_urls_publish_the_router_stack --skip presented_stack::first_second_and_opening_the_current_url_publish_no_extra_revision"
-
-gate = false
-
-package = "exact-scene"
-
-paths = ["scene", "apps/apple-navigation", "apple/tool/tests/navigation/tabbed.contract"]
-
-reason = "Typed destinations, chrome and viewport policy carry platform intent and name unsupported or ambiguous values."

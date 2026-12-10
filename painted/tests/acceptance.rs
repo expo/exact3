@@ -1,16 +1,7 @@
-use exact_kernel::Kernel;
-use exact_scene::{Facts, Producer, Snapshot};
 use std::path::Path;
 
 fn boot(path: &str) -> support::Harness {
     support::boot(path)
-}
-fn whole(kernel: &Kernel) -> exact_scene::Revision {
-    Producer::new(1, 1)
-        .unwrap()
-        .publish(kernel, &Facts::default())
-        .unwrap()
-        .unwrap()
 }
 #[test]
 fn reads_the_paint_order_fixtures() {
@@ -19,10 +10,7 @@ fn reads_the_paint_order_fixtures() {
         "contract/corpus/sticky.contract",
     ] {
         let runner = boot(path);
-        let r = whole(runner.kernel());
-        let mut s = Snapshot::default();
-        s.apply(&r).unwrap();
-        exact_painted::read(&s).unwrap();
+        exact_painted::read(runner.snapshot()).unwrap();
     }
 }
 // ac97ba7 adds two 16-byte TextStyle rows. 1267fda adds a route to Entry,
@@ -43,8 +31,9 @@ fn notes_bytes(r: &exact_scene::Revision, detail: bool) -> Result<(), String> {
 #[test]
 fn snapshot_bytes() {
     let runner = boot("apps/hello/app.contract");
-    assert_eq!(whole(runner.kernel()).size(), 115);
-    println!("hello whole bytes {}", whole(runner.kernel()).size());
+    let hello_size = runner.last_revision.as_ref().unwrap().size();
+    assert_eq!(hello_size, 115);
+    println!("hello whole bytes {hello_size}");
     let plan = contract::compile_path(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract"),
     )
@@ -59,7 +48,7 @@ fn snapshot_bytes() {
                 font: 17.,
             },
             platform: Box::new(support::Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_core_plan::StyleColumn::Web,
         },
     )
     .unwrap();
@@ -120,7 +109,7 @@ fn notes_tables_measurement() {
                 font: 17.,
             },
             platform: Box::new(support::Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_core_plan::StyleColumn::Web,
         },
     )
     .unwrap();

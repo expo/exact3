@@ -1,34 +1,5 @@
 use super::*;
 
-fn refuses_policy(node: &str) {
-    let plan =
-        contract::compile(&format!("component Policy\n  view\n    box\n      {node}\n")).unwrap();
-    let k = exact_core_engine::project_static_kernel(&plan).unwrap();
-    let child = k.node(k.roots()[0]).unwrap().children()[0];
-    assert!(k.paint_order().iter().any(|(id, p)| *id == child && p.policy));
-    let mut sink = Pack::<{ !(1 << Table::PaintOrder as u32) }>(Revision::default());
-    let refusal = crate::paint::record(&k, &k.node(child).unwrap(), &mut sink, false).unwrap_err();
-    assert!(refusal.contains("PaintOrder") && refusal.contains("producer"), "{refusal}");
-    assert!(Revision::after(&k, 1, 0).unwrap_err().contains("PaintOrder"));
-}
-
-#[test]
-fn a_sink_without_stacking_refuses_canvas_policy() {
-    refuses_policy("canvas width=20 height=20");
-}
-#[test]
-fn a_sink_without_stacking_refuses_modal_policy() {
-    refuses_policy("box navigationKey=\"1\" navigationPresentation=\"modal\"");
-}
-#[test]
-fn a_sink_without_stacking_refuses_symbol_policy() {
-    refuses_policy("image \"symbol:star\" width=20 height=20");
-}
-#[test]
-fn a_sink_without_stacking_refuses_glass_policy() {
-    refuses_policy("button buttonStyle=\"glass\"\n        text \"Save\"");
-}
-
 #[test]
 fn schema_owns_tiering_roles_and_debug_fields() {
     assert_eq!(Kind::Box.tier(Host::Uikit, 0), Tier::Nothing);
@@ -52,11 +23,11 @@ fn schema_owns_tiering_roles_and_debug_fields() {
     assert_eq!(non_modal.modal_group_id(), None);
     let modal = Entry::new(2, 3, 1, 0, Presentation::Sheet as u32, 2, 2, 0);
     assert_eq!(modal.modal_group_id(), Some(2));
-    use exact_kernel::{ControlKind, NodeType};
-    assert_eq!(kind_of(NodeType::Control, Some(ControlKind::Button)), Some(Kind::Button));
-    assert_eq!(kind_of(NodeType::Control, Some(ControlKind::Switch)), Some(Kind::Switch));
-    assert_eq!(kind_of(NodeType::SvgPath, None), Some(Kind::SvgPart));
-    assert_eq!(kind_of(NodeType::Control, None), None);
+    use exact_schema::{ControlKind, NodeType};
+    assert_eq!(kind_of_schema(NodeType::Control, Some(ControlKind::Button)), Some(Kind::Button));
+    assert_eq!(kind_of_schema(NodeType::Control, Some(ControlKind::Switch)), Some(Kind::Switch));
+    assert_eq!(kind_of_schema(NodeType::SvgPath, None), Some(Kind::SvgPart));
+    assert_eq!(kind_of_schema(NodeType::Control, None), None);
     assert!(Role::Tab.control() && Role::Tab.from_content() && !Role::Tabpanel.control());
     assert!(!Role::Generic.takes_name() && Role::Region.takes_name());
     assert_eq!(Role::List.contains(), &[Role::Listitem]);
@@ -219,6 +190,14 @@ fn node_record_keeps_its_wire_layout() {
 
 #[test]
 fn field_multiline_flag_projects_for_textarea_only_and_refuses_seed() {
+    use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
+    struct Mono;
+    impl StyledPlatform for Mono {
+        fn measure(&self, r: &Measurement<'_>) -> Metrics {
+            let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
+            Metrics::new(40.0, size, size * 0.8)
+        }
+    }
     assert_eq!(flag::FIELDMULTILINE, 1 << 19);
     assert_eq!(flag::FIELDMULTILINE & flag::LAYOUTRTL, 0);
     assert!(SWIFT.contains("static let fieldMultiline: UInt32 = 1 << 19"));
@@ -234,24 +213,36 @@ fn field_multiline_flag_projects_for_textarea_only_and_refuses_seed() {
 "#,
     )
     .unwrap();
-    let kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
-    let tables = walk(&kernel, &Facts::default()).unwrap();
-    let fields: Vec<&Node> =
-        tables.items.iter().map(|i| &i.node).filter(|n| n.kind == Kind::Field as u32).collect();
+    let mut engine = exact_core_engine::CoreEngine::new(
+        plan,
+        1,
+        exact_core_engine::HostInputs {
+            viewport: Viewport { width: 390.0, height: 844.0, font: 17.0 },
+            platform: Box::new(Mono),
+            column: exact_core_plan::StyleColumn::Web,
+        },
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    let rev = engine.take_revision().unwrap().unwrap();
+    let fields: Vec<u32> = rev
+        .nodes
+        .iter()
+        .filter(|n| n.kind == Kind::Field as u32)
+        .map(|n| n.flags)
+        .collect();
     assert_eq!(fields.len(), 2);
-    let multiline_count = fields.iter().filter(|n| n.flags & flag::FIELDMULTILINE != 0).count();
+    let multiline_count = fields.iter().filter(|&&f| f & flag::FIELDMULTILINE != 0).count();
     assert_eq!(
         multiline_count, 1,
         "exactly the textarea field must set flag::FIELDMULTILINE (input must keep it clear)"
     );
-    let check_distinct = |nodes: &[&Node]| {
-        nodes.iter().filter(|n| n.flags & flag::FIELDMULTILINE != 0).count() == 1
-            && nodes.iter().filter(|n| n.flags & flag::FIELDMULTILINE == 0).count() == 1
+    let check_distinct = |flags: &[u32]| {
+        flags.iter().filter(|&&f| f & flag::FIELDMULTILINE != 0).count() == 1
+            && flags.iter().filter(|&&f| f & flag::FIELDMULTILINE == 0).count() == 1
     };
     assert!(check_distinct(&fields));
     // W1 negative control: stripping FIELDMULTILINE fails the invariant.
-    let stripped: Vec<Node> =
-        fields.iter().map(|n| Node { flags: n.flags & !flag::FIELDMULTILINE, ..**n }).collect();
-    let refs: Vec<&Node> = stripped.iter().collect();
-    assert!(!check_distinct(&refs));
+    let stripped: Vec<u32> = fields.iter().map(|&f| f & !flag::FIELDMULTILINE).collect();
+    assert!(!check_distinct(&stripped));
 }

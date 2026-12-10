@@ -1,9 +1,0 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography' cargo test -p exact-scene --test effects"
-
-gate = false
-
-package = "exact-scene"
-
-paths = ["scene", "apps/apple-appearance"]
-
-reason = "The shared scene preserves inherited pointer eligibility, opacity-independent input and oversized snap intervals, with a mutated pointer record refused."

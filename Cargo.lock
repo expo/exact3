@@ -2510,10 +2510,11 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-plan",
  "exact-core-route",
  "exact-engine-api",
  "exact-engine-slice",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-op",
  "exact-plan",
  "exact-scene",
@@ -2788,9 +2789,7 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-engine-slice",
- "exact-kernel",
  "exact-plan",
- "exact-scene",
  "exact-scene-images",
  "exact-schema",
  "serde",
@@ -2801,7 +2800,6 @@ dependencies = [
 name = "exact-scene-images"
 version = "0.1.0"
 dependencies = [
- "exact-kernel",
  "exact-schema",
  "serde",
  "serde_json",
