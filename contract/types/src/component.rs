@@ -783,28 +783,24 @@ fn refine_params_from_view(
                 list,
                 body,
                 ..
-            } => {
-                if let Ok(Ty::List(item) | Ty::BoundedList(item, _)) = infer(list, scope, shapes) {
-                    let mut inner = scope.clone();
-                    inner.push_each(var, index.as_deref(), *item);
-                    refine_params_from_view(body, &inner, c, names, ct, shapes, miscounted)?;
-                }
-            }
+            } => refine_each(
+                var,
+                index.as_deref(),
+                list,
+                body,
+                scope,
+                c,
+                names,
+                ct,
+                shapes,
+                miscounted,
+            )?,
             Node::Match {
                 subject,
                 some,
                 none,
                 ..
-            } => {
-                if let Ok(Ty::Option(item)) = infer(subject, scope, shapes) {
-                    let mut inner = scope.clone();
-                    inner.push_region(Some((some.0.clone(), Ref::Bound(0), *item)));
-                    refine_params_from_view(&some.1, &inner, c, names, ct, shapes, miscounted)?;
-                }
-                let mut none_scope = scope.clone();
-                none_scope.push_region(None);
-                refine_params_from_view(none, &none_scope, c, names, ct, shapes, miscounted)?;
-            }
+            } => refine_match(subject, some, none, scope, c, names, ct, shapes, miscounted)?,
             Node::MatchArms {
                 subject,
                 outcome,
@@ -1019,6 +1015,51 @@ fn refine_element_handlers(
         }
     }
     Ok(())
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn refine_each(
+    var: &str,
+    index: Option<&str>,
+    list: &Expr,
+    body: &[Node],
+    scope: &Scope,
+    c: &Component,
+    names: &crate::actions::Names<'_>,
+    ct: &mut ComponentTypes,
+    shapes: &Shapes,
+    miscounted: &mut Vec<(usize, TypeError)>,
+) -> Result<(), TypeError> {
+    if let Ok(Ty::List(item) | Ty::BoundedList(item, _)) = infer(list, scope, shapes) {
+        let mut inner = scope.clone();
+        inner.push_each(var, index, *item);
+        refine_params_from_view(body, &inner, c, names, ct, shapes, miscounted)?;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn refine_match(
+    subject: &Expr,
+    some: &(String, Vec<Node>),
+    none: &[Node],
+    scope: &Scope,
+    c: &Component,
+    names: &crate::actions::Names<'_>,
+    ct: &mut ComponentTypes,
+    shapes: &Shapes,
+    miscounted: &mut Vec<(usize, TypeError)>,
+) -> Result<(), TypeError> {
+    if let Ok(Ty::Option(item)) = infer(subject, scope, shapes) {
+        let mut inner = scope.clone();
+        inner.push_region(Some((some.0.clone(), Ref::Bound(0), *item)));
+        refine_params_from_view(&some.1, &inner, c, names, ct, shapes, miscounted)?;
+    }
+    let mut none_scope = scope.clone();
+    none_scope.push_region(None);
+    refine_params_from_view(none, &none_scope, c, names, ct, shapes, miscounted)
 }
 
 #[inline(never)]

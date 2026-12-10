@@ -971,55 +971,7 @@ impl<'a> Lowerer<'a> {
     ) -> Result<(), LowerError> {
         match n {
             Node::Element { .. } => {
-                let step = self
-                    .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
-                    .map_err(|e| native::name_the_fix(n, e))?;
-                self.svg_depth += step.enters as u32;
-                let parent_positioned =
-                    std::mem::replace(&mut self.parent_positioned, step.positioned);
-                let new_button_context = step.button_context.or(self.button_context);
-                let button_context =
-                    std::mem::replace(&mut self.button_context, new_button_context);
-                let popover_child = std::mem::replace(&mut self.popover_child, step.popover_child);
-                let bounded = std::mem::replace(&mut self.parent_bounded_column, step.bounded);
-                let stacks = std::mem::replace(&mut self.parent_stacks, step.stacks);
-                let nav_place = std::mem::replace(&mut self.nav_place, step.nav_place);
-                let parent_axis =
-                    std::mem::replace(&mut self.parent_horizontal_flex, step.horizontal_flex);
-                // A grouped list's rows are its sections' group's (a
-                // `column`), not a header's or footer's text.
-                let below = match step.rows {
-                    0 if self.row_depth == 2 && step.tag != "column" => 0,
-                    0 => self.row_depth.saturating_sub(1),
-                    n => n,
-                };
-                let row_depth = std::mem::replace(&mut self.row_depth, below);
-                let site_parent = self.site_parent.replace(step.id.0);
-                let group = parent_tag == Some("dl") && tables::is_div(step.tag);
-                let in_dl_group = std::mem::replace(&mut self.in_dl_group, group);
-                let route_entry_var = self.route_entry_var.take();
-                let lowered = self.nodes_ordered(
-                    step.children.as_ref(),
-                    Some(step.id),
-                    arm,
-                    &mut 0,
-                    scope,
-                    locals,
-                    Some(step.tag),
-                );
-                self.route_entry_var = route_entry_var;
-                self.site_parent = site_parent;
-                self.in_dl_group = in_dl_group;
-                self.parent_horizontal_flex = parent_axis;
-                self.nav_place = nav_place;
-                self.row_depth = row_depth;
-                self.parent_bounded_column = bounded;
-                self.parent_stacks = stacks;
-                self.button_context = button_context;
-                self.popover_child = popover_child;
-                self.parent_positioned = parent_positioned;
-                self.svg_depth -= step.enters as u32;
-                lowered
+                self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag)
             }
             Node::Use {
                 name,
@@ -1036,26 +988,10 @@ impl<'a> Lowerer<'a> {
                 then,
                 otherwise,
                 span,
-            } => {
-                let (arm0, arm1, inner, prev_arm) = self.prepare_when(
-                    *tag, cond, *span, parent, arm, order, scope, locals, svg_limit,
-                )?;
-                let then_res =
-                    self.nodes_ordered(then, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
-                if let Some(old) = prev_arm {
-                    self.route_arm_name = old;
-                }
-                then_res?;
-                self.nodes_ordered(
-                    otherwise,
-                    None,
-                    Some(arm1),
-                    &mut 0,
-                    &inner,
-                    locals,
-                    parent_tag,
-                )
-            }
+            } => self.lower_when_node(
+                *tag, cond, then, otherwise, *span, parent, arm, order, scope, locals, parent_tag,
+                svg_limit,
+            ),
             Node::Each {
                 tag,
                 var,
@@ -1064,56 +1000,30 @@ impl<'a> Lowerer<'a> {
                 key,
                 body,
                 span,
-            } => {
-                let (arm0, inner, prev_entry) = self.prepare_each(
-                    *tag,
-                    var,
-                    index.as_deref(),
-                    list,
-                    key,
-                    *span,
-                    parent,
-                    arm,
-                    order,
-                    scope,
-                    locals,
-                )?;
-                let res =
-                    self.nodes_ordered(body, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
-                if let Some(old) = prev_entry {
-                    self.route_entry_var = old;
-                }
-                res
-            }
+            } => self.lower_each_node(
+                *tag,
+                var,
+                index.as_deref(),
+                list,
+                key,
+                body,
+                *span,
+                parent,
+                arm,
+                order,
+                scope,
+                locals,
+                parent_tag,
+            ),
             Node::Match {
                 tag,
                 subject,
                 some,
                 none,
                 span,
-            } => {
-                let (arm0, arm1, some_scope, none_scope) = self.prepare_match(
-                    *tag, subject, &some.0, *span, parent, arm, order, scope, locals,
-                )?;
-                self.nodes_ordered(
-                    &some.1,
-                    None,
-                    Some(arm0),
-                    &mut 0,
-                    &some_scope,
-                    locals,
-                    parent_tag,
-                )?;
-                self.nodes_ordered(
-                    none,
-                    None,
-                    Some(arm1),
-                    &mut 0,
-                    &none_scope,
-                    locals,
-                    parent_tag,
-                )
-            }
+            } => self.lower_match_node(
+                *tag, subject, some, none, *span, parent, arm, order, scope, locals, parent_tag,
+            ),
             Node::MatchArms {
                 tag,
                 subject,
@@ -1177,5 +1087,167 @@ impl<'a> Lowerer<'a> {
                 *span,
             ),
         }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn lower_element_node(
+        &mut self,
+        n: &Node,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        scope: &Scope,
+        locals: u16,
+        parent_tag: Option<&str>,
+    ) -> Result<(), LowerError> {
+        let step = self
+            .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
+            .map_err(|e| native::name_the_fix(n, e))?;
+        self.svg_depth += step.enters as u32;
+        let parent_positioned = std::mem::replace(&mut self.parent_positioned, step.positioned);
+        let new_button_context = step.button_context.or(self.button_context);
+        let button_context = std::mem::replace(&mut self.button_context, new_button_context);
+        let popover_child = std::mem::replace(&mut self.popover_child, step.popover_child);
+        let bounded = std::mem::replace(&mut self.parent_bounded_column, step.bounded);
+        let stacks = std::mem::replace(&mut self.parent_stacks, step.stacks);
+        let nav_place = std::mem::replace(&mut self.nav_place, step.nav_place);
+        let parent_axis = std::mem::replace(&mut self.parent_horizontal_flex, step.horizontal_flex);
+        let below = match step.rows {
+            0 if self.row_depth == 2 && step.tag != "column" => 0,
+            0 => self.row_depth.saturating_sub(1),
+            n => n,
+        };
+        let row_depth = std::mem::replace(&mut self.row_depth, below);
+        let site_parent = self.site_parent.replace(step.id.0);
+        let group = parent_tag == Some("dl") && tables::is_div(step.tag);
+        let in_dl_group = std::mem::replace(&mut self.in_dl_group, group);
+        let route_entry_var = self.route_entry_var.take();
+        let lowered = self.nodes_ordered(
+            step.children.as_ref(),
+            Some(step.id),
+            arm,
+            &mut 0,
+            scope,
+            locals,
+            Some(step.tag),
+        );
+        self.route_entry_var = route_entry_var;
+        self.site_parent = site_parent;
+        self.in_dl_group = in_dl_group;
+        self.parent_horizontal_flex = parent_axis;
+        self.nav_place = nav_place;
+        self.row_depth = row_depth;
+        self.parent_bounded_column = bounded;
+        self.parent_stacks = stacks;
+        self.button_context = button_context;
+        self.popover_child = popover_child;
+        self.parent_positioned = parent_positioned;
+        self.svg_depth -= step.enters as u32;
+        lowered
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn lower_when_node(
+        &mut self,
+        tag: u32,
+        cond: &Expr,
+        then: &[Node],
+        otherwise: &[Node],
+        span: Span,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        scope: &Scope,
+        locals: u16,
+        parent_tag: Option<&str>,
+        svg_limit: Option<keyframes::Limit>,
+    ) -> Result<(), LowerError> {
+        let (arm0, arm1, inner, prev_arm) = self.prepare_when(
+            tag, cond, span, parent, arm, order, scope, locals, svg_limit,
+        )?;
+        let then_res =
+            self.nodes_ordered(then, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
+        if let Some(old) = prev_arm {
+            self.route_arm_name = old;
+        }
+        then_res?;
+        self.nodes_ordered(
+            otherwise,
+            None,
+            Some(arm1),
+            &mut 0,
+            &inner,
+            locals,
+            parent_tag,
+        )
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn lower_each_node(
+        &mut self,
+        tag: u32,
+        var: &str,
+        index: Option<&str>,
+        list: &Expr,
+        key: &Expr,
+        body: &[Node],
+        span: Span,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        scope: &Scope,
+        locals: u16,
+        parent_tag: Option<&str>,
+    ) -> Result<(), LowerError> {
+        let (arm0, inner, prev_entry) = self.prepare_each(
+            tag, var, index, list, key, span, parent, arm, order, scope, locals,
+        )?;
+        let res = self.nodes_ordered(body, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
+        if let Some(old) = prev_entry {
+            self.route_entry_var = old;
+        }
+        res
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn lower_match_node(
+        &mut self,
+        tag: u32,
+        subject: &Expr,
+        some: &(String, Vec<Node>),
+        none: &[Node],
+        span: Span,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        scope: &Scope,
+        locals: u16,
+        parent_tag: Option<&str>,
+    ) -> Result<(), LowerError> {
+        let (arm0, arm1, some_scope, none_scope) = self.prepare_match(
+            tag, subject, &some.0, span, parent, arm, order, scope, locals,
+        )?;
+        self.nodes_ordered(
+            &some.1,
+            None,
+            Some(arm0),
+            &mut 0,
+            &some_scope,
+            locals,
+            parent_tag,
+        )?;
+        self.nodes_ordered(
+            none,
+            None,
+            Some(arm1),
+            &mut 0,
+            &none_scope,
+            locals,
+            parent_tag,
+        )
     }
 }

@@ -334,9 +334,36 @@ fn lower_for_port_tier(
             span: checked.expanded.root.span,
         }]);
     }
-    let mut var_tokens = crate::var_tokens::FileTokens::new(checked.file);
-    let (carried, carried_fallbacks) = crate::var_tokens::carry(checked, &mut var_tokens);
-    let checked = carried.as_ref().unwrap_or(checked);
+    let full_expanded_owned;
+    let checked_ref: &Checked<'_> =
+        if !compile_components && !checked.expanded.unexpanded.is_empty() {
+            // Explicit `ComponentTier::Inline` lowering on a file whose closed-interface components
+            // were checked unexpanded in the frontend (`LLP 1243.002` Wave 4): expand fully on demand
+            // for the inline behavioral oracle.
+            let mut full = contract_syntax::expand_all(checked.file, capture.is_mapped()).0;
+            let full_types = contract_types::check_all_expanded(
+                checked.file,
+                capture.is_mapped(),
+                crate::tags::style,
+                None,
+            )
+            .map(|c| {
+                full = c.expanded;
+                c.types
+            })
+            .unwrap_or_else(|_| checked.types.clone());
+            full_expanded_owned = Checked {
+                file: checked.file,
+                types: full_types,
+                expanded: full,
+            };
+            &full_expanded_owned
+        } else {
+            checked
+        };
+    let mut var_tokens = crate::var_tokens::FileTokens::new(checked_ref.file);
+    let (carried, carried_fallbacks) = crate::var_tokens::carry(checked_ref, &mut var_tokens);
+    let checked = carried.as_ref().unwrap_or(checked_ref);
     let needs_chrome = crate::chrome::needs_pass(checked.file);
     let needs_a11y = crate::a11y_merge::needs_pass(&checked.expanded.root.view);
     let transformed_ex: Option<contract_syntax::Expanded> = if needs_chrome || needs_a11y {

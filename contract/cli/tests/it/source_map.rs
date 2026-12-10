@@ -1341,10 +1341,15 @@ fn compiled_instances_keep_their_own_use_and_the_shared_declaration() {
         !valid(&|_| table.component_use(exact_plan::ComponentUsesId(0)).cloned()),
         "the first-use seed escaped"
     );
+    // LLP 1243.002 D3: web publication retains compiled-once `component_defs` for ES factories;
+    // the inline-oracle path expands the uses.
     let (web, _) = contract::compile_path_mapped_with_omissions(&entry, true).unwrap();
+    assert_eq!(web.component_defs.len(), 1);
+    assert_eq!(web.component_uses.len(), 3);
+    let (web_inline, _) = contract::compile_path_mapped_inline(&entry, true).unwrap();
     assert!(
-        web.component_defs.is_empty(),
-        "web compilation expands the uses"
+        web_inline.component_defs.is_empty(),
+        "inline web oracle expands the uses"
     );
 }
 

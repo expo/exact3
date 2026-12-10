@@ -124,6 +124,10 @@ pub struct Expanded {
     /// component-owned resource's arguments or gate read, which that
     /// settlement asks with.
     pub early: BTreeSet<usize>,
+    /// Components left unexpanded during frontend checking (`LLP 1243.002` D4 / Wave 4).
+    /// Non-empty only when closed-interface components bypass full expansion to prevent
+    /// $O(2^D)$ `slot` blowup or $O(U \cdot |C|)$ frontend work.
+    pub unexpanded: BTreeSet<String>,
 }
 
 /// A component-owned resource's row in the expanded root.
@@ -250,6 +254,22 @@ fn expand_hygienic(file: &File, capture_callers: bool) -> (Expanded, Vec<SyntaxE
 /// caller's own names are still the author's when a `let` is refused.
 pub fn expand_checked(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
     expand_with_sites(file, true, false, None)
+}
+
+/// [`expand_checked`] keeping closed-interface components in `unexpanded` uninlined so
+/// frontend checking never pays $O(2^D)$ `slot` blowup or $O(U \cdot |C|)$ expansion cost
+/// (`LLP 1243.002` D4 / Wave 4).
+pub fn expand_checked_selective(
+    file: &File,
+    capture_callers: bool,
+    unexpanded: &BTreeSet<String>,
+) -> (Expanded, Vec<SyntaxError>) {
+    if unexpanded.is_empty() {
+        return expand_with_sites(file, capture_callers, false, None);
+    }
+    let (mut expanded, errors) = expand_with_sites(file, capture_callers, false, Some(unexpanded));
+    expanded.unexpanded = unexpanded.clone();
+    (expanded, errors)
 }
 
 /// Expand with ownership identities but without retaining component caller spans.
@@ -595,6 +615,7 @@ fn expand_prepared(
         owned: ctx.owned,
         requests: ctx.requests,
         early,
+        unexpanded: BTreeSet::new(),
     };
     (expanded, errors)
 }
@@ -717,6 +738,16 @@ impl Ctx<'_> {
         out
     }
 
+    fn push_arm(&mut self, tag: u32, arm: u8, gate: Option<Expr>) {
+        self.arms.push(Owner::Arm { tag, arm });
+        self.gates.push(gate);
+    }
+
+    fn pop_arm(&mut self) {
+        self.gates.pop();
+        self.arms.pop();
+    }
+
     fn refuse(&mut self, id: &'static str, message: impl Into<String>, span: crate::Span) {
         // A fill inlined at two `children` nodes meets its errors twice.
         if self.errors.iter().any(|e| e.id == id && e.span == span) {
@@ -787,15 +818,15 @@ fn inline_when(
     let prev_route = routes::route_arm_match(cond).map(|m| ctx.route_entry.replace(m));
     let cond = subst_expr(cond, subst);
     let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
-    let then = ctx.in_arm(tag, 0, Some(cond.clone()), |ctx| {
-        inline_nodes(then, subst, ctx)
-    });
+    ctx.push_arm(tag, 0, Some(cond.clone()));
+    let then = inline_nodes(then, subst, ctx);
+    ctx.pop_arm();
     if let Some(prev) = prev_route {
         ctx.route_entry = prev;
     }
-    let otherwise = ctx.in_arm(tag, 1, Some(negated), |ctx| {
-        inline_nodes(otherwise, subst, ctx)
-    });
+    ctx.push_arm(tag, 1, Some(negated));
+    let otherwise = inline_nodes(otherwise, subst, ctx);
+    ctx.pop_arm();
     out.push(Node::When {
         tag,
         cond,
@@ -875,7 +906,7 @@ fn inline_nodes(
             continue;
         }
         ctx.site_depth += usize::from(is_site);
-        match n {
+        let res = match n {
             Node::Use {
                 name,
                 args,
@@ -886,21 +917,27 @@ fn inline_nodes(
                     .compiled_sites
                     .is_none_or(|sites| sites.contains(&(name.clone(), *span))) =>
             {
-                vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)?;
+                vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
             }
-            Node::Use { .. } => out.extend(use_node::inline_use(n, subst, ctx)?),
-            Node::Children { span } => inline_fill(None, *span, ctx, &mut out)?,
-            Node::Slot { name, span } => inline_fill(name.as_deref(), *span, ctx, &mut out)?,
-            Node::Empty(_) => {}
-            Node::Hole(span) => out.push(Node::Hole(*span)),
+            Node::Use { .. } => {
+                out.extend(use_node::inline_use(n, subst, ctx)?);
+                Ok(())
+            }
+            Node::Children { span } => inline_fill(None, *span, ctx, &mut out),
+            Node::Slot { name, span } => inline_fill(name.as_deref(), *span, ctx, &mut out),
+            Node::Empty(_) => Ok(()),
+            Node::Hole(span) => {
+                out.push(Node::Hole(*span));
+                Ok(())
+            }
             Node::Let {
                 name,
                 value,
                 body,
                 span,
-            } => vnext::inline_let(name, value, body, *span, subst, ctx, &mut out)?,
+            } => vnext::inline_let(name, value, body, *span, subst, ctx, &mut out),
             Node::WithStyle { attrs, body, span } => {
-                vnext::inline_with_style(attrs, body, *span, subst, ctx, &mut out)?;
+                vnext::inline_with_style(attrs, body, *span, subst, ctx, &mut out)
             }
             Node::Section {
                 name,
@@ -917,7 +954,7 @@ fn inline_nodes(
                 subst,
                 ctx,
                 &mut out,
-            )?,
+            ),
             Node::Element {
                 tag,
                 positional,
@@ -925,81 +962,16 @@ fn inline_nodes(
                 children,
                 span,
                 ..
-            } => {
-                let attrs: Vec<Attr> = attrs
-                    .iter()
-                    .map(|a| Attr {
-                        name: a.name.clone(),
-                        value: map_attr_value(a, |e| subst_expr(e, subst)),
-                        span: a.span,
-                        written: a.written,
-                    })
-                    .collect();
-                let has = |name: &str| attrs.iter().any(|a| a.name == name);
-                // A literal through the type ascriptions typed expansion
-                // puts on a prop's argument (`expand_typed`), so both
-                // expansions make the same arm.
-                fn literal(mut e: &Expr) -> &Expr {
-                    while let Expr::Typed(inner, _, _) = e {
-                        e = inner;
-                    }
-                    e
-                }
-                // A virtualized list that is a panel waits whole
-                // (`exact_runner::instance::panel_sites`); its one `for`
-                // already owns its rows' state, and must stay its one child.
-                let panel = ctx.tabs
-                    && !children.is_empty()
-                    && attrs.iter().any(|a| {
-                        a.name == "role"
-                            && matches!(literal(&a.value), Expr::Str(r, _) if r == "tabpanel")
-                    })
-                    && attrs.iter().all(|a| {
-                        a.name != "virtualized" || matches!(literal(&a.value), Expr::Bool(false, _))
-                    });
-                let tabs = ctx.tabs;
-                if has("navigationKey") {
-                    ctx.tabs = has("navigationBack");
-                }
-                // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
-                // when its tab is first selected: they are one arm, which
-                // owns the state of the children used in it, as an `if`'s
-                // arm does, so that state starts when the tab is built.
-                let children = if panel {
-                    let tag = ctx.tag();
-                    let then = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(children, subst, ctx));
-                    then.map(|then| {
-                        vec![Node::When {
-                            tag,
-                            cond: Expr::Bool(true, *span),
-                            then,
-                            otherwise: Vec::new(),
-                            span: *span,
-                        }]
-                    })
-                } else {
-                    inline_nodes(children, subst, ctx)
-                };
-                ctx.tabs = tabs;
-                out.push(Node::Element {
-                    tag: tag.clone(),
-                    positional: positional
-                        .iter()
-                        .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
-                        .collect(),
-                    attrs,
-                    children: children?,
-                    span: *span,
-                    instance: ctx.instance,
-                })
-            }
+            } => vnext::inline_element(
+                tag, positional, attrs, children, *span, subst, ctx, &mut out,
+            ),
             Node::When {
                 cond,
                 then,
                 otherwise,
                 span,
                 ..
-            } => inline_when(cond, then, otherwise, *span, subst, ctx, &mut out)?,
+            } => inline_when(cond, then, otherwise, *span, subst, ctx, &mut out),
             Node::Each {
                 var,
                 index,
@@ -1018,14 +990,14 @@ fn inline_nodes(
                 subst,
                 ctx,
                 &mut out,
-            )?,
+            ),
             Node::Match {
                 subject,
                 some,
                 none,
                 span,
                 ..
-            } => inline_match(subject, some, none, *span, subst, ctx, &mut out)?,
+            } => inline_match(subject, some, none, *span, subst, ctx, &mut out),
             Node::MatchArms {
                 subject,
                 outcome,
@@ -1040,9 +1012,10 @@ fn inline_nodes(
                 subst,
                 ctx,
                 &mut out,
-            )?,
-        }
+            ),
+        };
         ctx.site_depth -= usize::from(is_site);
+        res?;
     }
     Ok(out)
 }

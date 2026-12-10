@@ -684,7 +684,12 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut framed_set = BTreeSet::new();
     let mut candidates = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
-        if use_counts.get(c.name.as_str()).copied().unwrap_or(0) < 2 {
+        let min_count = if allow_frames && expanded.unexpanded.contains(&c.name) {
+            1
+        } else {
+            2
+        };
+        if use_counts.get(c.name.as_str()).copied().unwrap_or(0) < min_count {
             continue;
         }
         let Some(ct) = types.components.get(ci) else {
@@ -816,7 +821,9 @@ pub(crate) fn prepare_with_expanded_tier(
             // Keep contexts with >= 2 uses, OR >= 1 static use when referenced inside another
             // kept component body (whose own multiple uses multiply its dynamic occurrences,
             // e.g. `Price` inside `ProductCard` or `Tag` inside `ItemCard`).
-            let min_uses = if allow_frames && body_called.contains(name.as_str()) {
+            let min_uses = if allow_frames
+                && (body_called.contains(name.as_str()) || expanded.unexpanded.contains(name))
+            {
                 1
             } else {
                 2

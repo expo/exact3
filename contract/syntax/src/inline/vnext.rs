@@ -3,8 +3,8 @@
 //! within small debug-thread stack budgets (`stack_depth`).
 
 use super::{
-    ascribe_use_args, calls, expand_prepared, inline_nodes, map_attr_value, rename_nodes,
-    renamed_locals, subst_expr, Ctx, Instance, Subst,
+    ascribe_use_args, calls, expand_prepared, inline_nodes, map_attr_value, map_positional,
+    rename_nodes, renamed_locals, subst_expr, Ctx, Instance, Subst,
 };
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
 use crate::{Attr, Expr, File, Node, Span, SyntaxError, TypeExpr};
@@ -65,6 +65,86 @@ pub(super) fn inline_non_compiled_body_uses(
         }
     }
     errors
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn inline_element(
+    tag: &str,
+    positional: &[Expr],
+    attrs: &[Attr],
+    children: &[Node],
+    span: Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let attrs: Vec<Attr> = attrs
+        .iter()
+        .map(|a| Attr {
+            name: a.name.clone(),
+            value: map_attr_value(a, |e| subst_expr(e, subst)),
+            span: a.span,
+            written: a.written,
+        })
+        .collect();
+    let has = |name: &str| attrs.iter().any(|a| a.name == name);
+    // A literal through the type ascriptions typed expansion
+    // puts on a prop's argument (`expand_typed`), so both
+    // expansions make the same arm.
+    fn literal(mut e: &Expr) -> &Expr {
+        while let Expr::Typed(inner, _, _) = e {
+            e = inner;
+        }
+        e
+    }
+    // A virtualized list that is a panel waits whole
+    // (`exact_runner::instance::panel_sites`); its one `for`
+    // already owns its rows' state, and must stay its one child.
+    let panel = ctx.tabs
+        && !children.is_empty()
+        && attrs.iter().any(|a| {
+            a.name == "role" && matches!(literal(&a.value), Expr::Str(r, _) if r == "tabpanel")
+        })
+        && attrs
+            .iter()
+            .all(|a| a.name != "virtualized" || matches!(literal(&a.value), Expr::Bool(false, _)));
+    let tabs = ctx.tabs;
+    if has("navigationKey") {
+        ctx.tabs = has("navigationBack");
+    }
+    // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
+    // when its tab is first selected: they are one arm, which
+    // owns the state of the children used in it, as an `if`'s
+    // arm does, so that state starts when the tab is built.
+    let children = if panel {
+        let tag = ctx.tag();
+        let then = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(children, subst, ctx));
+        then.map(|then| {
+            vec![Node::When {
+                tag,
+                cond: Expr::Bool(true, span),
+                then,
+                otherwise: Vec::new(),
+                span,
+            }]
+        })
+    } else {
+        inline_nodes(children, subst, ctx)
+    };
+    ctx.tabs = tabs;
+    out.push(Node::Element {
+        tag: tag.to_owned(),
+        positional: positional
+            .iter()
+            .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
+            .collect(),
+        attrs,
+        children: children?,
+        span,
+        instance: ctx.instance,
+    });
+    Ok(())
 }
 
 #[inline(never)]

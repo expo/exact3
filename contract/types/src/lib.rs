@@ -24,6 +24,7 @@ pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
 mod checks;
+mod closed;
 mod collections;
 pub use collections::collection_count_error;
 mod component;
@@ -1289,7 +1290,7 @@ pub fn check_declarations(
 /// Check a file: shared declarations, then every component. The first
 /// refusal, as [`check_all`] orders them.
 pub fn check(file: &File, style_attr: fn(&str) -> bool) -> Result<Checked<'_>, TypeError> {
-    check_with_sites(file, (false, true), style_attr, None)
+    check_with_sites(file, (false, true, true), style_attr, None)
         .0
         .map_err(|mut all| all.swap_remove(0))
 }
@@ -1304,7 +1305,18 @@ pub fn check_all(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, (mapped, true), style_attr, strings).0
+    check_with_sites(file, (mapped, true, true), style_attr, strings).0
+}
+
+/// Like [`check_all`], forcing full syntactic expansion of all components (used by explicit
+/// inline-oracle lowering and differential checks).
+pub fn check_all_expanded(
+    file: &File,
+    mapped: bool,
+    style_attr: fn(&str) -> bool,
+    strings: Option<Arc<strings::Strings>>,
+) -> Result<Checked<'_>, Vec<TypeError>> {
+    check_with_sites(file, (mapped, true, false), style_attr, strings).0
 }
 
 /// Like [`check_all`], also returning the typed [`HoleInfo`] map collected directly by the
@@ -1318,7 +1330,7 @@ pub fn check_all_with_holes(
     Result<Checked<'_>, Vec<TypeError>>,
     BTreeMap<Span, HoleInfo>,
 ) {
-    check_with_sites(file, (mapped, true), style_attr, strings)
+    check_with_sites(file, (mapped, true, true), style_attr, strings)
 }
 
 /// Check with declaration provenance and ownership identities, omitting caller spans.
@@ -1327,12 +1339,12 @@ pub fn check_all_for_verification(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, (true, false), style_attr, strings).0
+    check_with_sites(file, (true, false, false), style_attr, strings).0
 }
 
 fn check_with_sites(
     file: &File,
-    (capture_sites, capture_callers): (bool, bool),
+    (capture_sites, capture_callers, allow_unexpanded): (bool, bool, bool),
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> (
@@ -1410,7 +1422,17 @@ fn check_with_sites(
     // child's own declarations, lifted in — what lowering will lower.
     // A use that cannot be expanded is refused and left out; the rest of the
     // root is still checked, what it lacked reading as `?`.
-    let (mut expanded, refused) = if capture_callers {
+    // Classify strictly closed-interface components that can stay unexpanded during frontend
+    // checking (`LLP 1243.002` D4 / Wave 4), preventing O(2^D) slot blowup and O(U * |C|)
+    // expansion cost before lowering.
+    let unexpanded = if allow_unexpanded && sink.errors.is_empty() {
+        closed::select_unexpanded(&called, &types)
+    } else {
+        std::collections::BTreeSet::new()
+    };
+    let (mut expanded, refused) = if !unexpanded.is_empty() {
+        contract_syntax::inline::expand_checked_selective(&called, capture_callers, &unexpanded)
+    } else if capture_callers {
         contract_syntax::expand_checked(&called, capture_sites)
     } else {
         contract_syntax::inline::expand_checked_for_verification(&called)

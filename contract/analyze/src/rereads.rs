@@ -545,7 +545,42 @@ pub(super) fn check(file: &File, expanded: &Expanded) -> Vec<AnalyzeError> {
 }
 
 fn check_with(file: &File, expanded: &Expanded, #[cfg(test)] fault: Fault) -> Vec<AnalyzeError> {
-    let c = &expanded.root;
+    let mut out = check_component_rereads(
+        file,
+        &expanded.root,
+        #[cfg(test)]
+        fault,
+    );
+    // When closed-interface components stayed unexpanded during frontend checking (`LLP 1243.002`
+    // Wave 4), check each unexpanded component's own local actions directly too.
+    if !expanded.unexpanded.is_empty() {
+        let (called, _) = contract_syntax::inline::calls::expand_file(file);
+        for c in called.components.iter().skip(1) {
+            if expanded.unexpanded.contains(&c.name) && !c.actions.is_empty() {
+                for e in check_component_rereads(
+                    file,
+                    c,
+                    #[cfg(test)]
+                    fault,
+                ) {
+                    if !out
+                        .iter()
+                        .any(|x| x.span == e.span && x.related == e.related)
+                    {
+                        out.push(e);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn check_component_rereads(
+    file: &File,
+    c: &Component,
+    #[cfg(test)] fault: Fault,
+) -> Vec<AnalyzeError> {
     let candidates: Vec<_> = c
         .actions
         .iter()

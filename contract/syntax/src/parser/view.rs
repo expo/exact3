@@ -58,44 +58,20 @@ impl Parser<'_> {
     /// `if cond`, with `else if` and `else` as an action's (@ref LLP 1116.015 D1).
     #[inline(never)]
     pub(super) fn node_if(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
-        self.next();
-        let cond = self.expr()?;
-        let braced = self.at_punct("{");
+        let (cond, braced) = self.node_if_head()?;
         let then = if braced {
-            let body = self.brace_view_block()?;
-            if matches!(self.peek_kind(), TokenKind::Newline)
-                && matches!(self.peek2(), TokenKind::Ident(w) if w == "else")
-            {
-                self.next();
-            }
-            body
+            self.node_if_braced_then()?
         } else {
-            self.newline()?;
             self.required_view(span, "if")?
         };
-        let mut otherwise = Vec::new();
-        if self.at_ident("else") {
-            self.next();
-            // `else if` is an `else` whose one node is the next `if`.
-            if self.at_ident("if") || self.at_ident("when") {
-                let retired = self.at_ident("when");
-                let first = self.retired.len();
-                self.node(&mut otherwise)?;
-                if retired {
-                    self.retired[first].id = "syntax-else-keyword";
-                }
-            } else if self.at_punct("{") {
-                otherwise = self.brace_view_block()?;
-                if matches!(self.peek_kind(), TokenKind::Newline) {
-                    self.next();
-                }
-            } else {
-                self.after_else("if")?;
-                otherwise = self.required_view(span, "else")?;
+        let otherwise = if self.at_ident("else") {
+            self.node_if_else(span)?
+        } else {
+            if braced && matches!(self.peek_kind(), TokenKind::Newline) {
+                self.next();
             }
-        } else if braced && matches!(self.peek_kind(), TokenKind::Newline) {
-            self.next();
-        }
+            Vec::new()
+        };
         self.record_extent(span);
         out.push(Node::When {
             tag: 0,
@@ -105,6 +81,52 @@ impl Parser<'_> {
             span,
         });
         Ok(())
+    }
+
+    #[inline(never)]
+    fn node_if_head(&mut self) -> R<(Expr, bool)> {
+        self.next();
+        let cond = self.expr()?;
+        let braced = self.at_punct("{");
+        if !braced {
+            self.newline()?;
+        }
+        Ok((cond, braced))
+    }
+
+    #[inline(never)]
+    fn node_if_braced_then(&mut self) -> R<Vec<Node>> {
+        let body = self.brace_view_block()?;
+        if matches!(self.peek_kind(), TokenKind::Newline)
+            && matches!(self.peek2(), TokenKind::Ident(w) if w == "else")
+        {
+            self.next();
+        }
+        Ok(body)
+    }
+
+    #[inline(never)]
+    fn node_if_else(&mut self, span: Span) -> R<Vec<Node>> {
+        self.next();
+        let mut otherwise = Vec::new();
+        // `else if` is an `else` whose one node is the next `if`.
+        if self.at_ident("if") || self.at_ident("when") {
+            let retired = self.at_ident("when");
+            let first = self.retired.len();
+            self.node(&mut otherwise)?;
+            if retired {
+                self.retired[first].id = "syntax-else-keyword";
+            }
+        } else if self.at_punct("{") {
+            otherwise = self.brace_view_block()?;
+            if matches!(self.peek_kind(), TokenKind::Newline) {
+                self.next();
+            }
+        } else {
+            self.after_else("if")?;
+            otherwise = self.required_view(span, "else")?;
+        }
+        Ok(otherwise)
     }
     /// `for x in xs key=…`, or `for x, i in xs key=…` (@ref LLP 1116.015 D1).
     #[inline(never)]

@@ -162,6 +162,7 @@ pub(crate) fn check_root(
         &scope,
         types,
         file,
+        &expanded.unexpanded,
     ));
     independent
 }

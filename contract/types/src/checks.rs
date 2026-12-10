@@ -1142,6 +1142,51 @@ fn root_font_size_args(
     )
 }
 
+#[inline(never)]
+fn check_view_element(
+    tag: &str,
+    positional: &[Expr],
+    attrs: &[Attr],
+    instance: u32,
+    scope: &Scope,
+    shapes: &Shapes,
+    sink: &mut Sink,
+) {
+    for p in positional {
+        // `scroll document` and `input switch` are words, not names
+        // (LLP 1048.003 D4, LLP 1069.001 D1).
+        if !contract_syntax::is_scroll_document(tag, p)
+            && !contract_syntax::is_input_switch(tag, p)
+            && !contract_syntax::is_input_multiple(tag, p)
+        {
+            sink.keep(infer(p, scope, shapes));
+        }
+    }
+    for a in attrs {
+        if a.name == "surface" {
+            match check_surface(a, scope, shapes) {
+                Ok(checked) => sink.surface_arguments(instance, a.span, checked),
+                Err(error) => sink.push(error),
+            }
+        } else {
+            sink.keep_unit(check_attr(a, scope, shapes));
+        }
+    }
+}
+
+#[inline(never)]
+fn check_view_cond(cond: &Expr, scope: &Scope, shapes: &Shapes, sink: &mut Sink) {
+    match infer(cond, scope, shapes) {
+        Ok(Ty::Bool) => {}
+        Ok(_) => sink.push(TypeError {
+            id: "type-condition",
+            message: "`if` needs a bool".into(),
+            span: cond.span(),
+        }),
+        Err(e) => sink.push(e),
+    }
+}
+
 /// Check a view, recording each attribute's refusal and moving on. A
 /// region whose subject does not type has no scope for its body, which is
 /// then left to the next run.
@@ -1157,26 +1202,7 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 instance,
                 ..
             } => {
-                for p in positional {
-                    // `scroll document` and `input switch` are words, not names
-                    // (LLP 1048.003 D4, LLP 1069.001 D1).
-                    if !contract_syntax::is_scroll_document(tag, p)
-                        && !contract_syntax::is_input_switch(tag, p)
-                        && !contract_syntax::is_input_multiple(tag, p)
-                    {
-                        sink.keep(infer(p, scope, shapes));
-                    }
-                }
-                for a in attrs {
-                    if a.name == "surface" {
-                        match check_surface(a, scope, shapes) {
-                            Ok(checked) => sink.surface_arguments(*instance, a.span, checked),
-                            Err(error) => sink.push(error),
-                        }
-                    } else {
-                        sink.keep_unit(check_attr(a, scope, shapes));
-                    }
-                }
+                check_view_element(tag, positional, attrs, *instance, scope, shapes, sink);
                 check_view(children, scope, shapes, sink);
             }
             Node::Use { args, children, .. } => {
@@ -1191,15 +1217,7 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 otherwise,
                 ..
             } => {
-                match infer(cond, scope, shapes) {
-                    Ok(Ty::Bool) => {}
-                    Ok(_) => sink.push(TypeError {
-                        id: "type-condition",
-                        message: "`if` needs a bool".into(),
-                        span: cond.span(),
-                    }),
-                    Err(e) => sink.push(e),
-                }
+                check_view_cond(cond, scope, shapes, sink);
                 check_view(then, scope, shapes, sink);
                 check_view(otherwise, scope, shapes, sink);
             }

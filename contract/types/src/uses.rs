@@ -187,153 +187,211 @@ fn walk_use(
     actions: bool,
     sink: &mut Sink,
 ) -> Result<(), TypeError> {
-    {
-        match n {
-            Node::Use {
-                name,
-                args,
-                children,
-                span,
-            } => {
-                walk_uses(children, scope, types, file, index, actions, sink);
-                let Some(&target) = index.get(name.as_str()) else {
-                    return err(
-                        "type-unknown-component",
-                        file.unknown_component_message(name),
-                        *span,
-                    );
-                };
-                let target_c = &file.components[target];
-                let target_t = &types.components[target];
-                for (i, p) in target_c.props.iter().enumerate() {
-                    let Some(arg) = args.iter().find(|a| a.name == p.name) else {
-                        // A prop with a vNext default value may be omitted at the call site.
-                        if file.prop_default(&target_c.name, &p.name).is_some() {
-                            continue;
-                        }
-                        // At a use the root expands, a missing prop is expansion's refusal.
-                        if !actions {
-                            continue;
-                        }
-                        return err(
-                            "type-missing-prop",
-                            target_c.missing_props_message(args),
-                            *span,
-                        );
-                    };
-                    if matches!(target_t.props[i], Ty::Action(_)) {
-                        if !actions {
-                            continue;
-                        }
-                        check_action_binding(
-                            &p.name,
-                            &arg.value,
-                            arg.span,
-                            computed_action(&arg.value, scope, types, file),
-                            false,
-                        )?;
-                    }
-                    let t = infer(&arg.value, scope, &types.shapes)?;
-                    if !checks::accepts_expr(
-                        &target_t.props[i],
-                        &arg.value,
-                        &t,
-                        scope,
-                        &types.shapes,
-                    ) {
-                        return err(
-                            "type-prop",
-                            format!(
-                                "`{}` expects `{}`, given `{t}`{}",
-                                p.name,
-                                target_t.props[i],
-                                super::enums::rejection(&target_t.props[i], &arg.value)
-                            ),
-                            arg.span,
-                        );
-                    }
-                }
-                for a in args {
-                    if !target_c.props.iter().any(|p| p.name == a.name) {
-                        return Err(checks::unknown_props(target_c, args, a.span));
-                    }
-                }
-            }
-            Node::Element { children, .. } => {
-                walk_uses(children, scope, types, file, index, actions, sink)
-            }
-            Node::Children { .. } => {}
-            Node::When {
-                then, otherwise, ..
-            } => {
-                walk_uses(then, scope, types, file, index, actions, sink);
-                walk_uses(otherwise, scope, types, file, index, actions, sink);
-            }
-            Node::Each {
-                var,
-                index: each_idx,
-                list,
-                body,
-                ..
-            } => {
-                let lt = infer(list, scope, &types.shapes)?;
-                let (Ty::List(item) | Ty::BoundedList(item, _)) = lt else {
-                    return err(
-                        "type-each-list",
-                        format!("`for` needs a list, given `{lt}`"),
-                        list.span(),
-                    );
-                };
-                let mut inner = scope.clone();
-                inner.push_each(var, each_idx.as_deref(), *item);
-                walk_uses(body, &inner, types, file, index, actions, sink);
-            }
-            Node::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                let st = infer(subject, scope, &types.shapes)?;
-                let Ty::Option(item) = st else {
-                    return err(
-                        "type-match-subject",
-                        format!("`match` needs an option, given `{st}`"),
-                        subject.span(),
-                    );
-                };
-                let mut inner = scope.clone();
-                inner.push_region(Some((some.0.clone(), Ref::Bound(0), *item)));
-                walk_uses(&some.1, &inner, types, file, index, actions, sink);
-                let mut none_scope = scope.clone();
-                none_scope.push_region(None);
-                walk_uses(none, &none_scope, types, file, index, actions, sink);
-            }
-            Node::MatchArms {
-                subject,
-                outcome,
-                arms,
-                ..
-            } => walk_uses_match_arms(
-                subject,
-                outcome.as_deref(),
-                arms,
-                scope,
-                types,
-                file,
-                index,
-                actions,
-                sink,
-            )?,
-            Node::Let {
-                name, value, body, ..
-            } => walk_uses_let(name, value, body, scope, types, file, index, actions, sink),
-            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-                walk_uses(body, scope, types, file, index, actions, sink);
-            }
-            Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
+    match n {
+        Node::Use {
+            name,
+            args,
+            children,
+            span,
+        } => walk_use_node(
+            name, args, children, *span, scope, types, file, index, actions, sink,
+        ),
+        Node::Element { children, .. } => {
+            walk_uses(children, scope, types, file, index, actions, sink);
+            Ok(())
+        }
+        Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => Ok(()),
+        Node::When {
+            then, otherwise, ..
+        } => {
+            walk_uses(then, scope, types, file, index, actions, sink);
+            walk_uses(otherwise, scope, types, file, index, actions, sink);
+            Ok(())
+        }
+        Node::Each {
+            var,
+            index: each_idx,
+            list,
+            body,
+            ..
+        } => walk_uses_each(
+            var,
+            each_idx.as_deref(),
+            list,
+            body,
+            scope,
+            types,
+            file,
+            index,
+            actions,
+            sink,
+        ),
+        Node::Match {
+            subject,
+            some,
+            none,
+            ..
+        } => walk_uses_match(
+            subject, some, none, scope, types, file, index, actions, sink,
+        ),
+        Node::MatchArms {
+            subject,
+            outcome,
+            arms,
+            ..
+        } => walk_uses_match_arms(
+            subject,
+            outcome.as_deref(),
+            arms,
+            scope,
+            types,
+            file,
+            index,
+            actions,
+            sink,
+        ),
+        Node::Let {
+            name, value, body, ..
+        } => {
+            walk_uses_let(name, value, body, scope, types, file, index, actions, sink);
+            Ok(())
+        }
+        Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+            walk_uses(body, scope, types, file, index, actions, sink);
+            Ok(())
         }
     }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn walk_use_node(
+    name: &str,
+    args: &[contract_syntax::Attr],
+    children: &[Node],
+    span: Span,
+    scope: &Scope,
+    types: &Types,
+    file: &File,
+    index: &HashMap<&str, usize>,
+    actions: bool,
+    sink: &mut Sink,
+) -> Result<(), TypeError> {
+    walk_uses(children, scope, types, file, index, actions, sink);
+    let Some(&target) = index.get(name) else {
+        return err(
+            "type-unknown-component",
+            file.unknown_component_message(name),
+            span,
+        );
+    };
+    let target_c = &file.components[target];
+    let target_t = &types.components[target];
+    for (i, p) in target_c.props.iter().enumerate() {
+        let Some(arg) = args.iter().find(|a| a.name == p.name) else {
+            // A prop with a vNext default value may be omitted at the call site.
+            if file.prop_default(&target_c.name, &p.name).is_some() {
+                continue;
+            }
+            // At a use the root expands, a missing prop is expansion's refusal.
+            if !actions {
+                continue;
+            }
+            return err(
+                "type-missing-prop",
+                target_c.missing_props_message(args),
+                span,
+            );
+        };
+        if matches!(target_t.props[i], Ty::Action(_)) {
+            if !actions {
+                continue;
+            }
+            check_action_binding(
+                &p.name,
+                &arg.value,
+                arg.span,
+                computed_action(&arg.value, scope, types, file),
+                false,
+            )?;
+        }
+        let t = infer(&arg.value, scope, &types.shapes)?;
+        if !checks::accepts_expr(&target_t.props[i], &arg.value, &t, scope, &types.shapes) {
+            return err(
+                "type-prop",
+                format!(
+                    "`{}` expects `{}`, given `{t}`{}",
+                    p.name,
+                    target_t.props[i],
+                    super::enums::rejection(&target_t.props[i], &arg.value)
+                ),
+                arg.span,
+            );
+        }
+    }
+    for a in args {
+        if !target_c.props.iter().any(|p| p.name == a.name) {
+            return Err(checks::unknown_props(target_c, args, a.span));
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn walk_uses_each(
+    var: &str,
+    each_idx: Option<&str>,
+    list: &Expr,
+    body: &[Node],
+    scope: &Scope,
+    types: &Types,
+    file: &File,
+    index: &HashMap<&str, usize>,
+    actions: bool,
+    sink: &mut Sink,
+) -> Result<(), TypeError> {
+    let lt = infer(list, scope, &types.shapes)?;
+    let (Ty::List(item) | Ty::BoundedList(item, _)) = lt else {
+        return err(
+            "type-each-list",
+            format!("`for` needs a list, given `{lt}`"),
+            list.span(),
+        );
+    };
+    let mut inner = scope.clone();
+    inner.push_each(var, each_idx, *item);
+    walk_uses(body, &inner, types, file, index, actions, sink);
+    Ok(())
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn walk_uses_match(
+    subject: &Expr,
+    some: &(String, Vec<Node>),
+    none: &[Node],
+    scope: &Scope,
+    types: &Types,
+    file: &File,
+    index: &HashMap<&str, usize>,
+    actions: bool,
+    sink: &mut Sink,
+) -> Result<(), TypeError> {
+    let st = infer(subject, scope, &types.shapes)?;
+    let Ty::Option(item) = st else {
+        return err(
+            "type-match-subject",
+            format!("`match` needs an option, given `{st}`"),
+            subject.span(),
+        );
+    };
+    let mut inner = scope.clone();
+    inner.push_region(Some((some.0.clone(), Ref::Bound(0), *item)));
+    walk_uses(&some.1, &inner, types, file, index, actions, sink);
+    let mut none_scope = scope.clone();
+    none_scope.push_region(None);
+    walk_uses(none, &none_scope, types, file, index, actions, sink);
     Ok(())
 }
 

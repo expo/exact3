@@ -323,3 +323,118 @@ fn composed_stateful_uses_scale_linearly_curve_b2() {
         "8x composed uses took {ratio:.2}x CPU time ({small:?} -> {large:?}), exceeding 9.2x linear ceiling"
     );
 }
+
+/// Curve D (`LLP 1243.002` D4 / Wave 4): binary-branch `slot` wrappers nested `depth` levels
+/// deep (2^depth virtual leaf sites under full expansion!). With unexpanded closed-interface
+/// frontend checking in `contract/types`, depth-16 (65,536 virtual leaves!) compiles in
+/// milliseconds and stays strictly O(depth) in both time and `.plan` bytes.
+fn curve_d_slot_tree(depth: usize) -> String {
+    let mut s =
+        String::from("component App\n  view\n    column\n      W0()\n        text \"leaf\"\n\n");
+    for level in 0..depth {
+        s.push_str(&format!("component W{level}\n  slot\n  view\n    column\n"));
+        if level + 1 < depth {
+            s.push_str(&format!(
+                "      W{}()\n        children\n      W{}()\n        children\n\n",
+                level + 1,
+                level + 1
+            ));
+        } else {
+            s.push_str("      row\n        children\n      row\n        children\n\n");
+        }
+    }
+    s
+}
+
+#[test]
+fn unexpanded_closed_interface_checking_defeats_exponential_slot_blowup_curve_d() {
+    // Depth 16 = 2^16 = 65,536 virtual leaves under naive syntactic expansion (which would
+    // either blow up memory/time or trip expansion limits). With Wave 4 unexpanded frontend
+    // checking, both `contract_types::check` and full `contract::compile` stay O(depth).
+    let src16 = curve_d_slot_tree(16);
+    let file16 = contract_syntax::parse(&src16).unwrap();
+    let t0 = cpu();
+    let checked = contract_types::check(&file16, contract_lower::tags::style)
+        .expect("Curve D depth-16 must typecheck unexpanded");
+    let type_time = cpu() - t0;
+    assert_eq!(
+        checked.expanded.unexpanded.len(),
+        16,
+        "all 16 closed slot wrappers must stay unexpanded during typecheck: {:?}",
+        checked.expanded.unexpanded
+    );
+    let t1 = cpu();
+    let plan = contract::compile(&src16).expect("Curve D depth-16 must compile to Frames plan");
+    let compile_time = cpu() - t1;
+    let bytes = plan.encode().len();
+    eprintln!(
+        "Curve D depth-16 (2^16=65536 virtual leaves): typecheck={type_time:?}, full compile={compile_time:?}, plan={bytes} B (defs={}, uses={}, slots={})",
+        plan.component_defs.len(),
+        plan.component_uses.len(),
+        plan.component_slots.len()
+    );
+    assert_eq!(plan.component_defs.len(), 16);
+    assert!(
+        plan.uses_frames_format(),
+        "Curve D depth-16 must use FRAMES_FORMAT_DIGEST"
+    );
+    assert!(
+        bytes < 10 * 1024,
+        "Curve D depth-16 plan must stay < 10 KB (linear in depth, not 2^16), got {bytes} B"
+    );
+    assert!(
+        compile_time < Duration::from_secs(2),
+        "Curve D depth-16 compile must stay well under 2s, took {compile_time:?}"
+    );
+
+    // W1 negative/soundness checks on unexpanded closed components:
+    // 1. A bad prop type at a use site is still caught and reported.
+    let bad_prop = "component App\n  view\n    column\n      W0(n=\"oops\")\n        text \"x\"\ncomponent W0\n  props\n    n: number\n  slot\n  view\n    column\n      row\n        children\n      row\n        children\n";
+    let err = contract::compile(bad_prop).expect_err("mistyped prop on unexpanded use must refuse");
+    assert_eq!(err.id, "type-prop", "{err}");
+
+    // 2. A read-after-write inside an unexpanded closed component's local action is still refused.
+    let mut bad_raw = String::from("component App\n  view\n    column\n");
+    for i in 0..16 {
+        bad_raw.push_str(&format!("      BadCard(id=\"c{i}\")\n"));
+    }
+    bad_raw.push_str(
+        "component BadCard\n  props\n    id: string\n  state x = 0\n  action bump\n    x = 1\n    x = x + 1\n  view\n    button \"go\" press=bump appearance=\"none\" testId=id\n      text `${x}`\n",
+    );
+    let err = contract::compile(&bad_raw)
+        .expect_err("read-after-write inside unexpanded closed component must still refuse");
+    assert_eq!(err.id, "analyze-read-after-assign", "{err}");
+
+    // 3. A bad `provide` inside a slot fill of an unexpanded closed wrapper is still refused.
+    let bad_provide = "component App\n  provide\n    tok = 42\n  view\n    column\n      W0()\n        Need()\ncomponent W0\n  slot\n  view\n    column\n      row\n        children\n      row\n        children\ncomponent Need\n  inject\n    tok: string\n  view\n    text tok\n";
+    let err = contract::compile(bad_provide)
+        .expect_err("bad provide reaching an inject inside an unexpanded slot fill must refuse");
+    assert_eq!(err.id, "type-provide", "{err}");
+
+    // 4. Verify a massive 4,000-use stateful closed-interface app stays linear & fast.
+    let src_big = composed_b2(4000);
+    let file_big = contract_syntax::parse(&src_big).unwrap();
+    let t_big = cpu();
+    let checked_big = contract_types::check(&file_big, contract_lower::tags::style)
+        .expect("4,000-use composed app must typecheck unexpanded");
+    let big_type_time = cpu() - t_big;
+    assert!(
+        checked_big.expanded.unexpanded.contains("ProductRow"),
+        "ProductRow must stay unexpanded during frontend check on 4,000-use app"
+    );
+    let t_big_compile = cpu();
+    let plan_big = contract::compile(&src_big).expect("4,000-use composed app compiles");
+    let big_compile_time = cpu() - t_big_compile;
+    eprintln!(
+        "Curve B2 4,000 uses (unexpanded frontend): typecheck={big_type_time:?}, full compile={big_compile_time:?}, plan={} B (defs={}, uses={})",
+        plan_big.encode().len(),
+        plan_big.component_defs.len(),
+        plan_big.component_uses.len()
+    );
+    assert_eq!(plan_big.component_defs.len(), 1);
+    assert_eq!(plan_big.component_uses.len(), 4000);
+    assert!(
+        big_type_time < Duration::from_secs(2),
+        "4,000-use unexpanded typecheck took {big_type_time:?}"
+    );
+}
