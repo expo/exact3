@@ -9,7 +9,10 @@
 //! hides and makes inert (`navigation.project`), so a covered route's title
 //! is never the page's.
 
-use exact_kernel::{Kernel, NodeType, PropId, PropList, PropValue, ViewId};
+use exact_kernel_style::{NodeType, PropId, PropList, PropValue};
+
+/// A node id in the tree walked by [`head_of`] and [`inactive_of`].
+pub type ViewId = u32;
 
 /// The active head's fields; `None` where no active head sets one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,136 +61,96 @@ const FIELDS: [PropId; 5] = [
 /// A node as the head's walk reads it: its type, props and children.
 pub type HeadNode<'a> = (NodeType, &'a PropList, Children<'a>);
 
-#[derive(Clone, Copy)]
-pub struct Children<'a> {
-    ids: &'a [u32],
-    arena: Option<&'a exact_kernel::arena::NodeArena>,
+/// A node's ordered child ids.
+#[derive(Clone)]
+pub enum Children<'a> {
+    /// Direct slice of child ids.
+    Slice(&'a [ViewId]),
+    /// Owned list of child ids (e.g. mapped through an arena).
+    Owned(Vec<ViewId>),
 }
 
 impl<'a> Children<'a> {
     pub fn ids(ids: &'a [ViewId]) -> Self {
-        Self { ids, arena: None }
+        Self::Slice(ids)
     }
 
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = ViewId> + 'a {
-        let arena = self.arena;
-        self.ids
-            .iter()
-            .map(move |&id| arena.map_or(id, |a| a.local_id(id)))
+    pub fn owned(ids: Vec<ViewId>) -> Self {
+        Self::Owned(ids)
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = ViewId> + '_ {
+        let slice: &[ViewId] = match self {
+            Self::Slice(s) => s,
+            Self::Owned(v) => v.as_slice(),
+        };
+        slice.iter().copied()
     }
 }
 
-pub fn kernel_node(kernel: &Kernel, id: ViewId) -> Option<HeadNode<'_>> {
-    let node = kernel.node(id)?;
-    let arena = kernel.arena();
-    let slot = arena.key_of(id)?.index;
-    Some((
-        node.node_type,
-        node.props,
-        Children {
-            ids: arena.children(slot),
-            arena: Some(arena),
-        },
-    ))
+/// Whether `id` lies under a route its navigation root has not selected,
+/// given tree accessors (`node`, `parent_of`, `host_block_size`).
+/// `host_block_size(id)` returns `Some((width_is_known, height_is_known))` when
+/// the host has placed a block on `id`, or `None` otherwise.
+pub fn inactive_of<'a>(
+    id: ViewId,
+    node: impl Fn(ViewId) -> Option<HeadNode<'a>>,
+    parent_of: impl Fn(ViewId) -> Option<ViewId>,
+    host_block_definite: impl Fn(ViewId) -> Option<bool>,
+) -> bool {
+    inactive_with(id, false, &node, &parent_of, &host_block_definite)
 }
 
-/// Active head of `kernel` under `roots`.
-pub fn head_of_kernel(kernel: &Kernel, roots: Vec<ViewId>) -> Head {
-    head_of(roots, |id| kernel_node(kernel, id))
-}
-
-/// Navigation selection is computed once for a whole tree read, then inherited
-/// down each route. A sheet covers an inactive page without hiding it.
-pub fn activity(
-    kernel: &Kernel,
-    roots: &[ViewId],
-) -> std::collections::HashMap<ViewId, (bool, bool)> {
-    let node = |id| kernel_node(kernel, id);
-    let mut inactive = std::collections::HashSet::new();
-    let mut hidden = std::collections::HashSet::new();
-    let mut result = std::collections::HashMap::new();
-    let mut stack: Vec<_> = roots.iter().map(|&id| (id, false, false)).collect();
-    while let Some((id, was_inactive, was_hidden)) = stack.pop() {
-        let Some(at) = node(id) else { continue };
-        let flags = (
-            was_inactive || inactive.contains(&id),
-            was_hidden || hidden.contains(&id),
-        );
-        result.insert(id, flags);
-        if at.1.str(PropId::NavigationBack).is_some() {
-            let covered: std::collections::HashSet<_> =
-                under_a_sheet(kernel, &node, &at).into_iter().collect();
-            for route in unselected(&node, &at) {
-                if !beside_a_pane(kernel, &at, route) {
-                    inactive.insert(route);
-                    if !covered.contains(&route) {
-                        hidden.insert(route);
-                    }
-                }
-            }
-        }
-        stack.extend(at.2.iter().map(|child| (child, flags.0, flags.1)));
-    }
-    result
-}
-
-/// Whether `id` lies under a route its navigation root has not selected.
-pub fn inactive(kernel: &Kernel, id: ViewId) -> bool {
-    inactive_with(kernel, id, false)
-}
-
-/// Whether `id` lies under a route every host hides: [`inactive`], less the
-/// routes a modal sheet covers, which stay shown beneath the sheet.
-pub fn hidden_route(kernel: &Kernel, id: ViewId) -> bool {
-    inactive_with(kernel, id, true)
-}
-
-fn inactive_with(kernel: &Kernel, id: ViewId, covered_shows: bool) -> bool {
-    let node = |id: ViewId| kernel_node(kernel, id);
+fn inactive_with<'a>(
+    id: ViewId,
+    covered_shows: bool,
+    node: &impl Fn(ViewId) -> Option<HeadNode<'a>>,
+    parent_of: &impl Fn(ViewId) -> Option<ViewId>,
+    host_block_definite: &impl Fn(ViewId) -> Option<bool>,
+) -> bool {
     let mut path = vec![id];
-    let mut parent = kernel.node(id).and_then(|node| node.parent);
-    while let Some(at) = parent.and_then(|id| kernel.node(id)) {
-        if let Some(n) = node(at.id) {
-            let off = unselected(&node, &n);
+    let mut parent = parent_of(id);
+    while let Some(at_id) = parent {
+        if let Some(n) = node(at_id) {
+            let off = unselected(node, &n);
             if let Some(route) = off.iter().find(|off| path.contains(off)) {
-                let shown = covered_shows && under_a_sheet(kernel, &node, &n).contains(route);
-                if !shown && !beside_a_pane(kernel, &n, *route) {
+                let shown =
+                    covered_shows && under_a_sheet(node, host_block_definite, &n).contains(route);
+                if !shown && !beside_a_pane(node, parent_of, host_block_definite, &n, *route) {
                     return true;
                 }
             }
         }
-        path.push(at.id);
-        parent = at.parent;
+        path.push(at_id);
+        parent = parent_of(at_id);
     }
     false
 }
 
-fn beside_a_pane(kernel: &Kernel, root: &HeadNode<'_>, route: ViewId) -> bool {
-    use exact_kernel::BlockAxis;
+fn beside_a_pane<'a>(
+    node: &impl Fn(ViewId) -> Option<HeadNode<'a>>,
+    parent_of: &impl Fn(ViewId) -> Option<ViewId>,
+    host_block_definite: &impl Fn(ViewId) -> Option<bool>,
+    root: &HeadNode<'_>,
+    route: ViewId,
+) -> bool {
     let Some(key) = root.1.str(PropId::NavigationKey) else {
         return false;
     };
-    let key_of = |id: ViewId| {
-        kernel
-            .node(id)
-            .and_then(|n| n.props.str(PropId::NavigationKey))
-    };
-    let Some(parent) = kernel
-        .node(route)
-        .and_then(|n| n.parent)
-        .and_then(|p| kernel.node(p))
-    else {
+    let key_of = |id: ViewId| node(id).and_then(|(_, p, _)| p.str(PropId::NavigationKey));
+    let Some(parent_id) = parent_of(route) else {
         return false;
     };
-    let mut stack = parent
-        .child_nodes()
-        .filter(|n| n.props.str(PropId::NavigationKey).is_some());
-    stack.next().is_some_and(|n| n.id == route)
-        && kernel.host_block(route).is_none()
+    let Some((_, _, kids)) = node(parent_id) else {
+        return false;
+    };
+    let mut stack = kids.iter().filter(|id| key_of(*id).is_some());
+    stack.next() == Some(route)
+        && host_block_definite(route).is_none()
         && stack
-            .find(|n| key_of(n.id) == Some(key))
-            .and_then(|selected| kernel.host_block(selected.id))
-            .is_some_and(|b| matches!((b.width, b.height), (BlockAxis::Is(_), BlockAxis::Is(_))))
+            .find(|id| key_of(*id) == Some(key))
+            .and_then(host_block_definite)
+            .is_some_and(|both| both)
 }
 
 /// The active head of the tree under `roots`, as `node` reads it.
@@ -283,11 +246,10 @@ fn unselected<'a>(
 }
 
 fn under_a_sheet<'a>(
-    kernel: &Kernel,
     node: &impl Fn(ViewId) -> Option<HeadNode<'a>>,
+    host_block_definite: &impl Fn(ViewId) -> Option<bool>,
     at: &HeadNode<'a>,
 ) -> Vec<ViewId> {
-    use exact_kernel::BlockAxis;
     let Some(key) =
         at.1.str(PropId::NavigationBack)
             .and(at.1.str(PropId::NavigationKey))
@@ -324,10 +286,8 @@ fn under_a_sheet<'a>(
                     .is_some_and(|(_, p, _)| p.str(PropId::NavigationPresentation) == Some("modal"))
             };
             let page = (0..top).rev().find(|i| !sheet(rs[*i])).unwrap_or(0);
-            let pane = kernel.host_block(rs[page]).is_some_and(|b| {
-                matches!((b.width, b.height), (BlockAxis::Is(_), BlockAxis::Is(_)))
-            });
-            let list = (page > 0 && pane && kernel.host_block(rs[0]).is_none()).then_some(rs[0]);
+            let pane = host_block_definite(rs[page]).is_some_and(|both| both);
+            let list = (page > 0 && pane && host_block_definite(rs[0]).is_none()).then_some(rs[0]);
             Some(rs[page..top].iter().copied().chain(list).collect())
         })
         .unwrap_or_default()
@@ -348,7 +308,7 @@ pub fn tab_panels<'a>(
         let role = props.str(PropId::AccessibilityRole);
         match role {
             Some("tabpanel") => panels.push((id, props.str(PropId::Id))),
-            Some("tablist") => lists.push(kids),
+            Some("tablist") => lists.push(kids.clone()),
             _ => {}
         }
         if props.str(PropId::NavigationKey).is_none() {

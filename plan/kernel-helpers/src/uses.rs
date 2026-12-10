@@ -10,7 +10,7 @@
 //! A binding whose value the plan computes counts as a use of whatever it
 //! might select, so the set is never smaller than what a run can reach.
 
-use exact_kernel::{PropId, StyleId};
+use exact_kernel_style::{PropId, StyleId};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, Stdlib, StrId};
 use std::fmt;
 
@@ -580,7 +580,7 @@ fn shows_media_picker(plan: &Plan) -> bool {
 /// 1047 D1's loaded tier; Apple's `libexact_svg.dylib`) opens it off the
 /// main thread at boot when this holds, and never for a plan without one.
 pub fn svg_islands(plan: &Plan) -> bool {
-    use exact_kernel::NodeType;
+    use exact_kernel_style::NodeType;
     svg_filters(plan)
         || plan
             .nodes
@@ -594,7 +594,7 @@ pub fn svg_islands(plan: &Plan) -> bool {
 /// boot when this holds: they compile on first use, and the first picture
 /// is drawn in the commit that shows it.
 pub fn svg_filters(plan: &Plan) -> bool {
-    use exact_kernel::NodeType;
+    use exact_kernel_style::NodeType;
     plan.nodes
         .iter()
         .any(|node| match NodeType::from_wire(node.node_type) {
@@ -824,10 +824,10 @@ mod grant_tests {
 
     #[test]
     fn kept_surfaces_link_storage_without_a_data_reader() {
-        use exact_plan::{TypeKind, asm::Asm, builder::PlanBuilder};
+        use exact_plan::{asm::Asm, builder::PlanBuilder, TypeKind};
 
         for keep in [false, true] {
-            let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+            let mut builder = PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, 1);
             let number = builder.primitive(TypeKind::Number);
             let hud = builder.record("Hud", &[("count", number)]);
             let world = builder.str("world");
@@ -840,7 +840,7 @@ mod grant_tests {
                 builder.set_resource_keep(resource);
             }
             builder.node(
-                exact_kernel::NodeType::View as u8,
+                exact_kernel_style::NodeType::View as u8,
                 None,
                 None,
                 0,
@@ -869,15 +869,11 @@ mod grant_tests {
         assert!(sql.has(Capability::Sqlite));
         assert_eq!(sql.beyond(fetch).to_string(), "sqlite");
         assert_eq!(Uses::NONE.with_grants(""), Uses::NONE);
-        assert!(
-            Uses::NONE
-                .with_grants("auth.session https://example.test")
-                .has(Capability::AuthSession)
-        );
-        assert!(
-            !Uses::NONE
-                .with_grants("auth.callback app:/oauth")
-                .has(Capability::AuthSession)
-        );
+        assert!(Uses::NONE
+            .with_grants("auth.session https://example.test")
+            .has(Capability::AuthSession));
+        assert!(!Uses::NONE
+            .with_grants("auth.callback app:/oauth")
+            .has(Capability::AuthSession));
     }
 }

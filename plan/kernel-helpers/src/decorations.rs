@@ -2,10 +2,10 @@
 //! The kernel owns range reconciliation; this module only reads and writes
 //! the named JSON fields the hosts receive, and the declaration table.
 
-use exact_kernel::text::decorations::{Decorations, Range, Span};
-use exact_kernel::{StyleId, StyleProps, StyleValue};
+use exact_kernel_style::decorations::{Decorations, Range, Span};
+use exact_kernel_style::{StyleId, StyleProps, StyleValue};
 use exact_plan::Value;
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 
 /// The `decoration` declarations visible to one field, decoded with the
@@ -199,13 +199,14 @@ pub fn atom_faces(value: &Value) -> Result<String, String> {
 /// reads a text, with whatever theme is bound: `None` when empty, so its
 /// kind's paint stands, or when it is no colour. A host reads the wire's
 /// text the runner wrote (`bridge::atom_face_paint`).
-pub fn face_color(text: &str) -> Option<exact_kernel::ColorValue> {
+pub fn face_color(text: &str) -> Option<exact_kernel_style::ColorValue> {
     let text = text.trim();
     if text.is_empty() {
         return None;
     }
-    exact_kernel::ColorValue::parse_light_dark(text)
-        .or_else(|| exact_kernel::Color::parse(text).map(exact_kernel::ColorValue::Fixed))
+    exact_kernel_style::ColorValue::parse_light_dark(text).or_else(|| {
+        exact_kernel_style::Color::parse(text).map(exact_kernel_style::ColorValue::Fixed)
+    })
 }
 
 #[cfg(test)]
@@ -223,7 +224,7 @@ mod tests {
         assert!(style.mask.has(StyleId::TextColor));
         assert_eq!(
             style.text_decoration_line,
-            exact_kernel::TextDecorationLine::Underline
+            exact_kernel_style::TextDecorationLine::Underline
         );
         assert!(!style.mask.has(StyleId::BackgroundColor));
         assert!(table.get("unknown").is_none());
@@ -233,7 +234,7 @@ mod tests {
 
     #[test]
     fn a_faces_paint_is_a_colour_or_none() {
-        use exact_kernel::{Color, ColorValue};
+        use exact_kernel_style::{Color, ColorValue};
         assert_eq!(
             face_color(" light-dark(#d52c36, #ff6762) "),
             Some(ColorValue::LightDark(

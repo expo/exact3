@@ -7,7 +7,7 @@ pub(super) fn presentation<'a>(name: &str, value: &'a str, weight: u16) -> Cow<'
         "font-weight" => match value.to_ascii_lowercase().as_str() {
             "normal" => Some(400),
             "bold" => Some(700),
-            relative => exact_kernel::svg::scene::relative_font_weight(relative, weight),
+            relative => relative_font_weight(relative, weight),
         }
         .map(|n| n.to_string()),
         "font-style" if value.eq_ignore_ascii_case("oblique") => Some("italic".into()),
@@ -20,6 +20,23 @@ pub(super) fn presentation<'a>(name: &str, value: &'a str, weight: u16) -> Cow<'
         _ => None,
     };
     converted.map_or(Cow::Borrowed(value), Cow::Owned)
+}
+
+/// CSS Fonts 4 §2.2.1: a relative weight against the parent's computed weight.
+fn relative_font_weight(keyword: &str, inherited: u16) -> Option<u16> {
+    match keyword {
+        "bolder" => Some(match inherited {
+            0..350 => 400,
+            350..550 => 700,
+            _ => inherited.max(900),
+        }),
+        "lighter" => Some(match inherited {
+            0..550 => inherited.min(100),
+            550..750 => 400,
+            _ => 700,
+        }),
+        _ => None,
+    }
 }
 
 pub(super) fn families(value: &str) -> Option<Vec<(bool, String)>> {
@@ -41,7 +58,7 @@ pub(super) fn families(value: &str) -> Option<Vec<(bool, String)>> {
             let first = p.expect_ident_cloned()?;
             let mut name = first.to_string();
             let (installed, canonical) =
-                exact_kernel::style::theme::typeface::family_members(&name).remove(0);
+                exact_kernel_style::style::theme::typeface::family_members(&name).remove(0);
             let generic = !installed;
             while !p.is_exhausted() {
                 if generic {

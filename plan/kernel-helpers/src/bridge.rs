@@ -7,7 +7,7 @@
 //! through `PropValue` by the prop's declared kind, style rows through the
 //! kernel's own generated `StyleProps::set_dynamic`. Nothing is redeclared.
 
-use exact_kernel::{PropId, PropValue, StyleId, StyleProps, StyleValue, StyleValueError};
+use exact_kernel_style::{PropId, PropValue, StyleId, StyleProps, StyleValue, StyleValueError};
 use exact_plan::Value;
 use std::collections::HashMap;
 
@@ -146,16 +146,16 @@ pub enum BridgeError {
 
 /// @ref LLP 1121 stage 14 C2 — the icon a plan `icons` row is: the ONE
 /// place a row's path leaves its `IconPathId` (its one method), handed
-/// straight to `exact_kernel::Icon::of_row`, which strips an even-odd
+/// straight to `exact_kernel_style::Icon::of_row`, which strips an even-odd
 /// icon's `evenodd:` marker into its rule. Every reader of the table calls
 /// this (a guard test holds that nothing else calls that method); `None`
 /// for a row no reader reads (a rule it doesn't know).
 pub fn icon_of<'a>(
     plan: &'a exact_plan::Plan,
     row: &exact_plan::IconsRow,
-) -> Option<exact_kernel::Icon<'a>> {
+) -> Option<exact_kernel_style::Icon<'a>> {
     let s = |id: exact_plan::StrId| plan.strings.get(id.0 as usize).unwrap_or("");
-    exact_kernel::Icon::of_row(
+    exact_kernel_style::Icon::of_row(
         s(row.sf),
         s(row.view_box),
         s(row.path.raw_for_icon()),
@@ -179,18 +179,18 @@ pub fn atom_face_paint(
     value: PropValue,
     refused: &mut Vec<String>,
 ) -> PropValue {
-    use exact_kernel::gradient::{ColorText, color_text};
+    use exact_kernel_style::gradient::{color_text, ColorText};
     let (PropId::AtomFaces, PropValue::Str(json)) = (prop, &value) else {
         return value;
     };
     let Ok(serde_json::Value::Array(mut faces)) = serde_json::from_str(json.as_str()) else {
         return value;
     };
-    let _theme =
-        (!plan.theme.is_empty()).then(|| exact_kernel::style::theme::bind(&theme_table(plan)));
+    let _theme = (!plan.theme.is_empty())
+        .then(|| exact_kernel_style::style::theme::bind(&theme_table(plan)));
     // None declared, whatever the caller's scope: a host draws a face from
     // its text alone, which names no ICC file.
-    let _profiles = exact_kernel::style::profiled::declarations(std::iter::empty());
+    let _profiles = exact_kernel_style::style::profiled::declarations(std::iter::empty());
     for face in faces
         .iter_mut()
         .filter_map(serde_json::Value::as_object_mut)
@@ -279,14 +279,14 @@ pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeE
         )
     } else {
         match (prop.kind(), value) {
-            (exact_kernel::PropKind::Str, v @ exact_plan::str_value!()) => {
+            (exact_kernel_style::PropKind::Str, v @ exact_plan::str_value!()) => {
                 PropValue::Str(v.text().into())
             }
-            (exact_kernel::PropKind::Str, Value::Number(n)) => {
+            (exact_kernel_style::PropKind::Str, Value::Number(n)) => {
                 PropValue::Str(exact_core_eval::format_number(*n).into())
             }
-            (exact_kernel::PropKind::Bool, Value::Bool(b)) => PropValue::Bool(*b),
-            (exact_kernel::PropKind::Int, Value::Number(n))
+            (exact_kernel_style::PropKind::Bool, Value::Bool(b)) => PropValue::Bool(*b),
+            (exact_kernel_style::PropKind::Int, Value::Number(n))
                 if n.is_finite()
                     && n.fract() == 0.0
                     && *n >= i64::MIN as f64
@@ -294,11 +294,11 @@ pub fn prop_value(id: u16, value: &Value) -> Result<(PropId, PropValue), BridgeE
             {
                 PropValue::Int(*n as i64)
             }
-            (exact_kernel::PropKind::Float, Value::Number(n)) => PropValue::Float(*n),
+            (exact_kernel_style::PropKind::Float, Value::Number(n)) => PropValue::Float(*n),
             _ => return Err(mismatch()),
         }
     };
-    if let Some(grammar) = exact_kernel::svg::length::AttributeLength::of(prop) {
+    if let Some(grammar) = exact_kernel_style::svg::length::AttributeLength::of(prop) {
         if !out.as_str().is_some_and(|text| grammar.accepts(text)) {
             return Err(mismatch());
         }
@@ -377,7 +377,7 @@ pub fn set_plan_style(
         .then_some(())
         .or_else(|| (!plan.theme.is_empty() && !plan.profiles.is_empty()).then_some(()))
         .map(|()| {
-            exact_kernel::style::profiled::declarations(
+            exact_kernel_style::style::profiled::declarations(
                 plan.profiles
                     .iter()
                     .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
@@ -402,7 +402,7 @@ pub fn set_plan_style(
     }
     // @ref LLP 1095 D4 — the plan's theme, for a colour that names an entry.
     let _theme = (!plan.theme.is_empty() && matches!(value, exact_plan::str_value!()))
-        .then(|| exact_kernel::style::theme::bind(&theme_table(plan)));
+        .then(|| exact_kernel_style::style::theme::bind(&theme_table(plan)));
     set_style(patch, id, value, plan.stacks.len())
 }
 
@@ -480,7 +480,7 @@ thread_local! {
     /// The last plan's theme tables, one an app tuple as it is first bound,
     /// kept so a themed list's thousand rows bind one by pointer instead of
     /// building it each.
-    static THEME_TABLE: std::cell::RefCell<Option<(PlanAt, Vec<Option<exact_kernel::style::theme::Table>>)>> =
+    static THEME_TABLE: std::cell::RefCell<Option<(PlanAt, Vec<Option<exact_kernel_style::style::theme::Table>>)>> =
         const { std::cell::RefCell::new(None) };
     /// The app tuple of the rows being set (LLP 1121 D5): the window's,
     /// overridden by the nearest `-exact-mode` pin; the runner sets it
@@ -562,7 +562,7 @@ pub fn tuples(plan: &exact_plan::Plan) -> u32 {
 
 /// `plan`'s theme as a parse binds it, in the current app tuple
 /// ([`theme_table_at`]).
-pub fn theme_table(plan: &exact_plan::Plan) -> exact_kernel::style::theme::Table {
+pub fn theme_table(plan: &exact_plan::Plan) -> exact_kernel_style::style::theme::Table {
     theme_table_at(plan, tuple())
 }
 
@@ -572,8 +572,11 @@ pub fn theme_table(plan: &exact_plan::Plan) -> exact_kernel::style::theme::Table
 /// from the last one this thread bound (known by its buffers' addresses,
 /// nothing scanned per row) or the tuple was not bound yet, else the one
 /// built before.
-pub fn theme_table_at(plan: &exact_plan::Plan, tuple: u32) -> exact_kernel::style::theme::Table {
-    use exact_kernel::style::roles;
+pub fn theme_table_at(
+    plan: &exact_plan::Plan,
+    tuple: u32,
+) -> exact_kernel_style::style::theme::Table {
+    use exact_kernel_style::style::roles;
     // The plan's own buffers: a cached table built from them is this plan's.
     let at = plan_at(plan);
     THEME_TABLE.with(|cache| {
@@ -593,12 +596,12 @@ pub fn theme_table_at(plan: &exact_plan::Plan, tuple: u32) -> exact_kernel::styl
                 .cloned()
                 .collect()
         });
-        use exact_kernel::style::theme::Kind;
+        use exact_kernel_style::style::theme::Kind;
         // A type or family token's family as the plan's stack (stage 6 C):
         // the compiler declared one for each tuple's.
         let stacks = plan_stacks(plan);
         let stack = |family: &str| {
-            let key = exact_kernel::style::theme::typeface::family_key_of(family);
+            let key = exact_kernel_style::style::theme::typeface::family_key_of(family);
             stacks.iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
         };
         let entries: Vec<_> = plan
@@ -626,7 +629,7 @@ pub fn theme_table_at(plan: &exact_plan::Plan, tuple: u32) -> exact_kernel::styl
                     edit.map_or(row.slices.len > 0, |(_, _, _, slices)| !slices.is_empty());
                 let value: std::borrow::Cow<str> = match kind {
                     Some(k @ (Kind::Type | Kind::Family)) => {
-                        exact_kernel::style::theme::typeface::entry(k, value, stack)
+                        exact_kernel_style::style::theme::typeface::entry(k, value, stack)
                             .map_or(std::borrow::Cow::Borrowed(value), std::borrow::Cow::Owned)
                     }
                     _ => std::borrow::Cow::Borrowed(value),
@@ -645,7 +648,7 @@ pub fn theme_table_at(plan: &exact_plan::Plan, tuple: u32) -> exact_kernel::styl
                     )
             })
             .collect();
-        let table = exact_kernel::style::theme::kinded(
+        let table = exact_kernel_style::style::theme::kinded(
             entries
                 .iter()
                 .map(|(n, v, r, k, va)| (*n, v.as_ref(), *r, *k, *va)),
@@ -662,7 +665,7 @@ pub fn theme_table_at(plan: &exact_plan::Plan, tuple: u32) -> exact_kernel::styl
 /// a `font-family` row's string the kernel reads as the token's stack,
 /// never interned as an installed family.
 pub fn names_font_token(plan: &exact_plan::Plan, text: &str) -> bool {
-    use exact_kernel::style::theme::Kind;
+    use exact_kernel_style::style::theme::Kind;
     let text = text.trim();
     plan.theme.iter().any(|r| {
         matches!(Kind::of(r.kind), Some(Kind::Type | Kind::Family)) && plan.str(r.name) == text
@@ -703,7 +706,7 @@ pub fn inherited_varying(
     value: &Value,
     node: exact_plan::NodesId,
 ) -> Result<(), BridgeError> {
-    use exact_kernel::style::theme::{Kind, typeface};
+    use exact_kernel_style::style::theme::{typeface, Kind};
     let Some(row) = StyleId::from_bit(u32::from(b.id)).filter(|r| typeface::admits_type(*r)) else {
         return Ok(());
     };
@@ -733,7 +736,7 @@ pub fn inherited_varying(
 /// The stack of `plan`'s whose members `family` names, as the compiler
 /// declared a family token's (stage 6 C).
 pub fn plan_stack(plan: &exact_plan::Plan, family: &str) -> Option<u16> {
-    let key = exact_kernel::style::theme::typeface::family_key_of(family);
+    let key = exact_kernel_style::style::theme::typeface::family_key_of(family);
     plan_stacks(plan)
         .into_iter()
         .find(|(k, _)| *k == key)
@@ -759,7 +762,7 @@ fn plan_stacks(plan: &exact_plan::Plan) -> Vec<(String, u16)> {
                 })
                 .collect();
             (
-                exact_kernel::style::theme::typeface::family_key(names),
+                exact_kernel_style::style::theme::typeface::family_key(names),
                 id as u16,
             )
         })
@@ -773,15 +776,15 @@ fn plan_stacks(plan: &exact_plan::Plan) -> Vec<(String, u16)> {
 /// emits this one plan, while the returned table is held.
 pub fn set_role_overrides(
     plan: &exact_plan::Plan,
-) -> std::rc::Rc<exact_kernel::style::roles::Roles> {
-    let roles = exact_kernel::style::roles::Roles::new(role_overrides(plan));
-    exact_kernel::style::roles::install(&roles);
+) -> std::rc::Rc<exact_kernel_style::style::roles::Roles> {
+    let roles = exact_kernel_style::style::roles::Roles::new(role_overrides(plan));
+    exact_kernel_style::style::roles::install(&roles);
     roles
 }
 
 /// The role overrides `plan`'s theme sets, each as a role and its colour;
 /// the theme-table cache and a fresh boot's token edits start over for it.
-pub fn role_overrides(plan: &exact_plan::Plan) -> Vec<(u8, exact_kernel::ColorValue)> {
+pub fn role_overrides(plan: &exact_plan::Plan) -> Vec<(u8, exact_kernel_style::ColorValue)> {
     // A plan this thread boots or emits is the one its rows are set from
     // next: the cached table is rebuilt for it (never another plan's whose
     // buffers it reuses).
@@ -790,7 +793,7 @@ pub fn role_overrides(plan: &exact_plan::Plan) -> Vec<(u8, exact_kernel::ColorVa
     // its buffers may be where an edited one's were.
     let at = plan_at(plan);
     EDITS.with(|edits| edits.borrow_mut().retain(|(p, ..)| *p != at));
-    let _profiles = exact_kernel::style::profiled::declarations(
+    let _profiles = exact_kernel_style::style::profiled::declarations(
         plan.profiles
             .iter()
             .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
@@ -798,16 +801,17 @@ pub fn role_overrides(plan: &exact_plan::Plan) -> Vec<(u8, exact_kernel::ColorVa
     plan.theme
         .iter()
         .filter_map(|row| {
-            let id = exact_kernel::style::roles::role(plan.str(row.role))?;
+            let id = exact_kernel_style::style::roles::role(plan.str(row.role))?;
             Some((id, role_colour(plan.str(row.value))?))
         })
         .collect()
 }
 
 /// A role override's colour from its row's value text (a pair, or one).
-pub fn role_colour(value: &str) -> Option<exact_kernel::ColorValue> {
-    exact_kernel::ColorValue::parse_light_dark(value)
-        .or_else(|| exact_kernel::Color::parse(value).map(exact_kernel::ColorValue::Fixed))
+pub fn role_colour(value: &str) -> Option<exact_kernel_style::ColorValue> {
+    exact_kernel_style::ColorValue::parse_light_dark(value).or_else(|| {
+        exact_kernel_style::Color::parse(value).map(exact_kernel_style::ColorValue::Fixed)
+    })
 }
 
 /// [`set_plan_style`] for one of `plan`'s style bindings, with what the
@@ -825,7 +829,7 @@ pub fn set_binding_style(
     if binding.written
         && value
             .as_str()
-            .is_some_and(|text| exact_kernel::style::metrics::named(text).is_some())
+            .is_some_and(|text| exact_kernel_style::style::metrics::named(text).is_some())
     {
         let style =
             StyleId::from_bit(binding.id as u32).ok_or(BridgeError::UnknownStyle(binding.id))?;
@@ -883,7 +887,7 @@ pub fn set_style(
         // token's stack (stage 6 C).
         if value
             .as_str()
-            .is_some_and(|t| exact_kernel::style::theme::names(t.trim()))
+            .is_some_and(|t| exact_kernel_style::style::theme::names(t.trim()))
         {
             let text = value.as_str().unwrap_or_default().trim();
             patch
@@ -911,7 +915,7 @@ pub fn set_style(
         Value::Number(n) => StyleValue::Number(*n),
         v @ exact_plan::str_value!() => match v.text() {
             // CSS keywords are ASCII case-insensitive (`margin="0 Auto"`).
-            t if style.codec() == exact_kernel::StyleCodec::Dimension
+            t if style.codec() == exact_kernel_style::StyleCodec::Dimension
                 && t.trim_matches(['\t', '\n', '\u{c}', '\r', ' '])
                     .eq_ignore_ascii_case("auto") =>
             {
