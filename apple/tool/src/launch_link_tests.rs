@@ -128,7 +128,7 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
 
     // LLP 1212.003 D2 / P9: UIApplicationSupportsMultipleScenes flips true ONLY on multi-window plans.
     assert!(hello_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><false/>"));
-    let multi_plist = publication::plist_for_app("org.exact.notes", false, false, true);
+    let multi_plist = publication::plist_for_app("org.exact.notes", false, false, true, Vec::new());
     assert!(multi_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><true/>"));
 
     let hello_plan = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();

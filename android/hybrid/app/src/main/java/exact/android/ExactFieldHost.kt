@@ -32,6 +32,7 @@ internal class ExactFieldHost(
     private val rootLayout: FrameLayout,
     private val scene: SceneState,
     private val canvasView: ExactCanvasView,
+    private val fonts: ExactFontRegistry? = null,
     private val onDispatchText: (
         nodeId: Int,
         rev: Long,
@@ -100,6 +101,9 @@ internal class ExactFieldHost(
         var borderPx: Int = -1
         var borderColor: Int = 0
         var fontSize: Float = -1f
+        var fontFamily: Int = -1
+        var fontWeight: Int = -1
+        var italic: Boolean = false
         var textColor: Int = 0
         var hintColor: Int = 0
         var hint: String = ""
@@ -446,6 +450,15 @@ internal class ExactFieldHost(
         if (binding.fontSize != fSize) {
             binding.fontSize = fSize
             edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fSize)
+        }
+        val fWeight = if (node.fontWeight > 0) node.fontWeight else 400
+        if (binding.fontFamily != node.fontFamily || binding.fontWeight != fWeight || binding.italic != node.italic) {
+            binding.fontFamily = node.fontFamily
+            binding.fontWeight = fWeight
+            binding.italic = node.italic
+            if (fonts != null && (node.fontFamily != 0 || node.italic || fWeight != 400)) {
+                edit.typeface = fonts.resolveTypeface(node.fontFamily, fWeight, node.italic)
+            }
         }
         val tColor = if (node.textColor != 0) node.textColor else if (darkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
         if (binding.textColor != tColor) {

@@ -5,7 +5,12 @@ fn main() {
     if args.len() == 3
         && matches!(
             args[1].as_str(),
-            "--has-images" | "--has-tier2" | "--has-clock" | "--has-video"
+            "--has-images"
+                | "--has-tier2"
+                | "--has-clock"
+                | "--has-video"
+                | "--has-fonts"
+                | "--has-font-typography"
         )
     {
         let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
@@ -20,9 +25,31 @@ fn main() {
             "--has-images" => exact_core_link::plan_uses_images(&plan),
             "--has-clock" => !exact_core_plan::never_wakes(&plan),
             "--has-video" => exact_core_link::plan_uses_video(&plan),
+            "--has-fonts" => exact_core_link::plan_uses_custom_fonts(&plan),
+            "--has-font-typography" => exact_core_link::plan_uses_font_typography(&plan),
             _ => exact_core_link::plan_needs_tier2_text(&plan),
         };
         println!("{}", u8::from(flag));
+        return;
+    }
+    if args.len() == 4 && args[1] == "--font-stacks" {
+        let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+            eprintln!("read {}: {e}", args[2]);
+            process::exit(1);
+        });
+        let plan = exact_plan::Plan::decode(&bytes).unwrap_or_else(|e| {
+            eprintln!("decode {}: {e}", args[2]);
+            process::exit(1);
+        });
+        if let Some(json) = exact_core_link::serialize_custom_font_stacks(&plan) {
+            fs::write(&args[3], json).unwrap_or_else(|e| {
+                eprintln!("write {}: {e}", args[3]);
+                process::exit(1);
+            });
+            println!("1");
+        } else {
+            println!("0");
+        }
         return;
     }
     if args.len() == 3 && args[1] == "--tier2-text" {

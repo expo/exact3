@@ -241,6 +241,26 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
     if !open_style_supported(property) {
         return None;
     }
+    if property == exact_core::style_ir::StylePropId::FONT_FAMILY {
+        match value {
+            Value::Number(n)
+                if n.is_finite()
+                    && crate::vocab::f64_fract_is_zero(*n)
+                    && *n >= 0.0
+                    && (*n as usize) < _p.stacks.len() =>
+            {
+                return Some(Declaration::Set(StyleValue::Keyword(*n as u16)));
+            }
+            v => {
+                if let Some(s) = v.as_str() {
+                    let resolved = crate::theme::family(_p, s).unwrap_or(s);
+                    if let Some(idx) = crate::theme::font_family_stack(_p, resolved) {
+                        return Some(Declaration::Set(StyleValue::Keyword(idx)));
+                    }
+                }
+            }
+        }
+    }
     let lit = match value {
         Value::Bool(b) => exact_core::style_ir::literal::Literal::Bool(*b),
         Value::Number(n) => exact_core::style_ir::literal::Literal::Number(*n),

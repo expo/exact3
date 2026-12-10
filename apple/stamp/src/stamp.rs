@@ -227,7 +227,7 @@ pub fn stamp_with_signer(
     let bundle_path = output.path().join(&bundle_name);
     copy_dir_confined(&verified.bundle_dir, &bundle_path, true)?;
     let icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
-    let (plist_opts, ent_opts) = options_from_manifest(
+    let (mut plist_opts, ent_opts) = options_from_manifest(
         &compiled.manifest,
         req.bundle_id_override,
         req.version_override,
@@ -236,6 +236,7 @@ pub fn stamp_with_signer(
         Some(verified.manifest.sdk.clone()),
         icon_files,
     )?;
+    plist_opts.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &compiled.plan);
     let grants: Vec<String> = derive_plan_grants(&compiled.plan).into_iter().collect();
     let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
     let privacy = render_privacy_manifest(&grant_refs, &verified.template.required_privacy_apis);
@@ -251,6 +252,9 @@ pub fn stamp_with_signer(
         false,
     )?;
     write_file_mode(&bundle_path.join("hello.plan"), &compiled.plan_bytes, false)?;
+    if let Some(stacks_json) = crate::plist::serialize_custom_font_stacks(&compiled.plan) {
+        write_file_mode(&bundle_path.join("font-stacks.json"), &stacks_json, false)?;
+    }
     if !vector_data.is_empty() || verified.template.engine == "interim" {
         write_file_mode(&bundle_path.join("vectors.bin"), &vector_data, false)?;
     }

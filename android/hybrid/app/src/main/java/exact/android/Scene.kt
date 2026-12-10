@@ -126,6 +126,8 @@ class SceneNode(var id: Int) {
     var textColor: Int = 0
     var fontSize: Float = 0f
     var fontWeight: Int = 400
+    var fontFamily: Int = 0
+    var italic: Boolean = false
     var lineHeight: Float = 0f
     var textAlign: Int = 0
     var tabularNums: Boolean = false
@@ -216,7 +218,7 @@ class SceneNode(var id: Int) {
         bgColor = 0; borderTop = 0f; borderRight = 0f; borderBottom = 0f; borderLeft = 0f
         borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
         radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
-        textColor = 0; fontSize = 0f; fontWeight = 400; lineHeight = 0f
+        textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; italic = false; lineHeight = 0f
         textAlign = 0; tabularNums = false; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
         contentWidth = 0f; contentHeight = 0f
@@ -426,6 +428,8 @@ class SceneState {
             val oldTextColor = node.textColor
             val oldFontSize = node.fontSize
             val oldFontWeight = node.fontWeight
+            val oldFontFamily = node.fontFamily
+            val oldItalic = node.italic
             val oldLineHeight = node.lineHeight
             val oldTextAlign = node.textAlign
             val oldTabular = node.tabularNums
@@ -476,9 +480,12 @@ class SceneState {
                 node.fontWeight = buf.short.toInt() and 0xFFFF
                 node.lineHeight = buf.float
                 node.textAlign = buf.get().toInt() and 0xFF
-                node.tabularNums = buf.get().toInt() != 0
+                val textFlags = buf.get().toInt() and 0xFF
+                node.tabularNums = (textFlags and 1) != 0
+                node.italic = (textFlags and 2) != 0
                 node.opacity = buf.float
                 node.objectFit = buf.get().toInt() and 0xFF
+                node.fontFamily = buf.short.toInt() and 0xFFFF
             }
 
             if ((mask and MASK_CLIP) != 0) {
@@ -551,6 +558,8 @@ class SceneState {
                 oldText != node.text ||
                 oldFontSize != node.fontSize ||
                 oldFontWeight != node.fontWeight ||
+                oldFontFamily != node.fontFamily ||
+                oldItalic != node.italic ||
                 oldLineHeight != node.lineHeight ||
                 oldTextAlign != node.textAlign ||
                 oldTabular != node.tabularNums ||
@@ -600,6 +609,8 @@ class SceneState {
                 oldTextColor != node.textColor ||
                 oldFontSize != node.fontSize ||
                 oldFontWeight != node.fontWeight ||
+                oldFontFamily != node.fontFamily ||
+                oldItalic != node.italic ||
                 oldLineHeight != node.lineHeight ||
                 oldTextAlign != node.textAlign ||
                 oldTabular != node.tabularNums ||

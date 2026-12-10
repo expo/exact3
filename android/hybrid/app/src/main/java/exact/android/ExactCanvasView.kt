@@ -889,7 +889,14 @@ class ExactCanvasView(
         val fallbackColor = if (isDarkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
         val color = if (node.textColor != 0) node.textColor else fallbackColor
         if (node.singleLineState != 2) {
-            val drawPaint = measurer.drawPaintFor(node.fontSize, node.fontWeight, node.tabularNums, color)
+            val drawPaint = measurer.drawPaintFor(
+                node.fontSize,
+                node.fontWeight,
+                node.fontFamily,
+                node.italic,
+                node.tabularNums,
+                color,
+            )
             if (node.singleLineState == 0) {
                 val text = node.text
                 if (text.indexOf('\n') < 0) {
@@ -926,7 +933,14 @@ class ExactCanvasView(
         if (cached != null && node.cachedLayoutWidthPx == widthInt) {
             return cached
         }
-        val drawPaint = measurer.drawPaintFor(node.fontSize, node.fontWeight, node.tabularNums, color)
+        val drawPaint = measurer.drawPaintFor(
+            node.fontSize,
+            node.fontWeight,
+            node.fontFamily,
+            node.italic,
+            node.tabularNums,
+            color,
+        )
         val align = when (node.textAlign) {
             1 -> Layout.Alignment.ALIGN_CENTER
             2 -> Layout.Alignment.ALIGN_OPPOSITE

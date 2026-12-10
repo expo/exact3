@@ -228,8 +228,8 @@ struct JniMeasure {
 }
 
 impl JniMeasure {
-    /// Hold `measurer`'s `measure(String, float, int, float, boolean, float, float[])` and a
-    /// reused result array as global references; `None` when the VM, the object or the
+    /// Hold `measurer`'s `measure(String, float, int, int, boolean, float, boolean, float, float[])`
+    /// and a reused result array as global references; `None` when the VM, the object or the
     /// method is missing.
     unsafe fn new(env: JNIEnv, measurer: JObject) -> Option<Self> {
         let mut vm: JavaVM = ptr::null();
@@ -239,7 +239,7 @@ impl JniMeasure {
             return None;
         }
         let cls = get_object_class(env, measurer);
-        let method = get_method_id(env, cls, b"measure\0", b"(Ljava/lang/String;FIFZF[F)V\0");
+        let method = get_method_id(env, cls, b"measure\0", b"(Ljava/lang/String;FIIZFZF[F)V\0");
         delete_local_ref(env, cls);
         if method.is_null() {
             return None;
@@ -272,6 +272,29 @@ impl AndroidMeasure for JniMeasure {
         tabular_nums: bool,
         max_width: f32,
     ) -> Metrics {
+        self.measure_styled(
+            text,
+            font_size,
+            font_weight,
+            0,
+            false,
+            line_height,
+            tabular_nums,
+            max_width,
+        )
+    }
+
+    fn measure_styled(
+        &self,
+        text: &str,
+        font_size: f32,
+        font_weight: u16,
+        font_family: u16,
+        italic: bool,
+        line_height: f32,
+        tabular_nums: bool,
+        max_width: f32,
+    ) -> Metrics {
         struct LiveJniMeasureOps<'a> {
             env: JNIEnv,
             owner: &'a JniMeasure,
@@ -291,6 +314,8 @@ impl AndroidMeasure for JniMeasure {
                 jtext: &JString,
                 font_size: f32,
                 font_weight: u16,
+                font_family: u16,
+                italic: bool,
                 line_height: f32,
                 tabular_nums: bool,
                 max_width: f32,
@@ -300,6 +325,12 @@ impl AndroidMeasure for JniMeasure {
                     JValue { f: font_size },
                     JValue {
                         i: i32::from(font_weight),
+                    },
+                    JValue {
+                        i: i32::from(font_family),
+                    },
+                    JValue {
+                        z: u8::from(italic),
                     },
                     JValue { f: line_height },
                     JValue {
@@ -346,6 +377,8 @@ impl AndroidMeasure for JniMeasure {
                 text,
                 font_size,
                 font_weight,
+                font_family,
+                italic,
                 line_height,
                 tabular_nums,
                 max_width,

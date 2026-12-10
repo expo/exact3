@@ -1142,3 +1142,133 @@ fn seeded_hybrid_verify_validates_launch_exls_and_enforces_p9_1240_002() {
     .unwrap_err();
     assert!(err.contains("uncompressed"), "{err}");
 }
+
+#[test]
+fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empty() {
+    let so = elf(PAGE);
+    let dex = minimal_dex("Lexact/android/ExactActivity;");
+    let exp = HybridExpectation {
+        package: "com.exact.fonts".into(),
+        world: None,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+
+    let ok_apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            (
+                "assets/font-stacks.json",
+                br#"{"8":["CustomHeavy","sans-serif"]}"#,
+                0,
+            ),
+            (
+                "assets/app_assets/fonts/CustomHeavy.ttf",
+                b"\x00\x01\x00\x00sfnt",
+                0,
+            ),
+            ("assets/app_assets/fonts/Display.otf", b"OTTOfont", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let sizes = verify_hybrid_with(
+        &ok_apk,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.fonts", false),
+    )
+    .expect("uncompressed .ttf/.otf bundled fonts and font-stacks.json must pass verify-hybrid");
+    assert!(sizes.resources >= 16);
+
+    // Seed 1: compressed .ttf refused.
+    let deflated = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            (
+                "assets/app_assets/fonts/CustomHeavy.ttf",
+                b"\x00\x01\x00\x00sfnt",
+                8,
+            ),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &deflated,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.fonts", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("uncompressed"), "{err}");
+
+    // Seed 2: empty .ttf refused.
+    let empty_font = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app_assets/fonts/CustomHeavy.ttf", b"", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &empty_font,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.fonts", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("is empty"), "{err}");
+
+    // Seed 3: empty font-stacks.json refused.
+    let empty_stacks = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/font-stacks.json", b"", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &empty_stacks,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.fonts", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("font-stacks.json is empty"), "{err}");
+
+    // Seed 4: traversal in bundled font path refused.
+    let traversal = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("assets/app_assets/../evil.ttf", b"\x00\x01\x00\x00sfnt", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    let err = verify_hybrid_with(
+        &traversal,
+        &HybridVerifyOptions::default(),
+        &exp,
+        &MockTools::plain("com.exact.fonts", false),
+    )
+    .unwrap_err();
+    assert!(err.contains("unexpected hybrid APK entry"), "{err}");
+}

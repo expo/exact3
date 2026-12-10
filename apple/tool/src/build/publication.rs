@@ -170,8 +170,16 @@ pub(super) fn plist_for_app(
     images: bool,
     high_refresh: bool,
     multiple_scenes: bool,
+    app_fonts: Vec<String>,
 ) -> String {
-    plist_with_network(identifier, "Hello", images, high_refresh, multiple_scenes)
+    plist_with_fonts(
+        identifier,
+        "Hello",
+        images,
+        high_refresh,
+        multiple_scenes,
+        app_fonts,
+    )
 }
 /// Derive a per-app RFC-3986 URL scheme from its bundle identifier so multiple
 /// installed `exact3` iOS apps do not collide on the global `exact3://` scheme
@@ -203,6 +211,7 @@ pub(super) fn app_url_scheme(identifier: &str) -> String {
     }
 }
 
+#[cfg(test)]
 pub(super) fn plist_with_network(
     identifier: &str,
     name: &str,
@@ -210,11 +219,30 @@ pub(super) fn plist_with_network(
     high_refresh: bool,
     multiple_scenes: bool,
 ) -> String {
+    plist_with_fonts(
+        identifier,
+        name,
+        images,
+        high_refresh,
+        multiple_scenes,
+        Vec::new(),
+    )
+}
+
+pub(super) fn plist_with_fonts(
+    identifier: &str,
+    name: &str,
+    images: bool,
+    high_refresh: bool,
+    multiple_scenes: bool,
+    app_fonts: Vec<String>,
+) -> String {
     let mut opts = exact_apple_stamp::plist::PlistOptions::minimal(identifier, name);
     opts.url_schemes = vec![app_url_scheme(identifier), "exact3".into()];
     opts.allows_local_networking = images;
     opts.high_refresh = high_refresh;
     opts.multiple_scenes = multiple_scenes;
+    opts.app_fonts = app_fonts;
     exact_apple_stamp::plist::render_info_plist(&opts)
 }
 

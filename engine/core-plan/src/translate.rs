@@ -156,11 +156,32 @@ fn binding_in<const SELECT: u32>(
             if let Some(v) = styles::value_in(id, value, names) {
                 return Some(Binding::Style(id, v));
             }
-            if id == StylePropId::FONT_FAMILY && links.theme.is_some_and(|t| t.contextual) {
-                if let styles::Literal::Str(s) = value {
-                    if let Some(idx) = crate::theme::font_family_stack(plan, s) {
-                        return Some(Binding::Linked(id, StyleValue::Keyword(idx)));
+            if id == StylePropId::FONT_FAMILY {
+                match value {
+                    styles::Literal::Number(n)
+                        if n.is_finite()
+                            && crate::vocab::f64_fract_is_zero(n)
+                            && n >= 0.0
+                            && (n as usize) < plan.stacks.len() =>
+                    {
+                        return Some(Binding::Linked(id, StyleValue::Keyword(n as u16)));
                     }
+                    styles::Literal::Str(s) => {
+                        let resolved = links
+                            .theme
+                            .and_then(|t| {
+                                if t.contextual {
+                                    (t.colour)(plan, s)
+                                } else {
+                                    crate::theme::family(plan, s)
+                                }
+                            })
+                            .unwrap_or(s);
+                        if let Some(idx) = crate::theme::font_family_stack(plan, resolved) {
+                            return Some(Binding::Linked(id, StyleValue::Keyword(idx)));
+                        }
+                    }
+                    _ => {}
                 }
             }
             let original =

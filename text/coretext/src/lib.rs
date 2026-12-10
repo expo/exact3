@@ -11,6 +11,6 @@ mod certify;
 mod fonts;
 mod shaper;
 mod typesetter;
-pub use fonts::Fonts;
+pub use fonts::{Fonts, StackMember};
 pub use shaper::CoreTextShaper;
 pub use typesetter::CoreTextTypesetter;

@@ -32,6 +32,23 @@ final class WorkerCoreTextMeasurer {
       family: style.family, numeric: style.numeric)
     if let hit = fonts[key] { return hit }
     let points = CGFloat(style.size)
+    if style.family >= 3,
+      let custom = resolveWorkerCustomFontHook(
+        self, style.family, points, style.weight, style.slant)
+    {
+      var resolved = custom
+      if style.numeric == 1 {
+        let feat: [[CFString: Any]] = [
+          [kCTFontFeatureTypeIdentifierKey: 6, kCTFontFeatureSelectorIdentifierKey: 0]
+        ]
+        let desc = CTFontDescriptorCreateWithAttributes(
+          [kCTFontFeatureSettingsAttribute: feat] as CFDictionary)
+        resolved = CTFontCreateCopyWithAttributes(custom, points, nil, desc)
+      }
+      if fonts.count >= 64 { fonts.removeAll(keepingCapacity: true) }
+      fonts[key] = resolved
+      return resolved
+    }
     let wTrait = cssWeightTrait(style.weight)
     let base: CTFont
     if style.family == 5 || style.family == 6 {
@@ -385,3 +402,6 @@ func measureWorkerCoreText(
   let arena = UnsafeBufferPointer(start: bytes, count: byteCount)
   output.pointee = measurer.measure(styles, paragraph.pointee, arena, width)
 }
+@inline(__always) private func resolveWorkerCustomFontHook<T: AnyObject>(
+  _: T, _: UInt32, _: CGFloat, _: UInt32, _: UInt32
+) -> CTFont? { nil }

@@ -112,6 +112,7 @@ fn decode_images_from_delta(buf: &[u8]) -> Vec<DecodedImage> {
             let _tab = read_u8(&mut off);
             let _opacity = read_f32(&mut off);
             let _fit = read_u8(&mut off);
+            let _family = read_u16(&mut off);
         }
         if mask & 8 != 0 {
             let _has = read_u8(&mut off);

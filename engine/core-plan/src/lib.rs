@@ -76,7 +76,7 @@ pub use links::{
     STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
 };
 pub use regions::RegionLinks;
-pub use theme::FULL_THEME;
+pub use theme::{family as theme_family, FULL_THEME};
 mod theme;
 use columns::rule_of;
 
@@ -435,13 +435,15 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         }
     }
     // An entry that varies by app tuple, overrides a role or names a value the core
-    // reads as no literal changes what every node shows; only fixed literals translate.
+    // reads as no literal changes what every node shows; only fixed colour or family
+    // entries translate.
     if let (false, Some(theme)) = (p.theme.is_empty(), links.theme) {
         if !theme.contextual {
             let contextual = |r: &exact_plan::ThemeRow| {
                 r.slices.len != 0
                     || !p.str(r.role).is_empty()
-                    || (theme.colour)(p, p.str(r.name)).is_none()
+                    || ((theme.colour)(p, p.str(r.name)).is_none()
+                        && theme::family(p, p.str(r.name)).is_none())
             };
             if !p.axes.is_empty() || p.theme.iter().any(contextual) {
                 mapped("theme.contextual".into(), 1);
@@ -525,22 +527,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     } else if !matches!(p.surface.as_str(), "" | "gui") {
         mapped("surface.non-gui".into(), 1);
     }
-    // The eight required generic stacks have no effect without a font binding.
-    if !theme::contextual(links) {
-        let generic = exact_plan::StackMemberKind::ALL.len() - 1;
-        mapped(
-            "stacks.custom".into(),
-            p.stacks
-                .iter()
-                .enumerate()
-                .filter(|(i, r)| *i >= generic || r.members.len != 1)
-                .count(),
-        );
-        mapped(
-            "stack_members.custom".into(),
-            p.stack_members.len().saturating_sub(generic),
-        );
-    }
+    // Custom font stacks and members (`plan.stacks`, `plan.stack_members`, `plan.families`,
+    // `plan.faces`) are carried directly to hosts by stack ordinal (`LLP 1019`).
     if let (true, Some(sources)) = (DATA, sources.as_ref()) {
         for r in &p.resources {
             let kind = sources.kind(p.str(r.source));
@@ -692,11 +680,16 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     };
                     use exact_core::style_ir::StyleValue::NamedFont;
                     use translate::Binding::Linked;
-                    if matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::COLOR))
-                        && links.theme.is_none()
+                    if matches!(
+                        rule,
+                        Lower::Style(
+                            exact_core::style_ir::StylePropId::COLOR
+                                | exact_core::style_ir::StylePropId::FONT_FAMILY
+                        )
+                    ) && links.theme.is_none()
                         && word.is_some_and(|s| p.theme.iter().any(|t| p.str(t.name) == s))
                     {
-                        // The token takes its colour from the missing theme.
+                        // The token takes its colour or family from the missing theme.
                     } else if styles.and_then(|s| s.named).is_none()
                         && (matches!(constant, Some(Linked(_, NamedFont(_))))
                             || constant.is_none()

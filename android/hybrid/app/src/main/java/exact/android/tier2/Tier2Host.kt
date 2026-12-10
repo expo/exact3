@@ -21,6 +21,11 @@ internal class Tier2Host {
     private var lastFontScale = Float.NaN
     private var lastLocaleTags: String? = null
 
+    fun attachFonts(registry: ExactFontRegistry?) {
+        renderer.attachFonts(registry)
+        Tier2Shaper.attachFonts(registry)
+    }
+
     fun clear() {
         glyphFaces.clear()
         nodeWires.clear()

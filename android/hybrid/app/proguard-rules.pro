@@ -18,7 +18,7 @@
     public static <methods>;
 }
 -keep class exact.android.TextMeasurer {
-    public void measure(java.lang.String, float, int, float, boolean, float, float[]);
+    public void measure(java.lang.String, float, int, int, boolean, float, boolean, float, float[]);
 }
 -keep class exact.android.Tier2Shaper {
     public static <methods>;

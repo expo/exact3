@@ -11,11 +11,14 @@ use exact_engine_api::Metrics;
 pub(crate) trait MeasureOps {
     type JString;
     fn new_string(&mut self, text: &str) -> Option<Self::JString>;
+    #[allow(clippy::too_many_arguments)]
     fn invoke_measure(
         &mut self,
         jtext: &Self::JString,
         font_size: f32,
         font_weight: u16,
+        font_family: u16,
+        italic: bool,
         line_height: f32,
         tabular_nums: bool,
         max_width: f32,
@@ -38,11 +41,14 @@ pub(crate) fn fallback_metrics(font_size: f32) -> Metrics {
 /// Invoke `TextMeasurer.measure` through `ops`, clearing any pending Java exception and
 /// returning deterministic fallback metrics without calling `GetFloatArrayRegion` when an
 /// exception is pending.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn guarded_measure<O: MeasureOps>(
     ops: &mut O,
     text: &str,
     font_size: f32,
     font_weight: u16,
+    font_family: u16,
+    italic: bool,
     line_height: f32,
     tabular_nums: bool,
     max_width: f32,
@@ -62,6 +68,8 @@ pub(crate) fn guarded_measure<O: MeasureOps>(
         &jtext,
         font_size,
         font_weight,
+        font_family,
+        italic,
         line_height,
         tabular_nums,
         max_width,
@@ -114,6 +122,8 @@ mod tests {
             _jtext: &Self::JString,
             _font_size: f32,
             _font_weight: u16,
+            _font_family: u16,
+            _italic: bool,
             _line_height: f32,
             _tabular_nums: bool,
             _max_width: f32,
@@ -156,7 +166,7 @@ mod tests {
             panic_on_array_read: true,
             result: [100.0, 20.0, 16.0],
         };
-        let got = guarded_measure(&mut ops, "hello", 16.0, 400, 0.0, false, 300.0);
+        let got = guarded_measure(&mut ops, "hello", 16.0, 400, 0, false, 0.0, false, 300.0);
         assert_eq!(got, fallback_metrics(16.0));
         assert_eq!(ops.cleared, 1);
         assert_eq!(ops.deleted, 1);
@@ -175,7 +185,17 @@ mod tests {
             result: [0.0; 3],
         };
         assert_eq!(
-            guarded_measure(&mut oom_ops, "hello", 12.0, 400, 0.0, false, 300.0),
+            guarded_measure(
+                &mut oom_ops,
+                "hello",
+                12.0,
+                400,
+                0,
+                false,
+                0.0,
+                false,
+                300.0
+            ),
             fallback_metrics(12.0)
         );
         assert_eq!(oom_ops.cleared, 1);
@@ -192,7 +212,8 @@ mod tests {
             panic_on_array_read: false,
             result: [88.5, 22.0, 17.5],
         };
-        let measured = guarded_measure(&mut ok_ops, "hello", 16.0, 400, 0.0, false, 300.0);
+        let measured =
+            guarded_measure(&mut ok_ops, "hello", 16.0, 400, 0, false, 0.0, false, 300.0);
         assert_eq!(
             measured,
             Metrics {

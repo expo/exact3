@@ -109,7 +109,7 @@ component App
                 out.insert(id, (bg, bt, bc_top));
             }
             if mask & (1 << 2) != 0 {
-                at += 4 + 4 + 2 + 4 + 1 + 1 + 4 + 1;
+                at += 4 + 4 + 2 + 4 + 1 + 1 + 4 + 1 + 2;
             }
             if mask & (1 << 3) != 0 {
                 at += 1 + 16;

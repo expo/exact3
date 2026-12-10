@@ -601,6 +601,22 @@ fn classify_plan(
             None,
         );
     }
+    if (exact_core_link::plan_uses_custom_fonts(plan)
+        || !crate::plist::collect_bundled_fonts(app_dir, plan).is_empty())
+        && template.engine == "core"
+        && !template.supports_surface("exact/fonts", "fonts")
+    {
+        push(
+            reasons,
+            "custom_fonts_unsupported",
+            format!(
+                "host `{}` does not yet link custom font stack registration",
+                template.id
+            ),
+            Some("app.contract"),
+            None,
+        );
+    }
     for h in &plan.hatches {
         push(
             reasons,

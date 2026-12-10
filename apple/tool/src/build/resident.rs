@@ -416,14 +416,14 @@ mod tests {
                 r##"component App
   view
     column backgroundMaterial="none"
-      text "Probe" font-family="serif"
+      text "Probe" overflow-wrap="anywhere"
       canvas surface=rectangle(36, "#d02020") width=100 height=32
 "##,
             )
             .expect_err("probe style refusal stops before linking")
             .to_string();
             assert!(
-                standalone_none.contains("font_family")
+                standalone_none.contains("overflow_wrap")
                     && !standalone_none
                         .contains("plans combining Canvas and native glass/materials"),
                 "standalone Canvas with backgroundMaterial=\"none\" must not trip material refusal: {standalone_none}"

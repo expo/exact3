@@ -20,12 +20,25 @@ struct Face {
     ascii_cmap: Option<Option<[u64; 2]>>,
 }
 
+/// One entry of a plan-declared custom font stack passed to CoreText (`LLP 1019`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StackMember {
+    /// A declared or installed font family / PostScript name.
+    Family(String),
+    /// A generic CSS fallback (`0`=sans/system-ui, `1`=serif, `2`=monospace, `3`=rounded).
+    Generic(u8),
+}
+
 pub struct Fonts {
     faces: Vec<Face>,
     /// Lazily interned system emphasized (bold, weight >= 600) face index.
     emphasized_face: Option<u32>,
     /// Lazily interned generic `(family: 0..4, italic: 0..2, bold: 0..2)` face indices.
     generic_faces: [Option<u32>; 16],
+    /// Custom font stacks keyed by plan stack index (`>= 8`).
+    custom_stacks: HashMap<u16, Vec<StackMember>>,
+    /// Lazily resolved `(stack_idx, italic, bold)` face indices for custom stacks.
+    custom_resolved: HashMap<(u16, bool, bool), u32>,
     sized: HashMap<FontId, CtFont>,
     /// Cached Core Text attribute dictionaries keyed by `(FontId, Lang)`.
     attrs_cache: HashMap<(FontId, Lang), CfDictionary>,
@@ -57,6 +70,8 @@ impl Fonts {
             }],
             emphasized_face: None,
             generic_faces: [None; 16],
+            custom_stacks: HashMap::new(),
+            custom_resolved: HashMap::new(),
             sized: HashMap::new(),
             attrs_cache: HashMap::new(),
             metrics_cache: HashMap::new(),
@@ -95,12 +110,118 @@ impl Fonts {
     pub fn font(&mut self, id: FontId) -> &CtFont {
         self.font_and_lang(id, Lang(0)).0
     }
+    /// Register a plan-declared custom font stack (`stack >= 8`) for session-local resolution.
+    pub fn register_custom_stack(&mut self, stack: u16, members: Vec<StackMember>) {
+        self.custom_stacks.insert(stack, members);
+        self.custom_resolved.retain(|&(s, _, _), _| s != stack);
+    }
+
+    /// Match a font by PostScript or family name via Core Text, returning its catalogue `FontId`
+    /// only when Core Text actually matched that name rather than substituting the default face.
+    fn named_or_family(&mut self, name: &str, bold: bool, italic: bool) -> Option<FontId> {
+        let compact: String = name.chars().filter(|c| !c.is_whitespace()).collect();
+        let mut bases = vec![name];
+        if compact != name && !compact.is_empty() {
+            bases.push(compact.as_str());
+        }
+        let mut tries: Vec<String> = Vec::with_capacity(8);
+        for base in &bases {
+            match (bold, italic) {
+                (true, true) => {
+                    tries.push(format!("{base}-BoldItalic"));
+                    tries.push(format!("{base}-BoldOblique"));
+                    tries.push(format!("{base}-Bold"));
+                }
+                (true, false) => {
+                    tries.push(format!("{base}-Bold"));
+                    tries.push(format!("{base}-Heavy"));
+                    tries.push(format!("{base}-Semibold"));
+                }
+                (false, true) => {
+                    tries.push(format!("{base}-Italic"));
+                    tries.push(format!("{base}-Oblique"));
+                }
+                (false, false) => {}
+            }
+            tries.push((*base).to_owned());
+        }
+        for candidate in &tries {
+            if let Some(id) = self.named(candidate) {
+                return Some(id);
+            }
+        }
+        // Core Text also accepts display/family names in `CTFontCreateWithName` (e.g. "Avenir Next"
+        // or a bundled font whose PostScript name differs by hyphens/spaces). Reject Core Text's
+        // default fallback faces (`.SFNS...` / `Helvetica`) unless explicitly requested.
+        let sys_ps = self.faces.first().map(|f| f.name.as_str()).unwrap_or("");
+        let norm = |s: &str| -> String {
+            s.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_lowercase())
+                .collect()
+        };
+        let want = norm(name);
+        if want.is_empty() {
+            return None;
+        }
+        let font = CtFont::named(&CfString::of(name), 16.)?;
+        let ps = font.postscript_name();
+        if ps == sys_ps || (ps == "Helvetica" && want != "helvetica") {
+            return None;
+        }
+        let got = norm(&ps);
+        if got == want
+            || (want.len() >= 4 && got.starts_with(&want))
+            || (got.len() >= 4 && want.starts_with(&got))
+        {
+            if let Some(i) = self.faces.iter().position(|f| f.name == ps) {
+                return Some(FontId(i as u32));
+            }
+            return Some(self.push(ps, font));
+        }
+        None
+    }
+
     /// Resolves a requested `(font, size, weight)` to a concrete catalogue `FontId`,
-    /// mapping `FontId(0)` with `weight >= 600` to Apple's emphasized system UI font
-    /// and portable generic font requests (`FontId::generic(family, italic)`) to
-    /// built-in Apple serif, monospace, rounded, and italic faces.
+    /// mapping `FontId(0)` with `weight >= 600` to Apple's emphasized system UI font,
+    /// custom plan stacks (`FontId::custom_stack(stack, italic)`) to registered bundled
+    /// or installed faces, and portable generic font requests (`FontId::generic(family, italic)`)
+    /// to built-in Apple serif, monospace, rounded, and italic faces.
     pub(crate) fn resolve_font(&mut self, base: FontId, size: f32, weight: u16) -> FontId {
         let bold = weight >= 600;
+        if let Some((stack, italic)) = base.custom_stack_spec() {
+            let key = (stack, italic, bold);
+            if let Some(&idx) = self.custom_resolved.get(&key) {
+                return FontId(idx).at_size(size);
+            }
+            let members = self.custom_stacks.get(&stack).cloned().unwrap_or_default();
+            let mut resolved_idx: Option<u32> = None;
+            for member in &members {
+                match member {
+                    StackMember::Family(name) => {
+                        if let Some(id) = self.named_or_family(name, bold, italic) {
+                            resolved_idx = Some(id.0);
+                            break;
+                        }
+                    }
+                    StackMember::Generic(fam) => {
+                        let id = self.resolve_font(FontId::generic(*fam, italic), size, weight);
+                        resolved_idx = Some(id.0);
+                        break;
+                    }
+                }
+            }
+            let idx = resolved_idx.unwrap_or_else(|| {
+                if bold || italic {
+                    self.resolve_font(FontId::generic(0, italic), size, weight)
+                        .0
+                } else {
+                    0
+                }
+            });
+            self.custom_resolved.insert(key, idx);
+            return FontId(idx).at_size(size);
+        }
         if let Some((family, italic)) = base.generic_spec() {
             let fam = (family as usize).min(3);
             let slot = (fam << 2) | (usize::from(italic) << 1) | usize::from(bold);
@@ -169,6 +290,7 @@ impl Fonts {
         self.metrics_cache.clear();
         self.met.clear();
         self.generic_faces = [None; 16];
+        self.custom_resolved.clear();
         let sys = CtFont::system(16.);
         if let Some(f0) = self.faces.first_mut() {
             f0.name = sys.postscript_name();
@@ -188,11 +310,11 @@ impl Fonts {
             }
         }
     }
-    /// Resolves a generic font handle (`FontId::generic(...)`) to its concrete
+    /// Resolves a generic or custom-stack font handle to its concrete
     /// catalogue `FontId` when callers query `metrics` or `font` directly before `fallback`.
     #[inline]
     fn concrete_id(&mut self, id: FontId) -> FontId {
-        if id.generic_spec().is_some() {
+        if id.generic_spec().is_some() || id.custom_stack_spec().is_some() {
             self.resolve_font(id, id.size(), 400)
         } else {
             id

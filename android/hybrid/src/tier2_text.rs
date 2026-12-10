@@ -63,14 +63,53 @@ impl<B: AndroidShaperBridge> Tier2SessionOps for Tier2HostState<B> {
     }
 }
 
+/// Register plan-declared custom font stacks (`stack >= 8`) onto `shaper.fonts` (`LLP 1019`).
+fn register_plan_stacks<B: AndroidShaperBridge>(
+    shaper: &mut AndroidShaper<B>,
+    plan: &exact_plan::Plan,
+) {
+    use exact_plan::StackMemberKind as K;
+    for (idx, stack) in plan.stacks.iter().enumerate().skip(8) {
+        let mut members = Vec::with_capacity(stack.members.len as usize);
+        for m_id in stack.members.iter() {
+            let m = plan.stack_member(m_id);
+            match m.kind {
+                K::Family => {
+                    if let Some(fid) = m.family {
+                        let fam = plan.familie(fid);
+                        let name = plan.str(fam.name);
+                        if !name.is_empty() {
+                            members.push(format!("family:{name}"));
+                        }
+                    }
+                }
+                K::UiSerif | K::Serif => members.push("serif".to_owned()),
+                K::UiMonospace | K::Monospace => members.push("monospace".to_owned()),
+                _ => members.push("sans-serif".to_owned()),
+            }
+        }
+        if !members.is_empty() {
+            shaper.fonts.register_custom_stack(idx as u16, members);
+        }
+    }
+}
+
 /// Install a session-local `AndroidShaper<B>` on `engine` before opening `/`.
 ///
 /// Under `--cfg exact_core_product`, links already select the plan's exact
 /// `driver_*_tier2` constructor, so we attach the shaper late without rebuilding
 /// the driver (`P9`). Under dynamic links, we supply `driver_all_with_inline`,
 /// which still passes through the single `grid -> math -> typography` chain (`LLP 1236.000` D1).
-pub fn install_with_bridge<B: AndroidShaperBridge + 'static>(engine: &mut CoreEngine, bridge: B) {
-    let shaper = Rc::new(RefCell::new(AndroidShaper::new(bridge)));
+pub fn install_with_bridge<B: AndroidShaperBridge + 'static>(
+    engine: &mut CoreEngine,
+    plan: Option<&exact_plan::Plan>,
+    bridge: B,
+) {
+    let mut raw_shaper = AndroidShaper::new(bridge);
+    if let Some(p) = plan {
+        register_plan_stacks(&mut raw_shaper, p);
+    }
+    let shaper = Rc::new(RefCell::new(raw_shaper));
     let for_driver = shaper.clone();
     let ops: Box<dyn Tier2SessionOps> = Box::new(Tier2HostState {
         shaper,
@@ -99,6 +138,7 @@ pub fn install_with_bridge<B: AndroidShaperBridge + 'static>(engine: &mut CoreEn
 #[cfg(target_os = "android")]
 pub unsafe fn install_jni(
     engine: &mut CoreEngine,
+    plan: Option<&exact_plan::Plan>,
     vm: *const *const *const std::ffi::c_void,
     env: *const *const *const std::ffi::c_void,
 ) -> bool {
@@ -107,7 +147,7 @@ pub unsafe fn install_jni(
     else {
         return false;
     };
-    install_with_bridge(engine, bridge);
+    install_with_bridge(engine, plan, bridge);
     true
 }
 
@@ -247,13 +287,13 @@ impl crate::Session {
         bridge: B,
         kept: Option<&[u8]>,
     ) -> Result<Self, String> {
-        let mut engine = crate::core_engine::boot(
+        let (mut engine, decoded_plan) = crate::core_engine::boot_with_plan(
             plan,
             session_id,
             Box::new(crate::CachedMeasure::new(measure)),
             viewport,
         )?;
-        install_with_bridge(&mut engine, bridge);
+        install_with_bridge(&mut engine, Some(&decoded_plan), bridge);
         Self::finish_boot(engine, viewport, insets, kept)
     }
 
@@ -285,13 +325,13 @@ impl crate::Session {
         vm: *const *const *const std::ffi::c_void,
         env: *const *const *const std::ffi::c_void,
     ) -> Result<Self, String> {
-        let mut engine = crate::core_engine::boot(
+        let (mut engine, decoded_plan) = crate::core_engine::boot_with_plan(
             plan,
             session_id,
             Box::new(crate::CachedMeasure::new(measure)),
             viewport,
         )?;
-        if !install_jni(&mut engine, vm, env) {
+        if !install_jni(&mut engine, Some(&decoded_plan), vm, env) {
             return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
         }
         Self::finish_boot(engine, viewport, insets, kept)

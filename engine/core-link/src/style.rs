@@ -195,14 +195,23 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         value
     };
     if let Some(text) = value.as_str() {
-        // Contextual lookups require a selected theme or a host colour receipt.
+        // Contextual lookups require a selected theme or a host colour receipt, except fixed
+        // `family` theme tokens (`kind == 6`) resolved directly onto `plan.stacks`.
         let lower = text.to_ascii_lowercase();
+        let fixed_family_token = id == K::FontFamily
+            && plan.theme.iter().any(|r| {
+                r.kind == 6
+                    && r.slices.len == 0
+                    && plan.str(r.role).is_empty()
+                    && plan.str(r.name) == text.trim()
+            });
         if lower.contains("color(--")
             || text.contains("-exact-platform-color(")
             || (box_property.is_some()
                 && lower.contains("-exact-")
                 && !lower.contains("env(-exact-"))
-            || (exact_kernel_style::style::theme::names(text.trim())
+            || (!fixed_family_token
+                && exact_kernel_style::style::theme::names(text.trim())
                 && exact_kernel_style::style::roles::role(text).is_none())
         {
             return None;
@@ -424,6 +433,39 @@ pub(super) fn set_binding_style(
         {
             patch
                 .set_dynamic(style, &StyleValue::Text(text.into()))
+                .map_err(|_| ())?;
+        } else if let Some(text) = value.as_str() {
+            let trimmed = text.trim();
+            let idx = exact_kernel_style::style::theme::typeface::family_key_of(trimmed);
+            let stack_id = plan
+                .stacks
+                .iter()
+                .enumerate()
+                .find_map(|(i, s)| {
+                    let names = s.members.iter().map(|m| {
+                        let member = plan.stack_member(m);
+                        match member.family {
+                            Some(f) => (true, plan.str(plan.familie(f).name)),
+                            None => (false, member.kind.name()),
+                        }
+                    });
+                    (exact_kernel_style::style::theme::typeface::family_key(names) == idx)
+                        .then_some(i as u16)
+                })
+                .or_else(|| match trimmed.to_ascii_lowercase().as_str() {
+                    "system-ui" | "-apple-system" => Some(0),
+                    "ui-sans-serif" => Some(1),
+                    "sans-serif" => Some(2),
+                    "ui-serif" => Some(3),
+                    "serif" => Some(4),
+                    "ui-monospace" => Some(5),
+                    "monospace" => Some(6),
+                    "ui-rounded" => Some(7),
+                    _ => None,
+                })
+                .ok_or(())?;
+            patch
+                .set_dynamic(style, &StyleValue::Number(f64::from(stack_id)))
                 .map_err(|_| ())?;
         } else {
             let Value::Number(n) = value else {

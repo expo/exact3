@@ -242,6 +242,7 @@ pub(super) struct SwiftHooks {
     pub video: bool,
     pub material: bool,
     pub native_tab_bar: bool,
+    pub custom_fonts: bool,
     pub hover: bool,
     pub visual_effects: bool,
     pub document_head: bool,
@@ -999,6 +1000,23 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func closeTabBarHost(_ view: SessionView) { view.detachTabBarHost() }\n",
             );
         }
+        if self.custom_fonts {
+            out.push_str(
+                "@MainActor @inline(__always) func prepareCustomFontsHook(_ view: SessionView) { view.prepareCustomFontsHost() }\n\
+                 @MainActor @inline(__always) func resolveFontFamilyHook(_ view: SessionView, _ id: UInt32, _ fallback: UIFont) -> UIFont { view.resolveSessionFontFamily(id, fallback: fallback) }\n\
+                 @MainActor @inline(__always) func closeCustomFontsHook(_ view: SessionView) { view.detachCustomFontsHost() }\n",
+            );
+            if self.text_styles {
+                out.push_str(
+                    "@inline(__always) func resolveCustomMeasureFontHook(_ measurer: StyledTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> UIFont? { measurerCustomFontsHost(for: measurer).resolveUIFont(family: family, size: size, weight: weight, slant: slant) }\n",
+                );
+            }
+            if self.worker_engine {
+                out.push_str(
+                    "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) }\n",
+                );
+            }
+        }
         if self.fold_env {
             out.push_str(
                 "@MainActor func prepareFoldHost(_ view: SessionView) { FoldHost.ensure(on: view) }\n\
@@ -1022,7 +1040,7 @@ impl SwiftHooks {
                 out.push_str(
                     "func rowRasterTextStyle(_ snapshot: Snapshot, _ id: UInt32) -> RowRasterTextStyle? {\n\
                      \x20 guard let row: ExactSceneTextStyle = snapshot.row(id, .textstyle) else { return RowRasterTextStyle() }\n\
-                     \x20 guard row.spacing == 0 && row.decoration == 0 && row.direction <= 2 && (row.whitespace == 0 || row.whitespace == 2) else { return nil }\n\
+                     \x20 guard row.family <= 2 && row.spacing == 0 && row.decoration == 0 && row.direction <= 2 && (row.whitespace == 0 || row.whitespace == 2) else { return nil }\n\
                      \x20 let align: UInt8 = row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0))\n\
                      \x20 let lines = row.whitespace == 2 ? 1 : row.clamp\n\
                      \x20 let ellipsis = lines > 0 && row.overflow == 1\n\

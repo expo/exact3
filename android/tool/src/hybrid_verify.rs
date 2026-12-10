@@ -26,19 +26,24 @@ const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 const HYBRID_PLAN: &str = "assets/app.plan";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
 const HYBRID_LAUNCH_EXLS: &str = "assets/launch.exls";
+const HYBRID_FONT_STACKS: &str = "assets/font-stacks.json";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
 const BUNDLED_ASSET_PREFIX: &str = "assets/app_assets/";
-/// Maximum non-image entries (manifest, resources, dex, libraries, plan, world/shader assets).
+/// Maximum non-image entries (manifest, resources, dex, libraries, plan, font-stacks, world/shader assets).
 const HYBRID_MAX_CORE_ENTRIES: usize = 16;
-/// Maximum total ZIP entries in a hybrid APK (core entries plus bounded bundled image assets).
+/// Maximum total ZIP entries in a hybrid APK (core entries plus bounded bundled image/video/font assets).
 const HYBRID_MAX_ENTRIES: usize = 512;
 const BUNDLED_IMAGE_EXTS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
 ];
 const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
+const BUNDLED_FONT_EXTS: [&str; 2] = [".ttf", ".otf"];
 /// Maximum size of one bundled video clip (10 MiB) and total bundled video payload (32 MiB).
 const BUNDLED_VIDEO_MAX_CLIP_BYTES: u64 = 10 * 1024 * 1024;
 const BUNDLED_VIDEO_MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+/// Maximum size of one bundled font face (8 MiB) and total bundled font payload (24 MiB).
+const BUNDLED_FONT_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const BUNDLED_FONT_MAX_TOTAL_BYTES: u64 = 24 * 1024 * 1024;
 /// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
 const ORIGIN_ASSET: &str = "assets/exact-origin.txt";
 const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
@@ -448,6 +453,14 @@ fn is_bundled_video_asset(name: &str) -> bool {
     BUNDLED_VIDEO_EXTS.iter().any(|ext| lower.ends_with(ext))
 }
 
+fn is_bundled_font_asset(name: &str) -> bool {
+    let Some(rel) = valid_bundled_asset_rel(name) else {
+        return false;
+    };
+    let lower = rel.to_ascii_lowercase();
+    BUNDLED_FONT_EXTS.iter().any(|ext| lower.ends_with(ext))
+}
+
 /// Verify a hybrid or embedded-world APK end to end using live SDK tools.
 pub fn verify_hybrid_apk(options: &HybridVerifyOptions) -> Result<HybridSizes> {
     let workspace = crate::workspace()?;
@@ -501,6 +514,7 @@ pub(crate) fn verify_hybrid_with(
     let mut seen = HashSet::with_capacity(count);
     let mut core_entries = 0usize;
     let mut bundled_video_total_bytes = 0u64;
+    let mut bundled_font_total_bytes = 0u64;
     let mut sizes = HybridSizes {
         apk: bytes.len() as u64,
         signature: block as u64,
@@ -567,6 +581,19 @@ pub(crate) fn verify_hybrid_with(
                 }
                 launch_exls_bytes = Some(item.data);
                 sizes.plan += len;
+            }
+            HYBRID_FONT_STACKS => {
+                if item.data.is_empty() || item.uncompressed_len == 0 {
+                    return Err(format!("{HYBRID_FONT_STACKS} is empty"));
+                }
+                if item.method == 0 {
+                    let parsed: serde_json::Value = serde_json::from_slice(item.data)
+                        .map_err(|e| format!("{HYBRID_FONT_STACKS} is not valid JSON: {e}"))?;
+                    if !parsed.is_object() {
+                        return Err(format!("{HYBRID_FONT_STACKS} must be a JSON object"));
+                    }
+                }
+                sizes.resources += len;
             }
             ORIGIN_ASSET => {
                 if !expected.allow_cleartext {
@@ -674,6 +701,29 @@ pub(crate) fn verify_hybrid_with(
                 if bundled_video_total_bytes > BUNDLED_VIDEO_MAX_TOTAL_BYTES {
                     return Err(format!(
                         "bundled video assets total ({bundled_video_total_bytes} bytes) exceeds limit ({BUNDLED_VIDEO_MAX_TOTAL_BYTES} bytes)"
+                    ));
+                }
+                sizes.resources += len;
+                continue;
+            }
+            name if is_bundled_font_asset(name) => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "bundled font asset {name} must be stored uncompressed (aapt2 -0 .ttf -0 .otf)"
+                    ));
+                }
+                if item.data.is_empty() || item.uncompressed_len == 0 {
+                    return Err(format!("bundled font asset {name} is empty"));
+                }
+                if len > BUNDLED_FONT_MAX_FILE_BYTES {
+                    return Err(format!(
+                        "bundled font asset {name} ({len} bytes) exceeds per-file limit ({BUNDLED_FONT_MAX_FILE_BYTES} bytes)"
+                    ));
+                }
+                bundled_font_total_bytes = bundled_font_total_bytes.saturating_add(len);
+                if bundled_font_total_bytes > BUNDLED_FONT_MAX_TOTAL_BYTES {
+                    return Err(format!(
+                        "bundled font assets total ({bundled_font_total_bytes} bytes) exceeds limit ({BUNDLED_FONT_MAX_TOTAL_BYTES} bytes)"
                     ));
                 }
                 sizes.resources += len;

@@ -12,9 +12,12 @@ use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
 use exact_core_plan::{grid_literal, grid_literals, paint, style_operand, THEME};
+mod fonts;
 mod grid;
 mod style;
 pub mod tier2;
+
+pub use fonts::{plan_uses_custom_fonts, plan_uses_font_typography, serialize_custom_font_stacks};
 
 pub use tier2::{
     format_tier2_promotion_diagnostic, plan_needs_tier2_text, plan_tier2_text_promotions,
@@ -549,7 +552,6 @@ pub fn plan_uses_material(p: &Plan) -> bool {
         }
     })
 }
-
 
 /// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
 pub fn plan_uses_video(p: &Plan) -> bool {

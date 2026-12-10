@@ -132,6 +132,9 @@ pub struct AndroidFonts {
     faces: Vec<(String, u16)>,
     face_index: HashMap<String, u32>,
     bold_face: Option<u32>,
+    /// Plan-declared custom font stacks (`stack >= 8`) mapped to ordered host keys
+    /// (e.g. `["family:DisplayHeavy", "sans-serif"]`).
+    custom_stacks: HashMap<u16, Vec<String>>,
     metrics_cache: HashMap<FontId, FontMetrics>,
     langs: Vec<String>,
 }
@@ -150,9 +153,15 @@ impl AndroidFonts {
             faces: vec![(SYSTEM_REGULAR_FACE.to_owned(), 400)],
             face_index,
             bold_face: None,
+            custom_stacks: HashMap::new(),
             metrics_cache: HashMap::new(),
             langs: Vec::new(),
         }
+    }
+
+    /// Register a plan-declared custom font stack (`stack >= 8`) with its ordered host keys.
+    pub fn register_custom_stack(&mut self, stack: u16, members: Vec<String>) {
+        self.custom_stacks.insert(stack, members);
     }
 
     pub fn intern(&mut self, face_key: &str, default_weight: u16) -> u32 {
@@ -167,6 +176,35 @@ impl AndroidFonts {
 
     pub fn resolve_font(&mut self, base: FontId, size: f32, weight: u16) -> FontId {
         let bold = weight >= 600;
+        if let Some((stack, italic)) = base.custom_stack_spec() {
+            if let Some(members) = self.custom_stacks.get(&stack) {
+                if !members.is_empty() {
+                    let joined = members
+                        .iter()
+                        .map(|m| m.strip_prefix("family:").unwrap_or(m.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("|");
+                    let key = if members.len() == 1 && !members[0].starts_with("family:") {
+                        match (bold, italic) {
+                            (false, false) => joined,
+                            (true, false) => format!("{joined}:bold"),
+                            (false, true) => format!("{joined}:italic"),
+                            (true, true) => format!("{joined}:bold:italic"),
+                        }
+                    } else {
+                        match (weight != 400, italic) {
+                            (false, false) => format!("stack:{joined}"),
+                            (true, false) => format!("stack:{joined}:w{weight}"),
+                            (false, true) => format!("stack:{joined}:italic"),
+                            (true, true) => format!("stack:{joined}:w{weight}:italic"),
+                        }
+                    };
+                    let idx = self.intern(&key, weight.clamp(100, 900));
+                    return FontId(idx).at_size(size);
+                }
+            }
+            return self.resolve_font(FontId::generic(0, italic), size, weight);
+        }
         if let Some((family, italic)) = base.generic_spec() {
             let base_name = match family {
                 1 => "serif",
@@ -455,11 +493,12 @@ impl<B: AndroidShaperBridge> Shaper for AndroidShaper<B> {
         self.utf16.fill(context);
         let u_start = self.utf16.unit(req.target.start - req.context.start);
         let u_end = self.utf16.unit(req.target.end - req.context.start);
-        let req_font = if req.font.generic_spec().is_some() {
-            self.fonts.resolve_font(req.font, req.font.size(), 400)
-        } else {
-            req.font
-        };
+        let req_font =
+            if req.font.generic_spec().is_some() || req.font.custom_stack_spec().is_some() {
+                self.fonts.resolve_font(req.font, req.font.size(), 400)
+            } else {
+                req.font
+            };
         let (face_key, weight) = self.fonts.face_key(req_font);
         let face_key = face_key.to_owned();
         let lang_tag = self.fonts.lang_tag(req.lang).to_owned();
@@ -538,7 +577,7 @@ impl<B: AndroidShaperBridge> Shaper for AndroidShaper<B> {
     }
 
     fn metrics(&mut self, font: FontId) -> FontMetrics {
-        let font = if font.generic_spec().is_some() {
+        let font = if font.generic_spec().is_some() || font.custom_stack_spec().is_some() {
             self.fonts.resolve_font(font, font.size(), 400)
         } else {
             font

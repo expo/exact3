@@ -95,6 +95,7 @@ pub struct PlistOptions {
     pub game_mode: bool,
     pub multiple_scenes: bool,
     pub icon_files: Vec<String>,
+    pub app_fonts: Vec<String>,
     pub sdk: Option<SdkMetadata>,
     pub usage_descriptions: BTreeMap<String, String>,
 }
@@ -123,6 +124,7 @@ impl PlistOptions {
             game_mode: false,
             multiple_scenes: false,
             icon_files: Vec::new(),
+            app_fonts: Vec::new(),
             sdk: None,
             usage_descriptions: BTreeMap::new(),
         }
@@ -229,6 +231,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         w.nl();
     }
     w.str_array("LSApplicationQueriesSchemes", &opts.query_schemes);
+    w.str_array("UIAppFonts", &opts.app_fonts);
     if !opts.icon_files.is_empty() {
         w.0.push_str("<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array>");
         for f in &opts.icon_files {
@@ -289,6 +292,73 @@ pub fn render_entitlements_plist(opts: &EntitlementsOptions) -> String {
         }
     }
     format!("{PLIST_HEADER}\n<dict>\n{entries}</dict>\n</plist>\n")
+}
+
+/// Discover bundled `.ttf`/`.otf` fonts under `<app_dir>/assets/fonts/` and declared
+/// `plan.faces`, returning deterministic sorted relative bundle paths (`assets/...`) for `UIAppFonts`.
+pub fn collect_bundled_fonts(app_dir: &std::path::Path, plan: &Plan) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    for face in &plan.faces {
+        let raw = plan.str(face.source).trim();
+        let lower = raw.to_ascii_lowercase();
+        let path = app_dir.join(raw);
+        let regular_non_symlink = std::fs::symlink_metadata(&path)
+            .map(|m| m.file_type().is_file())
+            .unwrap_or(false);
+        if (lower.ends_with(".ttf") || lower.ends_with(".otf"))
+            && exact_plan::is_portable_asset_path(raw)
+            && regular_non_symlink
+        {
+            found.insert(raw.to_owned());
+        }
+    }
+    fn walk_fonts(root: &std::path::Path, dir: &std::path::Path, out: &mut BTreeSet<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if ft.is_dir() {
+                walk_fonts(root, &path, out);
+            } else if ft.is_file() {
+                let name = entry.file_name();
+                let Some(s) = name.to_str() else {
+                    continue;
+                };
+                if s.starts_with('.') {
+                    continue;
+                }
+                let lower = s.to_ascii_lowercase();
+                if lower.ends_with(".ttf") || lower.ends_with(".otf") {
+                    if let Ok(rel) = path.strip_prefix(root) {
+                        if let Some(rel_str) = rel.to_str() {
+                            let portable = rel_str.replace('\\', "/");
+                            if exact_plan::is_portable_asset_path(&portable) {
+                                out.insert(portable);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let fonts_dir = app_dir.join("assets/fonts");
+    if fonts_dir.is_dir() && !fonts_dir.is_symlink() {
+        walk_fonts(app_dir, &fonts_dir, &mut found);
+    }
+    found.into_iter().collect()
+}
+
+/// Serialize custom font stacks (`index >= 8`) and declared family face records from `plan`
+/// into the shared `font-stacks.json` document (`exact_core_link::serialize_custom_font_stacks`, `P11`).
+pub fn serialize_custom_font_stacks(plan: &Plan) -> Option<Vec<u8>> {
+    exact_core_link::serialize_custom_font_stacks(plan)
 }
 
 pub fn derive_plan_grants(plan: &Plan) -> BTreeSet<String> {
@@ -527,6 +597,7 @@ pub fn options_from_manifest(
         game_mode,
         multiple_scenes: false,
         icon_files,
+        app_fonts: Vec::new(),
         sdk,
         usage_descriptions: BTreeMap::new(),
     };

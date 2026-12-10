@@ -106,6 +106,8 @@ admission! {
         ("mutations.mode.parallel", Metadata),
         ("mutations.refreshes", Metadata),
         ("table.mutation_refreshes", Metadata),
+        ("table.faces", Metadata),
+        ("table.families", Metadata),
         ("table.stacks", Metadata),
         ("table.stack_members", Metadata),
         ("table.arms", Metadata),

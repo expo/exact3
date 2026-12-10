@@ -26,6 +26,13 @@ impl Default for FontInstance {
     }
 }
 impl FontInstance {
+    /// Sentinel face-index base for custom font stacks declared in `Plan.stacks`
+    /// (`index = 0..=0xFFFF`, bit `0x1_0000` = italic). Strictly disjoint from
+    /// [`Self::GENERIC_BASE`] (`0xFFFF_FF00`) and from real catalogue indices.
+    pub const CUSTOM_STACK_BASE: u32 = 0xFFFC_0000;
+    /// Exclusive upper bound of the custom font-stack sentinel range.
+    const CUSTOM_STACK_END: u32 = 0xFFFE_0000;
+
     /// Sentinel face-index base for portable generic CSS font requests resolved
     /// lazily by `Shaper::fallback` (`family`: `0` = sans/system-ui, `1` = serif,
     /// `2` = monospace, `3` = rounded; bit `0x08` = italic).
@@ -37,11 +44,29 @@ impl FontInstance {
         FontId(Self::GENERIC_BASE | bits)
     }
 
+    /// Construct a plan font-stack request (`stack: u16`, `italic: bool`) at the initial CSS size.
+    pub const fn custom_stack(stack: u16, italic: bool) -> Self {
+        let bits = (stack as u32) | if italic { 0x1_0000 } else { 0 };
+        FontId(Self::CUSTOM_STACK_BASE | bits)
+    }
+
     /// Extract `(family, italic)` if this `FontId` is a portable generic request.
     pub const fn generic_spec(self) -> Option<(u8, bool)> {
         if self.0 >= Self::GENERIC_BASE {
             let bits = self.0 - Self::GENERIC_BASE;
             Some(((bits & 0x07) as u8, (bits & 0x08) != 0))
+        } else {
+            None
+        }
+    }
+
+    /// Extract `(stack_index, italic)` if this `FontId` is a custom plan font-stack request.
+    pub const fn custom_stack_spec(self) -> Option<(u16, bool)> {
+        if self.0 >= Self::CUSTOM_STACK_BASE && self.0 < Self::CUSTOM_STACK_END {
+            let bits = self.0 - Self::CUSTOM_STACK_BASE;
+            let idx = (bits & 0xFFFF) as u16;
+            let italic = (bits & 0x1_0000) != 0;
+            Some((idx, italic))
         } else {
             None
         }

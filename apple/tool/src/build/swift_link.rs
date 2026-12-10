@@ -37,6 +37,8 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub video: bool,
     pub material: bool,
     pub native_tab_bar: bool,
+    pub custom_fonts: bool,
+    pub app_fonts: &'a [String],
     pub vectors: bool,
     pub sdui: bool,
     pub canvas: bool,
@@ -485,6 +487,9 @@ fn link_and_finalize(
             "CoreMedia",
         ]));
     }
+    if ctx.custom_fonts && !ctx.own.is_tier2() {
+        args.extend(strings(&["-framework", "CoreText"]));
+    }
     ctx.own.link_frameworks(ctx.canvas, !reference, &mut args);
     delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
@@ -557,6 +562,13 @@ fn link_and_finalize(
     if !ctx.native_tab_bar && !tab_bar_roots.is_empty() {
         return Err(format!("an app without native tab bar reaches {tab_bar_roots:?}; select TabBarHost.swift only by use").into());
     }
+    let font_roots: Vec<&str> = ["CustomFontsHost", "CTFontManagerRegisterFontsForURL"]
+        .into_iter()
+        .filter(|name| symbols.contains(name))
+        .collect();
+    if !ctx.custom_fonts && !font_roots.is_empty() {
+        return Err(format!("an app without custom fonts reaches {font_roots:?}; select FontsHost.swift only by use").into());
+    }
     let sites_symbol = ctx.selected_inputs.map_or_else(
         || "exact_session_development_sites".to_owned(),
         |selected| format!("{}development_sites", selected.prefix()),
@@ -583,6 +595,7 @@ fn link_and_finalize(
         ctx.images,
         !ctx.app_worlds.is_empty(),
         ctx.multiple_scenes,
+        ctx.app_fonts.to_vec(),
     ));
     Ok(Some(publication::finalize_bundle(
         ctx.out,

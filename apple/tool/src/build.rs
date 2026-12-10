@@ -458,6 +458,8 @@ fn build_at(
     let mut video = false;
     let mut material = false;
     let mut native_tab_bar = false;
+    let mut custom_fonts = false;
+    let mut app_fonts: Vec<String> = Vec::new();
     let (mut field_policy, mut field_input, mut field_keys, mut hover) =
         (false, false, false, false);
     let mut field_change = false;
@@ -573,6 +575,14 @@ fn build_at(
         native_tab_bar = !canvas && (resident.is_some() || uses_native_tab_bar);
         if native_tab_bar {
             sources.push(root().join("apple/tabs/TabBarHost.swift"));
+        }
+        app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, &plan);
+        let uses_custom_fonts = !app_fonts.is_empty()
+            || exact_core_link::plan_uses_custom_fonts(&plan)
+            || exact_core_link::plan_uses_font_typography(&plan);
+        custom_fonts = resident.is_some() || dynamic_core || uses_custom_fonts;
+        if custom_fonts {
+            sources.push(root().join("apple/fonts/FontsHost.swift"));
         }
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));
@@ -1035,6 +1045,7 @@ fn build_at(
             video,
             material,
             native_tab_bar,
+            custom_fonts,
             hover,
             visual_effects,
             document_head,
@@ -1138,7 +1149,18 @@ fn build_at(
                 .map_err(|e| e.to_string())?;
             }
         }
-        images::refresh_assets(&bundle, app_dir, images || canvas || video)?;
+        images::refresh_assets(
+            &bundle,
+            app_dir,
+            images || canvas || video || !app_fonts.is_empty(),
+        )?;
+        let stacks_file = bundle.join("font-stacks.json");
+        if stacks_file.exists() {
+            let _ = fs::remove_file(&stacks_file);
+        }
+        if let Some(stacks_json) = exact_apple_stamp::plist::serialize_custom_font_stacks(&plan) {
+            fs::write(&stacks_file, stacks_json).map_err(|e| e.to_string())?;
+        }
         delivery::stage_bundle_assets(
             &bundle,
             app_dir,
@@ -1245,6 +1267,8 @@ fn build_at(
             video,
             material,
             native_tab_bar,
+            custom_fonts,
+            app_fonts: &app_fonts,
             vectors,
             sdui,
             canvas,

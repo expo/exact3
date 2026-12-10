@@ -47,8 +47,14 @@ fn tier1_apps_stay_on_tier1_and_balance_promotes_with_node_and_property() {
     assert!(
         style_refusals(&balance_plan)
             .iter()
+            .any(|(_, name)| *name == "text_wrap_style"),
+        "Tier 1 must continue refusing text_wrap_style"
+    );
+    assert!(
+        !style_refusals(&balance_plan)
+            .iter()
             .any(|(_, name)| *name == "font_family"),
-        "Tier 1 must continue refusing font_family"
+        "Tier 1 must admit font_family directly without requiring a Tier-2 trigger"
     );
 }
 

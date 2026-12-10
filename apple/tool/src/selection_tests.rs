@@ -1211,7 +1211,7 @@ fn unsupported_styles_are_all_refused_by_name() {
     )
     .unwrap();
     let refused = style_refusals(&plan);
-    assert!(refused.iter().any(|r| r.1 == "font_family"));
+    assert!(!refused.iter().any(|r| r.1 == "font_family"));
     assert!(refused.iter().any(|r| r.1 == "overflow_wrap"));
     assert!(!refused.iter().any(|r| r.1 == "opacity"));
     assert!(appearance_effects(&plan));

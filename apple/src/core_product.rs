@@ -91,14 +91,17 @@ pub(super) fn engine(
         platform: Box::new(Plain(measure)),
         column,
     };
-    #[cfg(all(exact_core_product, not(exact_apple_world)))]
+    #[cfg(any(
+        all(exact_core_product, not(exact_apple_world)),
+        all(feature = "tier2-text", exact_tier2_text)
+    ))]
     let has_plan = plan.clone();
     #[allow(unused_mut)]
     let mut engine = Interim::product(plan, id, host, LINKS)?;
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     maybe_enable_row_pairs(&mut engine, &has_plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    crate::tier2_text::install(&mut engine);
+    crate::tier2_text::install(&mut engine, &has_plan);
     Ok(engine)
 }
 
@@ -121,7 +124,7 @@ pub(super) fn engine_in_app(
     #[cfg(not(exact_apple_world))]
     maybe_enable_row_pairs(&mut engine, app.plan());
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    crate::tier2_text::install(&mut engine);
+    crate::tier2_text::install(&mut engine, app.plan());
     Ok(engine)
 }
 
@@ -144,7 +147,7 @@ pub(super) fn engine_styled_in_app(
     #[cfg(not(exact_apple_world))]
     maybe_enable_row_pairs(&mut engine, app.plan());
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    crate::tier2_text::install(&mut engine);
+    crate::tier2_text::install(&mut engine, app.plan());
     Ok(engine)
 }
 
@@ -163,13 +166,16 @@ pub(super) fn engine_styled(
         platform,
         column,
     };
-    #[cfg(all(exact_core_product, not(exact_apple_world)))]
+    #[cfg(any(
+        all(exact_core_product, not(exact_apple_world)),
+        all(feature = "tier2-text", exact_tier2_text)
+    ))]
     let has_plan = plan.clone();
     #[allow(unused_mut)]
     let mut engine = Interim::product(plan, id, host, LINKS)?;
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     maybe_enable_row_pairs(&mut engine, &has_plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    crate::tier2_text::install(&mut engine);
+    crate::tier2_text::install(&mut engine, &has_plan);
     Ok(engine)
 }

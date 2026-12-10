@@ -44,12 +44,12 @@ fn refuse_unlinked_video(plan: &exact_plan::Plan) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn boot(
+pub(crate) fn boot_with_plan(
     bytes: &[u8],
     session_id: u64,
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
-) -> Result<CoreEngine, String> {
+) -> Result<(CoreEngine, exact_plan::Plan), String> {
     #[cfg(exact_core_product)]
     let plan = exact_plan::Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(bytes)
         .map_err(|e| e.to_string())?;
@@ -59,6 +59,7 @@ pub(crate) fn boot(
     refuse_unlinked_images(&plan)?;
     #[cfg(all(not(exact_core_product), not(exact_video)))]
     refuse_unlinked_video(&plan)?;
+    let retained_plan = plan.clone();
     let host = HostInputs {
         viewport,
         platform,
@@ -74,7 +75,16 @@ pub(crate) fn boot(
         engine.install_field_policy();
         engine.install_field_submit();
     }
-    Ok(engine)
+    Ok((engine, retained_plan))
+}
+
+pub(crate) fn boot(
+    bytes: &[u8],
+    session_id: u64,
+    platform: Box<dyn StyledPlatform>,
+    viewport: Viewport,
+) -> Result<CoreEngine, String> {
+    boot_with_plan(bytes, session_id, platform, viewport).map(|(engine, _)| engine)
 }
 
 /// Share `app.plan()` across multiple Android Activities in one process (`LLP 1212.003` D3).

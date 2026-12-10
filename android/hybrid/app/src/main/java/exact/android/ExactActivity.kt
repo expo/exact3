@@ -66,6 +66,7 @@ class ExactActivity : Activity() {
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
     private lateinit var measurer: TextMeasurer
+    private lateinit var fonts: ExactFontRegistry
     private lateinit var images: ImageStore
     private val scene = SceneState()
 
@@ -129,7 +130,9 @@ class ExactActivity : Activity() {
 
         val dm = resources.displayMetrics
         val density = dm.density
-        measurer = TextMeasurer(density)
+        fonts = ExactFontRegistry(assets)
+        scene.tier2.attachFonts(fonts)
+        measurer = TextMeasurer(density, fonts)
 
         // Read initial window bounds and system bar insets immediately so native boot,
         // LaunchSet HTTP preloads, and initial layout overlap with Android window creation.
@@ -424,6 +427,7 @@ class ExactActivity : Activity() {
             rootLayout = rootLayout,
             scene = scene,
             canvasView = canvasView,
+            fonts = fonts,
             onDispatchText = { nodeId, rev, gen, value, secure, onSettled ->
                 owner.post {
                     val h = sessionHandle

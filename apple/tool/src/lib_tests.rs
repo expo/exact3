@@ -151,14 +151,14 @@ fn build_request_checks_the_plan_before_prebuilding() {
     let unsupported = staging.join("app.contract");
     fs::write(
         &unsupported,
-        "component Hello\n  view\n    text \"Hello\" font-family=\"monospace\"\n",
+        "component Hello\n  view\n    text \"Hello\" overflow-wrap=\"anywhere\"\n",
     )
     .unwrap();
     let invalid = build_request_from(&request, &unsupported, prebuild_probe);
     fs::remove_dir_all(staging).unwrap();
     assert_eq!(
         invalid.findings[0].message,
-        "UIKit cannot present font_family on plan node 0; remove those styles or add their scene and applier translation"
+        "UIKit cannot present overflow_wrap on plan node 0; remove those styles or add their scene and applier translation"
     );
 
     let prepared = build_request_from(&request, &accepted, prebuild_probe);

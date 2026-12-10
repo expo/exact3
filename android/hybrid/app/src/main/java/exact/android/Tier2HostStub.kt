@@ -9,6 +9,8 @@ import java.util.concurrent.Executor
  * Carries zero fields, maps, DEX classes, or JNI calls for Tier-2 shaping/rendering.
  */
 internal class Tier2Host {
+    fun attachFonts(registry: ExactFontRegistry?) {}
+
     fun clear() {}
 
     fun removeNode(id: Int) {}

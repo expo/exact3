@@ -194,54 +194,94 @@ interface AuthFenceWaker {
  * Synchronous Android text measurer called from the owner thread during layout.
  * Caches Typeface and TextPaint instances per session so repeated measurements avoid allocation.
  */
-class TextMeasurer(private val density: Float) {
+class TextMeasurer(
+    private val density: Float,
+    private val fonts: ExactFontRegistry? = null,
+) {
     // Separate caches per thread: owner thread calls measure()/paintFor(); UI thread calls drawPaintFor().
-    private val typefaces = HashMap<Int, Typeface>(8)
+    private val typefaces = HashMap<Long, Typeface>(16)
     private val paints = HashMap<Long, TextPaint>(32)
-    private val drawTypefaces = HashMap<Int, Typeface>(8)
+    private val drawTypefaces = HashMap<Long, Typeface>(16)
     private val drawPaints = HashMap<Long, TextPaint>(64)
 
-    private fun typefaceFor(weight: Int): Typeface {
+    private fun typefaceKey(fontFamily: Int, weight: Int, italic: Boolean): Long {
+        return ((fontFamily.toLong() and 0xFFFFL) shl 16) or
+            ((weight.toLong() and 0x7FFFL) shl 1) or
+            (if (italic) 1L else 0L)
+    }
+
+    private fun typefaceFor(fontFamily: Int, weight: Int, italic: Boolean): Typeface {
         val clamped = weight.coerceIn(100, 900)
-        return typefaces.getOrPut(clamped) {
-            Typeface.create(Typeface.SANS_SERIF, clamped, false)
+        val key = typefaceKey(fontFamily, clamped, italic)
+        return typefaces.getOrPut(key) {
+            fonts?.resolveTypeface(fontFamily, clamped, italic)
+                ?: Typeface.create(Typeface.SANS_SERIF, clamped, italic)
         }
     }
 
-    private fun drawTypefaceFor(weight: Int): Typeface {
+    private fun drawTypefaceFor(fontFamily: Int, weight: Int, italic: Boolean): Typeface {
         val clamped = weight.coerceIn(100, 900)
-        return drawTypefaces.getOrPut(clamped) {
-            Typeface.create(Typeface.SANS_SERIF, clamped, false)
+        val key = typefaceKey(fontFamily, clamped, italic)
+        return drawTypefaces.getOrPut(key) {
+            fonts?.resolveTypeface(fontFamily, clamped, italic)
+                ?: Typeface.create(Typeface.SANS_SERIF, clamped, italic)
         }
     }
 
-    fun paintFor(fontSizeDp: Float, fontWeight: Int, tabularNums: Boolean): TextPaint {
+    fun paintFor(
+        fontSizeDp: Float,
+        fontWeight: Int,
+        fontFamily: Int,
+        italic: Boolean,
+        tabularNums: Boolean,
+    ): TextPaint {
         val size = if (fontSizeDp > 0f) fontSizeDp else 14f
         val weight = if (fontWeight > 0) fontWeight else 400
         val scale = this.density
-        val key = (size.toRawBits().toLong() shl 16) or ((weight and 0x7FFF).toLong() shl 1) or (if (tabularNums) 1L else 0L)
+        val key = (size.toRawBits().toLong() shl 32) xor
+            ((fontFamily.toLong() and 0xFFFFL) shl 16) xor
+            ((weight and 0x3FFF).toLong() shl 2) xor
+            (if (italic) 2L else 0L) xor
+            (if (tabularNums) 1L else 0L)
         return paints.getOrPut(key) {
             TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
                 textSize = size * scale
-                typeface = typefaceFor(weight)
+                typeface = typefaceFor(fontFamily, weight, italic)
                 if (tabularNums) fontFeatureSettings = "tnum"
             }
         }
     }
 
-    fun drawPaintFor(fontSizeDp: Float, fontWeight: Int, tabularNums: Boolean, argb: Int): TextPaint {
+    fun drawPaintFor(
+        fontSizeDp: Float,
+        fontWeight: Int,
+        fontFamily: Int,
+        italic: Boolean,
+        tabularNums: Boolean,
+        argb: Int,
+    ): TextPaint {
         val size = if (fontSizeDp > 0f) fontSizeDp else 14f
         val weight = if (fontWeight > 0) fontWeight else 400
         val scale = this.density
-        val baseKey = (size.toRawBits().toLong() shl 16) or ((weight and 0x7FFF).toLong() shl 1) or (if (tabularNums) 1L else 0L)
+        val baseKey = (size.toRawBits().toLong() shl 32) xor
+            ((fontFamily.toLong() and 0xFFFFL) shl 16) xor
+            ((weight and 0x3FFF).toLong() shl 2) xor
+            (if (italic) 2L else 0L) xor
+            (if (tabularNums) 1L else 0L)
         val fullKey = baseKey xor (argb.toLong() * 0x9E3779B97F4A7C15UL.toLong())
+        val desiredTypeface = drawTypefaceFor(fontFamily, weight, italic)
         val existing = drawPaints[fullKey]
-        if (existing != null && existing.color == argb && existing.textSize == size * scale) {
+        if (existing != null &&
+            existing.color == argb &&
+            existing.textSize == size * scale &&
+            existing.typeface === desiredTypeface &&
+            (existing.fontFeatureSettings == "tnum") == tabularNums
+        ) {
             return existing
         }
         val created = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
             textSize = size * scale
-            typeface = drawTypefaceFor(weight)
+            typeface = desiredTypeface
             if (tabularNums) fontFeatureSettings = "tnum"
             color = argb
         }
@@ -254,13 +294,15 @@ class TextMeasurer(private val density: Float) {
         text: String,
         fontSize: Float,
         fontWeight: Int,
+        fontFamily: Int,
+        italic: Boolean,
         lineHeight: Float,
         tabularNums: Boolean,
         maxWidth: Float,
         out: FloatArray,
     ) {
         val size = if (fontSize > 0f) fontSize else 14f
-        val paint = paintFor(size, fontWeight, tabularNums)
+        val paint = paintFor(size, fontWeight, fontFamily, italic, tabularNums)
         val fm = paint.fontMetrics
         val naturalLinePx = fm.descent - fm.ascent
         val targetLinePx = if (lineHeight > 0f) lineHeight * density else naturalLinePx

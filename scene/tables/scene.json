@@ -1889,6 +1889,10 @@
             2
           ],
           "zero follows the platform; authored paragraph direction is its kernel enum plus one"
+        ],
+        [
+          "family",
+          "u32"
         ]
       ]
     },
@@ -2924,6 +2928,7 @@
       "white_space",
       "letter_spacing",
       "font_style",
+      "font_family",
       "font_variant_numeric",
       "text_decoration_line",
       "direction"
@@ -2943,6 +2948,7 @@
       "white_space",
       "letter_spacing",
       "font_style",
+      "font_family",
       "font_variant_numeric",
       "text_decoration_line",
       "direction"
@@ -2958,6 +2964,7 @@
       "white_space",
       "letter_spacing",
       "font_style",
+      "font_family",
       "font_variant_numeric",
       "text_decoration_line",
       "direction"
@@ -3342,7 +3349,7 @@
     }
   ],
   "core_version": 20,
-  "typography_version": 22,
+  "typography_version": 23,
   "uikit_decoration": {
     "none": [],
     "underline": [
@@ -3356,8 +3363,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 29,
-  "admission_version": 30,
+  "native_version": 31,
+  "admission_version": 32,
   "field_traits": {
     "content": [
       [
@@ -3733,9 +3740,9 @@
     ]
   },
   "vector_version": 107,
-  "typography_vector_version": 108,
-  "native_vector_version": 115,
-  "admission_vector_version": 116,
+  "typography_vector_version": 109,
+  "native_vector_version": 117,
+  "admission_vector_version": 118,
   "vector_kinds": [
     {
       "name": "Svg",

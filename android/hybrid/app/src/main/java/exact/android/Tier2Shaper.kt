@@ -20,26 +20,45 @@ import java.util.Locale
  * `BreakIterator.getLineInstance` for SA-script (Thai/Myanmar/Khmer) word breaks.
  */
 object Tier2Shaper {
+    @Volatile
+    private var fontRegistry: ExactFontRegistry? = null
+
+    fun attachFonts(registry: ExactFontRegistry?) {
+        fontRegistry = registry
+    }
+
     private fun makePaint(faceKey: String, sizePx: Float, weight: Int, langTag: String): Paint {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.textSize = sizePx
         val isBold = weight >= 600 || faceKey.contains(":bold")
         val isItalic = faceKey.contains(":italic")
-        val baseFamily = when {
-            faceKey.startsWith("serif") -> Typeface.SERIF
-            faceKey.startsWith("monospace") -> Typeface.MONOSPACE
-            else -> Typeface.SANS_SERIF
-        }
-        paint.typeface = if (Build.VERSION.SDK_INT >= 28) {
-            Typeface.create(baseFamily, weight.coerceIn(100, 900), isItalic)
-        } else {
-            val style = when {
-                isBold && isItalic -> Typeface.BOLD_ITALIC
-                isBold -> Typeface.BOLD
-                isItalic -> Typeface.ITALIC
-                else -> Typeface.NORMAL
+        val customTypeface = when {
+            faceKey.startsWith("stack:") -> fontRegistry?.resolveStackKeyTypeface(faceKey, weight, isItalic)
+            faceKey.startsWith("family:") -> {
+                val rawName = faceKey.removePrefix("family:").substringBefore(':')
+                fontRegistry?.resolveTypefaceByName(rawName, weight, isItalic)
             }
-            Typeface.create(baseFamily, style)
+            else -> null
+        }
+        if (customTypeface != null) {
+            paint.typeface = customTypeface
+        } else {
+            val baseFamily = when {
+                faceKey.startsWith("serif") -> Typeface.SERIF
+                faceKey.startsWith("monospace") -> Typeface.MONOSPACE
+                else -> Typeface.SANS_SERIF
+            }
+            paint.typeface = if (Build.VERSION.SDK_INT >= 28) {
+                Typeface.create(baseFamily, weight.coerceIn(100, 900), isItalic)
+            } else {
+                val style = when {
+                    isBold && isItalic -> Typeface.BOLD_ITALIC
+                    isBold -> Typeface.BOLD
+                    isItalic -> Typeface.ITALIC
+                    else -> Typeface.NORMAL
+                }
+                Typeface.create(baseFamily, style)
+            }
         }
         if (langTag.isNotEmpty()) {
             paint.textLocale = Locale.forLanguageTag(langTag)
@@ -99,12 +118,16 @@ object Tier2Shaper {
             var pen = 0f
             for (i in 0 until count) {
                 val font = shaped.getFont(i)
+                val axesStr = font.axes?.takeIf { it.isNotEmpty() }?.joinToString(",") { axis ->
+                    "'${axis.tag}' ${axis.styleValue}"
+                } ?: ""
                 val key = font.file?.absolutePath?.let { path ->
-                    val axesStr = font.axes?.takeIf { it.isNotEmpty() }?.joinToString(",") { axis ->
-                        "'${axis.tag}' ${axis.styleValue}"
-                    } ?: ""
                     if (axesStr.isNotEmpty()) "$path#${font.ttcIndex}?$axesStr" else "$path#${font.ttcIndex}"
-                } ?: faceKey
+                } ?: run {
+                    if (axesStr.isNotEmpty()) "$faceKey#${font.ttcIndex}?$axesStr"
+                    else if (font.ttcIndex != 0) "$faceKey#${font.ttcIndex}"
+                    else faceKey
+                }
                 gFaces[i] = internFace(key)
                 gIds[i] = shaped.getGlyphId(i)
                 val gx = shaped.getGlyphX(i)

@@ -172,6 +172,7 @@ fn swift_files_are_formatted() {
         "video",
         "glass",
         "tabs",
+        "fonts",
         "worker",
     ]
     .into_iter()

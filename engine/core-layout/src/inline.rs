@@ -322,15 +322,19 @@ pub fn driver_all_with_inline(shaper: Rc<RefCell<dyn Shaper>>) -> Box<dyn Layout
 
 /// Map a core `TextFace` (`family`, `slant`) onto a portable `FontId`:
 /// default sans upright stays `FontId(0)` so existing callers pay zero overhead,
-/// while serif/monospace/rounded/italic map onto `FontId::generic(...)`.
+/// built-in serif/monospace/rounded/italic map onto `FontId::generic(...)`, and
+/// custom plan font stacks (`family >= 8`) map onto `FontId::custom_stack(...)`.
 fn face_font_id(face: exact_core::style_ir::TextFace, size: f32) -> FontId {
+    let italic = face.slant != 0;
+    if face.family >= 8 {
+        return FontId::custom_stack(face.family, italic).at_size(size);
+    }
     let family = match face.family {
         3 | 4 => 1u8, // ui-serif / serif
         5 | 6 => 2u8, // ui-monospace / monospace
         7 => 3u8,     // ui-rounded
         _ => 0u8,     // system-ui / sans-serif
     };
-    let italic = face.slant != 0;
     if family == 0 && !italic {
         FontId(0).at_size(size)
     } else {

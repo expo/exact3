@@ -54,7 +54,7 @@ fn resident_plain_refusals_keep_their_failure_classes_and_text() {
     .unwrap();
     fs::write(
         app.join("app.contract"),
-        "component App\n  view\n    text \"Text\" font-family=\"serif\"\n",
+        "component App\n  view\n    text \"Text\" overflow-wrap=\"anywhere\"\n",
     )
     .unwrap();
 
@@ -74,7 +74,7 @@ fn resident_plain_refusals_keep_their_failure_classes_and_text() {
             ),
             (
                 internal,
-                "UIKit cannot present [(0, \"font_family\")]; remove those styles or add their scene and applier translation".into()
+                "UIKit cannot present [(0, \"overflow_wrap\")]; remove those styles or add their scene and applier translation".into()
             )
         ]
     );

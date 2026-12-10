@@ -226,6 +226,22 @@ has_clock=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-
 has_video=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-video "$stage/assets/app.plan")
+has_fonts=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-fonts "$stage/assets/app.plan")
+has_font_typography=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-font-typography "$stage/assets/app.plan")
+if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
+    if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
+        has_fonts="1"
+    fi
+fi
+if [ "$has_fonts" = "1" ]; then
+    cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+        -p exact-core-link --bin exact-core-link -- \
+        --font-stacks "$stage/assets/app.plan" "$stage/assets/font-stacks.json" >/dev/null
+fi
 has_tier2=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --tier2-text "$stage/assets/app.plan")
@@ -235,6 +251,9 @@ fi
 rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,--version-script=$root/target/android/jni.map -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
+fi
+if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
+    rustflags="--cfg exact_typography $rustflags"
 fi
 if [ "$has_clock" = "1" ]; then
     rustflags="--cfg exact_clock $rustflags"
@@ -248,7 +267,7 @@ if [ "$has_tier2" = "1" ]; then
     cargo_tier2_flags="--features tier2-text"
 fi
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2)..."
+    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts)..."
     link_extra_flags=""
     if [ "$has_images" = "1" ]; then
         link_extra_flags="$link_extra_flags --images"
@@ -264,11 +283,14 @@ if [ "$use_core" = "1" ]; then
     if [ "$has_images" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
     fi
+    if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_typography"
+    fi
     if [ "$has_tier2" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
     fi
     # shellcheck disable=SC2086
-    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}" RUSTFLAGS="$link_cfg" \
+    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}" RUSTFLAGS="$link_cfg" \
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
         "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
@@ -403,6 +425,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_video" = "1" ] && [ "$base" = "ExactVideoHostStub.kt" ]; then
         continue
     fi
+    if [ "$has_fonts" = "1" ] && [ "$base" = "ExactFontRegistryStub.kt" ]; then
+        continue
+    fi
     kt_sources="$kt_sources $f"
 done
 if [ "$has_clock" = "1" ]; then
@@ -410,6 +435,9 @@ if [ "$has_clock" = "1" ]; then
 fi
 if [ "$has_video" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
+fi
+if [ "$has_fonts" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/fonts/ExactFontRegistry.kt"
 fi
 if [ "$has_images" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
@@ -483,15 +511,17 @@ if [ "$allow_cleartext" = "1" ]; then
     python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); s=p.read_text(); p.write_text(s.replace("android:extractNativeLibs=\"false\"", "android:extractNativeLibs=\"false\"\n        android:usesCleartextTraffic=\"true\"", 1))' "$stage/AndroidManifest.xml"
 fi
 
-if { [ "$has_images" = "1" ] || [ "$has_video" = "1" ]; } && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
-    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" <<'PYEOF'
+if { [ "$has_images" = "1" ] || [ "$has_video" = "1" ] || [ "$has_fonts" = "1" ]; } && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
+    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" <<'PYEOF'
 import os, shutil, sys
-src_root, dst_root, has_images, has_video = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1"
+src_root, dst_root, has_images, has_video, has_fonts = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1", sys.argv[5] == "1"
 ALLOWED_EXT = set()
 if has_images:
     ALLOWED_EXT.update({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif"})
 if has_video:
     ALLOWED_EXT.update({".mp4", ".m4v"})
+if has_fonts:
+    ALLOWED_EXT.update({".ttf", ".otf"})
 for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
     dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not os.path.islink(os.path.join(dirpath, d)))
     for fn in sorted(filenames):
@@ -504,6 +534,8 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
             continue
         if has_video and os.path.splitext(fn)[1].lower() in {".mp4", ".m4v"} and os.path.splitext(fn)[1] not in {".mp4", ".m4v", ".MP4", ".M4V"}:
             raise SystemExit(f"bundled video `{fn}` must use lowercase `.mp4`/`.m4v` extension")
+        if has_fonts and os.path.splitext(fn)[1].lower() in {".ttf", ".otf"} and os.path.splitext(fn)[1] not in {".ttf", ".otf", ".TTF", ".OTF"}:
+            raise SystemExit(f"bundled font `{fn}` must use `.ttf`/`.otf` extension (no mixed case)")
         rel = os.path.relpath(full, src_root)
         dest = os.path.join(dst_root, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -524,6 +556,10 @@ fi
     -0 .m4v \
     -0 .MP4 \
     -0 .M4V \
+    -0 .ttf \
+    -0 .otf \
+    -0 .TTF \
+    -0 .OTF \
     -o "$stage/unsigned.apk"
 
 (

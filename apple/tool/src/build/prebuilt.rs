@@ -3,7 +3,7 @@ use super::*;
 use exact_session_host::{
     lease::process_identity, BuildInput, BuildPublication, BuildRecord, BuildStatus, BuildStep,
 };
-use publication::{plist_with_network, Output, Publication};
+use publication::{Output, Publication};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -313,6 +313,7 @@ impl Recipe {
                 "CoreMedia",
             ]));
         }
+        flags.extend(strings(&["-framework", "CoreText"]));
         swift_flag_selection(&flags)
     }
 
@@ -1234,15 +1235,24 @@ pub(super) fn stamp_with_session<'a>(
     resident::copy(&prepared.host.join("Hello.app"), &bundle)?;
     fs::copy(prepared.host.join("link.map"), out.join("link.map")).map_err(|e| e.to_string())?;
     let identifier = format!("org.exact.skeleton.{}.development.{session}", manifest.id);
-    let plist = plist_with_network(
+    let app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app, &plan);
+    let plist = publication::plist_with_fonts(
         &identifier,
         &manifest.name,
         true,
         false,
         publication::supports_multiple_scenes(&plan),
+        app_fonts,
     );
     fs::write(bundle.join("Info.plist"), &plist).map_err(|e| e.to_string())?;
     fs::write(bundle.join("hello.plan"), &bytes).map_err(|e| e.to_string())?;
+    let stacks_file = bundle.join("font-stacks.json");
+    if stacks_file.exists() {
+        let _ = fs::remove_file(&stacks_file);
+    }
+    if let Some(stacks_json) = exact_apple_stamp::plist::serialize_custom_font_stacks(&plan) {
+        fs::write(&stacks_file, stacks_json).map_err(|e| e.to_string())?;
+    }
     if kind.draws() {
         fs::write(
             bundle.join("canvas-drawers.json"),

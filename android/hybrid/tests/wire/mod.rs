@@ -149,10 +149,10 @@ impl Mirror {
                 r.take(48);
             }
             if mask & MASK_TEXT_STYLE != 0 {
-                // Colour, size, weight, line height, alignment, numerals, opacity, fit.
+                // Colour, size, weight, line height, alignment, flags (numerals|italic), opacity, fit, font_family.
                 r.take(4 + 4 + 2 + 4 + 1 + 1);
                 node.opacity = Some(r.f32());
-                r.take(1);
+                r.take(1 + 2);
             }
             if mask & MASK_CLIP != 0 {
                 let on = r.u8() != 0;

@@ -227,6 +227,7 @@ final class SessionView: UIView {
     #if !CANVAS
       if defersAppSession(SessionView.self) { return }
       do {
+        prepareCustomFontsHook(self)
         prepareDeliveryHost(self)
         #if RESIDENT
           let identity = UInt64.random(in: 1...UInt64.max)
@@ -572,6 +573,7 @@ final class SessionView: UIView {
     disposeVideoViews(self)
     closeMaterialHost(self)
     closeTabBarHost(self)
+    closeCustomFontsHook(self)
     #if FIELD
       for (id, view) in views {
         if let field = view as? UITextField {
@@ -649,3 +651,5 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func closeMaterialHost<T: UIView>(_: T) {}
 @inline(__always) private func closeTabBarHost<T: UIView>(_: T) {}
 @inline(__always) private func attachTabBarControllerHook<T: UIView>(_: T, _: UIViewController) {}
+@inline(__always) private func prepareCustomFontsHook<T: UIView>(_: T) {}
+@inline(__always) private func closeCustomFontsHook<T: UIView>(_: T) {}

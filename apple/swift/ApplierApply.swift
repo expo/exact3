@@ -693,9 +693,12 @@ extension SessionView {
   func platformFont(_ id: UInt32) -> UIFont {
     let body = bodyFont ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
     bodyFont = body
-    if let heading = headingFont(id) { return styledFont(id, heading) }
+    if let heading = headingFont(id) {
+      return resolveFontFamilyHook(self, id, styledFont(id, heading))
+    }
     let size = snapshot?.font(id) ?? Float(body.pointSize)
-    return styledFont(id, size == Float(body.pointSize) ? body : body.withSize(CGFloat(size)))
+    let base = styledFont(id, size == Float(body.pointSize) ? body : body.withSize(CGFloat(size)))
+    return resolveFontFamilyHook(self, id, base)
   }
   private func syncAccess(
     _ view: UIView, _ id: UInt32, _ n: ExactSceneNode, _ s: Snapshot, inert: Bool? = nil
@@ -1093,6 +1096,9 @@ private func materialFace<T: UIView>(_: T, _: UInt32) {}
 private func materialMountTargetHook<T: UIView>(_: T, _ view: UIView) -> UIView { view }
 @inline(__always)
 private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}
+@inline(__always) private func resolveFontFamilyHook<T: UIView>(_: T, _: UInt32, _ f: UIFont)
+  -> UIFont
+{ f }
 @inline(__always) private func syncTabBarHostHook<T: UIView>(_: T) {}
 @inline(__always) private func mountTabBarAccessoryHook<T: UIView>(
   _: T, _: UInt32, _: UIView, _: CGRect, _: Bool

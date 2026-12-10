@@ -19,9 +19,9 @@ use exact_text::{
     items::Items,
     lines::{Line, LineOffer, Prepared, PreparedCore, Settings},
 };
-use exact_text_coretext::CoreTextShaper;
 #[cfg(feature = "tier2-stress-lab")]
 use exact_text_coretext::{ffi::CtTypesetter, CoreTextTypesetter};
+use exact_text_coretext::{CoreTextShaper, StackMember};
 #[cfg(feature = "tier2-stress-lab")]
 use exact_text_typeset::{rest, EngineTypesetter, ParagraphLines, Typesetter};
 #[cfg(feature = "tier2-stress-lab")]
@@ -75,11 +75,42 @@ struct Tier2HostState {
     wire_scratch: RefCell<Vec<u8>>,
 }
 
+/// Register every custom font stack (`stack >= 8`) declared in `plan` onto `shaper.fonts`
+/// so Tier-2 CoreText shaping resolves bundled and installed custom families (`LLP 1019`).
+fn register_plan_stacks(shaper: &mut CoreTextShaper, plan: &exact_plan::Plan) {
+    use exact_plan::StackMemberKind as K;
+    for (idx, stack) in plan.stacks.iter().enumerate().skip(8) {
+        let mut members = Vec::with_capacity(stack.members.len as usize);
+        for m_id in stack.members.iter() {
+            let m = plan.stack_member(m_id);
+            match m.kind {
+                K::Family => {
+                    if let Some(fid) = m.family {
+                        let name = plan.str(plan.familie(fid).name);
+                        if !name.is_empty() {
+                            members.push(StackMember::Family(name.to_owned()));
+                        }
+                    }
+                }
+                K::UiSerif | K::Serif => members.push(StackMember::Generic(1)),
+                K::UiMonospace | K::Monospace => members.push(StackMember::Generic(2)),
+                K::UiRounded => members.push(StackMember::Generic(3)),
+                _ => members.push(StackMember::Generic(0)),
+            }
+        }
+        if !members.is_empty() {
+            shaper.fonts.register_custom_stack(idx as u16, members);
+        }
+    }
+}
+
 /// Attach a fresh session-local `CoreTextShaper` to `engine` via late-bound shaper attachment
 /// on product builds (`driver_*_tier2`, preserving per-plan `P9` solver selection) or via
 /// `driver_all_with_inline` on dynamic hosts (`LLP 1236.000` D1, `P12`).
-pub(crate) fn install(engine: &mut crate::CoreEngine) {
-    let shaper: SharedCoreTextShaper = Rc::new(RefCell::new(CoreTextShaper::default()));
+pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
+    let mut raw_shaper = CoreTextShaper::default();
+    register_plan_stacks(&mut raw_shaper, plan);
+    let shaper: SharedCoreTextShaper = Rc::new(RefCell::new(raw_shaper));
     let for_driver = shaper.clone();
     let state = Tier2HostState {
         shaper,

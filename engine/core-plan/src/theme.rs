@@ -26,10 +26,34 @@ pub fn colour<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
     (row.kind == 0 && literal).then_some(value)
 }
 
-/// A text colour naming a fixed entry, as the entry's value.
+/// A fixed `family` theme entry (`kind == 6`): its raw stack string when it varies by no axis
+/// and resolves to a declared stack in `plan.stacks`.
+pub fn family<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
+    let row = p.theme.iter().find(|r| p.str(r.name) == name)?;
+    if row.kind != 6 || row.slices.len != 0 || !p.str(row.role).is_empty() {
+        return None;
+    }
+    let value = p.str(row.value);
+    font_family_stack(p, value).map(|_| value)
+}
+
+/// A text colour or font family naming a fixed theme entry, as the entry's value.
 pub fn themed(p: &Plan, field: Field, v: Value) -> Value {
-    match (field, v.as_str().and_then(|name| colour(p, name))) {
-        (Field::Style(StylePropId::COLOR, _), Some(value)) => Value::str(value),
+    match field {
+        Field::Style(StylePropId::COLOR, _) => match v.as_str().and_then(|name| colour(p, name)) {
+            Some(value) => Value::str(value),
+            None => v,
+        },
+        Field::Style(StylePropId::FONT_FAMILY, _) => {
+            match v
+                .as_str()
+                .and_then(|name| family(p, name))
+                .and_then(|raw| font_family_stack(p, raw))
+            {
+                Some(idx) => Value::Number(f64::from(idx)),
+                None => v,
+            }
+        }
         _ => v,
     }
 }
@@ -130,44 +154,132 @@ pub(crate) fn lookup_extra<const SELECT: u32>(
     })?
 }
 
-/// Resolve a font-family theme value (stack index, generic keyword, or bundled family name)
-/// to a stack index in `plan.stacks`.
+/// Resolve a font-family theme value (stack index, generic keyword, or declared stack list)
+/// to a stack index in `plan.stacks`, preferring exact full-stack matches before single-member
+/// fallback so `"CustomHeavy", sans-serif` selects the composite custom stack instead of bare `sans-serif`.
 pub(crate) fn font_family_stack(plan: &Plan, text: &str) -> Option<u16> {
+    use exact_plan::StackMemberKind as K;
     let trimmed = text.trim();
     if let Ok(index) = trimmed.strip_prefix('#').unwrap_or(trimmed).parse::<u16>() {
         return (usize::from(index) < plan.stacks.len()).then_some(index);
     }
-    for part in trimmed.split(',') {
-        let unquoted = part.trim().trim_matches('"').trim_matches('\'').trim();
-        let generic = match unquoted.to_ascii_lowercase().as_str() {
-            "system-ui" => Some(0u16),
-            "ui-sans-serif" => Some(1),
-            "sans-serif" => Some(2),
-            "ui-serif" => Some(3),
-            "serif" => Some(4),
-            "ui-monospace" => Some(5),
-            "monospace" => Some(6),
-            "ui-rounded" => Some(7),
+    let parse_generic = |s: &str| -> Option<K> {
+        match s.to_ascii_lowercase().as_str() {
+            "system-ui" | "-apple-system" => Some(K::SystemUi),
+            "ui-sans-serif" => Some(K::UiSansSerif),
+            "sans-serif" => Some(K::SansSerif),
+            "ui-serif" => Some(K::UiSerif),
+            "serif" => Some(K::Serif),
+            "ui-monospace" => Some(K::UiMonospace),
+            "monospace" => Some(K::Monospace),
+            "ui-rounded" => Some(K::UiRounded),
             _ => None,
+        }
+    };
+    let parse_part = |raw: &str| -> Option<(bool, String)> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let (quoted, inner) = if raw.len() >= 2
+            && ((raw.starts_with('"') && raw.ends_with('"'))
+                || (raw.starts_with('\'') && raw.ends_with('\'')))
+        {
+            (true, raw[1..raw.len() - 1].trim())
+        } else {
+            (false, raw)
         };
-        if let Some(index) = generic {
-            return (usize::from(index) < plan.stacks.len()).then_some(index);
+        (!inner.is_empty()).then(|| (quoted, inner.to_owned()))
+    };
+    let mut parsed: Vec<(bool, String)> = Vec::new();
+    let mut start = 0usize;
+    let mut quote: Option<char> = None;
+    for (i, ch) in trimmed.char_indices() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (None, q @ ('"' | '\'')) => quote = Some(q),
+            (None, ',') => {
+                if let Some(item) = parse_part(&trimmed[start..i]) {
+                    parsed.push(item);
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if let Some(item) = parse_part(&trimmed[start..]) {
+        parsed.push(item);
+    }
+    if parsed.is_empty() {
+        return None;
+    }
+    // 1. Exact ordered stack match in `plan.stacks` (handles `"CustomHeavy", sans-serif`).
+    if let Some(exact_idx) = plan.stacks.iter().enumerate().find_map(|(i, stack)| {
+        if stack.members.len as usize != parsed.len() {
+            return None;
+        }
+        let matches_all = stack
+            .members
+            .iter()
+            .zip(parsed.iter())
+            .all(|(m_id, (quoted, name))| {
+                let member = plan.stack_member(m_id);
+                if !*quoted {
+                    if let Some(gk) = parse_generic(name) {
+                        return member.kind == gk && member.family.is_none();
+                    }
+                }
+                member.kind == K::Family
+                    && member.family.is_some_and(|fid| {
+                        plan.str(plan.familie(fid).name).eq_ignore_ascii_case(name)
+                    })
+            });
+        matches_all.then_some(i as u16)
+    }) {
+        return Some(exact_idx);
+    }
+    // 2. Fallback: first member matching a declared family or built-in generic.
+    for (quoted, name) in &parsed {
+        if !*quoted {
+            let generic = match name.to_ascii_lowercase().as_str() {
+                "system-ui" | "-apple-system" => Some(0u16),
+                "ui-sans-serif" => Some(1),
+                "sans-serif" => Some(2),
+                "ui-serif" => Some(3),
+                "serif" => Some(4),
+                "ui-monospace" => Some(5),
+                "monospace" => Some(6),
+                "ui-rounded" => Some(7),
+                _ => None,
+            };
+            if let Some(index) = generic {
+                return (usize::from(index) < plan.stacks.len()).then_some(index);
+            }
         }
         if let Some(family_idx) = plan
             .families
             .iter()
-            .position(|f| plan.str(f.name).eq_ignore_ascii_case(unquoted))
+            .position(|f| plan.str(f.name).eq_ignore_ascii_case(name))
         {
-            if let Some(stack_idx) = plan.stacks.iter().enumerate().find_map(|(i, stack)| {
+            let target = Some(exact_plan::FamiliesId(family_idx as u32));
+            let first_match = plan.stacks.iter().enumerate().find_map(|(i, stack)| {
                 stack
                     .members
                     .iter()
-                    .any(|m| {
-                        plan.stack_member(m).family
-                            == Some(exact_plan::FamiliesId(family_idx as u32))
-                    })
+                    .next()
+                    .is_some_and(|m| plan.stack_member(m).family == target)
                     .then_some(i as u16)
-            }) {
+            });
+            let any_match = first_match.or_else(|| {
+                plan.stacks.iter().enumerate().find_map(|(i, stack)| {
+                    stack
+                        .members
+                        .iter()
+                        .any(|m| plan.stack_member(m).family == target)
+                        .then_some(i as u16)
+                })
+            });
+            if let Some(stack_idx) = any_match {
                 return Some(stack_idx);
             }
         }

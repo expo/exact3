@@ -26,6 +26,12 @@ class GlyphTextRenderer {
     private val decoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val fontCache = HashMap<String, Font?>()
     private val scaledPos = FloatArray(1024)
+    private var fontRegistry: ExactFontRegistry? = null
+
+    fun attachFonts(registry: ExactFontRegistry?) {
+        fontRegistry = registry
+        fontCache.clear()
+    }
 
     fun clearCaches() {
         fontCache.clear()
@@ -110,7 +116,9 @@ class GlyphTextRenderer {
         if (Build.VERSION.SDK_INT < 31) return null
         if (fontCache.containsKey(faceKey)) return fontCache[faceKey]
         val resolved = try {
-            if (faceKey.startsWith("/")) {
+            if (faceKey.startsWith("stack:") || faceKey.startsWith("family:") || faceKey.startsWith("asset:")) {
+                fontRegistry?.resolveApi31Font(faceKey)
+            } else if (faceKey.startsWith("/")) {
                 val queryIdx = faceKey.indexOf('?')
                 val basePart = if (queryIdx > 0) faceKey.substring(0, queryIdx) else faceKey
                 val axesSpec = if (queryIdx > 0) faceKey.substring(queryIdx + 1) else ""

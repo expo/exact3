@@ -7,11 +7,9 @@
 #[cfg(exact_native)]
 use exact_engine_api::InsetViewport;
 use exact_engine_api::{
-    Engine, Event, FailureKind, KeptAnswers, Measurement, Metrics, Reply, SafeAreaInsets,
-    ScrollMotion, StyledPlatform, Verdict, Viewport,
+    Engine, Event, FailureKind, KeptAnswers, Reply, SafeAreaInsets, ScrollMotion, Verdict, Viewport,
 };
 use exact_loader::Loader;
-use exact_scene::text::AxisOffer;
 #[cfg(exact_native)]
 use exact_scene::Gesture;
 use exact_scene::TextStyle;
@@ -23,7 +21,6 @@ use exact_scene::{
 use exact_scene::{Effect, FieldHints, Material};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 mod core_engine;
@@ -39,6 +36,7 @@ mod jni;
 mod jni_measure;
 #[cfg(exact_native)]
 mod material;
+mod measure;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -46,6 +44,9 @@ pub mod tier2_text;
 #[cfg(all(exact_native, exact_video))]
 pub mod video;
 pub mod window;
+
+pub(crate) use measure::CachedMeasure;
+pub use measure::{AndroidMeasure, FixedMeasure};
 
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub use deadlines::{ScheduledDeadline, WakeOutcome};
@@ -58,130 +59,6 @@ pub use http::{
 
 /// Maximum accepted HTTP API response body size (1 MiB, aligned with Apple per `LLP 1172.000` E16 / `LLP 1240.001` D4).
 pub const BODY_CEILING: usize = 1_048_576;
-
-/// Maximum cached styled text measurement entries per session.
-const MEASURE_CACHE_CAP: usize = 4096;
-
-/// Platform text measurer passed from Android (or a hostless test double).
-pub trait AndroidMeasure: 'static {
-    fn measure(
-        &self,
-        text: &str,
-        font_size: f32,
-        font_weight: u16,
-        line_height: f32,
-        tabular_nums: bool,
-        max_width: f32,
-    ) -> Metrics;
-}
-
-/// Deterministic fallback measurer for hostless unit tests.
-pub struct FixedMeasure;
-
-impl AndroidMeasure for FixedMeasure {
-    fn measure(
-        &self,
-        text: &str,
-        font_size: f32,
-        _font_weight: u16,
-        line_height: f32,
-        _tabular_nums: bool,
-        max_width: f32,
-    ) -> Metrics {
-        let natural = text.chars().count() as f32 * font_size * 0.55;
-        let line_h = if line_height > 0.0 {
-            line_height
-        } else {
-            font_size * 1.25
-        };
-        if max_width.is_finite() && max_width > 0.0 && natural > max_width {
-            let lines = (natural / max_width).ceil().max(1.0);
-            Metrics {
-                width: max_width,
-                height: lines * line_h,
-                baseline: font_size,
-            }
-        } else {
-            Metrics {
-                width: if max_width.is_finite() {
-                    natural.min(max_width.max(0.0))
-                } else {
-                    natural
-                },
-                height: line_h,
-                baseline: font_size,
-            }
-        }
-    }
-}
-
-#[derive(Hash, PartialEq, Eq)]
-struct MeasureKey {
-    text: String,
-    size_bits: u32,
-    weight: u16,
-    line_bits: u32,
-    tabular: bool,
-    width_bits: u32,
-}
-
-struct CachedMeasure<M: AndroidMeasure> {
-    inner: M,
-    cache: RefCell<HashMap<MeasureKey, Metrics>>,
-}
-
-impl<M: AndroidMeasure> CachedMeasure<M> {
-    fn new(inner: M) -> Self {
-        Self {
-            inner,
-            cache: RefCell::new(HashMap::with_capacity(512)),
-        }
-    }
-}
-
-impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
-    fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        let mut combined = String::new();
-        for run in r.runs {
-            combined.push_str(&run.text);
-        }
-        let style = r.runs.first().map_or(r.paragraph.strut, |run| run.style);
-        let font_size = style.font_size;
-        let font_weight = style.font_weight;
-        let line_height = style.line_height.unwrap_or(0.0);
-        let tabular = u32::from(style.font_variant_numeric) & 1 != 0;
-        let max_width = match r.width {
-            AxisOffer::Definite(w) => w,
-            AxisOffer::MinContent => 0.0,
-            AxisOffer::MaxContent => f32::INFINITY,
-        };
-        let key = MeasureKey {
-            text: combined,
-            size_bits: font_size.to_bits(),
-            weight: font_weight,
-            line_bits: line_height.to_bits(),
-            tabular,
-            width_bits: max_width.to_bits(),
-        };
-        if let Some(&cached) = self.cache.borrow().get(&key) {
-            return cached;
-        }
-        let metrics = self.inner.measure(
-            &key.text,
-            font_size,
-            font_weight,
-            line_height,
-            tabular,
-            max_width,
-        );
-        let mut map = self.cache.borrow_mut();
-        if map.len() >= MEASURE_CACHE_CAP {
-            map.clear();
-        }
-        map.insert(key, metrics);
-        metrics
-    }
-}
 
 const MASK_GEOM: u8 = 1 << 0;
 const KIND_VIDEO: u8 = 7;
@@ -1240,6 +1117,10 @@ impl Session {
                 #[allow(unused_mut)]
                 let mut tabular_nums = 0u8;
                 #[allow(unused_mut)]
+                let mut font_family = 0u16;
+                #[allow(unused_mut)]
+                let mut italic = 0u8;
+                #[allow(unused_mut)]
                 let mut opacity = 1.0f32;
                 #[cfg(exact_canvas_images)]
                 let object_fit = self.snapshot.row::<ImageStyle>(id).map_or(0u8, |(s, _)| {
@@ -1278,6 +1159,10 @@ impl Session {
                         if ts.numeric & 1 != 0 {
                             tabular_nums = 1;
                         }
+                        font_family = ts.family.min(u32::from(u16::MAX)) as u16;
+                        if ts.slant != 0 {
+                            italic = 1;
+                        }
                     }
                 }
                 #[cfg(exact_native)]
@@ -1294,9 +1179,10 @@ impl Session {
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);
                 buf.push(text_align);
-                buf.push(tabular_nums);
+                buf.push(tabular_nums | (italic << 1));
                 push_f32(&mut buf, opacity);
                 buf.push(object_fit);
+                push_u16(&mut buf, font_family);
             }
 
             if mask & MASK_CLIP != 0 {

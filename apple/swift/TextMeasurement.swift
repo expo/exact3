@@ -53,6 +53,15 @@ struct MeasurementFont: Hashable {
         weight = .regular
       }
     #endif
+    let custom =
+      family >= 8
+      ? resolveCustomMeasureFontHook(
+        StyledTextMeasurer.shared, family, points, self.weight, slant)
+      : nil
+    if let custom {
+      let resolved = resolveMeasurementFont(custom, 0, numeric, points)
+      return applyMeasurementTypography(resolved, self, points)
+    }
     let base: UIFont
     switch family {
     case 5, 6: base = UIFont.monospacedSystemFont(ofSize: points, weight: weight)
@@ -441,3 +450,6 @@ private struct MeasurementCache: ~Copyable {
     count -= 1
   }
 }
+@inline(__always) private func resolveCustomMeasureFontHook<T: AnyObject>(
+  _: T, _: UInt32, _: CGFloat, _: UInt32, _: UInt32
+) -> UIFont? { nil }

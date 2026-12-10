@@ -137,6 +137,7 @@ impl Session {
         wake: impl Fn() + Send + Sync + 'static,
         bridge: B,
     ) -> Result<Self, String> {
+        let app_plan = app.app.plan().clone();
         Self::new_in_app_with_hook(
             app,
             session_id,
@@ -150,7 +151,7 @@ impl Session {
             measure,
             wake,
             move |engine| {
-                crate::tier2_text::install_with_bridge(engine, bridge);
+                crate::tier2_text::install_with_bridge(engine, Some(&app_plan), bridge);
                 Ok(())
             },
         )
@@ -175,6 +176,7 @@ impl Session {
         vm: *const *const *const std::ffi::c_void,
         env: *const *const *const std::ffi::c_void,
     ) -> Result<Self, String> {
+        let app_plan = app.app.plan().clone();
         Self::new_in_app_with_hook(
             app,
             session_id,
@@ -187,8 +189,8 @@ impl Session {
             insets,
             measure,
             wake,
-            |engine| {
-                if !crate::tier2_text::install_jni(engine, vm, env) {
+            move |engine| {
+                if !crate::tier2_text::install_jni(engine, Some(&app_plan), vm, env) {
                     return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
                 }
                 Ok(())
