@@ -186,6 +186,16 @@ impl<E: Engine, C: CountTurns<E>> Engine for Loaded<E, C> {
     }
 }
 
+impl<E: KeptAnswers, C: CountTurns<E>> KeptAnswers for Loaded<E, C> {
+    fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal> {
+        self.engine.open_kept(url, kept)
+    }
+
+    fn take_kept(&mut self) -> Option<Vec<u8>> {
+        self.engine.take_kept()
+    }
+}
+
 impl<E: Engine, C> Loaded<E, C> {
     fn refusals_before(&self, index: u64) -> usize {
         self.refused.partition_point(|(_, turn)| turn.index < index)

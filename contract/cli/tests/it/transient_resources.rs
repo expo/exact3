@@ -219,3 +219,55 @@ fn a_kept_request_reads_only_literals_the_router_and_pure_functions_of_them() {
         );
     }
 }
+
+#[test]
+fn keep_refuses_mutating_http_and_admits_readonly_graphql_post_1240_002() {
+    let mutating_post = "shape Item
+  id: string
+
+source createItem() as shape Item
+  method \"POST\"
+  url \"https://api.example/items\"
+
+component App
+  resource item = createItem() as shape Item else empty() keep
+  view
+    text item.id
+";
+    let err = contract::compile(mutating_post).unwrap_err();
+    assert_eq!(err.id, "lower-resource-keep-method", "{err:?}");
+
+    let graphql_mutation = "shape Item
+  id: string
+
+source mutGql() as shape Item
+  method \"POST\"
+  url \"https://api.example/graphql\"
+  body \"graphql\"
+  document \"mutation M { createItem { id } }\"
+
+component App
+  resource item = mutGql() as shape Item else empty() keep
+  view
+    text item.id
+";
+    let err = contract::compile(graphql_mutation).unwrap_err();
+    assert_eq!(err.id, "lower-resource-keep-method", "{err:?}");
+
+    let graphql_query = "shape Item
+  id: string
+
+source readGql() as shape Item
+  method \"POST\"
+  url \"https://api.example/graphql\"
+  body \"graphql\"
+  document \"query Q { item { id } }\"
+
+component App
+  resource item = readGql() as shape Item else empty() keep
+  view
+    text item.id
+";
+    let plan = contract::compile(graphql_query).unwrap();
+    assert!(plan.resources.iter().any(|r| r.keep));
+}

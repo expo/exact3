@@ -17,6 +17,7 @@ final class SceneImageView: UIImageView {
   private var identity = UUID()
   private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
   private var pixels = CGSize.zero, natural = CGSize.zero
+  private var loadPriority: ImagePriority = .visible
   var renewed = false
   #if ACCEPTANCE
     weak var mountProbe: AnyObject?
@@ -98,6 +99,10 @@ final class SceneImageView: UIImageView {
     identity = UUID()
     if let (url, ticket) = interest { loader?.cancel(url, ticket) }
     interest = nil
+  }
+  func setImagePriority(_ priority: ImagePriority) {
+    loadPriority = priority
+    if let (url, ticket) = interest { loader?.updatePriority(url, ticket, to: priority) }
   }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
@@ -213,7 +218,10 @@ final class SceneImageView: UIImageView {
       if let (old, ticket) = interest {
         loader.cancel(old, ticket)
       }
-      interest = (url, loader.load(url, pixels: size, fit: fit, scale: scale, done: finish))
+      interest = (
+        url,
+        loader.load(url, pixels: size, fit: fit, scale: scale, priority: loadPriority, done: finish)
+      )
     } else if kind == 1 {
       loader.loadAsset(source, pixels: size, done: finish)
     }

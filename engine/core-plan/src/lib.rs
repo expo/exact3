@@ -61,6 +61,7 @@ mod columns;
 mod links;
 pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
 pub use exact_core_data::host_facts;
+pub use exact_core_data::kept;
 pub use exact_core_data::terminal_surface;
 pub(crate) use links::{forest, held};
 pub use links::{

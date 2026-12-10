@@ -106,6 +106,25 @@ impl Lowerer<'_> {
         if let Some(secret) = self.source_secrets.get(&r.source) {
             return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying (LLP 1172.009 step 3). Remove `keep`")));
         }
+        if let Some(fetch) = self.b.plan().fetch_named(&r.source) {
+            let plan = self.b.plan();
+            let method = plan.str(fetch.method);
+            let read_only = method == "GET"
+                || (method == "POST"
+                    && plan.str(fetch.body) == "graphql"
+                    && exact_plan::launch_set::is_readonly_graphql_document(
+                        plan.str(fetch.document),
+                    ));
+            if !read_only {
+                return Err(refuse(
+                    "lower-resource-keep-method",
+                    format!(
+                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`, LLP 1240.002 D4). Remove `keep`",
+                        r.source
+                    ),
+                ));
+            }
+        }
         let identity = |why: String| {
             refuse("lower-resource-keep-identity", format!("{why}. A kept answer is shown at the next launch only for the request that launch sends, which it computes before any answer lands"))
         };

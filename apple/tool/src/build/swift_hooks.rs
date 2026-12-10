@@ -17,8 +17,21 @@ void exact_ibex_carrier_free(void *);\n";
 /// Delivery hooks for an app with `delivery.json`. They outrank the session view's private
 /// generic fallbacks: a launch the host refuses runs the embedded plan (LLP 1172.014 E5).
 const DELIVERY_HOOKS: &str = "\
-func prepareDeliveryHost(_ view: SessionView) { DeliveryHost.attach(DeliveryHost.launchBundled(), to: view) }
-func loadDeliveryPlan(_ view: SessionView) -> Data? { DeliveryHost.loadPlan(attachedTo: view) }
+func prepareScreenDeliveryPlan(_ screen: ScreenController) -> Data? {
+  if DeliveryHost.attached(to: screen) == nil { DeliveryHost.attach(DeliveryHost.launchBundled(), to: screen) }
+  return DeliveryHost.loadPlan(attachedTo: screen)
+}
+func prepareDeliveryHost(_ view: SessionView) {
+  if DeliveryHost.attached(to: view) != nil { return }
+  if let screen = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController as? ScreenController }).first(where: { DeliveryHost.attached(to: $0) != nil }) {
+    DeliveryHost.transfer(from: screen, to: view)
+    return
+  }
+  DeliveryHost.attach(DeliveryHost.launchBundled(), to: view)
+}
+func loadDeliveryPlan(_ view: SessionView) -> Data? {
+  DeliveryHost.loadPlan(attachedTo: view)
+}
 func markDeliveryFirstPixel(_ view: SessionView) { DeliveryHost.attached(to: view)?.notifyFirstPixelAndScheduleHealth() }
 func closeDeliveryHost(_ view: SessionView) { DeliveryHost.detach(from: view) }
 ";
@@ -312,8 +325,13 @@ pub(super) fn launch_hooks(
         } else {
             "UIViewController"
         };
+        let delegate = if transport {
+            "TransportAppDelegate"
+        } else {
+            "UIResponder"
+        };
         let _ = writeln!(out, "typealias LaunchScreen = {screen}");
-        out += "typealias LaunchAppDelegate = UIResponder\n";
+        let _ = writeln!(out, "typealias LaunchAppDelegate = {delegate}");
         out += if origin_observation {
             "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n"
         } else {
@@ -326,6 +344,10 @@ pub(super) fn launch_hooks(
         out += r#"@inline(__always) func prepareAppTransport(_ screen: ScreenController) {}
 @inline(__always) func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 @inline(__always) func pumpAppTransport(_ view: SessionView) {}
+@inline(__always) func openAppSession(_ view: SessionView, _ session: UnsafeMutableRawPointer, _ location: String, launching: Bool) -> Bool {
+  let bytes = Array(location.utf8)
+  return bytes.withUnsafeBufferPointer { exact_session_open(session, $0.baseAddress, $0.count) }
+}
 "#;
     }
     // An observed link without `LaunchMark.swift` calls nothing in its place.
@@ -872,6 +894,12 @@ impl SwiftHooks {
         }
         if self.row_raster {
             out.push_str(row_raster::ROW_RASTER_HOOKS);
+            if self.images {
+                out.push_str(
+                    "func coordinateImageDecodedBudget(_ view: SessionView, limitBytes: Int) { view.imageLoader.setDecodedLimit(limitBytes) }\n\
+                     func trimImageDecodedCache(_ view: SessionView, to targetBytes: Int) { view.imageLoader.trimDecodedCache(to: targetBytes) }\n",
+                );
+            }
         }
         // Without delivery the session view's private generic fallbacks compile to nothing.
         if self.delivery != DeliveryHooks::None {

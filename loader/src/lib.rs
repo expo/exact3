@@ -84,6 +84,7 @@ impl<C> Drop for Loader<C> {
 }
 #[cfg(test)]
 mod cases_tests;
+pub mod exls;
 pub mod launch;
 #[cfg(test)]
 mod rfc1240_tests;

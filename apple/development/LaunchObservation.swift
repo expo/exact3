@@ -5,7 +5,7 @@ func sinceProcessStart() -> Double {
   (Date().timeIntervalSince1970 - exact_process_start()) * 1000
 }
 
-class LaunchAppDelegate: UIResponder {
+class LaunchAppDelegate: TransportAppDelegate {
   let initialized = sinceProcessStart()
 }
 class LaunchScreen: TransportScreen {

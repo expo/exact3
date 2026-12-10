@@ -200,34 +200,65 @@ class ExactActivity : Activity() {
             HttpTransport(HttpTransport.createBackend(this), ownsBackend = true)
         }
 
+        // Fire route-independent, guard-safe launch requests from baked `assets/launch.exls`
+        // BEFORE `Native.ensureLoaded()` runs `System.loadLibrary` (`LLP 1240.002` D3).
+        val exlsManifest = try {
+            assets.open("launch.exls").use { input ->
+                ExlsReader.decode(input.readBytes(), allowCleartextHttp = originRewrite != null)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        if (exlsManifest != null) {
+            for (r in exlsManifest.preUrlRows) {
+                val key = preloadKey(r.method, r.url, r.headers, r.body)
+                preloads.computeIfAbsent(key) {
+                    val future = CompletableFuture<HttpReply>()
+                    httpTransport.execute(
+                        id = 0L,
+                        method = r.method,
+                        url = rewriteOrigin(r.url),
+                        headers = r.headers,
+                        body = r.body,
+                        maxBytes = API_BODY_CEILING_BYTES,
+                        priority = HTTP_PRIORITY_NORMAL,
+                    ) { reply -> future.complete(reply) }
+                    future
+                }
+            }
+        }
+
         owner.execute {
             Native.ensureLoaded()
             val plan = assets.open("app.plan").use { it.readBytes() }
-            val launchFrame = try {
-                Native.launchRequests(plan, initialUrl)
-            } catch (_: UnsatisfiedLinkError) {
-                null
-            }
-            if (launchFrame != null) {
-                for (r in decodeHttpRequests(launchFrame)) {
-                    val key = preloadKey(r.method, r.url, r.headers, r.body)
-                    preloads.computeIfAbsent(key) {
-                        val future = CompletableFuture<HttpReply>()
-                        httpTransport.execute(
-                            id = 0L,
-                            method = r.method,
-                            url = rewriteOrigin(r.url),
-                            headers = r.headers,
-                            body = r.body,
-                            maxBytes = API_BODY_CEILING_BYTES,
-                            priority = HTTP_PRIORITY_NORMAL,
-                        ) { reply -> future.complete(reply) }
-                        future
+            if (exlsManifest == null || exlsManifest.hasRouteDependent) {
+                val launchFrame = try {
+                    Native.launchRequests(plan, initialUrl)
+                } catch (_: UnsatisfiedLinkError) {
+                    null
+                }
+                if (launchFrame != null) {
+                    for (r in decodeHttpRequests(launchFrame)) {
+                        val key = preloadKey(r.method, r.url, r.headers, r.body)
+                        preloads.computeIfAbsent(key) {
+                            val future = CompletableFuture<HttpReply>()
+                            httpTransport.execute(
+                                id = 0L,
+                                method = r.method,
+                                url = rewriteOrigin(r.url),
+                                headers = r.headers,
+                                body = r.body,
+                                maxBytes = API_BODY_CEILING_BYTES,
+                                priority = HTTP_PRIORITY_NORMAL,
+                            ) { reply -> future.complete(reply) }
+                            future
+                        }
                     }
                 }
             }
             val sharedApp = appHost?.sharedAppHandle(plan) ?: 0L
             appHandle = sharedApp
+            val keptBytes = if (primaryArg && !rootedArg) readKeptFile() else null
             val h = if (sharedApp != 0L) {
                 try {
                     Native.createInApp(
@@ -237,6 +268,7 @@ class ExactActivity : Activity() {
                         rootedArg,
                         initialUrl,
                         savedNav,
+                        keptBytes,
                         initW,
                         initH,
                         16f,
@@ -254,7 +286,15 @@ class ExactActivity : Activity() {
                 0L
             }.let { created ->
                 if (created != 0L) created
-                else Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+                else if (keptBytes != null) {
+                    try {
+                        Native.createWithKept(plan, keptBytes, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+                    } catch (_: UnsatisfiedLinkError) {
+                        Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+                    }
+                } else {
+                    Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+                }
             }
             if (h != 0L) {
                 sized[0] = initW
@@ -331,7 +371,10 @@ class ExactActivity : Activity() {
                     }
                 }
             },
-            onLocalScroll = { syncNativeFields() },
+            onLocalScroll = {
+                syncNativeFields()
+                syncSceneImages()
+            },
         )
         canvasView.isDarkMode = darkMode
         worldHost.attach(
@@ -774,6 +817,16 @@ class ExactActivity : Activity() {
         } catch (_: UnsatisfiedLinkError) {
             null
         }
+        if (isPrimaryWindow && !isRootedWindow) {
+            val kept = try {
+                Native.takeKept(h)
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            }
+            if (kept != null && kept.isNotEmpty()) {
+                writeKeptFileAsync(kept)
+            }
+        }
         if (intents != null) {
             handleWindowIntents(intents)
         }
@@ -930,19 +983,42 @@ class ExactActivity : Activity() {
             return
         }
         val density = resources.displayMetrics.density
+        val vpW = if (lastViewportW > 0f) lastViewportW else resources.displayMetrics.widthPixels / density
+        val vpH = if (lastViewportH > 0f) lastViewportH else resources.displayMetrics.heightPixels / density
         val specs = ArrayList<ImageDemandSpec>(scene.imageNodesByUrl.size)
         for ((url, ids) in scene.imageNodesByUrl) {
             if (url.isEmpty() || url.startsWith("exact-vec:")) continue
             for (id in ids) {
                 val n = scene.nodes[id] ?: continue
                 if (n.inert || n.width <= 0f || n.height <= 0f) continue
+                var absX = n.x + (scene.columnOf(id)?.colX ?: 0f)
+                var absY = n.y
+                var hidden = false
+                var pid = n.parentId
+                var depth = 0
+                while (pid != 0 && depth < 64) {
+                    val p = scene.nodes[pid]
+                    if (p == null || p.inert || p.opacity <= 0f) {
+                        hidden = true
+                        break
+                    }
+                    absX += p.x + (scene.columnOf(pid)?.colX ?: 0f)
+                    absY += p.y - if (p.isScrollable) p.scrollY else 0f
+                    pid = p.parentId
+                    depth++
+                }
+                if (hidden) continue
+                // Visible viewport (plus 40 dp edge margin) gets HIGH priority; mounted lookahead
+                // rows outside the viewport get NORMAL priority (`LLP 1240.003` D2/S3).
+                val visible = absX + n.width >= -40f && absX <= vpW + 40f &&
+                    absY + n.height >= -40f && absY <= vpH + 40f
                 specs.add(
                     ImageDemandSpec(
                         url = url,
                         widthPx = ceil(n.width * density).toInt(),
                         heightPx = ceil(n.height * density).toInt(),
                         fit = n.objectFit,
-                        priority = HTTP_PRIORITY_HIGH,
+                        priority = if (visible) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
                     ),
                 )
             }
@@ -1169,6 +1245,42 @@ class ExactActivity : Activity() {
         }
     }
 
+    private val keptWriteSeq = AtomicInteger(0)
+    private val keptIo = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "exact-kept-io").apply { isDaemon = true }
+    }
+
+    private fun readKeptFile(): ByteArray? {
+        val file = java.io.File(cacheDir, "exact-kept.bin")
+        if (!file.isFile || file.length() <= 0L || file.length() > 512L * 1024L) return null
+        return try {
+            file.readBytes()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun writeKeptFileAsync(bytes: ByteArray) {
+        val seq = keptWriteSeq.incrementAndGet()
+        val pid = android.os.Process.myPid()
+        val sid = windowSessionId
+        val target = java.io.File(cacheDir, "exact-kept.bin")
+        keptIo.execute {
+            val tmp = java.io.File(cacheDir, "exact-kept.$pid.$sid.$seq.tmp")
+            try {
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(target)) {
+                    target.delete()
+                    if (!tmp.renameTo(target)) {
+                        tmp.delete()
+                    }
+                }
+            } catch (_: Throwable) {
+                tmp.delete()
+            }
+        }
+    }
+
     private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
@@ -1187,6 +1299,7 @@ class ExactActivity : Activity() {
         sessionHandle = 0L
         if (h != 0L) owner.execute { Native.destroy(h) }
         owner.shutdown()
+        keptIo.shutdown()
         if (::httpTransport.isInitialized) httpTransport.shutdown()
         if (::images.isInitialized) images.shutdown()
         super.onDestroy()

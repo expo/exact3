@@ -908,6 +908,17 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.clear_last_write_pcs();
         let mut invalid = false;
         let mut invalid_cause: Option<String> = None;
+        let no_store = match &reply {
+            Reply::Response { headers, .. } => exact_core_plan::kept::says_no_store(headers),
+            _ => false,
+        };
+        let asked_for_kept = if http && !no_store {
+            resource
+                .filter(|&i| exact_core_plan::kept::kept_declared(&self.plan, i))
+                .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())))
+        } else {
+            None
+        };
         let answer = match (http, reply) {
             (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => session
                 .decode_http(cap.record, &body)
@@ -1015,6 +1026,18 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ));
             #[cfg(feature = "development")]
             pcs.push(session.last_write_pc(slot));
+        }
+        if let Some(answer) = value.as_ref().filter(|_| http && receipt.answer_committed) {
+            if let Some((res_idx, args)) = asked_for_kept {
+                if let Some(key) = exact_core_plan::kept::request_key(&self.plan, res_idx, &args) {
+                    let store = self
+                        .kept
+                        .get_or_insert_with(|| Box::new(KeptStore::default()));
+                    if store.image.record(&self.plan, res_idx, key, answer.clone()) {
+                        store.dirty = true;
+                    }
+                }
+            }
         }
         if let Some(answer) = value.as_ref().filter(|_| !http && receipt.answer_committed) {
             let landed = match target {
