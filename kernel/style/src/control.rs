@@ -16,6 +16,27 @@ pub fn control_kind(node_type: NodeType, props: &PropList) -> Option<ControlKind
     )
 }
 
+/// Default content size of a form control when the host reports none (LLP 1069.001 D3).
+pub fn default_control_size(kind: ControlKind, em: f32) -> (f32, f32) {
+    use crate::generated::metric;
+    let look = |index| crate::style::metrics::length(index, em, em).unwrap_or(0.0);
+    match kind {
+        ControlKind::Checkbox | ControlKind::Radio => {
+            (look(metric::MARK_SIZE), look(metric::MARK_SIZE))
+        }
+        ControlKind::Switch => (look(metric::SWITCH_WIDTH), look(metric::SWITCH_HEIGHT)),
+        ControlKind::File => (347.0, 25.0),
+        ControlKind::Select => (46.0, 36.0),
+        ControlKind::Range => (129.0, look(metric::RANGE_HEIGHT)),
+        ControlKind::Date => (164.0, 36.0),
+        ControlKind::Time => (131.796_88, 36.0),
+        ControlKind::DateTimeLocal => (247.0, 36.0),
+        ControlKind::Button => exact_schema::metrics::BUTTON_DEFAULT_SIZE,
+        ControlKind::Progress => (20.0, 20.0),
+        ControlKind::ProgressBar => (160.0, 16.0),
+    }
+}
+
 /// Whether `node_type` + `props` is an `option`: a text node the `option` tag made.
 pub fn is_option_node(node_type: NodeType, props: &PropList) -> bool {
     node_type == NodeType::Text && props.str(PropId::SemanticTag) == Some("option")

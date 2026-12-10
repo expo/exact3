@@ -79,7 +79,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 50 # Add setup, build, push, symbolicate, and migrate for LLP 1209.002/004/008 release, symbolication, and migration workflows.
+verbs = 51 # Add `feedback` for Authoring Diaries v2 cross-ecosystem feedback, audit, and staging (snapback6 LLP 5000.033 Phase 2).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -97,7 +97,8 @@ verbs = 50 # Add setup, build, push, symbolicate, and migrate for LLP 1209.002/0
 # +638 buys multi-file `check --stdin/--stdin-as`, `fmt --canonical`, and `fix -` (LLP 1223.003 D2).
 # +1355 buys `build` iOS plan/stamp flags, arguments, events, and refusals (LLP 1242 D3/D4/D6).
 # +450 buys `update` read-only signed release catalog flags and `--trust-root` (LLP 1242 D5).
-help_bytes = 41738
+# +2772 buys `feedback` Authoring Diaries v2 page, flags, arguments, refusal, and list entry.
+help_bytes = 44510
 
 [[flag]]
 name = "json"
@@ -2311,6 +2312,62 @@ output = '''
     "stability_inventory": {},
     "os_support_policy": { "type": "object" },
     "checklist": { "type": "array" }
+  }
+}
+'''
+
+[[operation]]
+verb = "feedback"
+summary = "Capture, audit, stage, and submit Authoring Diaries v2 feedback."
+description = """
+Local-first Authoring Diaries v2 capture for exact3 (snapback6 LLP 5000.033).
+Actions: status, begin, note, need, checkpoint, ack, audit, preview, stage,
+send, delete, ask, local, always, never, allow-source-disclosure,
+disallow-source-disclosure, cohort, reset-id, clear."""
+handler = "crate::ops::feedback::run"
+hosts = []
+target = { name = "action", required = false, help = "Feedback subcommand (defaults to `status`)." }
+flags = [
+  { name = "surface", help = "Attach compiler-emitted identifier-free Tier 2 structural summary." },
+  { name = "include-surface", help = "With `always`, allow unattended Tier 2 structural summary." },
+  { name = "yes", help = "Non-interactive send request (still stages locally unless authorized)." },
+]
+args = [
+  { name = "kind", type = "string", required = false, help = "Note kind: workaround | rough | win." },
+  { name = "area", type = "string", required = false, help = "Feature area or checkpoint stage." },
+  { name = "capability", type = "string", required = false, help = "Needed capability name." },
+  { name = "status", type = "string", required = false, help = "Status: provided|by-hand|missing or smooth|rough." },
+  { name = "code", type = "string", required = false, help = "Documented diagnostic code." },
+  { name = "seam", type = "string", required = false, help = "Cross-product seam: snapback6 | exact3 | ibex3." },
+  { name = "for", type = "string", required = false, help = "Blocking audit receipt id this note explains." },
+  { name = "cost-min", type = "integer", required = false, min = 0, max = 10000, help = "Time cost in minutes." },
+  { name = "expected", type = "string", required = false, help = "What you expected." },
+  { name = "observed", type = "string", required = false, help = "What happened." },
+  { name = "workaround", type = "string", required = false, help = "What you did instead." },
+  { name = "detail", type = "string", required = false, help = "Optional multi-line narrative detail." },
+  { name = "summary", type = "string", required = false, help = "One factual summary line." },
+  { name = "receipt", type = "string", required = false, help = "Receipt id to acknowledge." },
+  { name = "reason", type = "string", required = false, help = "Factual reason for acknowledgement." },
+  { name = "label", type = "string", required = false, help = "Cohort project label." },
+  { name = "staged", type = "string", required = false, help = "Staged session id to send." },
+  { name = "repro-url", type = "string", required = false, help = "User-hosted https:// repro URL." },
+  { name = "agent", type = "string", required = false, help = "Caller label (e.g. agent, human, ci)." },
+  { name = "endpoint", type = "string", required = false, help = "Override collector endpoint URL." },
+  { name = "id", type = "string", required = false, help = "Diary id for delete." },
+]
+side_effects = ["writes-files", "network"]
+progress = "none"
+cancellation = "per-file"
+refusals = ["feedback.audit-incomplete"]
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "ok", "data"],
+  "properties": {
+    "action": { "type": "string" },
+    "ok": { "type": "boolean" },
+    "data": {}
   }
 }
 '''

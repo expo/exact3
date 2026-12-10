@@ -2,7 +2,7 @@
 //! portable refusal happens before a host can substitute a font.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 use exact_plan::Value;
 
 #[derive(Default)]
@@ -27,7 +27,7 @@ fn a_state_string_can_name_an_installed_family_at_runtime() {
         assert!(plan.nodes.iter().any(|node| node.bindings.iter().any(|id| {
             let binding = plan.binding(id);
             binding.kind == exact_plan::BindingKind::Style
-                && binding.id == exact_kernel::StyleId::FontFamily as u16
+                && binding.id == exact_kernel_style::StyleId::FontFamily as u16
         })));
     }
 }
@@ -154,11 +154,11 @@ fn font_variant_ligatures_reaches_text_and_fields_and_refuses_a_pair() {
     };
     assert_eq!(
         style("text"),
-        exact_kernel::FontVariantLigatures::bits("none").unwrap()
+        exact_kernel_style::FontVariantLigatures::bits("none").unwrap()
     );
     assert_eq!(
         style("field"),
-        exact_kernel::FontVariantLigatures::NoContextual.keyword_bits()
+        exact_kernel_style::FontVariantLigatures::NoContextual.keyword_bits()
     );
     let error = contract::compile(
         "component App\n  view\n    text \"1\" font-variant-ligatures=\"contextual no-contextual\"\n",

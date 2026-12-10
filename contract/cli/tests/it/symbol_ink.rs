@@ -5,7 +5,8 @@
 //! silhouette's paint.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Color, ColorValue, Kernel, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Color, ColorValue, StyleId};
 use exact_plan::Value;
 
 #[derive(Default)]

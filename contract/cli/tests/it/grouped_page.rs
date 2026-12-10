@@ -6,8 +6,9 @@
 //! Any other scroll leaves the page's.
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::style::roles::role;
-use exact_kernel::{ColorValue, Kernel};
+use exact_kernel_style::style::roles::role;
+use crate::exact_runner::Kernel;
+use exact_kernel_style::ColorValue;
 
 struct NoData;
 

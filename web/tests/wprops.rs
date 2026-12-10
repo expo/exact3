@@ -235,7 +235,7 @@ fn wprops_symbol_delivery_compares_inline_and_sprite() {
         let roles = if count == 1 {
             vec!["add"]
         } else {
-            exact_kernel::generated::SYMBOL_ROLES
+            exact_kernel_style::generated::SYMBOL_ROLES
                 .iter()
                 .copied()
                 .take(count)

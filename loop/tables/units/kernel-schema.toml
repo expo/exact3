@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-schema"
 
-paths = ["kernel/schema", "kernel/style/build.rs", "kernel/style/build/codec.rs", "kernel/style/src/style/calc/wire.rs", "kernel/style/src/style/calc/parse.rs", "kernel/style/src/style/relative.rs", "kernel/style/src/style/relative/wire.rs", "kernel/style/src/style/grid.rs", "kernel/style/src/style/grid/parse.rs", "kernel/style/src/wire/codec.rs", "kernel/src/wire/ops.rs", "kernel/tables/schema.json", "kernel/tables/scale-measured.md"]
+paths = ["kernel/schema", "kernel/style/build.rs", "kernel/style/build/codec.rs", "kernel/style/src/style/calc/wire.rs", "kernel/style/src/style/calc/parse.rs", "kernel/style/src/style/relative.rs", "kernel/style/src/style/relative/wire.rs", "kernel/style/src/style/grid.rs", "kernel/style/src/style/grid/parse.rs", "kernel/style/src/wire/codec.rs", "kernel/tables/schema.json", "kernel/tables/scale-measured.md"]
 
 reason = "Pure no_std zero-dependency schema vocabulary, symbols, metrics, and digest crate generated from kernel/tables/schema.json."

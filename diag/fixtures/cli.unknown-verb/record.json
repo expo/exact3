@@ -11,7 +11,7 @@
     "column": 7
   },
   "lost": "Nothing ran.",
-  "expected": "one of: help, version, ops, explain, fix, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, build, push, symbolicate, migrate",
+  "expected": "one of: help, version, ops, explain, fix, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, build, push, symbolicate, migrate, feedback",
   "actual": "`verison`",
   "related": [],
   "host_fact": null,

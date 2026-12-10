@@ -11,7 +11,8 @@
 //! resolves to the rows' initial values.
 
 use crate::exact_runner::{DataError, DataSource, Fold, Posture, Runner};
-use exact_kernel::{Kernel, Offer, PropId, Rect};
+use crate::exact_runner::{Kernel, Offer};
+use exact_kernel_style::{PropId, Rect};
 use exact_plan::Value;
 use std::path::Path;
 

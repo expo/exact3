@@ -7,7 +7,7 @@
 //! A literal shadow row stays px: a word in one that names a length or no
 //! token says so.
 
-use exact_kernel::style::scale;
+use exact_kernel_style::style::scale;
 use std::path::PathBuf;
 
 fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
@@ -44,18 +44,18 @@ fn value(plan: &exact_plan::Plan, name: &str) -> String {
 }
 
 /// A shadow's text in `column`, as that column's host folds it.
-fn folded(text: &str, column: exact_kernel::style::metrics::Column) -> Option<String> {
+fn folded(text: &str, column: exact_kernel_style::style::metrics::Column) -> Option<String> {
     scale::fold_lengths(text, |n| scale::of(n, column).map(scale::css))
 }
 
 /// An expression's px text in `column`.
-fn px(expr: &str, column: exact_kernel::style::metrics::Column) -> String {
+fn px(expr: &str, column: exact_kernel_style::style::metrics::Column) -> String {
     format!("{}px", scale::evaluate(expr, column).unwrap())
 }
 
 #[test]
 fn a_shadow_over_base_names_is_kept_and_each_column_folds_it() {
-    use exact_kernel::style::metrics::Column;
+    use exact_kernel_style::style::metrics::Column;
     // Each the shadow's offset-y as written, and its kept text.
     for (name, theme, kept) in [
         (
@@ -235,7 +235,7 @@ fn a_platform_colour_named_for_a_base_is_kept_whole() {
             "{text}"
         );
         assert_eq!(
-            folded(&text, exact_kernel::style::metrics::Column::Ios).as_deref(),
+            folded(&text, exact_kernel_style::style::metrics::Column::Ios).as_deref(),
             Some(text.as_str())
         );
     }
@@ -537,7 +537,7 @@ fn uses_of_a_length_a_shadow_inlines_lists_its_row() {
 /// source kept.
 #[test]
 fn a_shadow_over_a_base_exports_the_neutral_columns_px() {
-    use exact_kernel::style::metrics::Column;
+    use exact_kernel_style::style::metrics::Column;
     let design = "forma t\n\ntheme\n  card.shadow: box-shadow = 0 calc(space.md * 2) 4px #000\n";
     let vocab = contract_lower::forma_vocab();
     let folding = exact_forma::check_design(exact_forma::parse(design).unwrap(), &vocab).unwrap();

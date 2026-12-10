@@ -966,6 +966,11 @@ impl SwiftHooks {
                  @MainActor func closeFoldHost(_ view: SessionView) { FoldHost.detach(from: view) }\n",
             );
         }
+        if self.images && self.row_recycle {
+            out.push_str(
+                "func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
+            );
+        }
         if self.row_raster {
             out.push_str(row_raster::ROW_RASTER_HOOKS);
             if self.images {

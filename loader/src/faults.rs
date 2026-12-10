@@ -159,6 +159,7 @@ impl Transport for Faults {
             headers: request.headers.clone(),
             body: request.body.clone(),
             forced: request.forced,
+            cacheable: request.cacheable,
         });
         let selected = self
             .rows

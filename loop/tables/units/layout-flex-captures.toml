@@ -4,8 +4,8 @@ gate = false
 platform = "linux"
 package = "exact-layout-flex"
 paths = [
-    "kernel/tests/it/fixtures/browser_flex_wrap_reverse.tsv",
-    "kernel/tests/it/fixtures/browser_flex_auto_margins.tsv",
+    "layout/flex/tests/fixtures/browser_flex_wrap_reverse.tsv",
+    "layout/flex/tests/fixtures/browser_flex_auto_margins.tsv",
 ]
 
 reason = "Flex geometry, intrinsic questions and fast-path refusal checks use the kernel's captured browser rectangles."

@@ -5,8 +5,9 @@
 //! axis's inherited-row refusal.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::style::{metrics::Column, scale};
-use exact_kernel::{Kernel, StyleId};
+use exact_kernel_style::style::{metrics::Column, scale};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::StyleId;
 use exact_plan::{Plan, Value};
 use std::path::PathBuf;
 
@@ -199,7 +200,7 @@ fn an_expression_over_a_base_name_the_design_sets_folds() {
 /// source it keeps.
 #[test]
 fn an_alias_to_a_base_name_exports_the_neutral_columns_length() {
-    use exact_kernel::style::{metrics::Column, scale};
+    use exact_kernel_style::style::{metrics::Column, scale};
     let design = "forma t\n\ntheme\n  card.pad: length = space.md\n  pill: length = radius.full\n";
     let vocab = contract_lower::forma_vocab();
     let folding = exact_forma::check_design(exact_forma::parse(design).unwrap(), &vocab).unwrap();

@@ -186,11 +186,6 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
          /// The kind a node presents as, given its schema node type and control kind.\n\
          pub fn kind_of_schema(node_type: exact_schema::NodeType, control: Option<exact_schema::ControlKind>) -> Option<Kind> {{\n\
          use exact_schema::{{ControlKind, NodeType}};\nmatch (node_type, control) {{\n{from}_ => None,\n}}\n}}\n\
-         /// The kind a kernel node presents as, given the control kind the kernel reads from its\n\
-         /// props (`ControlKind::of`), or none when the table has no row for it.\n\
-         #[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\n\
-         pub fn kind_of(node_type: exact_kernel::NodeType, control: Option<exact_kernel::ControlKind>) -> Option<Kind> {{\n\
-         kind_of_schema(node_type, control.map(Into::into))\n}}\n\
          /// The kind a node presents as by node type and control kind names.\n\
          #[cfg(exact_core_no_std)]\n\
          pub fn kind_of_name(node_type: &str, control: Option<&str>) -> Option<Kind> {{\n\
@@ -400,28 +395,14 @@ fn colour_roles(table: &Value, kernel: &Value, rust: &mut String) {
         Some(format!(\"{{reader}} does not present platform colour role `{{prefix}}{{name}}` for {{property}} (node {{}}); select a reader for that role\", self.node))\n}}\n}}\n");
 }
 
-/// The accessibility state an `Authored` row carries, read from the kernel's
-/// props by the publisher an app's registry selects; and the UIKit presentation of the roles
+/// The accessibility state an `Authored` row carries, and the UIKit presentation of the roles
 /// and states the accessibility source presents, compiled only into an app that uses one.
 fn access(table: &Value, rust: &mut String) -> String {
     let states = list(&table["states"]);
     let bits = lines(states.iter().enumerate(), |(i, st)| {
         format!("pub const {}: u32 = 1 << {i};", s(st).to_uppercase())
     });
-    let prop = |name: &str| format!("exact_kernel::PropId::{}", camel_lower(name));
-    let read = lines(states.iter().filter(|st| st["prop"].is_string()), |st| {
-        let id = prop(s(&st["prop"]));
-        let set = format!("s |= state::{};", s(st).to_uppercase());
-        match st["word"].as_str() {
-            Some(word) => format!("if props.str({id}) == Some({word:?}) {{ {set} }}"),
-            None => format!("if props.bool({id}) == Some(true) {{ {set} }}"),
-        }
-    });
-    w!(
-        rust,
-        "/// Accessibility state an `Authored` row carries, one bit each.\npub mod state {{\n{bits}}}\n\
-         /// The state bits a node's props author.\n#[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\npub fn authored_state(props: &exact_kernel::PropList) -> u32 {{\nlet mut s = 0;\n{read}s\n}}\n"
-    );
+    w!(rust, "/// Accessibility state an `Authored` row carries, one bit each.\npub mod state {{\n{bits}}}\n");
     let mut swift = String::from("// Generated from scene/tables/scene.json.\nimport UIKit\n");
     let bits = lines(states.iter().enumerate(), |(i, st)| {
         format!("    static let {}: UInt32 = 1 << {i}", s(st))
@@ -471,16 +452,9 @@ fn access(table: &Value, rust: &mut String) -> String {
     swift
 }
 
-/// A kernel prop's name as its `PropId` variant (`accessibilitySelected` is `AccessibilitySelected`).
-fn camel_lower(name: &str) -> String {
-    let mut c = name.chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-}
-
 mod codegen_exgl;
 mod codegen_kotlin;
 mod codegen_layout;
-mod image_body;
 mod native_build;
 mod vector_build;
 fn main() {
@@ -512,11 +486,9 @@ fn main() {
         "codegen_exgl.rs",
         "codegen_kotlin.rs",
         "codegen_layout.rs",
-        "image_body.rs",
         "native_build.rs",
         "vector_build.rs",
         "src/revision.rs",
-        "src/paint.rs",
         "tables/exgl.json",
         "tables/scene.json",
         "../kernel/tables/schema.json",
@@ -533,9 +505,6 @@ fn main() {
     fs::write(out.join("ExglWire.swift"), exgl_swift).unwrap();
     fs::write(out.join("ExglWire.kt"), exgl_kotlin).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
-    let paint = image_body::paint(&fs::read_to_string("src/paint.rs").unwrap())
-        .expect("image colour projection");
-    fs::write(out.join("paint-images.rs"), paint).unwrap();
     let mut table = read_table("tables/scene.json");
     table["uikit_styles"]["native"] = Value::Array(
         table["native_style_groups"]
@@ -993,11 +962,6 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let access = access(table, &mut rust);
     revision(table, &mut rust, &mut swift);
     raises(table, &mut rust, &mut swift);
-    let styles = list(&table["paint_styles"])
-        .iter()
-        .map(|style| format!("($mask).has(exact_kernel::generated::StyleId::{})", s(style)));
-    let styles = styles.collect::<Vec<_>>().join(" | ");
-    w!(rust, "#[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\nmacro_rules! needs_paint_tables {{ ($mask:expr) => {{ {styles} }}; }}\n#[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\npub(crate) use needs_paint_tables;\n");
     swift.push_str(
         r#"func sceneString(_ arena: UnsafeBufferPointer<UInt8>, _ offset: UInt32, _ count: UInt32) -> String {
     String(decoding: UnsafeBufferPointer(rebasing: arena[Int(offset)..<Int(offset + count)]), as: UTF8.self)

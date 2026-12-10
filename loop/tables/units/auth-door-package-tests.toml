@@ -62,7 +62,6 @@ paths = [
   "js/ibex/Cargo.toml",
   "js/intl/Cargo.toml",
   "js/value/Cargo.toml",
-  "kernel/Cargo.toml",
   "layout/api/Cargo.toml",
   "layout/block/Cargo.toml",
   "layout/flex/Cargo.toml",

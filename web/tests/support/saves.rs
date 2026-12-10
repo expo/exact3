@@ -1,6 +1,7 @@
 use super::saves_product::{self, Scenario};
 use exact_data_seam::{FailureKind, Outcome, Response};
-use exact_kernel::{Kernel, PropId};
+use exact_kernel_style::style_tree::StyleTree as Kernel;
+use exact_kernel_style::PropId;
 use exact_plan::Value;
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -786,7 +787,7 @@ fn retired_callback(s: &Scenario) -> exact_engine_api::Verdict {
                 font: 17.,
             },
             platform: Box::new(Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();

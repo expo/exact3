@@ -167,9 +167,16 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         Calls::take_calls(self)
     }
     fn cancelled_work(&mut self) -> Vec<Ticket> {
-        self.session
+        let cancelled = self
+            .session
             .as_mut()
-            .map_or_else(Vec::new, |s| s.take_cancelled())
+            .map_or_else(Vec::new, |s| s.take_cancelled());
+        if let Some(store) = self.kept.as_deref_mut() {
+            for ticket in &cancelled {
+                store.conditional.remove(ticket);
+            }
+        }
+        cancelled
     }
     fn work_events(&mut self) -> exact_core_plan::WorkEvents {
         self.session
@@ -867,17 +874,76 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .session
             .as_mut()
             .map_or_else(Vec::new, |s| s.take_http());
-        work.into_iter()
-            .map(|issued| Work {
-                capability: self.capability(issued.capability),
+        let mut out = Vec::with_capacity(work.len());
+        for mut issued in work {
+            let cap = self.capability(issued.capability);
+            if !issued.work.forced {
+                if let (Some(session), Some(store)) =
+                    (self.session.as_ref(), self.kept.as_deref_mut())
+                {
+                    if let Some(exact_core_plan::WorkTarget::Resource(res_idx)) =
+                        session.work_target(issued.capability)
+                    {
+                        if !session.is_resource_current(res_idx)
+                            && exact_core_plan::kept::kept_declared(&self.plan, res_idx)
+                        {
+                            let has_cond = issued.work.request.headers.iter().any(|(k, _)| {
+                                k.eq_ignore_ascii_case("if-none-match")
+                                    || k.eq_ignore_ascii_case("if-modified-since")
+                            });
+                            if !has_cond {
+                                if let Some(args) = session.resource_asked(res_idx) {
+                                    if let Some(key) = exact_core_plan::kept::request_key_scoped(
+                                        &self.plan,
+                                        res_idx,
+                                        args,
+                                        store.image.account_key.as_deref(),
+                                    ) {
+                                        if let Some(entry) =
+                                            store.image.entry_by_key(&self.plan, res_idx, key)
+                                        {
+                                            let mut attached = false;
+                                            if let Some(etag) = &entry.etag {
+                                                issued
+                                                    .work
+                                                    .request
+                                                    .headers
+                                                    .push(("If-None-Match".into(), etag.clone()));
+                                                attached = true;
+                                            }
+                                            if let Some(lm) = &entry.last_modified {
+                                                issued
+                                                    .work
+                                                    .request
+                                                    .headers
+                                                    .push(("If-Modified-Since".into(), lm.clone()));
+                                                attached = true;
+                                            }
+                                            if attached {
+                                                store
+                                                    .conditional
+                                                    .insert(cap.info.ticket, (res_idx, key));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            out.push(Work {
+                capability: cap,
                 target: issued.work.target,
                 method: issued.work.request.method,
                 url: issued.work.request.url,
                 headers: issued.work.request.headers,
                 body: issued.work.request.body,
                 forced: issued.work.forced,
-            })
-            .collect()
+                cacheable: issued.work.cacheable,
+            });
+        }
+        out
     }
 
     fn land_reply(
@@ -941,18 +1007,60 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.clear_last_write_pcs();
         let mut invalid = false;
         let mut invalid_cause: Option<String> = None;
-        let no_store = match &reply {
-            Reply::Response { headers, .. } => exact_core_plan::kept::says_no_store(headers),
-            _ => false,
+        let resp_headers: Vec<(String, String)> = match &reply {
+            Reply::Response { headers, .. } if http => headers.clone(),
+            _ => Vec::new(),
         };
-        let asked_for_kept = if http && !no_store {
+        let forbids_keep = http && exact_core_plan::kept::forbids_keep(&resp_headers);
+        let cond_kept = if http {
+            self.kept
+                .as_deref_mut()
+                .and_then(|s| s.conditional.remove(&cap.info.ticket))
+        } else {
+            None
+        };
+        let asked_for_kept = if http {
             resource
                 .filter(|&i| exact_core_plan::kept::kept_declared(&self.plan, i))
                 .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())))
         } else {
             None
         };
+        let mut resolved_from_304: Option<(usize, [u8; 32])> = None;
         let answer = match (http, reply) {
+            (true, Reply::Response { status: 304, .. }) => {
+                let matched = cond_kept.and_then(|(cond_res, expected_key)| {
+                    if resource != Some(cond_res) {
+                        return None;
+                    }
+                    let (_, args) = asked_for_kept.as_ref().filter(|(i, _)| *i == cond_res)?;
+                    let store = self.kept.as_deref()?;
+                    let current_key = exact_core_plan::kept::request_key_scoped(
+                        &self.plan,
+                        cond_res,
+                        args,
+                        store.image.account_key.as_deref(),
+                    )?;
+                    if current_key != expected_key {
+                        return None;
+                    }
+                    let entry = store
+                        .image
+                        .entry_by_key(&self.plan, cond_res, expected_key)?;
+                    Some((cond_res, expected_key, entry.value.clone()))
+                });
+                if let Some((cond_res, expected_key, val)) = matched {
+                    resolved_from_304 = Some((cond_res, expected_key));
+                    Ok(val)
+                } else {
+                    let row = self.plan.fetch_named(source).expect("declared HTTP source");
+                    Err(WorkFailure::new(
+                        "error",
+                        &format!("{source}: HTTP 304 from {}", self.plan.str(row.origin)),
+                        "",
+                    ))
+                }
+            }
             (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => session
                 .decode_http(cap.record, &body)
                 .ok_or_else(|| session.body_failure(target, &body)),
@@ -1066,21 +1174,53 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         if let Some(answer) = value.as_ref().filter(|_| http && receipt.answer_committed) {
             if let Some((res_idx, args)) = asked_for_kept {
-                let account_key = self
-                    .kept
-                    .as_deref()
-                    .and_then(|s| s.image.account_key.as_deref());
-                if let Some(key) = exact_core_plan::kept::request_key_scoped(
-                    &self.plan,
-                    res_idx,
-                    &args,
-                    account_key,
-                ) {
-                    let store = self
+                if forbids_keep {
+                    // `Cache-Control: no-store` or `Vary: *` forbids storage AND scrubs any stale
+                    // on-disk entry for this resource (`LLP 1240.004` D2).
+                    if let Some(store) = self.kept.as_deref_mut() {
+                        if store.image.remove_resource(&self.plan, res_idx) {
+                            store.dirty = true;
+                        }
+                    }
+                } else if let Some((cond_res, expected_key)) = resolved_from_304 {
+                    if cond_res == res_idx {
+                        if let Some(store) = self.kept.as_deref_mut() {
+                            if store.image.update_validators(
+                                &self.plan,
+                                res_idx,
+                                expected_key,
+                                &resp_headers,
+                            ) {
+                                store.dirty = true;
+                            }
+                        }
+                    }
+                } else {
+                    let account_key = self
                         .kept
-                        .get_or_insert_with(|| Box::new(KeptStore::default()));
-                    if store.image.record(&self.plan, res_idx, key, answer.clone()) {
-                        store.dirty = true;
+                        .as_deref()
+                        .and_then(|s| s.image.account_key.as_deref());
+                    if let Some(key) = exact_core_plan::kept::request_key_scoped(
+                        &self.plan,
+                        res_idx,
+                        &args,
+                        account_key,
+                    ) {
+                        let (etag, last_modified) =
+                            exact_core_plan::kept::extract_validators(&resp_headers);
+                        let store = self
+                            .kept
+                            .get_or_insert_with(|| Box::new(KeptStore::default()));
+                        if store.image.record_with_validators(
+                            &self.plan,
+                            res_idx,
+                            key,
+                            answer.clone(),
+                            etag,
+                            last_modified,
+                        ) {
+                            store.dirty = true;
+                        }
                     }
                 }
             }

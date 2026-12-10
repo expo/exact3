@@ -249,6 +249,7 @@ impl Listener {
                         headers: w.headers.clone(),
                         body: w.body.clone(),
                         forced: w.forced,
+                        cacheable: w.cacheable,
                     })
                     .collect();
                 Answered::Requests(work)

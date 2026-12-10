@@ -1,30 +1,18 @@
-# An SVG file read as an image (LLP 1011.001 D2): the document parsed into
-# the kernel's own SVG nodes in a scratch kernel, resolved by the kernel's
-# scene resolver, for each native host to rasterize as it rasterizes an
-# island. A plain dependency of the Apple and Linux hosts, of the compiler
-# and of the bake, never a loaded module: it needs the kernel whole.
+# An SVG file read as an image (LLP 1011.001 D2): parsed and lowered into
+# typed SVG operations (`SvgOp`) and natural dimensions without depending on
+# `exact-kernel`.
 [package]
 name = "exact-svg-file"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "An SVG file as an image: parsed into the kernel's SVG nodes and resolved to a scene"
+description = "An SVG file parser and CSS cascade lowerer producing typed SVG operations"
 publish = false
 
 [lib]
 name = "exact_svg_file"
 
-[features]
-default = []
-kernel-scene = ["dep:exact-kernel", "dep:exact-motion"]
-
 [dependencies]
 exact-kernel-style = { path = "../../kernel/style" }
-exact-kernel = { path = "../../kernel", optional = true }
-exact-motion = { path = "../../motion", optional = true }
 exact-num = { path = "../../num" }
 cssparser = { version = "0.37.0", default-features = false }
-
-[dev-dependencies]
-exact-kernel = { path = "../../kernel" }
-exact-motion = { path = "../../motion" }

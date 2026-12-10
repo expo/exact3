@@ -1,8 +1,4 @@
 mod support;
-// Extend the scene's existing fresh-walk property and its real slice driver.
-#[rustfmt::skip]
-#[path = "../../scene/tests/changes.rs"]
-mod scene_changes;
 use exact_painted::Read;
 use exact_scene::*;
 use support::*;
@@ -13,12 +9,14 @@ fn output(s: &Snapshot) -> Result<Read, String> {
         out
     })
 }
+
 fn fresh(t: Tables) -> Snapshot {
     let mut s = Snapshot::default();
     s.apply(&Producer::new(1, 1).unwrap().next(t).unwrap().unwrap())
         .unwrap();
     s
 }
+
 fn same(s: &Snapshot, t: Tables) -> Result<(), String> {
     let fresh = fresh(t);
     if exact_painted::read_accessibility(s) == exact_painted::read_accessibility(&fresh)
@@ -29,38 +27,18 @@ fn same(s: &Snapshot, t: Tables) -> Result<(), String> {
         Err("reader output differs from a whole snapshot".into())
     }
 }
-#[test]
-fn every_notes_slice_change_reads_like_a_whole_snapshot() {
-    let checked = scene_changes::notes(scene_changes::Seed::Unseeded);
-    assert_eq!(checked.refused, None);
-    let mut p = Producer::new(1, 1).unwrap();
-    let mut s = Snapshot::default();
-    for t in checked.applied {
-        if let Some(r) = p.next(t.clone()).unwrap() {
-            s.apply(&r).unwrap();
-            same(&s, t).unwrap();
-            p.acknowledge(&Acknowledgement::new(1, r.header.revision, 1))
-                .unwrap();
-        }
-    }
-}
-const PAINT:&str="component Paint\n  state red = false\n  action change\n    red = !red\n  view\n    button appearance=\"none\" press=change testId=\"change\"\n      box width=30 height=20 background-color=(red ? \"#ff0000\" : \"#0000ff\")\n        text \"Change\"\n";
+
+const PAINT: &str = "component Paint\n  state red = false\n  action change\n    red = !red\n  view\n    button appearance=\"none\" press=change testId=\"change\"\n      box width=30 height=20 background-color=(red ? \"#ff0000\" : \"#0000ff\")\n        text \"Change\"\n";
+
 fn paint_change() -> (Snapshot, Revision, Tables) {
     let mut r = source(PAINT);
-    let mut p = Producer::new(1, 1).unwrap();
-    let first = p.publish(r.kernel(), &Facts::default()).unwrap().unwrap();
-    let mut s = Snapshot::default();
-    s.apply(&first).unwrap();
-    p.acknowledge(&Acknowledgement::new(1, first.header.revision, 1))
-        .unwrap();
+    let first = r.snapshot().clone();
     press(&mut r, "change");
-    let tables = walk(r.kernel(), &Facts::default()).unwrap();
-    (
-        s,
-        p.publish(r.kernel(), &Facts::default()).unwrap().unwrap(),
-        tables,
-    )
+    let change = r.last_revision.clone().unwrap();
+    let tables = r.snapshot().tables();
+    (first, change, tables)
 }
+
 #[test]
 fn a_paint_only_change_changes_only_its_table() {
     let (mut s, r, t) = paint_change();
@@ -70,6 +48,7 @@ fn a_paint_only_change_changes_only_its_table() {
     s.apply(&r).unwrap();
     same(&s, t).unwrap();
 }
+
 #[test]
 fn seeded_paint_row_dropped_on_a_change_is_refused() {
     let (s, mut r, t) = paint_change();
@@ -81,16 +60,25 @@ fn seeded_paint_row_dropped_on_a_change_is_refused() {
     mutated.apply(&r).unwrap();
     assert!(same(&mutated, t).unwrap_err().contains("whole snapshot"));
 }
+
 #[test]
 fn seeded_covered_entry_reported_reachable_is_refused() {
     let mut r = boot("apps/notes/app.contract");
     reply(&mut r, "list", "notes.json");
     press(&mut r, "row-2");
-    let visits = r.visits();
     reply(&mut r, "detail", "note-2.json");
-    let s = snapshot(r.kernel(), &visits);
-    let mut accessibility = exact_painted::read_accessibility(&s).unwrap();
-    check_gates(r.kernel(), &visits, &accessibility).unwrap();
+    let s = r.snapshot();
+    let mut accessibility = exact_painted::read_accessibility(s).unwrap();
+    fn has_covered(s: &Snapshot, nodes: &[exact_painted::Accessible]) -> Result<(), String> {
+        for a in nodes {
+            if s.navigation_covered(a.node) && a.reachable {
+                return Err("covered entry is reachable".into());
+            }
+            has_covered(s, &a.children)?;
+        }
+        Ok(())
+    }
+    has_covered(s, &accessibility).unwrap();
     fn seed(nodes: &mut [exact_painted::Accessible]) -> usize {
         let mut changed = 0;
         for n in nodes {
@@ -103,18 +91,15 @@ fn seeded_covered_entry_reported_reachable_is_refused() {
         changed
     }
     assert!(seed(&mut accessibility) > 0);
-    assert!(check_gates(r.kernel(), &visits, &accessibility)
+    assert!(has_covered(s, &accessibility)
         .unwrap_err()
         .contains("covered"));
 }
+
 #[test]
 fn seeded_unused_paint_row_grows_hello_and_is_refused() {
     let r = boot("apps/hello/app.contract");
-    let mut revision = Producer::new(1, 1)
-        .unwrap()
-        .publish(r.kernel(), &Facts::default())
-        .unwrap()
-        .unwrap();
+    let mut revision = r.last_revision.clone().unwrap();
     let check = |r: &Revision| {
         if r.size() <= 115 {
             Ok(())
@@ -127,7 +112,7 @@ fn seeded_unused_paint_row_grows_hello_and_is_refused() {
         revision.paints.is_empty() && revision.stacking.is_empty() && revision.colours.is_empty()
     );
     revision.paints.push(Paint::new(
-        r.roots()[0],
+        revision.nodes[0].node,
         0,
         0,
         0.,
@@ -153,14 +138,11 @@ fn seeded_unused_paint_row_grows_hello_and_is_refused() {
     ));
     assert_eq!(check(&revision), Err("hello snapshot grows"));
 }
+
 #[test]
 fn generated_boundary_exposes_sparse_arrays() {
     let r = source(PAINT);
-    let revision = Producer::new(1, 1)
-        .unwrap()
-        .publish(r.kernel(), &Facts::default())
-        .unwrap()
-        .unwrap();
+    let revision = r.last_revision.as_ref().unwrap();
     assert_eq!(revision.array(Array::Paints).1, 1);
     assert_eq!(revision.array(Array::Stacking).1, revision.stacking.len());
     assert_eq!(revision.array(Array::Colours).1, revision.colours.len());
@@ -177,18 +159,14 @@ fn generated_boundary_exposes_sparse_arrays() {
 
 #[test]
 fn paint_removal_and_text_colour_changes_use_the_same_keyed_rule() {
-    let mut r=source("component Paint\n  state on = true\n  action change\n    on = !on\n  view\n    button appearance=\"none\" testId=\"change\" press=change\n      box width=30 height=20 background-color=(on ? \"#ff0000\" : \"#00000000\")\n        text \"Change\" color=(on ? \"#ff0000\" : \"#0000ff\")\n");
-    let mut p = Producer::new(1, 1).unwrap();
-    let first = p.publish(r.kernel(), &Facts::default()).unwrap().unwrap();
-    let mut s = Snapshot::default();
-    s.apply(&first).unwrap();
+    let mut r = source("component Paint\n  state on = true\n  action change\n    on = !on\n  view\n    button appearance=\"none\" testId=\"change\" press=change\n      box width=30 height=20 background-color=(on ? \"#ff0000\" : \"#00000000\")\n        text \"Change\" color=(on ? \"#ff0000\" : \"#0000ff\")\n");
+    let first = r.last_revision.clone().unwrap();
+    let mut s = r.snapshot().clone();
     let painted = first.paints[0].node;
     assert_eq!(s.tier(painted, Host::Painted), Some(Tier::Layer));
     assert_eq!(s.tier(painted, Host::Uikit), Some(Tier::View));
-    p.acknowledge(&Acknowledgement::new(1, first.header.revision, 1))
-        .unwrap();
     press(&mut r, "change");
-    let change = p.publish(r.kernel(), &Facts::default()).unwrap().unwrap();
+    let change = r.last_revision.clone().unwrap();
     assert_eq!(
         change.header.tables,
         (1 << Table::Paint as u32) | (1 << Table::TextColour as u32)
@@ -200,56 +178,19 @@ fn paint_removal_and_text_colour_changes_use_the_same_keyed_rule() {
     );
     assert_eq!(change.colours.len(), 1);
     s.apply(&change).unwrap();
-    same(&s, walk(r.kernel(), &Facts::default()).unwrap()).unwrap();
+    same(&s, r.snapshot().tables()).unwrap();
     assert_eq!(s.tier(painted, Host::Painted), Some(Tier::Nothing));
 }
 
 #[test]
-fn missing_revision_clips_and_unsupported_colours_refuse_with_a_fix() {
+fn missing_revision_and_clips_refuse_with_a_fix() {
     assert!(exact_painted::read(&Snapshot::default())
         .unwrap_err()
         .contains("apply a whole snapshot"));
     let r = boot("apps/hello/app.contract");
-    let read = exact_painted::read(&snapshot(r.kernel(), &[])).unwrap();
+    let read = exact_painted::read(r.snapshot()).unwrap();
     read.require_clips().unwrap();
     assert_eq!(read.display_text(), read.clone().display_text());
-    let mut wide_kernel = exact_kernel::Kernel::with_monospace();
-    let mut wide_style = exact_kernel::StyleProps::default();
-    wide_style.background_color =
-        Some(exact_kernel::style::ColorValue::parse_light_dark("color(display-p3 1 0 0)").unwrap());
-    wide_style.mask.set(exact_kernel::StyleId::BackgroundColor);
-    wide_kernel
-        .apply(
-            1,
-            1,
-            &[
-                exact_kernel::Op::CreateView {
-                    id: 1,
-                    node_type: exact_kernel::NodeType::View,
-                },
-                exact_kernel::Op::SetStyle {
-                    id: 1,
-                    patch: Box::new(wide_style),
-                },
-                exact_kernel::Op::AttachRoot { id: 1 },
-            ],
-        )
-        .unwrap();
-    let error = Producer::new(1, 1)
-        .unwrap()
-        .publish(&wide_kernel, &Facts::default())
-        .unwrap_err();
-    assert!(error.contains("add its colour record"));
-    for text in [
-        "text \"Ink\" color=\"#123456\"",
-        "box background-color=\"#123456\"",
-        "box position=\"relative\" z-index=2",
-    ] {
-        let r = source(&format!("component Core\n  view\n    {text}\n"));
-        assert!(Revision::after(r.kernel(), 1, 0)
-            .unwrap_err()
-            .contains("publish through a producer"));
-    }
 }
 
 #[test]
@@ -267,33 +208,27 @@ fn stacking_and_text_colour_each_change_only_their_own_table() {
         ),
     ] {
         let mut runner = source(&format!("component Side\n  state on = true\n  action change\n    on = !on\n  view\n    button appearance=\"none\" press=change testId=\"change\"\n      box width=30 height=20 {box_style}\n        text \"Change\" {text_style}\n"));
-        let mut producer = Producer::new(1, 1).unwrap();
-        let first = producer
-            .publish(runner.kernel(), &Facts::default())
-            .unwrap()
-            .unwrap();
-        let mut applied = Snapshot::default();
-        applied.apply(&first).unwrap();
-        producer
-            .acknowledge(&Acknowledgement::new(1, first.header.revision, 1))
-            .unwrap();
+        let mut applied = runner.snapshot().clone();
         press(&mut runner, "change");
-        let change = producer
-            .publish(runner.kernel(), &Facts::default())
-            .unwrap()
-            .unwrap();
+        let change = runner.last_revision.clone().unwrap();
         assert_eq!(change.header.tables, 1 << table as u32);
         assert!(change.nodes.is_empty() && change.removals.is_empty());
         applied.apply(&change).unwrap();
-        same(&applied, walk(runner.kernel(), &Facts::default()).unwrap()).unwrap();
+        same(&applied, runner.snapshot().tables()).unwrap();
     }
 }
 
 #[test]
 fn every_notes_screen_is_drawable() {
-    let checked = scene_changes::notes(scene_changes::Seed::Unseeded);
-    assert_eq!(checked.refused, None);
-    for tables in checked.applied {
+    let mut r = boot("apps/notes/app.contract");
+    let mut states = vec![r.snapshot().tables()];
+    reply(&mut r, "list", "notes.json");
+    states.push(r.snapshot().tables());
+    press(&mut r, "row-2");
+    states.push(r.snapshot().tables());
+    reply(&mut r, "detail", "note-2.json");
+    states.push(r.snapshot().tables());
+    for tables in states {
         let s = fresh(tables);
         let read = exact_painted::read(&s).unwrap();
         for node in s.paint_order() {
@@ -326,7 +261,7 @@ fn every_notes_screen_is_drawable() {
 #[test]
 fn a_drawing_reader_refuses_the_role_but_the_accessibility_reader_can_read_it() {
     let app = source("component App\n  view\n    text \"Label\" color=\"CanvasText\"\n");
-    let tables = walk(app.kernel(), &Facts::default()).unwrap();
+    let tables = app.snapshot().tables();
     let snapshot = fresh(tables.clone());
     let expected = "painted does not present platform colour role `CanvasText` for color (node 1)";
     let refusal = exact_painted::read(&snapshot).unwrap_err();

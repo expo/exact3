@@ -74,31 +74,22 @@ fn line_origin_reads_the_published_block_coordinate() {
 
 #[test]
 fn reference_and_candidate_metrics_use_font_size_for_x_height() {
-    use exact_kernel::text::Paragraph;
-    use exact_kernel::{
-        AxisOffer, FromStyleRows as _, LineHeight, MonospaceMeasurer, StyleProps, TextBoxEdge,
-        TextBoxTrim, TextMeasureRequest, TextMeasurer, TextRun,
+    use exact_kernel_style::mono_text::{
+        AxisOffer, FromStyleRows as _, Monospace, Paragraph, TextRun,
     };
+    use exact_kernel_style::{LineHeight, StyleProps, TextBoxEdge, TextBoxTrim};
 
     for (font_size, expected) in [(16., 8.), (20., 10.)] {
         let mut style = StyleProps::default();
         style.font_size = font_size;
         style.line_height = LineHeight::Length(18.);
-        let paragraph = Paragraph::from_style(&style);
+        let mut paragraph = Paragraph::from_style(&style);
         let runs = [TextRun::new("x", paragraph.strut)];
-        let mut request = TextMeasureRequest {
-            runs: &runs,
-            paragraph,
-            width: AxisOffer::MaxContent,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        };
-        let mut reference = MonospaceMeasurer::default();
-        let untrimmed = reference.measure(&request);
-        request.paragraph.text_box_trim = TextBoxTrim::TrimBoth;
-        request.paragraph.text_box_edge = TextBoxEdge::ExAlphabetic;
-        let trimmed = reference.measure(&request);
+        let reference = Monospace::default();
+        let untrimmed = reference.measure(&runs, &paragraph, AxisOffer::MaxContent);
+        paragraph.text_box_trim = TextBoxTrim::TrimBoth;
+        paragraph.text_box_edge = TextBoxEdge::ExAlphabetic;
+        let trimmed = reference.measure(&runs, &paragraph, AxisOffer::MaxContent);
         assert_eq!(trimmed.first_baseline, Some(expected));
         let faces = vec![Face {
             size: font_size,
@@ -274,7 +265,14 @@ fn comparison_refuses_changes_to_either_content_extent() {
 fn a_protected_height_after_the_first_recorded_difference() {
     use super::super::{agreements::Turns, attribution};
     let id = "layout_equality/size_cache.rs/multicol/00000055/baseline";
-    let drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
+    let mut drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
+    // Synthesize a height difference on #22 before the protected #6 check.
+    drawn
+        .expected
+        .iter_mut()
+        .find(|(id, _)| *id == 22)
+        .unwrap()
+        .1[3] = Some(1.0);
     let mut frames = frames(&drawn.case).unwrap();
     let read = |frames: &Frames| {
         let mut fields = Fields::default();
@@ -302,14 +300,11 @@ fn the_farther_grid_neighbour_after_a_first_difference_is_refused() {
     let id = "layout_equality/size_cache.rs/multicol/00000055/baseline";
     let mut drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
     // Synthesize an off-grid binary32 recording value (101.33333587646484 = 304/3)
-    // to exercise the recording-unit nearest-grid-neighbour guard after retirement
-    // of the binary32 Taffy solver.
-    drawn
-        .expected
-        .iter_mut()
-        .find(|(id, _)| *id == 22)
-        .unwrap()
-        .1[4] = Some(101.33333587646484);
+    // and an earlier height difference on #22 to exercise the recording-unit
+    // nearest-grid-neighbour guard after retirement of exact-kernel.
+    let node22 = drawn.expected.iter_mut().find(|(id, _)| *id == 22).unwrap();
+    node22.1[3] = Some(1.0);
+    node22.1[4] = Some(101.33333587646484);
     let mut frames = frames(&drawn.case).unwrap();
     let read = |frames: &Frames| {
         let mut fields = Fields::default();

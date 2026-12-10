@@ -10,7 +10,8 @@
 
 #[path = "support/core_runner.rs"]
 pub(crate) mod exact_runner;
-use exact_kernel::{Kernel, PropId, PropValue, ViewId};
+use exact_runner::{Kernel, ViewId};
+use exact_kernel_style::{PropId, PropValue};
 use exact_plan::{EventKind, Plan, FORMAT_DIGEST};
 use exact_runner::{ControlValue, DataError, DataSource, Event, Runner, Value};
 use std::collections::BTreeMap;
@@ -144,7 +145,7 @@ fn snap_tree(runner: &Runner<StubData>) -> Vec<NodeSnap> {
     let handlers = runner.handlers();
     fn walk(
         runner: &Runner<StubData>,
-        handlers: &exact_kernel::SortedMap<ViewId, Vec<EventKind>>,
+        handlers: &exact_runner::SortedMap<ViewId, Vec<EventKind>>,
         view: ViewId,
     ) -> NodeSnap {
         let node = runner.kernel().node(view).expect("live view");
@@ -180,7 +181,7 @@ fn pressable_views(runner: &Runner<StubData>) -> Vec<ViewId> {
     let mut out = Vec::new();
     fn walk(
         runner: &Runner<StubData>,
-        handlers: &exact_kernel::SortedMap<ViewId, Vec<EventKind>>,
+        handlers: &exact_runner::SortedMap<ViewId, Vec<EventKind>>,
         view: ViewId,
         out: &mut Vec<ViewId>,
     ) {

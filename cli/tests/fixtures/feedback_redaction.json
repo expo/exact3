@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "description": "Shared defense-in-depth secret redaction, high-entropy detection, and reproUrl sanitization test vectors (LLP 5000.033 §5.4) enforced across snapback6 (Rust), exact3 (TS/Rust), and ibex3 (Rust).",
+  "redactionCases": [
+    {
+      "name": "authorization-bearer-header",
+      "input": "Request failed with Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+      "mustNotContain": ["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "dozjgNryP4J3jVmNHl0w5N"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "authorization-basic-header",
+      "input": "Proxy-Authorization: Basic dXNlcjpzZWNyZXRwYXNz",
+      "mustNotContain": ["dXNlcjpzZWNyZXRwYXNz"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "json-authorization-bearer",
+      "input": "{\"authorization\": \"Bearer tok_live_9876543210abcdef123456\"}",
+      "mustNotContain": ["tok_live_9876543210abcdef123456"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "aws-access-key-id",
+      "inputParts": ["Failed uploading with AKIA", "IOSFODNN7EXAMPLE to S3"],
+      "mustNotContain": ["IOSFODNN7EXAMPLE"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "github-pat-tokens",
+      "inputParts": ["Used ghp", "_1234567890abcdef1234567890abcdef1234 and github_pat", "_11AAAAAA0123456789_abcdefghijklmnop"],
+      "mustNotContain": ["1234567890abcdef1234", "11AAAAAA0123456789"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "openai-anthropic-stripe-sk",
+      "inputParts": ["Env had sk-proj", "-AbCdEfGhIjKlMnOpQrStUvWxYz012345 and sk_live", "_51H1234567890abcdef"],
+      "mustNotContain": ["AbCdEfGhIjKlMnOpQrStUvWxYz012345", "51H1234567890abcdef"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "slack-npm-expo-tokens",
+      "inputParts": ["xoxb", "-1234567890-123456789012-AbCdEfGhIjKlMnOpQrStUvWx ", "npm", "_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 ", "expo", "_AbCdEfGhIjKlMnOpQrStUvWxYz012345"],
+      "mustNotContain": ["123456789012-AbCdEf", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "AbCdEfGhIjKlMnOpQrStUvWxYz012345"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "pem-private-key-block",
+      "input": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END PRIVATE KEY-----",
+      "mustNotContain": ["MIIEvQIBADANBgkqhkiG9w0"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "url-userinfo-credentials",
+      "input": "Connected to https://alice:supersecret99@db.example.com/app",
+      "mustNotContain": ["alice:supersecret99"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "cli-secret-flags",
+      "input": "ran snapback6 deploy --service-token dev_tok_abcdef123456 --token mySecretVal42 --password hunter2",
+      "mustNotContain": ["dev_tok_abcdef123456", "mySecretVal42", "hunter2"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "key-value-secret-assignment",
+      "input": "API_KEY=AbCdEfGhIjKlMnOpQrStUvWxYz and client_secret: \"my_secret_value_99\"",
+      "mustNotContain": ["AbCdEfGhIjKlMnOpQrStUvWxYz", "my_secret_value_99"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "snapback-dev-token-inline",
+      "input": "snapback6 dev listening (dev_token=0123456789abcdef0123456789abcdef)",
+      "mustNotContain": ["0123456789abcdef0123456789abcdef"],
+      "mustContain": ["[redacted]"],
+      "expectSecretMatch": true
+    },
+    {
+      "name": "clean-engineering-note-no-secret",
+      "input": "snapback6 check failed with SB6-A024 on Members group; worked around CLOSED_BY_OPERATION using declarative op",
+      "mustNotContain": ["[redacted]"],
+      "mustContain": ["SB6-A024", "CLOSED_BY_OPERATION"],
+      "expectSecretMatch": false,
+      "expectHighEntropy": false
+    },
+    {
+      "name": "clean-sha256-hex-not-flagged-as-mixed-class-secret",
+      "input": "commit digest 7dfb5be9d06d909b593e92f7a6ccc6b939900944fa3ae40da559311e98b3436d verified cleanly",
+      "mustNotContain": ["[redacted]"],
+      "mustContain": ["7dfb5be9d06d909b593e92f7a6ccc6b939900944fa3ae40da559311e98b3436d"],
+      "expectSecretMatch": false,
+      "expectHighEntropy": false
+    },
+    {
+      "name": "high-entropy-uncategorized-token-triggers-warning",
+      "input": "Saw custom opaque value Q9xM4kLp2ZvR8nTy7BcW5fHj3DsG6aKm9PqE in header",
+      "mustContain": ["Q9xM4kLp2ZvR8nTy7BcW5fHj3DsG6aKm9PqE"],
+      "expectSecretMatch": false,
+      "expectHighEntropy": true
+    }
+  ],
+  "reproUrlCases": [
+    {
+      "input": "https://github.com/expo/snapback6/tree/main",
+      "expected": "https://github.com/expo/snapback6/tree/main"
+    },
+    {
+      "input": "https://user:pass@github.com/expo/snapback6?token=secret#L12",
+      "expected": "https://github.com/expo/snapback6"
+    },
+    {
+      "input": "http://github.com/expo/snapback6",
+      "expected": null
+    },
+    {
+      "input": "file:///etc/passwd",
+      "expected": null
+    }
+  ]
+}

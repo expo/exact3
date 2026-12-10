@@ -9,14 +9,15 @@
 //! deterministic `now` clock, laid out via [`crate::lint_at`], and checked for
 //! accessibility labels and overflows.
 
-use crate::bake::{BakedSession, BootOptions};
+use crate::bake::{BakedSession, BootOptions, ViewId};
 use crate::CompileError;
 use contract_syntax::{
     Action, Attr, Component, Expr, File, Node, Param, PreviewDecl, Span, TypeExpr,
 };
 use contract_types::{Ty, Types};
 use exact_data_seam::{DataError, DataSource};
-use exact_kernel::{Kernel, NodeType, PropId, ViewId};
+use exact_kernel_style::style_tree::{StyleNodeRef, StyleTree};
+use exact_kernel_style::{Display, NodeType, PropId};
 use exact_plan_analysis::viewport::{Preferences, Viewport};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -403,13 +404,11 @@ fn verify_one_preview(
         }
     }
 
-    let kernel = runner.kernel();
-    let rows = kernel.rows(None).unwrap_or_default();
-    let ids: Vec<ViewId> = rows.iter().map(|r| r.id).collect();
+    let ids = runner.preorder_ids();
     let node_count = ids.len();
-    let (a11y_tree, a11y_diags) = inspect_a11y(kernel, &ids, p.span);
+    let (a11y_tree, a11y_diags) = inspect_a11y(&runner, &ids, p.span);
     diags.extend(a11y_diags);
-    let overflows = inspect_overflows(kernel, &ids, opts.width);
+    let overflows = inspect_overflows(&runner, &ids, opts.width);
 
     let status = if diags.is_empty() { "ok" } else { "error" };
     serde_json::json!({
@@ -778,20 +777,41 @@ fn compile_preview_plan(
     Ok(plan)
 }
 
+fn read_text_runs(tree: &StyleTree, id: ViewId) -> String {
+    let mut out = String::new();
+    let Some(node) = tree.node(id) else {
+        return out;
+    };
+    if let Some(t) = node.props.str(PropId::Text) {
+        out.push_str(t);
+    }
+    for child in node.children() {
+        if tree
+            .node(child)
+            .is_some_and(|c| c.node_type == NodeType::Text)
+        {
+            out.push_str(&read_text_runs(tree, child));
+        }
+    }
+    out
+}
+
 fn inspect_a11y(
-    kernel: &Kernel,
+    runner: &BakedSession,
     ids: &[ViewId],
     preview_span: Span,
 ) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let tree_nodes = runner.tree();
     let mut tree = Vec::new();
     let mut diags = Vec::new();
     for &id in ids {
-        let Some(node) = kernel.node(id) else {
+        let Some(node) = tree_nodes.node(id) else {
             continue;
         };
-        if is_hidden(kernel, node) {
+        if is_hidden(tree_nodes, node) {
             continue;
         }
+        let frame = runner.frame(id);
         let role = node
             .props
             .str(PropId::AccessibilityRole)
@@ -804,11 +824,11 @@ fn inspect_a11y(
             .map(str::to_string);
         let text_label = match node.node_type {
             NodeType::Text => {
-                let s = node.read_runs().join("");
+                let s = read_text_runs(tree_nodes, node.id);
                 (!s.trim().is_empty()).then_some(s)
             }
             _ => {
-                let s = collect_descendant_text(kernel, node.id);
+                let s = collect_descendant_text(tree_nodes, node.id);
                 (!s.trim().is_empty()).then_some(s)
             }
         };
@@ -865,10 +885,10 @@ fn inspect_a11y(
                 "testId": test_id,
                 "label": label,
                 "frame": {
-                    "x": round1(node.frame.x),
-                    "y": round1(node.frame.y),
-                    "w": round1(node.frame.width),
-                    "h": round1(node.frame.height),
+                    "x": round1(frame.x),
+                    "y": round1(frame.y),
+                    "w": round1(frame.width),
+                    "h": round1(frame.height),
                 },
             }));
         }
@@ -876,18 +896,18 @@ fn inspect_a11y(
     (tree, diags)
 }
 
-fn collect_descendant_text(kernel: &Kernel, id: ViewId) -> String {
+fn collect_descendant_text(tree: &StyleTree, id: ViewId) -> String {
     let mut parts = Vec::new();
     let mut stack = vec![id];
     while let Some(cur) = stack.pop() {
-        let Some(node) = kernel.node(cur) else {
+        let Some(node) = tree.node(cur) else {
             continue;
         };
-        if cur != id && is_hidden(kernel, node) {
+        if cur != id && is_hidden(tree, node) {
             continue;
         }
         if node.node_type == NodeType::Text {
-            let t = node.read_runs().join("");
+            let t = read_text_runs(tree, cur);
             if !t.trim().is_empty() {
                 parts.push(t.trim().to_string());
             }
@@ -911,20 +931,22 @@ fn collect_descendant_text(kernel: &Kernel, id: ViewId) -> String {
 }
 
 fn inspect_overflows(
-    kernel: &Kernel,
+    runner: &BakedSession,
     ids: &[ViewId],
     viewport_width: f32,
 ) -> Vec<serde_json::Value> {
+    let tree = runner.tree();
     let mut overflows = Vec::new();
     for &id in ids {
-        let Some(node) = kernel.node(id) else {
+        let Some(node) = tree.node(id) else {
             continue;
         };
-        if is_hidden(kernel, node) || inside_scroll(kernel, node) {
+        if is_hidden(tree, node) || inside_scroll(tree, node) {
             continue;
         }
-        let right = node.frame.x + node.frame.width;
-        if right > viewport_width + 1.0 && node.frame.width > 0.0 {
+        let frame = runner.frame(id);
+        let right = frame.x + frame.width;
+        if right > viewport_width + 1.0 && frame.width > 0.0 {
             let test_id = node.props.str(PropId::TestId).map(str::to_string);
             overflows.push(serde_json::json!({
                 "type": node.node_type.name(),
@@ -937,24 +959,24 @@ fn inspect_overflows(
     overflows
 }
 
-fn inside_scroll(kernel: &Kernel, node: exact_kernel::NodeRef<'_>) -> bool {
-    let mut at = node.parent.and_then(|p| kernel.node(p));
+fn inside_scroll(tree: &StyleTree, node: StyleNodeRef<'_>) -> bool {
+    let mut at = node.parent.and_then(|p| tree.node(p));
     while let Some(n) = at {
         if matches!(n.node_type, NodeType::ScrollView | NodeType::List) {
             return true;
         }
-        at = n.parent.and_then(|p| kernel.node(p));
+        at = n.parent.and_then(|p| tree.node(p));
     }
     false
 }
 
-fn is_hidden(kernel: &Kernel, node: exact_kernel::NodeRef<'_>) -> bool {
+fn is_hidden(tree: &StyleTree, node: StyleNodeRef<'_>) -> bool {
     let mut at = Some(node);
     while let Some(n) = at {
-        if matches!(n.style.display, exact_kernel::Display::None) {
+        if matches!(n.style.display, Display::None) {
             return true;
         }
-        at = n.parent.and_then(|p| kernel.node(p));
+        at = n.parent.and_then(|p| tree.node(p));
     }
     false
 }

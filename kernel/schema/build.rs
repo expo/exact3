@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 const SCHEMA_PATH: &str = "../tables/schema.json";
 const DIGEST_DOMAIN: &[u8] = b"exact-kernel-schema-v1\0";
-const CODEC_PATHS: [&str; 13] = [
+const CODEC_PATHS: [&str; 12] = [
     "build.rs",
     "build/schema_types.rs",
     "build/tables.rs",
@@ -26,7 +26,6 @@ const CODEC_PATHS: [&str; 13] = [
     "../style/src/style/grid.rs",
     "../style/src/style/grid/parse.rs",
     "../style/src/wire/codec.rs",
-    "../src/wire/ops.rs",
 ];
 
 include!("build/schema_types.rs");

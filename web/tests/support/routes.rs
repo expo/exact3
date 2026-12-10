@@ -1,11 +1,11 @@
 use super::generate::{self, Case};
+use exact_core_engine::SsrViewId as ViewId;
 use exact_core_engine::{Capability, CoreEngine, DevStyleSnapshot, HostInputs, SsrInstanceStep};
 use exact_core_route::Routes;
 use exact_engine_api::{
     Answered, Engine, Event, Measurement, Metrics, Platform, Question, Reply, StyledPlatform,
     Verdict, DEFAULT_VIEWPORT,
 };
-use exact_core_engine::SsrViewId as ViewId;
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{
     bytecode::instructions, BindingKind, Code, EventKind, NodesId, NodesRow, Opcode, Plan,
@@ -225,7 +225,7 @@ fn own_editors(
                 })
                 .expect("a visit-owned editor has a numeric visit key");
             let value = snap
-                .kernel()
+                .tree()
                 .node(view)?
                 .props
                 .str(PropId::Value)
@@ -409,7 +409,7 @@ impl Trace {
         } else if self
             .engine
             .style_snapshot()?
-            .kernel()
+            .tree()
             .find_first_by_test_id("push")
             .is_some()
         {
@@ -547,10 +547,10 @@ impl Trace {
             }
         }
         let read = |id: &str, prop| {
-            snap.kernel()
+            snap.tree()
                 .find_by_test_id(id)
                 .into_iter()
-                .filter_map(|key| snap.kernel().node_by_key(key))
+                .filter_map(|key| snap.tree().node_by_key(key))
                 .find(|n| !snap.inactive(n.id))
                 .and_then(|n| n.props.str(prop))
                 .unwrap_or("")

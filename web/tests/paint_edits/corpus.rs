@@ -909,8 +909,12 @@ fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
             "an unchanged asset is fingerprinted without opening it"
         );
         assert_eq!(fork.exit_code, 0, "{:?}", fork.findings);
+        let expected_asset = crate::assets::hashed_path(
+            "assets/picture.png",
+            &format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes)),
+        );
         assert_eq!(
-            fs::read(app.path().join("fork/assets/picture.png")).unwrap(),
+            fs::read(app.path().join("fork").join(&expected_asset)).unwrap(),
             bytes
         );
         bytes.push(1);

@@ -4,7 +4,8 @@
 //! it (LLP 1004 D3).
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 
 struct Items;
 impl DataSource for Items {

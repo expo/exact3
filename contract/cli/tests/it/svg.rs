@@ -3,7 +3,8 @@
 //! the longhands composed, and every refusal by its id.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Kernel, NodeType, PropId, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_motion::{Direction, Easing, FillMode, Property};
 use exact_plan::Value;
 
@@ -66,7 +67,7 @@ fn the_sparkline_compiles_to_nodes_rows_and_resolved_animations() {
     assert_eq!(chart.props.str(PropId::ViewBox), Some("0 0 96 32"));
     assert_eq!(
         chart.style.overflow_x,
-        exact_kernel::Overflow::Visible,
+        exact_kernel_style::Overflow::Visible,
         "authored over the tag's hidden"
     );
     let line = node("line");
@@ -78,7 +79,7 @@ fn the_sparkline_compiles_to_nodes_rows_and_resolved_animations() {
         Some(1.0)
     );
     assert_eq!(line.style.stroke_width, 1.5);
-    assert_eq!(line.style.fill, exact_kernel::svg::Paint::None);
+    assert_eq!(line.style.fill, exact_kernel_style::svg::Paint::None);
     let draw = &line.style.animation.0[0];
     assert_eq!(
         (draw.name.as_str(), draw.duration, draw.fill),
@@ -86,7 +87,7 @@ fn the_sparkline_compiles_to_nodes_rows_and_resolved_animations() {
     );
     assert_eq!(draw.keyframes.0.len(), 2, "the rule rides with the row");
     let ring = node("ring");
-    assert_eq!(ring.style.r, exact_kernel::Dimension::Points(3.0));
+    assert_eq!(ring.style.r, exact_kernel_style::Dimension::Points(3.0));
     let breathe = &ring.style.animation.0[0];
     assert!(breathe.iterations.is_infinite());
     assert_eq!(
@@ -99,8 +100,8 @@ fn the_sparkline_compiles_to_nodes_rows_and_resolved_animations() {
         vec![Property::Opacity, Property::R]
     );
     // The ring's stroke is inherited from its `g`.
-    let computed = ring.computed_style(exact_kernel::StyleMask::of(StyleId::Stroke));
-    assert_eq!(computed.stroke, exact_kernel::svg::Paint::CurrentColor);
+    let computed = ring.computed_style(exact_kernel_style::StyleMask::of(StyleId::Stroke));
+    assert_eq!(computed.stroke, exact_kernel_style::svg::Paint::CurrentColor);
 }
 
 #[test]
@@ -319,7 +320,7 @@ fn attribute_lengths_keep_split_tokens() {
         let k = r.kernel();
         let line = k.node_by_key(k.find_by_test_id("line")[0]).unwrap();
         assert_eq!(line.props.str(PropId::X1), Some(expected));
-        assert!(exact_kernel::svg::Length::parse(expected).is_some());
+        assert!(exact_kernel_style::svg::Length::parse(expected).is_some());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -511,7 +512,7 @@ fn attribute_lengths_keep_marker_keywords_with_unknown_padding() {
 fn attribute_lengths_refuse_finished_bare_exponents() {
     let mut failures = Vec::new();
     for unit in ["e", "E"] {
-        assert!(exact_kernel::svg::Length::parse(&format!("2{unit}")).is_none());
+        assert!(exact_kernel_style::svg::Length::parse(&format!("2{unit}")).is_none());
         for child in [
             format!("line x1=\"2{unit}\""),
             format!("text x=\"2{unit}, 4px\""),
@@ -611,7 +612,7 @@ component Tick
 
 #[test]
 fn stage_one_geometry_transforms_and_classes() {
-    use exact_kernel::Dimension::{Percent, Points};
+    use exact_kernel_style::Dimension::{Percent, Points};
     let r = boot(STAGE1);
     let k = r.kernel();
     let node = |id: &str| k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
@@ -621,13 +622,13 @@ fn stage_one_geometry_transforms_and_classes() {
         (e.style.cx.clone(), e.style.cy.clone(), e.style.rx.clone()),
         (Points(50.0), Percent(50.0), Points(10.0))
     );
-    assert_eq!(e.style.ry, exact_kernel::Dimension::Auto);
+    assert_eq!(e.style.ry, exact_kernel_style::Dimension::Auto);
     assert_eq!(e.style.fill.css(), "#ff0000ff", "the class's rows apply");
     assert_eq!(
         e.style.transform.css(),
         "translate(50px, 25px) rotate(30deg) translate(-50px, -25px)"
     );
-    assert_eq!(e.style.transform_box, exact_kernel::TransformBox::FillBox);
+    assert_eq!(e.style.transform_box, exact_kernel_style::TransformBox::FillBox);
     let rect = node("r");
     assert_eq!(
         (rect.style.x.clone(), rect.style.y.clone()),
@@ -645,9 +646,9 @@ fn stage_one_geometry_transforms_and_classes() {
     assert_eq!(tick.props.str(PropId::Y2), Some("100%"));
     assert_eq!(
         tick.style.vector_effect,
-        exact_kernel::VectorEffect::NonScalingStroke
+        exact_kernel_style::VectorEffect::NonScalingStroke
     );
-    assert_eq!(node("g").style.visibility, exact_kernel::Visibility::Hidden);
+    assert_eq!(node("g").style.visibility, exact_kernel_style::Visibility::Hidden);
     let inner = node("inner");
     assert_eq!(inner.node_type, NodeType::SvgViewport);
     assert_eq!(inner.style.width, Percent(50.0));
@@ -736,7 +737,7 @@ fn stage_five_text() {
     assert_eq!(t.node_type, NodeType::SvgText);
     assert_eq!(t.props.str(PropId::TextX), Some("50"));
     assert_eq!(t.props.str(PropId::Text), Some("Q1"));
-    assert_eq!(t.style.text_anchor, exact_kernel::TextAnchor::Middle);
+    assert_eq!(t.style.text_anchor, exact_kernel_style::TextAnchor::Middle);
     let s = node("s");
     assert_eq!(s.node_type, NodeType::SvgTSpan);
     assert_eq!(s.props.str(PropId::TextDx), Some("2"));
@@ -750,7 +751,7 @@ fn stage_six_events() {
     );
     let k = r.kernel();
     let c = k.node_by_key(k.find_by_test_id("c")[0]).unwrap();
-    assert_eq!(c.style.pointer_events, exact_kernel::PointerEvents::Stroke);
+    assert_eq!(c.style.pointer_events, exact_kernel_style::PointerEvents::Stroke);
     let button = k.node_by_key(k.find_by_test_id("draw")[0]).unwrap().id;
     r.dispatch(button, crate::exact_runner::Event::Press)
         .unwrap();
@@ -768,7 +769,7 @@ fn stage_seven_markers() {
     let m = node("m");
     assert_eq!(m.node_type, NodeType::SvgMarker);
     assert_eq!(m.props.str(PropId::MarkerWidth), Some("4"));
-    assert_eq!(m.style.overflow_x, exact_kernel::Overflow::Hidden);
+    assert_eq!(m.style.overflow_x, exact_kernel_style::Overflow::Hidden);
     let p = node("p");
     for row in [
         &p.style.marker_start,
@@ -794,7 +795,7 @@ fn stage_eight_masks_and_patterns() {
     let m = node("m");
     assert_eq!(m.node_type, NodeType::SvgMask);
     assert_eq!(m.props.str(PropId::MaskUnits), Some("userSpaceOnUse"));
-    assert_eq!(m.style.mask_type, exact_kernel::MaskType::Alpha);
+    assert_eq!(m.style.mask_type, exact_kernel_style::MaskType::Alpha);
     let p = node("p");
     assert_eq!(p.node_type, NodeType::SvgPattern);
     assert_eq!(p.props.str(PropId::PatternTransform), Some("rotate(45)"));
@@ -842,7 +843,7 @@ fn stage_ten_geometry_and_blend() {
     );
     let k = r.kernel();
     let c = k.node_by_key(k.find_by_test_id("c")[0]).unwrap();
-    assert_eq!(c.style.mix_blend_mode, exact_kernel::MixBlendMode::Screen);
+    assert_eq!(c.style.mix_blend_mode, exact_kernel_style::MixBlendMode::Screen);
     assert!(c
         .style
         .animation

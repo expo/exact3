@@ -4,7 +4,8 @@
 //! compiler and when the runner sets the row.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Color, ColorValue, Kernel, RowValue, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Color, ColorValue, RowValue, StyleId};
 use exact_plan::Value;
 
 struct NoData;
@@ -209,7 +210,7 @@ fn an_overridden_role_is_replaced_where_the_kernel_resolves_it() {
     assert_eq!(unsaid.resolve(true), Color::parse("#abcdef").unwrap());
     assert_eq!(unsaid.fallback(), parsed("light-dark(#123456, #abcdef)"));
     let mut wire = String::new();
-    exact_kernel::gradient::color_text(&mut wire, unsaid, exact_kernel::gradient::ColorText::Wire);
+    exact_kernel_style::gradient::color_text(&mut wire, unsaid, exact_kernel_style::gradient::ColorText::Wire);
     assert_eq!(wire, "light-dark(#123456ff, #abcdefff)");
     // An override naming another role crosses as that role.
     assert_eq!(
@@ -219,10 +220,10 @@ fn an_overridden_role_is_replaced_where_the_kernel_resolves_it() {
     drop(r);
     let plain = boot("component App\n  view\n    text \"a\" testId=\"unsaid\"\n");
     let mut wire = String::new();
-    exact_kernel::gradient::color_text(
+    exact_kernel_style::gradient::color_text(
         &mut wire,
         colour(&plain, "unsaid", StyleId::TextColor),
-        exact_kernel::gradient::ColorText::Wire,
+        exact_kernel_style::gradient::ColorText::Wire,
     );
     assert_eq!(wire, "CanvasText");
 }
@@ -261,7 +262,7 @@ fn two_plans_each_read_their_own_names() {
     // Unsaid text is `CanvasText`, each session's own.
     let unsaid = |r: &Runner<NoData>| {
         let _roles = r.bind_roles();
-        exact_kernel::ColorValue::Role(exact_kernel::style::roles::role("CanvasText").unwrap())
+        exact_kernel_style::ColorValue::Role(exact_kernel_style::style::roles::role("CanvasText").unwrap())
             .resolve(false)
     };
     for _ in 0..2 {
@@ -391,18 +392,18 @@ fn a_plan_without_overrides_leaves_another_sessions_its_own() {
         run("theme\n  CanvasText = \"#010101\"\n\ncomponent App\n  view\n    text \"a\"\n");
     let plain = run("component App\n  view\n    text \"a\"\n");
     assert!(!plain.journal().any(|l| l.contains("role overrides")));
-    let canvas_text = exact_kernel::style::roles::role("CanvasText").unwrap();
+    let canvas_text = exact_kernel_style::style::roles::role("CanvasText").unwrap();
     {
         let _roles = themed.bind_roles();
         assert_eq!(
-            exact_kernel::style::roles::overridden(canvas_text),
-            Some(exact_kernel::ColorValue::Fixed(
+            exact_kernel_style::style::roles::overridden(canvas_text),
+            Some(exact_kernel_style::ColorValue::Fixed(
                 Color::parse("#010101").unwrap()
             ))
         );
     }
     let _roles = plain.bind_roles();
-    assert_eq!(exact_kernel::style::roles::overridden(canvas_text), None);
+    assert_eq!(exact_kernel_style::style::roles::overridden(canvas_text), None);
 }
 
 /// A boot the runner refuses puts back the overrides it took: a session
@@ -460,15 +461,15 @@ fn a_reload_with_other_overrides_re_presents() {
         )
         .unwrap()
     };
-    let canvas_text = exact_kernel::style::roles::role("CanvasText").unwrap();
+    let canvas_text = exact_kernel_style::style::roles::role("CanvasText").unwrap();
     let first = run("#010101");
-    let before = exact_kernel::style::roles::generation();
+    let before = exact_kernel_style::style::roles::generation();
     drop(first);
     let reloaded = run("#030303");
-    assert_ne!(exact_kernel::style::roles::generation(), before);
+    assert_ne!(exact_kernel_style::style::roles::generation(), before);
     assert_eq!(
-        exact_kernel::style::roles::overridden(canvas_text),
-        Some(exact_kernel::ColorValue::Fixed(
+        exact_kernel_style::style::roles::overridden(canvas_text),
+        Some(exact_kernel_style::ColorValue::Fixed(
             Color::parse("#030303").unwrap()
         ))
     );
@@ -493,14 +494,14 @@ fn a_refused_candidate_and_a_nested_boot_leave_the_live_sessions_roles() {
         )
         .unwrap()
     };
-    let canvas_text = exact_kernel::style::roles::role("CanvasText").unwrap();
-    let fixed = |text: &str| Some(exact_kernel::ColorValue::Fixed(Color::parse(text).unwrap()));
+    let canvas_text = exact_kernel_style::style::roles::role("CanvasText").unwrap();
+    let fixed = |text: &str| Some(exact_kernel_style::ColorValue::Fixed(Color::parse(text).unwrap()));
     // What resolves outside any host's scope: the thread's newest installed
     // session's, read under it (several live here, which is no guess).
     let now = || {
-        let installed = exact_kernel::style::roles::installed().unwrap_or_default();
-        let _bound = exact_kernel::style::roles::bind(&installed);
-        exact_kernel::style::roles::overridden(canvas_text)
+        let installed = exact_kernel_style::style::roles::installed().unwrap_or_default();
+        let _bound = exact_kernel_style::style::roles::bind(&installed);
+        exact_kernel_style::style::roles::overridden(canvas_text)
     };
     let live = run("#010101");
     drop(run("#020202"));
@@ -509,7 +510,7 @@ fn a_refused_candidate_and_a_nested_boot_leave_the_live_sessions_roles() {
         let _scope = live.bind_roles();
         let other = run("#030303");
         assert_eq!(
-            exact_kernel::style::roles::overridden(canvas_text),
+            exact_kernel_style::style::roles::overridden(canvas_text),
             fixed("#010101")
         );
         other
@@ -546,15 +547,15 @@ fn an_unbound_resolve_beside_another_session_asserts() {
         )
         .unwrap()
     };
-    let canvas_text = exact_kernel::style::roles::role("CanvasText").unwrap();
+    let canvas_text = exact_kernel_style::style::roles::role("CanvasText").unwrap();
     let first = run("#010101");
-    assert!(exact_kernel::style::roles::overridden(canvas_text).is_some());
+    assert!(exact_kernel_style::style::roles::overridden(canvas_text).is_some());
     let second = run("#020202");
     {
         let _bound = first.bind_roles();
-        assert!(exact_kernel::style::roles::overridden(canvas_text).is_some());
+        assert!(exact_kernel_style::style::roles::overridden(canvas_text).is_some());
     }
     // The bind a host path forgot.
-    let _ = exact_kernel::style::roles::overridden(canvas_text);
+    let _ = exact_kernel_style::style::roles::overridden(canvas_text);
     drop((first, second));
 }

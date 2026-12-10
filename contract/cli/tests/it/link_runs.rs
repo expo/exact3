@@ -6,8 +6,9 @@
 //! inheriting, as the bare node it is.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
-use exact_kernel::style::roles::role;
-use exact_kernel::{Color, ColorValue, Kernel, StyleId, StyleMask};
+use exact_kernel_style::style::roles::role;
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Color, ColorValue, StyleId, StyleMask};
 
 struct NoData;
 
@@ -28,7 +29,7 @@ fn boot(plan: exact_plan::Plan) -> Runner<NoData> {
     .unwrap()
 }
 
-fn node<'a>(r: &'a Runner<NoData>, id: &str) -> exact_kernel::NodeRef<'a> {
+fn node<'a>(r: &'a Runner<NoData>, id: &str) -> crate::exact_runner::NodeRef<'a> {
     let key = r.kernel().find_by_test_id(id)[0];
     r.kernel().node_by_key(key).unwrap()
 }
@@ -180,7 +181,7 @@ fn an_href_that_turns_out_empty_is_not_a_link() {
     // The `href` row is still there: the node is HTML's `<a>` with no
     // `href`, laid out as one.
     assert_eq!(
-        node(&r, "block").props.str(exact_kernel::PropId::Href),
+        node(&r, "block").props.str(exact_kernel_style::PropId::Href),
         Some("")
     );
     // A target arrives: the link's colour, with no author's row.

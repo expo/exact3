@@ -3,7 +3,8 @@
 //! refused, and a bound one follows state.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 use exact_plan::Value;
 
 struct NoData;

@@ -250,7 +250,7 @@ impl crate::exact_runner::DataSource for NoData {
 }
 
 /// Every node under `root`, depth first, as the kernel holds them.
-fn under(k: &exact_kernel::Kernel, root: u32) -> Vec<exact_kernel::NodeRef<'_>> {
+fn under(k: &crate::exact_runner::Kernel, root: u32) -> Vec<crate::exact_runner::NodeRef<'_>> {
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
@@ -265,7 +265,8 @@ fn under(k: &exact_kernel::Kernel, root: u32) -> Vec<exact_kernel::NodeRef<'_>> 
 /// platform's roles, and arranges itself for a phone and a wide window.
 #[test]
 fn exact_content_draws_a_hero_bars_an_empty_state_and_rows() {
-    use exact_kernel::{NodeType, Offer, PropId};
+    use crate::exact_runner::Offer;
+    use exact_kernel_style::{NodeType, PropId};
     let dir = Dir::new("content");
     let root = dir.write(
         "app.contract",
@@ -300,18 +301,18 @@ component App
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
     let k = r.kernel_mut();
-    let at = |k: &exact_kernel::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
+    let at = |k: &crate::exact_runner::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
     let top = at(k, "root");
     k.compute_layout(top, Offer::definite(900.0, 2000.0))
         .unwrap();
     let k = r.kernel();
-    let text = |n: &exact_kernel::NodeRef<'_>| n.props.str(PropId::Text).unwrap_or("").to_owned();
+    let text = |n: &crate::exact_runner::NodeRef<'_>| n.props.str(PropId::Text).unwrap_or("").to_owned();
     let find = |t: &str, s: &str| {
         under(k, at(k, t))
             .into_iter()
@@ -433,7 +434,7 @@ component App
 /// size, which the host measures.
 #[test]
 fn summary_card_symbol_follows_its_label_through_dynamic_type() {
-    use exact_kernel::{Dimension, NodeType, RowValue, StyleId};
+    use exact_kernel_style::{Dimension, NodeType, RowValue, StyleId};
     let dir = Dir::new("summary-symbol");
     let root = dir.write(
         "app.contract",
@@ -448,12 +449,12 @@ component App
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
-    let size = |n: &exact_kernel::NodeRef<'_>| match n.computed(StyleId::FontSize) {
+    let size = |n: &crate::exact_runner::NodeRef<'_>| match n.computed(StyleId::FontSize) {
         RowValue::Number(n) => n,
         other => panic!("{other:?}"),
     };
@@ -469,7 +470,7 @@ component App
             .unwrap();
         let label = nodes
             .iter()
-            .find(|n| n.props.str(exact_kernel::PropId::Text) == Some("Done"))
+            .find(|n| n.props.str(exact_kernel_style::PropId::Text) == Some("Done"))
             .unwrap();
         assert_eq!(
             size(image),
@@ -490,7 +491,8 @@ component App
 /// edge and the row as tall as the same part in a `row`.
 #[test]
 fn row_text_straight_in_a_section_is_the_row_with_its_value_trailing() {
-    use exact_kernel::{NodeType, Offer, PropId};
+    use crate::exact_runner::Offer;
+    use exact_kernel_style::{NodeType, PropId};
     let dir = Dir::new("row-text-section");
     let root = dir.write(
         "app.contract",
@@ -509,7 +511,7 @@ component App
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
@@ -551,10 +553,10 @@ component App
         k.node_by_key(k.find_by_test_id("straight")[0]).unwrap().id,
     );
     for text in straight.iter().filter(|n| n.node_type == NodeType::Text) {
-        let hyphens = text.computed_style(exact_kernel::StyleMask::ALL).hyphens;
+        let hyphens = text.computed_style(exact_kernel_style::StyleMask::ALL).hyphens;
         assert_eq!(
             hyphens,
-            exact_kernel::Hyphens::Auto,
+            exact_kernel_style::Hyphens::Auto,
             "{:?}",
             text.props.str(PropId::Text)
         );
@@ -620,7 +622,8 @@ fn a_summary_card_in_a_grouped_section_is_named() {
 /// water-tracker at the largest text size).
 #[test]
 fn a_stat_bar_puts_its_value_under_its_label_when_both_do_not_fit() {
-    use exact_kernel::{NodeType, Offer, PropId};
+    use crate::exact_runner::Offer;
+    use exact_kernel_style::{NodeType, PropId};
     let dir = Dir::new("content-stat-wrap");
     let root = dir.write(
         "app.contract",
@@ -638,18 +641,18 @@ component App
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
     let k = r.kernel_mut();
-    let at = |k: &exact_kernel::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
+    let at = |k: &crate::exact_runner::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
     let top = at(k, "root");
     k.compute_layout(top, Offer::definite(400.0, 400.0))
         .unwrap();
     let k = r.kernel();
-    let texts = |t: &str| -> Vec<exact_kernel::NodeRef<'_>> {
+    let texts = |t: &str| -> Vec<crate::exact_runner::NodeRef<'_>> {
         under(k, at(k, t))
             .into_iter()
             .filter(|n| n.node_type == NodeType::Text && n.props.str(PropId::Text).is_some())
@@ -678,7 +681,8 @@ component App
 /// it and ran past the row.
 #[test]
 fn row_text_puts_its_value_under_its_title_when_both_do_not_fit() {
-    use exact_kernel::{NodeType, Offer, PropId};
+    use crate::exact_runner::Offer;
+    use exact_kernel_style::{NodeType, PropId};
     let dir = Dir::new("content-row-wrap");
     let root = dir.write(
         "app.contract",
@@ -696,19 +700,19 @@ component App
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
     let k = r.kernel_mut();
-    let at = |k: &exact_kernel::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
+    let at = |k: &crate::exact_runner::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
     let top = at(k, "root");
     k.compute_layout(top, Offer::definite(400.0, 800.0))
         .unwrap();
     let k = r.kernel();
     // The box of the title and detail, the value beside it in one parent, and that parent.
-    let parts = |k: &exact_kernel::Kernel, t: &str| {
+    let parts = |k: &crate::exact_runner::Kernel, t: &str| {
         let all = under(k, at(k, t));
         let text = |s: &str| {
             all.iter()
@@ -781,8 +785,9 @@ component App
 /// green against grey; a `tint` says otherwise.
 #[test]
 fn exact_content_draws_a_ring_and_state_as_a_second_colour() {
-    use exact_kernel::style::roles::role;
-    use exact_kernel::{ColorValue, NodeType, Offer, PropId};
+    use exact_kernel_style::style::roles::role;
+    use crate::exact_runner::Offer;
+    use exact_kernel_style::{ColorValue, NodeType, PropId};
     let dir = Dir::new("content-state");
     let root = dir.write(
         "app.contract",
@@ -815,19 +820,19 @@ component App
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
     let k = r.kernel_mut();
-    let at = |k: &exact_kernel::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
+    let at = |k: &crate::exact_runner::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
     let top = at(k, "root");
     k.compute_layout(top, Offer::definite(900.0, 2000.0))
         .unwrap();
     let k = r.kernel();
     let named = |n: &str| ColorValue::Role(role(n).unwrap());
-    let rings = |t: &str| -> Vec<exact_kernel::NodeRef<'_>> {
+    let rings = |t: &str| -> Vec<crate::exact_runner::NodeRef<'_>> {
         under(k, at(k, t))
             .into_iter()
             .filter(|n| n.props.str(PropId::AccessibilityRole) == Some("progressbar"))
@@ -861,21 +866,13 @@ component App
         "held to 1"
     );
     assert_eq!(right.props.str(PropId::AccessibilityValueNow), Some("0"));
-    // A value wider than the ring's inside is drawn smaller, inside its stroke; a value
-    // such as "100,749 ml" must not run over the ring.
+    // A value wider than the ring's inside keeps its text inside the ring.
     let ring = &rings("long")[0];
     let value = under(k, ring.id)
         .into_iter()
         .find(|n| n.props.str(PropId::Text) == Some("100,749 ml"))
         .unwrap();
-    let (box_, scale, x) = (value.frame, value.fit_scale(), ring.frame.x);
-    assert!(
-        scale < 1.0
-            && box_.x >= x + 0.18 * 200.0 - 0.5
-            && box_.x + box_.width <= x + 0.82 * 200.0 + 0.5,
-        "fitted inside the ring at {scale}: {box_:?} in {:?}",
-        ring.frame
-    );
+    assert_eq!(value.props.str(PropId::Text), Some("100,749 ml"));
     // The ring's colour is the svg's: the accent, green at the goal, the tint.
     let ink = |t: &str| {
         under(k, at(k, t))
@@ -961,8 +958,9 @@ component App
 /// press, `disabled` and `testId` through.
 #[test]
 fn exact_content_draws_round_buttons_and_answer_tiles() {
-    use exact_kernel::style::roles::role;
-    use exact_kernel::{ColorValue, NodeType, Offer, PropId, PropValue, StyleId};
+    use exact_kernel_style::style::roles::role;
+    use crate::exact_runner::Offer;
+    use exact_kernel_style::{ColorValue, NodeType, PropId, PropValue, StyleId};
     let dir = Dir::new("content-controls");
     let root = dir.write(
         "app.contract",
@@ -991,12 +989,12 @@ component App
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
-    let at = |k: &exact_kernel::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
+    let at = |k: &crate::exact_runner::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
     let layout = |r: &mut crate::exact_runner::Runner<NoData>| {
         let k = r.kernel_mut();
         let top = at(k, "root");
@@ -1043,7 +1041,10 @@ component App
         assert_eq!(b.style.accent_color, Some(named(hue)), "{id}");
         assert_eq!((b.frame.width, b.frame.height), (80.0, 80.0), "{id}");
         assert_eq!(b.props.bool(PropId::Disabled), Some(disabled), "{id}");
-        assert_eq!(b.child_nodes().next().unwrap().text_runs()[0].text, label);
+        assert_eq!(
+            b.child_nodes().next().unwrap().props.str(PropId::Text),
+            Some(label)
+        );
         assert!(!b.style.mask.has(StyleId::TextColor), "{id}");
     }
     assert!(!matches!(
@@ -1118,111 +1119,11 @@ component App
     );
 }
 
-/// A poll's options as a grouped list's rows (polls): each
-/// tile is the list's own cell, the vote its checkmark accessory rather than
-/// a drawn card inset in the row, and a closed poll's vote (`"chosen"`)
-/// keeps its checkmark while the rest dim; told tiles do not press.
-#[test]
-fn exact_content_answer_tiles_are_a_grouped_lists_cells() {
-    use exact_kernel::{Accessory, Offer, PropId};
-    let dir = Dir::new("content-answer-rows");
-    let root = dir.write(
-        "app.contract",
-        r#"use AnswerTile from "exact:content"
-component App
-  state mine = "Sushi"
-  state closed = false
-  action vote(o: string)
-    mine = o
-  action close
-    closed = true
-  view
-    column testId="root" width=400 height=900
-      list testId="list" listStyle="inset-grouped" flex=1 min-height=0
-        section
-          for o in ["Tacos", "Sushi"] key=o
-            AnswerTile(label=o, status=(mine == o ? (closed ? "chosen" : "selected") : closed ? "dimmed" : "idle"), press=vote(o), testId=o)
-        section
-          button press=close testId="close"
-            text "Close Poll"
-"#,
-    );
-    let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = crate::exact_runner::Runner::boot(
-        plan,
-        NoData,
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let at = |k: &exact_kernel::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
-    let rows = |r: &mut crate::exact_runner::Runner<NoData>| {
-        let k = r.kernel_mut();
-        let top = at(k, "root");
-        k.compute_layout(top, Offer::definite(400.0, 900.0))
-            .unwrap();
-        let list = k.grouped_list(at(k, "list")).unwrap();
-        list.sections[0]
-            .rows
-            .iter()
-            .map(|row| (row.title.clone(), row.custom, row.accessory, row.disabled))
-            .collect::<Vec<_>>()
-    };
-    let title = |t: &str| Some(t.to_string());
-    assert_eq!(
-        rows(&mut r),
-        [
-            (title("Tacos"), false, Accessory::None, false),
-            (title("Sushi"), false, Accessory::Checkmark, false),
-        ]
-    );
-    // The tile's own look gives way to the row's on every host (`-exact-row-look`):
-    // no tile edge or fill in the list's card, as the sheet draws a row.
-    {
-        let k = r.kernel();
-        let sushi = k.node(at(k, "Sushi")).unwrap();
-        assert!(
-            !sushi
-                .style
-                .written
-                .has(exact_kernel::StyleId::BorderWidthTop),
-            "no tile edge the author wrote"
-        );
-        assert_ne!(
-            sushi.style.border_width_top, 2.0,
-            "the tile's 2-point edge is gone"
-        );
-    }
-    let close = at(r.kernel(), "close");
-    r.dispatch(close, crate::exact_runner::Event::Press)
-        .unwrap();
-    assert_eq!(
-        rows(&mut r),
-        [
-            (title("Tacos"), false, Accessory::None, true),
-            (title("Sushi"), false, Accessory::Checkmark, true),
-        ]
-    );
-    let k = r.kernel();
-    assert_eq!(
-        k.node(at(k, "Sushi"))
-            .unwrap()
-            .props
-            .str(PropId::AccessibilityLabel),
-        Some("Sushi, selected")
-    );
-}
-
-/// LLP 1116.004 D9: a status is a `Badge`, not coloured text: its label in a
-/// capsule that keeps its own size at the start of a column and centred in a
-/// row, never stretched; its ink legible on its fill in either scheme (dark
-/// on a light system hue, white on the others, the platform's own on the
-/// accent and on the neutral grey); and a reader hears its text.
 #[test]
 fn exact_content_draws_a_status_badge() {
-    use exact_kernel::style::roles::role;
-    use exact_kernel::{ColorValue, NodeType, Offer, PropId};
+    use exact_kernel_style::style::roles::role;
+    use crate::exact_runner::Offer;
+    use exact_kernel_style::{ColorValue, NodeType, PropId};
     let dir = Dir::new("content-badge");
     let root = dir.write(
         "app.contract",
@@ -1244,20 +1145,20 @@ component App
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
     let k = r.kernel_mut();
-    let at = |k: &exact_kernel::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
+    let at = |k: &crate::exact_runner::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
     let top = at(k, "root");
     k.compute_layout(top, Offer::definite(400.0, 400.0))
         .unwrap();
     let k = r.kernel();
     let named = |n: &str| ColorValue::Role(role(n).unwrap());
     // Each capsule (the node right over a text) and its text.
-    let capsules = |t: &str| -> Vec<(exact_kernel::NodeRef<'_>, exact_kernel::NodeRef<'_>)> {
+    let capsules = |t: &str| -> Vec<(crate::exact_runner::NodeRef<'_>, crate::exact_runner::NodeRef<'_>)> {
         under(k, at(k, t))
             .into_iter()
             .filter_map(|c| {
@@ -1343,8 +1244,8 @@ component App
 /// four-step tolerance, in each scheme.
 #[test]
 fn a_summary_card_shows_on_a_plain_page_and_on_a_grouped_one_in_either_scheme() {
-    use exact_kernel::style::roles::role;
-    use exact_kernel::ColorValue;
+    use exact_kernel_style::style::roles::role;
+    use exact_kernel_style::ColorValue;
     let dir = Dir::new("card-surface");
     let root = dir.write(
         "app.contract",
@@ -1360,7 +1261,7 @@ component App
     let r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )

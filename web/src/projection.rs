@@ -67,6 +67,7 @@ pub(crate) struct Page {
     pub paired_paint: bool,
     pub destructive_ink: bool,
     pub head: exact_plan_kernel_helpers::head::Head,
+    pub hero_preloads: Vec<String>,
     pub elements: BTreeMap<String, Range>,
     pub region_links: Vec<String>,
     pub(crate) deferred_href: bool,
@@ -448,8 +449,9 @@ pub(crate) fn project_plan<'p>(
         context.census.unreachable_destructive = unreachable;
         if context.census.route_launch && !plan.resources.is_empty() {
             let set = exact_plan::launch_set::LaunchSet::derive(plan);
-            page.request_head =
-                crate::routes::requests::document(plan, runner, &set).map_err(unsupported)?;
+            let keep_headers = !crate::web_keep::eligible_indices(plan, context.census).is_empty();
+            page.request_head = crate::routes::requests::document(plan, runner, &set, keep_headers)
+                .map_err(unsupported)?;
             page.initial_read = crate::routes::requests::initial_read(plan, runner, &set);
         }
         if !context.census.emitted_live || context.census.refusals.is_empty() {
@@ -1219,6 +1221,8 @@ fn emit_checked(
     if window.is_some() && node.props.str(PropId::AccessibilityRole).is_none() {
         attrs.push_str(" role=\"list\"");
     }
+    let in_dialog = tag == "dialog";
+    let hero_visible = interactive && !in_dialog;
     let form = crate::active::events::form(plan, &plan.node(site));
     if form {
         if enabled && !crate::control::admission::outside(plan) {
@@ -1256,6 +1260,9 @@ fn emit_checked(
     page.html.push('>');
     if let Some(href) = region_link.filter(|_| collect_links) {
         record_region_link(&mut page.region_links, &href);
+    }
+    if hero_visible {
+        props::record_hero_preload(plan, site.0 as usize, tag, &node, &mut page.hero_preloads);
     }
     if world {
         page.html.push_str(&crate::world::cold_canvas_html(
@@ -1371,6 +1378,7 @@ fn emit_checked(
         page.html
             .push_str(&escape(node.props.str(PropId::Text).unwrap_or("")));
     }
+    let saved_preloads = in_dialog.then(|| page.hero_preloads.len());
     for (index, child) in node.child_nodes().enumerate() {
         emit(
             child,
@@ -1381,6 +1389,9 @@ fn emit_checked(
             collect_links,
             interactive,
         )?;
+    }
+    if let Some(len) = saved_preloads {
+        page.hero_preloads.truncate(len);
     }
     page.html.push_str(&format!("</{tag}>"));
     if let Some(script) = literal_press {

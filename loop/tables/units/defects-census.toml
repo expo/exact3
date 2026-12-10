@@ -213,7 +213,6 @@ paths = [
     "js/prelude/tests",
     "js/ts-build/tests",
     "js/value/tests",
-    "kernel/tests",
     "layout/api/tests",
     "layout/block/tests",
     "layout/columns/tests",

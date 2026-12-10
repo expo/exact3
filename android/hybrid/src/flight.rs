@@ -1,0 +1,260 @@
+//! Explicit one-in-flight publication loan for `android/hybrid` (`LLP 1247.000` D1–D2).
+//!
+//! Tracks at most one unacknowledged delta in flight to Kotlin with a strictly increasing
+//! per-publication `flight_seq` so consecutive theme-only refreshes and engine revisions can
+//! never alias settlement identity.
+
+use crate::Session;
+use exact_engine_api::{Acknowledgement, Engine, Verdict};
+use std::collections::HashMap;
+
+/// Publication lifecycle held by [`Session`] (`P12`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FlightState {
+    #[default]
+    Idle,
+    InFlight {
+        flight_seq: u64,
+        session: u64,
+        revision: u64,
+        generation: u32,
+        whole: bool,
+        theme_only: bool,
+    },
+}
+
+impl FlightState {
+    #[inline]
+    pub fn is_in_flight(self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+
+    #[inline]
+    pub fn seq(self) -> u64 {
+        match self {
+            Self::Idle => 0,
+            Self::InFlight { flight_seq, .. } => flight_seq,
+        }
+    }
+}
+
+impl Session {
+    /// Current publication flight state (`LLP 1247.000` D1).
+    #[inline]
+    pub fn flight_state(&self) -> FlightState {
+        self.flight
+    }
+
+    /// Monotonic publication sequence of the currently in-flight delta (`0` when `Idle`).
+    #[inline]
+    pub fn in_flight_seq(&self) -> u64 {
+        self.flight.seq()
+    }
+
+    /// True when a delta is currently in flight or a whole/theme refresh is queued behind it.
+    #[inline]
+    pub fn has_pending_revision(&self) -> bool {
+        self.flight.is_in_flight() || self.pending_theme_refresh || self.need_whole_delta
+    }
+
+    /// Invalidate incremental wire-encoder caches so the next delta must start clean (`LLP 1247.000` D2).
+    pub(crate) fn invalidate_encoder_caches(&mut self) {
+        self.sent_nodes.clear();
+        self.sent_children.clear();
+        self.prev_inert.clear();
+        self.prev_quiet.clear();
+        self.gesture_nodes.clear();
+        self.prev_gesture_styles.clear();
+        #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+        {
+            self.tier2_delta = crate::tier2_text::Tier2DeltaState::default();
+        }
+    }
+
+    /// Acknowledge the currently in-flight delta once Kotlin has applied it on the UI thread (`LLP 1247.000` D1).
+    pub fn acknowledge_delta(&mut self, flight_seq: u64, revision: u64, generation: u32) -> bool {
+        let FlightState::InFlight {
+            flight_seq: live_seq,
+            session,
+            revision: live_rev,
+            generation: live_gen,
+            theme_only,
+            ..
+        } = self.flight
+        else {
+            return false;
+        };
+        if (live_seq, live_rev, live_gen) != (flight_seq, revision, generation) {
+            return false;
+        }
+        if !theme_only {
+            let ack = Acknowledgement::new(session, revision, generation);
+            if self.engine.acknowledge(ack) != Verdict::Accepted {
+                return false;
+            }
+        }
+        self.flight = FlightState::Idle;
+        self.need_whole_delta = false;
+        true
+    }
+
+    /// Refuse the currently in-flight delta after a UI decode/apply failure, invalidating
+    /// incremental encoder caches and requesting a whole snapshot from `CoreEngine` (`LLP 1247.000` D2).
+    pub fn refuse_delta(&mut self, flight_seq: u64, revision: u64, generation: u32) -> bool {
+        let FlightState::InFlight {
+            flight_seq: live_seq,
+            session,
+            revision: live_rev,
+            generation: live_gen,
+            theme_only,
+            ..
+        } = self.flight
+        else {
+            return false;
+        };
+        if (live_seq, live_rev, live_gen) != (flight_seq, revision, generation) {
+            return false;
+        }
+        let skip_reset = self.seed_skip_encoder_reset_on_refuse;
+        if !skip_reset {
+            self.invalidate_encoder_caches();
+        }
+        if !theme_only {
+            let ack = Acknowledgement::new(session, revision, generation);
+            if self.engine.refuse(ack) != Verdict::Accepted {
+                return false;
+            }
+            self.need_whole_delta = !skip_reset;
+        } else {
+            self.pending_theme_refresh = true;
+        }
+        self.flight = FlightState::Idle;
+        true
+    }
+
+    /// Acknowledge whatever publication is currently in flight (test convenience helper).
+    pub fn acknowledge_in_flight(&mut self) -> bool {
+        match self.flight {
+            FlightState::Idle => false,
+            FlightState::InFlight {
+                flight_seq,
+                revision,
+                generation,
+                ..
+            } => self.acknowledge_delta(flight_seq, revision, generation),
+        }
+    }
+
+    /// Take the next pending scene revision, apply it to Rust's snapshot, and encode the
+    /// incremental binary delta for Android's HWUI canvas renderer.
+    ///
+    /// At most one publication stays in flight at a time (`LLP 1247.000` D1); intermediate engine
+    /// mutations coalesce inside `CoreEngine` until Kotlin calls [`Session::acknowledge_delta`] or
+    /// [`Session::refuse_delta`].
+    pub fn take_delta(&mut self) -> Option<&[u8]> {
+        if self.flight.is_in_flight() {
+            return None;
+        }
+        let rev = {
+            let mut chosen = None;
+            for _attempt in 0..2 {
+                match self.engine.take_revision() {
+                    Ok(Some(rev)) => {
+                        if let Err(err) = self.snapshot.apply(&rev) {
+                            self.error = err;
+                            let ack = Acknowledgement::new(
+                                rev.header.session,
+                                rev.header.revision,
+                                rev.header.generation,
+                            );
+                            let _ = self.engine.refuse(ack);
+                            self.invalidate_encoder_caches();
+                            self.need_whole_delta = true;
+                            continue;
+                        }
+                        chosen = Some(rev);
+                        break;
+                    }
+                    Ok(None) => break,
+                    Err(err) => {
+                        self.error = err;
+                        return None;
+                    }
+                }
+            }
+            chosen
+        };
+        let Some(rev) = rev else {
+            if (self.pending_theme_refresh || self.need_whole_delta) && !self.roots.is_empty() {
+                self.pending_theme_refresh = false;
+                let hdr = self.snapshot.header;
+                self.encode_whole_from_snapshot(hdr.revision, hdr.generation);
+                self.next_flight_seq += 1;
+                self.flight = FlightState::InFlight {
+                    flight_seq: self.next_flight_seq,
+                    session: hdr.session,
+                    revision: hdr.revision,
+                    generation: hdr.generation,
+                    whole: true,
+                    theme_only: true,
+                };
+                return Some(&self.delta_buf);
+            }
+            return None;
+        };
+        {
+            let mut fresh = HashMap::new();
+            let next = self
+                .engine
+                .test_identifiers(self.test_id_cursor, |_, id, name| {
+                    fresh.insert(id, name.to_owned());
+                });
+            if let Some(cursor) = next {
+                self.test_id_cursor = Some(cursor);
+                self.test_ids = fresh;
+            }
+        }
+        let renewed = self.engine_mut().take_renewed_views();
+        let force_whole = self.pending_theme_refresh || self.need_whole_delta;
+        self.pending_theme_refresh = false;
+        let whole = rev.header.whole != 0 || force_whole;
+        self.encode_delta(&rev, &renewed, force_whole);
+        if self.seed_eager_ack {
+            let ack = Acknowledgement::new(
+                rev.header.session,
+                rev.header.revision,
+                rev.header.generation,
+            );
+            let _ = self.engine.acknowledge(ack);
+            self.need_whole_delta = false;
+        } else {
+            self.next_flight_seq += 1;
+            self.flight = FlightState::InFlight {
+                flight_seq: self.next_flight_seq,
+                session: rev.header.session,
+                revision: rev.header.revision,
+                generation: rev.header.generation,
+                whole,
+                theme_only: false,
+            };
+        }
+        Some(&self.delta_buf)
+    }
+
+    /// Take the next pending delta AND immediately acknowledge it (hostless test helper).
+    pub fn take_and_acknowledge_delta(&mut self) -> Option<Vec<u8>> {
+        let bytes = self.take_delta()?.to_vec();
+        let _ = self.acknowledge_in_flight();
+        Some(bytes)
+    }
+
+    #[doc(hidden)]
+    pub fn set_seed_eager_ack_for_test(&mut self, eager: bool) {
+        self.seed_eager_ack = eager;
+    }
+
+    #[doc(hidden)]
+    pub fn set_seed_skip_encoder_reset_on_refuse_for_test(&mut self, skip: bool) {
+        self.seed_skip_encoder_reset_on_refuse = skip;
+    }
+}

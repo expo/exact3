@@ -427,6 +427,7 @@ fn request(ticket: u64) -> Work<CapabilityInfo> {
         headers: vec![("accept".into(), "text/plain".into())],
         body: vec![0x80],
         forced: false,
+        cacheable: false,
     }
 }
 

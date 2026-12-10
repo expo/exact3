@@ -64,7 +64,7 @@ fn submit_uses_a_native_form_and_keeps_input_delivery() {
                     .node_by_key(k)
                     .unwrap()
                     .props
-                    .str(exact_kernel::PropId::Text)
+                    .str(exact_kernel_style::PropId::Text)
                     .unwrap()
                     .into(),
             );

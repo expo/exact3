@@ -776,7 +776,7 @@ component App
         };
         let mut session =
             Session::boot(&plan, 1, vp, SafeAreaInsets::default(), StubMeasure).unwrap();
-        let _ = session.take_delta().expect("initial delta");
+        let _ = session.take_and_acknowledge_delta().expect("initial delta");
 
         let rev = session.snapshot().header.revision;
         let mut swipe_node = None;
@@ -807,7 +807,10 @@ component App
 
         // 1. Swipe-right commit increments state.
         assert!(session.native_event(rev, sid, sgen, COMMIT_WIRE_SWIPE_RIGHT, String::new(), 10));
-        let d1 = session.take_delta().expect("swipe delta").to_vec();
+        let d1 = session
+            .take_and_acknowledge_delta()
+            .expect("swipe delta")
+            .to_vec();
         assert!(
             d1.windows(b"Swipes: 1".len()).any(|w| w == b"Swipes: 1"),
             "expected swipe commit to increment counter"
@@ -823,7 +826,10 @@ component App
             "-220,0".into(),
             20
         ));
-        let d2 = session.take_delta().expect("detent delta").to_vec();
+        let d2 = session
+            .take_and_acknowledge_delta()
+            .expect("detent delta")
+            .to_vec();
         assert!(
             d2.windows(b"Detent: -220".len())
                 .any(|w| w == b"Detent: -220"),
@@ -839,7 +845,10 @@ component App
         // 3. Button press resets detent back to 0 and emits updated authored translate 0px!
         let rev3 = session.snapshot().header.revision;
         assert!(session.press(rev3, bid, bgen, 30));
-        let d3 = session.take_delta().expect("reset delta").to_vec();
+        let d3 = session
+            .take_and_acknowledge_delta()
+            .expect("reset delta")
+            .to_vec();
         assert!(
             d3.windows(b"Detent: 0".len()).any(|w| w == b"Detent: 0"),
             "expected button press to reset detent to 0"
@@ -890,7 +899,7 @@ component App
         let mut session =
             crate::Session::boot(&plan, 1, vp, crate::SafeAreaInsets::default(), StubMeasure)
                 .expect("session");
-        let delta = session.take_delta().expect("initial delta");
+        let delta = session.take_and_acknowledge_delta().expect("initial delta");
         assert!(delta.windows(5).any(|w| w == b"tasks"));
 
         let mut g = HybridGestureSession::new(8.0);

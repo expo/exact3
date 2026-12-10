@@ -133,8 +133,16 @@ impl Checks {
                 };
                 match settled {
                     Ok((false, key)) => {
-                        let Work { capability, target, method, url, headers, body, forced } =
-                            request.clone();
+                        let Work {
+                            capability,
+                            target,
+                            method,
+                            url,
+                            headers,
+                            body,
+                            forced,
+                            cacheable,
+                        } = request.clone();
                         let work = Work {
                             capability: E::info(&capability),
                             target,
@@ -143,6 +151,7 @@ impl Checks {
                             headers,
                             body,
                             forced,
+                            cacheable,
                         };
                         self.candidates.push(Candidate {
                             path: seen.path.clone(),

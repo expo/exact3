@@ -100,7 +100,7 @@ pub enum StaticClass {
 }
 
 /// Closed inventory of every non-test `static` and `thread_local!` item across
-/// the Core runtime crates, `scene/src`, and `kernel/src`.
+/// the Core runtime crates, `scene/src`, and `kernel/style/src`.
 pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     // engine/core-*
     ("engine/core-engine/src/origin_hooks.rs", "ACCOUNT_SOURCES", StaticClass::Fixed),
@@ -111,36 +111,9 @@ pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     ("plan/kernel-helpers/src/bridge.rs", "EDITS", StaticClass::Diagnostic),
     ("plan/kernel-helpers/src/bridge.rs", "THEME_TABLE", StaticClass::Diagnostic),
     ("plan/kernel-helpers/src/bridge.rs", "TUPLE", StaticClass::Diagnostic),
-    // kernel/src
-    ("kernel/src/arena/alert.rs", "ACTIONS", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "ACTIONS_FIRST", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "ALERT", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "BUTTON", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "DIALOG", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "GROUPED", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "KEPT", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "LAST_TEXT", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "MESSAGE", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "MESSAGE_BOX", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "MESSAGE_TEXT", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "POPOVER", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "RAISED", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "SURFACE", StaticClass::Fixed),
-    ("kernel/src/arena/alert.rs", "TEXT", StaticClass::Fixed),
-    ("kernel/src/arena/control_text.rs", "NEUTRAL_STARTS", StaticClass::Fixed),
-    ("kernel/src/arena/control_text.rs", "WEB_BUTTON_START", StaticClass::Fixed),
-    ("kernel/src/arena/control_text.rs", "WEB_PROJECTED_BUTTON_START", StaticClass::Fixed),
-    ("kernel/src/arena/control_text.rs", "WEB_START", StaticClass::Fixed),
-    ("kernel/src/arena/defaults.rs", "HEADER", StaticClass::Fixed),
-    ("kernel/src/arena/defaults.rs", "SEGMENTED", StaticClass::Fixed),
-    ("kernel/src/arena/defaults.rs", "TAB_BAR", StaticClass::Fixed),
-    ("kernel/src/arena/text_style.rs", "STARTS", StaticClass::Fixed),
-    ("kernel/src/layout/engine/style.rs", "DEFAULT_RARE", StaticClass::Fixed),
-    ("kernel/src/layout/engine/tree.rs", "ZERO", StaticClass::Fixed),
+    // kernel/style/src
     ("kernel/style/src/corner.rs", "LINKED", StaticClass::Fixed),
     ("kernel/style/src/gradient.rs", "LINKED", StaticClass::Fixed),
-    ("kernel/src/motion/paint.rs", "STILL", StaticClass::Diagnostic),
-    ("kernel/src/paint_order.rs", "EXCLUSION_VISITS", StaticClass::Diagnostic),
     ("kernel/style/src/style/backdrop.rs", "LINKED", StaticClass::Fixed),
     ("kernel/style/src/style/calc/mod.rs", "TABLE", StaticClass::InternTable),
     ("kernel/style/src/style/effects.rs", "LINKED", StaticClass::Fixed),
@@ -148,9 +121,6 @@ pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     ("kernel/style/src/style/env.rs", "STRICT", StaticClass::Fixed),
     ("kernel/style/src/style/env.rs", "WARNED", StaticClass::Diagnostic),
     ("kernel/style/src/style/grid.rs", "LINKED", StaticClass::Fixed),
-    ("kernel/src/style/handles.rs", "HANDLES", StaticClass::InternTable),
-    ("kernel/src/style/handles.rs", "LAYOUT_ENV", StaticClass::Diagnostic),
-    ("kernel/src/style/handles.rs", "LOWERING", StaticClass::Diagnostic),
     ("kernel/style/src/style/metrics.rs", "COLUMN", StaticClass::Diagnostic),
     ("kernel/style/src/style/profiled.rs", "DECLARED", StaticClass::Diagnostic),
     ("kernel/style/src/style/profiled.rs", "PROFILED", StaticClass::InternTable),
@@ -179,13 +149,15 @@ pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     ("kernel/style/src/style/wide/reclaim.rs", "SEEN", StaticClass::Diagnostic),
     ("kernel/style/src/style/wide/reclaim.rs", "TABLE", StaticClass::InternTable),
     ("kernel/style/src/style/wide/reclaim.rs", "THREAD", StaticClass::Diagnostic),
-    ("kernel/src/text/case.rs", "LINKED", StaticClass::Fixed),
-    ("kernel/src/text/case.rs", "LOWERCASE", StaticClass::Fixed),
-    ("kernel/src/text/case.rs", "UPPERCASE", StaticClass::Fixed),
-    ("kernel/src/timeline.rs", "LINKED", StaticClass::Fixed),
+    ("kernel/style/src/style_tree.rs", "HEADER_START", StaticClass::Fixed),
+    ("kernel/style/src/style_tree.rs", "TAB_BAR_START", StaticClass::Fixed),
+    ("kernel/style/src/style_tree.rs", "SEGMENTED_START", StaticClass::Fixed),
+    ("kernel/style/src/style_tree.rs", "TEXT_STYLE_STARTS", StaticClass::Fixed),
+    ("kernel/style/src/style_tree.rs", "NEUTRAL_CONTROL_STARTS", StaticClass::Fixed),
+    ("kernel/style/src/style_tree.rs", "WEB_CONTROL_START", StaticClass::Fixed),
+    ("kernel/style/src/style_tree.rs", "WEB_BUTTON_START", StaticClass::Fixed),
+    ("kernel/style/src/style_tree.rs", "WEB_PROJECTED_BUTTON_START", StaticClass::Fixed),
     ("kernel/style/src/timeline.rs", "LINKED", StaticClass::Fixed),
-    ("kernel/src/txn.rs", "CHILD_WORK", StaticClass::Diagnostic),
-    ("kernel/src/txn/relative.rs", "RESOLVED", StaticClass::Diagnostic),
 ];
 
 /// Extract non-test `static IDENT:` declarations from a Rust source string.
@@ -242,7 +214,7 @@ pub fn scan_rust_statics_in_source(rel_path: &str, source: &str) -> Vec<(String,
 /// Verify that every non-test `static` and `thread_local!` item in the runtime crates
 /// is present in [`CLOSED_STATICS`]. Returns `Err(unlisted)` if any item is missing.
 pub fn verify_closed_statics_inventory(repo_root: &Path) -> Result<usize, Vec<String>> {
-    const ROOTS: [&str; 12] = [
+    const ROOTS: [&str; 11] = [
         "engine/core/src",
         "engine/core-eval/src",
         "engine/core-data/src",
@@ -253,7 +225,6 @@ pub fn verify_closed_statics_inventory(repo_root: &Path) -> Result<usize, Vec<St
         "engine/core-engine/src",
         "engine/core-link/src",
         "scene/src",
-        "kernel/src",
         "kernel/style/src",
     ];
     let mut files = Vec::new();

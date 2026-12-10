@@ -345,6 +345,9 @@ pub(crate) struct Lowerer<'a> {
     /// The element whose children are being lowered, through any region arms between (an arm's root has no plan
     /// parent): the node a site is placed under, as a page's tree has it (`NodeSite::parent`, stage 15 D3).
     site_parent: Option<u32>,
+    /// Enclosing compiled-once `slot` host instances (`Sites::instances` indices, outermost first)
+    /// while lowering a `component_use_frames.slot_arm` fill.
+    site_slot_hosts: Vec<u32>,
     parent_bounded_column: bool,
     parent_stacks: bool,
     parent_horizontal_flex: Option<bool>,
@@ -481,6 +484,7 @@ fn lower_with_sites(
         row_depth: 0,
         parent_positioned: true,
         site_parent: None,
+        site_slot_hosts: Vec::new(),
         parent_bounded_column: false,
         parent_stacks: true,
         parent_horizontal_flex: Some(false),

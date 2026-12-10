@@ -1,7 +1,8 @@
 #[path = "../support/core_engine.rs"]
 mod core_engine;
 use core_engine::{TestEvent as Event, TestRunner as Runner};
-use exact_kernel::{NodeRef, PropId};
+use exact_core_engine::SsrNode as NodeRef;
+use exact_kernel_style::PropId;
 use exact_plan::Plan;
 use serde_json::{json, Value};
 

@@ -38,9 +38,26 @@ fn fixture_root_publishes_against_its_bar() {
         return;
     }
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    let missing = ["assets/hero.svg", "assets/object.svg"]
+    let files = built.result["files"].as_array().unwrap();
+    let find_hashed = |stem: &str, ext: &str| {
+        let prefix = format!("assets/{stem}.");
+        let suffix = format!(".{ext}");
+        files
+            .iter()
+            .find(|r| {
+                r["file"].as_str().is_some_and(|f| {
+                    f.starts_with(&prefix)
+                        && f.ends_with(&suffix)
+                        && f.len() == prefix.len() + 12 + suffix.len()
+                        && out.join(f).is_file()
+                })
+            })
+            .cloned()
+    };
+    let missing = [("hero", "svg"), ("object", "svg")]
         .into_iter()
-        .filter(|f| !out.join(f).is_file())
+        .filter(|(stem, ext)| find_hashed(stem, ext).is_none())
+        .map(|(stem, ext)| format!("assets/{stem}.<hash12>.{ext}"))
         .collect::<Vec<_>>();
     if awaited.iter().any(|s| s == "local assets") {
         assert!(
@@ -123,10 +140,7 @@ fn fixture_root_publishes_against_its_bar() {
         }
     }
     let doc = files.iter().find(|r| r["file"] == "index.html").unwrap();
-    let hero = files
-        .iter()
-        .find(|r| r["file"] == "assets/hero.svg")
-        .unwrap();
+    let hero = find_hashed("hero", "svg").unwrap();
     let raw = doc["raw"].as_u64().unwrap();
     let compressed = doc["brotli"].as_u64().unwrap();
     for (key, n) in [

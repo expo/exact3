@@ -550,3 +550,354 @@ fn seeded_1240_001_all_loader_mutations_refused() {
         assert!(res.is_err(), "W1 seed {name} escaped");
     }
 }
+
+#[test]
+fn graphql_post_coalesces_caches_revalidates_and_isolates_bodies_1240_004() {
+    let (mut l, mut e, mut w) = (Loader::new(1024), Stub::default(), SpyWire::default());
+    let q_a = br#"{"query":"query P($id:ID!){product(id:$id){title}}","variables":{"id":"1"}}"#;
+    let q_b = br#"{"query":"query P($id:ID!){product(id:$id){title}}","variables":{"id":"2"}}"#;
+    let hdrs = vec![("Content-Type".into(), "application/json".into())];
+
+    // 1. Two concurrent identical read-only GraphQL POSTs coalesce to 1 wire start.
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_a.to_vec(),
+        false,
+        true,
+    );
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_a.to_vec(),
+        false,
+        true,
+    );
+    // Distinct GraphQL body on the exact same URL starts its own wire call (never collides).
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_b.to_vec(),
+        false,
+        true,
+    );
+    l.pump(&mut e, &mut w, 0);
+    assert_eq!(
+        w.started.len(),
+        2,
+        "two identical POSTs coalesce; distinct body gets its own flight"
+    );
+
+    // 2. 200 OK with max-age + ETag + SWR caches under body SHA-256 and delivers to both waiters.
+    let xa = w.started[0].0.clone();
+    let xb = w.started[1].0.clone();
+    l.complete(
+        &xa,
+        resp(
+            200,
+            &[
+                ("Cache-Control", "max-age=5, stale-while-revalidate=30"),
+                ("ETag", "\"prod-1\""),
+            ],
+            "{\"data\":{\"id\":\"1\"}}",
+        ),
+        100,
+    );
+    // 404 on cacheable POST must NOT be heuristically cached (POST allows only 200 | 203).
+    l.complete(
+        &xb,
+        resp(404, &[("Cache-Control", "max-age=60")], "{\"errors\":[]}"),
+        100,
+    );
+    l.pump(&mut e, &mut w, 100);
+    assert_eq!(e.delivered.len(), 3);
+
+    // 3. Re-asking q_a at t=1000 hits fresh cache (0 new wire starts); re-asking q_b misses (404 not cached).
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_a.to_vec(),
+        false,
+        true,
+    );
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_b.to_vec(),
+        false,
+        true,
+    );
+    l.pump(&mut e, &mut w, 1000);
+    assert_eq!(
+        w.started.len(),
+        3,
+        "q_a must hit fresh cache; q_b 404 must miss"
+    );
+    assert_eq!(w.started[2].1.body, q_b);
+
+    // 4. Read-only cacheable POST completing on /graphql must NOT invalidate sibling cached query q_a!
+    let xb2 = w.started[2].0.clone();
+    l.complete(
+        &xb2,
+        resp(
+            203,
+            &[("Cache-Control", "max-age=60")],
+            "{\"data\":{\"id\":\"2\"}}",
+        ),
+        1100,
+    );
+    l.pump(&mut e, &mut w, 1100);
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_a.to_vec(),
+        false,
+        true,
+    );
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_b.to_vec(),
+        false,
+        true,
+    );
+    l.pump(&mut e, &mut w, 1200);
+    assert_eq!(
+        w.started.len(),
+        3,
+        "read-only POST must not invalidate sibling queries, and 203 is cached"
+    );
+
+    // 5. After max-age expires (t=6000), q_a serves stale-while-revalidate immediately & fires conditional bg 304.
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_a.to_vec(),
+        false,
+        true,
+    );
+    l.pump(&mut e, &mut w, 6000);
+    assert_eq!(w.started.len(), 4);
+    assert!(
+        w.started[3]
+            .1
+            .headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("if-none-match") && v == "\"prod-1\""),
+        "SWR background revalidation for GraphQL POST must send If-None-Match"
+    );
+    let bg_x = w.started[3].0.clone();
+    l.complete(
+        &bg_x,
+        resp(
+            304,
+            &[("Cache-Control", "max-age=60"), ("ETag", "\"prod-1\"")],
+            "",
+        ),
+        6100,
+    );
+    l.pump(&mut e, &mut w, 6100);
+    // Refreshed entry serves fresh again with 0 wire starts.
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_a.to_vec(),
+        false,
+        true,
+    );
+    l.pump(&mut e, &mut w, 10_000);
+    assert_eq!(w.started.len(), 4);
+
+    // 6. Mutation POST (cacheable = false) to /graphql bypasses cache AND invalidates all cached queries at /graphql!
+    let mut_body = br#"{"query":"mutation M{updateProduct}"}"#;
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        mut_body.to_vec(),
+        false,
+        false,
+    );
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        mut_body.to_vec(),
+        false,
+        false,
+    );
+    l.pump(&mut e, &mut w, 10_100);
+    assert_eq!(
+        w.started.len(),
+        6,
+        "non-cacheable mutations must never coalesce"
+    );
+    let xm1 = w.started[4].0.clone();
+    l.complete(
+        &xm1,
+        resp(200, &[("Cache-Control", "max-age=60")], "{\"data\":{}}"),
+        10_200,
+    );
+    l.pump(&mut e, &mut w, 10_200);
+    // Both q_a and q_b at /graphql must now miss cache!
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs.clone(),
+        q_a.to_vec(),
+        false,
+        true,
+    );
+    e.ask_full(
+        "POST",
+        "https://shop.example/graphql",
+        hdrs,
+        q_b.to_vec(),
+        false,
+        true,
+    );
+    l.pump(&mut e, &mut w, 10_300);
+    assert_eq!(
+        w.started.len(),
+        8,
+        "mutation POST must invalidate all cached GraphQL queries at /graphql"
+    );
+}
+
+#[test]
+fn unsafe_methods_with_cacheable_true_refused_and_caller_conditional_safe_1240_004() {
+    let (mut l, mut e, mut w) = (Loader::new(1024), Stub::default(), SpyWire::default());
+
+    // W1 seed: even if a buggy caller marks PUT/DELETE/PATCH/GET-with-body as cacheable = true,
+    // loader must refuse to coalesce or cache them.
+    for (method, body) in [
+        ("PUT", b"{\"x\":1}".as_slice()),
+        ("DELETE", b"".as_slice()),
+        ("PATCH", b"{\"x\":2}".as_slice()),
+        ("GET", b"non-empty-get-body".as_slice()),
+    ] {
+        let before = w.started.len();
+        e.ask_full(
+            method,
+            "https://api.example/item",
+            vec![],
+            body.to_vec(),
+            false,
+            true,
+        );
+        e.ask_full(
+            method,
+            "https://api.example/item",
+            vec![],
+            body.to_vec(),
+            false,
+            true,
+        );
+        l.pump(&mut e, &mut w, 0);
+        assert_eq!(
+            w.started.len(),
+            before + 2,
+            "{method} must never coalesce even when cacheable=true"
+        );
+        let x1 = w.started[before].0.clone();
+        l.complete(&x1, resp(200, &[("Cache-Control", "max-age=60")], "ok"), 1);
+        l.pump(&mut e, &mut w, 1);
+        e.ask_full(
+            method,
+            "https://api.example/item",
+            vec![],
+            body.to_vec(),
+            false,
+            true,
+        );
+        l.pump(&mut e, &mut w, 2);
+        assert_eq!(
+            w.started.len(),
+            before + 3,
+            "{method} must never be cached even when cacheable=true"
+        );
+    }
+
+    // Caller-conditional If-None-Match safety:
+    // (a) Must NOT coalesce with a concurrent non-conditional waiter on the same URL.
+    let before = w.started.len();
+    e.ask_with_headers(
+        "GET",
+        "https://api.example/feed",
+        vec![("If-None-Match".into(), "\"v1\"".into())],
+        false,
+    );
+    e.ask_with_headers("GET", "https://api.example/feed", vec![], false);
+    l.pump(&mut e, &mut w, 100);
+    assert_eq!(
+        w.started.len(),
+        before + 2,
+        "caller-conditional request must not coalesce with non-conditional waiter"
+    );
+    // Complete conditional request with 200 OK -> populates validator-free CanonicalKey!
+    let x_cond = w.started[before].0.clone();
+    let x_plain = w.started[before + 1].0.clone();
+    l.complete(
+        &x_cond,
+        resp(
+            200,
+            &[("Cache-Control", "max-age=60"), ("ETag", "\"v2\"")],
+            "{\"fresh\":2}",
+        ),
+        110,
+    );
+    l.complete(
+        &x_plain,
+        resp(
+            200,
+            &[("Cache-Control", "max-age=60"), ("ETag", "\"v2\"")],
+            "{\"fresh\":2}",
+        ),
+        110,
+    );
+    l.pump(&mut e, &mut w, 110);
+
+    // (b) Subsequent non-conditional GET hits the entry stored under validator-free CanonicalKey.
+    let before_hit = w.started.len();
+    e.ask_with_headers("GET", "https://api.example/feed", vec![], false);
+    l.pump(&mut e, &mut w, 120);
+    assert_eq!(
+        w.started.len(),
+        before_hit,
+        "subsequent GET must hit validator-free cache entry"
+    );
+
+    // (c) A subsequent caller-conditional GET bypasses cache, receives 304, delivers 304 to caller,
+    // and MUST NOT evict the cached 200 entry for future non-conditional readers!
+    e.ask_with_headers(
+        "GET",
+        "https://api.example/feed",
+        vec![("If-None-Match".into(), "\"v2\"".into())],
+        false,
+    );
+    l.pump(&mut e, &mut w, 130);
+    assert_eq!(w.started.len(), before_hit + 1);
+    let x_304 = w.started[before_hit].0.clone();
+    l.complete(&x_304, resp(304, &[("ETag", "\"v2\"")], ""), 140);
+    l.pump(&mut e, &mut w, 140);
+    assert!(matches!(
+        &e.delivered.last().unwrap().1,
+        Reply::Response { status: 304, .. }
+    ));
+    e.ask_with_headers("GET", "https://api.example/feed", vec![], false);
+    l.pump(&mut e, &mut w, 150);
+    assert_eq!(
+        w.started.len(),
+        before_hit + 1,
+        "304 on caller-conditional request must not evict cached 200 entry"
+    );
+}

@@ -145,11 +145,25 @@ fn unicode_case_aliases_cannot_replace_referenced_assets() {
         ("E\u{301}.png", "\u{e9}.png"),
         ("\u{df}.png", "\u{1e9e}.png"),
     ] {
+        let hashed_a = crate::assets::hashed_path(
+            &format!("assets/{name}"),
+            &format!(
+                "{:x}",
+                <sha2::Sha256 as sha2::Digest>::digest("referenced bytes")
+            ),
+        );
+        let hashed_b = crate::assets::hashed_path(
+            &format!("assets/{alias}"),
+            &format!(
+                "{:x}",
+                <sha2::Sha256 as sha2::Digest>::digest("referenced bytes")
+            ),
+        );
         refuse_asset_overlap(
             name,
             "",
             Some(alias),
-            &format!("Publication paths overlap: assets/{name} and assets/{alias}"),
+            &format!("Publication paths overlap: {hashed_a} and {hashed_b}"),
         );
     }
 }

@@ -351,8 +351,11 @@ dependencies = [
  "exact-filesystem",
  "exact-forma",
  "exact-grants",
- "exact-kernel",
  "exact-kernel-style",
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-flex",
+ "exact-layout-grid",
  "exact-module-schema",
  "exact-motion",
  "exact-num",
@@ -1177,7 +1180,6 @@ dependencies = [
  "exact-engine-origin",
  "exact-engine-slice",
  "exact-image-api",
- "exact-kernel",
  "exact-kernel-style",
  "exact-loader",
  "exact-op",
@@ -1346,8 +1348,10 @@ dependencies = [
  "exact-studio-api",
  "exact-toolchain",
  "exact-toolchain-api",
+ "getrandom 0.3.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "toml",
 ]
@@ -1486,7 +1490,6 @@ dependencies = [
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
- "exact-kernel",
  "exact-kernel-style",
  "exact-location",
  "exact-num",
@@ -2146,30 +2149,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-kernel"
-version = "0.1.0"
-dependencies = [
- "cssparser 0.37.0",
- "exact-color",
- "exact-kernel-style",
- "exact-layout",
- "exact-layout-block",
- "exact-layout-columns",
- "exact-layout-flex",
- "exact-layout-grid",
- "exact-motion",
- "exact-num",
- "exact-schema",
- "exact-stdlib",
- "exact-svg-parse",
- "icu_properties",
- "serde",
- "serde_json",
- "smol_str",
- "unicode-linebreak",
-]
-
-[[package]]
 name = "exact-kernel-style"
 version = "0.1.0"
 dependencies = [
@@ -2254,16 +2233,14 @@ dependencies = [
 name = "exact-layout-parity"
 version = "0.1.0"
 dependencies = [
- "exact-kernel",
+ "exact-kernel-style",
  "exact-layout",
  "exact-layout-block",
  "exact-layout-columns",
  "exact-layout-flex",
  "exact-layout-grid",
- "quote",
  "serde",
  "serde_json",
- "syn 2.0.119",
  "tempfile",
 ]
 
@@ -2511,10 +2488,11 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-plan",
  "exact-core-route",
  "exact-engine-api",
  "exact-engine-slice",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-op",
  "exact-plan",
  "exact-scene",
@@ -2789,9 +2767,7 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-engine-slice",
- "exact-kernel",
  "exact-plan",
- "exact-scene",
  "exact-scene-images",
  "exact-schema",
  "serde",
@@ -2802,7 +2778,6 @@ dependencies = [
 name = "exact-scene-images"
 version = "0.1.0"
 dependencies = [
- "exact-kernel",
  "exact-schema",
  "serde",
  "serde_json",
@@ -3074,7 +3049,6 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-slice",
  "exact-forma",
- "exact-kernel",
  "exact-kernel-style",
  "exact-location",
  "exact-markdown",
@@ -3285,9 +3259,7 @@ name = "exact-svg-file"
 version = "0.1.0"
 dependencies = [
  "cssparser 0.37.0",
- "exact-kernel",
  "exact-kernel-style",
- "exact-motion",
  "exact-num",
 ]
 
@@ -3458,7 +3430,7 @@ dependencies = [
  "contract",
  "exact-core-engine",
  "exact-engine-api",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-plan",
  "exact-svg-parse",
  "serde",
@@ -6318,12 +6290,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "unicode-linebreak"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
 
 [[package]]
 name = "unicode-segmentation"

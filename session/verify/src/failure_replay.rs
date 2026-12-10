@@ -25,6 +25,7 @@ impl Candidate {
             headers: vec![],
             body: call.args.clone(),
             forced: false,
+            cacheable: false,
         }
     }
 

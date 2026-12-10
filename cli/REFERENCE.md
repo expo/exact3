@@ -60,6 +60,7 @@ Verbs:
   push             Publish an E4-checked signed OTA update for a distribution profile.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
+  feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -4583,6 +4584,76 @@ Its result, when it passes:
     "stability_inventory",
     "os_support_policy",
     "checklist"
+  ],
+  "type": "object"
+}
+```
+
+## `feedback`
+
+```text
+exact feedback: Capture, audit, stage, and submit Authoring Diaries v2 feedback.
+
+Usage: exact feedback [action] [--kind <string>] [--area <string>] [--capability <string>] [--status <string>] [--code <string>] [--seam <string>] [--for <string>] [--cost-min <integer>] [--expected <string>] [--observed <string>] [--workaround <string>] [--detail <string>] [--summary <string>] [--receipt <string>] [--reason <string>] [--label <string>] [--staged <string>] [--repro-url <string>] [--agent <string>] [--endpoint <string>] [--id <string>] [--surface] [--include-surface] [--yes]
+
+Local-first Authoring Diaries v2 capture for exact3 (snapback6 LLP 5000.033).
+Actions: status, begin, note, need, checkpoint, ack, audit, preview, stage,
+send, delete, ask, local, always, never, allow-source-disclosure,
+disallow-source-disclosure, cohort, reset-id, clear.
+
+Hosts: none; it takes no host.
+Target: <action>, optional. Feedback subcommand (defaults to `status`).
+Arguments:
+  --kind <string>  optional. Note kind: workaround | rough | win.
+  --area <string>  optional. Feature area or checkpoint stage.
+  --capability <string>  optional. Needed capability name.
+  --status <string>  optional. Status: provided|by-hand|missing or smooth|rough.
+  --code <string>  optional. Documented diagnostic code.
+  --seam <string>  optional. Cross-product seam: snapback6 | exact3 | ibex3.
+  --for <string>  optional. Blocking audit receipt id this note explains.
+  --cost-min <integer>  optional. Time cost in minutes.
+  --expected <string>  optional. What you expected.
+  --observed <string>  optional. What happened.
+  --workaround <string>  optional. What you did instead.
+  --detail <string>  optional. Optional multi-line narrative detail.
+  --summary <string>  optional. One factual summary line.
+  --receipt <string>  optional. Receipt id to acknowledge.
+  --reason <string>  optional. Factual reason for acknowledgement.
+  --label <string>  optional. Cohort project label.
+  --staged <string>  optional. Staged session id to send.
+  --repro-url <string>  optional. User-hosted https:// repro URL.
+  --agent <string>  optional. Caller label (e.g. agent, human, ci).
+  --endpoint <string>  optional. Override collector endpoint URL.
+  --id <string>  optional. Diary id for delete.
+Flags:
+  --surface          Attach compiler-emitted identifier-free Tier 2 structural summary.
+  --include-surface  With `always`, allow unattended Tier 2 structural summary.
+  --yes              Non-interactive send request (still stages locally unless authorized).
+Global flags: --json, --strict, --help.
+Side effects: writes-files, network.
+Progress: none. Cancellation: per-file.
+Refusals: feedback.audit-incomplete, and the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string"
+    },
+    "data": {},
+    "ok": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "action",
+    "ok",
+    "data"
   ],
   "type": "object"
 }

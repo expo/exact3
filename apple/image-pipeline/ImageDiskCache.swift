@@ -40,8 +40,13 @@ final class ImageDiskCache: @unchecked Sendable {
   private let dir: URL
   private let maxBytes: Int64
   private let io = DispatchQueue(label: "exact.image.disk", qos: .utility)
+  private let lookupQueue = DispatchQueue(
+    label: "exact.image.lookup", qos: .userInitiated, attributes: .concurrent)
   private let lock = NSLock()
   private var writeCount = 0
+  private var activeLookups = 0
+  private var pendingLookups: [(URL, (CachedEntry?) -> Void)] = []
+  private let maxConcurrentLookups = 4
 
   init(
     partition: String = "public",
@@ -56,10 +61,53 @@ final class ImageDiskCache: @unchecked Sendable {
     self.dir = caches.appendingPathComponent("exact-image-cache", isDirectory: true)
       .appendingPathComponent(safePart, isDirectory: true)
     self.maxBytes = max(1, maxBytes)
-    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let directory = self.dir
+    io.async {
+      try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+  }
+
+  /// Lock-bounded off-main disk lookup (`LLP 1240.005` D1, `P2`, `P6`).
+  /// Caps concurrent disk reads at `maxConcurrentLookups` without blocking GCD threads on semaphores,
+  /// and runs `completion` directly on `lookupQueue` so cache-miss callers can start `URLSessionDataTask`
+  /// off-main without waiting on the main run loop.
+  func lookupAsync(_ url: URL, completion: @escaping (CachedEntry?) -> Void) {
+    lock.lock()
+    pendingLookups.append((url, completion))
+    lock.unlock()
+    drainLookups()
+  }
+
+  private func drainLookups() {
+    while true {
+      lock.lock()
+      guard activeLookups < maxConcurrentLookups, !pendingLookups.isEmpty else {
+        lock.unlock()
+        return
+      }
+      let (url, completion) = pendingLookups.removeFirst()
+      activeLookups += 1
+      lock.unlock()
+      lookupQueue.async { [weak self] in
+        guard let self else {
+          completion(nil)
+          return
+        }
+        let entry = self.readEntry(url, deferTouch: true)
+        completion(entry)
+        self.lock.lock()
+        self.activeLookups -= 1
+        self.lock.unlock()
+        self.drainLookups()
+      }
+    }
   }
 
   func lookup(_ url: URL) -> CachedEntry? {
+    readEntry(url, deferTouch: false)
+  }
+
+  private func readEntry(_ url: URL, deferTouch: Bool) -> CachedEntry? {
     let file = entryURL(for: url.absoluteString)
     guard let raw = try? Data(contentsOf: file),
       let entry = Self.decodeExic(raw),
@@ -70,7 +118,15 @@ final class ImageDiskCache: @unchecked Sendable {
       let mtime = attrs[.modificationDate] as? Date,
       Date().timeIntervalSince(mtime) > 60
     {
-      try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+      if deferTouch {
+        io.async {
+          try? FileManager.default.setAttributes(
+            [.modificationDate: Date()], ofItemAtPath: file.path)
+        }
+      } else {
+        try? FileManager.default.setAttributes(
+          [.modificationDate: Date()], ofItemAtPath: file.path)
+      }
     }
     return entry
   }

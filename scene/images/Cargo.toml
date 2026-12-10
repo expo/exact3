@@ -9,10 +9,8 @@ build = "../build.rs"
 path = "../src/images.rs"
 [features]
 default = []
-kernel = ["dep:exact-kernel"]
 native_headers = []
 [dependencies]
-exact-kernel = { path = "../../kernel", optional = true }
 exact-schema = { path = "../../kernel/schema" }
 serde = { version = "1", features = ["derive"] }
 [build-dependencies]

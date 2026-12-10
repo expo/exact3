@@ -593,7 +593,7 @@ fn seeded_match_swap_is_refused_by_case_name() {
 }
 #[test]
 fn recorded_fixture_uses_the_viewports_containing_direction() {
-    let source = include_str!("../../../kernel/tests/it/fixtures/browser_block_justify.tsv");
+    let source = include_str!("../fixtures/browser_block_justify.tsv");
     let line = source
         .lines()
         .find(|line| {
@@ -613,7 +613,7 @@ fn recorded_fixture_uses_the_viewports_containing_direction() {
 #[test]
 fn comparison_refuses_an_offset() {
     let mut affected = 0;
-    let fixture = include_str!("../../../kernel/tests/it/fixtures/browser_block_justify.tsv");
+    let fixture = include_str!("../fixtures/browser_block_justify.tsv");
     // The comparator's check needs agreeing rows, not all of them: the first
     // sixteen keep it within the blocking unit's time.
     for line in fixture.lines() {
@@ -671,7 +671,7 @@ fn anonymous_grid_item_horizontal_offset_changes_the_outcome() {
 
 #[test]
 fn captured_grid_placement_and_flex_column_declaration_are_admitted() {
-    let line = include_str!("../../../kernel/tests/it/fixtures/browser_position.tsv")
+    let line = include_str!("../fixtures/browser_position.tsv")
         .lines()
         .find(|line| line.starts_with("Chrome 151 grid ratio span rows included fraction\t"))
         .unwrap();

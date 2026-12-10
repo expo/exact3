@@ -10,7 +10,7 @@ daily = true
 
 package = "exact-static-web"
 
-paths = ["web/tests/control-differential-browser.test.mjs", "web/tests/control-differential", "web/tests/control_differential.rs", "web/tests/support/differential.mjs", "web/tests/support/differential.rs", "web/src", "kernel/src/control.rs", "tools/browser/launch.mjs", "package.json", "bun.lock"]
+paths = ["web/tests/control-differential-browser.test.mjs", "web/tests/control-differential", "web/tests/control_differential.rs", "web/tests/support/differential.mjs", "web/tests/support/differential.rs", "web/src", "tools/browser/launch.mjs", "package.json", "bun.lock"]
 
 requires = ["command -v bun"]
 

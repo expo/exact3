@@ -66,7 +66,9 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
         Ok((op, request)) => {
             let outcome = (op.handler)(&request);
             let receipt = receipt(request.argv.clone(), request.input(), started);
-            Envelope::new(Some(op.verb), outcome, receipt, request.flag("strict"))
+            let env = Envelope::new(Some(op.verb), outcome, receipt, request.flag("strict"));
+            ops::feedback::record_cli_exit(cwd, op.verb, request.host, &env);
+            env
         }
         Err(findings) => {
             let verb = args

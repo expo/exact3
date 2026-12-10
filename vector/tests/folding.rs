@@ -25,7 +25,7 @@ fn runtime(condition: &str, functions: &str) -> Result<(), String> {
         HostInputs {
             viewport: Viewport { width: 390., height: 844., font: 17. },
             platform: Box::new(Text),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )?;
     engine.open("/").map(|_| ()).map_err(|e| {

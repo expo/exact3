@@ -85,6 +85,14 @@ pub(crate) fn maybe_wrap_documents(
     if candidates.is_empty() {
         return;
     }
+    let kept_prefix = if !crate::web_keep::eligible_indices(plan, census).is_empty() {
+        Some(format!(
+            "exact:kept:v1:{}:",
+            crate::web_keep::plan_digest12(plan)
+        ))
+    } else {
+        None
+    };
     let mut built: HashMap<([u8; 32], bool, bool), Option<BuiltWrap>> = HashMap::new();
     let mut pending: Vec<(String, Vec<u8>)> = Vec::new();
     let mut emitted_external: BTreeSet<String> = BTreeSet::new();
@@ -107,9 +115,9 @@ pub(crate) fn maybe_wrap_documents(
                     "r._ir(initUrl)"
                 });
                 norm.push_str(&raw_body[span.expr_end..]);
-                build_wrap_payload(&norm, cand.is_startup, true)
+                build_wrap_payload(&norm, cand.is_startup, true, kept_prefix.as_deref())
             } else {
-                build_wrap_payload(raw_body, cand.is_startup, external)
+                build_wrap_payload(raw_body, cand.is_startup, external, kept_prefix.as_deref())
             }
         });
         let Some(payload) = entry.as_ref() else {
@@ -270,7 +278,12 @@ fn analyze_document(plan: &Plan, file: &str, html: &str) -> Option<Candidate> {
     })
 }
 
-fn build_wrap_payload(raw_body: &str, is_startup: bool, external: bool) -> Option<BuiltWrap> {
+fn build_wrap_payload(
+    raw_body: &str,
+    is_startup: bool,
+    external: bool,
+    kept_prefix: Option<&str>,
+) -> Option<BuiltWrap> {
     let mut boot_body = raw_body
         .replacen("const r=document.currentScript.parentElement;", "", 1)
         .replacen("document.currentScript.remove();", "", 1)
@@ -301,20 +314,37 @@ fn build_wrap_payload(raw_body: &str, is_startup: bool, external: bool) -> Optio
     boot_body.push_str(ret_tail);
 
     if external {
+        let kept_wake = match kept_prefix {
+            Some(prefix) if is_startup => format!(
+                "let hk=false;try{{const s=globalThis.localStorage;if(s)for(let i=0;i<s.length;i++)if(s.key(i)?.startsWith('{prefix}')){{hk=true;break;}}}}catch{{}}"
+            ),
+            _ => String::new(),
+        };
         let settle_hook = if is_startup {
-            "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
+            if kept_wake.is_empty() {
+                "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
 const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
 for(const it of eq)q.push(it);if(eq.length||dirty.size)wake();\
 else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);"
+                    .to_owned()
+            } else {
+                format!(
+                    "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
+const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
+for(const it of eq)q.push(it);{kept_wake}if(hk||eq.length||dirty.size)wake();\
+else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);"
+                )
+            }
         } else {
             "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
 const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
 for(const it of eq)q.push(it);if(eq.length||dirty.size)wake();"
+                .to_owned()
         };
         let ext_body = build_lazy_door_body(
             "const r=document.body,iu=location.pathname+location.search;",
             &boot_body,
-            settle_hook,
+            &settle_hook,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
         let boot_path = format!(
@@ -395,6 +425,7 @@ pub(crate) fn wrap_document(
         &html[cand.body_start..cand.body_end],
         cand.is_startup,
         cand.is_startup,
+        None,
     )?;
     match payload {
         BuiltWrap::External {

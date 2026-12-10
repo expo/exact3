@@ -7,6 +7,6 @@ gate = false
 
 package = "exact-scene"
 
-paths = ["scene/tables", "apps", "scene/tests/support/receipt_reference.rs"]
+paths = ["scene/tables", "apps"]
 
-reason = "The whole suite includes all 4,050 generated receipt shape words and runs hourly; its subset keeps every retained seed and a sample blocking. Its declared inputs are the schema table, app census and receipt reference."
+reason = "Full exact-scene suite including cfg_matrix and kotlin_layout checks."

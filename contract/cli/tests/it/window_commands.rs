@@ -3,7 +3,7 @@
 //! utility that keeps running puts its window away.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 use exact_plan::Value;
 
 struct NoData;

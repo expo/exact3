@@ -4,7 +4,8 @@
 //! `opacity` written, or a paint style that reads a name `disabled` reads.
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 
 struct NoData;
 impl DataSource for NoData {

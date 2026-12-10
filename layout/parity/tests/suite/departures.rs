@@ -19,7 +19,7 @@ use std::fmt::Write;
 /// Project just the line-clamp CSS row matching the web host. Display and overflow
 /// decide whether it can be emitted and retain their own declaration positions.
 pub(super) fn web_limit(css: &str, value: &str) -> String {
-    use exact_kernel::{Display, Overflow, StyleId, StyleProps, StyleValue};
+    use exact_kernel_style::{Display, Overflow, StyleId, StyleProps, StyleValue};
     let mut row = StyleProps::default();
     for (name, val) in css.split(';').filter_map(|decl| decl.split_once(':')) {
         let ids: &[StyleId] = match name {

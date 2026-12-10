@@ -76,9 +76,9 @@ fn tier1_session_emits_zero_exgl_tail_bytes() {
         FixedMeasure,
     )
     .expect("boot tier1");
-    let delta = session.take_delta().expect("initial delta");
+    let delta = session.take_and_acknowledge_delta().expect("initial delta");
     assert!(
-        find_glyph_tail(delta).is_none(),
+        find_glyph_tail(&delta).is_none(),
         "plain Tier-1 build must emit 0 EXGL tail bytes"
     );
 }
@@ -195,7 +195,10 @@ mod tier2_tests {
         .expect("boot tier2-text");
 
         // Frame 1 (whole): emits faces and EXGL v3 updates.
-        let delta1 = session.take_delta().expect("frame 1").to_vec();
+        let delta1 = session
+            .take_and_acknowledge_delta()
+            .expect("frame 1")
+            .to_vec();
         let tail1 = parse_glyph_tail(&delta1).expect("frame 1 EXGL tail");
         assert!(
             tail1.faces.len() >= 2,
@@ -222,7 +225,10 @@ mod tier2_tests {
             SafeAreaInsets::default(),
             10,
         ));
-        let delta2 = session.take_delta().expect("frame 2 resize").to_vec();
+        let delta2 = session
+            .take_and_acknowledge_delta()
+            .expect("frame 2 resize")
+            .to_vec();
         let tail2 = parse_glyph_tail(&delta2).expect("frame 2 EXGL tail");
         assert!(
             tail2.faces.is_empty(),
@@ -241,7 +247,10 @@ mod tier2_tests {
 
         // Theme toggle triggers `whole` delta -> face table resets and re-sends all faces.
         assert!(session.set_dark(true));
-        let delta_whole = session.take_delta().expect("whole dark refresh").to_vec();
+        let delta_whole = session
+            .take_and_acknowledge_delta()
+            .expect("whole dark refresh")
+            .to_vec();
         let tail_whole = parse_glyph_tail(&delta_whole).expect("whole EXGL tail");
         assert_eq!(
             tail_whole.faces.len(),
@@ -262,7 +271,7 @@ mod tier2_tests {
         // Taking delta directly after invalidate_tier2_env with NO viewport resize MUST
         // publish updated EXGL glyph lines carrying the new glyph advances!
         let delta_env = session
-            .take_delta()
+            .take_and_acknowledge_delta()
             .expect("invalidate_tier2_env must publish updated delta at unchanged viewport")
             .to_vec();
         let tail_env = parse_glyph_tail(&delta_env).expect("post-invalidation EXGL tail");
@@ -282,7 +291,7 @@ mod tier2_tests {
             20,
         ));
         let delta_resize2 = session
-            .take_delta()
+            .take_and_acknowledge_delta()
             .expect("post-invalidation resize delta")
             .to_vec();
         let tail_resize2 =
@@ -344,7 +353,10 @@ component App
         )
         .expect("new_in_app_tier2_with_bridge");
 
-        let delta1 = session.take_delta().expect("initial in-app delta").to_vec();
+        let delta1 = session
+            .take_and_acknowledge_delta()
+            .expect("initial in-app delta")
+            .to_vec();
         let tail1 = parse_glyph_tail(&delta1).expect("in-app initial EXGL tail");
         assert!(
             !tail1.updates.is_empty(),
@@ -367,7 +379,10 @@ component App
 
         // Press to mount `extra-text` (incremental delta with newly mounted MASK_ALL node).
         assert!(session.press(rev1, btn, gen, 10));
-        let delta_mount = session.take_delta().expect("mount delta").to_vec();
+        let delta_mount = session
+            .take_and_acknowledge_delta()
+            .expect("mount delta")
+            .to_vec();
         let tail_mount = parse_glyph_tail(&delta_mount).expect("mount EXGL tail");
         assert!(
             tail_mount
@@ -395,7 +410,10 @@ component App
         // if a GlyphLines removal row was emitted).
         let rev2 = session.snapshot().header.revision;
         assert!(session.press(rev2, btn, gen, 20));
-        let delta_unmount = session.take_delta().expect("unmount delta").to_vec();
+        let delta_unmount = session
+            .take_and_acknowledge_delta()
+            .expect("unmount delta")
+            .to_vec();
         assert!(
             session.snapshot().item(extra_id).is_none()
                 && session

@@ -95,6 +95,7 @@ pub(crate) mod url_inputs;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
 mod visit_writes;
+pub(crate) mod web_keep;
 mod window_mode;
 pub mod witness;
 pub(crate) mod world;
@@ -548,6 +549,7 @@ fn prepare_inner(
         census.asset_work = (collected.reads, collected.hashed);
     }
     plan.facts.asset_dims = std::rc::Rc::new(collected.dims());
+    plan.facts.asset_urls = std::rc::Rc::new(collected.urls());
     let mut assets = collected.files;
     let mut external_inputs = BTreeMap::new();
     let snapshot = snapshot::Snapshot::read(manifest.get("web"), &app, &mut external_inputs)?;

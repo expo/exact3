@@ -780,25 +780,26 @@ mod snapshot_reference;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_kernel::{Kernel, NodeType, Offer, Op, PropId};
 
     #[test]
     fn an_effect_only_apply_copies_no_retained_rows() {
-        for rows in [8, 64] {
-            let mut kernel = Kernel::with_monospace();
-            let children: Vec<_> = (2..=rows + 1).collect();
-            let mut ops = vec![Op::CreateView { id: 1, node_type: NodeType::View }];
+        for rows in [8u32, 64] {
+            let children: Vec<u32> = (2..=rows + 1).collect();
+            let mut items = vec![Item {
+                node: Node { node: 1, generation: 1, ..Node::default() },
+                children: children.clone(),
+            }];
+            let mut sides = Sides::default();
             for &id in &children {
-                ops.extend([
-                    Op::CreateView { id, node_type: NodeType::Text },
-                    Op::SetProp { id, prop: PropId::Text, value: "Retained".into() },
-                ]);
+                items.push(Item {
+                    node: Node { node: id, kind: Kind::Text as u32, generation: 1, ..Node::default() },
+                    children: Vec::new(),
+                });
+                sides.texts.insert(u64::from(id), (Text { node: id, ..Text::default() }, "Retained".into()));
             }
-            ops.extend([Op::SetChildren { id: 1, children }, Op::AttachRoot { id: 1 }]);
-            kernel.apply(0, 0, &ops).unwrap();
-            kernel.compute_layout(1, Offer::definite(300., 500.)).unwrap();
+            let tables = Tables { roots: vec![1], items, sides };
             let mut producer = Producer::new(1, 1).unwrap();
-            let initial = producer.publish(&kernel, &Facts::default()).unwrap().unwrap();
+            let initial = producer.walked(tables).unwrap().unwrap();
             let h = initial.header;
             producer
                 .acknowledge(&Acknowledgement::new(h.session, h.revision, h.generation))

@@ -5,8 +5,8 @@
 //! animate layout or geometry is refused when the app compiles.
 
 use crate::exact_runner::{agent, DataError, DataSource, Event, Runner};
-use exact_kernel::timeline::{AnimationTimeline, Axis, DragTimeline, TimelineScope};
-use exact_kernel::Kernel;
+use exact_kernel_style::timeline::{AnimationTimeline, Axis, DragTimeline, TimelineScope};
+use crate::exact_runner::Kernel;
 use exact_plan::{Plan, Value};
 
 struct NoData;
@@ -53,14 +53,6 @@ fn the_rows_reach_the_kernel_and_a_computed_animation_keeps_its_binding() {
     assert_eq!(
         style(&r, "clip").rare.timeline_scope,
         TimelineScope::Names("--dismiss".into())
-    );
-    // The backdrop and the photo are siblings: the clip's scope finds it.
-    let k = r.kernel();
-    assert_eq!(
-        k.timeline_of(k.find_by_test_id("backdrop")[0]),
-        Some(exact_motion::NamedTimeline::Source(
-            exact_kernel::motion_node(k.find_by_test_id("photo")[0])
-        ))
     );
     // The agent's node shows each row as its CSS text.
     let shown = |test_id: &str, row: &str| {

@@ -231,6 +231,7 @@ impl Served {
             headers: request.headers,
             body: request.body,
             forced: false,
+            cacheable: false,
         };
         Some((work, line))
     }

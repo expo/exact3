@@ -3,7 +3,8 @@
 //! 1035.005.000 D9).
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Color, Kernel, PropValue};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Color, PropValue};
 use exact_plan::Value;
 use std::path::Path;
 
@@ -256,7 +257,7 @@ component Child
             let k = r.kernel();
             let node = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
             assert_eq!(node.style.text_color, Color::parse_hex(hex).unwrap().into());
-            assert_eq!(node.props.str(exact_kernel::PropId::Text), Some(text));
+            assert_eq!(node.props.str(exact_kernel_style::PropId::Text), Some(text));
         }
     }
 }

@@ -5,7 +5,7 @@
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use crate::warnings::warned;
-use exact_kernel::{Kernel, Offer};
+use crate::exact_runner::{Kernel, Offer};
 
 const ID: &str = "lower-scroll-grows";
 
@@ -45,8 +45,7 @@ fn scroller_height(src: &str) -> f32 {
     r.kernel_mut()
         .compute_layout(root, Offer::definite(400.0, 800.0))
         .unwrap();
-    let key = r.kernel().find_by_id("s")[0];
-    let view = r.kernel().arena().local_id(key.index);
+    let view = r.kernel().find_by_id("s")[0];
     r.kernel().node(view).unwrap().frame.height
 }
 

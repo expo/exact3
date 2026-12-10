@@ -64,7 +64,7 @@ fn repeating_deadlines_follow_runner_turns() {
             .node_by_key(k)
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text)
+            .str(exact_kernel_style::PropId::Text)
             .unwrap();
         frames.push(serde_json::json!({"at":at,"press":press,"trace":trace}));
     }

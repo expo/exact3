@@ -17,6 +17,22 @@ extension SessionView {
     for id in views.keys { imageFace(id) }
   }
 
+  func scheduleImagePriorityRebalance() {
+    guard !imageLoader.flights.isEmpty, !imageLoader.priorityRebalancePending else { return }
+    imageLoader.priorityRebalancePending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.imageLoader.priorityRebalancePending = false
+      guard !self.imageLoader.flights.isEmpty else { return }
+      let port = self.contentRect
+      for case let view as SceneImageView in self.views.values where view.hasActiveImageInterest {
+        let frame = view.window != nil ? view.convert(view.bounds, to: self) : view.frame
+        view.setImagePriority(
+          classifyImagePriority(frame: frame, contentRect: port, inWindow: view.window != nil))
+      }
+    }
+  }
+
   func resetRecycledImage(_ id: UInt32, _ view: UIView) {
     pendingImageSizes.removeValue(forKey: id)
     (view as? SceneImageView)?.resetRecycledImage()

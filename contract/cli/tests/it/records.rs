@@ -3,7 +3,8 @@
 //! runner over `contract/corpus/records.contract`.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 use exact_plan::{Opcode, Plan, Value};
 use std::path::Path;
 

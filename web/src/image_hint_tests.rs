@@ -8,14 +8,21 @@ fn publish(attrs: &str, stateful: bool) -> Result<String, String> {
     )
     .unwrap();
     let state = if stateful {
-        "  state source: string = \"/hero.png\"\n"
+        "  state source: string = \"/hero.png\"\n  action swap\n    source = \"/next.png\"\n"
     } else {
         ""
     };
     let source = if stateful { "source" } else { "\"/hero.png\"" };
+    let button = if stateful {
+        "\n      button press=swap\n        text \"Swap\""
+    } else {
+        ""
+    };
     std::fs::write(
         dir.path().join("app.contract"),
-        format!("component Hints\n{state}  view\n    image {source} {attrs}\n"),
+        format!(
+            "component Hints\n{state}  view\n    column\n      image {source} {attrs}{button}\n"
+        ),
     )
     .unwrap();
     let result = crate::build(&crate::Build {
@@ -72,13 +79,71 @@ fn authored_image_hints_and_defaults() {
 fn seeded_eager_hero_emitted_lazy_and_unsaid_priority_are_refused() {
     let hero = publish("loading=\"eager\" fetchpriority=\"high\"", false).unwrap();
     assert!(accepts(&hero, "eager", Some("high")));
+    assert!(
+        hero.contains(r#"<link rel="preload" as="image" href="/hero.png" fetchpriority="high">"#),
+        "literal fetchpriority=high hero image must emit head preload: {hero}"
+    );
     assert!(!accepts(
         &hero.replace("loading=\"eager\"", "loading=\"lazy\""),
         "eager",
         Some("high")
     ));
+    // LLP 1240.006 D2: fetchpriority="high" without explicit loading defaults to loading="eager"
+    // in both static HTML and stateful live VDOM JS; fetchpriority="low" stays loading="lazy".
+    for stateful in [false, true] {
+        let inferred = publish("fetchpriority=\"high\"", stateful).unwrap();
+        assert!(
+            accepts(&inferred, "eager", Some("high")),
+            "stateful={stateful}: {inferred}"
+        );
+        if !stateful {
+            assert!(
+                inferred.contains(
+                    r#"<link rel="preload" as="image" href="/hero.png" fetchpriority="high">"#
+                ),
+                "static hero must emit head preload: {inferred}"
+            );
+        }
+        let low = publish("fetchpriority=\"low\"", stateful).unwrap();
+        assert!(
+            accepts(&low, "lazy", Some("low")),
+            "stateful={stateful}: {low}"
+        );
+        assert!(
+            !low.contains(r#"rel="preload""#),
+            "low priority must not preload: {low}"
+        );
+    }
+    // Verify live VDOM JS emission (`props::expression_scoped`) also derives loading:'eager'
+    // when fetchpriority="high" is authored without explicit loading on a transactional/routed view.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello/app.json"),
+            dir.path().join("app.json"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("app.contract"),
+            "routes nav\n  home \"/\" render=build\ncomponent LiveHero\n  state show: bool = true\n  action toggle\n    show = !show\n  view\n    column\n      if show\n        image \"/hero.png\" fetchpriority=\"high\"\n      button press=toggle\n        text \"Toggle\"\n",
+        )
+        .unwrap();
+        let res = crate::build(&crate::Build {
+            app: dir.path().into(),
+            out: dir.path().join("site"),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(res.exit_code, 0, "{:?}", res.findings);
+        let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
+        assert!(
+            html.contains("loading:'eager'"),
+            "live VDOM must emit loading:'eager': {html}"
+        );
+    }
     let unsaid = publish("", false).unwrap();
     assert!(accepts(&unsaid, "lazy", None));
+    assert!(!unsaid.contains(r#"rel="preload""#));
     assert!(!accepts(
         &unsaid.replace("<img", "<img fetchpriority=\"auto\""),
         "lazy",

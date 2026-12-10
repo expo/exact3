@@ -366,14 +366,12 @@ impl SourceMap {
             node.instance,
             Vec::new(),
         );
-        let mut up = node.parent;
-        while let Some(p) = up {
-            let x = nodes[p as usize].instance;
+        let mut visit_instance = |x: u32, seen: &mut Vec<usize>, from: &mut u32| -> Option<()> {
             let k = copies[x as usize];
             if !seen.contains(&k) {
                 seen.push(k);
                 // The child of `x` on `from`'s lexical chain, if `x` is a lexical ancestor of it.
-                let mut child = from;
+                let mut child = *from;
                 let lexical_step = loop {
                     match instances[child as usize].parent {
                         Some(parent) if parent == x => break Some(child),
@@ -386,9 +384,24 @@ impl SourceMap {
                     Some(call) => (call, x, false),
                     None => (x, x, true),
                 });
-                from = x;
+                *from = x;
             }
-            up = nodes[p as usize].parent;
+            Some(())
+        };
+        let mut up = node.parent;
+        let mut slot_idx = node.slot_hosts.len();
+        while let Some(p) = up {
+            let parent_node = &nodes[p as usize];
+            while slot_idx > parent_node.slot_hosts.len() {
+                slot_idx -= 1;
+                visit_instance(node.slot_hosts[slot_idx], &mut seen, &mut from)?;
+            }
+            visit_instance(parent_node.instance, &mut seen, &mut from)?;
+            up = parent_node.parent;
+        }
+        while slot_idx > 0 {
+            slot_idx -= 1;
+            visit_instance(node.slot_hosts[slot_idx], &mut seen, &mut from)?;
         }
         (steps != lexical).then_some(steps)
     }
@@ -698,7 +711,8 @@ impl SourceMap {
             // (none for a row only a state part writes, a press row among them), and each
             // state part that writes it, `:active`'s press paint and the looks' rows, keyed
             // by (row, state), never by row alone.
-            let mut rows: Vec<(exact_kernel_style::StyleId, Option<&Origin>, Vec<&Origin>)> = Vec::new();
+            let mut rows: Vec<(exact_kernel_style::StyleId, Option<&Origin>, Vec<&Origin>)> =
+                Vec::new();
             for (row, origin) in &node.rows {
                 match origin {
                     Origin::State { .. } => rows.push((*row, None, vec![origin])),

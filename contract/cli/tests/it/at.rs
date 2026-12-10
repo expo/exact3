@@ -2,7 +2,8 @@
 //! the item or `none`, and a type error for anything but a list and a number.
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 
 struct Names;
 impl DataSource for Names {

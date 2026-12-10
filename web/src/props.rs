@@ -537,7 +537,19 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
     }
 }
 
+#[cfg(test)]
 pub(crate) fn attribute(
+    id: PropId,
+    value: &PropValue,
+    tag: &str,
+    namespace: &str,
+    ids: &[String],
+) -> Result<String, String> {
+    attribute_with_plan(None, id, value, tag, namespace, ids)
+}
+
+fn attribute_with_plan(
+    plan: Option<&Plan>,
     id: PropId,
     value: &PropValue,
     tag: &str,
@@ -602,7 +614,11 @@ pub(crate) fn attribute(
         href_url_for(&text, sink)?;
     }
     let text = if printer == Printer::Image {
-        crate::assets::url(&text).into_owned()
+        plan.map_or_else(
+            || crate::assets::url(&text),
+            |p| crate::assets::url_for(p, &text),
+        )
+        .into_owned()
     } else if printer == Printer::Tokens {
         text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
     } else {
@@ -695,7 +711,7 @@ fn expression(
         match serde_json::from_str::<String>(value) {
             Ok(source) => {
                 image_url(&source)?;
-                crate::resource::quote(&crate::assets::url(&source))
+                crate::resource::quote(&crate::assets::url_for(plan, &source))
             }
             Err(_) => format!("$image({value})"),
         }
@@ -728,7 +744,7 @@ fn expression(
 
 /// Sources from app data may name browser network URLs or relative paths.
 /// Other schemes require a separate publication policy.
-fn image_url(source: &str) -> Result<(), String> {
+pub(crate) fn image_url(source: &str) -> Result<(), String> {
     if source.starts_with("symbol:") {
         return Err(format!("imageSource {source} has no licensed web symbol asset; supply licensed application SVG art or a browser image URL"));
     }
@@ -952,10 +968,10 @@ pub(crate) fn expression_scoped(
         }
     }
     if id == PropId::ImageSource {
-        let loading = if has_prop(plan, site, PropId::Loading) {
-            ""
-        } else {
-            "loading:'lazy',"
+        let loading = match default_loading(plan, site) {
+            Some("eager") => "loading:'eager',",
+            Some("lazy") => "loading:'lazy',",
+            _ => "",
         };
         let dims = crate::img_dims::js_attrs(plan, site, tag);
         out = format!("{loading}decoding:'async',{dims}{out}");
@@ -978,6 +994,47 @@ pub(crate) fn expression_scoped(
     }
     Ok(out)
 }
+/// Shared default `loading` hint for both static HTML and live VDOM JS (`LLP 1240.006` D2, `P11`):
+/// explicit `loading` wins; otherwise literal `fetchpriority="high"` defaults to `"eager"`, else `"lazy"`.
+pub(crate) fn default_loading(plan: &Plan, site: usize) -> Option<&'static str> {
+    if has_prop(plan, site, PropId::Loading) {
+        None
+    } else if literal(plan, site, PropId::Fetchpriority).as_deref() == Some("high") {
+        Some("eager")
+    } else {
+        Some("lazy")
+    }
+}
+
+/// Record up to 2 visible literal `fetchpriority="high"` raster image URLs for `<link rel="preload">`.
+pub(crate) fn record_hero_preload(
+    plan: &Plan,
+    site: usize,
+    tag: &str,
+    node: &exact_core_engine::SsrNode<'_>,
+    preloads: &mut Vec<String>,
+) {
+    if tag != "img"
+        || preloads.len() >= 2
+        || node.props.str(PropId::Fetchpriority) != Some("high")
+        || literal(plan, site, PropId::ImageSource).is_none()
+    {
+        return;
+    }
+    if let Some(raw) = node
+        .props
+        .str(PropId::ImageSource)
+        .filter(|s| !s.is_empty() && !s.starts_with("symbol:"))
+    {
+        if image_url(raw).is_ok() {
+            let resolved = crate::assets::url_for(plan, raw).into_owned();
+            if !preloads.contains(&resolved) {
+                preloads.push(resolved);
+            }
+        }
+    }
+}
+
 fn alert_targets(
     plan: &crate::plan::Plan,
     site: usize,
@@ -1195,7 +1252,7 @@ pub(crate) fn attribute_at(
     {
         return Ok(String::new());
     }
-    let mut out = attribute(id, value, tag, ns, ids)?;
+    let mut out = attribute_with_plan(Some(plan), id, value, tag, ns, ids)?;
     if id == PropId::AccessibilityRole && value.as_str() == Some("alertdialog") {
         for (attr, target) in alert_targets(plan, site)? {
             let name = idref::alert_id(plan, target)?;
@@ -1206,10 +1263,10 @@ pub(crate) fn attribute_at(
         }
     }
     if id == PropId::ImageSource {
-        let loading = if has_prop(plan, site, PropId::Loading) {
-            ""
-        } else {
-            " loading=\"lazy\""
+        let loading = match default_loading(plan, site) {
+            Some("eager") => " loading=\"eager\"",
+            Some("lazy") => " loading=\"lazy\"",
+            _ => "",
         };
         let dims = crate::img_dims::html_attrs(plan, site, tag);
         out = format!("{loading} decoding=\"async\"{dims}{out}");

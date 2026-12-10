@@ -130,6 +130,7 @@ pub struct HttpWork {
     pub target: String,
     pub request: HttpRequest,
     pub forced: bool,
+    pub cacheable: bool,
 }
 
 pub struct IssuedHttp {
@@ -317,10 +318,29 @@ impl Resource {
             if !force && !held.closed && held.in_flight_http.as_ref() == Some(&request) {
                 return Ok(Some(Question::Reuse { args }));
             }
+            let cacheable = if request.method == "GET" && request.body.is_empty() {
+                true
+            } else if request.method == "POST" {
+                let body_kind = plan.str(row.body);
+                if body_kind == "graphql" {
+                    exact_plan::launch_set::is_readonly_graphql_document(plan.str(row.document))
+                } else if body_kind == "json" {
+                    plan.fetch_parts(row.params)
+                        .position(|(name, _)| name == "query")
+                        .and_then(|idx| args.get(idx))
+                        .and_then(Value::as_str)
+                        .is_some_and(exact_plan::launch_set::is_readonly_graphql_document)
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
             Work::Http(HttpWork {
                 target: self.name.clone(),
                 request,
                 forced: force || held.closed,
+                cacheable,
             })
         } else {
             Work::Call(Call {

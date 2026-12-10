@@ -261,21 +261,16 @@ fn parse_declarations(json: &str) -> Declarations {
     out
 }
 
-/// Monospace platform adapter matching `exact_kernel::MonospaceMeasurer::default()`.
+/// Monospace platform adapter matching `exact_kernel_style::mono_text::Monospace::default()`.
 struct Monospace;
 
 impl exact_scene::text::StyledPlatform for Monospace {
     fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
-        use exact_kernel::TextMeasurer;
-        let kernel_request = exact_kernel::TextMeasureRequest {
-            runs: request.runs,
-            paragraph: request.paragraph,
-            width: request.width,
-            height: request.height,
-            exclusions: &[],
-            atoms: request.atoms,
-        };
-        let m = exact_kernel::MonospaceMeasurer::default().measure(&kernel_request);
+        let m = exact_kernel_style::mono_text::Monospace::default().measure(
+            request.runs,
+            &request.paragraph,
+            request.width,
+        );
         Metrics {
             width: m.width,
             height: m.height,

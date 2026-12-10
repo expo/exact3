@@ -31,7 +31,7 @@ fn every_seek_and_load_is_its_own_command() {
     let mut r = Runner::boot(
         contract::compile(APP).unwrap(),
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )

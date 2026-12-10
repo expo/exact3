@@ -3,7 +3,7 @@ use crate::{
     Build,
 };
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget, vocab};
-use exact_kernel::{NodeType, PropId, PropList, PropValue, StyleId};
+use exact_kernel_style::{NodeType, PropId, PropList, PropValue, StyleId};
 use std::{collections::BTreeMap, fs, path::Path};
 
 const GUIDE: &str = "AUTHORING.md";

@@ -5,7 +5,7 @@ use super::{
 };
 use serde_json::json;
 
-const STORED: &str = include_str!("../../../../kernel/tests/it/fixtures/browser_sticky.tsv");
+const STORED: &str = include_str!("../../fixtures/browser_sticky.tsv");
 
 const CONTROLS: &str = include_str!("../../sticky-controls.tsv");
 

@@ -2,7 +2,8 @@
 //! than its two words is refused naming both, and a bound one follows state.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 use exact_plan::Value;
 
 struct NoData;

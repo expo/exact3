@@ -32,7 +32,8 @@
 # 51: verify.incomplete separates open obligations from a zero-defect pass (LLP 1194 D2.1).
 # 54: check.finding, check.warning, fmt.unformatted (LLP 1223.003 D2).
 # 57: `exact build ios` adds release-requires-catalogue-link, signing-unavailable, and stamp-refused (LLP 1242 D3).
-ids = 57
+# 58: `exact feedback audit` adds feedback.audit-incomplete (Authoring Diaries v2, snapback6 LLP 5000.033 Phase 2).
+ids = 58
 
 [[diagnostic]]
 id = "cli.missing-verb"
@@ -749,4 +750,17 @@ Prebuilt development-host stamping refused the app because it requires a
 per-app native iOS binary, failed Contract/ABI admission, or lacked a valid
 host pack (`LLP 1242` D3/D4). Run `exact build ios --plan --json` to inspect
 each blocker.
+"""
+
+[[diagnostic]]
+id = "feedback.audit-incomplete"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "Feedback session has unexplained blocking receipts"
+rule = """
+`exact feedback audit` found one or more blocking CLI receipts or an unexamined
+local code diff without a linked note or explicit acknowledgement. Record a note
+with `exact feedback note --for <id> --kind workaround --summary "..."` or clear
+with `exact feedback ack --receipt <id> --reason "..."`.
 """

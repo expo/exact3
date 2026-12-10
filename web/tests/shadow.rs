@@ -1,4 +1,4 @@
-use exact_kernel::{RowValue, StyleId};
+use exact_kernel_style::{RowValue, StyleId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -354,7 +354,7 @@ fn shadow_runner_values() {
             panic!("typed shadow")
         };
         assert_eq!(shadows.shadows().len(), 1);
-        let exact_kernel::style::BoxShadow {
+        let exact_kernel_style::style::BoxShadow {
             color,
             offset,
             blur,

@@ -1653,8 +1653,8 @@
         "image-remembers-unaccepted"
       ],
       "infrastructure": false,
-      "find": "      requestCounts[url.absoluteString, default: 0] += 1\n    #endif\n",
-      "replace": "      requestCounts[url.absoluteString, default: 0] += 1\n      if seed == \"image-remembers-unaccepted\" { rememberDelivery(url) }\n    #endif\n"
+      "find": "  private func beforeLookup(_ url: URL) {\n    let _ = url\n  }\n",
+      "replace": "  private func beforeLookup(_ url: URL) {\n    #if DEVELOPMENT\n      if seed == \"image-remembers-unaccepted\" { rememberDelivery(url) }\n    #endif\n  }\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1694,8 +1694,8 @@
         "image-decode-main"
       ],
       "infrastructure": false,
-      "find": "      decodes += 1\n    #endif\n    scheduler.enqueue(priority: priority, work: work)\n  }\n",
-      "replace": "      decodes += 1\n      if seed == \"image-decode-main\" { work() } else { scheduler.enqueue(priority: priority, work: work) }\n    #else\n      scheduler.enqueue(priority: priority, work: work)\n    #endif\n  }\n"
+      "find": "      decodes += 1\n    #endif\n    flight.decodeJobId = scheduler.enqueue(priority: priority, work: work)\n  }\n",
+      "replace": "      decodes += 1\n      if seed == \"image-decode-main\" { work() } else { flight.decodeJobId = scheduler.enqueue(priority: priority, work: work) }\n    #else\n      flight.decodeJobId = scheduler.enqueue(priority: priority, work: work)\n    #endif\n  }\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1704,7 +1704,7 @@
       ],
       "infrastructure": false,
       "find": "    guard !flight.cancellationPosted else { return }\n    flight.cancellationPosted = true\n",
-      "replace": "    guard !flight.cancellationPosted else { return }\n    #if DEVELOPMENT\n      if seed == \"image-cancels-in-turn\" && !flight.decoding {\n        flight.task?.cancel()\n        flights.removeValue(forKey: url)\n        return\n      }\n    #endif\n    flight.cancellationPosted = true\n"
+      "replace": "    guard !flight.cancellationPosted else { return }\n    #if DEVELOPMENT\n      if seed == \"image-cancels-in-turn\" && !flight.decoding {\n        flight.cancelAndTakeTask()?.cancel()\n        flights.removeValue(forKey: url)\n        return\n      }\n    #endif\n    flight.cancellationPosted = true\n"
     },
     {
       "file": "ImageView.swift",

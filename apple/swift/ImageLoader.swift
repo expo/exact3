@@ -24,11 +24,11 @@ final class ImageLoader {
   }
   // A flight stays registered through its decodes and a same-turn gap between waiters.
   final class Flight {
-    var task: URLSessionDataTask?
-    var demands: [UUID: Demand] = [:]
+    let lock = NSLock()
+    var task: URLSessionDataTask?, cancelled = false, trackedPriority: ImagePriority = .visible
+    var demands: [UUID: Demand] = [:], decodeJobId: UUID?
     var data: Data?, statusError: Error?, response: HTTPURLResponse?, decoding = false
-    var fromDisk = false
-    var cancellationPosted = false
+    var fromDisk = false, cancellationPosted = false
     var revalidating: ImageDiskCache.CachedEntry?
 
     var effectivePriority: ImagePriority {
@@ -39,12 +39,16 @@ final class ImageLoader {
   let diskCache: ImageDiskCache
   let delegate: ImageSessionDelegate
   let scheduler: ImageDecodeScheduler
+  let backoffEnabled: Bool
   var flights: [URL: Flight] = [:]
+  var failureBackoff = ImageFailureBackoff()
+  var priorityRebalancePending = false
   private var delivered: NSMutableSet?
   private var decoded: [NSString: LoadedImage] = [:]
   private var decodedOrder: [NSString] = []
   private(set) var decodedBytes = 0
   private var memoryObserver: NSObjectProtocol?
+  private var foregroundObserver: NSObjectProtocol?
   private(set) var decodedLimit: Int
   private func remember(_ image: LoadedImage, _ key: NSString) {
     if let old = decoded.removeValue(forKey: key) {
@@ -94,14 +98,25 @@ final class ImageLoader {
     private(set) var requests = 0
     private(set) var requestCounts: [String: Int] = [:]
     private(set) var decodeMain = false
+    private let statsLock = NSLock()
   #endif
+  func recordNetworkRequest(_ url: URL) {
+    #if DEVELOPMENT
+      statsLock.lock()
+      requests += 1
+      requestCounts[url.absoluteString, default: 0] += 1
+      statsLock.unlock()
+    #endif
+  }
   init(
     decodedLimit: Int = 32 * 1024 * 1024,
     partition: String = "public",
-    maxConcurrentDecodes: Int? = nil
+    maxConcurrentDecodes: Int? = nil,
+    backoffEnabled: Bool = true
   ) {
     precondition(decodedLimit > 0)
     self.decodedLimit = decodedLimit
+    self.backoffEnabled = backoffEnabled
     self.diskCache = ImageDiskCache(partition: partition)
     self.scheduler = ImageDecodeScheduler(maxConcurrent: maxConcurrentDecodes)
     let del = ImageSessionDelegate(maxBytes: 16 * 1024 * 1024)
@@ -111,19 +126,22 @@ final class ImageLoader {
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    config.timeoutIntervalForRequest = 20
+    config.timeoutIntervalForResource = 60
+    config.httpMaximumConnectionsPerHost = 12
     session = URLSession(configuration: config, delegate: del, delegateQueue: nil)
     memoryObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.didReceiveMemoryWarningNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      self?.trimDecodedCache(to: 0)
-    }
+      object: nil, queue: .main
+    ) { [weak self] _ in self?.trimDecodedCache(to: 0) }
+    foregroundObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.willEnterForegroundNotification,
+      object: nil, queue: .main
+    ) { [weak self] _ in self?.clearFailureBackoff() }
   }
   deinit {
-    if let observer = memoryObserver {
-      NotificationCenter.default.removeObserver(observer)
-    }
+    memoryObserver.map(NotificationCenter.default.removeObserver)
+    foregroundObserver.map(NotificationCenter.default.removeObserver)
     session.invalidateAndCancel()
   }
   @discardableResult func load(
@@ -142,76 +160,32 @@ final class ImageLoader {
     }
     if let flight = flights[url] {
       flight.demands[ticket] = demand
-      flight.task?.priority = flight.effectivePriority.taskPriority
+      flight.setEffectivePriority(flight.effectivePriority)
       decodeNext(url, flight)
       return ticket
     }
+    if backoffEnabled,
+      let wait = failureBackoff.remainingSeconds(
+        for: url, now: ProcessInfo.processInfo.systemUptime)
+    {
+      DispatchQueue.main.async {
+        done(.failure(NSError(domain: "image backoff (\(Int(ceil(wait)))s)", code: 503)))
+      }
+      return ticket
+    }
     let flight = Flight()
+    flight.trackedPriority = priority
     flight.demands[ticket] = demand
     flights[url] = flight
-    let inSession = delivered?.contains(url as NSURL) == true
-    var revalidating: ImageDiskCache.CachedEntry?
-    if let disk = diskCache.lookup(url) {
-      let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-      switch diskCache.freshness(disk.meta, nowWallMs: nowMs, inSessionDelivered: inSession) {
-      case .fresh:
-        flight.fromDisk = true
-        flight.data = disk.data
-        decodeNext(url, flight)
-        return ticket
-      case .staleWhileRevalidate:
-        flight.fromDisk = true
-        flight.data = disk.data
-        decodeNext(url, flight)
-        revalidateBackground(url, existing: disk)
-        return ticket
-      case .revalidate:
-        revalidating = disk
-      case .expired:
-        break
-      }
-    }
-    flight.revalidating = revalidating
-    #if DEVELOPMENT
-      requests += 1
-      requestCounts[url.absoluteString, default: 0] += 1
-    #endif
-    let task = session.dataTask(with: ImageDiskCache.makeRequest(url, revalidating: revalidating))
-    task.priority = priority.taskPriority
-    flight.task = task
-    delegate.register(task) { [weak self, weak flight] data, response, error in
-      DispatchQueue.main.async {
-        guard let self = self, let flight = flight, self.flights[url] === flight else { return }
-        let status = response?.statusCode ?? 200
-        if status == 304, let rev = flight.revalidating {
-          self.diskCache.refreshMetadata(url, existing: rev, response: response)
-          flight.fromDisk = true
-          flight.statusError = nil
-          flight.data = rev.data
-          self.decodeNext(url, flight)
-          return
-        }
-        flight.response = response
-        flight.statusError =
-          (200..<300).contains(status) ? nil : NSError(domain: "image HTTP \(status)", code: status)
-        guard error == nil, let data = data else {
-          self.flights.removeValue(forKey: url)
-          flight.demands.values.forEach {
-            $0.done(
-              .failure(
-                error ?? flight.statusError ?? NSError(domain: "image has no bytes", code: 1)))
-          }
-          return
-        }
-        flight.data = data
-        self.decodeNext(url, flight)
-      }
-    }
-    task.resume()
+    beforeLookup(url)
+    startLookupAndFetch(url, flight, inSession: delivered?.contains(url as NSURL) == true)
     return ticket
   }
+  private func beforeLookup(_ url: URL) {
+    let _ = url
+  }
   // One decode per key at a time: picks the highest-priority pending demand first (`LLP 1240.003` D1).
-  private func decodeNext(_ url: URL, _ flight: Flight) {
+  func decodeNext(_ url: URL, _ flight: Flight) {
     guard flights[url] === flight, !flight.decoding, let data = flight.data else { return }
     guard !flight.demands.isEmpty else {
       if !flight.cancellationPosted { flights.removeValue(forKey: url) }
@@ -239,6 +213,7 @@ final class ImageLoader {
       }
       DispatchQueue.main.async {
         flight.decoding = false
+        flight.decodeJobId = nil
         let tickets = flight.demands.compactMap { ticket, demand in
           self.key(url, demand) == key ? ticket : nil
         }
@@ -251,11 +226,16 @@ final class ImageLoader {
             }
           #endif
           if case .success(let loaded) = accepted {
+            self.failureBackoff.clear(url)
             self.remember(loaded, key)
             // Further URLs use normal HTTP freshness after decoded eviction.
             if statusError == nil, (self.delivered?.count ?? 0) < 1024 {
               self.rememberDelivery(url)
             }
+          } else if self.backoffEnabled, let err = statusError {
+            self.failureBackoff.recordFailure(
+              for: url, statusCode: (err as NSError).code, now: ProcessInfo.processInfo.systemUptime
+            )
           }
           for ticket in tickets { flight.demands.removeValue(forKey: ticket)?.done(accepted) }
         }
@@ -265,7 +245,7 @@ final class ImageLoader {
     #if DEVELOPMENT
       decodes += 1
     #endif
-    scheduler.enqueue(priority: priority, work: work)
+    flight.decodeJobId = scheduler.enqueue(priority: priority, work: work)
   }
   func cancel(_ url: URL, _ ticket: UUID) {
     dispatchPrecondition(condition: .onQueue(.main))
@@ -273,7 +253,7 @@ final class ImageLoader {
       return
     }
     if !flight.demands.isEmpty {
-      flight.task?.priority = flight.effectivePriority.taskPriority
+      flight.setEffectivePriority(flight.effectivePriority)
       return
     }
     guard !flight.cancellationPosted else { return }
@@ -282,7 +262,8 @@ final class ImageLoader {
       guard let self, let flight, self.flights[url] === flight else { return }
       flight.cancellationPosted = false
       if flight.demands.isEmpty {
-        flight.task?.cancel()
+        flight.cancelAndTakeTask()?.cancel()
+        if let jobId = flight.decodeJobId { self.scheduler.cancel(jobId) }
         self.flights.removeValue(forKey: url)
       }
     }

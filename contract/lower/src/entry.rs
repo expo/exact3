@@ -404,6 +404,47 @@ fn lower_for_port_tier(
     } else {
         None
     };
+    // Hardening fallback (`LLP 1243.002` D4): if frontend checking kept closed components
+    // unexpanded in `full_ex`, and lowering later disqualified all of them (so `selective` is
+    // `None`, e.g., due to a theme/design style refusal or a future lowering restriction),
+    // re-expand fully on demand instead of failing with `lower-uninlined-use`. This keeps
+    // `contract/types/src/closed.rs` a soft optimization rather than a hard coupling hazard.
+    let fallback_checked;
+    let fallback_ex;
+    let (checked, full_ex, used_fallback) = if selective.is_none() && !full_ex.unexpanded.is_empty()
+    {
+        let mut full = contract_syntax::expand_all(checked.file, capture.is_mapped()).0;
+        let full_types = contract_types::check_all_expanded(
+            checked.file,
+            capture.is_mapped(),
+            crate::tags::style,
+            None,
+        )
+        .map(|c| {
+            full = c.expanded;
+            c.types
+        })
+        .unwrap_or_else(|_| checked.types.clone());
+        fallback_checked = Checked {
+            file: checked.file,
+            types: full_types,
+            expanded: full,
+        };
+        let mut ex = fallback_checked.expanded.clone();
+        if !var_tokens.carried_rows().is_empty() {
+            crate::var_tokens::carry_view(&mut ex.root.view, &var_tokens);
+        }
+        if needs_chrome {
+            crate::chrome::lower_chrome(&mut ex.root.view, checked.file)?;
+        }
+        if needs_a11y {
+            crate::a11y_merge::lower_a11y_merge(&mut ex.root.view)?;
+        }
+        fallback_ex = ex;
+        (&fallback_checked, &fallback_ex, true)
+    } else {
+        (checked, full_ex, false)
+    };
     if let Some(prep) = &mut selective {
         if !var_tokens.carried_rows().is_empty() {
             crate::var_tokens::carry_view(&mut prep.expanded.root.view, &var_tokens);
@@ -443,11 +484,19 @@ fn lower_for_port_tier(
         if let Some(w) = crate::var_tokens::fallback_warning(&carried_fallbacks) {
             extra_warnings.push(w);
         }
-        let warn_checked = transformed_ex.map(|ex| Checked {
-            file: checked.file,
-            types: checked.types.clone(),
-            expanded: ex,
-        });
+        let warn_checked = if used_fallback {
+            Some(Checked {
+                file: checked.file,
+                types: checked.types.clone(),
+                expanded: full_ex.clone(),
+            })
+        } else {
+            transformed_ex.map(|ex| Checked {
+                file: checked.file,
+                types: checked.types.clone(),
+                expanded: ex,
+            })
+        };
         let warn_ref = warn_checked.as_ref().unwrap_or(checked);
         out.extend(warnings::with_text_styles(
             &cx,

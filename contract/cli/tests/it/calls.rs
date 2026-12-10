@@ -5,7 +5,8 @@
 //! Signal Clone's photo viewer) is one case of it, and keeps its tests.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::{Kernel, PropValue};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropValue;
 use exact_plan::Value;
 
 mod values;

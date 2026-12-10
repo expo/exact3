@@ -2,7 +2,8 @@
 //! edit it names is run, and shows what the refused form was for.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Kernel, PropValue};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropValue;
 use exact_plan::Value;
 
 struct NoData;

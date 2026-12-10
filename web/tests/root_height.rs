@@ -2,7 +2,6 @@ const _: &str = include_str!("../ratchets/root_height_css.toml");
 #[allow(dead_code)]
 #[path = "support/records.rs"]
 mod recorded;
-use exact_kernel::Offer;
 use exact_plan_analysis::viewport::Viewport;
 #[path = "support/core_engine.rs"]
 mod core_engine;
@@ -55,18 +54,17 @@ fn model_after(source: &str, width: f32, height: f32, press: bool) -> Value {
     if source.contains("env(safe-area-inset-bottom)") {
         let mut env = runner.kernel().env();
         env.bottom = 24.;
-        runner.kernel_mut().set_env(env).unwrap();
+        runner.kernel_mut().set_env(env);
     }
-    for root in runner.kernel().roots().to_vec() {
-        runner
-            .kernel_mut()
-            .compute_layout(root, Offer::definite(width, height))
+    let mut frames = std::collections::HashMap::new();
+    for root in runner.kernel().roots() {
+        contract::testing::compute_layout(runner.kernel(), root, width, height, &mut frames)
             .unwrap();
     }
     let mut boxes = serde_json::Map::new();
     for id in ["root", "content", "footer", "fill"] {
-        if let Some(key) = runner.kernel().find_by_test_id(id).first() {
-            let frame = runner.kernel().node_by_key(*key).unwrap().frame;
+        if let Some(&key) = runner.kernel().find_by_test_id(id).first() {
+            let frame = frames.get(&key).copied().unwrap_or_default();
             boxes.insert(
                 id.into(),
                 json!([frame.x, frame.y, frame.width, frame.height]),

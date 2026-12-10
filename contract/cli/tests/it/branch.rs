@@ -2,7 +2,7 @@
 //! on the runner (LLP 1004 D6: a construct exists at both ends).
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 use exact_plan::Value;
 use std::path::Path;
 

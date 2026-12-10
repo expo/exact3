@@ -3,10 +3,10 @@
 //! hosts do not draw is refused at compile time, by name.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::corner::{Corner, CornerShape};
-use exact_kernel::gradient::BackgroundImage;
-use exact_kernel::style::TextShadow;
-use exact_kernel::Kernel;
+use exact_kernel_style::corner::{Corner, CornerShape};
+use exact_kernel_style::gradient::BackgroundImage;
+use exact_kernel_style::style::TextShadow;
+use crate::exact_runner::Kernel;
 use exact_plan::Value;
 
 #[derive(Default)]
@@ -29,7 +29,7 @@ fn boot(src: &str) -> Runner<NoData> {
     .unwrap()
 }
 
-fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel::StyleProps {
+fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel_style::StyleProps {
     let k = r.kernel();
     k.node_by_key(k.find_by_test_id(id)[0])
         .unwrap()

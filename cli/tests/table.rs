@@ -139,6 +139,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ),
         ("exact migrate --from-exact2", &[]),
         ("exact migrate --stability-inventory", &[]),
+        ("exact feedback status", &[]),
         (
             "exact test",
             &[

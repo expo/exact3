@@ -111,10 +111,7 @@ const RETAINED: &[(&str, &[&str])] = &[
         "layout-parity-evidence",
         &[
             "kernel/style/build.rs",
-            "kernel/src",
             "kernel/tables",
-            "kernel/tests/it/browser_flex.rs",
-            "kernel/tests/it/browser_position.rs",
             "layout/api",
             "layout/block",
             "layout/columns",
@@ -134,7 +131,6 @@ const RETAINED: &[(&str, &[&str])] = &[
     ("loop-receipts", &["owners.toml"]),
     ("loop-revision-checks", &["owners.toml"]),
     ("scene-lib-tests-subset", &["apple/tool/tests/navigation/tabbed.contract"]),
-    ("scene-navigation", &["apps/caltrain"]),
     (
         "session-lib-tests-subset",
         &["apps/caltrain", "apps/web-fixture/feed", "tools/browser/launch.mjs"],

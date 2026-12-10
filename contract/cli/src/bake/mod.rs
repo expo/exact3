@@ -1,24 +1,28 @@
-//! Synchronous build-time `DataSource` baker and static `exact_core_eval` -> `exact_kernel::Kernel`
+//! Synchronous build-time `DataSource` baker and static `exact_core_eval` -> `StyleTree`
 //! projector for `contract::bake`, `contract::check`, `previews`, and `snapshot/inline`
 //! (`LLP 1230` Wave 6A).
 //!
 //! Runs directly over `exact-core-eval`, `exact-core-route`, `exact-data-seam`,
-//! `exact-plan-analysis`, `exact-plan-kernel-helpers`, and `exact-kernel` with zero
-//! `exact-runner` dependency and zero Cargo cycle with `exact-core-engine`.
+//! `exact-plan-analysis`, `exact-plan-kernel-helpers`, `exact-kernel-style`, and
+//! `exact-layout` with zero `exact-kernel` or `exact-runner` dependency.
 
 use exact_core_eval::{lower, run, run_at_depth, ResourcePart, Scope, Step, Trap};
 use exact_core_route::Routes;
 use exact_data_seam::{Answer, DataError, DataSource, Store};
-use exact_kernel::{Kernel, KernelError, ViewId};
+use exact_kernel_style::style_tree::StyleTree;
 use exact_plan::{ArmsId, Code, NodesId, Opcode, Plan, PlanError, ResourceSource, SlotsId, Value};
 use exact_plan_analysis::viewport;
 mod facts;
+pub(crate) mod layout;
 mod tree;
 use facts::{host_fact_answer, resources_reading_clock};
+pub(crate) use layout::Frame;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use tree::TreeBuilder;
+
+pub(crate) type ViewId = u32;
 
 /// A runtime/boot refusal produced during build-time baking or checking.
 #[derive(Debug)]
@@ -43,8 +47,8 @@ pub enum BakeRunError {
     Plan(PlanError),
     /// Bytecode evaluation trapped while settling initial state or derives.
     Trap(Trap),
-    /// Kernel tree application or font sizing failed.
-    Kernel(KernelError),
+    /// Style-tree application or font sizing failed.
+    Kernel(String),
     /// A resource data source returned an error while baking.
     Data {
         /// Name of the resource that failed.
@@ -90,11 +94,12 @@ impl Default for BootOptions {
     }
 }
 
-/// Settled build-time state and projected `Kernel` tree with all eight `bake_with_warnings`
-/// provenance signals (`LLP 1230` D6).
+/// Settled build-time state and projected `StyleTree` + laid-out frames with all eight
+/// `bake_with_warnings` provenance signals (`LLP 1230` D6).
 pub(crate) struct BakedSession {
     plan: Plan,
-    kernel: Kernel,
+    tree: StyleTree,
+    frames: HashMap<ViewId, Frame>,
     roots: Vec<ViewId>,
     sites: HashMap<ViewId, NodesId>,
     journal: Vec<String>,
@@ -451,10 +456,10 @@ impl BakedSession {
         mut data: D,
         options: BootOptions,
     ) -> Result<Self, BakeRunError> {
-        if plan.kernel_schema_digest != exact_kernel::SCHEMA_DIGEST {
+        if plan.kernel_schema_digest != exact_kernel_style::SCHEMA_DIGEST {
             return Err(BakeRunError::KernelSchemaMismatch {
                 plan: plan.kernel_schema_digest,
-                kernel: exact_kernel::SCHEMA_DIGEST,
+                kernel: exact_kernel_style::SCHEMA_DIGEST,
             });
         }
         if !plan.app_id.is_empty() && !data.app_id().is_empty() && plan.app_id != data.app_id() {
@@ -864,7 +869,8 @@ impl BakedSession {
         let resource_pending = eval.pending_resources.clone();
         let mut session = Self {
             plan,
-            kernel: Kernel::with_monospace(),
+            tree: StyleTree::new(),
+            frames: HashMap::new(),
             roots: Vec::new(),
             sites: HashMap::new(),
             journal: Vec::new(),
@@ -889,19 +895,16 @@ impl BakedSession {
     fn project(&mut self) -> Result<(), BakeRunError> {
         let mut builder = TreeBuilder::new(&self.plan, &self.eval);
         builder.build_roots();
-        let mut kernel = Kernel::with_monospace();
+        let mut tree = StyleTree::new();
         if (self.root_font_size - 16.0).abs() > f32::EPSILON {
-            kernel
-                .set_root_font_size(self.root_font_size)
+            tree.set_root_font_size(self.root_font_size)
                 .map_err(BakeRunError::Kernel)?;
         }
         if !builder.ops.is_empty() {
-            let root = builder.roots.first().copied().unwrap_or(1);
-            kernel
-                .apply(root, 1, &builder.ops)
-                .map_err(BakeRunError::Kernel)?;
+            tree.apply(&builder.ops).map_err(BakeRunError::Kernel)?;
         }
-        self.kernel = kernel;
+        self.tree = tree;
+        self.frames.clear();
         self.roots = builder.roots;
         self.sites = builder.sites;
         self.journal = builder.journal;
@@ -969,12 +972,34 @@ impl BakedSession {
         &self.plan
     }
 
-    pub(crate) fn kernel(&self) -> &Kernel {
-        &self.kernel
+    pub(crate) fn tree(&self) -> &StyleTree {
+        &self.tree
     }
 
-    pub(crate) fn kernel_mut(&mut self) -> &mut Kernel {
-        &mut self.kernel
+    pub(crate) fn compute_layout(
+        &mut self,
+        root: ViewId,
+        width: f32,
+        height: f32,
+    ) -> Result<(), String> {
+        layout::compute_layout(&self.tree, root, width, height, &mut self.frames)
+    }
+
+    pub(crate) fn frame(&self, id: ViewId) -> Frame {
+        self.frames.get(&id).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn preorder_ids(&self) -> Vec<ViewId> {
+        let mut out = Vec::new();
+        let mut stack: Vec<ViewId> = self.roots.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.tree.node(id) else {
+                continue;
+            };
+            out.push(id);
+            stack.extend(node.children().into_iter().rev());
+        }
+        out
     }
 
     pub(crate) fn roots(&self) -> Vec<ViewId> {
@@ -1164,7 +1189,7 @@ fn resource_deps_ready(plan: &Plan, row: &exact_plan::ResourcesRow, settled: &[b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_kernel::PropId;
+    use exact_kernel_style::PropId;
 
     struct NoData;
     impl DataSource for NoData {
@@ -1176,12 +1201,12 @@ mod tests {
     #[test]
     fn bake_projects_framed_components_slots_and_arm_local_state_without_traps() {
         let text_of = |session: &BakedSession, tid: &str| -> String {
-            let k = session.kernel();
-            let key = *k
+            let t = session.tree();
+            let id = *t
                 .find_by_test_id(tid)
                 .first()
                 .unwrap_or_else(|| panic!("missing testId {tid}"));
-            k.node_by_key(key)
+            t.node(id)
                 .unwrap()
                 .props
                 .str(PropId::Text)

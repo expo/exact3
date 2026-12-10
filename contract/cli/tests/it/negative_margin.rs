@@ -3,7 +3,7 @@
 //! before clamping by the inner min size, and the margin disappeared (the
 //! Bluesky profile header measured 44 pt tall on iOS; vendor/taffy patch 14).
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, Offer};
+use crate::exact_runner::{Kernel, Offer};
 
 struct NoData;
 impl DataSource for NoData {

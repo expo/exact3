@@ -5,7 +5,7 @@
 //! settle, and a window opened at a route launches rooted there.
 use crate::exact_runner::time::{launching_with, Launch};
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 
 struct NoData;
 impl DataSource for NoData {
@@ -32,7 +32,7 @@ fn text(r: &Runner<NoData>, id: &str) -> String {
     let key = r.kernel().find_by_test_id(id)[0];
     let node = r.kernel().node_by_key(key).unwrap();
     node.props
-        .str(exact_kernel::PropId::Text)
+        .str(exact_kernel_style::PropId::Text)
         .unwrap_or("")
         .to_string()
 }

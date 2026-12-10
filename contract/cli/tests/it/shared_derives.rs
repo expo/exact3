@@ -1,6 +1,6 @@
 use crate::exact_runner::vm::instructions;
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 use exact_plan::{Opcode, Value};
 use std::path::Path;
 
@@ -148,7 +148,7 @@ fn equivalent_sibling_derives_render_without_spending_call_depth() {
                 .node_by_key(key)
                 .unwrap()
                 .props
-                .str(exact_kernel::PropId::Text),
+                .str(exact_kernel_style::PropId::Text),
             Some("1"),
             "{id}"
         );
@@ -290,7 +290,7 @@ fn distinct_derive_dependencies_preserve_valid_call_depth() {
                 .node_by_key(key)
                 .unwrap()
                 .props
-                .str(exact_kernel::PropId::Text),
+                .str(exact_kernel_style::PropId::Text),
             Some("65")
         );
         assert!(runner.journal().all(|line| !line.contains("trapped")));

@@ -13,8 +13,6 @@ opt-level = "z"
 strip = false
 
 # Hot engine and layout crates override the size profile to opt-level = 3.
-[profile.release.package.exact-kernel]
-opt-level = 3
 [profile.release.package.exact-core]
 opt-level = 3
 [profile.release.package.exact-core-plan]

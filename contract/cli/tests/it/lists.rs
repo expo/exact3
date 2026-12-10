@@ -4,7 +4,8 @@
 //! changes.
 
 use crate::exact_runner::{DataError, DataSource, Runner, RunnerError};
-use exact_kernel::{Kernel, PropValue};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropValue;
 use exact_plan::{Items, Plan, Value};
 use std::path::Path;
 

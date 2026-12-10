@@ -20,7 +20,6 @@ browser_limit = 4
 "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_" = ["build-directory","cache:carrier"]
 "cargo test -p exact-session-verify -- --ignored hourly_" = ["cache:carrier"]
 "cargo test -p exact-apple-tool --lib --test resident_sources prebuilt -- --ignored --test-threads=1" = ["cache:apple-simulator","build:apple-catalogue","checkout"]
-"cargo test -p exact-kernel" = []
 "bun install --frozen-lockfile" = ["bun-install"]
 "bun test canvas/tests/recorder.test.mjs" = ["build-directory"]
 "sh semantics/vm-extract/check.sh" = ["build-directory"]

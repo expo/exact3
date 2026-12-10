@@ -461,7 +461,7 @@ fn empty_controls_sized_by_flex(attrs: &str, width: f32) {
             let mut runner = crate::exact_runner::Runner::boot(
                 plan,
                 NoData,
-                exact_kernel::Kernel::with_monospace(),
+                crate::exact_runner::Kernel::with_monospace(),
                 Default::default(),
                 "/",
             )
@@ -469,7 +469,7 @@ fn empty_controls_sized_by_flex(attrs: &str, width: f32) {
             let root = runner.kernel().roots()[0];
             runner
                 .kernel_mut()
-                .compute_layout(root, exact_kernel::Offer::definite(300.0, 100.0))
+                .compute_layout(root, crate::exact_runner::Offer::definite(300.0, 100.0))
                 .unwrap();
             let kernel = runner.kernel();
             let key = kernel.find_by_test_id("close")[0];
@@ -613,7 +613,7 @@ fn conditional_style_checks_preserve_computation_and_match_bindings() {
     let mut runner = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
@@ -623,9 +623,9 @@ fn conditional_style_checks_preserve_computation_and_match_bindings() {
         let key = kernel.find_by_test_id("branch")[0];
         kernel.node_by_key(key).unwrap().style.top.clone()
     };
-    assert_eq!(top(&runner), exact_kernel::Dimension::Points(20.0));
+    assert_eq!(top(&runner), exact_kernel_style::Dimension::Points(20.0));
     runner.act("toggle", vec![]).unwrap();
-    assert_eq!(top(&runner), exact_kernel::Dimension::Points(-10.0));
+    assert_eq!(top(&runner), exact_kernel_style::Dimension::Points(-10.0));
 }
 
 #[test]
@@ -647,7 +647,7 @@ fn a_platform_colour_is_a_plan_literal_never_data() {
     let mut runner = crate::exact_runner::Runner::boot(
         contract::compile(source).unwrap(),
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
@@ -657,11 +657,11 @@ fn a_platform_colour_is_a_plan_literal_never_data() {
         let key = kernel.find_by_test_id(id)[0];
         kernel.node_by_key(key).unwrap().style.text_color
     };
-    let platform = |c: exact_kernel::style::ColorValue| {
-        let exact_kernel::style::ColorValue::Platform(id) = c else {
+    let platform = |c: exact_kernel_style::style::ColorValue| {
+        let exact_kernel_style::style::ColorValue::Platform(id) = c else {
             return None;
         };
-        exact_kernel::style::roles::platform(id).and_then(|p| p.ios.clone())
+        exact_kernel_style::style::roles::platform(id).and_then(|p| p.ios.clone())
     };
     assert_eq!(
         platform(color(&runner, "chosen")).as_deref(),
@@ -709,7 +709,7 @@ fn conditional_pixel_lengths_compile_and_update() {
         let mut runner = crate::exact_runner::Runner::boot(
             contract::compile(&source).unwrap(),
             NoData,
-            exact_kernel::Kernel::with_monospace(),
+            crate::exact_runner::Kernel::with_monospace(),
             Default::default(),
             "/",
         )
@@ -718,7 +718,7 @@ fn conditional_pixel_lengths_compile_and_update() {
             let key = runner.kernel().find_by_test_id("branch")[0];
             assert_eq!(
                 runner.kernel().node_by_key(key).unwrap().style.top,
-                exact_kernel::Dimension::Points(expected)
+                exact_kernel_style::Dimension::Points(expected)
             );
             runner.act("toggle", vec![]).unwrap();
         }
@@ -752,7 +752,7 @@ fn a_bound_string_on_a_number_row_is_refused_as_its_literal_is() {
         ))
         .unwrap(),
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )

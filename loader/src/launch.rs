@@ -136,6 +136,8 @@ pub fn resolve(plan: &Plan, row: &LaunchRow, url: &str) -> Option<Request> {
         row.method.clone(),
         row.headers.clone(),
     );
+    let cacheable = (method == "GET" && body.is_empty())
+        || (method == "POST" && matches!(row.body, LaunchBody::Graphql(_)));
     Some(Request {
         capability: (),
         target,
@@ -144,6 +146,7 @@ pub fn resolve(plan: &Plan, row: &LaunchRow, url: &str) -> Option<Request> {
         headers,
         body,
         forced: false,
+        cacheable,
     })
 }
 

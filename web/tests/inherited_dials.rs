@@ -1,4 +1,4 @@
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, Plan};
 use std::path::Path;
 

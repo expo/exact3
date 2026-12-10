@@ -2,7 +2,8 @@
 //! Chromium's Return on a focused button, which the Mac host reads.
 
 use crate::exact_runner::Runner;
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 
 fn app(value: &str) -> String {
     format!(

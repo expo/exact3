@@ -3,7 +3,8 @@
 //! declarations of one name meet as a refusal, never as one shared phase.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Kernel, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::StyleId;
 use exact_plan::{Plan, Value as PlanValue};
 use std::path::PathBuf;
 
@@ -57,14 +58,6 @@ fn a_named_clock_timeline_reaches_the_row_and_keeps_an_infinite_animation() {
     assert_eq!(clock(&r, "lock").as_deref(), Some("Pending"));
     assert_eq!(clock(&r, "engine").as_deref(), Some("Pending"));
     assert_eq!(clock(&r, "alone"), None);
-    // The kernel tells the engine each node's clock before its animations.
-    let k = r.kernel();
-    let mut sync = exact_kernel::MotionSync::default();
-    for id in ["lock", "engine"] {
-        k.motion_sync_node(k.find_by_test_id(id)[0], &mut sync);
-    }
-    let clocks: Vec<_> = sync.clocks.iter().map(|(_, c)| c.as_deref()).collect();
-    assert_eq!(clocks, [Some("Pending"), Some("Pending")]);
 }
 
 #[test]

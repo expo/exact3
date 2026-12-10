@@ -292,6 +292,29 @@ class SceneState {
         }
     }
 
+    /** Clear a partially mutated scene after a decode failure before requesting a whole snapshot (`LLP 1247.000` D2). */
+    fun resetOnDecodeFailure() {
+        revision = 0L
+        generation = 0
+        roots = SceneNode.EMPTY_INTS
+        for (old in nodes.values) recycleNode(old)
+        nodes.clear()
+        imageNodesByUrl.clear()
+        editableIds.clear()
+        scrollableIds.clear()
+        scrollAncestors.clear()
+        gestureNodeIds.clear()
+        gestureAncestors.clear()
+        reorderLists.clear()
+        reorderHandles.clear()
+        dirtyVisual.clear()
+        dirtyPos.clear()
+        tier2.clear()
+        editableChanged = true
+        gesturesChanged = true
+        entriesChanged = true
+    }
+
     fun applyDelta(bytes: ByteArray) {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         revision = buf.long

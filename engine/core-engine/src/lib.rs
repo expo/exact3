@@ -45,9 +45,9 @@ pub use canonical::{CanonicalCore, CanonicalCoreOptions};
 pub mod style_snapshot;
 #[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
 pub use style_snapshot::{
-    project_static_kernel, project_static_snapshot, project_static_snapshot_at,
-    project_static_snapshot_indexed, DevStyleSnapshot, PlanIndex, SsrCollection, SsrCollectionRow,
-    SsrEvalOutcome, SsrInstanceStep, SsrNode, SsrViewId,
+    project_static_snapshot, project_static_snapshot_at, project_static_snapshot_indexed,
+    DevStyleSnapshot, PlanIndex, SsrCollection, SsrCollectionRow, SsrEvalOutcome, SsrInstanceStep,
+    SsrNode, SsrViewId,
 };
 #[cfg(all(
     feature = "development",
@@ -504,6 +504,7 @@ where
         self.kept = Some(Box::new(KeptStore {
             image,
             dirty: false,
+            conditional: alloc::collections::BTreeMap::new(),
         }));
         Ok(canonical)
     }
@@ -1152,6 +1153,7 @@ where
                 self.kept = Some(Box::new(KeptStore {
                     image: decoded,
                     dirty: false,
+                    conditional: alloc::collections::BTreeMap::new(),
                 }));
                 Ok(canonical)
             }

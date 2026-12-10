@@ -4,6 +4,7 @@
 pub mod check;
 pub mod dev;
 pub mod explain;
+pub mod feedback;
 pub mod fix;
 pub mod fmt;
 pub mod help;

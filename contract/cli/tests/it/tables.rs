@@ -3,7 +3,8 @@
 //! are props, and the compiler holds them to HTML's content model.
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, PropId, PropValue};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{PropId, PropValue};
 use std::process::Command;
 
 struct NoData;
@@ -98,7 +99,7 @@ fn the_elements_are_views_by_their_html_names() {
         assert_eq!(tag(&r, id).as_deref(), Some(name), "{id}");
         let key = r.kernel().find_by_test_id(id)[0];
         let node = r.kernel().node_by_key(key).unwrap();
-        assert_eq!(node.node_type, exact_kernel::NodeType::View, "{id}");
+        assert_eq!(node.node_type, exact_kernel_style::NodeType::View, "{id}");
     }
     assert_eq!(
         prop(&r, "name", PropId::Scope),
@@ -275,7 +276,7 @@ fn a_rows_cells_may_come_from_a_for() {
     );
     let root = r.roots()[0];
     r.kernel_mut()
-        .compute_layout(root, exact_kernel::Offer::definite(400.0, 400.0))
+        .compute_layout(root, crate::exact_runner::Offer::definite(400.0, 400.0))
         .unwrap();
     let x = |id: &str| {
         let key = r.kernel().find_by_test_id(id)[0];

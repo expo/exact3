@@ -13,6 +13,7 @@ import { acceptedEncodings, bodyDigest, COMPRESSIBLE, compressionCache, matchesE
 import { staticPublication } from './static-publication.mjs';
 
 const REGION_TEMPLATE = /^\/regions\/(?:[0-9a-f]{64}|[\w-]{43})\.js$/;
+const HASHED_ASSET = /^\/assets\/.+\.([0-9a-f]{12})(?:\.[a-z0-9]+)?$/i;
 
 const CONTENT_TYPES = {
   '.html': 'text/html',
@@ -29,6 +30,8 @@ const CONTENT_TYPES = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
   '.ttf': 'font/ttf',
   '.woff2': 'font/woff2',
@@ -40,12 +43,19 @@ export function webContentType(route) {
   return CONTENT_TYPES[extname(route).toLowerCase()] ?? 'application/octet-stream';
 }
 
-export function webCacheControl(found, body = found.body) {
+export function webCacheControl(found, body = found.body, digest = null) {
   const immutable = 'public, max-age=31536000, immutable';
   if (REGION_TEMPLATE.test(found.route)) {
     const name = found.route.slice('/regions/'.length, -'.js'.length);
     const hash = createHash('sha256').update(body).digest();
     return name === hash.toString(name.length === 64 ? 'hex' : 'base64url') ? immutable : 'no-cache';
+  }
+  const assetMatch = HASHED_ASSET.exec(found.route);
+  if (assetMatch) {
+    const actual = typeof digest === 'string' && digest.length >= 8
+      ? Buffer.from(digest.slice(0, 8), 'base64url').toString('hex')
+      : createHash('sha256').update(body).digest('hex').slice(0, 12);
+    return actual === assetMatch[1].toLowerCase() ? immutable : 'no-cache';
   }
   return found.immutable ? immutable : 'no-cache';
 }
@@ -160,7 +170,7 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
   const vary = [index && 'Accept', compressed && 'Accept-Encoding'].filter(Boolean).join(', ');
   const headers = {
     'content-type': type,
-    'cache-control': status === 200 ? webCacheControl(found, body) : 'no-store',
+    'cache-control': status === 200 ? webCacheControl(found, body, digest) : 'no-store',
     ...(status === 200 ? { etag: `"${digest}${encoding ? `-${encoding}` : ''}"` } : {}),
     ...(found.policy ? { 'content-security-policy': found.policy } : {}),
     ...(vary ? { vary } : {}),

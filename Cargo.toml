@@ -99,7 +99,6 @@ members = [
     "js/prelude",
     "js/ts-build",
     "js/value",
-    "kernel",
     "kernel/schema",
     "kernel/style",
     "location",

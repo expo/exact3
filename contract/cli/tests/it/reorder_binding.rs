@@ -1,6 +1,7 @@
 //! Arrange payloads preserve exact string keys; physical admission is Runner-owned.
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 use exact_plan::{EventKind, Value};
 
 struct Rows;

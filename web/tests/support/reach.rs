@@ -180,7 +180,7 @@ fn journey_state<D: exact_data_seam::DataSource>(r: &core_engine::TestRunner<D>)
     k.node_by_key(id)
         .unwrap()
         .props
-        .str(exact_kernel::PropId::Text)
+        .str(exact_kernel_style::PropId::Text)
         .unwrap()
         .into()
 }

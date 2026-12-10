@@ -9,6 +9,6 @@ platform = "linux"
 
 package = "exact-static-web"
 
-paths = ["web/src/grouped.rs", "web/src/lib.rs", "web/src/projection.rs", "web/src/props.rs", "web/tests/grouped-list-browser.test.mjs", "web/tests/grouped_list.rs", "contract/lower/src/grouped.rs", "contract/lower/src/grouped", "kernel/src/grouped/separator.rs", "kernel/tables/schema.json"]
+paths = ["web/src/grouped.rs", "web/src/lib.rs", "web/src/projection.rs", "web/src/props.rs", "web/tests/grouped-list-browser.test.mjs", "web/tests/grouped_list.rs", "contract/lower/src/grouped.rs", "contract/lower/src/grouped", "kernel/tables/schema.json"]
 
 reason = "Chromium compares the grouped sheet and keyed DOM changes with the compiler’s metrics and the kernel’s edge rule in both modes."

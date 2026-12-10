@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { readings } from "./browser-page.mjs";
 
-const fixture = new URL("../../kernel/tests/it/fixtures/browser_paint_order.tsv", import.meta.url);
+const fixture = new URL("./fixtures/browser_paint_order.tsv", import.meta.url);
 const rows = readFileSync(fixture, "utf8").trimEnd().split("\n").map(line => line.split("\t"));
 // Each row carries the same document and probes the replay will consume.
 function paintFamily() {

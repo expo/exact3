@@ -11,6 +11,12 @@ pub struct Loaded<E: Engine, C = ()> {
     pub faults: faults::Faults,
     now: Time,
     refused: Vec<(u64, Turn)>,
+    pruned_before: u64,
+    pruned_before_at: u64,
+    pruned_tail: Option<(u64, u64)>,
+    forgotten_merged: u64,
+    #[cfg(test)]
+    pub(crate) seed_skip_prune_refused: bool,
     turn_count: C,
 }
 impl<E: Engine> Loaded<E> {
@@ -37,8 +43,36 @@ impl<E: Engine, C> Loaded<E, C> {
             loader: Loader::new(body_ceiling),
             now: 0,
             refused: vec![],
+            pruned_before: 0,
+            pruned_before_at: 0,
+            pruned_tail: None,
+            forgotten_merged: 0,
+            #[cfg(test)]
+            seed_skip_prune_refused: false,
             turn_count,
         }
+    }
+    /// Number of currently retained loader refusal records (bounded in $O(1)$ after `forget_turns`).
+    pub fn retained_refused_len(&self) -> usize {
+        self.refused.len()
+    }
+    #[inline]
+    fn total_pruned(&self) -> u64 {
+        self.pruned_before + self.pruned_tail.map_or(0, |(_, n)| n)
+    }
+    #[inline]
+    fn pruned_at_or_before(&self, eng_idx: u64) -> u64 {
+        let mut n = if self.pruned_before != 0 && eng_idx >= self.pruned_before_at {
+            self.pruned_before
+        } else {
+            0
+        };
+        if let Some((tail_at, tail_count)) = self.pruned_tail {
+            if eng_idx >= tail_at {
+                n += tail_count;
+            }
+        }
+        n
     }
     fn pump(&mut self, already_reported: &mut usize) -> Vec<(Exchange, Verdict)> {
         self.faults.clock(self.now);
@@ -126,7 +160,7 @@ impl<E: Engine, C: CountTurns<E>> Engine for Loaded<E, C> {
         if queued != Verdict::Queued {
             let at = self.turn_count.count(&self.engine);
             let turn = Turn {
-                index: at + self.refused.len() as u64,
+                index: at + self.total_pruned() + self.refused.len() as u64,
                 cause: Cause::Deliver(exchange.info().ticket),
                 writes: vec![],
                 reads: vec![],
@@ -168,21 +202,90 @@ impl<E: Engine, C: CountTurns<E>> Engine for Loaded<E, C> {
     }
     fn turns(&self, from: u64) -> Vec<Turn> {
         // A loader refusal is a real boundary observation with no engine call.
-        let earlier = self.refusals_before(from);
-        let mut turns = self.engine.turns(from - earlier as u64);
+        let effective_from = from.max(self.forgotten_merged);
+        let earlier_total = self.refusals_before_total(effective_from);
+        let eng_from = effective_from.saturating_sub(earlier_total);
+        let mut turns = self.engine.turns(eng_from);
         for turn in &mut turns {
-            turn.index += self.refused.partition_point(|(at, _)| *at <= turn.index) as u64;
+            turn.index += self.pruned_at_or_before(turn.index)
+                + self.refused.partition_point(|(at, _)| *at <= turn.index) as u64;
         }
-        turns.extend(self.refused[earlier..].iter().map(|(_, turn)| turn.clone()));
+        // Only filter out engine turns strictly older than `effective_from` once we have a newer
+        // retained record (either a later engine turn or a retained refusal), preserving the
+        // keep-newest rule even on engines with no-op `forget_turns`.
+        let local_start = self
+            .refused
+            .partition_point(|(_, turn)| turn.index < effective_from);
+        let has_refused = local_start < self.refused.len();
+        if turns.len() > 1 || has_refused {
+            turns.retain(|t| t.index >= effective_from);
+        }
+        turns.extend(
+            self.refused[local_start..]
+                .iter()
+                .map(|(_, turn)| turn.clone()),
+        );
         turns.sort_by_key(|turn| turn.index);
         turns
     }
     fn next_turn_index(&self) -> u64 {
-        self.turn_count.count(&self.engine) + self.refused.len() as u64
+        self.turn_count.count(&self.engine) + self.total_pruned() + self.refused.len() as u64
     }
     fn forget_turns(&mut self, before: u64) {
-        let earlier = self.refusals_before(before);
-        self.engine.forget_turns(before - earlier as u64);
+        let total = self.next_turn_index();
+        if total == 0 {
+            return;
+        }
+        let earlier_before = self.refusals_before_total(before);
+        let engine_before = before.saturating_sub(earlier_before);
+        self.engine.forget_turns(engine_before);
+        #[cfg(test)]
+        if self.seed_skip_prune_refused {
+            return;
+        }
+        let eng_count = self.turn_count.count(&self.engine);
+        let oldest_eng = if eng_count > 0 {
+            engine_before.min(eng_count - 1)
+        } else {
+            0
+        };
+        if let Some((tail_at, tail_count)) = self.pruned_tail {
+            if eng_count > 0 && tail_at <= oldest_eng {
+                self.pruned_before += tail_count;
+                self.pruned_before_at = self.pruned_before_at.max(tail_at);
+                self.pruned_tail = None;
+            }
+        }
+        let keep_from = before.min(total - 1);
+        let cutoff = keep_from.saturating_sub(1);
+        let mut drop_n = 0usize;
+        let mut max_pruned_next = self.forgotten_merged;
+        for (at, turn) in &self.refused {
+            if turn.index >= cutoff {
+                break;
+            }
+            if eng_count > 0 && *at <= oldest_eng {
+                self.pruned_before += 1;
+                self.pruned_before_at = self.pruned_before_at.max(*at);
+            } else {
+                match self.pruned_tail {
+                    None => self.pruned_tail = Some((*at, 1)),
+                    Some((tail_at, tail_count)) if tail_at == *at => {
+                        self.pruned_tail = Some((tail_at, tail_count + 1));
+                    }
+                    Some(_) => break,
+                }
+            }
+            max_pruned_next = max_pruned_next.max(turn.index + 1);
+            drop_n += 1;
+        }
+        if drop_n != 0 {
+            self.refused.drain(..drop_n);
+            self.forgotten_merged = max_pruned_next;
+            if self.refused.capacity() > 8 && self.refused.len() <= 2 {
+                self.refused.shrink_to(4);
+            }
+        }
     }
 }
 
@@ -197,7 +300,7 @@ impl<E: KeptAnswers, C: CountTurns<E>> KeptAnswers for Loaded<E, C> {
 }
 
 impl<E: Engine, C> Loaded<E, C> {
-    fn refusals_before(&self, index: u64) -> usize {
-        self.refused.partition_point(|(_, turn)| turn.index < index)
+    fn refusals_before_total(&self, index: u64) -> u64 {
+        self.total_pruned() + self.refused.partition_point(|(_, turn)| turn.index < index) as u64
     }
 }

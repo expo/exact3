@@ -68,10 +68,6 @@ paths = [
     "text/engine",
     "text/tables",
     "text/balance",
-    "kernel/tests/it/fixtures",
-    "kernel/tests/it/layout_equality.rs",
-    "kernel/tests/it/layout_equality",
-    "kernel/tests/it/support/reader.rs",
     "text/engine/tests/breaks.txt",
 ]
 

@@ -1,8 +1,8 @@
 //! The corpus (LLP 1004 D6): accepted plans round-trip and keep their observed
 //! behavior; each rejected fixture is refused with exactly its diagnostic id.
 
-use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::{Dimension, Kernel, NodeType, PropId};
+use crate::exact_runner::{DataError, DataSource, Event, Kernel, Runner};
+use exact_kernel_style::{Dimension, Display, FlexDirection, NodeType, PropId, TextAlign};
 use exact_plan::{EventKind, Plan, Value};
 use std::path::Path;
 
@@ -109,17 +109,17 @@ fn dynamic_auto_keeps_the_meaning_of_its_style_row() {
     assert_eq!(node.style.width, Dimension::Auto);
     assert_eq!(
         node.style.overscroll_behavior_x,
-        exact_kernel::OverscrollBehavior::Auto
+        exact_kernel_style::OverscrollBehavior::Auto
     );
-    assert_eq!(node.style.align_self, exact_kernel::AlignSelf::Auto);
+    assert_eq!(node.style.align_self, exact_kernel_style::AlignSelf::Auto);
     assert_eq!(
         node.style.scrollbar_width,
-        exact_kernel::ScrollbarWidth::Auto
+        exact_kernel_style::ScrollbarWidth::Auto
     );
     for (value, expected) in [
-        ("none", exact_kernel::ScrollbarWidth::None),
-        ("thin", exact_kernel::ScrollbarWidth::Thin),
-        ("auto", exact_kernel::ScrollbarWidth::Auto),
+        ("none", exact_kernel_style::ScrollbarWidth::None),
+        ("thin", exact_kernel_style::ScrollbarWidth::Thin),
+        ("auto", exact_kernel_style::ScrollbarWidth::Auto),
     ] {
         r.act("choose", vec![Value::str(value)]).unwrap();
         let node = r.kernel().node_by_key(key).unwrap();
@@ -146,12 +146,12 @@ fn the_scroll_fixture_writes_a_smooth_scroll_top_from_a_press() {
             .unwrap()
             .props
             .get(PropId::ScrollTop)
-            .and_then(exact_kernel::PropValue::as_float)
+            .and_then(exact_kernel_style::PropValue::as_float)
     };
     let node = r.kernel().node_by_key(key).unwrap();
     assert_eq!(
         node.style.scroll_behavior,
-        exact_kernel::ScrollBehavior::Smooth
+        exact_kernel_style::ScrollBehavior::Smooth
     );
     assert_eq!(top(&r), Some(0.0));
     r.act("jump", vec![]).unwrap();
@@ -373,7 +373,7 @@ fn a_button_is_chromes_button_whose_rows_an_author_overrides() {
     .unwrap();
     let root = r.roots()[0];
     r.kernel_mut()
-        .compute_layout(root, exact_kernel::Offer::definite(400.0, 600.0))
+        .compute_layout(root, crate::exact_runner::Offer::definite(400.0, 600.0))
         .unwrap();
     let node = |id: &str| {
         let key = r.kernel().find_by_test_id(id)[0];
@@ -381,17 +381,15 @@ fn a_button_is_chromes_button_whose_rows_an_author_overrides() {
     };
     let save = node("save");
     assert_eq!(save.node_type, NodeType::Pressable);
-    assert_eq!(save.style.display, exact_kernel::Display::Block);
-    assert_eq!(save.style.text_align, exact_kernel::TextAlign::Center);
+    assert_eq!(save.style.display, Display::Block);
+    assert_eq!(save.style.text_align, TextAlign::Center);
     let label = r.kernel().node(save.children()[0]).unwrap();
-    assert_eq!(
-        label.frame.y - save.frame.y,
-        (40.0 - label.frame.height) / 2.0
-    );
+    let offset = label.frame.y - save.frame.y;
+    assert!((offset - (40.0 - label.frame.height) / 2.0).abs() <= 1.0 / 64.0);
     let row = node("row");
-    assert_eq!(row.style.display, exact_kernel::Display::Flex);
-    assert_eq!(row.style.flex_direction, exact_kernel::FlexDirection::Row);
-    assert_eq!(row.style.text_align, exact_kernel::TextAlign::Start);
+    assert_eq!(row.style.display, Display::Flex);
+    assert_eq!(row.style.flex_direction, FlexDirection::Row);
+    assert_eq!(row.style.text_align, TextAlign::Start);
 }
 
 #[test]
@@ -416,7 +414,7 @@ fn bubbling_focus_handlers_accept_a_focus_event_without_making_a_wrapper_focusab
     let wrapper = kernel
         .node_by_key(kernel.find_by_test_id("wrapper")[0])
         .unwrap();
-    assert_eq!(wrapper.props.get(exact_kernel::PropId::TabIndex), None);
+    assert_eq!(wrapper.props.get(PropId::TabIndex), None);
     assert_eq!(
         r.handlers_of(wrapper.id)
             .iter()
@@ -775,7 +773,7 @@ fn the_iframe_fixture_lowers_and_records_its_events() {
     assert_eq!(node.style.height, Dimension::Auto);
     let id = node.id;
     let root = r.roots()[0];
-    let viewport = exact_kernel::Offer::definite(800.0, 600.0);
+    let viewport = crate::exact_runner::Offer::definite(800.0, 600.0);
     r.kernel_mut().compute_layout(root, viewport).unwrap();
     let frame = r.kernel().node(id).unwrap().frame;
     assert_eq!((frame.width, frame.height), (800.0, 150.0));
@@ -915,7 +913,7 @@ fn content_sized_composer_grows_wraps_and_stops_at_its_maximum() {
         .id;
     let height = |r: &mut Runner<Schedule>| {
         r.kernel_mut()
-            .compute_layout(root, exact_kernel::Offer::definite(200.0, 400.0))
+            .compute_layout(root, crate::exact_runner::Offer::definite(200.0, 400.0))
             .unwrap();
         r.kernel().node(input).unwrap().frame.height
     };

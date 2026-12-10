@@ -633,29 +633,52 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
         if b == b'"' {
             if bytes[i..].starts_with(b"\"\"\"") {
                 i += 3;
+                let mut closed = false;
                 while i < bytes.len() {
-                    if bytes[i] == b'\\' && bytes[i + 1..].starts_with(b"\"\"\"") {
-                        i += 4;
+                    if bytes[i] == b'\\' {
+                        // In GraphQL block strings only an odd run of backslashes before `"""`
+                        // escapes the closing delimiter; an even run leaves `"""` unescaped.
+                        let mut bs = 0usize;
+                        while i + bs < bytes.len() && bytes[i + bs] == b'\\' {
+                            bs += 1;
+                        }
+                        if bs % 2 == 1 && bytes[i + bs..].starts_with(b"\"\"\"") {
+                            i += bs + 3;
+                            continue;
+                        }
+                        i += bs;
                         continue;
                     }
                     if bytes[i..].starts_with(b"\"\"\"") {
                         i += 3;
+                        closed = true;
                         break;
                     }
                     i += 1;
                 }
+                if !closed {
+                    return false;
+                }
             } else {
                 i += 1;
+                let mut closed = false;
                 while i < bytes.len() {
-                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        if i + 1 >= bytes.len() {
+                            return false;
+                        }
                         i += 2;
                         continue;
                     }
                     if bytes[i] == b'"' {
                         i += 1;
+                        closed = true;
                         break;
                     }
                     i += 1;
+                }
+                if !closed {
+                    return false;
                 }
             }
             continue;

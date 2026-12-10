@@ -3,7 +3,8 @@
 //! kept a keyword that follows `color`, never an RGB baked at compile time.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::{BorderStyle, Color, ColorValue, Kernel, StyleId, StyleMask, StyleProps};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{BorderStyle, Color, ColorValue, StyleId, StyleMask, StyleProps};
 use exact_plan::Value;
 
 #[derive(Default)]
@@ -408,15 +409,15 @@ fn a_computed_shorthand_list_is_refused_naming_the_longhands() {
         ]
         .map(|c| format!("{c:?}")),
         [
-            format!("{:?}", exact_kernel::Dimension::Points(16.0)),
-            format!("{:?}", exact_kernel::Dimension::Points(8.0)),
-            format!("{:?}", exact_kernel::Dimension::Points(0.0)),
-            format!("{:?}", exact_kernel::Dimension::Points(0.0)),
+            format!("{:?}", exact_kernel_style::Dimension::Points(16.0)),
+            format!("{:?}", exact_kernel_style::Dimension::Points(8.0)),
+            format!("{:?}", exact_kernel_style::Dimension::Points(0.0)),
+            format!("{:?}", exact_kernel_style::Dimension::Points(0.0)),
         ]
     );
     let pad = style_of(&r, "pad");
-    assert_eq!(pad.padding_top, exact_kernel::Dimension::Points(16.0));
-    assert_eq!(pad.padding_left, exact_kernel::Dimension::Points(0.0));
+    assert_eq!(pad.padding_top, exact_kernel_style::Dimension::Points(16.0));
+    assert_eq!(pad.padding_left, exact_kernel_style::Dimension::Points(0.0));
     assert_eq!(style_of(&r, "arm").border_widths(), [16.0, 0.0, 16.0, 0.0]);
     // One computed value, a calc, a literal list or a literal arm: compiled.
     let r = boot(
@@ -431,11 +432,11 @@ fn a_computed_shorthand_list_is_refused_naming_the_longhands() {
         format!("{:?}", arm.padding_top),
         format!("{:?}", one.padding_top)
     );
-    assert_eq!(arm.padding_left, exact_kernel::Dimension::Points(0.0));
+    assert_eq!(arm.padding_left, exact_kernel_style::Dimension::Points(0.0));
     assert!(style_of(&r, "calc").mask.has(StyleId::PaddingLeft));
     assert_eq!(
         style_of(&r, "num").padding_left,
-        exact_kernel::Dimension::Points(16.0)
+        exact_kernel_style::Dimension::Points(16.0)
     );
 }
 
@@ -487,7 +488,7 @@ fn a_bound_zero_is_a_length_and_a_bound_list_is_refused_by_every_row() {
         assert!(!p.mask.has(row), "{row:?} is unset with the rest");
     }
     let radius = style_of(&r, "r");
-    for row in exact_kernel::style::sides::FAMILIES[8] {
+    for row in exact_kernel_style::style::sides::FAMILIES[8] {
         assert!(!radius.mask.has(row), "{row:?} is unset with the rest");
     }
     let journal: Vec<_> = r.journal().collect();
@@ -538,9 +539,9 @@ fn a_longhand_list_is_not_split_and_keywords_ignore_case() {
         "{journal:?}"
     );
     let auto = style_of(&r, "auto");
-    assert_eq!(auto.margin_left, exact_kernel::Dimension::Auto);
-    assert_eq!(auto.margin_right, exact_kernel::Dimension::Auto);
-    assert_eq!(auto.margin_top, exact_kernel::Dimension::Points(0.0));
+    assert_eq!(auto.margin_left, exact_kernel_style::Dimension::Auto);
+    assert_eq!(auto.margin_right, exact_kernel_style::Dimension::Auto);
+    assert_eq!(auto.margin_top, exact_kernel_style::Dimension::Points(0.0));
     for literal in ["10px / 20px", "10px/20px"] {
         let e = contract::compile(&format!(
             "component A\n  view\n    box border-radius=\"{literal}\"\n"
@@ -571,7 +572,7 @@ fn a_choice_of_corner_lists_sets_each_corner() {
         ]
         .map(|d| format!("{d:?}"))
     };
-    let p = |n: f32| format!("{:?}", exact_kernel::Dimension::Points(n));
+    let p = |n: f32| format!("{:?}", exact_kernel_style::Dimension::Points(n));
     assert_eq!(corners("b1"), [p(12.0), p(12.0), p(2.0), p(2.0)]);
     assert_eq!(corners("b2"), [p(2.0), p(2.0), p(2.0), p(2.0)]);
     assert_eq!(corners("b3"), [p(2.0), p(2.0), p(12.0), p(12.0)]);

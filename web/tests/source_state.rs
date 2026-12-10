@@ -67,7 +67,7 @@ fn boot(source: &str) -> CoreEngine {
                 font: 17.,
             },
             platform: Box::new(Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();
@@ -254,8 +254,8 @@ fn seeded_item_resource_comparison_refuses_identity_and_lifetime_defects() {
     for (name, from, to) in [
         (
             "late reply reaches returned row",
-            "if(entry.status!=='Pending')return entry.status;",
-            "if(entry.status!=='Pending'&&entry.status!=='Cancelled')return entry.status;",
+            "if(entry.status==='Pending'&&!wanted.includes(entry)){book.delete(entry.capability);",
+            "if(entry.status==='Pending'&&!wanted.includes(entry)){",
         ),
         (
             "shared request",
@@ -573,7 +573,7 @@ fn dialog_commands_release_only_after_the_runner_accepts() {
                 .node_by_key(key)
                 .unwrap()
                 .props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_kernel_style::PropId::Text)
                 .unwrap()
                 .to_string(),
         );

@@ -745,7 +745,7 @@ fn root_chrome(row: &Value, frame: &Value) -> Result<()> {
 #[ignore = "reads navigation bars and content frames in both simulator publications"]
 fn auto_chrome_matches_at_each_tab_root() -> Result<()> {
     let source = source_with(
-        include_str!("../../../scene/tests/navigation/auto_tab_roots.contract"),
+        include_str!("navigation/auto_tab_roots.contract"),
         "auto-tab-roots",
         "",
         false,

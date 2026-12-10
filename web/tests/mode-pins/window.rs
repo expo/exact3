@@ -525,7 +525,7 @@ component App
             "caret" => resolved_color(
                 &mut engine,
                 "reader",
-                exact_kernel::StyleId::CaretColor,
+                exact_kernel_style::StyleId::CaretColor,
                 None,
             )
             .unwrap(),

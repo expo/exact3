@@ -4,7 +4,8 @@
 //! route, where no host would read it.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 use exact_plan::Value;
 
 struct NoData;

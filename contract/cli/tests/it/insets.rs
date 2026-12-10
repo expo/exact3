@@ -4,7 +4,8 @@
 //! sets move the content (LLP 1001 §2, LLP 1006 §2).
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Dimension, Edge, Env, Kernel, Offer, PropId};
+use crate::exact_runner::{Kernel, Offer};
+use exact_kernel_style::{Dimension, Edge, Env, PropId};
 use exact_plan::Value;
 use std::path::Path;
 

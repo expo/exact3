@@ -41,24 +41,13 @@ pub const EXGL_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.sw
 #[cfg(not(exact_core_no_std))]
 pub const EXGL_KOTLIN: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.kt"));
 
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-pub mod access;
 #[cfg(test)]
 #[path = "apply_work_tests.rs"]
 mod apply_work;
 #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
 mod entry_index;
-#[cfg(all(
-    feature = "kernel",
-    not(exact_core_no_std),
-    not(exact_scene_colours),
-    not(exact_canvas_images)
-))]
-mod paint;
 mod producer;
 mod read;
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-mod receipts;
 pub mod reorder_payload;
 pub use reorder_payload::{
     parse_reorder_drop_payload, ReorderDropPayload, REORDER_DROP_MAX_PAYLOAD_BYTES,
@@ -66,27 +55,13 @@ pub use reorder_payload::{
 mod sides;
 mod snapshot;
 pub mod text;
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-mod walk;
 pub use exact_schema::DialogAction;
 pub use producer::Producer;
 pub use snapshot::Snapshot;
-#[cfg(all(feature = "kernel", not(exact_core_no_std), debug_assertions))]
-#[doc(hidden)]
-pub use walk::InputSeed;
-#[cfg(all(feature = "kernel", not(exact_core_no_std), exact_native))]
-pub use walk::{read_dialog_popover, InputFlags};
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-pub use walk::{walk, Access, Facts};
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-use walk::{walk_into, Sink};
 
-#[cfg(any(exact_core_no_std, not(feature = "kernel")))]
 #[path = "walk_stub.rs"]
 pub(crate) mod walk;
-#[cfg(any(exact_core_no_std, not(feature = "kernel")))]
 pub use walk::Facts;
-#[cfg(any(exact_core_no_std, not(feature = "kernel")))]
 use walk::Sink;
 
 include!("revision.rs");
@@ -131,49 +106,10 @@ mod presented_stack;
 #[cfg(exact_native)]
 pub use presented_stack::PresentedStack;
 
-#[cfg(all(
-    feature = "kernel",
-    not(exact_core_no_std),
-    exact_scene_colours,
-    not(exact_canvas_images)
-))]
-#[path = "paint.rs"]
-mod native_paint;
-#[cfg(all(feature = "kernel", not(exact_core_no_std), exact_scene_colours))]
-#[path = "role_paint.rs"]
-mod paint;
-
 #[cfg(all(exact_canvas_images, not(exact_typography)))]
 compile_error!("exact_canvas_images requires exact_typography");
 #[cfg(all(exact_canvas_images, exact_typography))]
 include!(concat!(env!("OUT_DIR"), "/scene-images-typography.rs"));
-#[cfg(all(feature = "kernel", not(exact_core_no_std), exact_canvas_images))]
-mod image;
-#[cfg(all(feature = "kernel", not(exact_core_no_std), exact_canvas_images))]
-mod native_paint {
-    include!(concat!(env!("OUT_DIR"), "/paint-images.rs"));
-}
-#[cfg(all(
-    feature = "kernel",
-    not(exact_core_no_std),
-    exact_canvas_images,
-    not(exact_scene_colours)
-))]
-mod paint {
-    pub(crate) use super::native_paint::order;
-    pub(crate) fn record<S: crate::walk::Sink>(
-        kernel: &exact_kernel::Kernel,
-        node: &exact_kernel::NodeRef<'_>,
-        sink: &mut S,
-        colour: bool,
-    ) -> crate::Refusal {
-        super::native_paint::record(kernel, node, sink, colour)?;
-        super::image::record(node, sink)
-    }
-}
-
-#[cfg(all(feature = "kernel", not(exact_core_no_std), any(exact_apple_canvas, test)))]
-pub mod canvas_colour;
 
 mod record_layout;
 #[doc(hidden)]

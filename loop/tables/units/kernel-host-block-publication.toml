@@ -1,6 +1,0 @@
-check = "cargo test -p exact-kernel --lib layout::size_cache::row_edit_tests::button_findings::an_invalid_host_block_answer_leaves_the_page_publication_intact -- --ignored --exact"
-
-gate = false
-package = "exact-kernel"
-paths = ["kernel"]
-awaited = { reason = "The page frame changes before a host block can refuse layout.", until = "The page and its host blocks publish their layout atomically.", diagnostic = "page frame after the refused block" }

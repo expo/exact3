@@ -49,16 +49,26 @@ struct Waiter<C> {
     capability: C,
 }
 
-struct WireGroup<C> {
+pub(crate) enum GroupPhase {
+    InFlight,
+    Ready {
+        reply: Reply,
+        at: Time,
+        remembered: bool,
+    },
+}
+
+pub(crate) struct WireGroup<C> {
     wire_id: u64,
     wire_exchange: Exchange,
     key: CanonicalKey,
     request: Request,
     revalidating: Option<Stored>,
     waiters: Vec<Waiter<C>>,
-    background_swr: bool,
-    answer: Option<(Reply, Time)>,
-    remembered: bool,
+    pub(crate) background_swr: bool,
+    shareable: bool,
+    caller_conditional: bool,
+    pub(crate) phase: GroupPhase,
     invalidates: bool,
     from_cache: bool,
 }
@@ -70,10 +80,10 @@ pub(crate) struct State<C> {
     bound: usize,
     cache_cap: usize,
     closed: bool,
-    groups: BTreeMap<u64, WireGroup<C>>,
-    wire_index: Option<Box<BTreeMap<CanonicalKey, u64>>>,
+    pub(crate) groups: BTreeMap<u64, WireGroup<C>>,
+    pub(crate) wire_index: Option<Box<BTreeMap<CanonicalKey, u64>>>,
     cache: Option<Box<Cache>>,
-    ready: VecDeque<u64>,
+    pub(crate) ready: VecDeque<u64>,
     #[cfg(test)]
     pub(crate) seed: Option<Seed>,
     #[cfg(test)]
@@ -152,7 +162,7 @@ impl<C> State<C> {
         let Some(group) = self.groups.get_mut(&x.id) else {
             return x.life.borrow().verdict;
         };
-        if group.answer.is_some() {
+        if !matches!(group.phase, GroupPhase::InFlight) {
             return Verdict::Consumed;
         }
         let key_to_unindex = group.key.clone();
@@ -174,6 +184,7 @@ impl<C> State<C> {
         }
 
         group.invalidates = matches!(&reply, Reply::Response { status, .. } if (200..400).contains(status))
+            && !group.shareable
             && !matches!(
                 group.request.method.as_str(),
                 "GET" | "HEAD" | "OPTIONS" | "TRACE"
@@ -197,9 +208,15 @@ impl<C> State<C> {
                 };
             }
         }
-        group.answer = Some((reply, now));
+        group.phase = GroupPhase::Ready {
+            reply,
+            at: now,
+            remembered: false,
+        };
         self.remove_index_if_owner(&key_to_unindex, wire_id);
         self.ready.push_back(x.id);
+        #[cfg(any(debug_assertions, test))]
+        self.assert_invariants();
         Verdict::Queued
     }
 
@@ -226,10 +243,87 @@ impl<C> State<C> {
             cache.clear();
         }
         self.ready.clear();
+        #[cfg(any(debug_assertions, test))]
+        self.assert_invariants();
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    pub(crate) fn assert_invariants(&self) {
+        #[cfg(test)]
+        if self.seed.is_some() {
+            return;
+        }
+        // 1. Every wire_index entry maps to an existing InFlight group with matching key.
+        if let Some(index) = self.wire_index.as_deref() {
+            for (key, &wire_id) in index {
+                let g = self
+                    .groups
+                    .get(&wire_id)
+                    .expect("wire_index references missing group");
+                assert_eq!(&g.key, key, "wire_index key disagrees with group key");
+                assert!(
+                    matches!(g.phase, GroupPhase::InFlight),
+                    "wire_index references non-InFlight group"
+                );
+                assert!(
+                    !g.from_cache,
+                    "from_cache group must never occupy wire_index"
+                );
+            }
+        }
+        // 2. Every ready entry present in groups is Ready, and ready has no duplicate ids.
+        for (idx, &id) in self.ready.iter().enumerate() {
+            assert!(
+                !self.ready.iter().skip(idx + 1).any(|&other| other == id),
+                "duplicate id {id} in ready queue"
+            );
+            if let Some(g) = self.groups.get(&id) {
+                assert!(
+                    matches!(g.phase, GroupPhase::Ready { .. }),
+                    "ready queue references non-Ready group {id}"
+                );
+            }
+        }
+        // 3. Per-group internal invariants.
+        for (&map_id, g) in &self.groups {
+            assert_eq!(g.wire_id, map_id, "group wire_id disagrees with map key");
+            if g.from_cache {
+                assert!(
+                    matches!(
+                        g.phase,
+                        GroupPhase::Ready {
+                            remembered: true,
+                            ..
+                        }
+                    ),
+                    "from_cache group must be Ready and remembered"
+                );
+            }
+            if matches!(g.phase, GroupPhase::InFlight) && !g.background_swr {
+                assert!(
+                    !g.waiters.is_empty(),
+                    "InFlight non-SWR group must have at least one waiter"
+                );
+                for w in &g.waiters {
+                    assert!(
+                        w.exchange.live(),
+                        "InFlight group contains non-live waiter exchange"
+                    );
+                }
+            }
+        }
     }
 
     fn remember(&mut self, group: &WireGroup<C>) {
-        let stored = group.remembered;
+        let GroupPhase::Ready {
+            reply,
+            at,
+            remembered,
+        } = &group.phase
+        else {
+            return;
+        };
+        let stored = *remembered;
         #[cfg(test)]
         let stored = stored && self.seed != Some(Seed::RememberStored);
         if stored {
@@ -237,21 +331,26 @@ impl<C> State<C> {
         }
         let request = &group.request;
         if group.invalidates {
-            let resp_headers = match &group.answer {
-                Some((Reply::Response { headers, .. }, _)) => headers.as_slice(),
+            let resp_headers = match reply {
+                Reply::Response { headers, .. } => headers.as_slice(),
                 _ => &[],
             };
             if let Some(cache) = self.cache.as_mut() {
                 cache.invalidate_related(&request.url, resp_headers);
             }
         }
-        let Some((reply @ Reply::Response { .. }, at)) = &group.answer else {
+        let Reply::Response { status, .. } = reply else {
             return;
         };
-        let get = request.method == "GET";
+        // A caller-conditional `304` with no loader `revalidating` entry has no body to store
+        // and must never evict an existing cached `200` under the same `CanonicalKey` (LLP 1240.004 D1).
+        if *status == 304 && group.caller_conditional {
+            return;
+        }
+        let store_ok = group.shareable;
         #[cfg(test)]
-        let get = get || self.seed == Some(Seed::StorePatch);
-        if !get {
+        let store_ok = store_ok || self.seed == Some(Seed::StorePatch);
+        if !store_ok {
             return;
         }
         #[cfg(test)]
@@ -263,8 +362,16 @@ impl<C> State<C> {
         );
         #[cfg(not(test))]
         let (allow_non_2xx, ignore_age, allow_vary_star, unbounded) = (false, false, false, false);
+        #[cfg(test)]
+        let store_key = if self.seed == Some(Seed::StorePatch) && !group.shareable {
+            CanonicalKey::new("GET", &group.key.url, &group.key.headers, &[], true)
+        } else {
+            group.key.clone()
+        };
+        #[cfg(not(test))]
+        let store_key = group.key.clone();
         self.cache_mut().store(
-            group.key.clone(),
+            store_key,
             reply,
             *at,
             allow_non_2xx,
@@ -358,10 +465,19 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                     while let Some(id) = next {
                         if let Some(g) = self.groups.get(&id) {
                             let exchange = g.wire_exchange.clone();
-                            if !g.remembered {
+                            let needs_remember = matches!(
+                                g.phase,
+                                GroupPhase::Ready {
+                                    remembered: false,
+                                    ..
+                                }
+                            );
+                            if needs_remember {
                                 let mut group = self.groups.remove(&id).unwrap();
                                 self.remember(&group);
-                                group.remembered = true;
+                                if let GroupPhase::Ready { remembered, .. } = &mut group.phase {
+                                    *remembered = true;
+                                }
                                 self.groups.insert(id, group);
                             }
                             held.push(id);
@@ -374,7 +490,10 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                     self.remove_index_if_owner(&g.key, id);
                     #[cfg(test)]
                     if self.seed == Some(Seed::StoreOnlyDelivered) {
-                        let reply = g.answer.as_ref().unwrap().0.clone();
+                        let GroupPhase::Ready { reply, .. } = &g.phase else {
+                            unreachable!("ready group must be in Ready phase");
+                        };
+                        let reply = reply.clone();
                         let mut primary = Verdict::Accepted;
                         let mut any_delivered = false;
                         for (idx, w) in g.waiters.iter().enumerate() {
@@ -395,7 +514,9 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                         continue;
                     }
                     self.remember(&g);
-                    let (reply, _) = g.answer.unwrap();
+                    let GroupPhase::Ready { reply, .. } = g.phase else {
+                        unreachable!("ready group must be in Ready phase");
+                    };
                     g.wire_exchange.life.borrow_mut().verdict = Verdict::Consumed;
                     if g.waiters.is_empty() {
                         verdicts.push((g.wire_exchange, Verdict::Accepted));
@@ -443,13 +564,27 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                     headers: w.headers,
                     body: w.body,
                     forced: w.forced,
+                    cacheable: w.cacheable,
                 };
-                let key = CanonicalKey::new(&request.url, &request.headers);
+                // Strictly restrict cacheable/coalesceable requests to empty-body GET or
+                // engine-verified read-only GraphQL POST (LLP 1240.004 D1).
+                let is_shareable = (request.method == "GET" && request.body.is_empty())
+                    || (request.cacheable && request.method == "POST");
+                let caller_conditional = request.headers.iter().any(|(k, _)| {
+                    k.eq_ignore_ascii_case("if-none-match")
+                        || k.eq_ignore_ascii_case("if-modified-since")
+                });
+                let key = CanonicalKey::new(
+                    &request.method,
+                    &request.url,
+                    &request.headers,
+                    &request.body,
+                    is_shareable && request.method == "POST",
+                );
                 let forced = request.forced;
                 #[cfg(test)]
                 let forced = forced && self.seed != Some(Seed::IgnoreForced);
 
-                let is_shareable_get = request.method == "GET" && request.body.is_empty();
                 #[cfg(test)]
                 let coalescing_enabled = self.seed != Some(Seed::NoCoalesce);
                 #[cfg(not(test))]
@@ -459,9 +594,9 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                 #[cfg(not(test))]
                 let force_joins_seed = false;
 
-                // 1. Check in-memory RFC 9111 cache for non-forced GETs.
+                // 1. Check in-memory RFC 9111 cache for non-forced, non-caller-conditional shareable requests.
                 let mut revalidating = None;
-                if is_shareable_get && !forced {
+                if is_shareable && !forced && !caller_conditional {
                     #[cfg(test)]
                     let (serve_stale, ignore_mr) = (
                         self.seed == Some(Seed::ServeStale),
@@ -490,8 +625,13 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         capability: w.capability,
                                     }],
                                     background_swr: false,
-                                    answer: Some((reply, at)),
-                                    remembered: true,
+                                    shareable: true,
+                                    caller_conditional: false,
+                                    phase: GroupPhase::Ready {
+                                        reply,
+                                        at,
+                                        remembered: true,
+                                    },
                                     invalidates: false,
                                     from_cache: true,
                                 },
@@ -515,8 +655,13 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         capability: w.capability,
                                     }],
                                     background_swr: false,
-                                    answer: Some((reply, at)),
-                                    remembered: true,
+                                    shareable: true,
+                                    caller_conditional: false,
+                                    phase: GroupPhase::Ready {
+                                        reply,
+                                        at,
+                                        remembered: true,
+                                    },
                                     invalidates: false,
                                     from_cache: true,
                                 },
@@ -527,7 +672,9 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                 .as_ref()
                                 .and_then(|idx| idx.get(&key).copied())
                                 .is_some_and(|wid| {
-                                    self.groups.get(&wid).is_some_and(|g| g.answer.is_none())
+                                    self.groups
+                                        .get(&wid)
+                                        .is_some_and(|g| matches!(g.phase, GroupPhase::InFlight))
                                 });
                             if !already_in_flight {
                                 self.next_swr += 1;
@@ -549,8 +696,9 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         revalidating: Some(stored),
                                         waiters: Vec::new(),
                                         background_swr: true,
-                                        answer: None,
-                                        remembered: false,
+                                        shareable: true,
+                                        caller_conditional: false,
+                                        phase: GroupPhase::InFlight,
                                         invalidates: false,
                                         from_cache: false,
                                     },
@@ -566,8 +714,12 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                     }
                 }
 
-                // 2. Coalesce eligible GETs onto the newest active WireGroup for `CanonicalKey`.
-                if is_shareable_get && coalescing_enabled && (!forced || force_joins_seed) {
+                // 2. Coalesce eligible non-caller-conditional shareable requests onto the newest active WireGroup.
+                if is_shareable
+                    && !caller_conditional
+                    && coalescing_enabled
+                    && (!forced || force_joins_seed)
+                {
                     if let Some(wire_id) = self
                         .wire_index
                         .as_ref()
@@ -576,7 +728,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                         let can_join = self
                             .groups
                             .get(&wire_id)
-                            .is_some_and(|g| g.answer.is_none());
+                            .is_some_and(|g| matches!(g.phase, GroupPhase::InFlight));
                         if can_join {
                             let (_, waiter_x) = self.new_exchange(info);
                             let group = self.groups.get_mut(&wire_id).unwrap();
@@ -595,7 +747,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                 if let Some(stored) = &revalidating {
                     cache::attach_validators(&mut outbound.headers, stored);
                 }
-                if is_shareable_get && coalescing_enabled {
+                if is_shareable && !caller_conditional && coalescing_enabled {
                     self.wire_index
                         .get_or_insert_with(|| Box::new(BTreeMap::new()))
                         .insert(key.clone(), id);
@@ -613,8 +765,9 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                             capability: w.capability,
                         }],
                         background_swr: false,
-                        answer: None,
-                        remembered: false,
+                        shareable: is_shareable,
+                        caller_conditional,
+                        phase: GroupPhase::InFlight,
                         invalidates: false,
                         from_cache: false,
                     },
@@ -626,6 +779,8 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
             *already_reported = held.len();
             self.ready.extend(held);
         }
+        #[cfg(any(debug_assertions, test))]
+        self.assert_invariants();
         verdicts
     }
 }

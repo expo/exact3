@@ -1,6 +1,6 @@
 use super::{corpus, engine, Outcome};
 
-const INPUT: &str = include_str!("../../../../kernel/tests/it/fixtures/browser_paint_order.tsv");
+const INPUT: &str = include_str!("../../fixtures/browser_paint_order.tsv");
 const CONTROLS: &str = include_str!("../../paint-controls.tsv");
 
 #[test]

@@ -22,9 +22,32 @@ fn build(app: &Path, out: &Path) -> exact_op::Envelope {
         fragment: None,
     })
 }
+fn published_asset(out: &Path, stem: &str, ext: &str) -> PathBuf {
+    let dir = out.join("assets");
+    let prefix = format!("{stem}.");
+    let suffix = format!(".{ext}");
+    let mut matches: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with(&prefix)
+                    && n.ends_with(&suffix)
+                    && n.len() == prefix.len() + 12 + suffix.len()
+            })
+        })
+        .collect();
+    assert_eq!(
+        matches.len(),
+        1,
+        "expected 1 content-hashed {stem}.<12hex>.{ext} in {}",
+        dir.display()
+    );
+    matches.pop().unwrap()
+}
 fn identical(app: &Path, out: &Path) -> bool {
     std::fs::read(app.join("assets/picture.svg")).unwrap()
-        == std::fs::read(out.join("assets/picture.svg")).unwrap()
+        == std::fs::read(published_asset(out, "picture", "svg")).unwrap()
 }
 #[test]
 fn local_assets_keep_their_bytes_and_build_identity() {
@@ -32,8 +55,9 @@ fn local_assets_keep_their_bytes_and_build_identity() {
     let out = dir.path().join("first");
     let first = build(dir.path(), &out);
     assert_eq!(first.exit_code, 0, "{:?}", first.findings);
+    let first_asset = published_asset(&out, "picture", "svg");
     assert!(identical(dir.path(), &out));
-    std::fs::write(out.join("assets/picture.svg"), b"wrong published bytes").unwrap();
+    std::fs::write(&first_asset, b"wrong published bytes").unwrap();
     assert!(
         !identical(dir.path(), &out),
         "a changed asset must fail the same closure check"
@@ -45,6 +69,12 @@ fn local_assets_keep_their_bytes_and_build_identity() {
     let out = dir.path().join("second");
     let second = build(dir.path(), &out);
     assert_eq!(second.exit_code, 0);
+    let second_asset = published_asset(&out, "picture", "svg");
+    assert_ne!(
+        first_asset.file_name(),
+        second_asset.file_name(),
+        "changing asset bytes must rotate its content-hashed filename"
+    );
     assert!(identical(dir.path(), &out));
     assert_ne!(
         first.receipt.input["inputs_sha256"],
@@ -91,6 +121,11 @@ fn local_asset_urls_reach_the_published_file_from_nested_routes() {
     let out = dir.path().join("site");
     let built = build(dir.path(), &out);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let published = published_asset(&out, "picture", "svg");
+    let expected_url = format!(
+        "/assets/{}",
+        published.file_name().unwrap().to_str().unwrap()
+    );
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     let reaches_file = |html: &str| {
         let src = html
@@ -105,11 +140,11 @@ fn local_asset_urls_reach_the_published_file_from_nested_routes() {
             .join(src)
             .unwrap()
             .path()
-            == "/assets/picture.svg"
+            == expected_url
     };
     assert!(
         reaches_file(&html),
-        "nested route must request the published asset"
+        "nested route must request the published asset {expected_url}"
     );
     let template = if let Some(regions) = built.result.get("regions") {
         let path = regions["templates"]["home"]
@@ -120,10 +155,10 @@ fn local_asset_urls_reach_the_published_file_from_nested_routes() {
         html.clone()
     };
     assert!(
-        template.contains("src:\"/assets/picture.svg\""),
-        "live templates use the same publication address"
+        template.contains(&format!("src:\"{expected_url}\"")),
+        "live templates use the same publication address {expected_url}"
     );
-    let seed = html.replace("/assets/picture.svg", "assets/picture.svg");
+    let seed = html.replace(&expected_url, expected_url.trim_start_matches('/'));
     assert!(
         !reaches_file(&seed),
         "a relative-asset seed must fail the same URL check"

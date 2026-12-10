@@ -11,37 +11,26 @@ fn delta_header(revision: u64, base: u64, whole: u32) -> Header {
 
 #[test]
 fn receipt_publication_refuses_removal_of_an_entry_node_or_outlet() {
-    use exact_kernel::{Kernel, NodeType, Offer, Op, PropId};
-
-    for (remove, delta_publication) in [(2, false), (5, true)] {
-        let mut kernel = Kernel::with_monospace();
-        kernel
-            .apply(
-                0,
-                0,
-                &[
-                    Op::CreateView { id: 1, node_type: NodeType::View },
-                    Op::CreateView { id: 2, node_type: NodeType::View },
-                    Op::CreateView { id: 5, node_type: NodeType::View },
-                    Op::SetProp { id: 2, prop: PropId::NavigationBack, value: "back".into() },
-                    Op::SetProp { id: 5, prop: PropId::NavigationKey, value: "7".into() },
-                    Op::SetChildren { id: 1, children: vec![2] },
-                    Op::SetChildren { id: 2, children: vec![5] },
-                    Op::AttachRoot { id: 1 },
-                ],
-            )
-            .unwrap();
-        kernel.compute_layout(1, Offer::definite(200., 300.)).unwrap();
+    for (remove, delta_publication) in [(2u32, false), (5u32, true)] {
+        let mut base_tables = Tables {
+            roots: vec![1],
+            items: vec![
+                node_item(1, 1, 0.0, 0, vec![2]),
+                node_item(2, 1, 0.0, 0, vec![5]),
+                node_item(5, 1, 0.0, 0, vec![]),
+            ],
+            ..Tables::default()
+        };
         let mut producer = Producer::new(7, 2).unwrap();
         if delta_publication {
-            let initial = producer.publish(&kernel, &Facts::default()).unwrap().unwrap();
+            let initial = producer.walked(base_tables.clone()).unwrap().unwrap();
             producer.acknowledge(&Acknowledgement::new(7, initial.header.revision, 2)).unwrap();
         }
-        let visits = [(7, "/visit".into())];
-        let published = producer
-            .publish(&kernel, &Facts { visits: &visits, routes_changed: true, ..Facts::default() })
-            .unwrap()
-            .unwrap();
+        base_tables
+            .sides
+            .entries
+            .insert(7, (Entry::new(7, 5, 2, 0, 0, 0, 0, 0), "/visit".into()));
+        let published = producer.walked(base_tables).unwrap().unwrap();
         assert_eq!(published.header.whole == 0, delta_publication);
         let base = producer.snapshot();
         let entry = base.entries()[0].0;

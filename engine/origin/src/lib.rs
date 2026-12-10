@@ -1228,6 +1228,7 @@ impl Engine for Collecting {
             headers: work.headers,
             body: work.body,
             forced: work.forced,
+            cacheable: work.cacheable,
         })
         .chain(self.take_source_work().map(|work| Work {
             capability: Capability::Source(work.capability),
@@ -1237,6 +1238,7 @@ impl Engine for Collecting {
             headers: work.headers,
             body: work.body,
             forced: work.forced,
+            cacheable: work.cacheable,
         }))
         .collect()
     }

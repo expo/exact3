@@ -242,10 +242,10 @@ fn range_step_base_agrees_with_the_runner() {
         "range-base-rebuilt",
         &source.replace("amount = 2", "amount = 4"),
     );
-    let props = exact_kernel::PropList::new();
-    let range = exact_kernel::Range {
+    let props = exact_kernel_style::PropList::new();
+    let range = exact_kernel_style::Range {
         step: Some(3.0),
-        ..exact_kernel::Range::of(&props)
+        ..exact_kernel_style::Range::of(&props)
     };
     assert_eq!([range.sanitize(2.0), range.sanitize(4.0)], [3.0, 3.0]);
     if let Some(dest) = std::env::var_os("EXACT_NATIVE_CONTROLS") {

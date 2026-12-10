@@ -7,7 +7,7 @@ use super::{
     timetable::{Caltrain, DAY_START_MS, STATIONS},
 };
 use exact_data_seam::{DataError, DataSource};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{Plan, Value};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, time::Instant};
 
