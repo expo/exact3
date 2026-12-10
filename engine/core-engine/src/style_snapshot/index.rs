@@ -7,8 +7,8 @@
 use exact_core_eval::Step;
 use exact_plan::bytecode::instructions;
 use exact_plan::{
-    ArmsId, Code, ComponentUsesId, NodesId, Opcode, Plan, RegionKind, RegionsId, SlotsId, Stdlib,
-    Value,
+    ArmsId, Code, ComponentSlotsId, ComponentUsesId, NodesId, Opcode, Plan, RegionKind, RegionsId,
+    SlotsId, Stdlib, Value,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,6 +20,7 @@ pub(super) enum ChildItem {
     Node(NodesId),
     Region(RegionsId),
     Use(ComponentUsesId),
+    Slot(ComponentSlotsId),
 }
 
 /// Recognized `immutable_list_derive.find(a => a.<field> == <key>)` fast-path descriptor.
@@ -94,6 +95,16 @@ impl PlanIndex {
             if let Some(p) = u.parent {
                 by_parent[p.0 as usize].push(item);
             } else if let Some(a) = u.arm {
+                by_arm[a.0 as usize].push(item);
+            } else {
+                root_items.push(item);
+            }
+        }
+        for (i, sl) in plan.component_slots.iter().enumerate() {
+            let item = (sl.order, ChildItem::Slot(ComponentSlotsId(i as u32)));
+            if let Some(p) = sl.parent {
+                by_parent[p.0 as usize].push(item);
+            } else if let Some(a) = sl.arm {
                 by_arm[a.0 as usize].push(item);
             } else {
                 root_items.push(item);

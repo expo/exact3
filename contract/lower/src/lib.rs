@@ -407,6 +407,20 @@ fn lower_with_sites(
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let ex = selective.map_or(full_ex, |p| &p.expanded);
     let root = &ex.root;
+    let projected_types = selective
+        .and_then(|_| {
+            crate::components_frames::maybe_project_root_types(
+                &full_ex.root,
+                &types.components[0],
+                root,
+            )
+        })
+        .map(|root_ct| {
+            let mut projected = types.clone();
+            projected.components[0] = root_ct;
+            projected
+        });
+    let types = projected_types.as_ref().unwrap_or(types);
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);
     let shared: Vec<Expr> = file
         .fns
@@ -552,17 +566,7 @@ fn lower_body<'a>(
     (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
 ) -> Result<(), Vec<LowerError>> {
     let root = &ex.root;
-    let aligned_root_types = compiled
-        .is_some()
-        .then(|| {
-            crate::components_frames::maybe_project_root_types(
-                &full_ex.root,
-                &types.components[0],
-                root,
-            )
-        })
-        .flatten();
-    let root_types = aligned_root_types.as_ref().unwrap_or(&types.components[0]);
+    let root_types = &types.components[0];
     l.declare_fonts(file, asset_root)?;
     l.declare_sounds(file, asset_root)?;
     // Bound before any style is parsed, the profiles first: an entry may be

@@ -117,6 +117,7 @@ grow = [
   [455, "Add Slice B framed Web ES component factories (curried action props, hoisted slot thunks, per-instance component-local state in route_instances.rs, O(N) DAG-visited binding traversal), explicit CompileSession overlay migration, and file-cap extractions (LLP 1243.002 D3, 1243.003 D1)."],
   [20, "Fix searchParam/routeQ/routeWinKey query truncation on embedded ? and =, preserve caret on controlled single-line inputs with selectable-type guard, close auth BroadcastChannel on pagehide, and guard motion-runtime m_in null pointer (LLP 1245 Wave 2)."],
   [6928, "Add single-session transactional route splitting, cold-dormant wake and high-priority defer preload, route-scoped field-level data pruning, CSS shorthand collapsing and class hoisting with ActivationCache replay, scalar-leaf binding elision, in-place fresh patching, intrinsic local image dimensions, route-scoped early control admission, per-route static proving, and type-aware URL input analysis."],
+  [11, "Assert apps/shop Slice B admits all 6 repeated components (BackIcon, ErrorState, Price$a11y, ProductCard, Skeleton, Spinner) with framed action props (LLP 1243.002 D4)."],
 ]
 
 [[piece]]
@@ -486,6 +487,7 @@ grow = [
   [9, "Support Tier-2 single-line white-space:nowrap + overflow-x:hidden + text-overflow:ellipsis truncation in engine/core-layout/src/inline.rs."],
   [21, "Pass tree callbacks from DevStyleSnapshot into exact_plan_kernel_helpers::head so exact-plan-kernel-helpers drops its exact-kernel dependency."],
   [4, "Allow empty [patch.crates-io] in engine/carrier/src/build.rs after retiring vendor/taffy."],
+  [72, "Support component_slots (ChildItem::Slot) and caller-frame restoration in DevStyleSnapshot/PlanIndex so SSR and dev snapshots handle Slice B framed slot components natively (LLP 1243.002 D2)."],
 ]
 
 [[piece]]

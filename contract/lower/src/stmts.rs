@@ -80,7 +80,8 @@ impl Lowerer<'_> {
             Stmt::Assign { target, expr, span } => {
                 let have = expr::compile(self, asm, expr, scope, locals)?;
                 if let Some(Ok(si)) = self.slot_names.get(target.as_str()).copied() {
-                    if let Some(want) = self.types.components[0].slots.get(si) {
+                    let active_ci = self.components.active_component;
+                    if let Some(want) = self.types.components[active_ci].slots.get(si) {
                         crate::tagged_enums::coerce_id(asm, &have, want);
                     }
                 }

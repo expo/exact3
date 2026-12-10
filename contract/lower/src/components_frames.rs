@@ -13,14 +13,17 @@ use contract_types::{ComponentTypes, Ty};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Tags allowed inside a Slice-B framed component body.
+/// Note: `scroll` is excluded because `scroll_bounds::check` inspects the caller's enclosing
+/// layout (`parent_stacks`, `parent_bounded_column`), so a `scroll`-bearing component must stay
+/// inline to match inline expansion (`scroll-root-under-row`).
 const FRAMED_BODY_TAGS: &[&str] = &[
-    "view", "column", "row", "text", "image", "hr", "progress", "button", "link", "input",
-    "scroll", "svg", "g", "path", "circle", "rect", "line", "polyline", "polygon",
+    "view", "column", "row", "text", "image", "hr", "progress", "button", "link", "input", "svg",
+    "g", "path", "circle", "rect", "line", "polyline", "polygon",
 ];
 
 /// Root tags allowed for a Slice-B framed component.
 const FRAMED_ROOTS: &[&str] = &[
-    "view", "column", "row", "text", "svg", "progress", "button", "link", "scroll",
+    "view", "column", "row", "text", "svg", "progress", "button", "link",
 ];
 
 const SVG_INNER_TAGS: &[&str] = &["g", "path", "circle", "rect", "line", "polyline", "polygon"];
@@ -90,6 +93,14 @@ pub(crate) fn framed_candidate(
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return false;
     }
+    // If a component has local actions, inline expansion captures every value prop in the
+    // lifted root action's call expression (evaluated at dispatch), so a prop that is never
+    // read by the component body would still be evaluated on tap if the caller passed a
+    // trapping expression (`handler-capture-evaluated-at-dispatch`). Keep components with
+    // unread value props alongside local actions inline so dispatch-time trap parity holds.
+    if !c.actions.is_empty() && !all_value_props_read(c, ct) {
+        return false;
+    }
     // View root check (single element, optionally wrapped in `Node::WithStyle`).
     let Some(root_tag) = root_element_tag(&c.view) else {
         return false;
@@ -101,10 +112,18 @@ pub(crate) fn framed_candidate(
 
     let view_ok = Node::walk(&c.view).all(|n| match n {
         Node::Element { tag, attrs, .. } => {
-            if matches!(tag.as_str(), "button" | "link" | "input" | "scroll") {
+            if matches!(tag.as_str(), "button" | "link" | "input") {
                 saw_framed_feature = true;
             }
-            FRAMED_BODY_TAGS.contains(&tag.as_str())
+            // Native buttons (`appearance="auto"`) check ancestor `button_context` (e.g.
+            // `popover`, `dialog`, `form`), which differs across call sites
+            // (`native-button-under-popover-child`). Keep native-button components inline.
+            let native_button = tag == "button"
+                && attrs
+                    .iter()
+                    .any(|a| a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto"));
+            !native_button
+                && FRAMED_BODY_TAGS.contains(&tag.as_str())
                 && (in_svg || !SVG_INNER_TAGS.contains(&tag.as_str()))
                 && (!in_svg || tag == "svg" || SVG_INNER_TAGS.contains(&tag.as_str()))
                 && attrs.iter().all(|a| {
@@ -127,6 +146,10 @@ pub(crate) fn framed_candidate(
             saw_framed_feature = true;
             true
         }
+        // Build-time SVG vector baking (`exact-vector`) requires constant geometry and branch
+        // selection; keep `<svg>` components with conditional children inlined so literal call
+        // arguments fold before vector lowering.
+        Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg => false,
         Node::MatchArms { .. }
         | Node::Empty(_)
         | Node::Section { .. }
@@ -166,6 +189,32 @@ fn stmts_pure_local(stmts: &[Stmt]) -> bool {
     })
 }
 
+/// Whether every non-action prop of `c` is actually read somewhere in `c`'s states, derives,
+/// actions, or view.
+fn all_value_props_read(c: &Component, ct: &ComponentTypes) -> bool {
+    let mut names = BTreeSet::new();
+    extra_framed_reads(c, &mut names);
+    for d in &c.derives {
+        collect_expr_idents(&d.expr, &mut names);
+    }
+    for n in Node::walk(&c.view) {
+        if let Node::Element { positional, .. } = n {
+            for e in positional {
+                collect_expr_idents(e, &mut names);
+            }
+        } else {
+            for e in n.exprs() {
+                collect_expr_idents(e, &mut names);
+            }
+        }
+    }
+    c.props
+        .iter()
+        .zip(&ct.props)
+        .filter(|(_, ty)| !matches!(ty, Ty::Action(_)))
+        .all(|(p, _)| names.contains(p.name.as_str()))
+}
+
 /// Whether `c` has any `Node::Children` slot yield site.
 pub(crate) fn has_children_slot(c: &Component) -> bool {
     Node::walk(&c.view).any(|n| matches!(n, Node::Children { .. }))
@@ -182,12 +231,13 @@ pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
     out
 }
 
-/// Filter `keep` to a valid acyclic DAG of depth <= 16 where every nested `Node::Use` inside
-/// a kept component targets another component in `keep`.
-/// Any component whose body uses a non-kept component is either dropped from `keep` (if it
-/// cannot compile without inlining that child) or—actually, since `expand_selective_sites`
-/// only retains `Node::Use` in the root and leaves `c.view` untouched, any `Node::Use` inside
-/// a kept component MUST target another kept component!
+/// Filter `keep` to a valid acyclic DAG of depth <= 16.
+///
+/// A kept component may reference either:
+/// - another component in `keep` (compiled as a nested `component_use`), or
+/// - a stateless, pure-display, slot-free component NOT in `keep` (e.g., a conditional `<svg>`
+///   icon like `Icon`), which `expand_selective_sites` selectively inlines into the kept
+///   component's body before lowering.
 pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet<String>) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
@@ -195,7 +245,26 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
         .skip(1)
         .map(|c| (c.name.as_str(), c))
         .collect();
-    // 1. Fixpoint: drop any component whose body contains a `Node::Use` not in `keep`.
+    let inlineable_pure_child = |name: &str| -> bool {
+        let Some(&c) = by_name.get(name) else {
+            return false;
+        };
+        c.states.is_empty()
+            && c.actions.is_empty()
+            && c.resources.is_empty()
+            && c.mutations.is_empty()
+            && c.tasks.is_empty()
+            && c.sequences.is_empty()
+            && c.tools.is_empty()
+            && c.provides.is_empty()
+            && c.injects.is_empty()
+            && c.params.list.is_empty()
+            && c.anatomy.is_empty()
+            && direct_use_targets(c).is_empty()
+            && !has_children_slot(c)
+    };
+    // 1. Fixpoint: drop any component whose body contains a `Node::Use` that is neither in `keep`
+    //    nor a self-contained stateless helper safe to inline into the def body.
     loop {
         let mut drop_list = Vec::new();
         for name in keep.iter() {
@@ -205,7 +274,7 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
             };
             if direct_use_targets(c)
                 .into_iter()
-                .any(|target| !keep.contains(target))
+                .any(|target| !keep.contains(target) && !inlineable_pure_child(target))
             {
                 drop_list.push(name.clone());
             }
@@ -417,6 +486,12 @@ pub(crate) fn reachable_component_use_counts<'a>(
 /// Project `full_root`'s checked [`ComponentTypes`] onto selectively-expanded `root` by
 /// declaration name when removing lifted states/derives/actions of Slice-B framed components
 /// shifts positional indices in `ex.root`.
+///
+/// Lifted names carry a sequential `#N` suffix assigned during expansion; because retaining
+/// compiled-once `Node::Use` sites skips incrementing that counter for compiled uses, an
+/// inlined sibling later in the tree may receive a lower `#M` than in `full_root`. Fall back
+/// from exact name lookup to `(span, base_name)` so lifted declarations keep their checked
+/// types across counter shifts.
 pub(crate) fn maybe_project_root_types(
     full_root: &Component,
     full_types: &ComponentTypes,
@@ -428,11 +503,20 @@ pub(crate) fn maybe_project_root_types(
     {
         return None;
     }
+    fn base_name(name: &str) -> &str {
+        name.split('#').next().unwrap_or(name)
+    }
     let slot_by_name: BTreeMap<&str, &Ty> = full_root
         .states
         .iter()
         .zip(&full_types.slots)
         .map(|(s, t)| (s.name.as_str(), t))
+        .collect();
+    let slot_by_span: BTreeMap<(contract_syntax::Span, &str), &Ty> = full_root
+        .states
+        .iter()
+        .zip(&full_types.slots)
+        .map(|(s, t)| ((s.span, base_name(&s.name)), t))
         .collect();
     let derive_by_name: BTreeMap<&str, &Ty> = full_root
         .derives
@@ -440,11 +524,23 @@ pub(crate) fn maybe_project_root_types(
         .zip(&full_types.derives)
         .map(|(d, t)| (d.name.as_str(), t))
         .collect();
+    let derive_by_span: BTreeMap<(contract_syntax::Span, &str), &Ty> = full_root
+        .derives
+        .iter()
+        .zip(&full_types.derives)
+        .map(|(d, t)| ((d.span, base_name(&d.name)), t))
+        .collect();
     let action_by_name: BTreeMap<&str, &Vec<Ty>> = full_root
         .actions
         .iter()
         .zip(&full_types.actions)
         .map(|(a, ts)| (a.name.as_str(), ts))
+        .collect();
+    let action_by_span: BTreeMap<(contract_syntax::Span, &str), &Vec<Ty>> = full_root
+        .actions
+        .iter()
+        .zip(&full_types.actions)
+        .map(|(a, ts)| ((a.span, base_name(&a.name)), ts))
         .collect();
     let mut projected = full_types.clone();
     projected.slots = root
@@ -453,6 +549,7 @@ pub(crate) fn maybe_project_root_types(
         .map(|s| {
             slot_by_name
                 .get(s.name.as_str())
+                .or_else(|| slot_by_span.get(&(s.span, base_name(&s.name))))
                 .copied()
                 .cloned()
                 .unwrap_or(Ty::Unknown)
@@ -464,6 +561,7 @@ pub(crate) fn maybe_project_root_types(
         .map(|d| {
             derive_by_name
                 .get(d.name.as_str())
+                .or_else(|| derive_by_span.get(&(d.span, base_name(&d.name))))
                 .copied()
                 .cloned()
                 .unwrap_or(Ty::Unknown)
@@ -475,10 +573,139 @@ pub(crate) fn maybe_project_root_types(
         .map(|a| {
             action_by_name
                 .get(a.name.as_str())
+                .or_else(|| action_by_span.get(&(a.span, base_name(&a.name))))
                 .copied()
                 .cloned()
                 .unwrap_or_default()
         })
         .collect();
     Some(projected)
+}
+
+/// Whether `value` on a `PropSyntax::Symbol` prop (`image(src)` / `tipImage`) is guaranteed
+/// to stay non-literal even after inlining (e.g., `card.image` from a shape prop), so
+/// `symbols::roles` never rewrites it to a literal role alias (`"symbol:gear"` -> `"symbol:settings"`).
+pub(crate) fn is_non_literal_symbol_expr(
+    value: &Expr,
+    props: &BTreeMap<&str, &Ty>,
+    derives: &BTreeMap<&str, &Expr>,
+) -> bool {
+    match value {
+        // Record field read (e.g. `card.image`) or indexed read on a prop/local is never a
+        // literal `Expr::Str` or constant `Expr::Template` after substitution.
+        Expr::Member(base, _, _) => {
+            matches!(base.as_ref(), Expr::Ident(name, _) if props.contains_key(name.as_str()) && !derives.contains_key(name.as_str()))
+        }
+        _ => false,
+    }
+}
+
+/// Whether every prop/derive referenced by a `StyleSyntax::Sides` attribute (`border-radius=radius`,
+/// `padding=pad`) is strictly `Ty::Number` (no string/template multi-value splitting possible).
+pub(crate) fn is_numeric_only_sides_expr(
+    value: &Expr,
+    props: &BTreeMap<&str, &Ty>,
+    read_names: &BTreeSet<&str>,
+) -> bool {
+    let no_strings = !value
+        .walk()
+        .any(|e| matches!(e, Expr::Str(..) | Expr::Template(..)));
+    no_strings
+        && !read_names.is_empty()
+        && read_names
+            .iter()
+            .all(|name| props.get(name).is_some_and(|ty| **ty == Ty::Number))
+}
+
+pub(crate) fn style_results(value: &Expr) -> impl Iterator<Item = &Expr> {
+    let mut pending = vec![value];
+    std::iter::from_fn(move || {
+        while let Some(value) = pending.pop() {
+            match value {
+                Expr::Ternary(_, yes, no, _)
+                | Expr::Match {
+                    some: yes,
+                    none: no,
+                    ..
+                } => {
+                    pending.push(no);
+                    pending.push(yes);
+                }
+                Expr::Let { body, .. } => pending.push(body),
+                _ => return Some(value),
+            }
+        }
+        None
+    })
+}
+
+pub(crate) fn style_prop_reads<'a>(
+    value: &'a Expr,
+    derives: &BTreeMap<&str, &'a Expr>,
+) -> BTreeSet<&'a str> {
+    let mut names = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        for result in style_results(value) {
+            for operand in result.walk() {
+                let Expr::Ident(name, _) = operand else {
+                    continue;
+                };
+                if let Some(&derive) = derives.get(name.as_str()) {
+                    if seen.insert(name.as_str()) {
+                        pending.push(derive);
+                    }
+                } else {
+                    names.insert(name.as_str());
+                }
+            }
+        }
+    }
+    names
+}
+
+pub(crate) fn bundled_family(
+    file: &contract_syntax::File,
+    family_tokens: &BTreeMap<String, Vec<String>>,
+    attrs: &[Attr],
+) -> bool {
+    let class = if attrs.iter().any(|attr| attr.name == "font-family") {
+        None
+    } else {
+        let style = |name: &str| {
+            file.styles
+                .iter()
+                .rfind(|style| style.name == name)
+                .map(|style| style.attrs.as_slice())
+        };
+        match crate::class::rows(attrs, &style, &[]) {
+            Ok(class) => class,
+            Err(_) => return true,
+        }
+    };
+    let attrs = class.as_ref().map_or(attrs, |(_, rows)| rows.as_slice());
+    if attrs
+        .iter()
+        .find(|attr| attr.name == "font-family")
+        .is_some_and(|family| !crate::Lowerer::literal_family_arms(&family.value))
+    {
+        return true;
+    }
+    crate::fonts::font_uses(
+        attrs,
+        |name| {
+            family_tokens
+                .get(name.trim())
+                .cloned()
+                .map(|stacks| (exact_forma::Kind::Family, stacks))
+        },
+        |name| {
+            file.fonts
+                .iter()
+                .any(|font| font.name.eq_ignore_ascii_case(name))
+                .then_some(())
+        },
+    )
+    .map_or(true, |fonts| !fonts.is_empty())
 }

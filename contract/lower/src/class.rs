@@ -363,7 +363,19 @@ impl Lowerer<'_> {
                     || tag == "canvas"
                     || self.may_hold_absolute(children)
             }
-            Node::Use { .. } | Node::Children { .. } => true,
+            Node::Use { name, children, .. } => {
+                // If this use targets a compiled def, inspect its actual lowered body + slot fill
+                // instead of conservatively assuming it contains an absolutely positioned element;
+                // matches inline expansion on clipping parents (`LLP 1074` T1).
+                let def_holds = self
+                    .components
+                    .defs
+                    .iter()
+                    .find(|((n, _), _)| n == name)
+                    .is_none_or(|(_, def)| self.may_hold_absolute(&def.component.view));
+                def_holds || self.may_hold_absolute(children)
+            }
+            Node::Children { .. } => true,
             node => node
                 .child_lists()
                 .into_iter()

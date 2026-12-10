@@ -129,7 +129,7 @@ pub(crate) fn compile_in(
             false,
             profile,
             false,
-            contract_lower::ComponentTier::Defs,
+            contract_lower::ComponentTier::Frames,
         ),
         Some(&mut warnings),
     )

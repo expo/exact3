@@ -111,7 +111,7 @@ fn compile_path_lowered(
             if inline {
                 ComponentTier::Inline
             } else {
-                ComponentTier::Defs
+                ComponentTier::Frames
             },
         );
         compile_loaded_lowered_with_holes(
@@ -207,14 +207,12 @@ pub(crate) fn compile_publication_in(
     let mut own = Vec::new();
     let collect = warned.is_some().then_some(&mut own);
     let compiled = loaded.and_then(|(file, sources)| {
-        // Web publications execute compiled-once framed components directly via top-level ES
-        // component factories (`LLP 1243.002` D3); non-web targets stay on `ComponentTier::Defs`
-        // until every target runtime adopts `FRAMES_FORMAT_DIGEST`.
-        let tier = if target == Some("web") && !port {
-            ComponentTier::Frames
-        } else {
-            ComponentTier::Defs
-        };
+        // All shipping targets (`CoreEngine` on Apple/Android/Desktop and `exact-static-web`)
+        // execute Format-6 `FRAMES_FORMAT_DIGEST` framed components natively (`LLP 1243.002` D2/D3).
+        // Collection-port builds still keep components inline inside `CollectionPlan` (via
+        // `origin.is_some()`), while ordinary apps on the ported path use the same `Frames` tier
+        // as `compile_path_mapped`.
+        let tier = ComponentTier::Frames;
         let options = (capture, true, contract_lower::Profile::Web, port, tier);
         compile_loaded_lowered(cx, path, &root, file, sources, options, collect)
     });
@@ -236,7 +234,7 @@ pub(crate) fn compile_loaded(
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
-    let target = (capture, surfaces, profile, false, ComponentTier::Defs);
+    let target = (capture, surfaces, profile, false, ComponentTier::Frames);
     compile_loaded_lowered(&mut cx, path, app_root, file, sources, target, warned).map(ordinary)
 }
 
@@ -522,7 +520,7 @@ pub(crate) fn compile_file_once(
         file,
         (asset_root, None),
         strings,
-        (capture, profile, false, ComponentTier::Defs),
+        (capture, profile, false, ComponentTier::Frames),
         warned,
         None,
     )
