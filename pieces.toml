@@ -297,6 +297,7 @@ grow = [
   [169, "Derive resident plan flags in Rust at boot via exact_session_plan_flags and add unsigned dev-sim host packing (LLP 1242 D2)."],
   [263, "Add isolated exact_core_dynamic dev-device host build, unconditional URLSession transport, and pack-dev-device (LLP 1242 D2.2)."],
   [1, "Enable accessibility and accessibility_hidden in dev-device dynamic-core host (LLP 1242)."],
+  [84, "Route openKept/takeKept through URLCarrier in ExactTransport, export and alias captured-carrier kept entries, and verify EXLS SHA-256 plan digest prefix in Swift (LLP 1240.002 D3-D4)."],
 ]
 
 [[piece]]
