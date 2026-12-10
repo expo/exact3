@@ -7,25 +7,31 @@
 use crate::blob::PostcardBlobProvider;
 use chrono::{Datelike, Offset, TimeZone as ChronoTzTrait, Timelike};
 use chrono_tz::Tz;
-use fixed_decimal::{Decimal, FloatPrecision, SignedRoundingMode, UnsignedRoundingMode};
+use fixed_decimal::{Decimal, FloatPrecision, Sign, SignedRoundingMode, UnsignedRoundingMode};
 use icu_calendar::Date;
 use icu_casemap::CaseMapper;
 use icu_datetime::fieldsets::enums::CompositeFieldSet;
 use icu_datetime::fieldsets::{self, YMD};
 use icu_datetime::input::{DateTime, Time, ZonedDateTime};
 use icu_datetime::DateTimeFormatter;
-use icu_decimal::options::{DecimalFormatterOptions, GroupingStrategy};
+use icu_decimal::options::{
+    CompactDecimalFormatterOptions, DecimalFormatterOptions, GroupingStrategy,
+};
 use icu_decimal::{CompactDecimalFormatter, DecimalFormatter};
 use icu_experimental::dimension::currency::formatter::CurrencyFormatter;
 use icu_experimental::dimension::currency::options::CurrencyFormatterOptions;
 use icu_experimental::dimension::currency::CurrencyType;
-use icu_experimental::dimension::percent::formatter::PercentFormatter;
+use icu_experimental::dimension::percent::formatter::{
+    PercentFormatter, PercentFormatterPreferences,
+};
+use icu_experimental::dimension::provider::percent::DecimalPercentV1;
 use icu_experimental::relativetime::options::Numeric as RtNumeric;
 use icu_experimental::relativetime::{RelativeTimeFormatter, RelativeTimeFormatterOptions};
 use icu_list::options::{ListFormatterOptions, ListLength};
 use icu_list::ListFormatter;
 use icu_locale_core::Locale;
 use icu_plurals::{PluralCategory, PluralRules};
+use icu_provider::prelude::*;
 use icu_time::zone::{IanaParser, UtcOffset};
 use std::collections::HashMap;
 use writeable::Writeable;
@@ -38,6 +44,12 @@ pub enum NumberStyle {
         code: String,
         display: CurrencyDisplay,
     },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NumberNotation {
+    #[default]
+    Standard,
     CompactShort,
     CompactLong,
 }
@@ -52,6 +64,7 @@ pub enum CurrencyDisplay {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NumberOptions {
     pub style: NumberStyle,
+    pub notation: NumberNotation,
     pub use_grouping: bool,
     pub min_fraction_digits: Option<u8>,
     pub max_fraction_digits: Option<u8>,
@@ -61,6 +74,7 @@ impl Default for NumberOptions {
     fn default() -> Self {
         Self {
             style: NumberStyle::Decimal,
+            notation: NumberNotation::Standard,
             use_grouping: true,
             min_fraction_digits: None,
             max_fraction_digits: None,
@@ -150,7 +164,12 @@ enum CachedNumberFmt {
     Decimal(DecimalFormatter),
     Compact(CompactDecimalFormatter),
     Percent(PercentFormatter<DecimalFormatter>),
+    CompactPercent {
+        compact: CompactDecimalFormatter,
+        essential: DataPayload<DecimalPercentV1>,
+    },
     Currency(CurrencyFormatter<DecimalFormatter>),
+    CompactCurrency(CurrencyFormatter<CompactDecimalFormatter>),
 }
 
 /// One unchanged cross-platform ECMA-402 catalogue reading a `.postcard` blob.
@@ -198,6 +217,16 @@ impl IntlCatalogue {
         &self.provider
     }
 
+    /// Validate `locale_tag` and `options` and warm the cached number formatter.
+    pub fn validate_number_options(
+        &mut self,
+        locale_tag: &str,
+        options: &NumberOptions,
+    ) -> Result<(), String> {
+        self.ensure_number_formatter(locale_tag, options)?;
+        Ok(())
+    }
+
     pub fn format_number(
         &mut self,
         locale_tag: &str,
@@ -213,6 +242,36 @@ impl IntlCatalogue {
                 "∞".into()
             });
         }
+        let key = self.ensure_number_formatter(locale_tag, options)?;
+        let scale_pow10 = if matches!(options.style, NumberStyle::Percent) {
+            2
+        } else {
+            0
+        };
+        let (min_frac, max_frac) = resolved_fraction_digits(options);
+        let dec = f64_to_decimal_scaled(value, scale_pow10, min_frac, max_frac)?;
+        let fmt = self.numbers.get(&key).expect("just inserted");
+        Ok(match fmt {
+            CachedNumberFmt::Decimal(f) => f.format_to_string(&dec),
+            CachedNumberFmt::Compact(f) => f.format_to_string(&dec),
+            CachedNumberFmt::Percent(f) => f.format(&dec).write_to_string().into_owned(),
+            CachedNumberFmt::CompactPercent { compact, essential } => {
+                format_compact_percent(compact, essential.get(), &dec)
+            }
+            CachedNumberFmt::Currency(f) => {
+                f.format_fixed_decimal(&dec).write_to_string().into_owned()
+            }
+            CachedNumberFmt::CompactCurrency(f) => {
+                f.format_fixed_decimal(&dec).write_to_string().into_owned()
+            }
+        })
+    }
+
+    fn ensure_number_formatter(
+        &mut self,
+        locale_tag: &str,
+        options: &NumberOptions,
+    ) -> Result<(String, NumberOptions), String> {
         let key = (locale_tag.to_string(), options.clone());
         if !self.numbers.contains_key(&key) {
             let locale = parse_locale(locale_tag)?;
@@ -220,20 +279,7 @@ impl IntlCatalogue {
             self.numbers.insert(key.clone(), built);
             self.formatter_builds += 1;
         }
-        let dec = f64_to_decimal(
-            value,
-            options.min_fraction_digits,
-            options.max_fraction_digits,
-        )?;
-        let fmt = self.numbers.get(&key).expect("just inserted");
-        Ok(match fmt {
-            CachedNumberFmt::Decimal(f) => f.format_to_string(&dec),
-            CachedNumberFmt::Compact(f) => f.format_to_string(&dec),
-            CachedNumberFmt::Percent(f) => f.format(&dec).write_to_string().into_owned(),
-            CachedNumberFmt::Currency(f) => {
-                f.format_fixed_decimal(&dec).write_to_string().into_owned()
-            }
-        })
+        Ok(key)
     }
 
     fn build_number_formatter(
@@ -247,8 +293,12 @@ impl IntlCatalogue {
         } else {
             GroupingStrategy::Never
         });
-        match &options.style {
-            NumberStyle::Decimal => {
+        let mut compact_opts = CompactDecimalFormatterOptions::default();
+        if !options.use_grouping {
+            compact_opts.grouping_strategy = Some(GroupingStrategy::Never);
+        }
+        match (&options.style, options.notation) {
+            (NumberStyle::Decimal, NumberNotation::Standard) => {
                 let f = DecimalFormatter::try_new_with_buffer_provider(
                     &self.provider,
                     locale.into(),
@@ -257,34 +307,70 @@ impl IntlCatalogue {
                 .map_err(|e| format!("DecimalFormatter({locale}): {e}"))?;
                 Ok(CachedNumberFmt::Decimal(f))
             }
-            NumberStyle::CompactShort => {
+            (NumberStyle::Decimal, NumberNotation::CompactShort) => {
                 let f = CompactDecimalFormatter::try_new_short_with_buffer_provider(
                     &self.provider,
                     locale.into(),
-                    Default::default(),
+                    compact_opts,
                 )
                 .map_err(|e| format!("CompactDecimalFormatter short({locale}): {e}"))?;
                 Ok(CachedNumberFmt::Compact(f))
             }
-            NumberStyle::CompactLong => {
+            (NumberStyle::Decimal, NumberNotation::CompactLong) => {
                 let f = CompactDecimalFormatter::try_new_long_with_buffer_provider(
                     &self.provider,
                     locale.into(),
-                    Default::default(),
+                    compact_opts,
                 )
                 .map_err(|e| format!("CompactDecimalFormatter long({locale}): {e}"))?;
                 Ok(CachedNumberFmt::Compact(f))
             }
-            NumberStyle::Percent => {
-                let f = PercentFormatter::try_new_with_buffer_provider(
+            (NumberStyle::Percent, NumberNotation::Standard) => {
+                let dec_fmt = DecimalFormatter::try_new_with_buffer_provider(
                     &self.provider,
                     locale.into(),
+                    dec_opts,
+                )
+                .map_err(|e| format!("DecimalFormatter({locale}): {e}"))?;
+                let f = PercentFormatter::try_new_with_decimal_formatter_unstable(
+                    &self.provider.as_deserializing(),
+                    locale.into(),
+                    dec_fmt,
                     Default::default(),
                 )
                 .map_err(|e| format!("PercentFormatter({locale}): {e}"))?;
                 Ok(CachedNumberFmt::Percent(f))
             }
-            NumberStyle::Currency { code, display } => {
+            (NumberStyle::Percent, NumberNotation::CompactShort | NumberNotation::CompactLong) => {
+                let compact = match options.notation {
+                    NumberNotation::CompactLong => {
+                        CompactDecimalFormatter::try_new_long_with_buffer_provider(
+                            &self.provider,
+                            locale.into(),
+                            compact_opts,
+                        )
+                    }
+                    _ => CompactDecimalFormatter::try_new_short_with_buffer_provider(
+                        &self.provider,
+                        locale.into(),
+                        compact_opts,
+                    ),
+                }
+                .map_err(|e| format!("CompactDecimalFormatter({locale}): {e}"))?;
+                let prefs: PercentFormatterPreferences = locale.into();
+                let data_locale = DecimalPercentV1::make_locale(prefs.locale_preferences);
+                let essential = DataProvider::<DecimalPercentV1>::load(
+                    &self.provider.as_deserializing(),
+                    DataRequest {
+                        id: DataIdentifierBorrowed::for_locale(&data_locale),
+                        ..Default::default()
+                    },
+                )
+                .map_err(|e| format!("DecimalPercentV1({locale}): {e}"))?
+                .payload;
+                Ok(CachedNumberFmt::CompactPercent { compact, essential })
+            }
+            (NumberStyle::Currency { code, display }, NumberNotation::Standard) => {
                 let ctype = CurrencyType::try_from_str(code)
                     .map_err(|e| format!("invalid ISO currency code `{code}`: {e}"))?;
                 let opts = CurrencyFormatterOptions::default();
@@ -314,6 +400,44 @@ impl IntlCatalogue {
                 }
                 .map_err(|e| format!("CurrencyFormatter({locale}, {code}): {e}"))?;
                 Ok(CachedNumberFmt::Currency(fmt))
+            }
+            (
+                NumberStyle::Currency { code, display },
+                NumberNotation::CompactShort | NumberNotation::CompactLong,
+            ) => {
+                let ctype = CurrencyType::try_from_str(code)
+                    .map_err(|e| format!("invalid ISO currency code `{code}`: {e}"))?;
+                let opts = CurrencyFormatterOptions::default();
+                // Per ECMA-402 / CLDR, compact symbol/narrow/code currency patterns use the short
+                // compact scale even when `compactDisplay: "long"` is requested.
+                let fmt = match display {
+                    CurrencyDisplay::Symbol => {
+                        CurrencyFormatter::try_new_compact_symbol_with_buffer_provider(
+                            &self.provider,
+                            locale.into(),
+                            ctype,
+                            opts,
+                        )
+                    }
+                    CurrencyDisplay::NarrowSymbol => {
+                        CurrencyFormatter::try_new_compact_symbol_narrow_with_buffer_provider(
+                            &self.provider,
+                            locale.into(),
+                            ctype,
+                            opts,
+                        )
+                    }
+                    CurrencyDisplay::Code => {
+                        CurrencyFormatter::try_new_compact_code_with_buffer_provider(
+                            &self.provider,
+                            locale.into(),
+                            ctype,
+                            opts,
+                        )
+                    }
+                }
+                .map_err(|e| format!("CompactCurrencyFormatter({locale}, {code}): {e}"))?;
+                Ok(CachedNumberFmt::CompactCurrency(fmt))
             }
         }
     }
@@ -507,18 +631,79 @@ fn parse_locale(tag: &str) -> Result<Locale, String> {
         .map_err(|e| format!("invalid BCP 47 locale `{tag}`: {e}"))
 }
 
+fn resolved_fraction_digits(options: &NumberOptions) -> (Option<u8>, Option<u8>) {
+    match (&options.style, options.notation) {
+        (NumberStyle::Percent, NumberNotation::Standard) => {
+            // ECMA-402 SetNumberFormatDigitOptions defaults percent maximumFractionDigits to
+            // max(minimumFractionDigits, 0) when omitted.
+            let max_frac = Some(
+                options
+                    .max_fraction_digits
+                    .unwrap_or_else(|| options.min_fraction_digits.unwrap_or(0)),
+            );
+            (options.min_fraction_digits, max_frac)
+        }
+        (_, NumberNotation::CompactShort | NumberNotation::CompactLong) => {
+            // CompactDecimalFormatter manages its own significand precision unless overridden.
+            (options.min_fraction_digits, options.max_fraction_digits)
+        }
+        _ => (options.min_fraction_digits, options.max_fraction_digits),
+    }
+}
+
+fn format_compact_percent(
+    compact: &CompactDecimalFormatter,
+    essential: &icu_experimental::dimension::provider::percent::PercentEssentials<'_>,
+    value: &Decimal,
+) -> String {
+    let abs = match value.sign() {
+        Sign::Negative => value.clone().with_sign(Sign::None),
+        _ => value.clone(),
+    };
+    let formatted = compact.format(&abs);
+    if value.sign() == Sign::Negative {
+        essential
+            .signed_pattern
+            .interpolate((formatted, &essential.minus_sign))
+            .write_to_string()
+            .into_owned()
+    } else {
+        essential
+            .unsigned_pattern
+            .interpolate([formatted])
+            .write_to_string()
+            .into_owned()
+    }
+}
+
 fn f64_to_decimal(
     value: f64,
     min_frac: Option<u8>,
     max_frac: Option<u8>,
 ) -> Result<Decimal, String> {
+    f64_to_decimal_scaled(value, 0, min_frac, max_frac)
+}
+
+fn f64_to_decimal_scaled(
+    value: f64,
+    scale_pow10: i16,
+    min_frac: Option<u8>,
+    max_frac: Option<u8>,
+) -> Result<Decimal, String> {
     let mut dec = Decimal::try_from_f64(value, FloatPrecision::RoundTrip)
         .map_err(|e| format!("invalid decimal {value}: {e}"))?;
+    if scale_pow10 != 0 {
+        dec.multiply_pow10(scale_pow10);
+        // `Decimal::try_from_f64(0.5)` sets `upper_magnitude = 0` for the leading `0`; shifting
+        // by +2 raises `upper_magnitude` to 2 and produces `"050"` unless trimmed.
+        dec.trim_start();
+    }
     if let Some(max) = max_frac {
         dec.round_with_mode(
             -(max as i16),
             SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand),
         );
+        dec.trim_end();
     }
     if let Some(min) = min_frac {
         dec.pad_end(-(min as i16));
@@ -684,4 +869,93 @@ fn build_relative_formatter(
         }
     };
     res.map_err(|e| format!("RelativeTimeFormatter({locale}): {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_scaling_avoids_binary_float_artifacts_and_applies_before_rounding() {
+        let half = f64_to_decimal_scaled(0.5, 2, None, Some(0)).unwrap();
+        assert_eq!(half.to_string(), "50");
+
+        // 0.14 * 100.0 in f64 is 14.000000000000002; decimal pow10 shift keeps exact 14.
+        let fourteen = f64_to_decimal_scaled(0.14, 2, None, Some(20)).unwrap();
+        assert_eq!(fourteen.to_string(), "14");
+
+        // Default percent rounds to whole percent with halfExpand.
+        let neg_default = f64_to_decimal_scaled(-0.1234, 2, None, Some(0)).unwrap();
+        assert_eq!(neg_default.to_string(), "-12");
+        let half_percent = f64_to_decimal_scaled(0.005, 2, None, Some(0)).unwrap();
+        assert_eq!(half_percent.to_string(), "1");
+
+        // Explicit fractional digit limits apply to the percent-scaled magnitude.
+        let neg_two = f64_to_decimal_scaled(-0.1234, 2, None, Some(2)).unwrap();
+        assert_eq!(neg_two.to_string(), "-12.34");
+        let neg_one = f64_to_decimal_scaled(-0.1234, 2, None, Some(1)).unwrap();
+        assert_eq!(neg_one.to_string(), "-12.3");
+        let half_one = f64_to_decimal_scaled(0.005, 2, None, Some(1)).unwrap();
+        assert_eq!(half_one.to_string(), "0.5");
+        let padded = f64_to_decimal_scaled(0.5, 2, Some(2), Some(2)).unwrap();
+        assert_eq!(padded.to_string(), "50.00");
+        let trimmed = f64_to_decimal_scaled(0.12001, 2, None, Some(2)).unwrap();
+        assert_eq!(trimmed.to_string(), "12");
+        let compact_twelve = f64_to_decimal_scaled(12.0, 2, None, None).unwrap();
+        assert_eq!(compact_twelve.to_string(), "1200");
+    }
+
+    #[test]
+    fn resolved_fraction_digits_defaults_standard_percent_max_from_min() {
+        let std_default = NumberOptions {
+            style: NumberStyle::Percent,
+            ..Default::default()
+        };
+        assert_eq!(resolved_fraction_digits(&std_default), (None, Some(0)));
+
+        let std_min2 = NumberOptions {
+            style: NumberStyle::Percent,
+            min_fraction_digits: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(resolved_fraction_digits(&std_min2), (Some(2), Some(2)));
+
+        let std_max1 = NumberOptions {
+            style: NumberStyle::Percent,
+            max_fraction_digits: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(resolved_fraction_digits(&std_max1), (None, Some(1)));
+
+        let compact_percent = NumberOptions {
+            style: NumberStyle::Percent,
+            notation: NumberNotation::CompactShort,
+            ..Default::default()
+        };
+        assert_eq!(resolved_fraction_digits(&compact_percent), (None, None));
+    }
+
+    #[test]
+    fn number_options_keeps_style_and_notation_independent() {
+        let compact_usd = NumberOptions {
+            style: NumberStyle::Currency {
+                code: "USD".into(),
+                display: CurrencyDisplay::Symbol,
+            },
+            notation: NumberNotation::CompactShort,
+            ..Default::default()
+        };
+        let compact_percent = NumberOptions {
+            style: NumberStyle::Percent,
+            notation: NumberNotation::CompactShort,
+            ..Default::default()
+        };
+        let std_percent = NumberOptions {
+            style: NumberStyle::Percent,
+            notation: NumberNotation::Standard,
+            ..Default::default()
+        };
+        assert_ne!(compact_usd, compact_percent);
+        assert_ne!(compact_percent, std_percent);
+    }
 }

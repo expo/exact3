@@ -3,8 +3,9 @@
 //! (LLP 1198 D4, Step 3b).
 
 use exact_js_intl_catalogue::{
-    CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberOptions,
-    NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth, StyleLength,
+    CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberNotation,
+    NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth,
+    StyleLength,
 };
 use exact_js_intl_collator::{CollatorCatalogue, CollatorOptions, CollatorSensitivity};
 use exact_js_intl_pack::{pack_base, pack_collator, PackFilter};
@@ -41,6 +42,7 @@ fn seeded_all_locales_and_pruned_assets_drive_one_unchanged_catalogue() {
     // 1. Decimal, compact, currency, percent across locales
     let dec_opts = NumberOptions {
         style: NumberStyle::Decimal,
+        notation: NumberNotation::Standard,
         use_grouping: true,
         min_fraction_digits: Some(2),
         max_fraction_digits: Some(2),
@@ -57,7 +59,7 @@ fn seeded_all_locales_and_pruned_assets_drive_one_unchanged_catalogue() {
     );
 
     let compact = NumberOptions {
-        style: NumberStyle::CompactShort,
+        notation: NumberNotation::CompactShort,
         ..Default::default()
     };
     assert_eq!(
@@ -81,6 +83,7 @@ fn seeded_all_locales_and_pruned_assets_drive_one_unchanged_catalogue() {
             code: "USD".into(),
             display: CurrencyDisplay::Symbol,
         },
+        notation: NumberNotation::Standard,
         min_fraction_digits: Some(2),
         max_fraction_digits: Some(2),
         use_grouping: true,
@@ -105,6 +108,7 @@ fn seeded_all_locales_and_pruned_assets_drive_one_unchanged_catalogue() {
             code: "EUR".into(),
             display: CurrencyDisplay::Symbol,
         },
+        notation: NumberNotation::Standard,
         min_fraction_digits: Some(2),
         max_fraction_digits: Some(2),
         use_grouping: true,
@@ -113,6 +117,122 @@ fn seeded_all_locales_and_pruned_assets_drive_one_unchanged_catalogue() {
     assert!(
         de_eur.contains("€") && de_eur.contains("1.234,56"),
         "got {de_eur}"
+    );
+
+    // Percent scaling (×100 before rounding) and independent compact + currency/percent notation
+    let pct_default = NumberOptions {
+        style: NumberStyle::Percent,
+        ..Default::default()
+    };
+    assert_eq!(
+        all_cat.format_number("en-US", &pct_default, 0.5).unwrap(),
+        "50%"
+    );
+    assert_eq!(
+        all_cat
+            .format_number("en-US", &pct_default, -0.1234)
+            .unwrap(),
+        "-12%"
+    );
+    assert_eq!(
+        all_cat.format_number("en-US", &pct_default, 0.14).unwrap(),
+        "14%"
+    );
+    assert_eq!(
+        all_cat.format_number("en-US", &pct_default, 0.005).unwrap(),
+        "1%"
+    );
+    let pct_frac = NumberOptions {
+        style: NumberStyle::Percent,
+        min_fraction_digits: Some(1),
+        max_fraction_digits: Some(2),
+        ..Default::default()
+    };
+    assert_eq!(
+        all_cat.format_number("en-US", &pct_frac, 0.5).unwrap(),
+        "50.0%"
+    );
+    assert_eq!(
+        all_cat.format_number("en-US", &pct_frac, -0.1234).unwrap(),
+        "-12.34%"
+    );
+    assert_eq!(
+        all_cat.format_number("en-US", &pct_frac, 0.005).unwrap(),
+        "0.5%"
+    );
+    let compact_usd = NumberOptions {
+        style: NumberStyle::Currency {
+            code: "USD".into(),
+            display: CurrencyDisplay::Symbol,
+        },
+        notation: NumberNotation::CompactShort,
+        ..Default::default()
+    };
+    assert_eq!(
+        all_cat
+            .format_number("en-US", &compact_usd, 1200.0)
+            .unwrap(),
+        "$1.2K"
+    );
+    assert_eq!(
+        all_cat
+            .format_number("en-US", &compact_usd, -1200.0)
+            .unwrap(),
+        "-$1.2K"
+    );
+    let compact_usd_code = NumberOptions {
+        style: NumberStyle::Currency {
+            code: "USD".into(),
+            display: CurrencyDisplay::Code,
+        },
+        notation: NumberNotation::CompactShort,
+        ..Default::default()
+    };
+    assert_eq!(
+        all_cat
+            .format_number("en-US", &compact_usd_code, 1200.0)
+            .unwrap(),
+        "USD\u{a0}1.2K"
+    );
+    let compact_pct = NumberOptions {
+        style: NumberStyle::Percent,
+        notation: NumberNotation::CompactShort,
+        ..Default::default()
+    };
+    assert_eq!(
+        all_cat.format_number("en-US", &compact_pct, 12.0).unwrap(),
+        "1.2K%"
+    );
+    assert_eq!(
+        all_cat.format_number("en-US", &compact_pct, -12.0).unwrap(),
+        "-1.2K%"
+    );
+    assert_eq!(
+        all_cat.format_number("en-US", &compact_pct, 0.5).unwrap(),
+        "50%"
+    );
+    let compact_pct_long = NumberOptions {
+        style: NumberStyle::Percent,
+        notation: NumberNotation::CompactLong,
+        ..Default::default()
+    };
+    assert_eq!(
+        all_cat
+            .format_number("en-US", &compact_pct_long, 12.0)
+            .unwrap(),
+        "1.2 thousand%"
+    );
+    assert_eq!(
+        pruned_cat
+            .format_number("en-US", &compact_usd, 1200.0)
+            .unwrap(),
+        "$1.2K"
+    );
+    assert_eq!(
+        pruned_cat
+            .format_number("en-US", &compact_pct, 12.0)
+            .unwrap(),
+        "1.2K%"
     );
 
     // 2. DateTimeFormat: IANA time zones (EST vs EDT DST transition) + -u-ca- calendars
@@ -288,6 +408,7 @@ fn w10_formatter_cache_zero_rebuilds_at_50_and_500_calls() {
             code: "USD".into(),
             display: CurrencyDisplay::Symbol,
         },
+        notation: NumberNotation::Standard,
         min_fraction_digits: Some(2),
         max_fraction_digits: Some(2),
         use_grouping: true,

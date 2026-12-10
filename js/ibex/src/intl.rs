@@ -6,8 +6,9 @@
 
 use exact_js_api::RuntimeFault;
 use exact_js_intl_catalogue::{
-    CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberOptions,
-    NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth, StyleLength,
+    CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberNotation,
+    NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth,
+    StyleLength,
 };
 use ibex_value::Value as JsValue;
 use ibex_vm::array::{array_get, array_len};
@@ -40,6 +41,16 @@ impl IntlProvider {
         Ok(Self {
             catalogue: Rc::new(RefCell::new(catalogue)),
         })
+    }
+
+    pub fn validate_number_options(
+        &self,
+        locale: &str,
+        options: &NumberOptions,
+    ) -> Result<(), String> {
+        self.catalogue
+            .borrow_mut()
+            .validate_number_options(locale, options)
     }
 
     pub fn format_number(
@@ -213,49 +224,80 @@ fn make_formatter_obj(vm: &mut Vm, method_name: &str, cb: CapCallback) -> Result
     Ok(out)
 }
 
+fn parse_number_options(vm: &mut Vm, r_opts: usize) -> Result<NumberOptions, JsValue> {
+    let notation = match read_opt_str(vm, vm.root_at(r_opts), "notation")?.as_deref() {
+        None | Some("standard") => NumberNotation::Standard,
+        Some("compact") => {
+            match read_opt_str(vm, vm.root_at(r_opts), "compactDisplay")?.as_deref() {
+                None | Some("short") => NumberNotation::CompactShort,
+                Some("long") => NumberNotation::CompactLong,
+                Some(other) => {
+                    return Err(vm.make_range_error(&format!(
+                        "unsupported NumberFormat compactDisplay: {other}"
+                    )));
+                }
+            }
+        }
+        Some(other) => {
+            return Err(vm.make_range_error(&format!("unsupported NumberFormat notation: {other}")));
+        }
+    };
+    let style_str = read_opt_str(vm, vm.root_at(r_opts), "style")?;
+    let style = match style_str.as_deref() {
+        None | Some("decimal") => NumberStyle::Decimal,
+        Some("percent") => NumberStyle::Percent,
+        Some("currency") => {
+            let code = read_opt_str(vm, vm.root_at(r_opts), "currency")?
+                .ok_or_else(|| vm.make_type_error("currency code is required"))?;
+            if !(code.len() == 3 && code.bytes().all(|b| b.is_ascii_alphabetic())) {
+                return Err(vm.make_range_error(&format!("invalid ISO currency code: {code}")));
+            }
+            let display = match read_opt_str(vm, vm.root_at(r_opts), "currencyDisplay")?.as_deref()
+            {
+                None | Some("symbol") => CurrencyDisplay::Symbol,
+                Some("narrowSymbol") => CurrencyDisplay::NarrowSymbol,
+                Some("code") => CurrencyDisplay::Code,
+                Some(other) => {
+                    return Err(vm.make_range_error(&format!(
+                        "unsupported NumberFormat currencyDisplay: {other}"
+                    )));
+                }
+            };
+            NumberStyle::Currency { code, display }
+        }
+        Some(other) => {
+            return Err(vm.make_range_error(&format!("unsupported NumberFormat style: {other}")));
+        }
+    };
+    let min_fraction_digits = read_opt_u8(vm, vm.root_at(r_opts), "minimumFractionDigits")?;
+    let max_fraction_digits = read_opt_u8(vm, vm.root_at(r_opts), "maximumFractionDigits")?;
+    if let (Some(min), Some(max)) = (min_fraction_digits, max_fraction_digits) {
+        if min > max {
+            return Err(
+                vm.make_range_error("minimumFractionDigits cannot exceed maximumFractionDigits")
+            );
+        }
+    }
+    Ok(NumberOptions {
+        style,
+        notation,
+        use_grouping: read_opt_bool(vm, vm.root_at(r_opts), "useGrouping")?.unwrap_or(true),
+        min_fraction_digits,
+        max_fraction_digits,
+    })
+}
+
 fn make_number_format_ctor(provider: IntlProvider) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
         let locale = read_locale_arg(vm, args);
         let opts_val = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
         let r_opts = vm.push_root(opts_val);
-        let opts_live = vm.root_at(r_opts);
-        let notation = read_opt_str(vm, opts_live, "notation")?;
-        let style_str = read_opt_str(vm, vm.root_at(r_opts), "style")?;
-        let style = if notation.as_deref() == Some("compact") {
-            match read_opt_str(vm, vm.root_at(r_opts), "compactDisplay")?.as_deref() {
-                Some("long") => NumberStyle::CompactLong,
-                _ => NumberStyle::CompactShort,
-            }
-        } else {
-            match style_str.as_deref() {
-                None | Some("decimal") => NumberStyle::Decimal,
-                Some("percent") => NumberStyle::Percent,
-                Some("currency") => {
-                    let code = read_opt_str(vm, vm.root_at(r_opts), "currency")?
-                        .ok_or_else(|| vm.make_type_error("currency code is required"))?;
-                    let display =
-                        match read_opt_str(vm, vm.root_at(r_opts), "currencyDisplay")?.as_deref() {
-                            Some("narrowSymbol") => CurrencyDisplay::NarrowSymbol,
-                            Some("code") => CurrencyDisplay::Code,
-                            _ => CurrencyDisplay::Symbol,
-                        };
-                    NumberStyle::Currency { code, display }
-                }
-                Some(other) => {
-                    vm.pop_roots(r_opts);
-                    return Err(
-                        vm.make_range_error(&format!("unsupported NumberFormat style: {other}"))
-                    );
-                }
-            }
-        };
-        let opts = NumberOptions {
-            style,
-            use_grouping: read_opt_bool(vm, vm.root_at(r_opts), "useGrouping")?.unwrap_or(true),
-            min_fraction_digits: read_opt_u8(vm, vm.root_at(r_opts), "minimumFractionDigits")?,
-            max_fraction_digits: read_opt_u8(vm, vm.root_at(r_opts), "maximumFractionDigits")?,
-        };
+        let parsed = parse_number_options(vm, r_opts);
         vm.pop_roots(r_opts);
+        let opts = parsed?;
+        provider
+            .validate_number_options(&locale, &opts)
+            .map_err(|e| vm.make_range_error(&e))?;
         let prov = provider.clone();
         make_formatter_obj(
             vm,

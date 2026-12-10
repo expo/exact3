@@ -13,8 +13,9 @@ pub mod catalogue;
 
 pub use blob::{BlobBuilder, PostcardBlobProvider};
 pub use catalogue::{
-    CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberOptions,
-    NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth, StyleLength,
+    CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberNotation,
+    NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth,
+    StyleLength,
 };
 
 #[cfg(test)]

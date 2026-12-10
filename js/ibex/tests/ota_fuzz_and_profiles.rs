@@ -572,3 +572,137 @@ fn intl_postcard_provider_drives_js_intl_formatters_across_pair_c_resets() {
         );
     }
 }
+
+#[cfg(feature = "intl")]
+#[test]
+fn intl_number_format_percent_scaling_and_compact_style_parity() {
+    use exact_js_intl_pack::{pack_base, PackFilter};
+
+    let blob = pack_base(&PackFilter {
+        locales: Some(&["en-US"]),
+        calendars: Some(&["gregory"]),
+    })
+    .expect("pack en-US icu.postcard");
+
+    let module = compile_module(
+        "intl_number_parity.ts",
+        r#"
+        export function formatParity(): string {
+            const pctHalf = new Intl.NumberFormat("en-US", { style: "percent" }).format(0.5);
+            const pctNeg = new Intl.NumberFormat("en-US", { style: "percent" }).format(-0.1234);
+            const pctFloat = new Intl.NumberFormat("en-US", {
+                style: "percent",
+                maximumFractionDigits: 20,
+            }).format(0.14);
+            const pctMax1 = new Intl.NumberFormat("en-US", {
+                style: "percent",
+                maximumFractionDigits: 1,
+            }).format(-0.1234);
+            const pctMinMax = new Intl.NumberFormat("en-US", {
+                style: "percent",
+                minimumFractionDigits: 1,
+                maximumFractionDigits: 2,
+            }).format(0.5);
+            const pctSmall = new Intl.NumberFormat("en-US", {
+                style: "percent",
+                maximumFractionDigits: 1,
+            }).format(0.005);
+
+            const compactUsd = new Intl.NumberFormat("en-US", {
+                style: "currency",
+                currency: "USD",
+                notation: "compact",
+            }).format(1200);
+            const compactUsdNeg = new Intl.NumberFormat("en-US", {
+                style: "currency",
+                currency: "USD",
+                notation: "compact",
+            }).format(-1200);
+            const compactUsdCode = new Intl.NumberFormat("en-US", {
+                style: "currency",
+                currency: "USD",
+                currencyDisplay: "code",
+                notation: "compact",
+            }).format(1200);
+            const compactPct = new Intl.NumberFormat("en-US", {
+                style: "percent",
+                notation: "compact",
+            }).format(12);
+            const compactPctNeg = new Intl.NumberFormat("en-US", {
+                style: "percent",
+                notation: "compact",
+            }).format(-12);
+            const compactPctLong = new Intl.NumberFormat("en-US", {
+                style: "percent",
+                notation: "compact",
+                compactDisplay: "long",
+            }).format(12);
+            const compactDec = new Intl.NumberFormat("en-US", {
+                style: "decimal",
+                notation: "compact",
+            }).format(1200);
+
+            let missingCurrencyErr = "none";
+            try {
+                new Intl.NumberFormat("en-US", { style: "currency", notation: "compact" });
+            } catch (e) {
+                missingCurrencyErr = (e as Error).name;
+            }
+
+            let invalidCurrencyErr = "none";
+            try {
+                new Intl.NumberFormat("en-US", {
+                    style: "currency",
+                    currency: "INVALID",
+                    notation: "compact",
+                });
+            } catch (e) {
+                invalidCurrencyErr = (e as Error).name;
+            }
+
+            let badNotationErr = "none";
+            try {
+                new Intl.NumberFormat("en-US", { notation: "bogus" });
+            } catch (e) {
+                badNotationErr = (e as Error).name;
+            }
+
+            return [
+                pctHalf,
+                pctNeg,
+                pctFloat,
+                pctMax1,
+                pctMinMax,
+                pctSmall,
+                compactUsd,
+                compactUsdNeg,
+                compactUsdCode,
+                compactPct,
+                compactPctNeg,
+                compactPctLong,
+                compactDec,
+                missingCurrencyErr,
+                invalidCurrencyErr,
+                badNotationErr,
+            ].join("|");
+        }
+        "#,
+    )
+    .expect("compile intl_number_parity.ts");
+
+    let mut engine = IbexEngine::new(EngineConfig::default())
+        .expect("engine")
+        .with_intl_postcard(&blob)
+        .expect("attach icu.postcard");
+
+    let out = engine
+        .call_stateless(&module, "formatParity", &[], None)
+        .expect("formatParity");
+    let text = PlanValue::from_bytes(&out.value_bytes).expect("decode");
+    assert_eq!(
+        text.as_str(),
+        Some(
+            "50%|-12%|14%|-12.3%|50.0%|0.5%|$1.2K|-$1.2K|USD\u{a0}1.2K|1.2K%|-1.2K%|1.2 thousand%|1.2K|TypeError|RangeError|RangeError"
+        )
+    );
+}
