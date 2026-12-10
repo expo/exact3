@@ -2,11 +2,11 @@ package exact.android.images
 
 import java.io.File
 import java.io.FileOutputStream
-import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Multi-session-safe persistent encoded image disk cache (`LLP 1240.003` D3, `P12`, `P13`).
@@ -18,8 +18,10 @@ import java.util.concurrent.Executors
 class ImageDiskCache(
     baseCacheDir: File,
     partition: String = "public",
-    private val maxBytes: Long = 128L * 1024L * 1024L,
+    maxBytes: Long = 128L * 1024L * 1024L,
 ) {
+    private val maxBytes: Long = maxBytes.coerceAtLeast(1L)
+
     data class EntryMeta(
         val url: String,
         val etag: String?,
@@ -31,6 +33,13 @@ class ImageDiskCache(
         val noCache: Boolean,
         val immutable: Boolean,
         val byteLen: Int,
+        val policyMaxAgeMs: Long = maxAgeMs.coerceAtLeast(0L),
+        val policySwrMs: Long = swrMs.coerceAtLeast(0L),
+        val staleRemainingMs: Long = if (swrMs > 0L) {
+            saturatingAdd(maxAgeMs.coerceAtLeast(0L), swrMs.coerceAtLeast(0L))
+        } else {
+            0L
+        },
     )
 
     data class CachedEntry(
@@ -72,16 +81,15 @@ class ImageDiskCache(
 
     fun freshness(meta: EntryMeta, nowWallMs: Long, inSessionDelivered: Boolean): Freshness {
         if (meta.immutable) return Freshness.FRESH
-        val rawDelta = nowWallMs - meta.storedAtWallMs
-        // Clamp against backward wall-clock jumps so TTL never extends past maxAgeMs.
-        val delta = if (rawDelta < 0L) Long.MAX_VALUE else rawDelta
+        // Clamp against backward wall-clock jumps and signed overflow so TTL never extends past maxAgeMs.
+        val delta = elapsedWallMs(nowWallMs, meta.storedAtWallMs)
         if (!meta.noCache && delta < meta.maxAgeMs) {
             return Freshness.FRESH
         }
         if (inSessionDelivered && !meta.mustRevalidate && !meta.noCache) {
             return Freshness.FRESH
         }
-        if (!meta.mustRevalidate && !meta.noCache && meta.swrMs > 0L && delta < meta.maxAgeMs + meta.swrMs) {
+        if (!meta.mustRevalidate && !meta.noCache && meta.staleRemainingMs > 0L && delta < meta.staleRemainingMs) {
             return Freshness.STALE_WHILE_REVALIDATE
         }
         if (meta.etag != null || meta.lastModified != null) {
@@ -100,10 +108,7 @@ class ImageDiskCache(
         val meta = parseMeta(url, headers, encodedBytes.size, nowWallMs) ?: return
         io.execute {
             writeAtomic(url, meta, encodedBytes)
-            writeCount += 1
-            if (writeCount % 32 == 0) {
-                evictIfNeeded()
-            }
+            maybeSweepAfterWrite()
         }
     }
 
@@ -120,7 +125,17 @@ class ImageDiskCache(
         }
         io.execute {
             writeAtomic(url, merged, existing.bytes)
+            maybeSweepAfterWrite()
         }
+    }
+
+    fun currentDiskUsage(): Long {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".exic") } ?: return 0L
+        var total = 0L
+        for (f in files) {
+            total = saturatingAdd(total, f.length().coerceAtLeast(0L))
+        }
+        return total
     }
 
     fun wipe() {
@@ -131,6 +146,24 @@ class ImageDiskCache(
 
     fun shutdown() {
         io.shutdown()
+    }
+
+    internal fun awaitIdle(timeoutMs: Long = 5_000L): Boolean {
+        return try {
+            io.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun maybeSweepAfterWrite() {
+        writeCount += 1
+        // Sweep on the first write of each instance so short launches enforce the disk budget,
+        // then every 32nd write thereafter.
+        if (writeCount == 1 || writeCount % 32 == 0) {
+            evictIfNeeded()
+        }
     }
 
     private fun writeAtomic(url: String, meta: EntryMeta, body: ByteArray) {
@@ -153,14 +186,18 @@ class ImageDiskCache(
     private fun evictIfNeeded() {
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".exic") } ?: return
         var total = 0L
-        for (f in files) total += f.length()
+        for (f in files) {
+            total = saturatingAdd(total, f.length().coerceAtLeast(0L))
+        }
         if (total <= maxBytes) return
-        val target = (maxBytes * 4L) / 5L
-        files.sortBy { it.lastModified() }
+        val target = (maxBytes / 5L) * 4L + ((maxBytes % 5L) * 4L) / 5L
+        files.sortWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
         for (f in files) {
             if (total <= target) break
-            val len = f.length()
-            if (f.delete()) total -= len
+            val len = f.length().coerceAtLeast(0L)
+            if (f.delete()) {
+                total = (total - len).coerceAtLeast(0L)
+            }
         }
     }
 
@@ -169,6 +206,7 @@ class ImageDiskCache(
     companion object {
         private val MAGIC = byteArrayOf('E'.code.toByte(), 'X'.code.toByte(), 'I'.code.toByte(), 'C'.code.toByte())
         private const val VERSION: Short = 1
+        private const val MAX_DELTA_SECONDS = Long.MAX_VALUE / 1000L
 
         fun sanitizePartition(raw: String): String {
             val clean = raw.lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }.take(64)
@@ -194,12 +232,13 @@ class ImageDiskCache(
             nowWallMs: Long,
             prior: EntryMeta? = null,
         ): EntryMeta? {
+            var hasCacheControl = false
             var noStore = false
-            var noCache = false
-            var mustRevalidate = false
-            var immutable = false
-            var maxAgeMs = 0L
-            var swrMs = 0L
+            var ccNoCache = false
+            var ccMustRevalidate = false
+            var ccImmutable = false
+            var ccMaxAgeMs = 0L
+            var ccSwrMs = 0L
             var ageMs = 0L
             var etag = prior?.etag
             var lastModified = prior?.lastModified
@@ -213,27 +252,32 @@ class ImageDiskCache(
                         }
                     }
                 } else if (k.equals("cache-control", ignoreCase = true)) {
+                    hasCacheControl = true
                     for (part in v.split(',')) {
                         val d = part.trim()
                         when {
                             d.equals("no-store", true) -> noStore = true
-                            d.equals("no-cache", true) -> noCache = true
-                            d.equals("must-revalidate", true) -> mustRevalidate = true
-                            d.equals("immutable", true) -> immutable = true
+                            d.equals("no-cache", true) -> ccNoCache = true
+                            d.equals("must-revalidate", true) -> ccMustRevalidate = true
+                            d.equals("immutable", true) -> ccImmutable = true
                             d.contains('=') -> {
                                 val eq = d.indexOf('=')
                                 val dk = d.substring(0, eq).trim()
                                 val dv = d.substring(eq + 1).trim().trim('"')
-                                val secs = parseDeltaSeconds(dv)
-                                if (secs != null) {
-                                    if (dk.equals("max-age", true)) maxAgeMs = secs * 1000L
-                                    else if (dk.equals("stale-while-revalidate", true)) swrMs = secs * 1000L
+                                if (dk.equals("no-cache", true)) {
+                                    ccNoCache = true
+                                } else {
+                                    val ms = parseDeltaSecondsMs(dv)
+                                    if (ms != null) {
+                                        if (dk.equals("max-age", true)) ccMaxAgeMs = ms
+                                        else if (dk.equals("stale-while-revalidate", true)) ccSwrMs = ms
+                                    }
                                 }
                             }
                         }
                     }
                 } else if (k.equals("age", ignoreCase = true)) {
-                    parseDeltaSeconds(v.trim())?.let { ageMs = it * 1000L }
+                    parseDeltaSecondsMs(v.trim())?.let { ageMs = it }
                 } else if (k.equals("etag", ignoreCase = true)) {
                     val trimmed = v.trim()
                     if (trimmed.isNotEmpty()) etag = trimmed
@@ -243,24 +287,71 @@ class ImageDiskCache(
                 }
             }
             if (noStore) return null
-            val effectiveMaxAge = (maxAgeMs - ageMs).coerceAtLeast(0L)
+            // RFC 9111 §4.3.4: a 304 response replaces supplied header fields and preserves omitted ones.
+            val useSupplied = hasCacheControl || prior == null
+            val noCache = if (useSupplied) ccNoCache else prior!!.noCache
+            val mustRevalidate = if (useSupplied) ccMustRevalidate else prior!!.mustRevalidate
+            val immutable = if (useSupplied) ccImmutable else prior!!.immutable
+            val policyMaxAgeMs = if (useSupplied) ccMaxAgeMs else prior!!.policyMaxAgeMs
+            val policySwrMs = if (useSupplied) ccSwrMs else prior!!.policySwrMs
+            val effectiveMaxAge = saturatingSubNonNeg(policyMaxAgeMs, ageMs)
+            val staleRemaining: Long
+            val effectiveSwr: Long
+            if (mustRevalidate || noCache || policySwrMs == 0L) {
+                staleRemaining = 0L
+                effectiveSwr = 0L
+            } else {
+                val staleTotal = saturatingAdd(policyMaxAgeMs, policySwrMs)
+                staleRemaining = saturatingSubNonNeg(staleTotal, ageMs)
+                effectiveSwr = saturatingSubNonNeg(staleRemaining, effectiveMaxAge)
+            }
             return EntryMeta(
                 url = url,
                 etag = etag,
                 lastModified = lastModified,
                 storedAtWallMs = nowWallMs,
                 maxAgeMs = effectiveMaxAge,
-                swrMs = if (mustRevalidate || noCache) 0L else swrMs,
+                swrMs = effectiveSwr,
                 mustRevalidate = mustRevalidate,
                 noCache = noCache,
                 immutable = immutable,
                 byteLen = byteLen,
+                policyMaxAgeMs = policyMaxAgeMs,
+                policySwrMs = policySwrMs,
+                staleRemainingMs = staleRemaining,
             )
         }
 
-        private fun parseDeltaSeconds(s: String): Long? {
+        private fun parseDeltaSecondsMs(s: String): Long? {
             if (s.isEmpty() || !s.all { it in '0'..'9' }) return null
-            return s.toLongOrNull()
+            val secs = s.toLongOrNull() ?: return Long.MAX_VALUE
+            return saturatingSecondsToMs(secs)
+        }
+
+        private fun saturatingSecondsToMs(secs: Long): Long {
+            if (secs <= 0L) return 0L
+            if (secs > MAX_DELTA_SECONDS) return Long.MAX_VALUE
+            return secs * 1000L
+        }
+
+        private fun saturatingAdd(a: Long, b: Long): Long {
+            val sum = a + b
+            if (((a xor sum) and (b xor sum)) < 0L) {
+                return if (b >= 0L) Long.MAX_VALUE else Long.MIN_VALUE
+            }
+            return sum
+        }
+
+        private fun saturatingSubNonNeg(a: Long, b: Long): Long {
+            if (a <= b) return 0L
+            val diff = a - b
+            return if (diff < 0L) Long.MAX_VALUE else diff
+        }
+
+        private fun elapsedWallMs(nowWallMs: Long, storedAtWallMs: Long): Long {
+            if (nowWallMs < storedAtWallMs) return Long.MAX_VALUE
+            val diff = nowWallMs - storedAtWallMs
+            return if (diff < 0L) Long.MAX_VALUE else diff
         }
 
         private fun encodeExic(meta: EntryMeta, body: ByteArray): ByteArray {
@@ -274,6 +365,9 @@ class ImageDiskCache(
                 append(if (meta.mustRevalidate) '1' else '0')
                 append(if (meta.noCache) '1' else '0')
                 append(if (meta.immutable) '1' else '0')
+                append('\n').append(meta.policyMaxAgeMs)
+                append('\n').append(meta.policySwrMs)
+                append('\n').append(meta.staleRemainingMs)
             }
             val metaBytes = metaStr.toByteArray(Charsets.UTF_8)
             val buf = ByteBuffer.allocate(10 + metaBytes.size + body.size).order(ByteOrder.LITTLE_ENDIAN)
@@ -300,17 +394,26 @@ class ImageDiskCache(
             val body = ByteArray(bodyLen)
             System.arraycopy(raw, 10 + metaLen, body, 0, bodyLen)
             val flags = lines[6]
+            val maxAge = (lines[4].toLongOrNull() ?: return null).coerceAtLeast(0L)
+            val swr = (lines[5].toLongOrNull() ?: return null).coerceAtLeast(0L)
+            val policyMaxAge = lines.getOrNull(7)?.toLongOrNull()?.coerceAtLeast(0L) ?: maxAge
+            val policySwr = lines.getOrNull(8)?.toLongOrNull()?.coerceAtLeast(0L) ?: swr
+            val staleRemaining = lines.getOrNull(9)?.toLongOrNull()?.coerceAtLeast(0L)
+                ?: if (swr > 0L) saturatingAdd(maxAge, swr) else 0L
             val meta = EntryMeta(
                 url = lines[0],
                 etag = lines[1].ifEmpty { null },
                 lastModified = lines[2].ifEmpty { null },
                 storedAtWallMs = lines[3].toLongOrNull() ?: return null,
-                maxAgeMs = lines[4].toLongOrNull() ?: return null,
-                swrMs = lines[5].toLongOrNull() ?: return null,
+                maxAgeMs = maxAge,
+                swrMs = swr,
                 mustRevalidate = flags[0] == '1',
                 noCache = flags[1] == '1',
                 immutable = flags[2] == '1',
                 byteLen = bodyLen,
+                policyMaxAgeMs = policyMaxAge,
+                policySwrMs = policySwr,
+                staleRemainingMs = staleRemaining,
             )
             return CachedEntry(meta, body)
         }

@@ -333,6 +333,7 @@ grow = [
   [757, "Add opt-in Apple native UITabBarController and UITabAccessory presenter (apple/tabs/TabBarHost.swift), Table::TabBarItem side-text lookup, testId sync, zero-#if Links.swift hooks, and P9 symbol checks (LLP 1059, LLP 1212)."],
   [287, "Wire opt-in Revision::replaces row-pair dispatch across Apple session, inputs, origin, account-origin, core_product, and CoreImageScene, fix direct-adoption accessibility/order/field resets in Swift, and add unit tests (LLP 1251.000)."],
   [37, "Parse and validate normalized URL hosts for Apple EXLS launch-sidecar cleartext admission instead of textual prefixes (LLP 1240.002 D3)."],
+  [117, "Merge 304 response policy headers, enforce disk budget across short sessions, saturate cache duration arithmetic, and compute SWR deadlines independently from Age in Apple ImageDiskCache."],
 ]
 
 [[piece]]

@@ -23,6 +23,46 @@ final class ImageDiskCache: @unchecked Sendable {
     let noCache: Bool
     let immutable: Bool
     let byteLen: Int
+    let policyMaxAgeMs: Int64
+    let policySwrMs: Int64
+    let staleRemainingMs: Int64
+
+    init(
+      url: String,
+      etag: String?,
+      lastModified: String?,
+      storedAtWallMs: Int64,
+      maxAgeMs: Int64,
+      swrMs: Int64,
+      mustRevalidate: Bool,
+      noCache: Bool,
+      immutable: Bool,
+      byteLen: Int,
+      policyMaxAgeMs: Int64? = nil,
+      policySwrMs: Int64? = nil,
+      staleRemainingMs: Int64? = nil
+    ) {
+      let clampedMaxAge = max(0, maxAgeMs)
+      let clampedSwr = max(0, swrMs)
+      self.url = url
+      self.etag = etag
+      self.lastModified = lastModified
+      self.storedAtWallMs = storedAtWallMs
+      self.maxAgeMs = clampedMaxAge
+      self.swrMs = clampedSwr
+      self.mustRevalidate = mustRevalidate
+      self.noCache = noCache
+      self.immutable = immutable
+      self.byteLen = byteLen
+      self.policyMaxAgeMs = max(0, policyMaxAgeMs ?? clampedMaxAge)
+      self.policySwrMs = max(0, policySwrMs ?? clampedSwr)
+      if let staleRemainingMs {
+        self.staleRemainingMs = max(0, staleRemainingMs)
+      } else {
+        self.staleRemainingMs =
+          clampedSwr > 0 ? ImageDiskCache.saturatingAdd(clampedMaxAge, clampedSwr) : 0
+      }
+    }
   }
 
   struct CachedEntry {
@@ -137,17 +177,22 @@ final class ImageDiskCache: @unchecked Sendable {
 
   func freshness(_ meta: EntryMeta, nowWallMs: Int64, inSessionDelivered: Bool) -> Freshness {
     if meta.immutable { return .fresh }
-    let rawDelta = nowWallMs - meta.storedAtWallMs
+    let (rawDelta, overflow) = nowWallMs.subtractingReportingOverflow(meta.storedAtWallMs)
     // Clamp against backward wall-clock jumps so TTL never extends past maxAgeMs.
-    let delta = rawDelta < 0 ? Int64.max : rawDelta
+    let delta: Int64
+    if overflow || rawDelta < 0 {
+      delta = Int64.max
+    } else {
+      delta = rawDelta
+    }
     if !meta.noCache && delta < meta.maxAgeMs {
       return .fresh
     }
     if inSessionDelivered && !meta.mustRevalidate && !meta.noCache {
       return .fresh
     }
-    if !meta.mustRevalidate && !meta.noCache && meta.swrMs > 0
-      && delta < meta.maxAgeMs.addingReportingOverflow(meta.swrMs).partialValue
+    if !meta.mustRevalidate && !meta.noCache && meta.staleRemainingMs > 0
+      && delta < meta.staleRemainingMs
     {
       return .staleWhileRevalidate
     }
@@ -172,11 +217,7 @@ final class ImageDiskCache: @unchecked Sendable {
     let target = entryURL(for: url.absoluteString)
     io.async { [self] in
       writeAtomic(target: target, meta: meta, body: data)
-      lock.lock()
-      writeCount += 1
-      let shouldSweep = writeCount % 32 == 0
-      lock.unlock()
-      if shouldSweep { evictIfNeeded() }
+      maybeSweepAfterWrite()
     }
   }
 
@@ -193,6 +234,7 @@ final class ImageDiskCache: @unchecked Sendable {
         url: url.absoluteString, headers: headers, byteLen: data.count, nowWallMs: nowWallMs)
     else { return }
     writeAtomic(target: entryURL(for: url.absoluteString), meta: meta, body: data)
+    maybeSweepAfterWrite()
   }
 
   func refreshMetadata(
@@ -216,6 +258,7 @@ final class ImageDiskCache: @unchecked Sendable {
     }
     io.async { [self] in
       writeAtomic(target: target, meta: merged, body: existing.data)
+      maybeSweepAfterWrite()
     }
   }
 
@@ -242,7 +285,8 @@ final class ImageDiskCache: @unchecked Sendable {
     else { return 0 }
     var total: Int64 = 0
     for f in files where f.pathExtension == "exic" {
-      total += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+      let sz = max(0, Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
+      total = Self.saturatingAdd(total, sz)
     }
     return total
   }
@@ -262,6 +306,16 @@ final class ImageDiskCache: @unchecked Sendable {
     }
   }
 
+  private func maybeSweepAfterWrite() {
+    lock.lock()
+    writeCount += 1
+    // Sweep on the first write of each instance so short launches enforce the disk budget,
+    // then every 32nd write thereafter.
+    let shouldSweep = writeCount == 1 || writeCount % 32 == 0
+    lock.unlock()
+    if shouldSweep { evictIfNeeded() }
+  }
+
   private func evictIfNeeded() {
     guard
       let urls = try? FileManager.default.contentsOfDirectory(
@@ -271,18 +325,18 @@ final class ImageDiskCache: @unchecked Sendable {
     var total: Int64 = 0
     for u in urls where u.pathExtension == "exic" {
       let rv = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-      let sz = Int64(rv?.fileSize ?? 0)
+      let sz = max(0, Int64(rv?.fileSize ?? 0))
       let dt = rv?.contentModificationDate ?? .distantPast
       items.append((u, sz, dt))
-      total += sz
+      total = Self.saturatingAdd(total, sz)
     }
     guard total > maxBytes else { return }
-    let target = (maxBytes * 4) / 5
-    items.sort { $0.2 < $1.2 }
+    let target = (maxBytes / 5) * 4 + ((maxBytes % 5) * 4) / 5
+    items.sort { $0.2 != $1.2 ? $0.2 < $1.2 : $0.0.lastPathComponent < $1.0.lastPathComponent }
     for (u, sz, _) in items {
       guard total > target else { break }
       if (try? FileManager.default.removeItem(at: u)) != nil {
-        total -= sz
+        total = max(0, total - sz)
       }
     }
   }
@@ -313,12 +367,13 @@ final class ImageDiskCache: @unchecked Sendable {
     nowWallMs: Int64,
     prior: EntryMeta? = nil
   ) -> EntryMeta? {
+    var hasCacheControl = false
     var noStore = false
-    var noCache = false
-    var mustRevalidate = false
-    var immutable = false
-    var maxAgeMs: Int64 = 0
-    var swrMs: Int64 = 0
+    var ccNoCache = false
+    var ccMustRevalidate = false
+    var ccImmutable = false
+    var ccMaxAgeMs: Int64 = 0
+    var ccSwrMs: Int64 = 0
     var ageMs: Int64 = 0
     var etag = prior?.etag
     var lastModified = prior?.lastModified
@@ -333,33 +388,36 @@ final class ImageDiskCache: @unchecked Sendable {
           }
         }
       } else if k == "cache-control" {
+        hasCacheControl = true
         for part in rawVal.split(separator: ",") {
           let d = part.trimmingCharacters(in: .whitespaces)
           let dl = d.lowercased()
           if dl == "no-store" {
             noStore = true
           } else if dl == "no-cache" {
-            noCache = true
+            ccNoCache = true
           } else if dl == "must-revalidate" {
-            mustRevalidate = true
+            ccMustRevalidate = true
           } else if dl == "immutable" {
-            immutable = true
+            ccImmutable = true
           } else if let eq = d.firstIndex(of: "=") {
             let dk = d[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
             let dv = d[d.index(after: eq)...].trimmingCharacters(
               in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"")))
-            if let secs = parseDeltaSeconds(dv) {
+            if dk == "no-cache" {
+              ccNoCache = true
+            } else if let ms = parseDeltaSecondsMs(dv) {
               if dk == "max-age" {
-                maxAgeMs = secs * 1000
+                ccMaxAgeMs = ms
               } else if dk == "stale-while-revalidate" {
-                swrMs = secs * 1000
+                ccSwrMs = ms
               }
             }
           }
         }
       } else if k == "age" {
-        if let secs = parseDeltaSeconds(rawVal.trimmingCharacters(in: .whitespaces)) {
-          ageMs = secs * 1000
+        if let ms = parseDeltaSecondsMs(rawVal.trimmingCharacters(in: .whitespaces)) {
+          ageMs = ms
         }
       } else if k == "etag" {
         let t = rawVal.trimmingCharacters(in: .whitespaces)
@@ -370,30 +428,81 @@ final class ImageDiskCache: @unchecked Sendable {
       }
     }
     if noStore { return nil }
-    let effectiveMaxAge = max(0, maxAgeMs - ageMs)
+    // RFC 9111 §4.3.4: a 304 response replaces supplied header fields and preserves omitted ones.
+    let noCache: Bool
+    let mustRevalidate: Bool
+    let immutable: Bool
+    let policyMaxAgeMs: Int64
+    let policySwrMs: Int64
+    if let prior, !hasCacheControl {
+      noCache = prior.noCache
+      mustRevalidate = prior.mustRevalidate
+      immutable = prior.immutable
+      policyMaxAgeMs = prior.policyMaxAgeMs
+      policySwrMs = prior.policySwrMs
+    } else {
+      noCache = ccNoCache
+      mustRevalidate = ccMustRevalidate
+      immutable = ccImmutable
+      policyMaxAgeMs = ccMaxAgeMs
+      policySwrMs = ccSwrMs
+    }
+    let effectiveMaxAge = saturatingSub(policyMaxAgeMs, ageMs)
+    let staleRemaining: Int64
+    let effectiveSwr: Int64
+    if mustRevalidate || noCache || policySwrMs == 0 {
+      staleRemaining = 0
+      effectiveSwr = 0
+    } else {
+      let staleTotal = saturatingAdd(policyMaxAgeMs, policySwrMs)
+      staleRemaining = saturatingSub(staleTotal, ageMs)
+      effectiveSwr = saturatingSub(staleRemaining, effectiveMaxAge)
+    }
     return EntryMeta(
       url: url,
       etag: etag,
       lastModified: lastModified,
       storedAtWallMs: nowWallMs,
       maxAgeMs: effectiveMaxAge,
-      swrMs: (mustRevalidate || noCache) ? 0 : swrMs,
+      swrMs: effectiveSwr,
       mustRevalidate: mustRevalidate,
       noCache: noCache,
       immutable: immutable,
-      byteLen: byteLen)
+      byteLen: byteLen,
+      policyMaxAgeMs: policyMaxAgeMs,
+      policySwrMs: policySwrMs,
+      staleRemainingMs: staleRemaining)
   }
 
-  private static func parseDeltaSeconds(_ s: String) -> Int64? {
+  private static func parseDeltaSecondsMs(_ s: String) -> Int64? {
     guard !s.isEmpty, s.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
-    return Int64(s)
+    guard let secs = UInt64(s) else { return Int64.max }
+    return saturatingSecondsToMs(secs)
+  }
+
+  private static func saturatingAdd(_ a: Int64, _ b: Int64) -> Int64 {
+    let (sum, overflow) = a.addingReportingOverflow(b)
+    if overflow { return b >= 0 ? Int64.max : Int64.min }
+    return sum
+  }
+
+  private static func saturatingSub(_ a: Int64, _ b: Int64) -> Int64 {
+    if a <= b { return 0 }
+    let (diff, overflow) = a.subtractingReportingOverflow(b)
+    return overflow ? Int64.max : max(0, diff)
+  }
+
+  private static func saturatingSecondsToMs(_ secs: UInt64) -> Int64 {
+    let (ms, overflow) = secs.multipliedReportingOverflow(by: 1000)
+    if overflow || ms > UInt64(Int64.max) { return Int64.max }
+    return Int64(ms)
   }
 
   private static func encodeExic(meta: EntryMeta, body: Data) -> Data {
     let flags =
       "\(meta.mustRevalidate ? "1" : "0")\(meta.noCache ? "1" : "0")\(meta.immutable ? "1" : "0")"
     let metaStr =
-      "\(meta.url)\n\(meta.etag ?? "")\n\(meta.lastModified ?? "")\n\(meta.storedAtWallMs)\n\(meta.maxAgeMs)\n\(meta.swrMs)\n\(flags)"
+      "\(meta.url)\n\(meta.etag ?? "")\n\(meta.lastModified ?? "")\n\(meta.storedAtWallMs)\n\(meta.maxAgeMs)\n\(meta.swrMs)\n\(flags)\n\(meta.policyMaxAgeMs)\n\(meta.policySwrMs)\n\(meta.staleRemainingMs)"
     let metaBytes = Data(metaStr.utf8)
     var out = Data(capacity: 10 + metaBytes.count + body.count)
     out.append(contentsOf: [0x45, 0x58, 0x49, 0x43])  // "EXIC"
@@ -498,17 +607,25 @@ final class ImageDiskCache: @unchecked Sendable {
     else { return nil }
     let body = raw.subdata(in: (10 + metaLen)..<raw.count)
     let flags = Array(lines[6])
+    let clampedMaxAge = max(0, maxAge)
+    let clampedSwr = max(0, swr)
+    let policyMaxAge = lines.count >= 8 ? max(0, Int64(lines[7]) ?? clampedMaxAge) : clampedMaxAge
+    let policySwr = lines.count >= 9 ? max(0, Int64(lines[8]) ?? clampedSwr) : clampedSwr
+    let staleRemaining = lines.count >= 10 ? Int64(lines[9]).map { max(0, $0) } : nil
     let meta = EntryMeta(
       url: lines[0],
       etag: lines[1].isEmpty ? nil : lines[1],
       lastModified: lines[2].isEmpty ? nil : lines[2],
       storedAtWallMs: storedAt,
-      maxAgeMs: maxAge,
-      swrMs: swr,
+      maxAgeMs: clampedMaxAge,
+      swrMs: clampedSwr,
       mustRevalidate: flags[0] == "1",
       noCache: flags[1] == "1",
       immutable: flags[2] == "1",
-      byteLen: body.count)
+      byteLen: body.count,
+      policyMaxAgeMs: policyMaxAge,
+      policySwrMs: policySwr,
+      staleRemainingMs: staleRemaining)
     return CachedEntry(meta: meta, data: body)
   }
 }
