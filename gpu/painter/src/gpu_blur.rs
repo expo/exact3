@@ -4,8 +4,9 @@
 //! wgpu, and WebGPU on both `Bgra8Unorm` and `Rgba8Unorm`).
 #![forbid(unsafe_code)]
 
-use crate::Color;
+use crate::{Color, SparseStripMask};
 use exact_gpu_device::Rect;
+use std::collections::VecDeque;
 
 /// Side length of each dedicated blur ping-pong texture (`128 × 128 × 4 = 64 KiB`,
 /// two textures = `128 KiB` total).
@@ -31,11 +32,12 @@ pub(crate) const BLUR_UNIFORM_BUFFER_SIZE: u64 =
 
 /// One GPU blur command validated and clamped to canvas bounds.
 #[derive(Clone, Debug)]
-pub(crate) struct BlurOp {
+pub(crate) struct BlurOp<'a> {
     pub region: Rect,
     pub sigma: f32,
     pub tint: Option<[f32; 4]>,
     pub scissor: Rect,
+    pub clip_mask: Option<&'a SparseStripMask>,
 }
 
 /// Source texture for one piece of a tile's unblurred input halo assembly.
@@ -92,6 +94,9 @@ pub(crate) struct BlurTile {
     pub weights: [f32; 36],
     /// Optional premultiplied tint composited over blurred pixels in the vertical pass.
     pub tint: Option<[f32; 4]>,
+    /// Optional tile-local row-major R8 clip coverage (`interior.width * interior.height` bytes)
+    /// when a nonrectangular or fractional clip mask applies to this tile.
+    pub clip_mask: Option<Vec<u8>>,
 }
 
 /// Compute normalized symmetric Gaussian tap weights for `sigma > 0`.
@@ -142,12 +147,85 @@ fn intersect_rect(a: &Rect, b: &Rect) -> Option<Rect> {
     })
 }
 
+/// Tight bounding box of non-zero coverage spans inside `mask`, or `None` when empty.
+fn mask_bounds(mask: &SparseStripMask) -> Option<Rect> {
+    let first = mask.spans.first()?;
+    let mut x0 = first.x;
+    let mut y0 = first.y;
+    let mut x1 = first.end();
+    let mut y1 = first.y + 1;
+    for s in &mask.spans[1..] {
+        x0 = x0.min(s.x);
+        y0 = y0.min(s.y);
+        x1 = x1.max(s.end());
+        y1 = y1.max(s.y + 1);
+    }
+    Some(Rect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    })
+}
+
+/// Extract row-major clip coverage for `interior` from `clip`.
+/// Returns `Ok(None)` when every pixel is fully covered (`255`), `Ok(Some(bytes))`
+/// when partially covered, or `Err(())` when zero pixels inside `interior` are covered.
+fn tile_clip_mask(clip: &SparseStripMask, interior: &Rect) -> Result<Option<Vec<u8>>, ()> {
+    let w = interior.width as usize;
+    let h = interior.height as usize;
+    let x0 = interior.x;
+    let y0 = interior.y;
+    let x1 = x0 + interior.width;
+    let y1 = y0 + interior.height;
+    let start = clip.spans.partition_point(|s| s.y < y0);
+    let mut bytes = vec![0u8; w * h];
+    let mut covered_count = 0usize;
+    let mut full_count = 0usize;
+    for s in &clip.spans[start..] {
+        if s.y >= y1 {
+            break;
+        }
+        let a = s.x.max(x0);
+        let b = s.end().min(x1);
+        if a >= b {
+            continue;
+        }
+        let row = (s.y - y0) as usize * w;
+        if s.bytes.is_empty() {
+            let len = (b - a) as usize;
+            let dst = row + (a - x0) as usize;
+            bytes[dst..dst + len].fill(255);
+            covered_count += len;
+            full_count += len;
+        } else {
+            for x in a..b {
+                let cov = s.at(x);
+                if cov > 0 {
+                    bytes[row + (x - x0) as usize] = cov;
+                    covered_count += 1;
+                    if cov == 255 {
+                        full_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    if covered_count == 0 {
+        Err(())
+    } else if full_count == w * h {
+        Ok(None)
+    } else {
+        Ok(Some(bytes))
+    }
+}
+
 /// Decompose a `BlurOp` into seamless non-overlapping interior tiles with exact unblurred
 /// `r`-pixel halos. Processes horizontal bands of up to `BLUR_ROW_HALO_W` width so every
 /// row seam fits cleanly inside `BLUR_ROW_HALO` without overwriting unread neighbors.
-pub(crate) fn plan_tiles(op: &BlurOp, canvas_w: u32, canvas_h: u32) -> Vec<BlurTile> {
+pub(crate) fn plan_tiles(op: &BlurOp<'_>, canvas_w: u32, canvas_h: u32) -> VecDeque<BlurTile> {
     if !op.sigma.is_finite() || op.sigma <= 0.0 || canvas_w == 0 || canvas_h == 0 {
-        return Vec::new();
+        return VecDeque::new();
     }
     let canvas = Rect {
         x: 0,
@@ -156,15 +234,24 @@ pub(crate) fn plan_tiles(op: &BlurOp, canvas_w: u32, canvas_h: u32) -> Vec<BlurT
         height: canvas_h,
     };
     let Some(clamped_region) = intersect_rect(&op.region, &canvas) else {
-        return Vec::new();
+        return VecDeque::new();
     };
-    let Some(visible) = intersect_rect(&clamped_region, &op.scissor) else {
-        return Vec::new();
+    let Some(mut visible) = intersect_rect(&clamped_region, &op.scissor) else {
+        return VecDeque::new();
     };
+    if let Some(clip) = op.clip_mask {
+        let Some(bounds) = mask_bounds(clip) else {
+            return VecDeque::new();
+        };
+        let Some(clipped) = intersect_rect(&visible, &bounds) else {
+            return VecDeque::new();
+        };
+        visible = clipped;
+    }
 
     let (radius, weights) = gaussian_weights(op.sigma);
     let step = BLUR_TILE_DIM.saturating_sub(2 * radius).max(1);
-    let mut tiles = Vec::new();
+    let mut tiles = VecDeque::new();
 
     // Split into vertical stripes of width <= BLUR_ROW_HALO_W so row-seam preservation
     // fits in the 1024-wide row halo texture. (Single stripe for any blur <= 1024 px wide.)
@@ -179,7 +266,15 @@ pub(crate) fn plan_tiles(op: &BlurOp, canvas_w: u32, canvas_h: u32) -> Vec<BlurT
             height: visible.height,
         };
         plan_stripe(
-            &stripe, canvas_w, canvas_h, radius, step, weights, op.tint, &mut tiles,
+            &stripe,
+            canvas_w,
+            canvas_h,
+            radius,
+            step,
+            weights,
+            op.tint,
+            op.clip_mask,
+            &mut tiles,
         );
         sx += sw;
     }
@@ -195,7 +290,8 @@ fn plan_stripe(
     step: u32,
     weights: [f32; 36],
     tint: Option<[f32; 4]>,
-    out: &mut Vec<BlurTile>,
+    clip_mask: Option<&SparseStripMask>,
+    out: &mut VecDeque<BlurTile>,
 ) {
     let x_start = stripe.x;
     let x_end = stripe.x + stripe.width;
@@ -336,7 +432,25 @@ fn plan_stripe(
                 });
             }
 
-            out.push(BlurTile {
+            let tile_mask = match clip_mask {
+                Some(mask) => match tile_clip_mask(mask, &interior) {
+                    Ok(opt) => opt,
+                    // Empty interior still needs its halo saves if neighbor tiles exist;
+                    // a zero-coverage mask keeps the canvas pixels untouched while preserving
+                    // exact seam halos for any covered neighbor tiles.
+                    Err(()) if has_next_col || has_next_row => {
+                        Some(vec![0u8; (interior.width * interior.height) as usize])
+                    }
+                    Err(()) => {
+                        tx += tw;
+                        col_idx += 1;
+                        continue;
+                    }
+                },
+                None => None,
+            };
+
+            out.push_back(BlurTile {
                 assemble,
                 saves,
                 halo_size: [halo_w, halo_h],
@@ -347,6 +461,7 @@ fn plan_stripe(
                 radius,
                 weights,
                 tint,
+                clip_mask: tile_mask,
             });
             tx += tw;
             col_idx += 1;
@@ -366,6 +481,7 @@ pub(crate) fn encode_blur_uniform(
     radius: u32,
     tint: Option<[f32; 4]>,
     weights: &[f32; 36],
+    mask_origin: Option<(u32, u32)>,
 ) -> [u8; BLUR_UNIFORM_STRIDE as usize] {
     let mut buf = [0u8; BLUR_UNIFORM_STRIDE as usize];
     let mut at = 0usize;
@@ -388,7 +504,13 @@ pub(crate) fn encode_blur_uniform(
     for v in t {
         push_f32(v);
     }
-    for &w in weights {
+    let mut packed = *weights;
+    if let Some((origin, tile_w)) = mask_origin {
+        packed[33] = (origin & 0xffff) as f32;
+        packed[34] = (origin >> 16) as f32;
+        packed[35] = tile_w as f32;
+    }
+    for w in packed {
         push_f32(w);
     }
     debug_assert_eq!(at, 208);
@@ -439,6 +561,7 @@ mod tests {
                 width: w as u32,
                 height: h as u32,
             },
+            clip_mask: None,
         };
         let tiles = plan_tiles(&op, w as u32, h as u32);
         assert_eq!(tiles.len(), 4);

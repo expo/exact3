@@ -931,3 +931,461 @@ fn encode_step_and_observe_replies_work_on_bgra8_and_rgba8_across_backends() {
         );
     }
 }
+
+/// GPU end-to-end: rendering 1,024 copies of one 32x32 alpha glyph through
+/// a real `WgpuDevice` emits exactly 1 draw submission and 1 texture write (and 0 texture
+/// writes on a warm replay).
+#[test]
+fn repeated_glyph_run_emits_single_submission_and_single_atlas_upload_on_gpu() {
+    struct BlockRasterizer;
+    impl GlyphRasterizer for BlockRasterizer {
+        fn rasterize(&mut self, _face: u32, _gid: u16, _size_bits: u32) -> Option<GlyphBitmap> {
+            Some(GlyphBitmap {
+                width: 32,
+                height: 32,
+                bearing_x: 0,
+                bearing_y: 32,
+                format: GlyphFormat::Alpha8,
+                pixels: vec![255u8; 32 * 32],
+            })
+        }
+    }
+    struct CountingDevice<D> {
+        inner: D,
+        draw_submissions: usize,
+        glyph_tex_writes: usize,
+    }
+    impl<D: Device> Device for CountingDevice<D> {
+        fn capabilities(&self) -> Capabilities {
+            self.inner.capabilities()
+        }
+        fn generation(&self) -> u32 {
+            self.inner.generation()
+        }
+        fn compiles_source(&self) -> bool {
+            self.inner.compiles_source()
+        }
+        fn submit(&mut self, id: SubmissionId, frame: &Frame) {
+            let has_pass = frame
+                .commands
+                .iter()
+                .any(|c| matches!(c, Command::BeginRenderPass(_)));
+            if has_pass {
+                self.draw_submissions += 1;
+            }
+            self.glyph_tex_writes += frame
+                .commands
+                .iter()
+                .filter(|c| matches!(c, Command::WriteTexture(..)))
+                .count();
+            self.inner.submit(id, frame);
+        }
+        fn poll(&mut self) -> Vec<Reply> {
+            self.inner.poll()
+        }
+    }
+
+    let glyphs = (0..1024)
+        .map(|i| glyph(1, (i % 32) as f32 * 2.0, (i / 32) as f32 * 2.0, 2.0, 0, 0))
+        .collect();
+    let doc = ExglDoc {
+        version: 3,
+        flags: 0,
+        rtl: false,
+        source_text: String::new(),
+        lines: vec![ExglLine {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            baseline: 32.0,
+            used: 96.0,
+            height: 96.0,
+            runs: vec![ExglRun {
+                face_index: 0,
+                size_bits: 32.0f32.to_bits(),
+                color_rgba: 0xD020_30FF,
+                decorations: 0,
+                glyphs,
+            }],
+        }],
+    };
+    let mut list = PaintList::default();
+    list.glyph_doc([0.0, 0.0], doc, rgba(255, 255, 255, 255));
+
+    let mut d = CountingDevice {
+        inner: wgpu_device(),
+        draw_submissions: 0,
+        glyph_tex_writes: 0,
+    };
+    run(
+        &mut d,
+        SubmissionId(1),
+        &canvas_fmt(1, 128, 128, Format::Bgra8Unorm),
+    );
+    let mut painter = make_painter(Format::Bgra8Unorm);
+    let mut rast = BlockRasterizer;
+    painter
+        .replay_with_rasterizer(
+            &mut d,
+            Handle::new(1, 1),
+            Handle::new(1, 1),
+            128,
+            128,
+            &list,
+            &mut rast,
+        )
+        .unwrap();
+    assert_eq!(
+        d.draw_submissions, 1,
+        "1,024 repeated glyphs must render in 1 submission"
+    );
+    assert_eq!(
+        d.glyph_tex_writes, 1,
+        "1,024 repeated glyphs must write the glyph atlas exactly once"
+    );
+
+    // Warm replay: 1 draw submission, 0 texture writes.
+    d.draw_submissions = 0;
+    d.glyph_tex_writes = 0;
+    painter
+        .replay_with_rasterizer(
+            &mut d,
+            Handle::new(1, 1),
+            Handle::new(1, 1),
+            128,
+            128,
+            &list,
+            &mut rast,
+        )
+        .unwrap();
+    assert_eq!(d.draw_submissions, 1);
+    assert_eq!(d.glyph_tex_writes, 0);
+    painter.trim(&mut d).unwrap();
+}
+
+/// Nonrectangular (rounded-rect) clip masks must clip both alpha/color glyphs
+/// and `BlurRect` — leaving pixels outside untouched, pixels inside rendered, and
+/// partially covered rounded-corner edge pixels blended proportionally to clip coverage.
+#[test]
+fn nonrectangular_mask_clip_applies_to_glyphs_and_blur_rect() {
+    let px = |buf: &[u8], w: usize, x: usize, y: usize| -> [u8; 4] {
+        let i = (y * w + x) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    // 1. Alpha + color glyphs under a rounded-rect clip (matching the reported repro).
+    {
+        let bg = rgba(20, 24, 32, 255); // BGRA: [32, 24, 20, 255]
+        let bg_bgra = [32u8, 24, 20, 255];
+
+        // Build a glyph scene covering both outside and inside/edge of the rounded-rect clip.
+        let mut base = glyph_scene();
+        // Add a rounded rect clip at (72, 32) size 12x12 radius 4 before the glyphs (exact repro),
+        // plus verify a second clip straddling both an alpha glyph and an RGBA8 color glyph.
+        let clip_repro = Path::round_rect(72.0, 32.0, 12.0, 12.0, [4.0; 4]);
+        let glyph_cmd = base.0.pop().unwrap();
+        let mut repro_list = PaintList::default();
+        fill_rect(&mut repro_list, 0., 0., 96., 48., bg);
+        repro_list.clip(clip_repro, FillRule::NonZero, Transform::identity());
+        repro_list.0.push(glyph_cmd.clone());
+
+        let mut d = wgpu_device();
+        run(
+            &mut d,
+            SubmissionId(1),
+            &canvas_fmt(1, 96, 48, Format::Bgra8Unorm),
+        );
+        let mut painter = make_painter(Format::Bgra8Unorm);
+        let mut rast = SyntheticRasterizer;
+        painter
+            .replay_with_rasterizer(
+                &mut d,
+                Handle::new(1, 1),
+                Handle::new(1, 1),
+                96,
+                48,
+                &repro_list,
+                &mut rast,
+            )
+            .unwrap();
+        let repro_px = run(&mut d, SubmissionId(2), &read_canvas(1));
+        assert_eq!(
+            px(&repro_px, 96, 7, 15),
+            bg_bgra,
+            "glyph outside rounded-rect clip must not escape"
+        );
+        assert_eq!(
+            px(&repro_px, 96, 43, 14),
+            bg_bgra,
+            "color emoji outside rounded-rect clip must not escape"
+        );
+
+        // Now place a rounded-rect clip straddling both a solid alpha glyph (red) and a color emoji.
+        struct SolidGlyphRasterizer;
+        impl GlyphRasterizer for SolidGlyphRasterizer {
+            fn rasterize(&mut self, face: u32, _gid: u16, _size_bits: u32) -> Option<GlyphBitmap> {
+                if face == 1 {
+                    let mut pixels = vec![0u8; 32 * 32 * 4];
+                    for c in pixels.chunks_exact_mut(4) {
+                        c.copy_from_slice(&[20, 200, 240, 255]);
+                    }
+                    Some(GlyphBitmap {
+                        width: 32,
+                        height: 32,
+                        bearing_x: 0,
+                        bearing_y: 32,
+                        format: GlyphFormat::Rgba8,
+                        pixels,
+                    })
+                } else {
+                    Some(GlyphBitmap {
+                        width: 32,
+                        height: 32,
+                        bearing_x: 0,
+                        bearing_y: 32,
+                        format: GlyphFormat::Alpha8,
+                        pixels: vec![255u8; 32 * 32],
+                    })
+                }
+            }
+        }
+        let doc = ExglDoc {
+            version: 3,
+            flags: 0,
+            rtl: false,
+            source_text: String::new(),
+            lines: vec![ExglLine {
+                origin_x: 8.0,
+                origin_y: 8.0,
+                baseline: 32.0,
+                used: 80.0,
+                height: 32.0,
+                runs: vec![
+                    ExglRun {
+                        face_index: 0,
+                        size_bits: 32.0f32.to_bits(),
+                        color_rgba: 0xD020_30FF, // R=208, G=32, B=48 -> BGRA [48, 32, 208, 255]
+                        decorations: 0,
+                        glyphs: vec![glyph(1, 0.0, 0.0, 32.0, 0, 0)],
+                    },
+                    ExglRun {
+                        face_index: 1,
+                        size_bits: 32.0f32.to_bits(),
+                        color_rgba: 0xFFFF_FFFF, // RGBA [20, 200, 240, 255] -> BGRA [240, 200, 20, 255]
+                        decorations: 0,
+                        glyphs: vec![glyph(2, 40.0, 0.0, 32.0, 0, 0)],
+                    },
+                ],
+            }],
+        };
+        let alpha_clip = Path::round_rect(12.0, 12.0, 24.0, 24.0, [8.0; 4]);
+        let color_clip = Path::round_rect(52.0, 12.0, 24.0, 24.0, [8.0; 4]);
+        let alpha_mask = rasterize(
+            &alpha_clip,
+            FillRule::NonZero,
+            Transform::identity(),
+            96,
+            48,
+        );
+        let color_mask = rasterize(
+            &color_clip,
+            FillRule::NonZero,
+            Transform::identity(),
+            96,
+            48,
+        );
+
+        let mut list = PaintList::default();
+        fill_rect(&mut list, 0., 0., 96., 48., bg);
+        list.save();
+        list.clip(alpha_clip, FillRule::NonZero, Transform::identity());
+        list.glyph_doc([0.0, 0.0], doc.clone(), rgba(255, 255, 255, 255));
+        list.restore();
+        list.save();
+        list.clip(color_clip, FillRule::NonZero, Transform::identity());
+        list.glyph_doc([0.0, 0.0], doc, rgba(255, 255, 255, 255));
+        list.restore();
+
+        let mut solid_rast = SolidGlyphRasterizer;
+        run(
+            &mut d,
+            SubmissionId(3),
+            &canvas_fmt(2, 96, 48, Format::Bgra8Unorm),
+        );
+        painter
+            .replay_with_rasterizer(
+                &mut d,
+                Handle::new(2, 1),
+                Handle::new(2, 1),
+                96,
+                48,
+                &list,
+                &mut solid_rast,
+            )
+            .unwrap();
+        let out = run(&mut d, SubmissionId(4), &read_canvas(2));
+
+        // Alpha glyph: outside = bg, interior = glyph color, rounded corner = partial blend.
+        assert_eq!(
+            px(&out, 96, 12, 12),
+            bg_bgra,
+            "outside rounded corner of alpha clip"
+        );
+        assert_eq!(
+            px(&out, 96, 24, 24),
+            [48, 32, 208, 255],
+            "interior of alpha clip"
+        );
+        let alpha_edge = (12..20)
+            .flat_map(|y| (12..20).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                let c = alpha_mask.coverage(x, y);
+                (40..=215).contains(&c)
+            })
+            .expect("rounded corner has fractional coverage pixel");
+        let cov_a = f32::from(alpha_mask.coverage(alpha_edge.0, alpha_edge.1)) / 255.0;
+        let expected_r_a = (208.0 * cov_a + 20.0 * (1.0 - cov_a)).round() as u8;
+        let got_a = px(&out, 96, alpha_edge.0 as usize, alpha_edge.1 as usize);
+        assert!(
+            got_a[2].abs_diff(expected_r_a) <= 2,
+            "alpha glyph edge at {alpha_edge:?}: got={got_a:?} expected_r={expected_r_a} cov={cov_a}"
+        );
+
+        // Color emoji: outside = bg, interior = emoji color, rounded corner = partial blend.
+        assert_eq!(
+            px(&out, 96, 52, 12),
+            bg_bgra,
+            "outside rounded corner of color clip"
+        );
+        assert_eq!(
+            px(&out, 96, 64, 24),
+            [240, 200, 20, 255],
+            "interior of color clip"
+        );
+        let color_edge = (12..20)
+            .flat_map(|y| (52..60).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                let c = color_mask.coverage(x, y);
+                (40..=215).contains(&c)
+            })
+            .expect("color clip corner has fractional coverage pixel");
+        let cov_c = f32::from(color_mask.coverage(color_edge.0, color_edge.1)) / 255.0;
+        let expected_b_c = (240.0 * cov_c + 32.0 * (1.0 - cov_c)).round() as u8;
+        let got_c = px(&out, 96, color_edge.0 as usize, color_edge.1 as usize);
+        assert!(
+            got_c[0].abs_diff(expected_b_c) <= 2,
+            "color glyph edge at {color_edge:?}: got={got_c:?} expected_b={expected_b_c} cov={cov_c}"
+        );
+
+        painter.trim(&mut d).unwrap();
+    }
+
+    // 2. BlurRect under a rounded-rect mask clip (spanning multiple tiles as well).
+    {
+        let (w, h) = (160usize, 160usize);
+        let mut pre = PaintList::default();
+        fill_rect(&mut pre, 0., 0., 160., 160., rgba(16, 24, 40, 255));
+        // Bright vertical + horizontal bars across the rounded clip boundary & tile seams.
+        fill_rect(&mut pre, 48., 16., 24., 128., rgba(240, 60, 20, 255));
+        fill_rect(&mut pre, 16., 48., 128., 24., rgba(30, 220, 130, 255));
+
+        let clip_path = Path::round_rect(28.0, 28.0, 104.0, 104.0, [24.0; 4]);
+        let clip_mask = rasterize(
+            &clip_path,
+            FillRule::NonZero,
+            Transform::identity(),
+            w as u32,
+            h as u32,
+        );
+
+        let mut d = wgpu_device();
+        run(
+            &mut d,
+            SubmissionId(1),
+            &canvas_fmt(1, w as u32, h as u32, Format::Bgra8Unorm),
+        );
+        run(
+            &mut d,
+            SubmissionId(2),
+            &canvas_fmt(2, w as u32, h as u32, Format::Bgra8Unorm),
+        );
+        let mut painter = make_painter(Format::Bgra8Unorm);
+
+        // Render unblurred reference on canvas 1.
+        painter
+            .replay(
+                &mut d,
+                Handle::new(1, 1),
+                Handle::new(1, 1),
+                w as u32,
+                h as u32,
+                &pre,
+            )
+            .unwrap();
+        let unblurred = run(&mut d, SubmissionId(3), &read_canvas(1));
+        let full_blurred = cpu_reference_blur(&unblurred, w, h, 8.0);
+
+        // Render clipped BlurRect on canvas 2.
+        let mut clipped_list = pre;
+        clipped_list.clip(clip_path, FillRule::NonZero, Transform::identity());
+        clipped_list.blur_rect(0, 0, w as u32, h as u32, 8.0, None);
+        painter
+            .replay(
+                &mut d,
+                Handle::new(2, 1),
+                Handle::new(2, 1),
+                w as u32,
+                h as u32,
+                &clipped_list,
+            )
+            .unwrap();
+        let got = run(&mut d, SubmissionId(4), &read_canvas(2));
+        painter.trim(&mut d).unwrap();
+
+        let mut outside_checked = 0usize;
+        let mut inside_checked = 0usize;
+        let mut edge_checked = 0usize;
+        for y in 0..h {
+            for x in 0..w {
+                let cov = clip_mask.coverage(x as u32, y as u32);
+                let g = px(&got, w, x, y);
+                let u = px(&unblurred, w, x, y);
+                let b = px(&full_blurred, w, x, y);
+                if cov == 0 {
+                    assert_eq!(
+                        g, u,
+                        "BlurRect escaped outside rounded-rect clip at ({x},{y})"
+                    );
+                    outside_checked += 1;
+                } else if cov == 255 {
+                    for c in 0..4 {
+                        assert!(
+                            g[c].abs_diff(b[c]) <= 2,
+                            "BlurRect interior mismatch at ({x},{y}) ch={c}: got={g:?} exp={b:?}"
+                        );
+                    }
+                    inside_checked += 1;
+                } else {
+                    let t = f32::from(cov) / 255.0;
+                    for c in 0..4 {
+                        let exp = (f32::from(u[c]) * (1.0 - t) + f32::from(b[c]) * t).round() as u8;
+                        assert!(
+                            g[c].abs_diff(exp) <= 3,
+                            "BlurRect edge mismatch at ({x},{y}) cov={cov} ch={c}: got={g:?} exp_ch={exp} orig={u:?} blur={b:?}"
+                        );
+                    }
+                    // Verify edge pixel near the bright bar actually differs from both pure unblurred
+                    // and pure blurred when they are well separated.
+                    if u[2].abs_diff(b[2]) >= 30 && (60..=195).contains(&cov) {
+                        edge_checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(outside_checked > 5000);
+        assert!(inside_checked > 5000);
+        assert!(
+            edge_checked > 0,
+            "must check partially covered rounded-rect edge pixels with visible blur contrast"
+        );
+    }
+}

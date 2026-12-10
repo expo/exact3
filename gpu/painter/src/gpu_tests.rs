@@ -855,3 +855,392 @@ fn seeded_resources_handle_offset_overflow_panics_instead_of_wrapping() {
     };
     let _: Handle<exact_gpu_device::Buffer> = r.h(2);
 }
+
+struct FixedAlphaRasterizer {
+    width: u32,
+    height: u32,
+    calls: usize,
+}
+
+impl GlyphRasterizer for FixedAlphaRasterizer {
+    fn rasterize(&mut self, _face: u32, _gid: u16, _size_bits: u32) -> Option<GlyphBitmap> {
+        self.calls += 1;
+        Some(GlyphBitmap {
+            width: self.width,
+            height: self.height,
+            bearing_x: 0,
+            bearing_y: self.height as i16,
+            format: GlyphFormat::Alpha8,
+            pixels: vec![255u8; (self.width * self.height) as usize],
+        })
+    }
+}
+
+fn glyph_run_list(gids: impl Iterator<Item = u16>, size_px: f32) -> PaintList {
+    let glyphs = gids
+        .enumerate()
+        .map(|(i, gid)| ExglGlyph {
+            gid,
+            x: (i % 32) as f32 * 8.0,
+            y: (i / 32) as f32 * 8.0,
+            advance: 8.0,
+            source_start: 0,
+            source_end: 0,
+        })
+        .collect();
+    let doc = ExglDoc {
+        version: 3,
+        flags: 0,
+        rtl: false,
+        source_text: String::new(),
+        lines: vec![ExglLine {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            baseline: size_px,
+            used: 256.0,
+            height: size_px,
+            runs: vec![ExglRun {
+                face_index: 0,
+                size_bits: size_px.to_bits(),
+                color_rgba: 0xFFFF_FFFF,
+                decorations: 0,
+                glyphs,
+            }],
+        }],
+    };
+    let mut list = PaintList::default();
+    list.glyph_doc(
+        [0.0, 0.0],
+        doc,
+        Color {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 255,
+        },
+    );
+    list
+}
+
+/// Warm glyph cache hits must charge zero upload bytes so repeated copies
+/// of an already-resident glyph stay in one draw submission, while cold unique glyphs
+/// still respect the submission upload staging cap.
+#[test]
+fn warm_glyph_cache_hits_do_not_split_submissions_while_cold_glyphs_respect_upload_budget() {
+    let r = Resources {
+        base: 16,
+        generation: 1,
+    };
+    let mut pipes = 0u64;
+    let mut gcache = GlyphAtlasCache::default();
+
+    // 1. Cold run of 1,024 copies of one 32x32 alpha glyph: 1 atlas upload + 1 draw submission.
+    let repeated = glyph_run_list(std::iter::repeat_n(1u16, 1024), 32.0);
+    let mut rast = FixedAlphaRasterizer {
+        width: 32,
+        height: 32,
+        calls: 0,
+    };
+    let mut replay = Replay::new_with_rasterizer(
+        Handle::new(1, 1),
+        Handle::new(1, 1),
+        512,
+        512,
+        &repeated,
+        &mut rast,
+    );
+    let mut frames = Vec::new();
+    let mut sub = 1u64;
+    while !replay.batches.is_empty() {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let mut enc = EncodeState {
+            frame: &mut frame,
+            r,
+            dim: ATLAS_DIM,
+            slot: (sub % 2) as u32,
+            submission: sub,
+            in_flight: &[],
+            target_format: Format::Bgra8Unorm,
+            pipelines: &mut pipes,
+            scratch: false,
+            glyph_ready: true,
+            glyph_cache: &mut gcache,
+        };
+        assert!(encode(&mut enc, &mut replay));
+        frames.push(frame);
+        sub += 1;
+    }
+    let tex_writes: usize = frames
+        .iter()
+        .flat_map(|f| &f.commands)
+        .filter(|c| matches!(c, Command::WriteTexture(..)))
+        .count();
+    let drawn_instances: u32 = frames
+        .iter()
+        .flat_map(|f| &f.commands)
+        .filter_map(|c| match c {
+            Command::Draw(_, span) => Some(span.end - span.start),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(
+        frames.len(),
+        1,
+        "1,024 repeated glyphs must fit 1 submission"
+    );
+    assert_eq!(
+        tex_writes, 1,
+        "first occurrence queues exactly 1 atlas upload"
+    );
+    assert_eq!(drawn_instances, 1024);
+
+    // 2. Warm replay of the exact same 1,024 repeated glyphs: 0 texture writes, 1 submission.
+    let mut warm_replay = Replay::new_with_rasterizer(
+        Handle::new(1, 1),
+        Handle::new(1, 1),
+        512,
+        512,
+        &repeated,
+        &mut rast,
+    );
+    let mut warm_frames = Vec::new();
+    while !warm_replay.batches.is_empty() {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let mut enc = EncodeState {
+            frame: &mut frame,
+            r,
+            dim: ATLAS_DIM,
+            slot: (sub % 2) as u32,
+            submission: sub,
+            in_flight: &[],
+            target_format: Format::Bgra8Unorm,
+            pipelines: &mut pipes,
+            scratch: false,
+            glyph_ready: true,
+            glyph_cache: &mut gcache,
+        };
+        assert!(encode(&mut enc, &mut warm_replay));
+        warm_frames.push(frame);
+        sub += 1;
+    }
+    let warm_tex_writes: usize = warm_frames
+        .iter()
+        .flat_map(|f| &f.commands)
+        .filter(|c| matches!(c, Command::WriteTexture(..)))
+        .count();
+    assert_eq!(
+        warm_frames.len(),
+        1,
+        "warm replay must stay in 1 submission"
+    );
+    assert_eq!(
+        warm_tex_writes, 0,
+        "warm replay must emit 0 texture uploads"
+    );
+
+    // 3. Cold unique large glyphs still respect the per-submission staging upload cap.
+    let mut cold_cache = GlyphAtlasCache::new(256);
+    let cold_list = glyph_run_list(1..=40, 96.0);
+    let mut cold_rast = FixedAlphaRasterizer {
+        width: 96,
+        height: 96,
+        calls: 0,
+    };
+    let mut cold_replay = Replay::new_with_rasterizer(
+        Handle::new(1, 1),
+        Handle::new(1, 1),
+        512,
+        512,
+        &cold_list,
+        &mut cold_rast,
+    );
+    let mut cold_frames = Vec::new();
+    let mut cold_sub = 1u64;
+    while !cold_replay.batches.is_empty() {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let mut enc = EncodeState {
+            frame: &mut frame,
+            r,
+            dim: ATLAS_DIM,
+            slot: (cold_sub % 2) as u32,
+            submission: cold_sub,
+            in_flight: &[],
+            target_format: Format::Bgra8Unorm,
+            pipelines: &mut pipes,
+            scratch: false,
+            glyph_ready: true,
+            glyph_cache: &mut cold_cache,
+        };
+        assert!(encode(&mut enc, &mut cold_replay));
+        // Each submission's padded texture staging + vertex upload stays under 1 MiB.
+        let mut staging = 0u64;
+        for c in &frame.commands {
+            match c {
+                Command::WriteTexture(_, rect, ..) => {
+                    staging += u64::from(rect.width.next_multiple_of(256)) * u64::from(rect.height);
+                }
+                Command::WriteBuffer { bytes, .. } => staging += u64::from(bytes.length),
+                _ => {}
+            }
+        }
+        assert!(
+            staging <= u64::from(MIB),
+            "submission {cold_sub} exceeded staging cap: {staging} > {MIB}"
+        );
+        cold_frames.push(frame);
+        cold_sub += 1;
+    }
+    assert!(
+        cold_frames.len() > 1,
+        "40 unique 96x96 cold glyphs must split across submissions"
+    );
+}
+
+/// Glyph and blur-tile batches consume in O(N) moves (not quadratic `Vec::remove(0)`),
+/// including across multi-submission splits, skipped oversized glyphs, and `Busy` atlas retries.
+#[test]
+fn glyph_and_blur_consumption_is_linear_across_busy_retries_and_multi_submissions() {
+    let r = Resources {
+        base: 16,
+        generation: 1,
+    };
+
+    // Measure glyph consumption moves at N and 2N across multi-submission splits and Busy retries.
+    let run_glyphs = |n: u16| -> (u64, u32, usize, usize) {
+        let mut pipes = 0u64;
+        // Small 48px atlas forces shelf evictions and Busy retries while submission is in flight.
+        let mut gcache = GlyphAtlasCache::new(48);
+        struct MixedRasterizer;
+        impl GlyphRasterizer for MixedRasterizer {
+            fn rasterize(&mut self, _face: u32, gid: u16, _size_bits: u32) -> Option<GlyphBitmap> {
+                // Every 10th glyph is oversized (skipped as TooLarge); others are 20x20.
+                let dim = if gid.is_multiple_of(10) { 64 } else { 20 };
+                Some(GlyphBitmap {
+                    width: dim,
+                    height: dim,
+                    bearing_x: 0,
+                    bearing_y: dim as i16,
+                    format: GlyphFormat::Alpha8,
+                    pixels: vec![255u8; (dim * dim) as usize],
+                })
+            }
+        }
+        let list = glyph_run_list(1..=n, 20.0);
+        let mut rast = MixedRasterizer;
+        let mut replay = Replay::new_with_rasterizer(
+            Handle::new(1, 1),
+            Handle::new(1, 1),
+            512,
+            512,
+            &list,
+            &mut rast,
+        );
+        let mut sub = 1u64;
+        let mut in_flight: Vec<u64> = Vec::new();
+        let mut busy_retries = 0usize;
+        let mut submissions = 0usize;
+        let mut drawn = 0u32;
+        while !replay.batches.is_empty() {
+            let mut frame = Frame {
+                commands: vec![],
+                bytes: vec![],
+            };
+            let mut enc = EncodeState {
+                frame: &mut frame,
+                r,
+                dim: ATLAS_DIM,
+                slot: (sub % 2) as u32,
+                submission: sub,
+                in_flight: &in_flight,
+                target_format: Format::Bgra8Unorm,
+                pipelines: &mut pipes,
+                scratch: false,
+                glyph_ready: true,
+                glyph_cache: &mut gcache,
+            };
+            if encode(&mut enc, &mut replay) {
+                for c in &frame.commands {
+                    if let Command::Draw(_, span) = c {
+                        drawn += span.end - span.start;
+                    }
+                }
+                in_flight.push(sub);
+                if in_flight.len() > 1 {
+                    in_flight.remove(0);
+                }
+                submissions += 1;
+                sub += 1;
+            } else {
+                // Atlas reported Busy with an in-flight submission; retire it and retry same glyph.
+                assert!(!in_flight.is_empty());
+                in_flight.clear();
+                busy_retries += 1;
+            }
+        }
+        (replay.glyph_moves, drawn, submissions, busy_retries)
+    };
+
+    let (moves_n, drawn_n, subs_n, busy_n) = run_glyphs(120);
+    let (moves_2n, drawn_2n, subs_2n, busy_2n) = run_glyphs(240);
+    assert_eq!(moves_n, 120);
+    assert_eq!(moves_2n, 240);
+    assert_eq!(moves_2n, 2 * moves_n, "glyph moves must scale linearly 2:1");
+    assert_eq!(drawn_n, 120 - 12);
+    assert_eq!(drawn_2n, 240 - 24);
+    assert!(subs_n > 1 && subs_2n > subs_n);
+    assert!(
+        busy_n > 0 && busy_2n > 0,
+        "test must exercise Busy atlas retry preserving the front glyph"
+    );
+
+    // Measure blur tile consumption moves at N and 2N across multi-submission splits (>16 tiles).
+    let run_blur = |height: u32| -> (u64, usize) {
+        let mut list = PaintList::default();
+        // sigma = 11 -> radius = 32 -> 64x64 tiles.
+        list.blur_rect(0, 0, 256, height, 11.0, None);
+        let mut replay = Replay::new(Handle::new(1, 1), Handle::new(1, 1), 256, height, &list);
+        let mut pipes = 0u64;
+        let mut gcache = GlyphAtlasCache::default();
+        let mut subs = 0usize;
+        let mut sub = 1u64;
+        while !replay.batches.is_empty() {
+            let mut frame = Frame {
+                commands: vec![],
+                bytes: vec![],
+            };
+            let mut enc = EncodeState {
+                frame: &mut frame,
+                r,
+                dim: ATLAS_DIM,
+                slot: (sub % 2) as u32,
+                submission: sub,
+                in_flight: &[],
+                target_format: Format::Bgra8Unorm,
+                pipelines: &mut pipes,
+                scratch: false,
+                glyph_ready: false,
+                glyph_cache: &mut gcache,
+            };
+            assert!(encode(&mut enc, &mut replay));
+            subs += 1;
+            sub += 1;
+        }
+        (replay.blur_moves, subs)
+    };
+    let (blur_n, blur_subs_n) = run_blur(512); // 4 x 8 = 32 tiles -> 2 submissions
+    let (blur_2n, blur_subs_2n) = run_blur(1024); // 4 x 16 = 64 tiles -> 4 submissions
+    assert_eq!(blur_n, 32);
+    assert_eq!(blur_2n, 64);
+    assert_eq!(blur_2n, 2 * blur_n, "blur tile moves must scale linearly");
+    assert_eq!(blur_subs_n, 2);
+    assert_eq!(blur_subs_2n, 4);
+}

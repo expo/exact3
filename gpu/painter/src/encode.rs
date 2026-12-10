@@ -11,9 +11,10 @@ use crate::{
     },
     resources::{
         BLENDS, BLUR_COL_HALO, BLUR_H_PIPELINE, BLUR_ROW_HALO, BLUR_TEX_A, BLUR_TEX_B,
-        BLUR_UNIFORM_BUFFER, BLUR_V_PIPELINE, BLUR_VIEW_B, GLYPH_ALPHA_PIPELINE,
-        GLYPH_ALPHA_TEXTURE, GLYPH_COLOR_PIPELINE, GLYPH_COLOR_TEXTURE, GLYPH_GROUP_BASE, MIB,
-        Resources, SCRATCH_GROUP, SCRATCH_TEXTURE, append, blur_group_offset, blur_uniform_offset,
+        BLUR_UNIFORM_BUFFER, BLUR_V_MASKED_PIPELINE, BLUR_V_PIPELINE, BLUR_VIEW_B,
+        GLYPH_ALPHA_PIPELINE, GLYPH_ALPHA_TEXTURE, GLYPH_COLOR_PIPELINE, GLYPH_COLOR_TEXTURE,
+        GLYPH_GROUP_BASE, MIB, Resources, SCRATCH_GROUP, SCRATCH_TEXTURE, append,
+        blur_group_offset, blur_uniform_offset,
     },
     shaders::STRIDE,
     *,
@@ -43,6 +44,48 @@ pub(crate) struct EncodeState<'a> {
     pub glyph_cache: &'a mut GlyphAtlasCache,
 }
 
+/// Queue wrapper for batch consumption with constant-time front removal.
+/// In test builds, records descriptor moves/steps per consumption (`1` for
+/// `VecDeque::pop_front`, vs `remaining` for `Vec::remove(0)`) so regressions
+/// verify linear O(N) consumption independently of wall time.
+pub(crate) struct BatchQueue<T> {
+    items: std::collections::VecDeque<T>,
+    #[cfg(test)]
+    moves: u64,
+}
+
+impl<T> BatchQueue<T> {
+    pub(crate) fn new(items: std::collections::VecDeque<T>) -> Self {
+        Self {
+            items,
+            #[cfg(test)]
+            moves: 0,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub(crate) fn front(&self) -> Option<&T> {
+        self.items.front()
+    }
+
+    pub(crate) fn pop_front(&mut self) -> Option<T> {
+        let item = self.items.pop_front()?;
+        #[cfg(test)]
+        {
+            self.moves += 1;
+        }
+        Some(item)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn consumed_moves(&self) -> u64 {
+        self.moves
+    }
+}
+
 /// Encode up to one submission's worth of work from `replay` into `state.frame`.
 /// Returns `true` if any work was encoded, or `false` if blocked (e.g. glyph atlas shelves
 /// are all pinned by in-flight submissions so the caller should return `Pending`).
@@ -50,7 +93,7 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
     let mut atlas = Vec::new();
     let mut instances = Vec::new();
     let mut steps = Vec::<Step>::new();
-    let mut blur_tiles = Vec::<BlurTile>::new();
+    let mut blur_tiles = Vec::<(BlurTile, Option<u32>)>::new();
     let mut glyph_upload_bytes = 0u32;
     let dim = state.dim;
     let atlas_base = state.slot * dim * dim / 2;
@@ -59,6 +102,15 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
     // Drain batches in strict submission order.
     while let Some(batch) = replay.batches.front_mut() {
         if batch.is_empty() {
+            #[cfg(test)]
+            {
+                if let Some(glyphs) = batch.glyphs.as_ref() {
+                    replay.glyph_moves += glyphs.consumed_moves();
+                }
+                if let Some(tiles) = batch.blur_tiles.as_ref() {
+                    replay.blur_moves += tiles.consumed_moves();
+                }
+            }
             replay.batches.pop_front();
             continue;
         }
@@ -147,21 +199,21 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
 
         // 2. Glyph batch (EXGL dual-atlas quads).
         if let Some(glyphs) = batch.glyphs.as_mut() {
-            if glyphs.is_empty() {
+            let Some(next_glyph) = glyphs.front() else {
+                #[cfg(test)]
+                {
+                    replay.glyph_moves += glyphs.consumed_moves();
+                }
                 batch.glyphs = None;
                 continue;
-            }
+            };
             let used = instances.len() as u32 + STRIDE;
             if used > MIB / 2 {
                 break;
             }
-            let next_glyph = &glyphs[0];
-            let bpp = match next_glyph.bitmap.format {
-                GlyphFormat::Alpha8 => 1u32,
-                GlyphFormat::Rgba8 => 4u32,
-            };
-            let est_upload = ((next_glyph.bitmap.width + 1) * bpp).next_multiple_of(256)
-                * (next_glyph.bitmap.height + 1);
+            let est_upload = state
+                .glyph_cache
+                .planned_upload_bytes(next_glyph.key, &next_glyph.bitmap);
             if !steps.is_empty()
                 && used + glyph_upload_bytes + est_upload + atlas.len() as u32 > MIB - 32768
             {
@@ -173,8 +225,11 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                 state.submission,
                 state.in_flight,
             ) {
-                CacheOutcome::Hit(cached) => {
-                    let g = glyphs.remove(0);
+                CacheOutcome::Hit {
+                    cached,
+                    upload_bytes,
+                } => {
+                    let g = glyphs.pop_front().expect("checked front");
                     let pipe = match cached.format {
                         GlyphFormat::Alpha8 => GLYPH_ALPHA_PIPELINE,
                         GlyphFormat::Rgba8 => GLYPH_COLOR_PIPELINE,
@@ -201,10 +256,10 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                     } else {
                         steps.push(Step::Draw(pipe, batch.scissor.clone(), None, 1, true));
                     }
-                    glyph_upload_bytes = glyph_upload_bytes.saturating_add(est_upload);
+                    glyph_upload_bytes = glyph_upload_bytes.saturating_add(upload_bytes);
                 }
                 CacheOutcome::TooLarge => {
-                    glyphs.remove(0);
+                    glyphs.pop_front();
                 }
                 CacheOutcome::Busy => {
                     break;
@@ -215,16 +270,32 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
 
         // 3. GPU two-pass separable Gaussian blur tile batch.
         if let Some(tiles) = batch.blur_tiles.as_mut() {
-            if tiles.is_empty() {
+            let Some(next_tile) = tiles.front() else {
+                #[cfg(test)]
+                {
+                    replay.blur_moves += tiles.consumed_moves();
+                }
                 batch.blur_tiles = None;
                 continue;
-            }
+            };
             if blur_tiles.len() >= BLUR_MAX_TILES_PER_SUBMISSION {
                 break;
             }
-            let tile = tiles.remove(0);
+            let mask_origin = if let Some(mask_bytes) = next_tile.clip_mask.as_deref() {
+                let capacity = atlas_capacity(instances.len() as u32 + glyph_upload_bytes);
+                let needed = mask_bytes.len() as u32;
+                if atlas.len() as u32 + needed > capacity {
+                    break;
+                }
+                let origin = atlas_base + atlas.len() as u32;
+                atlas.extend_from_slice(mask_bytes);
+                Some(origin)
+            } else {
+                None
+            };
+            let tile = tiles.pop_front().expect("checked front");
             let idx = blur_tiles.len();
-            blur_tiles.push(tile);
+            blur_tiles.push((tile, mask_origin));
             steps.push(Step::Blur(idx));
             continue;
         }
@@ -311,7 +382,7 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
         let mut uniform_blob = Vec::with_capacity(
             blur_tiles.len() * 2 * crate::gpu_blur::BLUR_UNIFORM_STRIDE as usize,
         );
-        for tile in &blur_tiles {
+        for (tile, mask_origin) in &blur_tiles {
             let [hw, hh] = tile.halo_size;
             // Horizontal pass: BLUR_TEX_A -> BLUR_TEX_B over `(0, 0, hw, hh)`.
             let h_u = encode_blur_uniform(
@@ -322,6 +393,7 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                 tile.radius,
                 None,
                 &tile.weights,
+                None,
             );
             uniform_blob.extend_from_slice(&h_u);
             // Vertical pass: BLUR_TEX_B -> canvas over `tile.interior`.
@@ -340,6 +412,7 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                 tile.radius,
                 tile.tint,
                 &tile.weights,
+                mask_origin.map(|origin| (origin, tile.interior.width)),
             );
             uniform_blob.extend_from_slice(&v_u);
         }
@@ -361,8 +434,13 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                     *state.pipelines |= 1u64 << p;
                 }
             }
-            Step::Blur(_) => {
-                for p in [BLUR_H_PIPELINE, BLUR_V_PIPELINE] {
+            Step::Blur(tile_idx) => {
+                let v_pipe = if blur_tiles[*tile_idx].1.is_some() {
+                    BLUR_V_MASKED_PIPELINE
+                } else {
+                    BLUR_V_PIPELINE
+                };
+                for p in [BLUR_H_PIPELINE, v_pipe] {
                     if *state.pipelines & (1u64 << p) == 0 {
                         r.create_pipeline(f, p, state.target_format);
                         *state.pipelines |= 1u64 << p;
@@ -421,7 +499,7 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                 if std::mem::take(&mut open) {
                     f.commands.push(Command::EndRenderPass);
                 }
-                let tile = &blur_tiles[tile_idx];
+                let (tile, mask_origin) = &blur_tiles[tile_idx];
                 let idx = tile_idx as u32;
                 let [hw, hh] = tile.halo_size;
                 // 1. Assemble the exact unblurred halo into BLUR_TEX_A.
@@ -478,7 +556,13 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                     Command::Draw(d::Span { start: 0, end: 6 }, d::Span { start: 0, end: 1 }),
                     Command::EndRenderPass,
                 ]);
-                // 4. Vertical Gaussian pass: BLUR_TEX_B -> canvas, scissored to exact interior.
+                // 4. Vertical Gaussian pass: BLUR_TEX_B -> canvas, scissored to exact interior
+                //    (and modulated by the active clip mask when present).
+                let v_pipe = if mask_origin.is_some() {
+                    BLUR_V_MASKED_PIPELINE
+                } else {
+                    BLUR_V_PIPELINE
+                };
                 f.commands.push(Command::BeginRenderPass(d::PassDesc {
                     colors: vec![d::ColorAttachment {
                         view: replay.view,
@@ -487,11 +571,11 @@ pub(crate) fn encode(state: &mut EncodeState<'_>, replay: &mut Replay) -> bool {
                         store: d::Store::Store,
                     }],
                     depth: None,
-                    reads: vec![r.h(BLUR_TEX_B)],
+                    reads: vec![r.h(BLUR_TEX_B), r.h(BLUR_TEX_A), r.h(0)],
                     pass: 0,
                 }));
                 f.commands.extend([
-                    Command::SetPipeline(r.h(BLUR_V_PIPELINE)),
+                    Command::SetPipeline(r.h(v_pipe)),
                     Command::SetBindGroup(0, r.h(blur_group_offset(state.slot, idx, true))),
                     Command::SetScissor(tile.scissor.clone()),
                     Command::Draw(d::Span { start: 0, end: 6 }, d::Span { start: 0, end: 1 }),

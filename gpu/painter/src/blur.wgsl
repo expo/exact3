@@ -5,7 +5,9 @@
 //   params1: (inv_dst_w, inv_dst_h, src_offset_x, src_offset_y)
 //   params2: (src_max_x, src_max_y, radius_f32, has_tint_f32)
 //   tint:    premultiplied rgba tint applied on the vertical pass when has_tint > 0.5
-//   weights: 9 x vec4f = 36 scalar weights for taps 0..=32 (w[0] is center, w[k] is +/-k)
+//   weights: 9 x vec4f = 36 floats: weights[0..=32] are taps 0..=32; for fs_blur_v_masked,
+//            weights[33] = mask_origin_lo (16-bit), weights[34] = mask_origin_hi (16-bit),
+//            weights[35] = tile_w (exact integer values in f32).
 struct BlurUniform {
     params0: vec4f,
     params1: vec4f,
@@ -16,6 +18,8 @@ struct BlurUniform {
 
 @group(0) @binding(0) var<uniform> u: BlurUniform;
 @group(0) @binding(1) var src_tex: texture_2d<f32>;
+@group(0) @binding(2) var orig_tex: texture_2d<f32>;
+@group(0) @binding(3) var mask_tex: texture_2d<f32>;
 
 struct V {
     @builtin(position) pos: vec4f,
@@ -64,7 +68,7 @@ fn sample_clamped(coord: vec2i, max_coord: vec2i) -> vec4f {
     return acc;
 }
 
-@fragment fn fs_blur_v(v: V) -> @location(0) vec4f {
+fn eval_blur_v(v: V) -> vec4f {
     let dst = vec2i(floor(v.pos.xy));
     let base = dst + vec2i(i32(u.params1.z), i32(u.params1.w));
     let max_coord = vec2i(i32(u.params2.x), i32(u.params2.y));
@@ -82,4 +86,27 @@ fn sample_clamped(coord: vec2i, max_coord: vec2i) -> vec4f {
         acc = u.tint + acc * (1.0 - u.tint.a);
     }
     return acc;
+}
+
+@fragment fn fs_blur_v(v: V) -> @location(0) vec4f {
+    return eval_blur_v(v);
+}
+
+// Masked vertical pass: reads per-pixel clip coverage from `mask_tex` (the shared
+// painter coverage atlas, addressed by a tile-local row-major origin packed in
+// `u.weights[8].yzw`) and outputs `mix(unblurred_canvas, blurred, cov)` using
+// `orig_tex` (`BLUR_TEX_A`, which still holds the exact unblurred halo).
+@fragment fn fs_blur_v_masked(v: V) -> @location(0) vec4f {
+    let blurred = eval_blur_v(v);
+    let dst = vec2i(floor(v.pos.xy));
+    let base = dst + vec2i(i32(u.params1.z), i32(u.params1.w));
+    let max_coord = vec2i(i32(u.params2.x), i32(u.params2.y));
+    let orig = textureLoad(orig_tex, clamp(base, vec2i(0, 0), max_coord), 0);
+    let local = dst - vec2i(i32(u.params0.x), i32(u.params0.y));
+    let mask_origin = u32(u.weights[8].y) | (u32(u.weights[8].z) << 16u);
+    let tile_w = u32(u.weights[8].w);
+    let offset = mask_origin + u32(local.y) * tile_w + u32(local.x);
+    let pitch = textureDimensions(mask_tex).x;
+    let cov = textureLoad(mask_tex, vec2i(i32(offset % pitch), i32(offset / pitch)), 0).r;
+    return mix(orig, blurred, cov);
 }

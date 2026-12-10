@@ -60,11 +60,12 @@ pub(crate) const GLYPH_ALPHA_PIPELINE: u32 = BLENDS.len() as u32 + ENTRIES.len()
 pub(crate) const GLYPH_COLOR_PIPELINE: u32 = GLYPH_ALPHA_PIPELINE + 1;
 pub(crate) const BLUR_H_PIPELINE: u32 = GLYPH_COLOR_PIPELINE + 1;
 pub(crate) const BLUR_V_PIPELINE: u32 = BLUR_H_PIPELINE + 1;
+pub(crate) const BLUR_V_MASKED_PIPELINE: u32 = BLUR_V_PIPELINE + 1;
 /// Every pipeline's handle count: blends, destination-reading entries, glyph and blur pipelines.
-pub(crate) const PIPELINES: u32 = BLUR_V_PIPELINE + 1;
+pub(crate) const PIPELINES: u32 = BLUR_V_MASKED_PIPELINE + 1;
 
 /// Handle stride reserved per trim cycle across all handle kinds.
-/// Covers the 36 pipelines and 69 bind groups (2 core + 1 scratch + 2 glyph + 64 blur).
+/// Covers the 37 pipelines and 69 bind groups (2 core + 1 scratch + 2 glyph + 64 blur).
 pub(crate) const HANDLE_STRIDE: u32 = BLUR_GROUP_BASE + BLUR_UNIFORM_SLOTS_PER_FLIGHT * 2;
 
 /// Resource handle offsets (relative to `Resources::base`) by kind.
@@ -96,10 +97,12 @@ pub(crate) const BLUR_VIEW_A: u32 = 4;
 pub(crate) const BLUR_VIEW_B: u32 = 5;
 pub(crate) const BLUR_UNIFORM_BUFFER: u32 = 2;
 pub(crate) const BLUR_BGL: u32 = 3;
+pub(crate) const BLUR_MASKED_BGL: u32 = 4;
 pub(crate) const BLUR_PL: u32 = 3;
+pub(crate) const BLUR_MASKED_PL: u32 = 4;
 /// 64 persistent blur bind groups:
 /// `[flight_slot * 32 + tile_idx * 2 + 0]` reads `BLUR_VIEW_A` (horizontal pass)
-/// `[flight_slot * 32 + tile_idx * 2 + 1]` reads `BLUR_VIEW_B` (vertical pass)
+/// `[flight_slot * 32 + tile_idx * 2 + 1]` reads `BLUR_VIEW_B` + `BLUR_VIEW_A` + coverage atlas (vertical pass)
 pub(crate) const BLUR_GROUP_BASE: u32 = 5;
 
 pub(crate) fn blur_group_offset(flight_slot: u32, tile_idx: u32, vertical: bool) -> u32 {
@@ -500,30 +503,80 @@ impl Resources {
                     },
                 ],
             ),
+            Command::CreateBindGroupLayout(
+                self.h(BLUR_MASKED_BGL),
+                vec![
+                    BindingLayout {
+                        binding: 0,
+                        visibility: Stages::VertexFragment,
+                        kind: BindingKind::Uniform,
+                    },
+                    BindingLayout {
+                        binding: 1,
+                        visibility: Stages::Fragment,
+                        kind: BindingKind::Texture,
+                    },
+                    BindingLayout {
+                        binding: 2,
+                        visibility: Stages::Fragment,
+                        kind: BindingKind::Texture,
+                    },
+                    BindingLayout {
+                        binding: 3,
+                        visibility: Stages::Fragment,
+                        kind: BindingKind::Texture,
+                    },
+                ],
+            ),
             Command::CreatePipelineLayout(self.h(BLUR_PL), vec![self.h(BLUR_BGL)]),
+            Command::CreatePipelineLayout(self.h(BLUR_MASKED_PL), vec![self.h(BLUR_MASKED_BGL)]),
         ]);
         for flight in 0..2 {
             for tile in 0..BLUR_MAX_TILES_PER_SUBMISSION as u32 {
-                for (vertical, view_off) in [(false, BLUR_VIEW_A), (true, BLUR_VIEW_B)] {
-                    frame.commands.push(Command::CreateBindGroup(
-                        self.h(blur_group_offset(flight, tile, vertical)),
-                        self.h(BLUR_BGL),
-                        vec![
-                            Binding {
-                                binding: 0,
-                                resource: BindingResource::Buffer(
-                                    self.h(BLUR_UNIFORM_BUFFER),
-                                    blur_uniform_offset(flight, tile, vertical),
-                                    u64::from(BLUR_UNIFORM_STRIDE),
-                                ),
-                            },
-                            Binding {
-                                binding: 1,
-                                resource: BindingResource::Texture(self.h(view_off)),
-                            },
-                        ],
-                    ));
-                }
+                frame.commands.push(Command::CreateBindGroup(
+                    self.h(blur_group_offset(flight, tile, false)),
+                    self.h(BLUR_BGL),
+                    vec![
+                        Binding {
+                            binding: 0,
+                            resource: BindingResource::Buffer(
+                                self.h(BLUR_UNIFORM_BUFFER),
+                                blur_uniform_offset(flight, tile, false),
+                                u64::from(BLUR_UNIFORM_STRIDE),
+                            ),
+                        },
+                        Binding {
+                            binding: 1,
+                            resource: BindingResource::Texture(self.h(BLUR_VIEW_A)),
+                        },
+                    ],
+                ));
+                frame.commands.push(Command::CreateBindGroup(
+                    self.h(blur_group_offset(flight, tile, true)),
+                    self.h(BLUR_MASKED_BGL),
+                    vec![
+                        Binding {
+                            binding: 0,
+                            resource: BindingResource::Buffer(
+                                self.h(BLUR_UNIFORM_BUFFER),
+                                blur_uniform_offset(flight, tile, true),
+                                u64::from(BLUR_UNIFORM_STRIDE),
+                            ),
+                        },
+                        Binding {
+                            binding: 1,
+                            resource: BindingResource::Texture(self.h(BLUR_VIEW_B)),
+                        },
+                        Binding {
+                            binding: 2,
+                            resource: BindingResource::Texture(self.h(BLUR_VIEW_A)),
+                        },
+                        Binding {
+                            binding: 3,
+                            resource: BindingResource::Texture(self.h(0)),
+                        },
+                    ],
+                ));
             }
         }
     }
@@ -569,18 +622,20 @@ impl Resources {
             ));
             return;
         }
-        if i == BLUR_H_PIPELINE || i == BLUR_V_PIPELINE {
+        if i == BLUR_H_PIPELINE || i == BLUR_V_PIPELINE || i == BLUR_V_MASKED_PIPELINE {
             let vertex = append(frame, b"vs_blur");
-            let entry = if i == BLUR_H_PIPELINE {
-                "fs_blur_h"
+            let (entry, layout) = if i == BLUR_H_PIPELINE {
+                ("fs_blur_h", BLUR_PL)
+            } else if i == BLUR_V_PIPELINE {
+                ("fs_blur_v", BLUR_MASKED_PL)
             } else {
-                "fs_blur_v"
+                ("fs_blur_v_masked", BLUR_MASKED_PL)
             };
             let fragment = append(frame, entry.as_bytes());
             frame.commands.push(Command::CreateRenderPipeline(
                 self.h(i),
                 PipelineDesc {
-                    layout: self.h(BLUR_PL),
+                    layout: self.h(layout),
                     shader: self.h(BLUR_SHADER),
                     vertex_entry: vertex,
                     fragment_entry: Some(fragment),
@@ -652,6 +707,10 @@ impl Resources {
             commands.push(Command::Destroy(Kind::RenderPipeline, self.h(i)))
         }
         if blur {
+            commands.push(Command::Destroy(
+                Kind::PipelineLayout,
+                self.h(BLUR_MASKED_PL),
+            ));
             commands.push(Command::Destroy(Kind::PipelineLayout, self.h(BLUR_PL)));
             for flight in 0..2 {
                 for tile in 0..BLUR_MAX_TILES_PER_SUBMISSION as u32 {
@@ -666,6 +725,7 @@ impl Resources {
                 }
             }
             commands.extend([
+                Command::Destroy(Kind::BindGroupLayout, self.h(BLUR_MASKED_BGL)),
                 Command::Destroy(Kind::BindGroupLayout, self.h(BLUR_BGL)),
                 Command::Destroy(Kind::Buffer, self.h(BLUR_UNIFORM_BUFFER)),
                 Command::Destroy(Kind::TextureView, self.h(BLUR_VIEW_A)),

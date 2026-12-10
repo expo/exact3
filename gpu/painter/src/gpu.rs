@@ -1,7 +1,10 @@
 use crate::{
     blur::{BLUR_SAMPLES, blur_samples},
-    encode::{EncodeState, encode},
-    glyph::{GlyphAtlasCache, GlyphKey, GlyphRasterizer, PreparedGlyph, prepare_doc},
+    encode::{BatchQueue, EncodeState, encode},
+    glyph::{
+        ClippedGlyph, GlyphAtlasCache, GlyphKey, GlyphRasterizer, PreparedGlyph,
+        clip_glyph_to_mask, prepare_doc,
+    },
     gpu_blur::{BlurOp, BlurTile, plan_tiles, premul_color},
     resources::{ADD_COLOUR, BLENDS, DIMINISH, HANDLE_STRIDE, MIB, Resources},
     shaders::STRIDE,
@@ -12,6 +15,7 @@ use exact_gpu_device::{
     Texture, TextureView,
 };
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 pub const PAINTER_MEMORY_CAP_BYTES: u64 = 12 * 1024 * 1024;
 /// What one submission's uploads, at most 1 MiB, can make an executor hold
@@ -81,16 +85,16 @@ pub(crate) struct Batch {
     /// need in one submission, which it starts only where they fit.
     pub group: Option<(u32, u32)>,
     /// Optional positioned glyph quads rendered via the dual-atlas glyph shaders.
-    pub glyphs: Option<Vec<PreparedGlyph>>,
+    pub glyphs: Option<BatchQueue<PreparedGlyph>>,
     /// Optional GPU two-pass separable Gaussian blur tiles.
-    pub blur_tiles: Option<Vec<BlurTile>>,
+    pub blur_tiles: Option<BatchQueue<BlurTile>>,
 }
 
 impl Batch {
     pub(crate) fn is_empty(&self) -> bool {
         self.spans.as_slice().is_empty()
-            && self.glyphs.as_ref().is_none_or(Vec::is_empty)
-            && self.blur_tiles.as_ref().is_none_or(Vec::is_empty)
+            && self.glyphs.as_ref().is_none_or(BatchQueue::is_empty)
+            && self.blur_tiles.as_ref().is_none_or(BatchQueue::is_empty)
     }
 }
 
@@ -155,6 +159,11 @@ pub struct Replay {
     /// What the list's destination reads cost, which its tests read.
     #[cfg(test)]
     pub(crate) copies: crate::destination::Budget,
+    /// Descriptor-consumption moves accumulated across glyph and blur batches (tests only).
+    #[cfg(test)]
+    pub(crate) glyph_moves: u64,
+    #[cfg(test)]
+    pub(crate) blur_moves: u64,
     pub(crate) size: d::Size,
     last: Option<SubmissionId>,
     /// Why the list cannot be drawn, found before any of it was rasterised
@@ -206,7 +215,8 @@ impl Replay {
             width,
             height,
         };
-        let mut raster_cache = std::collections::HashMap::<GlyphKey, Option<GlyphBitmap>>::new();
+        let mut raster_cache =
+            std::collections::HashMap::<GlyphKey, Option<Arc<GlyphBitmap>>>::new();
 
         for cmd in &list.0 {
             let scissor = match &clips.current {
@@ -318,19 +328,55 @@ impl Replay {
                     let (prepared, decos) =
                         prepare_doc(*origin, doc, *default_color, rast, &mut raster_cache);
                     if !prepared.is_empty() {
-                        uses_glyphs = true;
-                        batches.push_back(Batch {
-                            spans: Vec::new().into_iter(),
-                            leading: 0,
-                            ink: Ink::Solid([1.0; 4]),
-                            pipeline: 0,
-                            scissor: scissor.clone(),
-                            constant: None,
-                            copies: vec![],
-                            group: None,
-                            glyphs: Some(prepared),
-                            blur_tiles: None,
-                        });
+                        if let ClipState::Mask(clip_mask) = &clips.current {
+                            for g in &prepared {
+                                match clip_glyph_to_mask(g, clip_mask, width, height) {
+                                    Some(ClippedGlyph::Alpha { mask, color }) => {
+                                        batches.push_back(Batch {
+                                            spans: mask.spans.into_iter(),
+                                            leading: 0,
+                                            ink: Ink::Solid(color),
+                                            pipeline: CompositeOp::SourceOver as u32,
+                                            scissor: scissor.clone(),
+                                            constant: None,
+                                            copies: vec![],
+                                            group: None,
+                                            glyphs: None,
+                                            blur_tiles: None,
+                                        });
+                                    }
+                                    Some(ClippedGlyph::Color { mask, shade }) => {
+                                        batches.push_back(Batch {
+                                            spans: mask.spans.into_iter(),
+                                            leading: 0,
+                                            ink: Ink::Shaded(shade),
+                                            pipeline: CompositeOp::SourceOver as u32,
+                                            scissor: scissor.clone(),
+                                            constant: None,
+                                            copies: vec![],
+                                            group: None,
+                                            glyphs: None,
+                                            blur_tiles: None,
+                                        });
+                                    }
+                                    None => {}
+                                }
+                            }
+                        } else {
+                            uses_glyphs = true;
+                            batches.push_back(Batch {
+                                spans: Vec::new().into_iter(),
+                                leading: 0,
+                                ink: Ink::Solid([1.0; 4]),
+                                pipeline: 0,
+                                scissor: scissor.clone(),
+                                constant: None,
+                                copies: vec![],
+                                group: None,
+                                glyphs: Some(BatchQueue::new(prepared)),
+                                blur_tiles: None,
+                            });
+                        }
                     }
                     // Emit underline and line-through solid rects via the existing solid path.
                     for deco in decos {
@@ -371,6 +417,10 @@ impl Replay {
                         refused = Some("BlurRect sigma must be finite and non-negative".into());
                         break;
                     }
+                    let clip_mask = match &clips.current {
+                        ClipState::Mask(mask) => Some(mask.as_ref()),
+                        _ => None,
+                    };
                     let op = BlurOp {
                         region: d::Rect {
                             x: *x,
@@ -381,6 +431,7 @@ impl Replay {
                         sigma: *sigma,
                         tint: tint.map(premul_color),
                         scissor: scissor.clone(),
+                        clip_mask,
                     };
                     let tiles = plan_tiles(&op, width, height);
                     if !tiles.is_empty() {
@@ -395,7 +446,7 @@ impl Replay {
                             copies: vec![],
                             group: None,
                             glyphs: None,
-                            blur_tiles: Some(tiles),
+                            blur_tiles: Some(BatchQueue::new(tiles)),
                         });
                     }
                     continue;
@@ -499,6 +550,10 @@ impl Replay {
             uses_blur,
             #[cfg(test)]
             copies: plan.spent,
+            #[cfg(test)]
+            glyph_moves: 0,
+            #[cfg(test)]
+            blur_moves: 0,
             size: d::Size { width, height },
             last: None,
             refused,
