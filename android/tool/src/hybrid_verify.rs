@@ -532,7 +532,7 @@ pub(crate) fn verify_hybrid_with(
                 if item.data.is_empty() {
                     return Err("assets/app.plan is empty".into());
                 }
-                plan_bytes = Some(item.data);
+                plan_bytes = (item.method == 0).then_some(item.data);
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
@@ -663,8 +663,7 @@ pub(crate) fn verify_hybrid_with(
 
     // Fail-closed EXLS v1 validation & P9 zero-launch enforcement (`LLP 1240.002` D3).
     if let Some(exls) = launch_exls_bytes {
-        let plan = plan_bytes.ok_or("assets/app.plan missing beside assets/launch.exls")?;
-        let manifest = exact_loader::exls::decode(exls, Some(plan), expected.allow_cleartext)
+        let manifest = exact_loader::exls::decode(exls, plan_bytes, expected.allow_cleartext)
             .map_err(|e| format!("{HYBRID_LAUNCH_EXLS} validation failed: {e}"))?;
         if manifest.pre_url_rows.is_empty() && !manifest.has_route_dependent() {
             return Err(format!(

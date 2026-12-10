@@ -478,6 +478,7 @@ fi
     -I "$android_jar" \
     --manifest "$stage/AndroidManifest.xml" \
     -A "$stage/assets" \
+    -0 .plan \
     -0 .shaders \
     -0 .assets \
     -0 .name \

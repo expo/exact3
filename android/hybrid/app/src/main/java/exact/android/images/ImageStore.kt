@@ -97,6 +97,17 @@ class ImageStore(
     }.apply {
         allowCoreThreadTimeOut(true)
     }
+    private val lookupPool = ThreadPoolExecutor(
+        4,
+        4,
+        15L,
+        TimeUnit.SECONDS,
+        PriorityBlockingQueue(),
+    ) { r ->
+        Thread(r, "ExactImgLookup").apply { isDaemon = true }
+    }.apply {
+        allowCoreThreadTimeOut(true)
+    }
 
     private val acceptHeader: String = if (Build.VERSION.SDK_INT >= 31) {
         "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8"
@@ -179,37 +190,50 @@ class ImageStore(
             return
         }
 
-        // Check persistent encoded disk cache off the UI thread before hitting the wire.
-        enqueueDecode(priority) {
-            if (flight.cancelled) {
-                flights.remove(url, flight)
-                return@enqueueDecode
-            }
-            val diskEntry = diskCache.get(url)
-            if (diskEntry != null) {
-                val now = System.currentTimeMillis()
-                val state = diskCache.freshness(diskEntry.meta, now, deliveredInSession.contains(url))
-                when (state) {
-                    ImageDiskCache.Freshness.FRESH -> {
-                        decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
-                        flights.remove(url, flight)
-                        return@enqueueDecode
-                    }
-                    ImageDiskCache.Freshness.STALE_WHILE_REVALIDATE -> {
-                        decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
-                        flights.remove(url, flight)
-                        revalidateBackground(url, diskEntry)
-                        return@enqueueDecode
-                    }
-                    ImageDiskCache.Freshness.REVALIDATE -> {
-                        startNetworkFetch(flight, priority, diskEntry)
-                        return@enqueueDecode
-                    }
-                    ImageDiskCache.Freshness.EXPIRED -> {}
+        // Check persistent encoded disk cache on a dedicated lookup pool so CPU image decodes
+        // never head-of-line block dispatching network fetches for cache misses!
+        lookupPool.execute(
+            DecodeTask(priority, seqGen.incrementAndGet()) {
+                if (flight.cancelled) {
+                    flights.remove(url, flight)
+                    return@DecodeTask
                 }
-            }
-            startNetworkFetch(flight, priority, null)
-        }
+                val diskEntry = diskCache.get(url)
+                if (diskEntry != null) {
+                    val now = System.currentTimeMillis()
+                    val state = diskCache.freshness(diskEntry.meta, now, deliveredInSession.contains(url))
+                    when (state) {
+                        ImageDiskCache.Freshness.FRESH -> {
+                            enqueueDecode(priority) {
+                                try {
+                                    if (!flight.cancelled) decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
+                                } finally {
+                                    flights.remove(url, flight)
+                                }
+                            }
+                            return@DecodeTask
+                        }
+                        ImageDiskCache.Freshness.STALE_WHILE_REVALIDATE -> {
+                            enqueueDecode(priority) {
+                                try {
+                                    if (!flight.cancelled) decodeAndDeliverAll(flight, diskEntry.bytes, null, null, null)
+                                } finally {
+                                    flights.remove(url, flight)
+                                }
+                            }
+                            revalidateBackground(url, diskEntry)
+                            return@DecodeTask
+                        }
+                        ImageDiskCache.Freshness.REVALIDATE -> {
+                            startNetworkFetch(flight, priority, diskEntry)
+                            return@DecodeTask
+                        }
+                        ImageDiskCache.Freshness.EXPIRED -> {}
+                    }
+                }
+                startNetworkFetch(flight, priority, null)
+            },
+        )
     }
 
     private fun startNetworkFetch(flight: Flight, priority: Int, revalidating: ImageDiskCache.CachedEntry?) {
@@ -397,6 +421,7 @@ class ImageStore(
             f.handle?.cancel()
         }
         flights.clear()
+        lookupPool.shutdownNow()
         decodePool.shutdownNow()
         diskCache.shutdown()
         cache.evictAll()
