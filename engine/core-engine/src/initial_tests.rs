@@ -1,32 +1,30 @@
-use exact_kernel::{
-    text::Paragraph, ControlKind, FromStyleRows as _, NodeType, PropList, TextStyle,
-};
+use exact_schema::{ControlKind, NodeType, Paragraph, TextStyle};
 
-/// What a product writes out instead of linking is what the kernel answers.
+/// What a product writes out instead of linking matches `exact_schema`'s initial values.
 #[test]
 fn the_written_initial_values_are_the_kernels() {
     let base = super::viewport::measure_style();
-    assert_eq!(base, TextStyle::from_style(&Default::default()));
+    assert_eq!(base, TextStyle::initial());
     assert_eq!(
         super::viewport::measure_paragraph(base),
-        Paragraph::from_style(&Default::default())
+        Paragraph::initial(base)
     );
     assert_eq!(
         Some(super::publication::UNNAMED_CONTROL),
-        ControlKind::of(NodeType::Control, &PropList::new()).map(Into::into)
+        ControlKind::from_parts(NodeType::Control, None, None, false).map(Into::into)
     );
 }
 
-/// Each written value is compared: changed, it is not the kernel's.
+/// Each written value is compared: changed, it is not the initial value.
 #[test]
 fn a_changed_initial_value_is_refused() {
-    let kernel = TextStyle::from_style(&Default::default());
+    let kernel = TextStyle::initial();
     let mut base = super::viewport::measure_style();
     base.font_stretch += 1.;
     assert_ne!(base, kernel);
     let mut plain = super::viewport::measure_paragraph(kernel);
     plain.line_clamp += 1;
-    assert_ne!(plain, Paragraph::from_style(&Default::default()));
+    assert_ne!(plain, Paragraph::initial(kernel));
 }
 
 #[test]

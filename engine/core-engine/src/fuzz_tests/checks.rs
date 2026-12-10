@@ -363,7 +363,7 @@ fn probe_move_head_to_tail_time() {
     println!("PROBE move-head-to-tail at {n}: take {best} us");
 }
 
-use exact_kernel::StyleId;
+use exact_schema::StyleId;
 
 struct Frozen<const FIELD: u16>;
 impl<const FIELD: u16> Frozen<FIELD> {

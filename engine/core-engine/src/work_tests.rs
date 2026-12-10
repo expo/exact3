@@ -208,7 +208,7 @@ fn scroll_reports_do_not_read_the_retained_children() {
                     .map(|id| plan.bindings.get(id.0 as usize).unwrap())
                     .filter(|b| {
                         b.kind == exact_plan::BindingKind::Prop
-                            || b.id == exact_kernel::generated::StyleId::Height as u16
+                            || b.id == exact_schema::StyleId::Height as u16
                     }),
             );
             node.bindings = exact_plan::BindingsRange {
@@ -497,7 +497,7 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
             let host_inputs = HostInputs {
                 viewport,
                 platform: Box::new(Grid),
-                column: exact_kernel::style::metrics::Column::Web,
+                column: exact_kernel_style::style::metrics::Column::Web,
             };
             let mut host = CoreEngine::new(&plan, 1, host_inputs).unwrap();
             host.open("/").unwrap();

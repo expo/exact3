@@ -38,7 +38,7 @@ fn host(viewport: Viewport) -> exact_core_engine::HostInputs {
     exact_core_engine::HostInputs {
         viewport,
         platform: Box::new(Grid),
-        column: exact_kernel::style::metrics::Column::Web,
+        column: exact_kernel_style::style::metrics::Column::Web,
     }
 }
 
@@ -407,7 +407,7 @@ fn font(scene: &Snapshot, text: &str) -> f32 {
 /// between two, and the nearest row scaled off either end.
 #[test]
 fn a_named_style_follows_the_body_wherever_it_is_mounted() {
-    use exact_kernel::style::relative::{text_style, text_style_size};
+    use exact_kernel_style::style::relative::{text_style, text_style_size};
     let at = |font| Viewport { font, ..VIEWPORT };
     let title1 = text_style("-exact-title1").unwrap();
     assert_eq!(

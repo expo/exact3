@@ -3,8 +3,8 @@
 //! from the subject's mirror; slots and derives from the session's accessors.
 use super::mirror::Mirror;
 use contract_difftest::{observe::quote, observe::value, script::Case, script::Event};
-use exact_plan::{DerivesId, Plan, SlotsId};
 use exact_data_seam::DataSource;
+use exact_plan::{DerivesId, Plan, SlotsId};
 
 /// A corruption of what the core hands the subject, for the seeds.
 #[derive(Clone, Copy, Default)]
@@ -126,7 +126,7 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
         gap: None,
     };
     let launch = &case.launch;
-    if launch.time.is_some() || launch.place.is_some() || !launch.shared.is_empty() {
+    if launch.time.is_some() || launch.place.is_some() {
         out.gap = Some((0, Gap::Launch));
         return out;
     }
