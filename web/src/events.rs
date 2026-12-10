@@ -245,7 +245,7 @@ pub(crate) fn event_field(kind: EventKind) -> String {
 #[path = "reach.rs"]
 pub(crate) mod reach;
 pub(crate) fn form(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    node.node_type == exact_kernel::NodeType::TextInput as u8
+    node.node_type == exact_kernel_style::NodeType::TextInput as u8
         && node
             .handlers
             .iter()

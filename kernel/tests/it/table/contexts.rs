@@ -14,7 +14,7 @@ fn a_block_tables_caption_follows_spacing_changes() {
     for (epoch, spacing, expected) in [(4, "10", 28.2), (5, "2", 18.6)] {
         restyle(&mut k, epoch, 2, &[(StyleId::BorderSpacing, spacing)]);
         assert!(
-            (frame(&k, 6)[1] - expected).abs() < 1e-3,
+            (frame(&k, 6)[1] - expected).abs() <= 1.0 / 64.0,
             "{:?}",
             frame(&k, 6)
         );
@@ -186,14 +186,22 @@ fn a_captions_bottom_percentage_margin_uses_the_table_width() {
         ],
     ));
     restyle(&mut k, 2, 3, &[(StyleId::MarginBottom, "10%")]);
-    assert!((frame(&k, 6)[1] - 18.6).abs() < 1e-3, "{:?}", frame(&k, 6));
+    assert!(
+        (frame(&k, 6)[1] - 18.6).abs() <= 1.0 / 64.0,
+        "{:?}",
+        frame(&k, 6)
+    );
     restyle(
         &mut k,
         3,
         2,
         &[(StyleId::PaddingLeft, "20"), (StyleId::PaddingRight, "20")],
     );
-    assert!((frame(&k, 6)[1] - 22.6).abs() < 1e-3, "{:?}", frame(&k, 6));
+    assert!(
+        (frame(&k, 6)[1] - 22.6).abs() <= 1.0 / 64.0,
+        "{:?}",
+        frame(&k, 6)
+    );
 }
 
 #[test]

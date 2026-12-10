@@ -72,7 +72,7 @@ fn runner_refusals_are_ordered_standard_calls() {
         }
     }
 
-    let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut builder = PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, 1);
     let programs = Stdlib::ALL.map(|function| {
         let mut code = Asm::new();
         for i in 0..function.arity() {

@@ -69,6 +69,81 @@ fn tier2_predicate_covers_justify_and_inline_box_edges() {
 }
 
 #[test]
+fn apps_shop_auto_promotes_to_tier2_without_stress_lab_while_hello_and_notes_stay_tier1() {
+    use crate::build::core_product_tier2_plan_check;
+
+    let shop_plan = contract::compile_path(&crate::root().join("apps/shop/app.contract")).unwrap();
+    let promotions = tier2_text_promotions(&shop_plan);
+    assert!(
+        !promotions.is_empty(),
+        "apps/shop must auto-promote to Tier 2 via text-wrap=balance"
+    );
+    assert!(
+        promotions.iter().all(|p| p.property == "text_wrap_style"),
+        "apps/shop promotions should be text_wrap_style: {promotions:?}"
+    );
+    assert!(needs_tier2_text(&shop_plan));
+    let refusals = style_refusals_for_tier(&shop_plan, true);
+    assert!(
+        refusals.is_empty(),
+        "Tier 2 must admit all apps/shop styles, got {refusals:?}"
+    );
+
+    let (is_tier2, stress_lab, uses_vectors_tier2_headers, links_swift, swift_sources) =
+        core_product_tier2_plan_check(&shop_plan);
+    assert!(is_tier2, "apps/shop must promote Selected to Own::Tier2");
+    assert!(
+        !stress_lab,
+        "auto-promoted apps/shop must keep stress_lab == false"
+    );
+    assert!(
+        uses_vectors_tier2_headers,
+        "apps/shop (vectors + images + Tier-2) must select TIER2_VECTORS_HEADERS"
+    );
+    assert!(
+        links_swift.contains("GlyphTextView.self"),
+        "apps/shop Links.swift must include GlyphTextView"
+    );
+    assert!(
+        swift_sources
+            .iter()
+            .any(|p| p.ends_with("apple/swift/GlyphTextView.swift")),
+        "apps/shop sources must include GlyphTextView.swift"
+    );
+    assert!(
+        !swift_sources
+            .iter()
+            .any(|p| p.ends_with("Tier2StressLab.swift")),
+        "apps/shop sources must omit Tier2StressLab.swift"
+    );
+    assert!(
+        !links_swift.contains("Tier2StressLabView"),
+        "apps/shop Links.swift must omit Tier2StressLabView"
+    );
+
+    for app in ["hello", "notes"] {
+        let plan = contract::compile_path(&crate::root().join(format!("apps/{app}/app.contract")))
+            .unwrap();
+        assert!(
+            !needs_tier2_text(&plan),
+            "{app} must stay Tier-1 (0 B exact-text)"
+        );
+        let (tier2, stress, _, links, sources) = core_product_tier2_plan_check(&plan);
+        assert!(!tier2 && !stress, "{app} must stay Tier-1");
+        assert!(
+            !links.contains("GlyphTextView"),
+            "{app} Links.swift must not mention GlyphTextView"
+        );
+        assert!(
+            !sources
+                .iter()
+                .any(|p| p.ends_with("GlyphTextView.swift") || p.ends_with("Tier2StressLab.swift")),
+            "{app} must link 0 Tier-2 Swift sources"
+        );
+    }
+}
+
+#[test]
 fn seeded_tier2_predicate_refuses_dropped_balance_promotion() {
     let plan =
         contract::compile("component App\n  view\n    text \"Balanced\" text-wrap=\"balance\"\n")

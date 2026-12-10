@@ -42,6 +42,8 @@ pub mod handoff;
 pub mod id;
 pub mod invocation;
 pub mod kernel;
+#[doc(hidden)]
+pub use layout::engine as taffy;
 pub mod layout;
 pub mod motion;
 pub mod node;
@@ -121,7 +123,8 @@ pub use region::{
 };
 
 /// CSS authored and resolved exclusion geometry (LLP 1043.000).
-pub use exact_textflow::{FlowShape, ShapeOutside};
+pub use exact_kernel_style::ShapeOutside;
+pub use exact_textflow::FlowShape;
 pub use flow::FlowRefusal;
 
 use crate::style::wide::{Colors, Settle, WideMark};

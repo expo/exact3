@@ -1,7 +1,7 @@
 //! Development readers of the lowering tables share the mounted declaration and caller.
 use crate::SourceMap;
 use contract_syntax::Span;
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::*;
 use std::{cell::OnceCell, collections::BTreeMap, path::Path};
 

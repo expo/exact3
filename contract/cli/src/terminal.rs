@@ -11,7 +11,7 @@
 use super::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};
 use contract_syntax::{Expr, File, Node, Span};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -86,8 +86,8 @@ fn cell_length(part: &str) -> bool {
         part,
         "0" | "auto" | "none" | "min-content" | "max-content" | "fit-content"
     ) || part.ends_with('%')
-        || exact_kernel::style::cells::parse(part).is_some()
-        || exact_kernel::style::scale::is_base(part)
+        || exact_kernel_style::style::cells::parse(part).is_some()
+        || exact_kernel_style::style::scale::is_base(part)
 }
 
 /// The literal lengths in `value` that are not in cells.

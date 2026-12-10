@@ -16,8 +16,11 @@ mod text_tests;
 
 pub use lower::{MAX_DEPTH, MAX_ELEMENTS};
 
+#[cfg(any(test, feature = "kernel-scene"))]
 use exact_kernel::svg::scene::{self, Scene};
-use exact_kernel::{Kernel, Op};
+#[cfg(any(test, feature = "kernel-scene"))]
+use exact_kernel::Kernel;
+use exact_kernel_style::{NodeType, PropId, PropValue, StyleProps};
 use std::fmt;
 
 /// Why a file is not an SVG this host reads, with the line it was found on.
@@ -139,12 +142,30 @@ fn length_pixels(text: &str, initial_font: bool) -> Option<f32> {
     pixels.is_finite().then_some(pixels)
 }
 
-/// A parsed document: the ops that build it in a scratch kernel, under a
-/// root view holding the `svg`.
+/// A minimal lowered SVG tree operation produced by [`parse`].
+#[derive(Debug, Clone)]
+pub enum SvgOp {
+    /// Allocate a node with the given SVG or container [`NodeType`].
+    CreateView { id: u32, node_type: NodeType },
+    /// Set a typed prop on `id`.
+    SetProp {
+        id: u32,
+        prop: PropId,
+        value: PropValue,
+    },
+    /// Apply a style patch to `id`.
+    SetStyle { id: u32, patch: Box<StyleProps> },
+    /// Set the ordered children of `id`.
+    SetChildren { id: u32, children: Vec<u32> },
+    /// Attach `id` as the document root.
+    AttachRoot { id: u32 },
+}
+
+/// A parsed document: the ops that describe it under a root view holding the `svg`.
 #[derive(Debug, Clone)]
 pub struct Document {
-    pub ops: Vec<Op>,
-    /// The root view's id (`Op::AttachRoot`).
+    pub ops: Vec<SvgOp>,
+    /// The root view's id (`SvgOp::AttachRoot`).
     pub root: u32,
     /// The `svg` node's id.
     pub svg: u32,
@@ -224,27 +245,56 @@ pub fn parse(text: &str) -> Result<Document, Error> {
 }
 
 /// A document built in a scratch kernel, ready to resolve at any size.
+#[cfg(any(test, feature = "kernel-scene"))]
 pub struct Loaded {
     kernel: Kernel,
     pub document: Document,
 }
 
 /// Nothing presented: an image has no running animation (§3).
+#[cfg(any(test, feature = "kernel-scene"))]
 fn still(_: exact_kernel::NodeKey, _: exact_motion::Property) -> Option<exact_motion::Value> {
     None
 }
 
+#[cfg(any(test, feature = "kernel-scene"))]
+fn to_kernel_op(op: &SvgOp) -> exact_kernel::Op {
+    match op {
+        SvgOp::CreateView { id, node_type } => exact_kernel::Op::CreateView {
+            id: *id,
+            node_type: *node_type,
+        },
+        SvgOp::SetProp { id, prop, value } => exact_kernel::Op::SetProp {
+            id: *id,
+            prop: *prop,
+            value: value.clone(),
+        },
+        SvgOp::SetStyle { id, patch } => exact_kernel::Op::SetStyle {
+            id: *id,
+            patch: patch.clone(),
+        },
+        SvgOp::SetChildren { id, children } => exact_kernel::Op::SetChildren {
+            id: *id,
+            children: children.clone(),
+        },
+        SvgOp::AttachRoot { id } => exact_kernel::Op::AttachRoot { id: *id },
+    }
+}
+
 /// Parse and build `text` in a scratch kernel, with the same conditional
 /// processing as [`parse`].
+#[cfg(any(test, feature = "kernel-scene"))]
 pub fn load(text: &str) -> Result<Loaded, Error> {
     let document = parse(text)?;
     let mut kernel = Kernel::with_monospace_on_demand();
+    let ops: Vec<exact_kernel::Op> = document.ops.iter().map(to_kernel_op).collect();
     kernel
-        .apply(document.root, 0, &document.ops)
+        .apply(document.root, 0, &ops)
         .map_err(|e| Error::at(0, format!("the kernel refused the document: {e:?}")))?;
     Ok(Loaded { kernel, document })
 }
 
+#[cfg(any(test, feature = "kernel-scene"))]
 impl Loaded {
     /// The scene at a concrete object size of `width` × `height` CSS pixels
     /// (D3): user units to that box, `preserveAspectRatio` honoured.
@@ -274,13 +324,11 @@ impl Loaded {
         self.document.svg
     }
 
-    /// Whether the picture can show an SVG island (LLP 1055.000 D10, D14),
-    /// by `exact_runner::svg_islands`'s rule for a plan: a `mask` or
-    /// `filter` element, or `filter` set on an SVG element.
+    /// Whether the picture can show an SVG island (LLP 1055.000 D10, D14): a
+    /// `mask` or `filter` element, or `filter` set on an SVG element.
     pub fn islands(&self) -> bool {
-        use exact_kernel::NodeType;
         self.document.ops.iter().any(|op| {
-            let Op::CreateView { id, .. } = op else {
+            let SvgOp::CreateView { id, .. } = op else {
                 return false;
             };
             self.kernel

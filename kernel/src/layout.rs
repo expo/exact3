@@ -20,6 +20,8 @@ mod containment_tests;
 mod differential_tests;
 #[cfg(test)]
 mod digest;
+#[doc(hidden)]
+pub mod engine;
 mod fields;
 mod fit;
 mod hoist;
@@ -39,11 +41,11 @@ pub use publication::compute;
 
 use crate::id::{IdMap, IdSet};
 use crate::shared_style::{engine_hash, Interner};
+use crate::taffy::prelude::{AvailableSpace, NodeId, Size, TaffyTree};
+use crate::taffy::tree::{Baselines, LayoutInput, RequestedAxis};
+use crate::taffy::util::{MaybeResolve, ResolveOrZero};
+use crate::taffy::TraversePartialTree;
 use std::rc::Rc;
-use taffy::prelude::{AvailableSpace, NodeId, Size, TaffyTree};
-use taffy::tree::{Baselines, LayoutInput, RequestedAxis};
-use taffy::util::{MaybeResolve, ResolveOrZero};
-use taffy::TraversePartialTree;
 
 use crate::arena::NodeArena;
 use crate::error::LayoutError;
@@ -57,8 +59,8 @@ type LeafMeasure<'a> = dyn FnMut(
         LayoutInput,
         NodeId,
         Option<&mut MeasureContext>,
-        &taffy::Style,
-    ) -> taffy::tree::LayoutOutput
+        &crate::taffy::Style,
+    ) -> crate::taffy::tree::LayoutOutput
     + 'a;
 
 /// What a layout pass changed.
@@ -156,7 +158,7 @@ pub struct LayoutTree {
     flowing: IdSet<u32>,
     pub(crate) unsettled: IdSet<u32>,
     // Equal engine styles are one allocation (`shared_style`).
-    shared: Interner<taffy::Style>,
+    shared: Interner<crate::taffy::Style>,
     // @ref LLP 1074 T1 — the absolutely positioned boxes, and whether the
     // engine's record of which containing block holds each one that is not its
     // parent's is stale: a position or a child list changed since it was made.
@@ -183,23 +185,23 @@ pub struct LayoutTree {
 // A non-visible overflow on both axes establishes a formatting context and
 // prevents descendants' scrollable overflow/margins from escaping the box.
 // Whether its size depends on its content is the engine's record to prove.
-fn boundary_style(s: &taffy::Style) -> bool {
-    s.display != taffy::Display::None
-        && s.position != taffy::Position::Absolute
+fn boundary_style(s: &crate::taffy::Style) -> bool {
+    s.display != crate::taffy::Display::None
+        && s.position != crate::taffy::Position::Absolute
         && matches!(
             s.overflow.x,
-            taffy::Overflow::Hidden | taffy::Overflow::Scroll
+            crate::taffy::Overflow::Hidden | crate::taffy::Overflow::Scroll
         )
         && matches!(
             s.overflow.y,
-            taffy::Overflow::Hidden | taffy::Overflow::Scroll
+            crate::taffy::Overflow::Hidden | crate::taffy::Overflow::Scroll
         )
 }
 
 /// Whether the engine keeps a box's final layout to replay: a clipping box's,
 /// and a positioned one's, which contains absolutely positioned boxes.
-fn replayable(s: &taffy::Style) -> bool {
-    boundary_style(s) || s.position != taffy::Position::Static
+fn replayable(s: &crate::taffy::Style) -> bool {
+    boundary_style(s) || s.position != crate::taffy::Position::Static
 }
 
 impl Default for LayoutTree {
@@ -247,7 +249,7 @@ impl LayoutMirror for LayoutTree {
 
     fn new_leaf_unstyled(&mut self, slot: u32, measured: bool) -> Option<NodeId> {
         // The same batch classifies measured leaves when it restyles them.
-        Some(self.alloc_leaf(taffy::Style::default(), slot, measured, measured))
+        Some(self.alloc_leaf(crate::taffy::Style::default(), slot, measured, measured))
     }
 
     fn restyle(&mut self, arena: &NodeArena, slot: u32, node: NodeId) {
@@ -360,7 +362,7 @@ impl LayoutTree {
     }
 
     /// Where a grid last placed `node`'s box from, in the grid's coordinates (patch 69).
-    pub(crate) fn grid_origin(&self, node: NodeId) -> Option<taffy::geometry::Point<f32>> {
+    pub(crate) fn grid_origin(&self, node: NodeId) -> Option<crate::taffy::geometry::Point<f32>> {
         self.taffy.grid_origin(node)
     }
 
@@ -422,7 +424,7 @@ impl LayoutTree {
     }
 
     /// One allocation for every engine style equal to `style`.
-    fn share(&mut self, style: taffy::Style) -> Rc<taffy::Style> {
+    fn share(&mut self, style: crate::taffy::Style) -> Rc<crate::taffy::Style> {
         let hash = engine_hash(&style);
         match self.shared.get(hash, |held| *held == style) {
             Some(found) => found,
@@ -430,7 +432,7 @@ impl LayoutTree {
         }
     }
 
-    fn note(&mut self, what: &str, result: Result<impl Sized, taffy::TaffyError>) {
+    fn note(&mut self, what: &str, result: Result<impl Sized, crate::taffy::TaffyError>) {
         if let Err(e) = result {
             if self.fault.is_none() {
                 self.fault = Some(format!("{what}: {e:?}"));
@@ -493,18 +495,18 @@ impl LayoutTree {
     /// Replace authored lowering, retaining an active presentation height.
     /// Dirty only when the resulting full derived style changes. This is also
     /// the path for environment/intrinsic updates that do not bump the epoch.
-    pub fn set_style(&mut self, node: NodeId, mut style: taffy::style::Style) {
+    pub fn set_style(&mut self, node: NodeId, mut style: crate::taffy::style::Style) {
         if let Some((_, _, px)) = self
             .presented_heights
             .iter()
             .find(|(_, active, _)| *active == node)
         {
-            style.size.height = taffy::style::Dimension::length(*px);
+            style.size.height = crate::taffy::style::Dimension::length(*px);
         }
         self.write_style(node, style);
     }
 
-    fn write_style(&mut self, node: NodeId, style: taffy::style::Style) {
+    fn write_style(&mut self, node: NodeId, style: crate::taffy::style::Style) {
         if self.taffy.style(node).is_ok_and(|old| *old == style) {
             return;
         }
@@ -515,7 +517,7 @@ impl LayoutTree {
             .style(node)
             .map_or(true, |old| old.position != style.position)
         {
-            if style.position == taffy::Position::Absolute {
+            if style.position == crate::taffy::Position::Absolute {
                 self.absolutes.insert(node);
             } else {
                 self.absolutes.remove(&node);
@@ -576,7 +578,7 @@ impl LayoutTree {
             // Replace directly: restoring first would dirty twice and could
             // momentarily reinstall an obsolete authored target.
             let mut style = taffy_style(arena, p.node.index);
-            style.size.height = taffy::style::Dimension::length(p.px);
+            style.size.height = crate::taffy::style::Dimension::length(p.px);
             self.write_style(node, style);
             if let Some(i) = existing {
                 self.presented_heights[i] = next;
@@ -659,7 +661,7 @@ impl LayoutTree {
                 break None;
             };
             // A hidden box lays nothing out: saved inputs below it are stale.
-            if s.display == taffy::Display::None {
+            if s.display == crate::taffy::Display::None {
                 walks.insert(n, None);
                 break None;
             }
@@ -690,7 +692,7 @@ impl LayoutTree {
     // baseline from its startmost item only (CSS Flexbox §8.5, §9.4 step 8).
     // Wrapping in reverse makes which item that is depend on line breaks.
     fn baselines_unread(&self, node: NodeId) -> bool {
-        use taffy::{FlexDirection, FlexWrap};
+        use crate::taffy::{FlexDirection, FlexWrap};
         let Some(parent) = self.taffy.parent(node) else {
             return false;
         };
@@ -698,15 +700,18 @@ impl LayoutTree {
             return false;
         };
         let reverse = match (s.display, s.flex_direction, s.flex_wrap) {
-            (taffy::Display::Flex, FlexDirection::Column, FlexWrap::NoWrap | FlexWrap::Wrap) => {
-                false
-            }
-            (taffy::Display::Flex, FlexDirection::ColumnReverse, FlexWrap::NoWrap) => true,
+            (
+                crate::taffy::Display::Flex,
+                FlexDirection::Column,
+                FlexWrap::NoWrap | FlexWrap::Wrap,
+            ) => false,
+            (crate::taffy::Display::Flex, FlexDirection::ColumnReverse, FlexWrap::NoWrap) => true,
             _ => return false,
         };
         let mut items = self.taffy.child_ids(parent).filter(|&c| {
             self.taffy.style(c).is_ok_and(|s| {
-                s.position != taffy::Position::Absolute && s.display != taffy::Display::None
+                s.position != crate::taffy::Position::Absolute
+                    && s.display != crate::taffy::Display::None
             })
         });
         let startmost = if reverse { items.last() } else { items.next() };
@@ -719,7 +724,7 @@ impl LayoutTree {
         offer: Offer,
         arena: &NodeArena,
         measurer: &mut dyn TextMeasurer,
-    ) -> Vec<(NodeId, LayoutInput, taffy::tree::LayoutOutput)> {
+    ) -> Vec<(NodeId, LayoutInput, crate::taffy::tree::LayoutOutput)> {
         let local = self.offers.get(&root) == Some(&offer)
             && matches!(
                 (offer.width, offer.height),
@@ -805,13 +810,14 @@ impl LayoutTree {
             }
             d
         };
-        let mut replays: Vec<(usize, NodeId, LayoutInput, taffy::tree::LayoutOutput)> = boundaries
-            .into_iter()
-            .filter_map(|node| {
-                self.replay_record(node, blocks.contains(&node))
-                    .map(|(input, output)| (depth(node), node, input, output))
-            })
-            .collect();
+        let mut replays: Vec<(usize, NodeId, LayoutInput, crate::taffy::tree::LayoutOutput)> =
+            boundaries
+                .into_iter()
+                .filter_map(|node| {
+                    self.replay_record(node, blocks.contains(&node))
+                        .map(|(input, output)| (depth(node), node, input, output))
+                })
+                .collect();
         replays.sort_by(|a, b| b.0.cmp(&a.0).then(u64::from(a.1).cmp(&u64::from(b.1))));
         replays
             .into_iter()
@@ -835,7 +841,7 @@ impl LayoutTree {
     }
 
     /// The engine's layout for a node, relative to its parent.
-    pub fn layout(&self, node: NodeId) -> taffy::tree::Layout {
+    pub fn layout(&self, node: NodeId) -> crate::taffy::tree::Layout {
         self.taffy.layout(node).copied().unwrap_or_default()
     }
 
@@ -984,7 +990,7 @@ impl LayoutTree {
         let mut measure = |inputs: LayoutInput,
                            node,
                            mut context: Option<&mut MeasureContext>,
-                           style: &taffy::Style| {
+                           style: &crate::taffy::Style| {
             #[cfg(test)]
             {
                 *leaves += 1;
@@ -1009,7 +1015,7 @@ impl LayoutTree {
             }) {
                 minima.insert(node, minimum);
                 adjusted = style.clone();
-                adjusted.min_size.height = taffy::LengthPercentageAuto::length(minimum);
+                adjusted.min_size.height = crate::taffy::LengthPercentageAuto::length(minimum);
                 &adjusted
             } else {
                 style
@@ -1027,19 +1033,20 @@ impl LayoutTree {
             // @ref LLP 1043.000 §3 D3 — upstream supplies the full layout input.
             // The proof is separate from the ordinary size-only callback offers.
             let height_known = match (inputs.run_mode, inputs.sizing_mode) {
-                (taffy::tree::RunMode::PerformLayout, taffy::tree::SizingMode::InherentSize) => {
-                    inputs
-                        .known_dimensions
-                        .height
-                        .or_else(|| {
-                            style
-                                .size
-                                .maybe_resolve(inputs.parent_size, crate::style::resolve_calc)
-                                .maybe_apply_aspect_ratio(style.aspect_ratio)
-                                .height
-                        })
-                        .is_some()
-                }
+                (
+                    crate::taffy::tree::RunMode::PerformLayout,
+                    crate::taffy::tree::SizingMode::InherentSize,
+                ) => inputs
+                    .known_dimensions
+                    .height
+                    .or_else(|| {
+                        style
+                            .size
+                            .maybe_resolve(inputs.parent_size, crate::style::resolve_calc)
+                            .maybe_apply_aspect_ratio(style.aspect_ratio)
+                            .height
+                    })
+                    .is_some(),
                 // ContentSize ignores authored dimensions; ComputeSize carries
                 // exactly upstream's border-box known dimensions (old Patch 7).
                 _ => inputs.known_dimensions.height.is_some(),
@@ -1255,7 +1262,7 @@ impl LayoutTree {
                     pending_changes.entry(node).or_insert(was_pending);
                 }
             }
-            if inputs.run_mode == taffy::tree::RunMode::PerformLayout {
+            if inputs.run_mode == crate::taffy::tree::RunMode::PerformLayout {
                 if let Some(context) = context {
                     context.text_item = placement;
                 }

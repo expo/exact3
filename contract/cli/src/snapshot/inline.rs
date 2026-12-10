@@ -3,7 +3,7 @@ use super::{refusal, CompileError};
 use crate::bake::{BakedSession, BootOptions};
 use contract_syntax::Span;
 use exact_data_seam::{DataError, DataSource};
-use exact_kernel::{Display, NodeType, PropId};
+use exact_kernel_style::{Display, NodeType, PropId};
 use exact_plan::{Plan, Value};
 use exact_plan_analysis::viewport::Viewport;
 

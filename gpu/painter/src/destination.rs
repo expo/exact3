@@ -10,7 +10,7 @@ use crate::{
     shaders::STRIDE,
 };
 use exact_gpu_device::Rect;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 /// The scratch texture's side: 256 x 256 BGRA8, 256 KiB, charged within the
 /// painter's reserve.
@@ -63,8 +63,8 @@ impl CompositeOp {
 
 /// The spans of one shape cut at the edges of `tile`-pixel squares, grouped
 /// by square in row order, each with the box its spans cover.
-pub(crate) fn tiles(spans: Vec<RowSpan>, tile: u32) -> BTreeMap<(u32, u32), (Rect, Vec<RowSpan>)> {
-    let mut out = BTreeMap::<(u32, u32), (Rect, Vec<RowSpan>)>::new();
+pub(crate) fn tiles(spans: Vec<RowSpan>, tile: u32) -> Vec<((u32, u32), (Rect, Vec<RowSpan>))> {
+    let mut pieces = Vec::<((u32, u32), RowSpan)>::new();
     for s in spans {
         let mut x = s.x;
         while x < s.end() {
@@ -79,12 +79,24 @@ pub(crate) fn tiles(spans: Vec<RowSpan>, tile: u32) -> BTreeMap<(u32, u32), (Rec
                 width: cut - x,
                 bytes,
             };
-            let (r, group) = out
-                .entry((s.y / tile, x / tile))
-                .or_insert_with(|| (Rect::default_at(x, s.y), vec![]));
-            r.include(&piece);
-            group.push(piece);
+            pieces.push(((s.y / tile, x / tile), piece));
             x = cut;
+        }
+    }
+    // Stable sort preserves span order within each tile square while matching BTreeMap key order.
+    pieces.sort_by_key(|(key, _)| *key);
+    let mut out = Vec::<((u32, u32), (Rect, Vec<RowSpan>))>::new();
+    for (key, piece) in pieces {
+        match out.last_mut() {
+            Some((last_key, (r, group))) if *last_key == key => {
+                r.include(&piece);
+                group.push(piece);
+            }
+            _ => {
+                let mut r = Rect::default_at(piece.x, piece.y);
+                r.include(&piece);
+                out.push((key, (r, vec![piece])));
+            }
         }
     }
     out
@@ -278,9 +290,15 @@ pub(crate) fn batches(
         return plan.check();
     };
     plan.close();
-    let mut shape = tiles(shape, SMALL_TILE);
+    let mut shape = tiles(shape, SMALL_TILE).into_iter().peekable();
     for (key, (_, erase)) in tiles(extent, SMALL_TILE) {
-        let added = shape.remove(&key);
+        while shape.peek().is_some_and(|(k, _)| *k < key) {
+            shape.next();
+        }
+        let added = match shape.peek() {
+            Some((k, _)) if *k == key => shape.next().map(|(_, v)| v),
+            _ => None,
+        };
         let mut first = batch(
             erase,
             Ink::Solid([1.; 4]),

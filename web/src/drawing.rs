@@ -6,7 +6,7 @@ use crate::{
     plan::Plan,
     resource::quote,
 };
-use exact_kernel::NodeType;
+use exact_kernel_style::NodeType;
 use exact_plan::{Code, NodesRow};
 
 #[path = "drawing_module.rs"]

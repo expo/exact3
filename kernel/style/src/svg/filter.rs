@@ -1,15 +1,7 @@
-//! Filters (LLP 1055.000 D14): a `filter` reference or CSS filter
-//! functions, resolved into a chain of primitives in the element's user
-//! space. The chain and its wire form are `exact-svg-filter`'s, re-exported
-//! here; the pixels are the hosts' and `exact-svg-raster`'s.
+//! Filters (LLP 1055.000 D14): CSS `filter` value parsing and serialization.
 //!
 //! @ref LLP 1055.000 D14; Filter Effects 1 §7, §12 (the CSS functions and
 //! their equivalents)
-
-pub use exact_svg_filter::{
-    CompositeOp, Convolve, Filter, Input, Light, Lighting, Op, Primitive, Transfer, BLEND_MODES,
-    MAX_PRIMITIVES,
-};
 
 use crate::gradient::ColorText;
 

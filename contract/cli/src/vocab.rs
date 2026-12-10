@@ -23,7 +23,7 @@ use contract::functions::{self, Function};
 use contract_lower::tags::{self, AttrTarget, Tag};
 use contract_lower::vocab;
 use contract_syntax::HOST_COMMANDS;
-use exact_kernel::{PropId, StyleId};
+use exact_kernel_style::{PropId, StyleId};
 use serde_json::{json, Value};
 use std::process::ExitCode;
 
@@ -347,7 +347,7 @@ fn one_json(name: &str) -> (Value, bool) {
         doc["tag"] = tag;
     }
     if name == "symbol" {
-        doc["roles"] = exact_kernel::generated::SYMBOL_ROLES.to_vec().into();
+        doc["roles"] = exact_kernel_style::generated::SYMBOL_ROLES.to_vec().into();
     }
     if let Some(attr) = attr {
         doc["attribute"] = attr;
@@ -617,7 +617,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
 fn symbol_roles() -> String {
     format!(
         "symbol: an image's source `symbol:<role>` is an icon each host draws from its own set; the roles: {}; `symbol:sf/<name>` is any SF Symbol, drawn on Apple and blank elsewhere (docs/recipes/symbols.md)",
-        exact_kernel::generated::SYMBOL_ROLES.join(", ")
+        exact_kernel_style::generated::SYMBOL_ROLES.join(", ")
     )
 }
 
@@ -1111,7 +1111,7 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
         doc["note"] = GRID_TRACKS.into();
     }
     if name == "buttonStyle" {
-        doc["values"] = exact_kernel::generated::BUTTON_STYLES.into();
+        doc["values"] = exact_kernel_style::generated::BUTTON_STYLES.into();
         doc["note"] = vocab::BUTTON_DEFAULT_NOTE.into();
     }
     if name == "appearance" {
@@ -1300,7 +1300,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
             if p.name() == "buttonStyle" {
                 line += &format!(
                     ", one of {}",
-                    exact_kernel::generated::BUTTON_STYLES.join("|")
+                    exact_kernel_style::generated::BUTTON_STYLES.join("|")
                 );
                 // LLP 1115.000 D14.5: a presentation default is the platform's, said per host.
                 return vec![line, vocab::BUTTON_DEFAULT_NOTE.into()];

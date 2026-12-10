@@ -155,19 +155,21 @@ impl RouteRecord {
     }
 }
 
-fn is_candidate(plan: &Plan, url: &str) -> bool {
+fn candidate_route(plan: &Plan, url: &str) -> Option<usize> {
     if plan.router.is_none() {
-        return false;
+        return None;
     }
-    let Some(selected) = plan
+    let selected = plan
         .route_pattern(url)
-        .or_else(|| plan.route_index().fallback())
-    else {
-        return false;
-    };
+        .or_else(|| plan.route_index().fallback())?;
     let row = &plan.routes[selected];
-    row.render == RenderPolicy::Build
-        && (!plan.str(row.pattern).contains(':') || plan.route_static_pages(row).is_some())
+    (row.render == RenderPolicy::Build
+        && (!plan.str(row.pattern).contains(':') || plan.route_static_pages(row).is_some()))
+    .then_some(selected)
+}
+
+fn is_candidate(plan: &Plan, url: &str) -> bool {
+    candidate_route(plan, url).is_some()
 }
 
 fn node_location(site: exact_plan::NodesId, map: &contract::SourceMap, app: &Path) -> NodeLocation {
@@ -194,10 +196,228 @@ fn authored_name(name: &str) -> String {
     name.split_once('#').map_or(name, |(name, _)| name).into()
 }
 
-fn first_state_slot(plan: &Plan, code: exact_plan::Code) -> Option<u32> {
-    crate::active::access(plan, code, Opcode::LoadSlot)
+fn persist_tainted_slots(plan: &Plan) -> BTreeSet<u32> {
+    let mut tainted: BTreeSet<u32> = plan
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.persist)
+        .map(|(i, _)| i as u32)
+        .collect();
+    if tainted.is_empty() {
+        return tainted;
+    }
+    loop {
+        let before = tainted.len();
+        for (i, slot) in plan.slots.iter().enumerate() {
+            if !tainted.contains(&(i as u32))
+                && crate::active::access(plan, slot.init, Opcode::LoadSlot)
+                    .iter()
+                    .any(|id| tainted.contains(id))
+            {
+                tainted.insert(i as u32);
+            }
+        }
+        if tainted.len() == before {
+            break;
+        }
+    }
+    tainted
+}
+
+fn first_resource_read(plan: &Plan, code: exact_plan::Code) -> Option<u32> {
+    crate::active::walk(plan, vec![code])
         .into_iter()
-        .find(|&id| plan.router != Some(exact_plan::SlotsId(id)))
+        .find_map(|i| {
+            matches!(
+                i.op,
+                Opcode::LoadResource
+                    | Opcode::PendingResource
+                    | Opcode::FailedResource
+                    | Opcode::FailureResource
+                    | Opcode::CurrentResource
+            )
+            .then_some(i.args[0] as u32)
+        })
+}
+
+fn first_mutation_read(plan: &Plan, code: exact_plan::Code) -> Option<u32> {
+    crate::active::walk(plan, vec![code])
+        .into_iter()
+        .find_map(|i| {
+            matches!(
+                i.op,
+                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation
+            )
+            .then_some(i.args[0] as u32)
+        })
+}
+
+fn expr_may_change_post_boot(
+    plan: &Plan,
+    code: exact_plan::Code,
+    persisted: &BTreeSet<u32>,
+    written: &BTreeSet<u32>,
+) -> bool {
+    first_resource_read(plan, code).is_some()
+        || first_mutation_read(plan, code).is_some()
+        || crate::url_inputs::reads(plan, code, false).is_some()
+        || crate::active::access(plan, code, Opcode::LoadSlot)
+            .into_iter()
+            .filter(|&id| plan.router != Some(exact_plan::SlotsId(id)))
+            .any(|slot| {
+                let row = &plan.slots[slot as usize];
+                row.owner.is_some()
+                    || row.persist
+                    || persisted.contains(&slot)
+                    || written.contains(&slot)
+                    || plan.mutations.iter().any(|m| m.slot.0 == slot)
+            })
+}
+
+fn post_boot_written_slots(
+    plan: &Plan,
+    visible_sites: &BTreeSet<exact_plan::NodesId>,
+    persisted: &BTreeSet<u32>,
+) -> BTreeSet<u32> {
+    let mut actions = BTreeSet::new();
+    for &site in visible_sites {
+        for id in plan.node(site).handlers.iter() {
+            let h = plan.handler(id);
+            if h.event != EventKind::Navigate {
+                actions.insert(h.action.0);
+            }
+        }
+    }
+    actions.extend(plan.module_events.iter().map(|e| e.action.0));
+    actions.extend(plan.tools.iter().map(|t| t.action.0));
+    actions.extend(plan.sequences.iter().filter_map(|s| s.ended).map(|a| a.0));
+
+    let mut written = BTreeSet::new();
+    let mut sent_mutations = BTreeSet::new();
+    loop {
+        let before = (actions.len(), written.len(), sent_mutations.len());
+        let current_actions: Vec<u32> = actions.iter().copied().collect();
+        for aid in current_actions {
+            let action = &plan.actions[aid as usize];
+            for w in action.writes.iter() {
+                written.insert(plan.write(w).slot.0);
+            }
+            for ins in crate::active::walk(plan, vec![action.body]) {
+                if ins.op == Opcode::Send {
+                    let mid = ins.args[0] as u32;
+                    if sent_mutations.insert(mid) {
+                        let m = &plan.mutations[mid as usize];
+                        written.insert(m.slot.0);
+                        if let Some(then) = m.then {
+                            actions.insert(then.0);
+                        }
+                    }
+                }
+            }
+        }
+        for t in &plan.timers {
+            if t.gate.len == 0
+                || expr_may_change_post_boot(plan, t.gate, persisted, &written)
+                || (t.change && expr_may_change_post_boot(plan, t.key, persisted, &written))
+            {
+                actions.insert(t.action.0);
+            }
+        }
+        if (actions.len(), written.len(), sent_mutations.len()) == before {
+            break;
+        }
+    }
+    written
+}
+
+fn check_expr_reason(
+    plan: &Plan,
+    code: exact_plan::Code,
+    arm: Option<exact_plan::ArmsId>,
+    persisted: &BTreeSet<u32>,
+    written: &BTreeSet<u32>,
+    location: Option<NodeLocation>,
+) -> Option<Reason> {
+    let mut visiting = BTreeSet::new();
+    check_expr_reason_inner(plan, code, arm, persisted, written, location, &mut visiting)
+}
+
+fn check_expr_reason_inner(
+    plan: &Plan,
+    code: exact_plan::Code,
+    arm: Option<exact_plan::ArmsId>,
+    persisted: &BTreeSet<u32>,
+    written: &BTreeSet<u32>,
+    location: Option<NodeLocation>,
+    visiting: &mut BTreeSet<u32>,
+) -> Option<Reason> {
+    if let Some(resource) = first_resource_read(plan, code) {
+        return Some(Reason::Resource {
+            resource: authored_name(plan.str(plan.resources[resource as usize].name)),
+        });
+    }
+    if let Some(mutation) = first_mutation_read(plan, code) {
+        return Some(Reason::Mutation {
+            mutation: authored_name(plan.str(plan.mutations[mutation as usize].name)),
+        });
+    }
+    for slot in crate::active::access(plan, code, Opcode::LoadSlot)
+        .into_iter()
+        .filter(|&id| plan.router != Some(exact_plan::SlotsId(id)))
+    {
+        if let Some(mutation) = plan.mutations.iter().find(|m| m.slot.0 == slot) {
+            return Some(Reason::Mutation {
+                mutation: authored_name(plan.str(mutation.name)),
+            });
+        }
+        let row = &plan.slots[slot as usize];
+        if row.owner.is_some() {
+            return Some(Reason::Slot {
+                slot: authored_name(plan.str(row.name)),
+                why: SlotReason::Owner,
+            });
+        }
+        if row.persist || persisted.contains(&slot) {
+            return Some(Reason::Slot {
+                slot: authored_name(plan.str(row.name)),
+                why: SlotReason::Persist,
+            });
+        }
+        if written.contains(&slot) {
+            return Some(match location {
+                Some(location) => Reason::StateBinding {
+                    location,
+                    slot: authored_name(plan.str(row.name)),
+                },
+                None => Reason::Unproved {
+                    why: "dynamic region or guard state",
+                },
+            });
+        }
+        if visiting.insert(slot) {
+            if let Some(reason) = check_expr_reason_inner(
+                plan,
+                row.init,
+                None,
+                persisted,
+                written,
+                location.clone(),
+                visiting,
+            ) {
+                return Some(reason);
+            }
+        }
+    }
+    if let Some(input) = crate::url_inputs::reads_in(plan, code, arm, false) {
+        return Some(match location {
+            Some(location) => Reason::UrlInputBinding { location, input },
+            None => Reason::Unproved {
+                why: "dynamic region or guard url input",
+            },
+        });
+    }
+    None
 }
 
 fn visible(plan: &Plan, runner: &DevStyleSnapshot) -> Vec<ViewId> {
@@ -323,32 +543,58 @@ pub(crate) fn prove(
     url: &str,
     booted: Option<&DevStyleSnapshot>,
 ) -> Proof {
-    if plan.router.is_none() {
+    let Some(selected_route) = candidate_route(plan, url) else {
         return Proof::NotCandidate;
-    }
-    if let Some(resource) = plan.resources.first() {
-        return Proof::Refused(Reason::Resource {
-            resource: authored_name(plan.str(resource.name)),
+    };
+    if plan
+        .redirects
+        .iter()
+        .any(|rd| plan.str(rd.from_pattern) == url)
+    {
+        return Proof::Refused(Reason::Unproved {
+            why: "route redirect",
         });
     }
-    if let Some(mutation) = plan.mutations.first() {
-        return Proof::Refused(Reason::Mutation {
-            mutation: authored_name(plan.str(mutation.name)),
-        });
+    let persisted = persist_tainted_slots(plan);
+    let boot_written = post_boot_written_slots(plan, &BTreeSet::new(), &persisted);
+    for guard in plan
+        .route_guards
+        .iter()
+        .filter(|g| g.route.0 as usize == selected_route)
+    {
+        if let Some(reason) =
+            check_expr_reason(plan, guard.predicate, None, &persisted, &boot_written, None)
+        {
+            return Proof::Refused(reason);
+        }
     }
-    if let Some(slot) = plan.slots.iter().find(|s| s.owner.is_some() || s.persist) {
-        let why = if slot.owner.is_some() {
-            SlotReason::Owner
-        } else {
-            SlotReason::Persist
-        };
-        return Proof::Refused(Reason::Slot {
-            slot: authored_name(plan.str(slot.name)),
-            why,
-        });
-    }
-    if !is_candidate(plan, url) {
-        return Proof::NotCandidate;
+    if !persisted.is_empty() {
+        for r in &plan.resources {
+            for code in crate::active::resource_inputs(plan, r) {
+                if let Some(slot) = crate::active::access(plan, code, Opcode::LoadSlot)
+                    .into_iter()
+                    .find(|id| persisted.contains(id))
+                {
+                    return Proof::Refused(Reason::Slot {
+                        slot: authored_name(plan.str(plan.slots[slot as usize].name)),
+                        why: SlotReason::Persist,
+                    });
+                }
+            }
+        }
+        for t in &plan.timers {
+            for code in [t.gate, t.key] {
+                if let Some(slot) = crate::active::access(plan, code, Opcode::LoadSlot)
+                    .into_iter()
+                    .find(|id| persisted.contains(id))
+                {
+                    return Proof::Refused(Reason::Slot {
+                        slot: authored_name(plan.str(plan.slots[slot as usize].name)),
+                        why: SlotReason::Persist,
+                    });
+                }
+            }
+        }
     }
     let owned_runner;
     let runner = match booted {
@@ -364,26 +610,45 @@ pub(crate) fn prove(
     if let Some(task) = active_timer_task(plan, &runner) {
         return Proof::Refused(Reason::Timer { task });
     }
+    for r in &plan.resources {
+        let active = r.gate.is_empty()
+            || r.gate
+                .iter()
+                .all(|id| !matches!(runner.eval_root(plan.arg(id).expr), Ok(Value::Bool(false))));
+        if active {
+            return Proof::Refused(Reason::PendingRequest {
+                resource: Some(authored_name(plan.str(r.name))),
+            });
+        }
+    }
     let (mut owners, mut targets) = (BTreeSet::new(), BTreeSet::new());
-    for id in visible(plan, &runner) {
+    let (mut visible_sites, mut active_arms) = (BTreeSet::new(), BTreeSet::new());
+    let visible_nodes = visible(plan, &runner);
+    for &id in &visible_nodes {
         let Some(site) = runner.view_site(id) else {
             return Proof::Refused(Reason::UnmappedNode);
         };
+        visible_sites.insert(site);
+        if let Some(arm) = plan.node(site).arm {
+            active_arms.insert(arm);
+        }
+    }
+    let written = post_boot_written_slots(plan, &visible_sites, &persisted);
+    for id in visible_nodes {
+        let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
         let node = runner.kernel().node(id).unwrap();
         let arm = crate::projection::enclosing_arm(plan, site);
         for binding in row.bindings.iter().map(|b| plan.binding(b)) {
-            if let Some(slot) = first_state_slot(plan, binding.expr) {
-                return Proof::Refused(Reason::StateBinding {
-                    location: node_location(site, map, app),
-                    slot: authored_name(plan.str(plan.slots[slot as usize].name)),
-                });
-            }
-            if let Some(input) = crate::url_inputs::reads_in(plan, binding.expr, arm, false) {
-                return Proof::Refused(Reason::UrlInputBinding {
-                    location: node_location(site, map, app),
-                    input,
-                });
+            if let Some(reason) = check_expr_reason(
+                plan,
+                binding.expr,
+                arm,
+                &persisted,
+                &written,
+                Some(node_location(site, map, app)),
+            ) {
+                return Proof::Refused(reason);
             }
         }
         for handler in row.handlers.iter().map(|h| plan.handler(h)) {
@@ -402,8 +667,25 @@ pub(crate) fn prove(
         }
         if let Some(href) = node.props.str(PropId::Href) {
             let target = href.split('#').next().unwrap();
-            if target.starts_with('/') && !target.starts_with("//") && target != url {
+            if target.starts_with('/') && !target.starts_with("//") {
                 targets.insert(target.to_string());
+            }
+        }
+    }
+    for region in &plan.regions {
+        if region
+            .parent
+            .is_none_or(|parent| visible_sites.contains(&parent))
+            && region.arm.is_none_or(|arm| active_arms.contains(&arm))
+        {
+            let location = region.parent.map(|site| node_location(site, map, app));
+            let arm = crate::projection::enclosing_region_arm(plan, region);
+            for code in [region.subject, region.key] {
+                if let Some(reason) =
+                    check_expr_reason(plan, code, arm, &persisted, &written, location.clone())
+                {
+                    return Proof::Refused(reason);
+                }
             }
         }
     }
@@ -558,31 +840,34 @@ mod tests {
         // Parameterized route stays non-candidate even if marked RenderPolicy::Build.
         raw.routes[1].render = RenderPolicy::Build;
         let plan = Plan::new(&raw);
-        let expected_persist = Proof::Refused(Reason::Slot {
-            slot: "prefs".into(),
-            why: SlotReason::Persist,
-        });
         assert_eq!(
             prove(&plan, &map, dir.path(), "/items/1", None),
-            expected_persist
+            Proof::NotCandidate
         );
-        assert_eq!(prove(&plan, &map, dir.path(), "/", None), expected_persist);
+        assert_eq!(prove(&plan, &map, dir.path(), "/", None), Proof::Static);
         assert!(!is_candidate(&plan, "/items/1"));
         assert!(is_candidate(&plan, "/"));
 
-        // Without persisted slots, proof reaches route candidacy and rejects parameterized routes.
-        for slot in &mut raw.slots {
-            slot.persist = false;
-        }
-        let plain = Plan::new(&raw);
+        // When the static route visibly reads a persisted slot, it refuses with Slot::Persist.
+        let reading = dir.path().join("reading.contract");
+        std::fs::write(
+            &reading,
+            "routes nav\n  a \"/\" render=build\n  notfound render=build\ncomponent Routes\n  state prefs = 0 persist\n  view\n    column\n      if top(nav).name == \"a\"\n        if prefs > 0\n          text \"Returning\"\n        text \"Static\"\n",
+        )
+        .unwrap();
+        let (raw_reading, map_reading) = contract::compile_path_mapped(&reading).unwrap();
+        let plan_reading = Plan::new(&raw_reading);
         assert_eq!(
-            prove(&plain, &map, dir.path(), "/items/1", None),
-            Proof::NotCandidate
+            prove(&plan_reading, &map_reading, dir.path(), "/", None),
+            Proof::Refused(Reason::Slot {
+                slot: "prefs".into(),
+                why: SlotReason::Persist,
+            })
         );
     }
 
     #[test]
-    fn prove_checks_plan_wide_refusals_before_route_table() {
+    fn prove_checks_route_candidacy_and_per_route_resources() {
         let dir = tempfile::tempdir().unwrap();
         let entry = dir.path().join("app.contract");
         std::fs::write(
@@ -594,15 +879,15 @@ mod tests {
         let plan = Plan::new(&raw);
         assert_eq!(
             prove(&plan, &map, dir.path(), "/", None),
-            Proof::Refused(Reason::Resource {
-                resource: "item".into(),
-            })
+            Proof::NotCandidate
         );
         assert_eq!(
             prove(&plan, &map, dir.path(), "/unmatched", None),
-            Proof::Refused(Reason::Resource {
-                resource: "item".into(),
-            })
+            Proof::NotCandidate
+        );
+        assert_eq!(
+            prove(&plan, &map, dir.path(), "/about", None),
+            Proof::Static
         );
         assert!(!is_candidate(&plan, "/"));
         assert!(!is_candidate(&plan, "/unmatched"));

@@ -40,6 +40,9 @@ pub(crate) struct ActivationInput {
     unreachable_destructive: BTreeSet<u32>,
     row_markup_present: bool,
     viewport_bake_keys: Vec<(u32, bool)>,
+    tx_split: bool,
+    release_single_session: bool,
+    css_sheet_enabled: bool,
     #[cfg(test)]
     url_leak_seed: Option<String>,
 }
@@ -120,6 +123,7 @@ impl ActivationCache {
             && census.embed.is_none()
             && census.fragment.is_none()
             && plan.facts.cold_region.is_none()
+            && plan.facts.tx_constant_derives.is_empty()
     }
 
     pub(crate) fn key(plan: &Plan, page: &Page, census: &Census) -> ActivationInput {
@@ -157,6 +161,9 @@ impl ActivationCache {
                 .iter()
                 .map(|(&k, (_, b))| (k, *b))
                 .collect(),
+            tx_split: plan.facts.tx_split,
+            release_single_session: plan.facts.release_single_session,
+            css_sheet_enabled: census.css_sheet.enabled,
             #[cfg(test)]
             url_leak_seed: None,
         }
@@ -266,6 +273,7 @@ fn capture_output(
 
 fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &ActivationOutput) {
     page.activation.clone_from(&out.activation);
+    census.css_sheet.replay_tokens(&out.activation);
     page.activation_view.clone_from(&out.activation_view);
     page.activation_module = out.activation_module;
     page.region_edits.clone_from(&out.region_edits);

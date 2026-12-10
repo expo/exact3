@@ -17,7 +17,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 pub(crate) mod case;
-pub mod decorations;
+pub use exact_kernel_style::decorations;
 pub mod inline_box;
 
 /// A payload-free lifetime namespace. Allocation identity is valid only while

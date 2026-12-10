@@ -37,7 +37,7 @@ pub(crate) fn app_id_hash(plan: &Plan, app_id: Option<&str>) -> String {
 pub(crate) fn has_link_window(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel::PropId::Target as u16
+            && b.id == exact_kernel_style::PropId::Target as u16
             && crate::routes::split::literal_value(plan, b.expr)
                 .and_then(crate::projection::props::exact_link_window)
                 .is_some()

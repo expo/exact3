@@ -35,7 +35,7 @@ impl Lowering {
         LOWERING.with(|stack| stack.borrow_mut().push(Vec::new()));
         Self
     }
-    pub(super) fn finish(self, style: &mut taffy::Style) {
+    pub(super) fn finish(self, style: &mut crate::taffy::Style) {
         LOWERING.with(|stack| {
             for owner in stack.borrow_mut().last_mut().unwrap().drain(..) {
                 style.rare.keep_calc(owner);
@@ -145,14 +145,214 @@ pub(crate) fn resolve_calc(handle: *const (), basis: f32) -> f32 {
     )
 }
 
+/// Convert a live opaque calc handle into an `exact_layout::CalcValue` under the
+/// active `LAYOUT_ENV`.
+pub(crate) fn to_layout_calc(handle: *const ()) -> Option<exact_layout::CalcValue> {
+    let calc = HANDLES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(handle as usize >> 3)?;
+    let (mut val, floor, added) = match calc.key {
+        Key::Pair {
+            percent,
+            points,
+            floor,
+            added,
+        } => {
+            let p = f64::from(f32::from_bits(percent));
+            let px = f64::from(f32::from_bits(points));
+            let expr = exact_layout::CalcExpression {
+                px,
+                fraction: p / 100.0,
+                percent: exact_layout::AuthoredPercentage::default(),
+            };
+            (
+                exact_layout::CalcValue::Linear(expr),
+                floor,
+                f32::from_bits(added),
+            )
+        }
+        Key::Tree { floor, added, .. } => {
+            let comp = calc.value.as_ref()?;
+            let env = LAYOUT_ENV.with(|e| e.borrow().clone());
+            let val = comparison_to_layout_calc(comp, &env)?;
+            (val, floor, f32::from_bits(added))
+        }
+    };
+    if floor {
+        val = exact_layout::CalcValue::compare(
+            exact_layout::CalcFunction::Max,
+            vec![exact_layout::CalcExpression::default().into(), val],
+        )
+        .ok()?;
+    }
+    if added != 0.0 {
+        val = exact_layout::CalcValue::binary(
+            exact_layout::CalcOperator::Add,
+            val,
+            exact_layout::CalcExpression {
+                px: f64::from(added),
+                ..Default::default()
+            }
+            .into(),
+        )
+        .ok()?;
+    }
+    Some(val)
+}
+
+fn comparison_to_layout_calc(comp: &Comparison, env: &Env) -> Option<exact_layout::CalcValue> {
+    if let Some(node) = comp.node() {
+        return node_to_layout_calc(node, env);
+    }
+    let dim = comp.resolve_substituted(env)?;
+    match dim.resolve(env) {
+        crate::Dimension::Points(v) => Some(
+            exact_layout::CalcExpression {
+                px: f64::from(v),
+                ..Default::default()
+            }
+            .into(),
+        ),
+        crate::Dimension::Percent(p) => Some(
+            exact_layout::CalcExpression {
+                px: 0.0,
+                fraction: f64::from(p) / 100.0,
+                percent: exact_layout::AuthoredPercentage::default(),
+            }
+            .into(),
+        ),
+        crate::Dimension::Calc(p, v) => Some(
+            exact_layout::CalcExpression {
+                px: f64::from(v),
+                fraction: f64::from(p) / 100.0,
+                percent: exact_layout::AuthoredPercentage::default(),
+            }
+            .into(),
+        ),
+        crate::Dimension::Compare(c) => c.node().and_then(|n| node_to_layout_calc(n, env)),
+        _ => None,
+    }
+}
+
+fn node_to_layout_calc(
+    node: &crate::style::calc::Node,
+    env: &Env,
+) -> Option<exact_layout::CalcValue> {
+    use crate::style::calc::{Node, Unit};
+    use exact_layout::{CalcExpression, CalcFunction, CalcOperator, CalcValue};
+    match node {
+        Node::Value(v, Unit::Number) => Some(CalcValue::Number(*v)),
+        Node::Value(v, Unit::Px) => Some(
+            CalcExpression {
+                px: *v,
+                ..Default::default()
+            }
+            .into(),
+        ),
+        Node::Value(v, Unit::Percent) => Some(
+            CalcExpression {
+                px: 0.0,
+                fraction: *v / 100.0,
+                percent: exact_layout::AuthoredPercentage::default(),
+            }
+            .into(),
+        ),
+        Node::Value(v, Unit::Viewport(u)) => Some(
+            CalcExpression {
+                px: f64::from(u.basis(env)) * *v / 100.0,
+                ..Default::default()
+            }
+            .into(),
+        ),
+        Node::Value(v, Unit::Rem) => Some(
+            CalcExpression {
+                px: f64::from(env.root_font_size) * *v,
+                ..Default::default()
+            }
+            .into(),
+        ),
+        Node::Env(_) => {
+            let px = node.value(env, None)?;
+            Some(
+                CalcExpression {
+                    px,
+                    ..Default::default()
+                }
+                .into(),
+            )
+        }
+        Node::Sum(children) => {
+            let mut it = children.iter();
+            let mut acc = node_to_layout_calc(it.next()?, env)?;
+            for c in it {
+                let rhs = node_to_layout_calc(c, env)?;
+                acc = CalcValue::binary(CalcOperator::Add, acc, rhs).ok()?;
+            }
+            Some(acc)
+        }
+        Node::Product(children) => {
+            let mut it = children.iter();
+            let mut acc = node_to_layout_calc(it.next()?, env)?;
+            for c in it {
+                let rhs = node_to_layout_calc(c, env)?;
+                acc = CalcValue::binary(CalcOperator::Multiply, acc, rhs).ok()?;
+            }
+            Some(acc)
+        }
+        Node::Negate(inner) => {
+            let rhs = node_to_layout_calc(inner, env)?;
+            CalcValue::binary(CalcOperator::Multiply, CalcValue::Number(-1.0), rhs).ok()
+        }
+        Node::Invert(inner) => {
+            let rhs = node_to_layout_calc(inner, env)?;
+            CalcValue::binary(CalcOperator::Divide, CalcValue::Number(1.0), rhs).ok()
+        }
+        Node::Min(children) => {
+            let args: Option<Vec<_>> = children
+                .iter()
+                .map(|c| node_to_layout_calc(c, env))
+                .collect();
+            CalcValue::compare(CalcFunction::Min, args?).ok()
+        }
+        Node::Max(children) => {
+            let args: Option<Vec<_>> = children
+                .iter()
+                .map(|c| node_to_layout_calc(c, env))
+                .collect();
+            CalcValue::compare(CalcFunction::Max, args?).ok()
+        }
+        Node::Clamp(box_args) => {
+            let val = node_to_layout_calc(box_args[1].as_ref()?, env)?;
+            let lo = match &box_args[0] {
+                Some(n) => Some(node_to_layout_calc(n, env)?),
+                None => None,
+            };
+            let hi = match &box_args[2] {
+                Some(n) => Some(node_to_layout_calc(n, env)?),
+                None => None,
+            };
+            match (lo, hi) {
+                (Some(lo), Some(hi)) => {
+                    CalcValue::compare(CalcFunction::Clamp, vec![lo, val, hi]).ok()
+                }
+                (Some(lo), None) => CalcValue::compare(CalcFunction::Max, vec![lo, val]).ok(),
+                (None, Some(hi)) => CalcValue::compare(CalcFunction::Min, vec![val, hi]).ok(),
+                (None, None) => Some(val),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::style::StyleTaffy as _;
     use crate::Dimension;
 
-    fn left_handle(style: &taffy::Style) -> *const () {
-        let taffy::style::ExpandedLengthPercentageAuto::Calc(handle) = style.inset.left.expand()
+    fn left_handle(style: &crate::taffy::Style) -> *const () {
+        let crate::taffy::style::ExpandedLengthPercentageAuto::Calc(handle) =
+            style.inset.left.expand()
         else {
             panic!("expected calculation");
         };
@@ -208,12 +408,13 @@ mod tests {
         style.rare.grid_template_columns =
             crate::style::GridTracks::parse("min(31px, 50%)").unwrap();
         let lowered = style.to_taffy(crate::NodeType::View, &Env::default());
-        let taffy::style::GridTemplateComponent::Single(track) =
+        let crate::taffy::style::GridTemplateComponent::Single(track) =
             lowered.rare.grid_template_columns[0]
         else {
             panic!("single track")
         };
-        let taffy::style::ExpandedMinTrackSizingFunction::Calc(handle) = track.min.expand() else {
+        let crate::taffy::style::ExpandedMinTrackSizingFunction::Calc(handle) = track.min.expand()
+        else {
             panic!("calculation track")
         };
         drop(style);

@@ -137,7 +137,13 @@ pub(super) fn emit(
                 &format!("{frames}return {key_expr}"),
             );
             let instance = if scope.qualified_keys {
-                format!("JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]])")
+                if plan.facts.tx_split || plan.facts.release_single_session {
+                    format!(
+                        "(parentKey?parentKey.slice(0,-1)+',':'[')+'[{id},'+JSON.stringify(key)+']]'"
+                    )
+                } else {
+                    format!("JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]])")
+                }
             } else {
                 format!("'r{id}:'+key")
             };

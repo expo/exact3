@@ -197,7 +197,7 @@ impl Modules {
 
     pub(crate) fn admits_view(&self, plan: &Plan, node: &NodesRow) -> bool {
         self.enabled()
-            && node.node_type == exact_kernel::NodeType::NativeView as u8
+            && node.node_type == exact_kernel_style::NodeType::NativeView as u8
             && !plan.views.is_empty()
     }
 

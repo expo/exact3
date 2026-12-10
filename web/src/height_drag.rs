@@ -1,6 +1,6 @@
 use crate::plan::Plan;
 use exact_diag::Diagnostic;
-use exact_kernel::{PropId, StyleId};
+use exact_kernel_style::{PropId, StyleId};
 use exact_motion::{Property, SpringConfig, TimingFunction, TransitionProperty, Transitions};
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, RegionKind, Value};
 use std::fmt::Write;

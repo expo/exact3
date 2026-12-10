@@ -109,12 +109,18 @@ impl Lowerer<'_> {
         if let Some(fetch) = self.b.plan().fetch_named(&r.source) {
             let plan = self.b.plan();
             let method = plan.str(fetch.method);
+            let body_kind = plan.str(fetch.body);
             let read_only = method == "GET"
                 || (method == "POST"
-                    && plan.str(fetch.body) == "graphql"
+                    && body_kind == "graphql"
                     && exact_plan::launch_set::is_readonly_graphql_document(
                         plan.str(fetch.document),
-                    ));
+                    ))
+                || (method == "POST"
+                    && body_kind == "json"
+                    && self
+                        .resolve_literal_query_param(fetch, r)
+                        .is_some_and(exact_plan::launch_set::is_readonly_graphql_document));
             if !read_only {
                 return Err(refuse(
                     "lower-resource-keep-method",
@@ -136,13 +142,42 @@ impl Lowerer<'_> {
             scope,
             router: self.b.plan().router,
             slots: &self.slots,
+            fns: &self.fns,
+            shapes: &self.types.shapes,
             seen: vec![false; root.derives.len()],
             bound: Vec::new(),
+            fn_depth: 0,
         };
         for expr in r.args.iter().chain(&r.gate) {
             walk.expr(expr).map_err(identity)?;
         }
         Ok(())
+    }
+
+    /// Resolves a literal string `query` parameter on a `POST` `body json` source (including
+    /// zero-arg pure helper functions like `homeDocument()`), matching `LaunchSet::derive`.
+    fn resolve_literal_query_param<'s>(
+        &'s self,
+        fetch: &exact_plan::FetchesRow,
+        r: &'s contract_syntax::ResourceDecl,
+    ) -> Option<&'s str> {
+        let plan = self.b.plan();
+        let query_idx = plan
+            .fetch_parts(fetch.params)
+            .position(|(name, _)| name == "query")?;
+        let mut expr = r.args.get(query_idx)?;
+        for _ in 0..8 {
+            match expr {
+                Expr::Str(s, _) => return Some(s.as_str()),
+                Expr::Typed(inner, ..) | Expr::NamedArg(_, inner, _) => expr = inner,
+                Expr::Call(name, args, _) if args.is_empty() => {
+                    let (_, body) = self.fns.get(name.as_str())?;
+                    expr = body;
+                }
+                _ => return None,
+            }
+        }
+        None
     }
 }
 
@@ -200,9 +235,12 @@ struct LaunchWalk<'a> {
     scope: &'a Scope,
     router: Option<exact_plan::SlotsId>,
     slots: &'a [exact_plan::SlotsId],
+    fns: &'a std::collections::BTreeMap<&'a str, (&'a contract_syntax::FnDecl, &'a Expr)>,
+    shapes: &'a contract_types::Shapes,
     seen: Vec<bool>,
     /// Names an arrow, a `let` or a `match` arm binds, innermost last.
     bound: Vec<String>,
+    fn_depth: usize,
 }
 
 impl LaunchWalk<'_> {
@@ -259,10 +297,27 @@ impl LaunchWalk<'_> {
                 self.expr(value)?;
                 self.within(std::slice::from_ref(name), body)
             }
-            Expr::Call(name, args, _) => match PURE.contains(&name.as_str()) {
-                true => args.iter().try_for_each(|e| self.expr(e)),
-                false => Err(format!("its request reads `{name}()`, which is not a pure function of literals and the router")),
-            },
+            Expr::Call(name, args, _) => {
+                if PURE.contains(&name.as_str())
+                    || contract_types::records::is_record_call(name.as_str(), self.shapes)
+                {
+                    args.iter().try_for_each(|e| self.expr(e))
+                } else if let Some((decl, body)) = self.fns.get(name.as_str()).copied() {
+                    if self.fn_depth >= 8 {
+                        return Err(format!(
+                            "its request calls `{name}()` past the pure helper expansion limit"
+                        ));
+                    }
+                    args.iter().try_for_each(|e| self.expr(e))?;
+                    let params: Vec<String> = decl.params.iter().map(|p| p.name.clone()).collect();
+                    self.fn_depth += 1;
+                    let walked = self.within(&params, body);
+                    self.fn_depth -= 1;
+                    walked
+                } else {
+                    Err(format!("its request reads `{name}()`, which is not a pure function of literals and the router"))
+                }
+            }
             Expr::Ident(name, _) if self.bound.contains(name) => Ok(()),
             Expr::Ident(name, _) => match self.scope.lookup(name.as_str()).map(|(at, _)| at) {
                 Some(Ref::Derive(d)) if self.seen[d as usize] => Ok(()),

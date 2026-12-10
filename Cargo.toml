@@ -247,11 +247,6 @@ oxc_parser = "=0.158.0"
 oxc_semantic = "=0.158.0"
 oxc_span = "=0.158.0"
 
-# Taffy 0.14.0 with this repository's patches, listed in
-# vendor/taffy/EXACT-PATCHES.md.
-[patch.crates-io]
-taffy = { path = "vendor/taffy" }
-
 [profile.release]
 opt-level = 3
 lto = "thin"

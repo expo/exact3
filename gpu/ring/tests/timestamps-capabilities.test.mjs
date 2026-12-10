@@ -521,7 +521,7 @@ test('join-delivery requestDevice observation regex preserves negotiated descrip
     .replace('OMITTED_PUBLICATIONS', '[]');
   const ringRaw = stripRingFixture(await readFile('gpu/ring/ring.mjs', 'utf8')).replaceAll('EXACT_GPU_TIMESTAMPS', 'false');
   const sources = {
-    './worker.mjs': `const SOUND = false, ASSETS = false, EMBED = false, BRIDGE = false, LOOKS = false;\n${workerRaw}`,
+    './worker.mjs': `const SOUND = false, ASSETS = false, EMBED = false, BRIDGE = false, LOOKS = false, OS_TEXT = false;\n${workerRaw}`,
     './ring/ring.mjs': ringRaw,
     './ring/command-reader.mjs': (await readFile('gpu/ring/command-reader.mjs', 'utf8')).replaceAll('EXACT_GPU_MIPS', 'false'),
     './ring/reply-schema.mjs': await readFile('gpu/ring/reply-schema.mjs', 'utf8'),

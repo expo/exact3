@@ -57,6 +57,8 @@ fn self_only_style_change(
         || old_s.aspect_ratio_content_box != new_s.aspect_ratio_content_box
         || old_s.grid_item != new_s.grid_item
         || old_s.columns != new_s.columns
+        || old_s.absolute_clearance != new_s.absolute_clearance
+        || old_s.inset_credit != new_s.inset_credit
         || old_s.resolved_deps != new_s.resolved_deps
     {
         return false;

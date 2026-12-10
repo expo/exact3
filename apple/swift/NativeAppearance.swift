@@ -58,7 +58,8 @@ extension SessionView {
             && acceptsPointerInput(view, n)
         #else
           let enabled =
-            interactive && !s.inert(id) && n.flags & SceneFlag.disabled == 0 && !(view is UILabel)
+            interactive && !s.inert(id) && n.flags & SceneFlag.disabled == 0
+            && !isNonInteractiveTextView(view)
         #endif
         if view.isUserInteractionEnabled != enabled { view.isUserInteractionEnabled = enabled }
       }

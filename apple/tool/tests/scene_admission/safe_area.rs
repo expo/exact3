@@ -838,7 +838,7 @@ fn viewport_delta(before: &Value, after: &Value) -> [u64; 4] {
 
 #[test]
 fn caltrain_home_scrollers_resolve_all_four_safe_area_paddings() {
-    use exact_kernel::{Dimension, Env, NodeType, StyleId};
+    use exact_kernel_style::{Dimension, Env, NodeType, StyleId};
     use exact_plan::{BindingKind, Opcode, StrId};
 
     let plan = contract::compile_path(&root().join("apps/caltrain/app.contract")).unwrap();

@@ -185,9 +185,35 @@ pub(crate) struct Facts {
     pub(crate) scroll_retention: OnceCell<bool>,
     pub(crate) indexed: OnceCell<bool>,
     pub(crate) url_prelude: OnceCell<String>,
+    /// Single-session transactional route-template splitting.
+    pub(crate) tx_split: bool,
+    /// Unified release single-session optimization predicate.
+    pub(crate) release_single_session: bool,
+    /// Build-time folded pure computed root derives.
+    pub(crate) tx_constant_derives: BTreeMap<u32, String>,
+    /// Build-time decoded local `assets/*` image pixel dimensions.
+    pub(crate) asset_dims: std::rc::Rc<BTreeMap<String, (u32, u32)>>,
 }
 
 impl Facts {
+    pub(crate) fn copy_to_selection(&self, target: &mut Self, development: bool) {
+        target.development = development;
+        target.embed_non_doc.set(self.embed_non_doc.get());
+        target.drawings = self.drawings.clone();
+        target.worlds = self.worlds.clone();
+        target.modules = self.modules.clone();
+        target.motion = self.motion.clone();
+        target.live_shadow = self.live_shadow;
+        target.viewport_bake = self.viewport_bake.clone();
+        target.route_arms = self.route_arms.clone();
+        target.authored_tab_keys = self.authored_tab_keys.clone();
+        target.cold_region = self.cold_region.clone();
+        target.tx_split = self.tx_split;
+        target.release_single_session = self.release_single_session;
+        target.tx_constant_derives = self.tx_constant_derives.clone();
+        target.asset_dims = self.asset_dims.clone();
+    }
+
     pub(crate) fn local_style_turn(&self) -> bool {
         self.live_shadow || self.live_length
     }
@@ -223,11 +249,24 @@ impl<'p> Plan<'p> {
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
         plan.facts.route_inputs.clone_from(&self.facts.route_inputs);
+        plan.facts.asset_dims.clone_from(&self.facts.asset_dims);
         #[cfg(test)]
         plan.facts
             .publication_work
             .clone_from(&self.facts.publication_work);
         plan
+    }
+
+    pub(crate) fn for_projection<'a>(source: &Plan<'a>, booted: &'a exact_plan::Plan) -> Plan<'a> {
+        let mut out = Plan::new(booted);
+        out.facts.asset_dims.clone_from(&source.facts.asset_dims);
+        out.facts.tx_split = source.facts.tx_split;
+        out.facts.release_single_session = source.facts.release_single_session;
+        out.facts
+            .tx_constant_derives
+            .clone_from(&source.facts.tx_constant_derives);
+        out.locations = source.locations;
+        out
     }
 
     pub(crate) fn select_timers<'a>(&'a self, ids: &'a [usize]) -> Plan<'a> {

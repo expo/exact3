@@ -7,7 +7,7 @@ use crate::{
     projection::props,
     routes::split::literal_value,
 };
-use exact_kernel::{NodeType, PropId};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{Code, EventKind, HandlersRow, NodesId, NodesRow};
 use std::{borrow::Cow, collections::BTreeMap};
 

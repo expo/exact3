@@ -108,7 +108,7 @@ fn authored_css_stays_css_and_markup_is_escaped() {
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
     for expected in [
         "width:50%;",
-        "padding-top:12px;",
+        "padding:12px;",
         "font-size:2rem;",
         "&lt;script&gt; &amp; hello",
         "lang=\"fr\"",

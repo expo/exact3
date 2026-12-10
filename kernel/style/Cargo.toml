@@ -17,9 +17,8 @@ exact-color = { path = "../../color" }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 exact-schema = { path = "../schema" }
-exact-svg-filter = { path = "../../svg-filter" }
 exact-svg-parse = { path = "../../svg-parse" }
-exact-textflow = { path = "../../textflow" }
+smol_str = "0.3.7"
 
 [build-dependencies]
 serde = { version = "1.0", features = ["derive"] }

@@ -164,3 +164,20 @@ pub(super) fn close_with(
         format!("{{{}}}", fields.into_iter().collect::<Vec<_>>().join(",")),
     ))
 }
+
+/// Returns any identifier from `required` that remains unresolved in a closed ES module.
+pub fn missing_session_helpers(
+    module_source: &str,
+    required: &[&str],
+) -> Result<Vec<String>, String> {
+    module(module_source, |semantic| {
+        let mut missing = Vec::new();
+        for (name, _) in semantic.scoping().root_unresolved_references() {
+            if required.contains(&name.as_str()) {
+                missing.push(name.as_str().to_owned());
+            }
+        }
+        missing.sort();
+        missing
+    })
+}

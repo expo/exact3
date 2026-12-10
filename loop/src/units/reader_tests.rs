@@ -75,7 +75,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "diag/fixtures/analyze-read-after-assign",
         ],
     ),
-    ("copied/kernel.toml#gate_subset[0]", &["vendor/taffy"]),
     ("core-engine-generated", &["apps/caltrain", "engine/cost/fixtures/rows.contract"]),
     (
         "duo-lab-publication",
@@ -126,7 +125,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "text/engine",
             "text/tables",
             "textflow",
-            "vendor/taffy",
         ],
     ),
     ("loop-core-checks", &["owners.toml"]),

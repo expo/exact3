@@ -8,7 +8,7 @@ use crate::arena::NodeArena;
 use crate::text::MonospaceMeasurer;
 
 fn columns(count: Option<u16>, width: Option<f32>, gap: f32, available: f32) -> (u32, f32) {
-    taffy::Multicol {
+    crate::taffy::Multicol {
         count,
         width,
         gap,

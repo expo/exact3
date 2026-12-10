@@ -16,7 +16,7 @@ use crate::projection::{
     nodes::{bound_value, managed_text, needs_control, reads_control, textarea},
     props,
 };
-use exact_kernel::{NodeType, PropId};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Input, Press, Submit};
 use std::{collections::BTreeSet, path::Path};
 
@@ -584,7 +584,7 @@ impl Hooks {
         }
         let mut managed = 0;
         for (site, node) in plan.view_nodes() {
-            if !crate::regions::included(plan, node.parent, node.arm) {
+            if !plan.facts.tx_split && !crate::regions::included(plan, node.parent, node.arm) {
                 continue;
             }
             let textarea = textarea(plan, &node);

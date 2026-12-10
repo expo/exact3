@@ -7,17 +7,26 @@ use alloc::collections::BTreeMap;
 const CELLS_PER_CHARGE: usize = 64;
 pub const MAX_GRID_TRACKS: usize = 4096;
 
-pub(crate) fn track_limit() -> LayoutRefusal {
-    LayoutRefusal::GridTrackLimit {
-        maximum: MAX_GRID_TRACKS,
-    }
+pub(crate) fn track_limit_for(max: usize) -> LayoutRefusal {
+    LayoutRefusal::GridTrackLimit { maximum: max }
 }
 
-fn extent_after(first: i64, end: i64, start: i64, span: i64) -> Result<i64, LayoutRefusal> {
-    let end = start.checked_add(span).ok_or_else(track_limit)?.max(end);
-    let size = end.checked_sub(first.min(start)).ok_or_else(track_limit)?;
-    if size > MAX_GRID_TRACKS as i64 {
-        return Err(track_limit());
+pub(crate) fn track_limit() -> LayoutRefusal {
+    track_limit_for(MAX_GRID_TRACKS)
+}
+
+fn extent_after(
+    first: i64,
+    end: i64,
+    start: i64,
+    span: i64,
+    max: usize,
+) -> Result<i64, LayoutRefusal> {
+    let err = || track_limit_for(max);
+    let end = start.checked_add(span).ok_or_else(err)?.max(end);
+    let size = end.checked_sub(first.min(start)).ok_or_else(err)?;
+    if size > max as i64 {
+        return Err(err());
     }
     Ok(end)
 }
@@ -151,6 +160,7 @@ pub(crate) struct Placement {
     pub items: Vec<Item>,
     pub out_of_flow: Vec<NodeKey>,
     explicit: [i64; 2],
+    max_tracks: usize,
     pub first: [i64; 2],
     pub end: [i64; 2],
     pub coverage: [Option<BTreeMap<i64, i64>>; 2],
@@ -188,15 +198,18 @@ impl Placement {
         flow: GridAutoFlow,
         children: BoxChildren,
         capacity: usize,
+        track_limit_override: Option<u32>,
     ) -> Result<Self, LayoutRefusal> {
-        if explicit.into_iter().any(|count| count > MAX_GRID_TRACKS) {
-            return Err(track_limit());
+        let max_tracks = track_limit_override.map_or(MAX_GRID_TRACKS, |n| n as usize);
+        if explicit.into_iter().any(|count| count > max_tracks) {
+            return Err(track_limit_for(max_tracks));
         }
         let minor = usize::from(flow.axis == GridFlowAxis::Column);
         Ok(Self {
             items: Vec::with_capacity(capacity),
             out_of_flow: Vec::new(),
             explicit: explicit.map(|n| n as i64),
+            max_tracks,
             first: [0; 2],
             end: explicit.map(|n| n as i64),
             coverage: Default::default(),
@@ -286,12 +299,17 @@ impl Placement {
                 let definite = axes.map(|(start, _)| start);
                 let span = axes.map(|(_, span)| span);
                 for axis in 0..2 {
-                    if span[axis] > MAX_GRID_TRACKS as i64 {
-                        return Err(track_limit());
+                    if span[axis] > self.max_tracks as i64 {
+                        return Err(track_limit_for(self.max_tracks));
                     }
                     if let Some(start) = definite[axis] {
-                        self.end[axis] =
-                            extent_after(self.first[axis], self.end[axis], start, span[axis])?;
+                        self.end[axis] = extent_after(
+                            self.first[axis],
+                            self.end[axis],
+                            start,
+                            span[axis],
+                            self.max_tracks,
+                        )?;
                         self.first[axis] = self.first[axis].min(start);
                         if axis == minor && definite[major].is_some() {
                             self.locked_first = self.locked_first.min(start);
@@ -348,6 +366,7 @@ impl Placement {
                             self.end[minor],
                             self.first[minor],
                             self.max_auto_span,
+                            self.max_tracks,
                         )?;
                         self.cursor = self.first;
                     }
@@ -358,7 +377,15 @@ impl Placement {
                 let axes = item.definite;
                 match self.group {
                     0 => {
-                        self.phase = Phase::Mark(Candidate::new(axes.map(Option::unwrap)));
+                        let placed = axes.map(Option::unwrap);
+                        if self.queue[1].is_empty() && self.queue[2].is_empty() {
+                            // No auto-placed items will ever probe occupancy, so skip
+                            // cell-by-cell occupancy bitset marking for O(1) definite placement.
+                            self.items[index].start = placed;
+                            self.phase = Phase::Placed;
+                        } else {
+                            self.phase = Phase::Mark(Candidate::new(placed));
+                        }
                         return Ok(false);
                     }
                     1 => {
@@ -419,6 +446,7 @@ impl Placement {
                         self.end[axis],
                         item.start[axis],
                         item.span[axis],
+                        self.max_tracks,
                     )?;
                     if let Some(coverage) = &mut self.coverage[axis] {
                         let start = item.start[axis];
@@ -493,6 +521,7 @@ impl Placement {
                         self.end[axis],
                         candidate.start[axis],
                         item.span[axis],
+                        self.max_tracks,
                     )?;
                 }
             }
@@ -522,6 +551,7 @@ mod tests {
             GridAutoFlow::default(),
             BoxChildren::new(NodeKey::default()),
             1,
+            None,
         )
         .unwrap();
         for column in 0..2_000 {

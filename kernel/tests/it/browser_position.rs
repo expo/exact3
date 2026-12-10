@@ -309,7 +309,7 @@ fn block_justify_items_matches_chrome() {
 /// automatic-width children are 20px wide unless explicitly stretched.
 #[test]
 fn block_justify_self_overrides_the_container_default() {
-    use taffy::{prelude::*, TaffyTree};
+    use exact_kernel::taffy::{prelude::*, TaffyTree};
     let mut tree: TaffyTree = TaffyTree::new();
     let mut children = Vec::new();
     for alignment in [None, Some(JustifySelf::END), Some(JustifySelf::STRETCH)] {
@@ -363,7 +363,7 @@ fn block_justify_self_overrides_the_container_default() {
 /// including its own overflow safety, on a block's absolute child.
 #[test]
 fn absolute_block_justify_self_overrides_the_container_default() {
-    use taffy::{prelude::*, Direction, TaffyTree};
+    use exact_kernel::taffy::{prelude::*, Direction, TaffyTree};
     for (alignment, ltr, rtl) in [
         (None, [40.0, -10.0], [40.0, -10.0]),
         (Some(JustifySelf::START), [0.0, 0.0], [80.0, -20.0]),

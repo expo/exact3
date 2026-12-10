@@ -29,6 +29,15 @@ pub use exact_route::{
 #[allow(unused_imports)]
 use no_std_prelude::*;
 
+/// Admit a document load or restore from outside the app on the web.
+/// A fragment belongs to the browser and is not passed here; supply the path and query.
+pub fn web_entry_url(plan: &Plan, raw: &str) -> Result<String, exact_location::Refusal> {
+    let filtered = exact_location::web_entry_query(raw, |name| {
+        plan.query_params.iter().any(|q| plan.str(q.name) == name)
+    })?;
+    canonical_url(plan, Some(&filtered))
+}
+
 /// Canonicalize a route URL against the plan's declared router table.
 /// `None` validates the plan's table at construction; `Some` opens a URL.
 pub fn canonical_url(plan: &Plan, raw: Option<&str>) -> Result<String, exact_location::Refusal> {

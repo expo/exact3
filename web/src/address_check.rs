@@ -2,7 +2,7 @@
 use crate::{diagnostic, plan::Plan, projection::props, provenance, visit_writes};
 use exact_data_seam::fetch_template::{self, Part};
 use exact_diag::{Diagnostic, Range};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{Stdlib, StrId};
 use std::{
     collections::{BTreeMap, BTreeSet},

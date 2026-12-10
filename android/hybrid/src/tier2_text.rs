@@ -217,3 +217,88 @@ pub(crate) fn encode_glyph_lines_tail(
         buf.extend_from_slice(&id.to_le_bytes());
     }
 }
+
+impl crate::Session {
+    /// Boot a compiled plan with an explicit Tier-2 Android shaper bridge (`LLP 1186` Q6).
+    pub fn boot_tier2_with_bridge<M: crate::AndroidMeasure, B: AndroidShaperBridge + 'static>(
+        plan: &[u8],
+        session_id: u64,
+        viewport: crate::Viewport,
+        insets: crate::SafeAreaInsets,
+        measure: M,
+        bridge: B,
+    ) -> Result<Self, String> {
+        Self::boot_tier2_with_bridge_and_kept(
+            plan, session_id, viewport, insets, measure, bridge, None,
+        )
+    }
+
+    /// Boot a compiled plan with an explicit Tier-2 Android shaper bridge and optional persisted
+    /// `EXKP` kept-answers image (`LLP 1186` Q6, `LLP 1240.002` D4).
+    pub fn boot_tier2_with_bridge_and_kept<
+        M: crate::AndroidMeasure,
+        B: AndroidShaperBridge + 'static,
+    >(
+        plan: &[u8],
+        session_id: u64,
+        viewport: crate::Viewport,
+        insets: crate::SafeAreaInsets,
+        measure: M,
+        bridge: B,
+        kept: Option<&[u8]>,
+    ) -> Result<Self, String> {
+        let mut engine = crate::core_engine::boot(
+            plan,
+            session_id,
+            Box::new(crate::CachedMeasure::new(measure)),
+            viewport,
+        )?;
+        install_with_bridge(&mut engine, bridge);
+        Self::finish_boot(engine, viewport, insets, kept)
+    }
+
+    /// Boot a compiled plan installing the live JNI `Tier2Shaper` bridge on Android.
+    #[cfg(target_os = "android")]
+    pub(crate) unsafe fn boot_tier2_jni<M: crate::AndroidMeasure>(
+        plan: &[u8],
+        session_id: u64,
+        viewport: crate::Viewport,
+        insets: crate::SafeAreaInsets,
+        measure: M,
+        vm: *const *const *const std::ffi::c_void,
+        env: *const *const *const std::ffi::c_void,
+    ) -> Result<Self, String> {
+        Self::boot_tier2_jni_with_kept(plan, session_id, viewport, insets, measure, None, vm, env)
+    }
+
+    /// Boot a compiled plan with optional persisted `EXKP` kept-answers, installing the live
+    /// JNI `Tier2Shaper` bridge on Android before opening `/` (`LLP 1240.002` D4).
+    #[cfg(target_os = "android")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn boot_tier2_jni_with_kept<M: crate::AndroidMeasure>(
+        plan: &[u8],
+        session_id: u64,
+        viewport: crate::Viewport,
+        insets: crate::SafeAreaInsets,
+        measure: M,
+        kept: Option<&[u8]>,
+        vm: *const *const *const std::ffi::c_void,
+        env: *const *const *const std::ffi::c_void,
+    ) -> Result<Self, String> {
+        let mut engine = crate::core_engine::boot(
+            plan,
+            session_id,
+            Box::new(crate::CachedMeasure::new(measure)),
+            viewport,
+        )?;
+        if !install_jni(&mut engine, vm, env) {
+            return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
+        }
+        Self::finish_boot(engine, viewport, insets, kept)
+    }
+
+    /// Invalidate Tier-2 Android shaping caches and bump `EnvRevision`.
+    pub fn invalidate_tier2_env(&mut self) -> u64 {
+        invalidate_env(&mut self.engine)
+    }
+}

@@ -13,7 +13,7 @@ pub(super) fn place(
     arena: &mut NodeArena,
     measurer: &mut dyn TextMeasurer,
     root: u32,
-    (slot, frame, l, moved): (u32, Frame, &taffy::tree::Layout, bool),
+    (slot, frame, l, moved): (u32, Frame, &crate::taffy::tree::Layout, bool),
     images: &mut Vec<u32>,
     receipt: (&mut Vec<NodeKey>, &mut Vec<NodeKey>),
 ) {

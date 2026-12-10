@@ -7,7 +7,7 @@
 //! written (`forma_contract::plan`).
 
 use contract_syntax::{Attr, Expr, Node, UnOp};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 /// One `set-row` at an attribute's place.
 #[derive(Debug, Clone)]

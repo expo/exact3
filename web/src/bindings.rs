@@ -14,7 +14,7 @@ pub(crate) mod styles;
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
     use crate::projection::styles::{disposition, Disposition, Printer};
     binding.kind == exact_plan::BindingKind::Style
-        && exact_kernel::StyleId::from_bit(binding.id.into())
+        && exact_kernel_style::StyleId::from_bit(binding.id.into())
             .is_some_and(|id| disposition(id) == Disposition::Print(Printer::Length))
 }
 
@@ -146,7 +146,7 @@ pub(crate) fn containing_node(
 }
 
 pub(crate) fn reachable_length(plan: &Plan) -> bool {
-    use exact_kernel::NodeType;
+    use exact_kernel_style::NodeType;
     plan.nodes.iter().any(|node| {
         node.bindings
             .iter()
@@ -330,10 +330,10 @@ fn skipped_runtime_binding(plan: &Plan, binding: &exact_plan::BindingsRow) -> bo
     crate::projection::props::hatch(binding)
         || (binding.kind == exact_plan::BindingKind::Style
             && matches!(
-                exact_kernel::StyleId::from_bit(u32::from(binding.id)),
+                exact_kernel_style::StyleId::from_bit(u32::from(binding.id)),
                 Some(
-                    exact_kernel::StyleId::ContentVisibility
-                        | exact_kernel::StyleId::ContainIntrinsicHeight
+                    exact_kernel_style::StyleId::ContentVisibility
+                        | exact_kernel_style::StyleId::ContainIntrinsicHeight
                 )
             )
             && !is_dynamic(plan, binding.expr))
@@ -368,6 +368,9 @@ pub(crate) fn value(
         value
     };
     if !plan.facts.binding_graph.get() {
+        return Ok(value);
+    }
+    if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(value);
     }
     let inputs = crate::derive::inputs(plan, code, scope)?;
@@ -587,7 +590,7 @@ fn codes_where(
         navigation |= node.bindings.iter().any(|b| {
             let b = plan.binding(b);
             b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel::PropId::NavigationKey as u16
+                && b.id == exact_kernel_style::PropId::NavigationKey as u16
         });
         let (child, nav) = codes_where(plan, Some(NodesId(id as u32)), arm, selected, visited_defs);
         all.extend(child);
@@ -646,16 +649,12 @@ pub(crate) fn keep(
     }
 }
 
-pub(crate) fn row(
+pub(crate) fn row_plan(
     plan: &Plan,
     id: usize,
     scope: &Scope,
-    row: String,
-    census: &mut crate::census::Census,
-) -> Result<String, String> {
-    if !plan.facts.binding_graph.get() {
-        return Ok(row);
-    }
+    development: bool,
+) -> Result<crate::binding_elide::RowPlan, String> {
     let node = plan.node(NodesId(id as u32));
     let (mut all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
     all.extend(node_inputs(plan, NodesId(id as u32)));
@@ -680,7 +679,7 @@ pub(crate) fn row(
             || node.bindings.iter().any(|b| {
                 let b = plan.binding(b);
                 b.kind == exact_plan::BindingKind::Prop
-                    && b.id == exact_kernel::PropId::NavigationKey as u16
+                    && b.id == exact_kernel_style::PropId::NavigationKey as u16
             }))
     {
         let visibility = (!navigation)
@@ -693,25 +692,13 @@ pub(crate) fn row(
         };
         deps.push(visibility);
     }
-    let id = format!("'n{id}'");
-    if fast.is_empty() {
-        let body = if scope.flat { row } else { format!("({row})") };
-        return Ok(keep(plan, scope, &id, deps, &body, census));
-    }
-    let slots = fast
-        .iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let deps = crate::shapes::inputs(plan, scope, deps);
-    Ok(if scope.flat {
-        let version = census.view_functions.read(plan, scope, &deps);
-        let compute = census.view_functions.callback(plan, scope, &row);
-        let env = crate::shapes::capture(plan, scope);
-        format!("leaf({id},k,{version},{compute},[{slots}]{env})")
-    } else {
-        format!("leaf({id},k,()=>{deps},()=>({row}),[{slots}])")
-    })
+    Ok(crate::binding_elide::RowPlan::new(
+        plan,
+        scope,
+        deps,
+        fast,
+        development,
+    ))
 }
 
 fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Option<String> {
@@ -1484,9 +1471,8 @@ fn viewport_members(source: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
-#[path = "binding_members_tests.rs"]
-mod membership_tests;
-
-#[cfg(test)]
 #[path = "binding_length_tests.rs"]
 mod length_tests;
+#[cfg(test)]
+#[path = "binding_members_tests.rs"]
+mod membership_tests;

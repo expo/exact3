@@ -508,6 +508,7 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }\n");
             out.push_str("  @inline(__always) func glyphTextFace(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) {}\n");
+            out.push_str("  @inline(__always) func resetRecycledGlyphText(_ view: UIView) {}\n");
             out.push_str("  @inline(__always) func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) {}\n");
             out.push_str("  @inline(__always) func bringTier2OverlayToFront() {}\n");
         }

@@ -143,11 +143,12 @@ impl HybridTools for LiveTools<'_> {
         assets: Option<(&str, &[u8])>,
     ) -> Result<()> {
         let path = self.extract(entry_name, bytes)?;
-        if matches!(world, "plant-life" | "vector-swarm") {
-            let pkg = if world == "plant-life" {
-                "exact-game-plant-life"
-            } else {
-                "exact-game-vector-swarm"
+        if matches!(world, "plant-life" | "vector-swarm" | "chronobounce") {
+            let pkg = match world {
+                "plant-life" => "exact-game-plant-life",
+                "vector-swarm" => "exact-game-vector-swarm",
+                "chronobounce" => "chronobounce",
+                _ => unreachable!(),
             };
             let assets_path = match assets {
                 Some((aname, abytes)) => Some(self.extract(aname, abytes)?),

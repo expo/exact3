@@ -2,7 +2,7 @@
 //! neutral column and leaves adjacency and paint to the browser.
 
 use crate::plan::Plan;
-use exact_kernel::{
+use exact_kernel_style::{
     generated::MetricValue,
     style::{
         metrics::{self, Column},
@@ -290,7 +290,7 @@ fn fixed_length(plan: &Plan, node: &exact_plan::NodesRow, id: StyleId) -> Option
         }
         styles
     } else {
-        let mut styles = exact_kernel::StyleProps::default();
+        let mut styles = exact_kernel_style::StyleProps::default();
         exact_plan_kernel_helpers::bridge::set_binding_style(&mut styles, &binding, &value, plan)
             .ok()?;
         styles
@@ -343,7 +343,7 @@ fn separator_color() -> String {
     let ColorValue::LightDark(light, dark) = roles::role_pair(role, roles::Column::Neutral) else {
         unreachable!("the separator has ink in both schemes");
     };
-    let ink = |color: exact_kernel::Color| {
+    let ink = |color: exact_kernel_style::Color| {
         let alpha = (color.0 & 255) as f64 * 100.0 / 255.0;
         format!("color-mix(in srgb,CanvasText {alpha:.3}%,transparent)")
     };

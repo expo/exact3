@@ -552,14 +552,40 @@ impl DevStyleSnapshot {
         self.kernel
     }
 
+    fn head_node(&self, id: ViewId) -> Option<exact_plan_kernel_helpers::head::HeadNode<'_>> {
+        let node = self.kernel.node(id)?;
+        let arena = self.kernel.arena();
+        let slot = arena.key_of(id)?.index;
+        let kids: Vec<ViewId> = arena
+            .children(slot)
+            .iter()
+            .map(|&child| arena.local_id(child))
+            .collect();
+        Some((
+            node.node_type,
+            node.props,
+            exact_plan_kernel_helpers::head::Children::owned(kids),
+        ))
+    }
+
     /// Active document `<head>` fields (skipping inactive navigation routes).
     pub fn head(&self) -> exact_plan_kernel_helpers::head::Head {
-        exact_plan_kernel_helpers::head::head_of_kernel(&self.kernel, self.kernel.roots())
+        exact_plan_kernel_helpers::head::head_of(self.kernel.roots(), |id| self.head_node(id))
     }
 
     /// Whether `view` lies under a route unselected by its navigation root.
     pub fn inactive(&self, view: ViewId) -> bool {
-        exact_plan_kernel_helpers::head::inactive(&self.kernel, view)
+        use exact_kernel::BlockAxis;
+        exact_plan_kernel_helpers::head::inactive_of(
+            view,
+            |id| self.head_node(id),
+            |id| self.kernel.node(id).and_then(|n| n.parent),
+            |id| {
+                self.kernel
+                    .host_block(id)
+                    .map(|b| matches!((b.width, b.height), (BlockAxis::Is(_), BlockAxis::Is(_))))
+            },
+        )
     }
 
     /// Authored plan `NodesId` for a snapshot `ViewId`.
@@ -983,7 +1009,7 @@ where
         let mut builder = Builder::new(&authored_arc, &index, &eval);
         builder.build_roots();
 
-        let mut kernel = Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
+        let mut kernel = Kernel::on_demand(Box::new(exact_kernel::MonospaceMeasurer::default()));
         if !builder.ops.is_empty() {
             let root = builder.roots.first().copied().unwrap_or(1);
             kernel
@@ -1167,7 +1193,7 @@ pub fn project_static_snapshot_indexed(
     }
     let mut builder = Builder::new(plan, index, &eval);
     builder.build_roots();
-    let mut kernel = Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
+    let mut kernel = Kernel::on_demand(Box::new(exact_kernel::MonospaceMeasurer::default()));
     if !builder.ops.is_empty() {
         let root = builder.roots.first().copied().unwrap_or(1);
         kernel

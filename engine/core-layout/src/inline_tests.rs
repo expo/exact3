@@ -829,3 +829,102 @@ fn tier2_line_clamp_clamps_glyph_lines_with_ellipsis_and_rolls_back() {
         '…' as u16
     );
 }
+
+#[test]
+fn tier2_single_line_nowrap_hidden_ellipsis_truncates_only_when_overflowing() {
+    use exact_core::{
+        style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleSite, StyleValue},
+        CoreSession,
+    };
+
+    let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(driver_all_with_inline(shaper)));
+
+    let base_rules = [
+        StyleRule {
+            selector: Default::default(),
+            specificity: 0,
+            order: 0,
+            property: StylePropId::FONT_SIZE,
+            operand: StyleOperand::Value(StyleValue::Length(17 * 64)),
+        },
+        StyleRule {
+            selector: Default::default(),
+            specificity: 0,
+            order: 1,
+            property: StylePropId::WHITE_SPACE,
+            operand: StyleOperand::Value(StyleValue::Keyword(2)), // nowrap
+        },
+        StyleRule {
+            selector: Default::default(),
+            specificity: 0,
+            order: 2,
+            property: StylePropId::OVERFLOW_X,
+            operand: StyleOperand::Value(StyleValue::Keyword(1)), // hidden
+        },
+        StyleRule {
+            selector: Default::default(),
+            specificity: 0,
+            order: 3,
+            property: StylePropId::TEXT_OVERFLOW,
+            operand: StyleOperand::Value(StyleValue::Keyword(1)), // ellipsis
+        },
+    ];
+    let ellipsis_site = StyleSite::new(StyleIr::compile(&base_rules).unwrap());
+    let plain_site = StyleSite::new(StyleIr::compile(&base_rules[..1]).unwrap());
+
+    let space = Constraints::new(140 * 64, 200 * 64);
+    let (long_slot, short_slot) = session
+        .turn(|turn| {
+            let root =
+                turn.layout_node("", None, LayoutKind::Container, space, plain_site.clone())?;
+            let long_title = turn.layout_node(
+                "Outerwear & Cold Weather Essentials Collection",
+                Some(root),
+                LayoutKind::Text,
+                Constraints::default(),
+                ellipsis_site.clone(),
+            )?;
+            let short_title = turn.layout_node(
+                "Coats",
+                Some(root),
+                LayoutKind::Text,
+                Constraints::default(),
+                ellipsis_site.clone(),
+            )?;
+            Ok((long_title, short_title))
+        })
+        .unwrap();
+
+    let long_doc = exact_scene::exgl::decode_base64(&session.glyph_lines(long_slot).unwrap())
+        .expect("valid EXGL v3 for long nowrap title");
+    assert_eq!(long_doc.lines.len(), 1, "nowrap stays on one line");
+    assert!(
+        long_doc.lines[0].used <= 140.0 + 1e-2,
+        "trimmed line used ({}) must fit within 140pt box",
+        long_doc.lines[0].used
+    );
+    let last_long = long_doc.lines[0]
+        .runs
+        .last()
+        .and_then(|r| r.glyphs.last())
+        .expect("overflowing nowrap title emits glyphs");
+    assert_eq!(
+        last_long.gid, '…' as u16,
+        "overflowing nowrap+hidden+ellipsis title must append ellipsis"
+    );
+
+    let short_doc = exact_scene::exgl::decode_base64(&session.glyph_lines(short_slot).unwrap())
+        .expect("valid EXGL v3 for short nowrap title");
+    assert_eq!(short_doc.lines.len(), 1);
+    let last_short = short_doc.lines[0]
+        .runs
+        .last()
+        .and_then(|r| r.glyphs.last())
+        .expect("short title emits glyphs");
+    assert_ne!(
+        last_short.gid, '…' as u16,
+        "non-overflowing nowrap+hidden+ellipsis title must not append ellipsis"
+    );
+}

@@ -2,10 +2,19 @@
 //! kernel scene resolution and shape geometry.
 
 pub use exact_kernel_style::svg::{
-    filter, length, parse_d, parse_d_motion, parse_d_whole, parse_points, path, transform, Affine,
+    length, parse_d, parse_d_motion, parse_d_whole, parse_points, path, transform, Affine,
     DashArray, Length, MarkerRef, Paint, PaintFallback, PaintOrder, Path, Seg, TransformList,
     TransformOrigin, Viewport,
 };
+
+/// SVG filter values and resolved filter chains (`exact-svg-filter`).
+pub mod filter {
+    pub use exact_kernel_style::svg::filter::*;
+    pub use exact_svg_filter::{
+        CompositeOp, Convolve, Filter, Input, Light, Lighting, Op, Primitive, Transfer,
+        BLEND_MODES, MAX_PRIMITIVES,
+    };
+}
 
 use crate::generated::NodeType;
 

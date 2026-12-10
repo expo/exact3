@@ -1,6 +1,6 @@
 //! Build-time selection of the optional browser tab focus helper (LLP 1172.011 E6).
 use crate::{expr, plan::Plan, projection::props};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -125,4 +125,21 @@ pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, authored: bool) {
         html.extend_from_slice(b"})();");
     }
     html.extend_from_slice(b"</script>");
+}
+
+/// Emits an idempotent tab keyboard handler for lazy sibling route templates.
+pub(crate) fn idempotent_inline_install(authored: bool) -> String {
+    let mut out =
+        String::from("if(!r._exactTabs){r._exactTabs=1;document.addEventListener(\"keydown\",e=>{");
+    for line in include_str!("tab-key-input.js").lines() {
+        out.push_str(line.trim());
+    }
+    if authored {
+        out.push_str("if(p.hasAttribute('data-exact-key'))return;");
+    }
+    for line in include_str!("tab-keys.js").lines() {
+        out.push_str(line.trim());
+    }
+    out.push_str("});}");
+    out
 }

@@ -504,7 +504,7 @@ pub fn library(app: &AppParams, design: Option<&exact_forma::Design>) -> Value {
         // A base name the design leaves unset, or an expression over base
         // names: the base names it reads.
         let bases = || {
-            exact_kernel::style::scale::named_in(value)
+            exact_kernel_style::style::scale::named_in(value)
                 .into_iter()
                 .map(str::to_string)
                 .collect()

@@ -73,7 +73,7 @@ component ProductScreen(detail: ProductDetail, busy: bool, add: action(string), 
           column(padding-top=20, padding-left=16, padding-right=16, gap=6) {
             text(
               detail.title, role="heading", aria-level=1, font-size=22, line-height="28px",
-              font-weight=700, testId="product-title"
+              font-weight=700, text-wrap="balance", testId="product-title"
             )
             row(gap=6, align-items="baseline") {
               text(

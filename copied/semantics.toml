@@ -39,7 +39,7 @@ rust = [
   "forma/**", "grants/**", "host/svg-file/**", "js/value/**", "kernel/**",
   "motion/**", "num/**", "plan/**", "route/**", "svg-filter/**",
   "textflow/**", "fs/**", "secrets/**",
-  "js/api/**", "js/prelude/**", "vendor/taffy/**",
+  "js/api/**", "js/prelude/**",
   "packages/**", "package.json", "bun.lock", "apps/caltrain/**",
 ]
 extraction = [

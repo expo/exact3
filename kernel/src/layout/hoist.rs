@@ -2,7 +2,7 @@
 //! its parent's (LLP 1074 T1).
 use super::{LayoutTree, MeasureContext};
 use crate::id::IdMap;
-use taffy::{NodeId, TaffyTree};
+use crate::taffy::{NodeId, TaffyTree};
 
 impl LayoutTree {
     // @ref LLP 1074 T1 — an absolutely positioned box's containing block is its
@@ -18,7 +18,7 @@ impl LayoutTree {
         let is_static = |taffy: &TaffyTree<MeasureContext>, node| {
             taffy
                 .style(node)
-                .is_ok_and(|s| s.position == taffy::Position::Static)
+                .is_ok_and(|s| s.position == crate::taffy::Position::Static)
         };
         let mut owners: IdMap<NodeId, Vec<NodeId>> = IdMap::default();
         let mut absolutes: Vec<NodeId> = self.absolutes.iter().copied().collect();

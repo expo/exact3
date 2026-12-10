@@ -18,7 +18,6 @@ exact-core-route = { path = "../../../engine/core-route" }
 exact-engine-api = { path = "../../../engine/api", features = ["kernel"] }
 contract = { path = "../../../contract/cli" }
 exact-static-web = { path = "../.." }
-exact-engine-host = { path = "../../../engine/host" }
 exact-op = { path = "../../../cli/op" }
 exact-location = { path = "../../../location" }
 exact-kernel = { path = "../../../kernel" }

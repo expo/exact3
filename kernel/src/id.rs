@@ -135,10 +135,10 @@ impl BoxInset {
     pub(crate) fn of(
         arena: &crate::arena::NodeArena,
         slot: u32,
-        l: taffy::tree::Layout,
+        l: crate::taffy::tree::Layout,
         text_item: Option<Frame>,
     ) -> BoxInset {
-        let ltrb = |r: taffy::geometry::Rect<f32>| [r.left, r.top, r.right, r.bottom];
+        let ltrb = |r: crate::taffy::geometry::Rect<f32>| [r.left, r.top, r.right, r.bottom];
         let [top, right, bottom, left] = crate::kernel::cover_padding(arena, slot);
         let cover = [left, top, right, bottom];
         let engine = ltrb(l.padding);

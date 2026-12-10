@@ -259,7 +259,7 @@ fn restore_rows(
 
 pub fn admission(plan: &exact_plan::Plan, raw: &str) -> Value {
     let address = raw.split_once('#').map_or(raw, |(address, _)| address);
-    match exact_engine_host::web_entry_url(plan, address) {
+    match exact_core_route::web_entry_url(plan, address) {
         Ok(url) => json!({"status":200,"url":url}),
         Err(r) => {
             json!({"status":if r.reason == exact_location::Reason::UnknownRoute {404}else{400},
@@ -759,7 +759,7 @@ impl Trace {
                     .act_by_name(if op == "refresh" { "refreshItem" } else { op }, &[])?;
             }
             "push" | "replace" | "go" | "open" => {
-                if let Ok(url) = exact_engine_host::canonical_url(&self.plan, Some(raw)) {
+                if let Ok(url) = exact_core_route::canonical_url(&self.plan, Some(raw)) {
                     if op == "push" {
                         if !self.push(&url, notes)? {
                             return Err(format!("fixture has no push control for {url}"));

@@ -7,10 +7,13 @@
 pub mod overlay;
 pub mod sim;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use overlay::{
-    blur_selection, cull_selection, drone_vertex_layout, glyph_selection, mesh_selection,
-    painter_layout, painter_selection, OverlayShaderKeys, OverlayTelemetry, SwarmOverlay,
-    DRONE_INDEX_COUNT,
+    blur_selection, cull_selection, glyph_selection, mesh_selection, painter_selection,
+    OverlayShaderKeys,
+};
+pub use overlay::{
+    drone_vertex_layout, painter_layout, OverlayTelemetry, SwarmOverlay, DRONE_INDEX_COUNT,
 };
 #[cfg(not(exact_baked_shaders))]
 pub use overlay::{CULL_SWARM_WGSL, SWARM_MESH_WGSL};
@@ -19,12 +22,20 @@ pub use sim::{
     VectorSwarm, ARENA_RADIUS, HZ, IDENTITY, MAX_DRONES, SAY_TOPIC, SEED,
 };
 
-use exact_game_core::{data, Sim};
+#[cfg(not(target_arch = "wasm32"))]
+use exact_game_core::data;
+use exact_game_core::Sim;
+#[cfg(not(target_arch = "wasm32"))]
 use exact_game_host::Refusal;
+#[cfg(not(target_arch = "wasm32"))]
 use exact_game_hosted::HostedWorld;
+#[cfg(not(target_arch = "wasm32"))]
 use exact_game_session::{Origin as SessionOrigin, Renderer, Session};
+#[cfg(not(target_arch = "wasm32"))]
 use exact_gpu_device::Capabilities;
+#[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
+#[cfg(not(target_arch = "wasm32"))]
 use std::rc::Rc;
 
 /// Format the plain-value Contract HUD JSON record read by `exactSurface("world")`.

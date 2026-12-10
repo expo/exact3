@@ -957,7 +957,8 @@ pub(crate) fn expression_scoped(
         } else {
             "loading:'lazy',"
         };
-        out = format!("{loading}decoding:'async',{out}");
+        let dims = crate::img_dims::js_attrs(plan, site, tag);
+        out = format!("{loading}decoding:'async',{dims}{out}");
     }
     if id == PropId::AccessibilityLabel && tag == "img" {
         out = out.replacen("'aria-label':", "alt:", 1);
@@ -1205,10 +1206,13 @@ pub(crate) fn attribute_at(
         }
     }
     if id == PropId::ImageSource {
-        if !has_prop(plan, site, PropId::Loading) {
-            out.push_str(" loading=\"lazy\"");
-        }
-        out.push_str(" decoding=\"async\"");
+        let loading = if has_prop(plan, site, PropId::Loading) {
+            ""
+        } else {
+            " loading=\"lazy\""
+        };
+        let dims = crate::img_dims::html_attrs(plan, site, tag);
+        out = format!("{loading} decoding=\"async\"{dims}{out}");
     }
     if id == PropId::AccessibilityLabel && tag == "img" {
         out = out.replacen(" aria-label=", " alt=", 1);

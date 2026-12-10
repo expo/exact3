@@ -18,6 +18,7 @@
 use crate::arena::NodeArena;
 use crate::id::{Frame, IdMap};
 use crate::{AlignContent, Dimension, Display, Env, NodeKey, NodeType, PositionType, WrapFlow};
+use exact_kernel_style::shape::{BasicShape, ShapeLength, ShapeOutside, ShapeRadius};
 use exact_textflow::{meets, FlowShape};
 use std::collections::HashMap;
 
@@ -326,11 +327,109 @@ pub(crate) fn targets(
 
 fn resolved_shape(arena: &NodeArena, slot: u32, frame: Frame) -> FlowShape {
     let s = arena.style(slot);
-    s.rare
-        .shape_outside
-        .resolve(frame.width, frame.height)
+    resolve_shape_outside(&s.rare.shape_outside, frame.width, frame.height)
         .grow(s.shape_margin)
         .translate(frame.x, frame.y)
+}
+
+fn finite_f32(value: f64) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(-(f32::MAX as f64), f32::MAX as f64) as f32
+    }
+}
+
+fn shape_dimension(n: f32) -> f32 {
+    if n.is_finite() {
+        n.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+fn resolve_length(length: ShapeLength, extent: f32) -> f32 {
+    match length {
+        ShapeLength::Px(n) => n,
+        ShapeLength::Percent(n) => finite_f32(n as f64 * extent as f64 / 100.0),
+    }
+}
+
+fn resolve_radius_axis(radius: ShapeRadius, center: f32, extent: f32) -> f32 {
+    let a = center.abs();
+    let b = finite_f32(extent as f64 - center as f64).abs();
+    match radius {
+        ShapeRadius::Length(n) => resolve_length(n, extent),
+        ShapeRadius::Closest => a.min(b),
+        ShapeRadius::Farthest => a.max(b),
+    }
+}
+
+fn resolve_shape_outside(shape: &ShapeOutside, width: f32, height: f32) -> FlowShape {
+    let w = shape_dimension(width);
+    let h = shape_dimension(height);
+    let rect = |x, y, width, height, radius| FlowShape::RoundRect {
+        x,
+        y,
+        width,
+        height,
+        radius,
+    };
+    match shape.shape() {
+        BasicShape::None => rect(0.0, 0.0, w, h, 0.0),
+        BasicShape::Circle { radius, position } => {
+            let cx = resolve_length(position[0], w);
+            let cy = resolve_length(position[1], h);
+            let r = match *radius {
+                ShapeRadius::Length(n) => {
+                    resolve_length(n, finite_f32((w as f64).hypot(h as f64) / 2.0_f64.sqrt()))
+                }
+                ShapeRadius::Closest => {
+                    resolve_radius_axis(*radius, cx, w).min(resolve_radius_axis(*radius, cy, h))
+                }
+                ShapeRadius::Farthest => {
+                    resolve_radius_axis(*radius, cx, w).max(resolve_radius_axis(*radius, cy, h))
+                }
+            };
+            FlowShape::Circle { cx, cy, r }
+        }
+        BasicShape::Ellipse { radii, position } => {
+            let cx = resolve_length(position[0], w);
+            let cy = resolve_length(position[1], h);
+            FlowShape::Ellipse {
+                cx,
+                cy,
+                rx: resolve_radius_axis(radii[0], cx, w),
+                ry: resolve_radius_axis(radii[1], cy, h),
+            }
+        }
+        BasicShape::Inset { edges, radius } => {
+            let top = resolve_length(edges[0], h);
+            let right = resolve_length(edges[1], w);
+            let bottom = resolve_length(edges[2], h);
+            let left = resolve_length(edges[3], w);
+            let iw = finite_f32(w as f64 - left as f64 - right as f64).max(0.0);
+            let ih = finite_f32(h as f64 - top as f64 - bottom as f64).max(0.0);
+            rect(
+                left,
+                top,
+                iw,
+                ih,
+                resolve_length(*radius, w.min(h)).min(iw.min(ih) / 2.0),
+            )
+        }
+        BasicShape::Polygon { points, evenodd } => {
+            let resolved = points
+                .iter()
+                .map(|(x, y)| (resolve_length(*x, w), resolve_length(*y, h)))
+                .collect();
+            if *evenodd {
+                FlowShape::EvenOddPolygon(resolved)
+            } else {
+                FlowShape::Polygon(resolved)
+            }
+        }
+    }
 }
 
 fn region_shell_exclusion(arena: &NodeArena, owner: u32, slot: u32) -> bool {

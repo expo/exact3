@@ -202,16 +202,16 @@ impl Kernel {
 /// gutter below its padding box, as a horizontal scrollbar's is, so its
 /// children keep their start and its scroll extent ends where the
 /// platform's own inset begins.
-pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
+pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut crate::taffy::style::Style) {
     // A popover is the host's to lift, out of flow, open or closed (`style::top_layer`).
     crate::style::top_layer::apply(arena, slot, s);
     let style = arena.effective_style(slot);
     match arena.cover(slot) {
-        Some(HostCover::Whole) => s.display = taffy::style::Display::None,
+        Some(HostCover::Whole) => s.display = crate::taffy::style::Display::None,
         Some(HostCover::Edges(_)) => {
             let cleared = applied_padding(arena, slot);
             let [top, right, bottom, left] = added_padding(arena, slot);
-            s.rare.absolute_clearance = taffy::geometry::Rect {
+            s.rare.absolute_clearance = crate::taffy::geometry::Rect {
                 top,
                 right,
                 bottom,
@@ -230,7 +230,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
                     false => spaced.floor_lp(&env, clearance),
                 }
             };
-            s.padding = taffy::geometry::Rect {
+            s.padding = crate::taffy::geometry::Rect {
                 top: pad(&style.padding_top, down, Edge::Top),
                 right: pad(&style.padding_right, across, Edge::Right),
                 bottom: pad(&style.padding_bottom, down, Edge::Bottom),
@@ -243,8 +243,8 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
             // only on a `Scroll` axis. A definite size, flex basis or aspect
             // ratio leaves the gutter out; a size taken from content counts
             // it, as a scrollbar's.
-            if s.overflow.x == taffy::style::Overflow::Hidden {
-                s.overflow.x = taffy::style::Overflow::Scroll;
+            if s.overflow.x == crate::taffy::style::Overflow::Hidden {
+                s.overflow.x = crate::taffy::style::Overflow::Scroll;
             }
             lay_gutter(s, [0.0, top + bottom]);
         }
@@ -254,7 +254,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
     // The solver sizes and places absolute descendants inside the cleared
     // containing block (LLP 1123 D3). Mark matching inset references so they
     // clear the same edge once, after percentages and calculations resolve.
-    if s.position == taffy::style::Position::Absolute {
+    if s.position == crate::taffy::style::Position::Absolute {
         let env = crate::kernel::owner::env_for(arena, slot, &style);
         for ((_, authored), edge) in arena.inset_rows(slot, &style).into_iter().zip(Edge::ALL) {
             if credited(authored, edge, &env) {
@@ -455,7 +455,7 @@ pub(crate) fn inset(arena: &NodeArena, slot: u32) -> bool {
 }
 
 /// `s` as authored, without the platform's inset (`apply`).
-pub(crate) fn without_inset(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
+pub(crate) fn without_inset(arena: &NodeArena, slot: u32, s: &mut crate::taffy::style::Style) {
     if inset(arena, slot) {
         s.scrollbar_width = 0.0;
     }
@@ -465,13 +465,13 @@ pub(crate) fn without_inset(arena: &NodeArena, slot: u32, s: &mut taffy::style::
 /// 2.1 §11.1.1). Taffy reserves one width, the larger of `right` and
 /// `bottom`, on each `Scroll` axis, and `Hidden` keeps the same scroll
 /// container without reserving that axis's gutter.
-fn lay_gutter(s: &mut taffy::style::Style, [right, bottom]: [f32; 2]) {
+fn lay_gutter(s: &mut crate::taffy::style::Style, [right, bottom]: [f32; 2]) {
     s.scrollbar_width = right.max(bottom);
-    if right == 0.0 && s.overflow.y == taffy::style::Overflow::Scroll {
-        s.overflow.y = taffy::style::Overflow::Hidden;
+    if right == 0.0 && s.overflow.y == crate::taffy::style::Overflow::Scroll {
+        s.overflow.y = crate::taffy::style::Overflow::Hidden;
     }
-    if bottom == 0.0 && s.overflow.x == taffy::style::Overflow::Scroll {
-        s.overflow.x = taffy::style::Overflow::Hidden;
+    if bottom == 0.0 && s.overflow.x == crate::taffy::style::Overflow::Scroll {
+        s.overflow.x = crate::taffy::style::Overflow::Hidden;
     }
 }
 

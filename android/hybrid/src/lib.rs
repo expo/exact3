@@ -273,59 +273,7 @@ impl Session {
         Self::finish_boot(engine, viewport, insets, kept)
     }
 
-    /// Boot a compiled plan with an explicit Tier-2 Android shaper bridge (`LLP 1186` Q6).
-    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    pub fn boot_tier2_with_bridge<
-        M: AndroidMeasure,
-        B: exact_text_android::AndroidShaperBridge + 'static,
-    >(
-        plan: &[u8],
-        session_id: u64,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        bridge: B,
-    ) -> Result<Self, String> {
-        let mut engine = core_engine::boot(
-            plan,
-            session_id,
-            Box::new(CachedMeasure::new(measure)),
-            viewport,
-        )?;
-        tier2_text::install_with_bridge(&mut engine, bridge);
-        Self::finish_boot(engine, viewport, insets, None)
-    }
-
-    /// Boot a compiled plan installing the live JNI `Tier2Shaper` bridge on Android.
-    #[cfg(all(target_os = "android", feature = "tier2-text", exact_tier2_text))]
-    pub(crate) unsafe fn boot_tier2_jni<M: AndroidMeasure>(
-        plan: &[u8],
-        session_id: u64,
-        viewport: Viewport,
-        insets: SafeAreaInsets,
-        measure: M,
-        vm: *const *const *const std::ffi::c_void,
-        env: *const *const *const std::ffi::c_void,
-    ) -> Result<Self, String> {
-        let mut engine = core_engine::boot(
-            plan,
-            session_id,
-            Box::new(CachedMeasure::new(measure)),
-            viewport,
-        )?;
-        if !tier2_text::install_jni(&mut engine, vm, env) {
-            return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
-        }
-        Self::finish_boot(engine, viewport, insets, None)
-    }
-
-    /// Invalidate Tier-2 Android shaping caches and bump `EnvRevision`.
-    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    pub fn invalidate_tier2_env(&mut self) -> u64 {
-        tier2_text::invalidate_env(&mut self.engine)
-    }
-
-    fn finish_boot(
+    pub(crate) fn finish_boot(
         mut engine: core_engine::CoreEngine,
         viewport: Viewport,
         insets: SafeAreaInsets,

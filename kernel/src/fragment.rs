@@ -128,7 +128,7 @@ pub(crate) struct Multicol {
     /// The columns' content-box height Taffy sizes an automatic height from.
     pub used_height: Option<f32>,
     /// The columns' scrollable overflow, in the border-box space.
-    pub overflow: Option<taffy::Rect<f32>>,
+    pub overflow: Option<crate::taffy::Rect<f32>>,
     pub columns: Columns,
     /// The boxes this cut placed, so the next cut clears those it does not.
     placed: Vec<u32>,
@@ -190,13 +190,13 @@ fn gap(s: &StyleProps) -> f32 {
 
 /// The engine's multicol field for `slot` (D2): its rows, and the height and
 /// overflow its last cut wrote.
-pub(crate) fn taffy_multicol(arena: &NodeArena, slot: u32) -> Option<taffy::Multicol> {
+pub(crate) fn taffy_multicol(arena: &NodeArena, slot: u32) -> Option<crate::taffy::Multicol> {
     let s = arena.style(slot);
     if !is_multicol(s) || !matches!(arena.node_type(slot), NodeType::View | NodeType::Text) {
         return None;
     }
     let cut = arena.frag.multicol.get(&slot);
-    Some(taffy::Multicol {
+    Some(crate::taffy::Multicol {
         count: (s.column_count != 0).then_some(s.column_count),
         // "Used values will be clamped to a minimum of 1px" (CSS Multi-column
         // Layout 1 §3.1): a width of zero beside a zero gap made the count

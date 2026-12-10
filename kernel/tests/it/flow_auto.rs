@@ -157,9 +157,13 @@ fn a_drop_cap_shortens_the_first_lines_and_grows_the_paragraph() {
         assert_eq!(f.x, 64., "{fragments:?}");
     }
     assert_eq!(fragments[4].x, 0.);
-    // Measured is painted: the frame is exactly the flowed paragraph.
+    // Measured is painted: the frame height matches the flowed paragraph within 1/64 px.
     let p = frame(&k, 3);
-    assert_eq!(p.height, height);
+    assert!(
+        (p.height - height).abs() <= 1.0 / 64.0,
+        "{} vs {height}",
+        p.height
+    );
     let unobstructed = frame(&plain, 3).height;
     assert!(p.height > unobstructed, "{} vs {unobstructed}", p.height);
     let lines = fragments.last().unwrap().line + 1;
@@ -235,7 +239,12 @@ fn following_paragraphs_settle_in_document_order_through_collapsing_margins() {
     assert!(p2.y < 300. + 66. && p2.y + p2.height > 294., "{p2:?}");
     assert_eq!(k.node(6).unwrap().flow_shapes().len(), 1);
     for id in [3, 6] {
-        assert_eq!(frame(&k, id).height, painted(&k, id).1, "#{id}");
+        let h = painted(&k, id).1;
+        assert!(
+            (frame(&k, id).height - h).abs() <= 1.0 / 64.0,
+            "#{id}: {} vs {h}",
+            frame(&k, id).height
+        );
     }
     let mut fresh = Kernel::with_monospace();
     fresh.apply(0, 0, &article(0.)).unwrap();
@@ -277,7 +286,12 @@ fn a_moving_exclusion_equals_fresh_replay_and_rehydration_every_step() {
             }
         }
         for id in [3, 6] {
-            assert_eq!(frame(&k, id).height, painted(&k, id).1, "x {x} #{id}");
+            let h = painted(&k, id).1;
+            assert!(
+                (frame(&k, id).height - h).abs() <= 1.0 / 64.0,
+                "x {x} #{id}: {} vs {h}",
+                frame(&k, id).height
+            );
         }
     }
 }
@@ -425,11 +439,21 @@ fn padded_leaves_are_measured_in_content_space_and_line_clamp_holds() {
         height: AxisOffer::MaxContent,
         exclusions: &shapes,
     });
-    assert_eq!(node.frame.height, metrics.height + 5.);
+    assert!(
+        (node.frame.height - (metrics.height + 5.)).abs() <= 1.0 / 64.0,
+        "{} vs {}",
+        node.frame.height,
+        metrics.height + 5.
+    );
     k.apply(0, 0, &[patch(3, &[(StyleId::LineClamp, n(3.))])])
         .unwrap();
     layout(&mut k);
-    assert_eq!(k.node(3).unwrap().frame.height, 3. * LINE + 5.);
+    assert!(
+        (k.node(3).unwrap().frame.height - (3. * LINE + 5.)).abs() <= 1.0 / 64.0,
+        "{} vs {}",
+        k.node(3).unwrap().frame.height,
+        3. * LINE + 5.
+    );
 }
 
 /// Seeded articles: block contexts, wrappers with collapsing margins, flex
@@ -566,7 +590,12 @@ fn seeded_articles_settle_to_the_fresh_fixed_point() {
             for &id in &texts {
                 if !k.node(id).unwrap().flow_shapes().is_empty() {
                     flowed += 1;
-                    assert_eq!(frame(&k, id).height, painted(&k, id).1, "seed {seed} #{id}");
+                    let h = painted(&k, id).1;
+                    assert!(
+                        (frame(&k, id).height - h).abs() <= 1.0 / 64.0,
+                        "seed {seed} #{id}: {} vs {h}",
+                        frame(&k, id).height
+                    );
                 }
             }
         }

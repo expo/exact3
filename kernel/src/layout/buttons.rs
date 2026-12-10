@@ -150,7 +150,7 @@ impl ButtonWork {
             return None;
         }
         // A size probe can run even when the final layout is a cache hit.
-        if inputs.run_mode == taffy::tree::RunMode::PerformLayout
+        if inputs.run_mode == crate::taffy::tree::RunMode::PerformLayout
             && record.parent_width != inputs.parent_size.width
         {
             record.parent_width = inputs.parent_size.width;
@@ -362,17 +362,17 @@ impl LayoutTree {
         })
     }
 
-    pub(super) fn wake_button_scope(&mut self, node: NodeId, display: taffy::Display) {
+    pub(super) fn wake_button_scope(&mut self, node: NodeId, display: crate::taffy::Display) {
         if let Some(work) = self
             .button_work
             .as_mut()
             .filter(|work| !work.parked.is_empty())
         {
-            if display != taffy::Display::None
+            if display != crate::taffy::Display::None
                 && self
                     .taffy
                     .style(node)
-                    .is_ok_and(|before| before.display == taffy::Display::None)
+                    .is_ok_and(|before| before.display == crate::taffy::Display::None)
             {
                 work.wake(node);
             }
@@ -428,7 +428,7 @@ impl LayoutTree {
                     && self
                         .taffy
                         .style(root)
-                        .is_ok_and(|style| style.display != taffy::Display::None)
+                        .is_ok_and(|style| style.display != crate::taffy::Display::None)
         })
     }
 
@@ -451,7 +451,7 @@ impl LayoutTree {
         let root_visible = self
             .taffy
             .style(root)
-            .is_ok_and(|style| style.display != taffy::Display::None);
+            .is_ok_and(|style| style.display != crate::taffy::Display::None);
         if root_visible {
             work.wake(root);
         }
@@ -502,7 +502,7 @@ impl LayoutTree {
                 && self
                     .taffy
                     .style(scope)
-                    .is_ok_and(|s| s.display != taffy::Display::None)
+                    .is_ok_and(|s| s.display != crate::taffy::Display::None)
             {
                 let Some(parent) = self.taffy.parent(scope) else {
                     break;
@@ -689,7 +689,7 @@ pub(super) fn measure(
     measurer: &mut dyn TextMeasurer,
     known: Size<Option<f32>>,
     space: Size<AvailableSpace>,
-    inset: taffy::Rect<f32>,
+    inset: crate::taffy::Rect<f32>,
 ) -> Option<ButtonMeasure> {
     let horizontal = inset.left + inset.right;
     let width = known.width.map_or_else(

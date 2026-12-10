@@ -159,7 +159,7 @@ component App {
   derive sortKey = sort == "best-selling" ? "BEST_SELLING" : sort == "featured" ? "COLLECTION_DEFAULT" : "PRICE"
   derive collKey = `${collectionHandle}|${sort}`
 
-  resource homeRaw = shopApi.home("Home", homeDocument(), NoVariables()) else empty()
+  resource homeRaw = shopApi.home("Home", homeDocument(), NoVariables()) else empty() keep
   resource collRaw = shopApi.collection("CollectionProducts", collectionProductsDocument(), CollectionVariables(handle=collectionHandle, first=24, after=none, sortKey=sortKey, reverse=sort == "price-desc")) when collectionHandle != "" else empty()
   resource foundRaw = shopApi.search("Search", searchDocument(), SearchVariables(query=submitted, first=24, after=none)) when submitted.trim() != "" else empty()
 
@@ -169,13 +169,13 @@ component App {
   mutation added as shape CartData queue then afterAdd
   mutation updated as shape CartData queue then afterUpdate
 
-  derive home = homeView(homeRaw, (homeRaw is Ok) && homeRaw.collections.nodes.length > 0)
+  derive home = homeView(homeRaw, homeRaw.collections.nodes.length > 0)
   derive coll = collectionView(collRaw, collKey, extraCollection)
   derive found = searchView(foundRaw, submitted, foundRaw is Ok, extraSearch)
   derive collReady = coll.loaded
   derive searchReady = submitted.trim() != "" && found.loaded
   derive cartBusy = pending(created) || pending(added) || pending(updated)
-  derive homeFailed = homeRaw is Failed
+  derive homeFailed = (homeRaw is Failed) && homeRaw.collections.nodes.length == 0
   derive collBusy = pending(collRaw) || pending(nextCollection)
   derive collAnyFailed = failed(collRaw) || failed(nextCollection)
   derive collFailed = collRaw is Failed
@@ -527,7 +527,9 @@ component HomeRoute(visitId: string) {
                     "FEATURED COLLECTION", font-size=12, font-weight=600, letter-spacing=0.6,
                     color="#FFFFFF"
                   )
-                  text(c.title, font-size=20, font-weight=700, color="#FFFFFF")
+                  text(
+                    c.title, font-size=20, font-weight=700, text-wrap="balance", color="#FFFFFF"
+                  )
                   text("Shop now", font-size=14, color="#FFFFFF")
                 }
               }
@@ -711,7 +713,9 @@ component CollectionRoute(handle: string, visitId: string) {
                   }
                 } else {
                   column(align-items="center", gap=8, padding=16) {
-                    text("Couldn’t load products", font-size=15, font-weight=600)
+                    text(
+                      "Couldn’t load products", font-size=15, font-weight=600, text-wrap="balance"
+                    )
                     button(
                       press=retryCollection, testId="error-retry", appearance="none", height=40,
                       padding-left=20, padding-right=20, border-radius=12, border-width=1,
@@ -928,7 +932,9 @@ component SearchRoute(visitId: string) {
                   }
                 } else {
                   column(align-items="center", gap=8, padding=16) {
-                    text("Couldn’t load products", font-size=15, font-weight=600)
+                    text(
+                      "Couldn’t load products", font-size=15, font-weight=600, text-wrap="balance"
+                    )
                     button(
                       press=retrySearch, testId="error-retry", appearance="none", height=40,
                       padding-left=20, padding-right=20, border-radius=12, border-width=1,
@@ -982,7 +988,7 @@ component CartRoute(visitId: string) {
             view(color="#6E6A63") {
               Icon(name="cart", size=48, stroke=1.25)
             }
-            text("Your cart is empty", font-size=17, font-weight=700)
+            text("Your cart is empty", font-size=17, font-weight=700, text-wrap="balance")
             text(
               "Items you add will appear here.", font-size=15, line-height="22px", color="#6E6A63"
             )
