@@ -21,7 +21,7 @@ mod mutants;
 mod textkit;
 use mutants::Sequence;
 
-const CAPTURES: &str = include_str!("../../../textflow/tests/corpus/breaks.txt");
+const CAPTURES: &str = include_str!("../../engine/tests/breaks.txt");
 const WRITTEN: &str = include_str!("corpus/paragraphs.tsv");
 const PINNED: &str = include_str!("corpus/differences.tsv");
 

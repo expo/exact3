@@ -9,7 +9,7 @@ use exact_text_coretext::{CoreTextShaper, CoreTextTypesetter};
 use exact_text_typeset::{rest, EngineTypesetter, ParagraphLines, Typesetter};
 use std::{cell::Cell, ops::Range, rc::Rc, time::Instant};
 
-const CAPTURES: &str = include_str!("../../../textflow/tests/corpus/breaks.txt");
+const CAPTURES: &str = include_str!("../../engine/tests/breaks.txt");
 
 /// `malloc_statistics_t` of `<malloc/malloc.h>`.
 #[repr(C)]

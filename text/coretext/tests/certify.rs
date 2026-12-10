@@ -9,7 +9,7 @@ use exact_text::{
 use exact_text_coretext::CoreTextShaper;
 use std::collections::BTreeMap;
 
-const CAPTURES: &str = include_str!("../../../textflow/tests/corpus/breaks.txt");
+const CAPTURES: &str = include_str!("../../engine/tests/breaks.txt");
 
 fn corpus() -> Vec<(String, Direction, &'static str, &'static str, &'static str)> {
     let mut out = vec![];

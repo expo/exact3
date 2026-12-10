@@ -4,7 +4,7 @@ gate = false
 platform = "macos"
 
 package = "exact-text-coretext"
-paths = ["textflow/tests/corpus/breaks.txt", "tools/browser/cargo.rs"]
+paths = ["text/engine/tests/breaks.txt", "tools/browser/cargo.rs"]
 
 requires = ["test \"$(uname -s)\" = Darwin", "xcrun --sdk macosx --show-sdk-path"]
 

@@ -3,6 +3,6 @@ check = "cargo test -p exact-text"
 gate = false
 platform = "linux"
 package = "exact-text"
-paths = ["textflow/tests/corpus/breaks.txt"]
+paths = ["text/engine/tests/breaks.txt"]
 
 reason = "CSS text, shaping, streaming edits and Unicode samples, including the browser line-breaking captures owned by text flow."

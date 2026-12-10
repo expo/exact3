@@ -10,7 +10,7 @@ use exact_textflow::{Cursor, Options, Prepared};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-const BREAKS: &str = include_str!("../corpus/breaks.txt");
+const BREAKS: &str = include_str!("../../../text/engine/tests/breaks.txt");
 const ENGINES: [&str; 3] = ["chrome", "webkit", "firefox"];
 
 // Exact missing/extra opportunities, keyed by corpus, engine, paragraph (zero

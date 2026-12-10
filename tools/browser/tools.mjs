@@ -25,7 +25,7 @@ export const toolEnv = (env = process.env) => ({ ...env, EXACT_ROOT: ROOT });
 export const launch = (cmd, pre = [], done = () => {}, env = process.env) => ({ cmd, pre, env: toolEnv(env), done });
 
 /** The packages whose source roots the static web build reads. */
-export const WEB_CRATES = ['exact-static-web', 'exact-web-motion', 'exact-textflow'];
+export const WEB_CRATES = ['exact-static-web', 'exact-web-motion'];
 
 const TRIPLES = { 'darwin-arm64': 'aarch64-apple-darwin', 'darwin-x64': 'x86_64-apple-darwin', 'linux-x64': 'x86_64-unknown-linux-gnu', 'linux-arm64': 'aarch64-unknown-linux-gnu' };
 
