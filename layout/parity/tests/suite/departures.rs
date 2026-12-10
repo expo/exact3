@@ -369,6 +369,7 @@ impl Departures {
     }
 
     /// A stored row names this difference on this page.
+    #[allow(dead_code)]
     pub fn holds(&self, id: &str, outcome: &Outcome, page: Option<u64>) -> bool {
         let Outcome::Differs(difference) = outcome else {
             return false;
@@ -389,6 +390,7 @@ impl Departures {
         })
     }
 
+    #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.0.len()
     }

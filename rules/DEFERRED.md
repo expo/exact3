@@ -42,9 +42,12 @@ Without one of the two, a reviewer refuses the change.
 - **A second shipping UI engine.** One `Engine` implementation ships. Exact 3 ships `engine/core`
   (LLP 1190) and its coupled `layout/`/`text/` solvers (LLP 1186) as that single engine (LLP 1207
   D2, Q1). `engine/interim`, `engine/calls`, `engine/images` (last commit: `3b1af2b9c~1`),
-  copied `runner/` (`exact-runner`, last commit: `2f5908b85~1`, LLP 1230), and vendored
-  `vendor/taffy/` (last commit: `9478c5a93`) are deleted; copied `kernel/` (now backed directly by
-  `exact-layout`) remains only until its final test and compiler cutovers finish.
+  copied `runner/` (`exact-runner`, last commit: `2f5908b85~1`, LLP 1230), vendored
+  `vendor/taffy/` (last commit: `5c8282d74~1`), legacy `engine/host/` (`f12195262~1`),
+  standalone `svg-filter/` (`b29c9c664~1`), standalone `textflow/` (`5421b1b9a~1`), and
+  unshipped `scene/focus/` (`6bba7da87~1`) are deleted; copied `kernel/` (now backed directly
+  by `exact-layout`) remains only behind `contract` bake/previews, opt-in `ssr` snapshots, and
+  test/parity oracles (enforced by `vector/tests/convergence_boundaries.rs`).
 - **A second shipping Web host.** `web/` (`exact-static-web`) is the single shipping Web compiler
   and runtime (`LLP 1241`). Last commit holding the retired copied exact2 web stack (`host/web-js/`,
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`

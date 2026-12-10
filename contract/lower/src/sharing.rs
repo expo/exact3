@@ -23,7 +23,7 @@ pub(super) struct Sharing<'a> {
     pub instance: u32,
     pub regions: BTreeMap<u32, u32>,
     parents: Vec<Option<u32>>,
-    svg_arm_owners: BTreeSet<u32>,
+    pub(super) svg_arm_owners: BTreeSet<u32>,
     pub(super) svg_fold: SvgFold,
     #[cfg(test)]
     pub(super) meter: SharingMeter,

@@ -17,7 +17,6 @@ paths = [
     "engine/core-regions/Cargo.toml",
     "engine/core-route/Cargo.toml",
     "engine/core/Cargo.toml",
-    "engine/host/Cargo.toml",
     "engine/origin/Cargo.toml",
     "engine/origin/tests/device_graph.rs",
     "engine/origin-start/Cargo.toml",

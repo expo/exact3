@@ -90,7 +90,7 @@ pub(crate) fn mount_operands(
     } else {
         None
     };
-    let dynamic = if stateful && links.product.is_none() {
+    let dynamic = if stateful {
         let mut map = BTreeMap::new();
         for node in p.nodes.iter() {
             if node.arm.is_none() {
@@ -111,6 +111,7 @@ pub(crate) fn mount_operands(
                 };
                 if crate::literal_value(p, &b).is_none()
                     && crate::computed::open_style_supported(prop)
+                    && (links.product.is_none() || unit.prepare(p, &b, false).is_some())
                 {
                     map.entry((prop, b.written)).or_insert(b);
                 }
@@ -330,7 +331,7 @@ fn prepare_with<const SELECT: u32>(
                             table.insert(prop, b.written, v, typed)?;
                         }
                     }
-                } else if links.product.is_some()
+                } else if (links.product.is_some() && unit.prepare(p, &b, false).is_none())
                     || !crate::computed::open_style_supported(prop)
                     || crate::code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_some()
                 {

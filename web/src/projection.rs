@@ -446,7 +446,7 @@ pub(crate) fn project_plan<'p>(
         let (ink, unreachable) = props::destructive::live(plan, runner);
         page.destructive_ink |= ink;
         context.census.unreachable_destructive = unreachable;
-        if context.census.route_launch {
+        if context.census.route_launch && !plan.resources.is_empty() {
             let set = exact_plan::launch_set::LaunchSet::derive(plan);
             page.request_head =
                 crate::routes::requests::document(plan, runner, &set).map_err(unsupported)?;

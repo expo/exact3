@@ -481,6 +481,66 @@ fn every_css_mode_respects_graphemes_and_dictionary_offsets() {
     assert_eq!(breaks(LineBreak::Strict), 1);
     assert_eq!(breaks(LineBreak::Normal), 1);
 }
+
+#[test]
+fn lb20a_word_initial_hyphen_and_lb25_currency_match_chrome() {
+    let mut failures = Vec::new();
+    let mut check_marked = |marked: &str| {
+        let text: String = marked.chars().filter(|c| !matches!(c, '|' | '/')).collect();
+        let found: Vec<usize> = tailored(&text, CssLineBreakConfig::default(), &[])
+            .into_iter()
+            .map(|b| b.byte)
+            .collect();
+        let mut at = 0;
+        for ch in marked.chars() {
+            match ch {
+                '|' => {
+                    if !found.contains(&at) {
+                        failures.push(format!("no break at {at} in {marked:?}: {found:?}"));
+                    }
+                }
+                '/' => {
+                    if found.contains(&at) {
+                        failures.push(format!("break at {at} in {marked:?}: {found:?}"));
+                    }
+                }
+                _ => at += ch.len_utf8(),
+            }
+        }
+    };
+    // Unicode 16.0/18.0 UAX #14 LB20a: word-initial HY and HH (e.g. U+2010)
+    // stay with the following letter at start of text or after SP, ZW, CB, GL,
+    // or mandatory break, plus tab under CSS tailoring. U+2013 (en dash) is
+    // class BA in Unicode 17.0/18.0 (only HH in Unicode 16.0).
+    for marked in [
+        "-/Привет",
+        "‐/word",
+        "x |‐/word",
+        "x |-/שלום",
+        "x |-/é",
+        "x |‐/α",
+        "x\t|‐/α",
+        "x\n|‐/α",
+        "x\u{200b}|‐/α",
+        "x\u{a0}‐/α",
+        "по-|русски",
+        "a‐|α",
+        "x |‐|中",
+        "x |‐1",
+        "（税込）|￥/1,000",
+        "Price)|€/5",
+        "「本」|％",
+        "€|(a)",
+        "¥|（a）",
+        "（100）/％",
+        "€/(5)",
+        "1,/％",
+        "1:/€",
+    ] {
+        check_marked(marked);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
 #[test]
 fn script_extensions_brackets_and_metric_identity() {
     use exact_text_tables::Script as UcdScript;

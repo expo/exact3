@@ -340,3 +340,68 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_and_splits_1245() {
     .unwrap();
     assert!(!crate::selection::fold_env(&plain_viewport_pointer));
 }
+
+#[test]
+fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_1245_s2() {
+    let mut plain = String::new();
+    SwiftHooks {
+        field: true,
+        typography: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut plain);
+    assert!(
+        !plain.contains("SceneTextArea"),
+        "P9: field-only Links.swift must not mention SceneTextArea"
+    );
+    assert!(!plain.contains("textAreaViewType"));
+    assert!(!plain.contains("UITextView"));
+
+    let mut wired = String::new();
+    SwiftHooks {
+        field: true,
+        textarea: true,
+        typography: true,
+        native_hints: true,
+        text_styles: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(wired.contains(
+        "func textAreaViewType(_ view: SessionView) -> UIView.Type? { SceneTextArea.self }"
+    ));
+    assert!(wired.contains("func installTextAreaView(_ view: SessionView"));
+    assert!(wired.contains("func retireTextArea(_ view: SessionView"));
+    assert!(wired.contains("func disposeTextArea(_ view: SessionView"));
+    assert!(wired.contains("func applyTextAreaGate(_ view: SessionView"));
+    assert!(wired.contains("func applyTextInputHints(_ id: UInt32"));
+    assert!(wired.contains("func textInputAlignmentFor(_ id: UInt32"));
+    assert!(wired.contains("func applyTextInputDirection(_ id: UInt32"));
+    assert!(wired.contains("view is UITextView"));
+
+    // P9: apps/hello, apps/shop, apps/caltrain, and apps/notes (input-only) must NOT select TextArea.swift.
+    for app in ["hello", "shop", "caltrain", "notes"] {
+        let plan = contract::compile_path(&crate::root().join(format!("apps/{app}/app.contract")))
+            .unwrap();
+        assert!(
+            !crate::selection::textarea(&plan),
+            "P9: apps/{app} must not select TextArea.swift (0 B)"
+        );
+    }
+
+    // A plan declaring `textarea` MUST select TextArea.swift.
+    let multiline = contract::compile(
+        "component App\n  state body = \"\"\n  action edit(v: string)\n    body = v\n  view\n    textarea value=body input=edit aria-label=\"Body\"\n",
+    )
+    .unwrap();
+    assert!(crate::selection::textarea(&multiline));
+    assert!(crate::selection::native(&multiline, "Field"));
+
+    // Single-line `input` must NOT select TextArea.swift.
+    let single = contract::compile(
+        "component App\n  state title = \"\"\n  action edit(v: string)\n    title = v\n  view\n    input value=title input=edit aria-label=\"Title\"\n",
+    )
+    .unwrap();
+    assert!(!crate::selection::textarea(&single));
+    assert!(crate::selection::native(&single, "Field"));
+}

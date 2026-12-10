@@ -146,7 +146,8 @@ pub fn literals(source: &str) -> Vec<(usize, String)> {
     out
 }
 fn domain(marker: &str) -> Vec<String> {
-    let source = std::fs::read_to_string(root().join("engine/host/tests/url_tables.rs")).unwrap();
+    let source =
+        std::fs::read_to_string(root().join("engine/core-route/tests/url_tables.rs")).unwrap();
     let tail = source
         .split_once(marker)
         .expect("engine URL domain moved: update reader")
@@ -218,9 +219,9 @@ fn template_urls(text: &str) -> Vec<String> {
 }
 pub fn url_rows() -> Vec<Value> {
     let sources = [
-        "engine/host/tests/queries.rs",
-        "engine/host/tests/urls.rs",
-        "engine/host/tests/url_tables.rs",
+        "engine/core-route/tests/queries.rs",
+        "engine/core-route/tests/urls.rs",
+        "engine/core-route/tests/url_tables.rs",
         "location/src/root_tests.rs",
         "location/src/codec.rs",
         "location/src/trial/cases.rs",

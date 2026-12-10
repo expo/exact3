@@ -97,7 +97,7 @@ pub use exact_schema::{OverEdge, UnderEdge};
 
 /// What the kernel asks a measurer to size.
 pub type TextMeasureRequest<'a> =
-    exact_schema::text::TextMeasureRequest<'a, exact_textflow::FlowShape>;
+    exact_schema::text::TextMeasureRequest<'a, crate::textflow::FlowShape>;
 
 /// Extract [`TextStyle`] and [`Paragraph`] values from [`StyleProps`] rows.
 pub trait FromStyleRows: Sized {
@@ -363,13 +363,13 @@ enum Token {
 
 /// The walker's and hosts' model of a `white-space` row: collapse × wrap mode.
 /// @ref LLP 1053 §0 G5
-pub fn white_space_model(ws: crate::WhiteSpace) -> exact_textflow::WhiteSpace {
+pub fn white_space_model(ws: crate::WhiteSpace) -> crate::textflow::WhiteSpace {
     match ws {
-        crate::WhiteSpace::Normal => exact_textflow::WhiteSpace::Normal,
-        crate::WhiteSpace::PreWrap => exact_textflow::WhiteSpace::PreWrap,
-        crate::WhiteSpace::Nowrap => exact_textflow::WhiteSpace::Nowrap,
-        crate::WhiteSpace::PreLine => exact_textflow::WhiteSpace::PreLine,
-        crate::WhiteSpace::Pre => exact_textflow::WhiteSpace::Pre,
+        crate::WhiteSpace::Normal => crate::textflow::WhiteSpace::Normal,
+        crate::WhiteSpace::PreWrap => crate::textflow::WhiteSpace::PreWrap,
+        crate::WhiteSpace::Nowrap => crate::textflow::WhiteSpace::Nowrap,
+        crate::WhiteSpace::PreLine => crate::textflow::WhiteSpace::PreLine,
+        crate::WhiteSpace::Pre => crate::textflow::WhiteSpace::Pre,
     }
 }
 
@@ -407,31 +407,31 @@ impl MonospaceMeasurer {
                 })
                 .sum::<f32>()
         };
-        let prepared = exact_textflow::Prepared::new(
+        let prepared = crate::textflow::Prepared::new(
             &text,
-            exact_textflow::Options {
+            crate::textflow::Options {
                 white_space: white_space_model(request.paragraph.white_space),
                 overflow_wrap: match request.paragraph.overflow_wrap {
-                    OverflowWrap::Normal => exact_textflow::OverflowWrap::Normal,
-                    OverflowWrap::BreakWord => exact_textflow::OverflowWrap::BreakWord,
-                    OverflowWrap::Anywhere => exact_textflow::OverflowWrap::Anywhere,
+                    OverflowWrap::Normal => crate::textflow::OverflowWrap::Normal,
+                    OverflowWrap::BreakWord => crate::textflow::OverflowWrap::BreakWord,
+                    OverflowWrap::Anywhere => crate::textflow::OverflowWrap::Anywhere,
                 },
                 hyphen_advance: self.advance(strut),
             },
             &mut measure,
         );
         let mut fragments = Vec::new();
-        let result = exact_textflow::flow(
+        let result = crate::textflow::flow(
             &prepared,
             request.exclusions,
-            &exact_textflow::FlowOptions {
+            &crate::textflow::FlowOptions {
                 direction: match request.paragraph.direction {
-                    Direction::Ltr => exact_textflow::Direction::Ltr,
-                    Direction::Rtl => exact_textflow::Direction::Rtl,
+                    Direction::Ltr => crate::textflow::Direction::Ltr,
+                    Direction::Rtl => crate::textflow::Direction::Rtl,
                 },
                 width,
                 line_height,
-                min_fragment: strut.font_size * exact_textflow::MIN_FRAGMENT_EM,
+                min_fragment: strut.font_size * crate::textflow::MIN_FRAGMENT_EM,
                 max_lines: request.paragraph.line_clamp,
             },
             &mut fragments,
@@ -582,7 +582,7 @@ impl MonospaceMeasurer {
     fn lay_out(&mut self, request: &TextMeasureRequest<'_>) -> Option<MonoLayout> {
         let white_space = white_space_model(request.paragraph.white_space);
         // CSS collapsing first, as every native engine now does (LLP 1053 G5).
-        let collapsed = exact_textflow::collapse(request.runs, white_space);
+        let collapsed = crate::textflow::collapse(request.runs, white_space);
         // Tokenize across runs. A word may span runs; its width accumulates.
         let mut tokens: Vec<Token> = Vec::new();
         let mut line_height = self.line_height(&request.paragraph.strut);

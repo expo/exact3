@@ -1,4 +1,4 @@
-# source-fnv1a fa5af7c444f8f24d
+# source-fnv1a a8ab4f721265e171
 # kernel/tests/it/browser_position.rs:579 an_absolute_root_is_placed_in_its_offer_as_chrome_places_it
 ["579/left:10px;top:20px;width:30px;height:40px",[[1,null,"View","width:30px;height:40px;position:absolute;top:20px;left:10px",""]],[[1,[10.0,20.0,30.0,40.0]]],""]
 ["579/left:10px;right:30px;top:5px;height:40px",[[1,null,"View","height:40px;position:absolute;top:5px;right:30px;left:10px",""]],[[1,[10.0,5.0,760.0,40.0]]],""]

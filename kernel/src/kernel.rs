@@ -135,7 +135,7 @@ impl<'a> NodeRef<'a> {
 
     /// Resolved exclusions in leaf border-box coordinates, in document order.
     /// @ref LLP 1043.000 §3 D4 — derived geometry, never paragraph inputs.
-    pub fn flow_shapes(&self) -> &'a [exact_textflow::FlowShape] {
+    pub fn flow_shapes(&self) -> &'a [crate::textflow::FlowShape] {
         self.arena.flow_shapes(self.slot)
     }
 

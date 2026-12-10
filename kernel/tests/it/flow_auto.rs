@@ -1,7 +1,7 @@
 //! @ref LLP 1043.000 §8 — auto-height paragraphs flow around exclusions where
 //! the admission rule holds, measured around exactly what is published.
 use exact_kernel::*;
-use exact_textflow::{FlowOptions, Fragment, Options, Prepared};
+use exact_kernel::textflow::{FlowOptions, Fragment, Options, Prepared};
 
 fn patch(id: u32, rows: &[(StyleId, StyleValue)]) -> Op {
     let mut s = StyleProps::default();
@@ -114,14 +114,14 @@ fn painted(k: &Kernel, id: u32) -> (Vec<Fragment>, f32) {
         words[r].chars().map(|_| 9.6f32).sum::<f32>()
     });
     let mut out = Vec::new();
-    let result = exact_textflow::flow(
+    let result = exact_kernel::textflow::flow(
         &prepared,
         node.flow_shapes(),
         &FlowOptions {
-            direction: exact_textflow::Direction::Ltr,
+            direction: exact_kernel::textflow::Direction::Ltr,
             width: node.frame.width,
             line_height: LINE,
-            min_fragment: 16. * exact_textflow::MIN_FRAGMENT_EM,
+            min_fragment: 16. * exact_kernel::textflow::MIN_FRAGMENT_EM,
             max_lines: 0,
         },
         &mut out,

@@ -7,13 +7,15 @@ pub use exact_kernel_style::svg::{
     TransformOrigin, Viewport,
 };
 
-/// SVG filter values and resolved filter chains (`exact-svg-filter`).
+mod filter_chain;
+
+/// SVG filter values and resolved filter chains.
 pub mod filter {
-    pub use exact_kernel_style::svg::filter::*;
-    pub use exact_svg_filter::{
+    pub use super::filter_chain::{
         CompositeOp, Convolve, Filter, Input, Light, Lighting, Op, Primitive, Transfer,
         BLEND_MODES, MAX_PRIMITIVES,
     };
+    pub use exact_kernel_style::svg::filter::*;
 }
 
 use crate::generated::NodeType;

@@ -1,6 +1,0 @@
-check = "cargo test -p exact-scene-focus --test publication awaited_membership_edits_skip_retained_child_edges -- --ignored"
-
-gate = false
-package = "exact-scene-focus"
-paths = ["scene/focus", "scene/src/receipts.rs", "scene/src/snapshot.rs"]
-awaited = { reason = "The base scene supplies complete child lists for an edited parent.", until = "Focus uses changed edge receipts and stable positions to update only changed memberships.", diagnostic = "membership edit visits retained child edges" }

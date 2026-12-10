@@ -282,7 +282,7 @@ pub(crate) fn text_of(node: &NodeRef<'_>) -> Option<String> {
     let mut rows = StyleMask::EMPTY;
     rows.set(StyleId::WhiteSpace);
     let white_space = crate::text::white_space_model(node.computed_style(rows).white_space);
-    let text = match exact_textflow::collapse(&runs, white_space) {
+    let text = match crate::textflow::collapse(&runs, white_space) {
         Some(collapsed) => collapsed.runs.concat(),
         None => runs.concat(),
     };

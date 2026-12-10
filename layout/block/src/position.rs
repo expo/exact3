@@ -45,7 +45,7 @@ impl MeasuredBlockFrame {
                 || (style.position != Position::Static && child.position != Position::Fixed);
             // Column contents are a cut of the flow: the columns solver,
             // which knows the container's size, positions what they hold.
-            if !contains || self.column_content() {
+            if !contains || self.column_content() || self.export_all_oof {
                 self.extras().exported.push(e);
                 return FrameStep::Continue;
             }

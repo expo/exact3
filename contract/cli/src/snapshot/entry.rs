@@ -494,26 +494,61 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
         return Err(fail(format!("`{}`: declare shape `{name}` with the viewport's fields it reads (`width: number`, `height: number`)", super::VIEWPORT_SLOT)));
     };
     for field in &declared.fields {
+        if field.name == "segments" {
+            viewport_segments(&field.ty, file, at)?;
+            continue;
+        }
         let expected = match field.name.as_str() {
             "width"
             | "height"
+            | "safeAreaTop"
+            | "safeAreaRight"
+            | "safeAreaBottom"
+            | "safeAreaLeft"
             | "horizontalViewportSegments"
             | "verticalViewportSegments"
             | "keyboardHeight" => "number",
             "prefersReducedMotion" | "prefersReducedTransparency" | "accessibilityTextSize" => {
                 "bool"
             }
+            "devicePixelRatio" => "option<number>",
             other if exact_plan_analysis::viewport::FIELDS.contains(&other) => "string",
             _ => {
                 return Err(fail(format!("`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}", super::VIEWPORT_SLOT, field.name, exact_plan_analysis::viewport::FIELDS.join(", "))));
             }
         };
-        let written = match &field.ty {
-            TypeExpr::Named(n, _) => n.as_str(),
-            _ => "",
+        let fits = match &field.ty {
+            TypeExpr::Named(n, _) => n == expected,
+            TypeExpr::Option(inner, _) if expected == "option<number>" => {
+                matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "number")
+            }
+            _ => false,
         };
-        if written != expected {
+        if !fits {
             return Err(fail(format!("`{}`: `{name}.{}` is `{expected}` in the viewport fact; declare it `{}: {expected}`", super::VIEWPORT_SLOT, field.name, field.name)));
+        }
+    }
+    Ok(())
+}
+
+fn viewport_segments(ty: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
+    let fail = |message| vec![refusal("snapshot-viewport", message, at)];
+    let record = match ty {
+        TypeExpr::List(inner, _) => match inner.as_ref() {
+            TypeExpr::Named(name, _) => file.shapes.iter().find(|shape| &shape.name == name),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(record) = record else {
+        return Err(fail("`snapshot_viewport.segments` needs a list of declared rectangle records; declare `segments: Segment[]` and `shape Segment` with numeric `x`, `y`, `width` and `height` fields".into()));
+    };
+    for field in &record.fields {
+        if !["x", "y", "width", "height"].contains(&field.name.as_str()) {
+            return Err(fail(format!("`snapshot_viewport.segments`: `{}` has a field `{}` the viewport fact does not supply; use only `x`, `y`, `width` and `height`", record.name, field.name)));
+        }
+        if !matches!(&field.ty, TypeExpr::Named(name, _) if name == "number") {
+            return Err(fail(format!("`snapshot_viewport.segments`: `{}.{}` is `number` in the viewport fact; declare it `{}: number`", record.name, field.name, field.name)));
         }
     }
     Ok(())

@@ -271,7 +271,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let host_url = quote(&m.host_path);
     format!(
         "let $modHost=null;const $modReady=import({host_url}).then(m=>{{$modHost=m.modules({{}},{{{bound}}},{{}},{{}},{{configs:{configs},grants:{grants}}});$modHost(r);return $modHost;}});\
-        function moduleCommand(ext,op,args){{$modReady.then(h=>h?.command(ext,op,args));}}\
+        function moduleCommand(ext,op,args){{$modReady.then(h=>h?.command(ext,op,args),()=>{{}});}}\
         function moduleSend(idx,ext,op,args){{const m=mutations[idx];m.pending=true;m.failure=null;$modReady.then(h=>h.call(ext,op,args)).then(v=>{{if(hidden)return;turn(()=>{{m.pending=false;if(v&&typeof v==='object'&&typeof v.error==='string'){{m.failure=['error',v.error,''];}}else{{m.value=v;m.failure=null;}}}});}},e=>{{if(hidden)return;turn(()=>{{m.pending=false;m.failure=['error',String(e?.message??e),''];}});}});}}\
         addEventListener('pagehide',e=>{{if(!e.persisted)$modHost?.destroy();}});"
     )

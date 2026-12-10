@@ -10,13 +10,51 @@
 //! HTTP requests on Safari/4G) while eliminating cold load JS execution and waking
 //! synchronously on the first user gesture (or settled pre-launched route request).
 use crate::{census::Census, plan::Plan};
-use std::collections::{BTreeMap, BTreeSet};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Minimum raw script body size (bytes) where in-memory lazy boot pays for the ~900 B door
 /// under P9 ("pay for what you use"), keeping tiny apps and small fixtures at 0 B overhead.
 const MIN_LAZY_SCRIPT_BYTES: usize = 24_000;
 
-/// Wrap eligible large interactive release documents in an in-memory synchronous Wake-Up Door.
+/// Minimum raw `_boot` body size (bytes) and sharing threshold (documents) at which
+/// extracting a deduplicated SRI-verified external `<script defer>` eliminates N× redundant
+/// inline script copies across multi-page static publications (e.g. 120-page docs portals).
+const SHARED_EXTERNAL_MIN_BYTES: usize = 48_000;
+const SHARED_EXTERNAL_MIN_DOCS: usize = 4;
+
+struct NavSpan {
+    expr_start: usize,
+    expr_end: usize,
+    wrapped_shape: bool,
+}
+
+struct Candidate {
+    file: String,
+    script_start: usize,
+    body_start: usize,
+    body_end: usize,
+    script_end: usize,
+    raw_len: usize,
+    raw_hash: [u8; 32],
+    nav_span: Option<NavSpan>,
+    is_startup: bool,
+}
+
+enum BuiltWrap {
+    External {
+        boot_path: String,
+        sri: String,
+        js_bytes: Vec<u8>,
+    },
+    Inline {
+        door_body: String,
+    },
+}
+
+/// Wrap eligible large interactive release documents in an in-memory synchronous Wake-Up Door,
+/// extracting startup route-request boots and heavily shared large multi-page boots to a
+/// deduplicated SRI-verified `<script defer>` with high-priority head preload.
 pub(crate) fn maybe_wrap_documents(
     plan: &Plan,
     options: &crate::Build,
@@ -27,7 +65,8 @@ pub(crate) fn maybe_wrap_documents(
     if !eligible_plan(plan, options, census) {
         return;
     }
-    let mut pending: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut candidates = Vec::new();
+    let mut shared_counts: HashMap<[u8; 32], usize> = HashMap::new();
     for file in document_files {
         let Some(bytes) = files.get(file) else {
             continue;
@@ -35,10 +74,83 @@ pub(crate) fn maybe_wrap_documents(
         let Ok(html) = std::str::from_utf8(bytes) else {
             continue;
         };
-        if let Some((wrapped, external)) = wrap_document(plan, html) {
-            pending.push((file.clone(), wrapped.into_bytes()));
-            if let Some((path, js_bytes)) = external {
-                pending.push((path, js_bytes));
+        let Some(cand) = analyze_document(plan, file, html) else {
+            continue;
+        };
+        if !cand.is_startup {
+            *shared_counts.entry(cand.raw_hash).or_default() += 1;
+        }
+        candidates.push(cand);
+    }
+    if candidates.is_empty() {
+        return;
+    }
+    let mut built: HashMap<([u8; 32], bool, bool), Option<BuiltWrap>> = HashMap::new();
+    let mut pending: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut emitted_external: BTreeSet<String> = BTreeSet::new();
+    for cand in candidates {
+        let shared = !cand.is_startup
+            && cand.raw_len >= SHARED_EXTERNAL_MIN_BYTES
+            && shared_counts.get(&cand.raw_hash).copied().unwrap_or(0) >= SHARED_EXTERNAL_MIN_DOCS;
+        let external = cand.is_startup || shared;
+        let html = std::str::from_utf8(files.get(&cand.file).unwrap()).unwrap();
+        let raw_body = &html[cand.body_start..cand.body_end];
+        let param_nav = external && cand.nav_span.is_some();
+        let key = (cand.raw_hash, cand.is_startup, external);
+        let entry = built.entry(key).or_insert_with(|| {
+            if let (true, Some(span)) = (param_nav, &cand.nav_span) {
+                let mut norm = String::with_capacity(raw_body.len());
+                norm.push_str(&raw_body[..span.expr_start]);
+                norm.push_str(if span.wrapped_shape {
+                    "routeShape(r._ir(initUrl))"
+                } else {
+                    "r._ir(initUrl)"
+                });
+                norm.push_str(&raw_body[span.expr_end..]);
+                build_wrap_payload(&norm, cand.is_startup, true)
+            } else {
+                build_wrap_payload(raw_body, cand.is_startup, external)
+            }
+        });
+        let Some(payload) = entry.as_ref() else {
+            continue;
+        };
+        match payload {
+            BuiltWrap::External {
+                boot_path,
+                sri,
+                js_bytes,
+            } => {
+                let nav_init = cand.nav_span.as_ref().map(|span| {
+                    let expr = &raw_body[span.expr_start..span.expr_end];
+                    let inner = if span.wrapped_shape {
+                        &expr["routeShape(".len()..expr.len() - 1]
+                    } else {
+                        expr
+                    };
+                    inner.replace("routeAddress()", "initUrl")
+                });
+                let wrapped = apply_external_wrap(
+                    html,
+                    cand.script_start,
+                    cand.body_start,
+                    cand.body_end,
+                    cand.script_end,
+                    boot_path,
+                    sri,
+                    nav_init.as_deref(),
+                );
+                pending.push((cand.file, wrapped.into_bytes()));
+                if emitted_external.insert(boot_path.clone()) {
+                    pending.push((boot_path.clone(), js_bytes.clone()));
+                }
+            }
+            BuiltWrap::Inline { door_body } => {
+                let mut out = String::with_capacity(html.len() + 1024);
+                out.push_str(&html[..cand.body_start]);
+                out.push_str(door_body);
+                out.push_str(&html[cand.body_end..]);
+                pending.push((cand.file, out.into_bytes()));
             }
         }
     }
@@ -97,10 +209,29 @@ fn all_timers_cold_off(plan: &Plan) -> bool {
     })
 }
 
-pub(crate) fn wrap_document(
-    plan: &Plan,
-    html: &str,
-) -> Option<(String, Option<(String, Vec<u8>)>)> {
+fn find_nav_init_span(raw_body: &str) -> Option<NavSpan> {
+    const PREFIX: &str = "let nav=";
+    const SUFFIX: &str = ";if(start.router";
+    let start = raw_body.find(PREFIX)?;
+    let expr_start = start + PREFIX.len();
+    let rel_end = raw_body[expr_start..].find(SUFFIX)?;
+    let expr_end = expr_start + rel_end;
+    let expr = &raw_body[expr_start..expr_end];
+    if raw_body[expr_end..].contains(PREFIX) {
+        return None;
+    }
+    let wrapped_shape = expr.starts_with("routeShape({") && expr.ends_with("})");
+    if !wrapped_shape && !(expr.starts_with('{') && expr.ends_with('}')) {
+        return None;
+    }
+    Some(NavSpan {
+        expr_start,
+        expr_end,
+        wrapped_shape,
+    })
+}
+
+fn analyze_document(plan: &Plan, file: &str, html: &str) -> Option<Candidate> {
     let (script_start, body_start, body_end, script_end) = find_main_iife_span(html)?;
     let raw_body = &html[body_start..body_end];
     if raw_body.len() < MIN_LAZY_SCRIPT_BYTES
@@ -112,12 +243,34 @@ pub(crate) fn wrap_document(
     {
         return None;
     }
-
     let is_startup = raw_body.contains("!startupBoundary(activate))activate();");
     if !plan.resources.is_empty() && !(is_startup && html.contains("data-exact-route-requests")) {
         return None;
     }
+    let nav_span = find_nav_init_span(raw_body);
+    let mut hasher = Sha256::new();
+    if let Some(span) = &nav_span {
+        hasher.update(&raw_body.as_bytes()[..span.expr_start]);
+        hasher.update(b"\0EXACT_NAV_INIT\0");
+        hasher.update([u8::from(span.wrapped_shape)]);
+        hasher.update(&raw_body.as_bytes()[span.expr_end..]);
+    } else {
+        hasher.update(raw_body.as_bytes());
+    }
+    Some(Candidate {
+        file: file.to_owned(),
+        script_start,
+        body_start,
+        body_end,
+        script_end,
+        raw_len: raw_body.len(),
+        raw_hash: hasher.finalize().into(),
+        nav_span,
+        is_startup,
+    })
+}
 
+fn build_wrap_payload(raw_body: &str, is_startup: bool, external: bool) -> Option<BuiltWrap> {
     let mut boot_body = raw_body
         .replacen("const r=document.currentScript.parentElement;", "", 1)
         .replacen("document.currentScript.remove();", "", 1)
@@ -147,15 +300,17 @@ pub(crate) fn wrap_document(
     };
     boot_body.push_str(ret_tail);
 
-    if is_startup {
-        // Route-request documents already issue parallel network fetches at load; extracting the
-        // large lazy boot payload to a content-hashed, SRI-verified external `<script defer>`
-        // keeps the HTML document tiny (1 TCP packet -> fast FCP & early-tap stability) and
-        // deduplicates the boot JS across all sibling/parameterized pages of the site.
-        let settle_hook =
+    if external {
+        let settle_hook = if is_startup {
             "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
-for(const[t,e]of eq)q.push([0,t,e]);if(eq.length)wake();\
-else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);";
+const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
+for(const it of eq)q.push(it);if(eq.length||dirty.size)wake();\
+else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);"
+        } else {
+            "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
+const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
+for(const it of eq)q.push(it);if(eq.length||dirty.size)wake();"
+        };
         let ext_body = build_lazy_door_body(
             "const r=document.body,iu=location.pathname+location.search;",
             &boot_body,
@@ -167,32 +322,11 @@ else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);";
             crate::chunk_api::digest(ext_src.as_bytes())
         );
         let sri = crate::regions::sri_of(&boot_path);
-        let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
-const q=r._eq=[],ac=r._eac=new AbortController();\
-r.addEventListener('click',e=>{const t=e.target?.closest?.('button,[role=\"button\"],[role=\"tab\"]');\
-if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([t,e]);},{capture:1,signal:ac.signal});";
-        let mut out = String::with_capacity(html.len() - (script_end - script_start) + 640);
-        let head_prefix = &html[..body_start];
-        if let Some(head_close) = head_prefix.rfind("</head>") {
-            out.push_str(&head_prefix[..head_close]);
-            out.push_str("<link rel=\"preload\" as=\"script\" fetchpriority=\"high\" href=\"/");
-            out.push_str(&boot_path);
-            out.push_str("\" integrity=\"");
-            out.push_str(&sri);
-            out.push_str("\">");
-            out.push_str(&head_prefix[head_close..]);
-        } else {
-            out.push_str(head_prefix);
-        }
-        out.push_str(capture_door);
-        out.push_str(&html[body_end..script_end]);
-        out.push_str("<script defer src=\"/");
-        out.push_str(&boot_path);
-        out.push_str("\" integrity=\"");
-        out.push_str(&sri);
-        out.push_str("\"></script>");
-        out.push_str(&html[script_end..]);
-        return Some((out, Some((boot_path, ext_src.into_bytes()))));
+        return Some(BuiltWrap::External {
+            boot_path,
+            sri,
+            js_bytes: ext_src.into_bytes(),
+        });
     }
 
     let door_body = build_lazy_door_body(
@@ -200,11 +334,94 @@ if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();
         &boot_body,
         "",
     );
-    let mut out = String::with_capacity(html.len() + 1024);
-    out.push_str(&html[..body_start]);
-    out.push_str(&door_body);
-    out.push_str(&html[body_end..]);
-    Some((out, None))
+    Some(BuiltWrap::Inline { door_body })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_external_wrap(
+    html: &str,
+    script_start: usize,
+    body_start: usize,
+    body_end: usize,
+    script_end: usize,
+    boot_path: &str,
+    sri: &str,
+    nav_init: Option<&str>,
+) -> String {
+    let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
+const q=r._eq=[],d=r._ed=new Set(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
+r.addEventListener('click',e=>{const t=e.target?.closest?.('button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]');\
+if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);},sig);\
+r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
+const mk=e=>{if(e.target?.matches?.('input,textarea,select'))d.add(e.target);};\
+r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
+    let nav_extra = nav_init.map_or(0, |s| s.len() + 24);
+    let mut out = String::with_capacity(html.len() - (script_end - script_start) + 896 + nav_extra);
+    let head_prefix = &html[..body_start];
+    if let Some(head_close) = head_prefix.rfind("</head>") {
+        out.push_str(&head_prefix[..head_close]);
+        out.push_str("<link rel=\"preload\" as=\"script\" fetchpriority=\"high\" href=\"/");
+        out.push_str(boot_path);
+        out.push_str("\" integrity=\"");
+        out.push_str(sri);
+        out.push_str("\">");
+        out.push_str(&head_prefix[head_close..]);
+    } else {
+        out.push_str(head_prefix);
+    }
+    out.push_str(capture_door);
+    if let Some(init) = nav_init {
+        out.push_str("r._ir=initUrl=>(");
+        out.push_str(init);
+        out.push_str(");");
+    }
+    out.push_str(&html[body_end..script_end]);
+    out.push_str("<script defer src=\"/");
+    out.push_str(boot_path);
+    out.push_str("\" integrity=\"");
+    out.push_str(sri);
+    out.push_str("\"></script>");
+    out.push_str(&html[script_end..]);
+    out
+}
+
+#[cfg(test)]
+pub(crate) fn wrap_document(
+    plan: &Plan,
+    html: &str,
+) -> Option<(String, Option<(String, Vec<u8>)>)> {
+    let cand = analyze_document(plan, "", html)?;
+    let payload = build_wrap_payload(
+        &html[cand.body_start..cand.body_end],
+        cand.is_startup,
+        cand.is_startup,
+    )?;
+    match payload {
+        BuiltWrap::External {
+            boot_path,
+            sri,
+            js_bytes,
+        } => {
+            let out = apply_external_wrap(
+                html,
+                cand.script_start,
+                cand.body_start,
+                cand.body_end,
+                cand.script_end,
+                &boot_path,
+                &sri,
+                None,
+            );
+            Some((out, Some((boot_path, js_bytes))))
+        }
+        BuiltWrap::Inline { door_body } => {
+            let mut out = String::with_capacity(html.len() + 1024);
+            out.push_str(&html[..cand.body_start]);
+            out.push_str(&door_body);
+            out.push_str(&html[cand.body_end..]);
+            Some((out, None))
+        }
+    }
 }
 
 fn find_main_iife_span(html: &str) -> Option<(usize, usize, usize, usize)> {
@@ -429,6 +646,125 @@ let coldPatch=true;",
         assert!(
             wrapped.contains(&format!("<script defer src=\"/{boot_path}\"")),
             "matching defer script must be emitted"
+        );
+    }
+
+    #[test]
+    fn seeded_shared_external_boot_deduplicates_multipage_nav_and_keeps_small_sites_inline() {
+        let compiled = contract::compile(
+            "component App\n  state n = 0\n  action inc\n    n = n + 1\n  view\n    button press=inc\n      text `${n}`\n",
+        )
+        .unwrap();
+        let plan = Plan::new(&compiled);
+        let opts = Build {
+            app: std::path::PathBuf::from("."),
+            out: std::path::PathBuf::from("out"),
+            development: false,
+            fragment: None,
+        };
+        let census = Census::default();
+        let pad = " ".repeat(SHARED_EXTERNAL_MIN_BYTES);
+        let make_doc = |slug: &str, extra: &str| {
+            let mut html = String::from("<!doctype html><html><head><title>");
+            html.push_str(slug);
+            html.push_str("</title></head><body><div><button>");
+            html.push_str(slug);
+            html.push_str(
+                "</button><script>(()=>{const r=document.currentScript.parentElement;\
+document.currentScript.remove();let coldPatch=false;coldPatch=true;",
+            );
+            html.push_str(extra);
+            html.push_str(&pad);
+            html.push_str(
+                "let nav=routeShape({tabs:[[\"doc\",[[1,\"doc\",routeAddress(),\"doc\",[\"",
+            );
+            html.push_str(slug);
+            html.push_str(
+                "\"],'']]]],tab:\"doc\",next:2});\
+if(start.router?.stack?.at(-1)?.[2]===routeAddress())nav=routeShape(start.router);})();</script></div></body></html>",
+            );
+            html
+        };
+
+        // 5 sibling pages (>= SHARED_EXTERNAL_MIN_DOCS) sharing >= 48 KB script except nav slug:
+        let slugs = ["alpha", "beta", "gamma", "delta", "epsilon"];
+        let mut docs = BTreeSet::new();
+        let mut files = BTreeMap::new();
+        for slug in slugs {
+            let file = format!("docs/{slug}/index.html");
+            docs.insert(file.clone());
+            files.insert(file, make_doc(slug, "").into_bytes());
+        }
+        maybe_wrap_documents(&plan, &opts, &census, &docs, &mut files);
+        let ext_files: Vec<_> = files
+            .keys()
+            .filter(|k| k.starts_with("regions/") && k.ends_with(".js"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            ext_files.len(),
+            1,
+            "all 5 sibling pages must deduplicate to one shared external boot module"
+        );
+        let ext_js = std::str::from_utf8(&files[&ext_files[0]]).unwrap();
+        assert!(
+            ext_js.contains("let nav=routeShape(r._ir(initUrl));if(start.router"),
+            "shared external boot must read per-page router initializer from r._ir(initUrl)"
+        );
+        for slug in slugs {
+            let html = std::str::from_utf8(&files[&format!("docs/{slug}/index.html")]).unwrap();
+            assert!(
+                html.len() < 4096,
+                "wrapped HTML must shrink from >48 KB to a compact shell (got {} B)",
+                html.len()
+            );
+            assert!(html.contains(&format!(
+                "<link rel=\"preload\" as=\"script\" fetchpriority=\"high\" href=\"/{}\"",
+                ext_files[0]
+            )));
+            assert!(html.contains(&format!(
+                "<script defer src=\"/{}\" integrity=\"sha256-",
+                ext_files[0]
+            )));
+            assert!(
+                html.contains(&format!("r._ir=initUrl=>({{tabs:[[\"doc\",[[1,\"doc\",initUrl,\"doc\",[\"{slug}\"],'']]]],tab:\"doc\",next:2}});")),
+                "each page must supply its own exact slug via r._ir(initUrl)"
+            );
+        }
+
+        // Seeded refusal 1 (P9): fewer than 4 documents stay 0-RTT inline (0 external files).
+        let mut small_docs = BTreeSet::new();
+        let mut small_files = BTreeMap::new();
+        for slug in ["one", "two", "three"] {
+            let file = format!("docs/{slug}/index.html");
+            small_docs.insert(file.clone());
+            small_files.insert(file, make_doc(slug, "").into_bytes());
+        }
+        maybe_wrap_documents(&plan, &opts, &census, &small_docs, &mut small_files);
+        assert!(
+            !small_files.keys().any(|k| k.starts_with("regions/")),
+            "sites below SHARED_EXTERNAL_MIN_DOCS must remain 0-RTT inline"
+        );
+
+        // Seeded refusal 2: a non-nav script difference must never collide with the shared module.
+        let mut mixed_docs = BTreeSet::new();
+        let mut mixed_files = BTreeMap::new();
+        for slug in ["a", "b", "c", "d"] {
+            let file = format!("docs/{slug}/index.html");
+            mixed_docs.insert(file.clone());
+            mixed_files.insert(file, make_doc(slug, "").into_bytes());
+        }
+        mixed_docs.insert("docs/custom/index.html".into());
+        mixed_files.insert(
+            "docs/custom/index.html".into(),
+            make_doc("custom", "const uniqueMarker=1;").into_bytes(),
+        );
+        maybe_wrap_documents(&plan, &opts, &census, &mixed_docs, &mut mixed_files);
+        let custom_html = std::str::from_utf8(&mixed_files["docs/custom/index.html"]).unwrap();
+        assert!(
+            custom_html.contains("const uniqueMarker=1;")
+                && !custom_html.contains("<script defer src=\"/regions/"),
+            "distinct non-nav script body must stay isolated from the shared external boot"
         );
     }
 }

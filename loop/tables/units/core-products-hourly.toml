@@ -17,7 +17,6 @@ paths = [
     "engine/core-products",
     "engine/core-regions",
     "engine/core-route",
-    "engine/host",
     "forma",
     "kernel",
     "layout/api",
@@ -33,6 +32,5 @@ paths = [
     "scene",
     "text/engine",
     "text/tables",
-    "textflow",
 ]
 reason = "Verify every selected Core product link agrees with unselected CoreEngine and refuses admission when omitted."

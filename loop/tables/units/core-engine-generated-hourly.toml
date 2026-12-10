@@ -29,7 +29,6 @@ paths = [
     "engine/core-regions",
     "engine/core-route",
     "engine/cost/src/rows.contract",
-    "engine/host",
     "forma",
     "grants",
     "host/svg-file",
@@ -48,10 +47,8 @@ paths = [
     "route",
     "scene",
     "semantics/difftest",
-    "svg-filter",
     "text/engine",
     "text/tables",
-    "textflow",
     "tools/browser/cargo.rs",
 ]
 reason = "Run eight seeds of 300 turns per action mode and continuation pair, list plan and Notes sequence. Check all admitted sends through refusal, retry and drain, compare retained and published state, and bound work on every list turn and take."

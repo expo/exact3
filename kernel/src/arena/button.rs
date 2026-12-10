@@ -191,7 +191,7 @@ impl NodeArena {
                         let white_space = crate::text::white_space_model(
                             self.computed_source(child, StyleId::WhiteSpace).white_space,
                         );
-                        let text = exact_textflow::collapse(&[text.as_str()], white_space)
+                        let text = crate::textflow::collapse(&[text.as_str()], white_space)
                             .map_or(text, |collapsed| collapsed.runs.concat());
                         let text = (!text.is_empty()).then_some(text);
                         if texts == 1 {

@@ -60,6 +60,7 @@ pub mod sorted;
 pub mod style;
 pub mod svg;
 pub mod text;
+pub mod textflow;
 pub mod time;
 pub mod timeline;
 pub mod transform;
@@ -124,7 +125,7 @@ pub use region::{
 
 /// CSS authored and resolved exclusion geometry (LLP 1043.000).
 pub use exact_kernel_style::ShapeOutside;
-pub use exact_textflow::FlowShape;
+pub use crate::textflow::FlowShape;
 pub use flow::FlowRefusal;
 
 use crate::style::wide::{Colors, Settle, WideMark};

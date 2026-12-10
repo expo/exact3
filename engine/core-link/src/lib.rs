@@ -401,25 +401,38 @@ pub fn plan_uses_images(p: &Plan) -> bool {
 }
 
 pub fn emit(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, exact_core_plan::IMAGE_NODES, false).map(|(src, _)| src)
+    emit_for(p, false, exact_core_plan::IMAGE_NODES, false, None).map(|(src, _)| src)
 }
 
 /// Emit product-scoped runtime links for a host whose scene catalogue carries
 /// image nodes and sources (`exact_canvas_images`), even when the build tool
 /// itself is compiled without that cfg.
 pub fn emit_images(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, true, false).map(|(src, _)| src)
+    emit_for(p, false, true, false, None).map(|(src, _)| src)
 }
 
 /// Emit product-scoped Tier-2 runtime links selecting `driver_*_tier2` for `p`'s exact
 /// solver set (`LLP 1236.000` D1, `P9`, `P18`).
 pub fn emit_tier2(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, exact_core_plan::IMAGE_NODES, true).map(|(src, _)| src)
+    emit_for(p, false, exact_core_plan::IMAGE_NODES, true, None).map(|(src, _)| src)
 }
 
 /// Emit product-scoped Tier-2 runtime links with image nodes enabled (`LLP 1236.000` D1).
 pub fn emit_images_tier2(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, true, true).map(|(src, _)| src)
+    emit_for(p, false, true, true, None).map(|(src, _)| src)
+}
+
+/// Emit product-scoped links for a target native archive whose `exact_native` /
+/// `exact_scene_admission` cfgs are known at build time (independent of the host tool's cfgs).
+pub fn emit_native(
+    p: &Plan,
+    with_images: bool,
+    tier2: bool,
+    native: bool,
+    scene_admission: bool,
+) -> Result<String, String> {
+    let native_cfg = native.then_some(scene_admission);
+    emit_for(p, false, with_images, tier2, native_cfg).map(|(src, _)| src)
 }
 
 /// Emit product-scoped terminal [`Links`] for `p` (LLP 1211): selects
@@ -427,13 +440,13 @@ pub fn emit_images_tier2(p: &Plan) -> Result<String, String> {
 /// evaluators, styles, regions, clips, and sources `p` actually uses so shipped TUI
 /// binaries omit `exact-core-link` and the runtime style parser (P9).
 pub fn emit_terminal(p: &Plan) -> Result<String, String> {
-    emit_for(p, true, false, false).map(|(src, _)| src)
+    emit_for(p, true, false, false, None).map(|(src, _)| src)
 }
 
 /// Emit a self-contained Rust module defining `LINKS`, `DATA`, `EDITS`, `ROUTES`,
 /// `SELECT`, `TerminalHost`, and `boot` for a product-linked terminal binary.
 pub fn emit_terminal_module(p: &Plan) -> Result<String, String> {
-    let (links, uses_data) = emit_for(p, true, false, false)?;
+    let (links, uses_data) = emit_for(p, true, false, false, None)?;
     let mut out = String::new();
     writeln!(
         out,
@@ -471,6 +484,7 @@ fn emit_for(
     terminal_surface: bool,
     with_images: bool,
     tier2: bool,
+    native_target: Option<bool>,
 ) -> Result<(String, bool), String> {
     // Admitted as a product carries it: a literal a column decides by its answer for each
     // column, and no other value a column decides. The column is the building process's
@@ -676,7 +690,13 @@ fn emit_for(
     } else {
         "Some(exact_core_plan::THEME)"
     };
-    let native = match exact_core_plan::native_tables::selection(p) {
+    let native_mask = match native_target {
+        Some(scene_admission) => {
+            exact_core_plan::native_tables::selection_for_native(p, scene_admission)
+        }
+        None => exact_core_plan::native_tables::selection(p),
+    };
+    let native = match native_mask {
         0 => "None".to_owned(),
         mask => format!(
             "Some(const {{ &exact_core_plan::native_tables::NativeTables::select::<{mask}>() }})"
@@ -779,8 +799,10 @@ fn style_entries(
     let mut styled = false;
     let mut borders = false;
     let mut computed = false;
+    let mut open_scalar = false;
     let mut paints = false;
     let mut bound_paint = false;
+    let mut open_paint = false;
     let mut baked = false;
     // A declaration that can name a text style: the product links the styles' reader.
     let mut named = false;
@@ -969,6 +991,19 @@ fn style_entries(
         }
         let forms = exact_core_plan::guarded_forms::<{ exact_core_plan::GUARD_CALLS }>;
         let Some(forms) = forms(p, &b, parse_fn) else {
+            if exact_core_plan::literal_value(p, &b).is_none() {
+                if paint && matches!(paint::field(id.name()), Some(paint::PaintField::Corner(_))) {
+                    paints = true;
+                    bound_paint = true;
+                    open_paint = true;
+                    open_scalar = true;
+                } else if !paint
+                    && style_operand(id).is_some_and(exact_core_plan::open_style_supported)
+                {
+                    computed = true;
+                    open_scalar = true;
+                }
+            }
             continue;
         };
         computed |= !paint;
@@ -1012,7 +1047,7 @@ fn style_entries(
     } else {
         None
     };
-    if arms.is_empty() && metrics.is_empty() {
+    if arms.is_empty() && metrics.is_empty() && !open_scalar {
         let typo = match typography_fn {
             Some(f) => format!("typography: Some({f}), "),
             None => String::new(),
@@ -1028,14 +1063,28 @@ fn style_entries(
     };
     let mut out = format!("Some(&exact_core_plan::StyleUnit {{ borders: {borders}, {named}");
     // A unit whose every literal is a column's has no arm to read the value.
-    let value = if arms.is_empty() { "_" } else { "v" };
-    let plan = if templates.is_empty() { "_" } else { "p" };
+    let value = if arms.is_empty() && !open_scalar {
+        "_"
+    } else {
+        "v"
+    };
+    let plan = if templates.is_empty() && !open_scalar {
+        "_"
+    } else {
+        "p"
+    };
     write!(out, "parse: |{plan}, b, {value}| {{ #[allow(unused_imports)] use exact_core_plan::{{Declaration::*, StyleValue::*, Direction as Dir, paint::{{ShadowLayer, ShadowColour::*}}}}; match b.id {{\n").unwrap();
     for arm in arms {
         writeln!(out, "        {arm}").unwrap();
     }
-    out.push_str("        _ => None, } }, bind: ");
-    let bind = if guarded {
+    if open_scalar {
+        out.push_str("        _ => exact_core_plan::parse_scalar_open(p, b, v), } }, bind: ");
+    } else {
+        out.push_str("        _ => None, } }, bind: ");
+    }
+    let bind = if open_scalar {
+        "bind_scalar_style"
+    } else if guarded {
         "bind_guarded_style"
     } else {
         "bind_style"
@@ -1078,15 +1127,20 @@ fn style_entries(
     } else {
         0
     };
-    let paint = match (bound_paint, paints, unread | paint_guards) {
-        (false, false, _) => "None".to_owned(),
-        (true, _, 0) => "Some(&exact_core_plan::paint::BOUND)".to_owned(),
-        (false, true, 0) => "Some(&exact_core_plan::paint::FIXED)".to_owned(),
-        (true, _, selection) => {
-            format!("Some(const {{ &exact_core_plan::paint::bound_with::<{selection}>() }})")
-        }
-        (false, ..) => {
-            format!("Some(const {{ &exact_core_plan::paint::fixed_with::<{unread}>() }})")
+    let paint = if open_paint {
+        let selection = unread | paint_guards;
+        format!("Some(const {{ &exact_core_plan::paint::dynamic_bound_with::<{selection}>() }})")
+    } else {
+        match (bound_paint, paints, unread | paint_guards) {
+            (false, false, _) => "None".to_owned(),
+            (true, _, 0) => "Some(&exact_core_plan::paint::BOUND)".to_owned(),
+            (false, true, 0) => "Some(&exact_core_plan::paint::FIXED)".to_owned(),
+            (true, _, selection) => {
+                format!("Some(const {{ &exact_core_plan::paint::bound_with::<{selection}>() }})")
+            }
+            (false, ..) => {
+                format!("Some(const {{ &exact_core_plan::paint::fixed_with::<{unread}>() }})")
+            }
         }
     };
     write!(out, ", paint: {paint}, grid: ").unwrap();

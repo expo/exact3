@@ -142,7 +142,7 @@ pub(crate) struct Alternatives {
 /// Whether an open (unbounded) runtime style expression can be parsed dynamically by
 /// the dynamic style link (`exact_core_link::parse_style`). Display, overflow, grid
 /// templates, and shorthand keep closed admission so layout solver selection stays exact.
-pub(crate) fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool {
+pub fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool {
     use exact_core::style_ir::StylePropId as P;
     p.limit().is_some()
         || p.padding_side().is_some()
@@ -194,6 +194,59 @@ pub(crate) fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool
                 | P::TEXT_WRAP_STYLE
                 | P::OPACITY
         )
+}
+
+/// Lightweight scalar-only runtime binding for product links with open style expressions
+/// (e.g. compiled-once components taking numeric `width`, `height`, or `border-radius` props)
+/// without linking the full CSS parser into `exact_core_product`.
+#[inline(never)]
+pub fn bind_scalar_style(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+) -> Option<Box<dyn BoundStyle>> {
+    if let Some(table) = alternatives::<{ crate::GUARD_CALLS }>(p, b, parse) {
+        return Some(Box::new(table));
+    }
+    let key = crate::binding_name(b);
+    let property = crate::support::lookup(&key)
+        .or_else(|| crate::terminal_style(&key))?
+        .style()?;
+    let is_open = guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_none();
+    (is_open && open_style_supported(property)).then(|| {
+        Box::new(DynamicStyle {
+            binding: *b,
+            parse,
+            tracked: None,
+        }) as Box<dyn BoundStyle>
+    })
+}
+
+/// Scalar-only parser for open style/corner bindings in generated products (`#![no_std]` safe).
+pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
+    if let Some(id) = crate::vocab::StyleId::from_bit(u32::from(b.id)) {
+        if let Some(crate::paint::PaintField::Corner(i)) = crate::paint::field(id.name()) {
+            let n = match value {
+                Value::Number(n) => *n as f32,
+                v => v.as_str()?.trim().strip_suffix("px")?.parse::<f32>().ok()?,
+            };
+            return (n.is_finite() && n >= 0.)
+                .then(|| Declaration::Paint(crate::paint::PaintOp::points(i, n.to_bits())));
+        }
+    }
+    let key = crate::binding_name(b);
+    let property = crate::support::lookup(&key)
+        .or_else(|| crate::terminal_style(&key))?
+        .style()?;
+    if !open_style_supported(property) {
+        return None;
+    }
+    let lit = match value {
+        Value::Bool(b) => exact_core::style_ir::literal::Literal::Bool(*b),
+        Value::Number(n) => exact_core::style_ir::literal::Literal::Number(*n),
+        v => exact_core::style_ir::literal::Literal::Str(v.as_str()?),
+    };
+    exact_core::style_ir::literal::value_in(property, lit, None).map(Declaration::Set)
 }
 
 /// A changed border (or gesture-target height) can leave the frame unchanged. Its

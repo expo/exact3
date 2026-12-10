@@ -60,6 +60,43 @@ impl Token {
 pub fn mandatory(c: C) -> bool {
     matches!(c, BK | CR | LF | NL)
 }
+fn push_token(
+    out_last: Option<&mut (usize, Token)>,
+    offset: usize,
+    mut ch: char,
+    strict: &impl Fn(usize) -> bool,
+) -> Option<(usize, Token)> {
+    let raw = if ch.is_ascii() {
+        ASCII_LINE_BREAK[ch as usize]
+    } else {
+        line_break_class(ch)
+    };
+    let class = match raw {
+        AI | SG | XX => AL,
+        SA if is_mn_or_mc(ch) => CM,
+        SA => AL,
+        CJ if strict(offset) => NS,
+        CJ => ID,
+        c => c,
+    };
+    if matches!(class, CM | ZWJ) {
+        if let Some((_, prev)) = out_last {
+            if !mandatory(prev.class) && !matches!(prev.class, SP | ZW) {
+                prev.zwj_end = raw == ZWJ;
+                return None;
+            }
+        }
+        ch = 'A';
+    }
+    Some((
+        offset,
+        Token {
+            class: if matches!(class, CM | ZWJ) { AL } else { class },
+            ch,
+            zwj_end: raw == ZWJ,
+        },
+    ))
+}
 async fn tokens(
     text: &str,
     strict: impl Fn(usize) -> bool,
@@ -67,73 +104,19 @@ async fn tokens(
 ) -> Vec<(usize, Token)> {
     if !work.can_wait_for_shaping {
         let mut out: Vec<(usize, Token)> = Vec::with_capacity(text.len());
-        for (offset, mut ch) in text.char_indices() {
-            let raw = if ch.is_ascii() {
-                ASCII_LINE_BREAK[ch as usize]
-            } else {
-                line_break_class(ch)
-            };
-            let class = match raw {
-                AI | SG | XX => AL,
-                SA if is_mn_or_mc(ch) => CM,
-                SA => AL,
-                CJ if strict(offset) => NS,
-                CJ => ID,
-                c => c,
-            };
-            if matches!(class, CM | ZWJ) {
-                if let Some((_, prev)) = out.last_mut() {
-                    if !mandatory(prev.class) && !matches!(prev.class, SP | ZW) {
-                        prev.zwj_end = raw == ZWJ;
-                        continue;
-                    }
-                }
-                ch = 'A';
+        for (offset, ch) in text.char_indices() {
+            if let Some(tok) = push_token(out.last_mut(), offset, ch, &strict) {
+                out.push(tok);
             }
-            out.push((
-                offset,
-                Token {
-                    class: if matches!(class, CM | ZWJ) { AL } else { class },
-                    ch,
-                    zwj_end: raw == ZWJ,
-                },
-            ));
         }
         return out;
     }
     let mut out = crate::work::Parts::<(usize, Token)>::default();
-    for (offset, mut ch) in text.char_indices() {
+    for (offset, ch) in text.char_indices() {
         charge!(work);
-        let raw = if ch.is_ascii() {
-            ASCII_LINE_BREAK[ch as usize]
-        } else {
-            line_break_class(ch)
-        };
-        let class = match raw {
-            AI | SG | XX => AL,
-            SA if is_mn_or_mc(ch) => CM,
-            SA => AL,
-            CJ if strict(offset) => NS,
-            CJ => ID,
-            c => c,
-        };
-        if matches!(class, CM | ZWJ) {
-            if let Some((_, prev)) = out.last_mut() {
-                if !mandatory(prev.class) && !matches!(prev.class, SP | ZW) {
-                    prev.zwj_end = raw == ZWJ;
-                    continue;
-                }
-            }
-            ch = 'A';
+        if let Some(tok) = push_token(out.last_mut(), offset, ch, &strict) {
+            out.push(tok);
         }
-        out.push((
-            offset,
-            Token {
-                class: if matches!(class, CM | ZWJ) { AL } else { class },
-                ch,
-                zwj_end: raw == ZWJ,
-            },
-        ));
     }
     out.gather(work).await
 }

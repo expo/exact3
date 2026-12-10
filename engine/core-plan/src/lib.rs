@@ -22,9 +22,10 @@ mod computed;
 pub mod paint;
 mod paint_field;
 pub use computed::{
-    bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_style,
-    display_forms, flex_columns, forms, guard_calls, guarded_forms, literal_value, solvers,
-    BoundStyle, Declaration, GridLink, StyleLink, StyleUnit, SCALAR_STYLES,
+    bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
+    bind_style, display_forms, flex_columns, forms, guard_calls, guarded_forms, literal_value,
+    open_style_supported, parse_scalar_open, solvers, BoundStyle, Declaration, GridLink, StyleLink,
+    StyleUnit, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -794,7 +795,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     }
                     computed_style = !edge_missing
                         && SELECT & BOUND_STYLE != 0
-                        && (rule.style().is_some() && (closed || links.product.is_none()) || paint)
+                        && (rule.style().is_some() || paint)
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
                     let dynamic_field_type = matches!(rule, Lower::ControlType)
                         && SELECT & PROPERTY_WORDS != 0
@@ -1044,10 +1045,37 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let mut box_style =
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
+            let b = p.binding(id);
             if let Some(translate::Binding::Paint(paint::PaintField::Border(side))) =
                 bindings[id.0 as usize].2
             {
                 box_style.fixed_border_colours |= 1 << side;
+            } else if bindings[id.0 as usize].3
+                && b.kind == BindingKind::Style
+                && styles.is_some_and(|unit| {
+                    crate::vocab::StyleId::from_bit(u32::from(b.id))
+                        .and_then(|sid| paint::field(sid.name()))
+                        .is_some_and(|f| {
+                            if let paint::PaintField::Border(side) = f {
+                                let all_explicit = code::guarded_values::<SELECT>(p, &b, |v| {
+                                    matches!(
+                                        (unit.parse)(p, &b, &v),
+                                        Some(Declaration::Paint(op))
+                                            if !matches!(op.value, paint::PaintValue::Current)
+                                    )
+                                    .then_some(())
+                                })
+                                .is_some();
+                                if all_explicit {
+                                    box_style.fixed_border_colours |= 1 << side;
+                                }
+                                all_explicit
+                            } else {
+                                false
+                            }
+                        })
+                })
+            {
             }
         }
         boxes.push(box_style);
@@ -1078,7 +1106,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         p.regions
             .iter()
             .filter_map(|r| r.parent.map(|n| n.0 as usize)),
-        cfg!(not(target_os = "ios")),
+        cfg!(not(target_os = "ios")) && links.style_column != Some(StyleColumn::Ios),
         |key| mapped(key.into(), 1),
     );
     if let Some(columns) = links.selected_columns::<SELECT>() {

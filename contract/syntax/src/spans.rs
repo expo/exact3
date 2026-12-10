@@ -76,6 +76,7 @@ macro_rules! leaves {
 }
 leaves!(
     String,
+    Box<str>,
     bool,
     f64,
     u16,
@@ -187,7 +188,7 @@ macro_rules! structs {
     )* };
 }
 structs! {
-    NameSpans { extents, names, sources, expressions, collections, vnext }
+    NameSpans { extents, names, sources, margin_values, expressions, collections, vnext }
     CollectionSyntax { declarations, writes, reads }
     CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
     CollectionPartition { span }

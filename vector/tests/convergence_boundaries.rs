@@ -63,13 +63,20 @@ fn check_root_isolation(meta: &serde_json::Value) -> Result<(), String> {
 /// - Only `exact-canvas-painter` and `exact-canvas-painter-dash` may reach
 ///   deferred `exact-canvas-painter` or `exact-gpu-painter` (directly or
 ///   transitively) along resolved normal edges (`LLP 1233.000` D2.2).
-/// - Only `exact-kernel` (and `exact-textflow` itself) may directly depend on
-///   `exact-textflow` along resolved normal edges, and no non-`exact-kernel`
-///   crate may reach `exact-textflow` without traversing `exact-kernel`.
+/// - No workspace member may depend on the deleted legacy crates
+///   (`exact-textflow`, `exact-svg-filter`, `exact-engine-host`,
+///   `exact-scene-focus`, `exact-runner`, `taffy`).
+/// - Only `contract` may have an unconditional direct normal dependency on
+///   `exact-kernel` (the remaining 4 crates — `exact-core-engine`, `exact-scene`,
+///   `exact-scene-images`, `exact-svg-file` — keep `exact-kernel` strictly
+///   optional behind opt-in features).
 fn check_root_painter_allowlist(meta: &serde_json::Value) -> Result<(), String> {
     const PAINTER_TARGETS: &[&str] = &["exact-canvas-painter", "exact-gpu-painter"];
     const PAINTER_ALLOWLIST: &[&str] = &["exact-canvas-painter", "exact-canvas-painter-dash"];
-    const TEXTFLOW_ALLOWLIST: &[&str] = &["exact-kernel", "exact-textflow"];
+    const RETIRED_CRATES: &[&str] =
+        &["exact-textflow", "exact-svg-filter", "exact-engine-host", "exact-scene-focus", "exact-runner", "taffy"];
+    const DIRECT_KERNEL_ALLOWLIST: &[&str] =
+        &["contract", "exact-core-engine", "exact-scene", "exact-scene-images", "exact-svg-file"];
 
     let mut id_to_name: BTreeMap<&str, &str> = BTreeMap::new();
     for pkg in meta["packages"].as_array().expect("packages") {
@@ -98,40 +105,14 @@ fn check_root_painter_allowlist(meta: &serde_json::Value) -> Result<(), String> 
 
     for &member_id in &workspace_members {
         let member_name = id_to_name.get(member_id).copied().unwrap_or(member_id);
-        if !TEXTFLOW_ALLOWLIST.contains(&member_name) {
-            for legacy in ["exact-textflow", "exact-svg-filter"] {
-                if let Some(direct) = normal_edges.get(member_id) {
-                    for &dep_id in direct {
-                        if id_to_name.get(dep_id).copied() == Some(legacy) {
-                            return Err(format!("{member_name} has a direct normal dependency on {legacy}"));
-                        }
-                    }
+        if let Some(direct) = normal_edges.get(member_id) {
+            for &dep_id in direct {
+                let dep_name = id_to_name.get(dep_id).copied().unwrap_or(dep_id);
+                if RETIRED_CRATES.contains(&dep_name) {
+                    return Err(format!("{member_name} has a direct normal dependency on retired crate {dep_name}"));
                 }
-                // Verify member cannot reach legacy textflow/svg-filter along resolved normal edges
-                // without passing through exact-kernel.
-                let mut tf_seen = BTreeSet::new();
-                let mut tf_queue = VecDeque::new();
-                if let Some(direct) = normal_edges.get(member_id) {
-                    for &d in direct {
-                        if id_to_name.get(d).copied() != Some("exact-kernel") && tf_seen.insert(d) {
-                            tf_queue.push_back(d);
-                        }
-                    }
-                }
-                while let Some(curr) = tf_queue.pop_front() {
-                    let curr_name = id_to_name.get(curr).copied().unwrap_or(curr);
-                    if curr_name == legacy {
-                        return Err(format!(
-                            "{member_name} reaches {legacy} along resolved normal deps outside exact-kernel"
-                        ));
-                    }
-                    if let Some(nexts) = normal_edges.get(curr) {
-                        for &n in nexts {
-                            if id_to_name.get(n).copied() != Some("exact-kernel") && tf_seen.insert(n) {
-                                tf_queue.push_back(n);
-                            }
-                        }
-                    }
+                if dep_name == "exact-kernel" && !DIRECT_KERNEL_ALLOWLIST.contains(&member_name) {
+                    return Err(format!("{member_name} has an unexpected direct normal dependency on exact-kernel"));
                 }
             }
         }
@@ -238,73 +219,55 @@ fn seeded_boundary_violations_are_refused() {
     });
     assert!(check_root_painter_allowlist(&optional_disabled).is_ok());
 
-    // Seed (c): direct normal dependency exact-core-engine -> exact-textflow is refused.
-    let direct_textflow = serde_json::json!({
+    // Seed (c): direct normal dependency on any retired crate (e.g. exact-textflow,
+    // exact-svg-filter, exact-engine-host, exact-scene-focus) is refused even from exact-kernel.
+    for retired in ["exact-textflow", "exact-svg-filter", "exact-engine-host", "exact-scene-focus"] {
+        let seeded = serde_json::json!({
+            "packages": [
+                {"id": "k#0.1.0", "name": "exact-kernel"},
+                {"id": "r#0.1.0", "name": retired}
+            ],
+            "workspace_members": ["k#0.1.0", "r#0.1.0"],
+            "resolve": {
+                "nodes": [
+                    {"id": "k#0.1.0", "deps": [{"pkg": "r#0.1.0", "dep_kinds": [{"kind": null}]}]},
+                    {"id": "r#0.1.0", "deps": []}
+                ]
+            }
+        });
+        assert!(check_root_painter_allowlist(&seeded).is_err(), "retired crate {retired} must be refused");
+    }
+
+    // Seed (d): adding a direct normal exact-kernel edge back to a decoupled crate
+    // (e.g. exact-static-web or exact-plan-kernel-helpers) is refused, while allowlisted
+    // remaining edges (e.g. contract) are admitted.
+    let readded_kernel = serde_json::json!({
         "packages": [
-            {"id": "ce#0.1.0", "name": "exact-core-engine"},
-            {"id": "tf#0.1.0", "name": "exact-textflow"}
+            {"id": "web#0.1.0", "name": "exact-static-web"},
+            {"id": "k#0.1.0", "name": "exact-kernel"}
         ],
-        "workspace_members": ["ce#0.1.0", "tf#0.1.0"],
+        "workspace_members": ["web#0.1.0", "k#0.1.0"],
         "resolve": {
             "nodes": [
-                {"id": "ce#0.1.0", "deps": [{"pkg": "tf#0.1.0", "dep_kinds": [{"kind": null}]}]},
-                {"id": "tf#0.1.0", "deps": []}
+                {"id": "web#0.1.0", "deps": [{"pkg": "k#0.1.0", "dep_kinds": [{"kind": null}]}]},
+                {"id": "k#0.1.0", "deps": []}
             ]
         }
     });
-    assert!(check_root_painter_allowlist(&direct_textflow).is_err());
+    assert!(check_root_painter_allowlist(&readded_kernel).is_err());
 
-    // Seed (d): any non-exact-kernel crate (e.g. exact-kernel-style) directly or transitively
-    // depending on exact-textflow outside exact-kernel is refused, while exact-kernel -> exact-textflow
-    // is admitted.
-    let style_textflow = serde_json::json!({
+    let allowlisted_kernel = serde_json::json!({
         "packages": [
-            {"id": "lower#0.1.0", "name": "contract-lower"},
-            {"id": "style#0.1.0", "name": "exact-kernel-style"},
-            {"id": "tf#0.1.0", "name": "exact-textflow"}
-        ],
-        "workspace_members": ["lower#0.1.0", "style#0.1.0", "tf#0.1.0"],
-        "resolve": {
-            "nodes": [
-                {"id": "lower#0.1.0", "deps": [{"pkg": "style#0.1.0", "dep_kinds": [{"kind": null}]}]},
-                {"id": "style#0.1.0", "deps": [{"pkg": "tf#0.1.0", "dep_kinds": [{"kind": null}]}]},
-                {"id": "tf#0.1.0", "deps": []}
-            ]
-        }
-    });
-    assert!(check_root_painter_allowlist(&style_textflow).is_err());
-
-    let kernel_only_textflow = serde_json::json!({
-        "packages": [
-            {"id": "k#0.1.0", "name": "exact-kernel"},
             {"id": "c#0.1.0", "name": "contract"},
-            {"id": "tf#0.1.0", "name": "exact-textflow"}
+            {"id": "k#0.1.0", "name": "exact-kernel"}
         ],
-        "workspace_members": ["k#0.1.0", "c#0.1.0", "tf#0.1.0"],
+        "workspace_members": ["c#0.1.0", "k#0.1.0"],
         "resolve": {
             "nodes": [
                 {"id": "c#0.1.0", "deps": [{"pkg": "k#0.1.0", "dep_kinds": [{"kind": null}]}]},
-                {"id": "k#0.1.0", "deps": [{"pkg": "tf#0.1.0", "dep_kinds": [{"kind": null}]}]},
-                {"id": "tf#0.1.0", "deps": []}
+                {"id": "k#0.1.0", "deps": []}
             ]
         }
     });
-    assert!(check_root_painter_allowlist(&kernel_only_textflow).is_ok());
-
-    // Seed (e): any non-exact-kernel crate (e.g. exact-kernel-style) reaching exact-svg-filter
-    // outside exact-kernel is refused, while exact-kernel -> exact-svg-filter is admitted.
-    let style_svg_filter = serde_json::json!({
-        "packages": [
-            {"id": "style#0.1.0", "name": "exact-kernel-style"},
-            {"id": "sf#0.1.0", "name": "exact-svg-filter"}
-        ],
-        "workspace_members": ["style#0.1.0", "sf#0.1.0"],
-        "resolve": {
-            "nodes": [
-                {"id": "style#0.1.0", "deps": [{"pkg": "sf#0.1.0", "dep_kinds": [{"kind": null}]}]},
-                {"id": "sf#0.1.0", "deps": []}
-            ]
-        }
-    });
-    assert!(check_root_painter_allowlist(&style_svg_filter).is_err());
+    assert!(check_root_painter_allowlist(&allowlisted_kernel).is_ok());
 }

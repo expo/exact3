@@ -231,6 +231,9 @@ pub(super) struct SwiftHooks {
     pub button: bool,
     pub field: bool,
     pub field_input: bool,
+    pub field_keys: bool,
+    pub textarea: bool,
+    pub native_hints: bool,
     pub vectors: bool,
     pub hrefs: bool,
     pub images: bool,
@@ -676,6 +679,53 @@ impl SwiftHooks {
             } else {
                 out.push_str("  @inline(__always) func deliverFieldInput(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ delivered: String, _ capture: FieldCapture) {}\n");
             }
+            if self.textarea {
+                if self.field_keys {
+                    out.push_str(
+                        "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value != id } }\n",
+                    );
+                }
+                if self.development {
+                    out.push_str("  func clearTextInputPrivateCapture(_ id: UInt32) { privateFieldCaptures.remove(id) }\n");
+                    if self.resident {
+                        out.push_str("  func recordTextInputSink(_ target: ExactSceneTarget) { textSink?(target); hostWitness.delivered() }\n");
+                    } else {
+                        out.push_str("  func recordTextInputSink(_ target: ExactSceneTarget) { textSink?(target) }\n");
+                    }
+                }
+                if self.native_hints {
+                    out.push_str(
+                        "  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {\n\
+                         \x20   guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }\n\
+                         \x20   let value = stringBytes { count in exact_snapshot_side_text(snapshot.raw, SceneTable.fieldhints.rawValue, UInt64(id), count) }\n\
+                         \x20   let colour = r.coloured != 0 ? packedControlColour(r.light, r.dark) : nil\n\
+                         \x20   input.textInputSetPlaceholder(value, colour: colour)\n\
+                         \x20   return input.textInputApplyTraits(\n\
+                         \x20     field_capitalization(r.capitalization),\n\
+                         \x20     r.keyboard == 1 ? UIView(frame: .zero) : nil, field_keyboard(r.keyboard),\n\
+                         \x20     field_returnkey(r.returnkey), fieldContent(r.content),\n\
+                         \x20     r.correction_off != 0 ? .no : .default, r.spelling_off != 0 ? .no : .default,\n\
+                         \x20     r.secure != 0)\n\
+                         \x20 }\n",
+                    );
+                }
+                if self.text_styles {
+                    out.push_str(
+                        "  func textInputAlignmentFor(_ id: UInt32) -> NSTextAlignment? { textStyle(id).map { $0.alignment == 0 ? .natural : textAlignment($0.alignment - 1) } ?? .natural }\n",
+                    );
+                }
+                if self.typography {
+                    out.push_str(
+                        "  func applyTextInputDirection(_ id: UInt32, _ input: TextInputView) {\n\
+                         \x20   switch writingDirection(id) {\n\
+                         \x20   case .rightToLeft: input.semanticContentAttribute = .forceRightToLeft\n\
+                         \x20   case .leftToRight: input.semanticContentAttribute = .forceLeftToRight\n\
+                         \x20   default: input.semanticContentAttribute = .unspecified\n\
+                         \x20   }\n\
+                         \x20 }\n",
+                    );
+                }
+            }
         }
         let sdui = self.sdui;
         let _ = writeln!(
@@ -884,14 +934,27 @@ impl SwiftHooks {
         );
         if self.typography && (self.button || self.field) {
             // A native control draws its own title; a label it holds draws nothing.
-            let owners: Vec<_> = [(self.button, "UIButton"), (self.field, "UITextField")]
-                .into_iter()
-                .filter_map(|(selected, class)| selected.then(|| format!("view is {class}")))
-                .collect();
+            let owners: Vec<_> = [
+                (self.button, "UIButton"),
+                (self.field, "UITextField"),
+                (self.field && self.textarea, "UITextView"),
+            ]
+            .into_iter()
+            .filter_map(|(selected, class)| selected.then(|| format!("view is {class}")))
+            .collect();
             let _ = writeln!(
                 out,
                 "@inline(__always) func drawsItsOwnText(_ view: UIView) -> Bool {{ {} }}",
                 owners.join(" || ")
+            );
+        }
+        if self.field && self.textarea {
+            out.push_str(
+                "@MainActor @inline(__always) func textAreaViewType(_ view: SessionView) -> UIView.Type? { SceneTextArea.self }\n\
+                 @MainActor @inline(__always) func installTextAreaView(_ view: SessionView, _ child: UIView) { if let area = child as? SceneTextArea { view.installTextArea(area) } }\n\
+                 @MainActor @inline(__always) func retireTextArea(_ view: SessionView, _ id: UInt32, _ child: UIView) { if let area = child as? SceneTextArea { view.retireTextInput(id, area) } }\n\
+                 @MainActor @inline(__always) func disposeTextArea(_ view: SessionView, _ id: UInt32, _ child: UIView) { if let area = child as? SceneTextArea { area.textInputRetireDelegate(); view.retireTextInput(id, area) } }\n\
+                 @MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n",
             );
         }
         if self.fold_env {
@@ -1164,9 +1227,9 @@ impl SwiftHooks {
             return;
         }
         let shape_flags = if self.hover {
-            "SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.nativeHover"
+            "SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.nativeHover | SceneFlag.fieldMultiline"
         } else {
-            "SceneFlag.pressable | SceneFlag.scrolls"
+            "SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.fieldMultiline"
         };
         let _ = writeln!(
             out,

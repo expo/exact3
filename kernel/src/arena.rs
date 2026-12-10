@@ -482,7 +482,7 @@ impl NodeArena {
     }
 
     /// Resolved exclusions in this leaf's border-box coordinates.
-    pub fn flow_shapes(&self, slot: u32) -> &[exact_textflow::FlowShape] {
+    pub fn flow_shapes(&self, slot: u32) -> &[crate::textflow::FlowShape] {
         self.flow.get(&slot).map_or(&[], |s| s.shapes.as_slice())
     }
 
@@ -848,7 +848,7 @@ impl NodeArena {
                             // §10.8.1), so its run is in the paragraph's style.
                             NodeType::Image if self.is_run_image(*child) => {
                                 out.push(TextRun {
-                                    text: crate::text::inline_box::INLINE_BOX_TEXT.into(),
+                                    text: boundary.inline_box(),
                                     style: rows.style(),
                                     edges: Default::default(),
                                     inline: Some(

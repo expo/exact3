@@ -241,6 +241,23 @@ pub(super) fn stage_question(
             affected,
             exact_core_eval::equivalent,
         )?;
+    } else if let Question::Ask { args, .. } = question {
+        if !data.is_current(resource) {
+            if let Some(val) = state
+                .kept_seed
+                .as_deref()
+                .and_then(|kept| kept.match_resource(plan, resource, args))
+            {
+                candidate.stage(
+                    &state.graph,
+                    turn,
+                    cell(plan, resource, ResourcePart::Value),
+                    val,
+                    affected,
+                    exact_core_eval::equivalent,
+                )?;
+            }
+        }
     }
     if question.list_changed() {
         let index = cell(plan, resource, ResourcePart::Value);

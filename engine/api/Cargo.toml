@@ -7,7 +7,6 @@ publish = false
 
 [features]
 default = []
-kernel = ["exact-scene/kernel"]
 
 [dependencies]
 exact-model = { path = "../../model" }

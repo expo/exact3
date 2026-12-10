@@ -184,3 +184,91 @@ fn a_locked_store_boots_locked_keeps_everything_and_recovers_on_unlock() {
     assert_eq!(host.account().0, "signed-in");
     assert_eq!(host.notes(), ["kept through the lock"]);
 }
+
+/// Account-keyed `keep` for a secret-bearing source (`whoAmI`) through `AccountDoor`
+/// (`LLP 1172.009` step 3): persists under `<base>/Accounts/<account_key>/kept.exkp`,
+/// hydrates offline before `whoAmI` answers on relaunch, disappears on sign-out, and never
+/// leaks across accounts.
+#[test]
+fn account_door_persists_and_isolates_kept_secret_answers_1172_009() {
+    let world = World::with(|src| {
+        assert!(
+            src.contains("resource profile = whoAmI() when account.state == \"signed-in\" as shape Profile else empty(subject=\"\")"),
+            "fixture must declare profile resource:\n{src}"
+        );
+        src.replace(
+            "resource profile = whoAmI() when account.state == \"signed-in\" as shape Profile else empty(subject=\"\")",
+            "resource profile = whoAmI() when account.state == \"signed-in\" as shape Profile else empty(subject=\"\") keep",
+        )
+    });
+
+    // 1. Alice signs in and receives her live profile from whoAmI().
+    let mut host = cold_signed_out(&world);
+    sign_in(&mut host, "alice");
+    assert_eq!(host.profile().as_deref(), Some("alice"));
+    let alice_kept = account_directory(&world.base(), &key(&world, "alice"))
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("kept.exkp");
+    assert!(
+        alice_kept.is_file(),
+        "Alice's kept.exkp must be persisted under her account directory: {}",
+        alice_kept.display()
+    );
+    drop(host);
+
+    // 2. Stop the IdP: offline cold relaunch opens Alice's partition and hydrates her kept
+    //    profile BEFORE any network request is dispatched!
+    world.stop_idp();
+    let mut host = world.launch();
+    host.settle_local();
+    assert_eq!(host.phase(), Phase::Inside);
+    assert!(host.sent.is_empty(), "zero network traffic before dispatch");
+    assert_eq!(
+        host.profile().as_deref(),
+        Some("alice"),
+        "Alice's kept secret profile must hydrate offline on relaunch"
+    );
+
+    // 3. Sign out: outside any partition, Alice's kept profile is gone while kept.exkp stays sealed.
+    sign_out(&mut host);
+    assert_eq!(host.phase(), Phase::Outside);
+    assert_ne!(
+        host.profile().as_deref(),
+        Some("alice"),
+        "signed-out session must never display Alice's kept profile"
+    );
+    assert!(
+        alice_kept.is_file(),
+        "keep-sealed preserves Alice's kept.exkp"
+    );
+
+    // 4. Bob signs in: even if Alice's kept.exkp bytes were copied into Bob's directory (W1 seed),
+    //    EXKP v2 account-key verification fails closed and Bob never sees Alice's profile offline.
+    world.restart_idp();
+    sign_in(&mut host, "bob");
+    assert_eq!(host.profile().as_deref(), Some("bob"));
+    let bob_kept = account_directory(&world.base(), &key(&world, "bob"))
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("kept.exkp");
+    assert!(bob_kept.is_file());
+    drop(host);
+
+    // W1 cross-account file swap seed: overwrite Bob's kept.exkp with Alice's kept.exkp,
+    // stop the IdP, and relaunch as Bob. Bob must NOT see "alice".
+    let alice_bytes = std::fs::read(&alice_kept).unwrap();
+    std::fs::write(&bob_kept, &alice_bytes).unwrap();
+    world.stop_idp();
+    let mut host = world.launch();
+    host.settle_local();
+    assert_eq!(host.phase(), Phase::Inside);
+    assert_eq!(host.account().1, "bob");
+    assert_eq!(
+        host.profile().as_deref(),
+        Some(""),
+        "Bob must reject Alice's swapped kept.exkp and fall back to empty placeholder"
+    );
+}

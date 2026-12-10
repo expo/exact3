@@ -63,6 +63,8 @@ pub(crate) struct PublicationWork {
     pub(crate) keep_data_views: bool,
     /// Seed: the data split counts documents, not authored routes, as what it shares.
     pub(crate) count_data_documents: bool,
+    /// Seed: disable ActivationCache to verify byte-identical cached vs uncached parity.
+    pub(crate) disable_activation_cache: bool,
     /// Seed: the data split admits a read whose request reads only local state.
     pub(crate) admit_local_reads: bool,
     /// Seed: a view's comparison of any value with a route's name selects that route.

@@ -27,6 +27,19 @@ pub(crate) fn constant(e: &Expr, fns: &[FnDecl]) -> Option<String> {
     )
 }
 
+/// Fold a constant template expression (`${1}px`, etc.) through known functions.
+/// Returns `None` if `e` is not a template or depends on runtime values.
+pub(crate) fn constant_template<'a>(
+    e: &'a Expr,
+    fns: &impl Fn(&str) -> Option<(&'a FnDecl, &'a Expr)>,
+) -> Option<String> {
+    if !matches!(e, Expr::Template(..)) {
+        return None;
+    }
+    let mut remaining = Budget::new();
+    Some(text(fold::<false>(e, fns, &mut Vec::new(), 0, &mut remaining)?).into_string())
+}
+
 /// A condition known at build, through the compiler's constant folder.
 pub(crate) fn condition<'a>(
     e: &'a Expr,

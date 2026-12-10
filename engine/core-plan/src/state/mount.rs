@@ -273,6 +273,13 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             }
             Box::new(lt)
         }),
+        kept_seed: if DATA {
+            kept_seed
+                .filter(|k| !k.entries.is_empty())
+                .map(|k| Box::new(k.clone()))
+        } else {
+            None
+        },
         ..State::default()
     };
     if let (true, Some(facts), Some(data)) = (DATA, host_facts, state.data.as_mut()) {

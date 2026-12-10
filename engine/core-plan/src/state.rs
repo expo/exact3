@@ -105,6 +105,10 @@ struct State {
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
     split_saved_styles: BTreeMap<SlotId, [Option<exact_core::style_ir::StyleOperand>; 6]>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
+    /// Kept answers retained across early post-boot turns so account-gated `keep` resources
+    /// (e.g. `when account.state == "signed-in"`) hydrate immediately when their gate first opens
+    /// (`LLP 1172.009` step 3). `None` when no kept image was supplied at boot (`P9`).
+    kept_seed: Option<Box<exact_core_data::kept::KeptImage>>,
     #[cfg(not(exact_core_no_std))]
     action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
     #[cfg(not(exact_core_no_std))]

@@ -1,6 +1,0 @@
-check = "cargo test -p exact-scene-focus --lib awaited_direct_inline_role_marks_the_owner_unprojected -- --ignored"
-
-gate = false
-package = "exact-scene-focus"
-paths = ["scene/focus"]
-awaited = { reason = "An inline radio is absent from the mounted child list of its direct radiogroup.", until = "An inline member-role edit invalidates its direct owner.", diagnostic = "inline radio leaves its direct-child composite projected" }

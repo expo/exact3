@@ -77,6 +77,10 @@ macro_rules! admission {
                 $($(writeln!(out, "{} => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
             }
             out.push_str("_ => 0, } }\n");
+            out.push_str("pub(crate) fn native_reader_for(prop: u16, metadata: bool) -> u8 { match prop {\n");
+            $($(writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();)*)*
+            $($(writeln!(out, "{} if metadata => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
+            out.push_str("_ => 0, } }\n");
             out.push_str("pub(crate) const LIST_SUPPORT: &[(&str, Lower)] = &[\n");
             $(writeln!(out, "({:?}, {}),", $list, stringify!($list_rule)).unwrap();)*
             out.push_str("];\n");

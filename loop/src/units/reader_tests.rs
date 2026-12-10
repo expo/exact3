@@ -14,7 +14,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "contract",
             "engine/api",
             "engine/cost",
-            "engine/host",
             "kernel",
             "scene",
         ],
@@ -29,7 +28,7 @@ const RETAINED: &[(&str, &[&str])] = &[
     ("collection-reading", &["store/api", "store/collection-api", "store/memory", "store/sqlite"]),
     (
         "contract-difftest-generation",
-        &["engine/host", "location", "plan", "semantics/corpus", "tools/browser/cargo.rs"],
+        &["location", "plan", "semantics/corpus", "tools/browser/cargo.rs"],
     ),
     (
         "contract-it",
@@ -124,7 +123,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "layout/unit",
             "text/engine",
             "text/tables",
-            "textflow",
         ],
     ),
     ("loop-core-checks", &["owners.toml"]),
@@ -135,7 +133,6 @@ const RETAINED: &[(&str, &[&str])] = &[
     ("loop-queue-regressions", &["owners.toml"]),
     ("loop-receipts", &["owners.toml"]),
     ("loop-revision-checks", &["owners.toml"]),
-    ("scene-focus", &["scene/src/receipts.rs", "scene/src/snapshot.rs"]),
     ("scene-lib-tests-subset", &["apple/tool/tests/navigation/tabbed.contract"]),
     ("scene-navigation", &["apps/caltrain"]),
     (

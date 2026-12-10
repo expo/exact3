@@ -225,3 +225,170 @@ params
         "expected forma-param-range for out-of-range `when` value, got {errs2:#?}"
     );
 }
+
+#[test]
+fn virtualized_list_row_root_accepts_fixed_nonnegative_css_lengths_and_tokens() {
+    const DESIGN: &str = "\
+forma t
+
+axes
+  density = regular | compact
+
+theme
+  ui.space = 1px
+  ui.hairline = -exact-hairline
+  ui.fluid = 2em
+  ui.density = 1px
+    when density=compact: 2px
+  ui.mode-space = 12px
+    when density=compact: 8px
+";
+
+    let make_src = |style_block: &str, list_attrs: &str, row_attrs: &str| {
+        format!(
+            "\
+{style_block}component App
+  state spaced = true
+  view
+    list virtualized=true height=100 width=200 {list_attrs}
+      for x, i in range(40) key=x
+        column height=20 {row_attrs}
+          text `${{x}}`
+"
+        )
+    };
+
+    for prop in ["margin", "margin-top", "margin-bottom"] {
+        for value in [
+            "1",
+            "\"1px\"",
+            "`${1}px`",
+            "\"0.5px\"",
+            "\"calc(1px + 0%)\"",
+            "\"calc(0.1px + 0%)\"",
+            "\"1pt\"",
+            "\"ui.space\"",
+            "\"space.md\"",
+            "\"calc(ui.mode-space * 0 + 1px)\"",
+            "\"1lh\"",
+            "\"calc(1lh)\"",
+            "\"ui.hairline\"",
+            "\"-exact-hairline\"",
+        ] {
+            let attr = format!("{prop}={value}");
+            lower_all_with_design(&make_src("", "", &attr), Some(DESIGN))
+                .unwrap_or_else(|e| panic!("row {attr} failed: {e:#?}"));
+            lower_all_with_design(&make_src("", &attr, ""), Some(DESIGN))
+                .unwrap_or_else(|e| panic!("list {attr} failed: {e:#?}"));
+        }
+
+        for (value, fragment) in [
+            ("-1", "-1 is negative"),
+            ("\"-1px\"", "\"-1px\" is negative"),
+            ("\"calc(-1px + 0%)\"", "\"calc(-1px + 0%)\" is negative"),
+            ("\"10%\"", "\"10%\" depends on layout"),
+            ("\"1em\"", "\"1em\" depends on layout"),
+            (
+                "\"ui.fluid\"",
+                "\"ui.fluid\" resolves to \"2em\" on ios in an app mode, which depends on layout",
+            ),
+            ("\"ui.density\"", "\"ui.density\" changes with the app's modes"),
+            (
+                "\"calc(space.md - 12px)\"",
+                "\"calc(space.md - 12px)\" resolves to \"calc((10px) - 12px)\" on mac in an app mode, which is negative",
+            ),
+            (
+                "\"calc(ui.mode-space - 10px)\"",
+                "\"calc(ui.mode-space - 10px)\" resolves to \"calc((8px) - 10px)\" on ios in an app mode, which is negative",
+            ),
+            ("(i == 0 ? 0 : 1)", "reads the row or its index"),
+            ("x", "reads the row or its index"),
+            ("(spaced ? 0 : 1)", "is computed at run time"),
+            ("`${i}px`", "reads the row or its index"),
+            ("`${spaced ? 0 : 1}px`", "is computed at run time"),
+        ] {
+            let attr = format!("{prop}={value}");
+            let errs = lower_all_with_design(&make_src("", "", &attr), Some(DESIGN))
+                .expect_err(&format!("row {attr} should be refused"));
+            assert_eq!(errs[0].id, "lower-collection-flow", "{attr}: {errs:#?}");
+            assert!(
+                errs[0].message.contains(fragment),
+                "{attr}: expected {:?} in {:?}",
+                fragment,
+                errs[0].message
+            );
+        }
+    }
+
+    // Inline overrides over class margin declarations win per side.
+    for (class_row, inline_row, accepts) in [
+        ("margin-bottom=\"10%\"", "margin=0", true),
+        ("margin=\"10% 0 0\"", "margin-top=0", true),
+        ("margin=\"10% 0\"", "margin-top=0", false),
+        ("margin=0", "margin-bottom=\"10%\"", false),
+    ] {
+        let style_block = format!("style Spaced\n  {class_row}\n");
+        let attrs = format!("class=Spaced {inline_row}");
+        let row_res = lower_all_with_design(&make_src(&style_block, "", &attrs), Some(DESIGN));
+        assert_eq!(
+            row_res.is_ok(),
+            accepts,
+            "row {class_row} + {inline_row}: {row_res:?}"
+        );
+        let list_res = lower_all_with_design(&make_src(&style_block, &attrs, ""), Some(DESIGN));
+        assert_eq!(
+            list_res.is_ok(),
+            accepts,
+            "list {class_row} + {inline_row}: {list_res:?}"
+        );
+    }
+
+    // Multi-side shorthand with fixed lengths compiles.
+    lower_all_with_design(
+        &make_src("", "", "margin=\"1px 2px 3px 4px\""),
+        Some(DESIGN),
+    )
+    .expect("four-sided px margin shorthand should compile");
+}
+
+#[test]
+fn nested_popover_supplies_its_own_native_button_rows_without_false_refusal() {
+    let app = |body: &str| {
+        let indented = body
+            .lines()
+            .map(|line| format!("      {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "\
+component App
+  state busy = false
+  action go
+    busy = !busy
+  view
+    column
+{indented}
+"
+        )
+    };
+
+    for body in [
+        "column popover=\"auto\"\n  column popover=\"auto\"\n    button appearance=\"auto\" press=go\n      text \"Inner\"\n  button appearance=\"auto\" press=go\n    text \"Outer\"",
+        "column popover=\"auto\"\n  column role=\"group\"\n    button appearance=\"auto\" press=go\n      text \"Section item\"",
+        "column popover=\"auto\"\n  column role=\"group\"\n    column popover=\"auto\"\n      column role=\"group\"\n        button appearance=\"auto\" press=go\n          text \"Inner\"",
+        "column popover=\"auto\"\n  if busy\n    column popover=\"manual\"\n      column popover=\"auto\"\n        button appearance=\"auto\" press=go\n          text \"Inner\"",
+    ] {
+        lower_all_with_design(&app(body), None)
+            .unwrap_or_else(|e| panic!("expected nested popover/section to compile:\n{body}\n{e:#?}"));
+    }
+
+    for body in [
+        "column popover=\"auto\"\n  column popover=\"auto\"\n    row\n      button appearance=\"auto\" press=go\n        text \"Too deep\"",
+        "column popover=\"auto\"\n  column popover=\"auto\"\n    button press=go\n      button appearance=\"auto\" press=go\n        text \"Nested button\"",
+        "column popover=\"auto\"\n  column role=\"group\"\n    column role=\"group\"\n      button appearance=\"auto\" press=go\n        text \"Double section\"",
+    ] {
+        let errs = lower_all_with_design(&app(body), None)
+            .expect_err(&format!("expected lower-button-context refusal:\n{body}"));
+        assert_eq!(errs[0].id, "lower-button-context", "{body}: {errs:#?}");
+    }
+}

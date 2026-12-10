@@ -1,6 +1,0 @@
-check = "cargo test -p exact-scene-focus --test publication awaited_random_generator_builds_image_members -- --ignored"
-
-gate = false
-package = "exact-scene-focus"
-paths = ["scene/focus"]
-awaited = { reason = "Generated focus trees have no images to flank an inline member.", until = "The focus generator constructs mounted images.", diagnostic = "the focus generator constructs no images around an inline member" }

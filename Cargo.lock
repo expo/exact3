@@ -1638,9 +1638,16 @@ dependencies = [
 name = "exact-core-route"
 version = "0.1.0"
 dependencies = [
+ "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-diag",
+ "exact-engine-api",
+ "exact-kernel-style",
  "exact-location",
  "exact-plan",
  "exact-route",
+ "serde_json",
 ]
 
 [[package]]
@@ -1754,25 +1761,6 @@ dependencies = [
  "libc",
  "serde_json",
  "toml",
-]
-
-[[package]]
-name = "exact-engine-host"
-version = "0.1.0"
-dependencies = [
- "contract",
- "exact-core-engine",
- "exact-core-link",
- "exact-core-route",
- "exact-diag",
- "exact-engine-api",
- "exact-kernel",
- "exact-location",
- "exact-plan",
- "exact-route",
- "exact-scene",
- "libc",
- "serde_json",
 ]
 
 [[package]]
@@ -2173,13 +2161,12 @@ dependencies = [
  "exact-num",
  "exact-schema",
  "exact-stdlib",
- "exact-svg-filter",
  "exact-svg-parse",
- "exact-textflow",
  "icu_properties",
  "serde",
  "serde_json",
  "smol_str",
+ "unicode-linebreak",
 ]
 
 [[package]]
@@ -2804,23 +2791,9 @@ dependencies = [
  "exact-engine-slice",
  "exact-kernel",
  "exact-plan",
- "exact-scene-focus",
+ "exact-scene",
  "exact-scene-images",
  "exact-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-scene-focus"
-version = "0.1.0"
-dependencies = [
- "contract",
- "exact-core-engine",
- "exact-engine-api",
- "exact-engine-host",
- "exact-kernel",
- "exact-scene",
  "serde",
  "serde_json",
 ]
@@ -3319,10 +3292,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-svg-filter"
-version = "0.1.0"
-
-[[package]]
 name = "exact-svg-parse"
 version = "0.1.0"
 dependencies = [
@@ -3413,14 +3382,6 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-text",
-]
-
-[[package]]
-name = "exact-textflow"
-version = "0.1.0"
-dependencies = [
- "exact-num",
- "unicode-linebreak",
 ]
 
 [[package]]
