@@ -378,6 +378,52 @@ impl StyleTree {
         })
     }
 
+    /// Alias for [`Self::node`] matching the `node_by_key` inspection signature.
+    pub fn node_by_key(&self, id: u32) -> Option<StyleNodeRef<'_>> {
+        self.node(id)
+    }
+
+    /// Current environment used for resolving relative units and insets.
+    pub fn env(&self) -> Env {
+        self.env.clone()
+    }
+
+    /// Environment populated with root local insets for resolving box lengths.
+    pub fn env_with_root_insets(&self) -> Env {
+        let base = self.env.clone();
+        if base.local.is_some() {
+            return base;
+        }
+        let insets = crate::Edge::ALL.map(|edge| base.root_inset(edge));
+        Env {
+            local: Some(insets),
+            ..base
+        }
+    }
+
+    /// Update the environment used for resolving relative units and insets.
+    pub fn set_env(&mut self, env: Env) {
+        self.env = env;
+        self.resolve_relative();
+    }
+
+    /// Find all node ids with `id == elem_id` in preorder.
+    pub fn find_by_id(&self, elem_id: &str) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
+            let Some(&idx) = self.by_id.get(&id) else {
+                continue;
+            };
+            let n = &self.nodes[idx];
+            if n.props.str(PropId::Id) == Some(elem_id) {
+                out.push(id);
+            }
+            stack.extend(n.children.iter().rev().copied());
+        }
+        out
+    }
+
     /// Find all node ids with `testId == test_id` in preorder.
     pub fn find_by_test_id(&self, test_id: &str) -> Vec<u32> {
         let mut out = Vec::new();
@@ -557,14 +603,18 @@ impl StyleTree {
 
     fn text_style_start(&self, idx: usize) -> Option<&'static StyleProps> {
         match self.named_text_style(idx)? {
-            (id, true) => Some(&TEXT_STYLE_STARTS.get(usize::from(id))?[column_index(metrics::column())]),
+            (id, true) => {
+                Some(&TEXT_STYLE_STARTS.get(usize::from(id))?[column_index(metrics::column())])
+            }
             _ => None,
         }
     }
 
     fn bare_style_rows(&self, idx: usize) -> Option<&'static StyleProps> {
         match self.named_text_style(idx)? {
-            (id, false) => Some(&TEXT_STYLE_STARTS.get(usize::from(id))?[column_index(metrics::column())]),
+            (id, false) => {
+                Some(&TEXT_STYLE_STARTS.get(usize::from(id))?[column_index(metrics::column())])
+            }
             _ => None,
         }
     }
@@ -794,14 +844,39 @@ mod tests {
 
         let mut tree = StyleTree::new();
         tree.apply(&[
-            StyleOp::CreateView { id: 1, node_type: NodeType::View },
-            StyleOp::SetStyle { id: 1, patch: Box::new(root_style) },
-            StyleOp::CreateView { id: 2, node_type: NodeType::Text },
-            StyleOp::SetStyle { id: 2, patch: Box::new(child_style) },
-            StyleOp::SetProp { id: 2, prop: PropId::TestId, value: "child".into() },
-            StyleOp::CreateView { id: 3, node_type: NodeType::Text },
-            StyleOp::SetChildren { id: 2, children: vec![3] },
-            StyleOp::SetChildren { id: 1, children: vec![2] },
+            StyleOp::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            StyleOp::SetStyle {
+                id: 1,
+                patch: Box::new(root_style),
+            },
+            StyleOp::CreateView {
+                id: 2,
+                node_type: NodeType::Text,
+            },
+            StyleOp::SetStyle {
+                id: 2,
+                patch: Box::new(child_style),
+            },
+            StyleOp::SetProp {
+                id: 2,
+                prop: PropId::TestId,
+                value: "child".into(),
+            },
+            StyleOp::CreateView {
+                id: 3,
+                node_type: NodeType::Text,
+            },
+            StyleOp::SetChildren {
+                id: 2,
+                children: vec![3],
+            },
+            StyleOp::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
             StyleOp::AttachRoot { id: 1 },
         ])
         .unwrap();

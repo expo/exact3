@@ -24,10 +24,14 @@ use std::rc::Rc;
 
 /// Absolute laid-out border-box frame in points.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct Frame {
+pub struct Frame {
+    /// X offset relative to the layout root in points.
     pub x: f32,
+    /// Y offset relative to the layout root in points.
     pub y: f32,
+    /// Border-box width in points.
     pub width: f32,
+    /// Border-box height in points.
     pub height: f32,
 }
 
@@ -449,11 +453,23 @@ fn walk_fragments(
 }
 
 /// Lay out `root` inside `tree` at `(width, height)` and return absolute frames per view id.
-pub(crate) fn compute_layout(
+pub fn compute_layout(
     tree: &StyleTree,
     root: u32,
     width: f32,
     height: f32,
+    frames: &mut HashMap<u32, Frame>,
+) -> Result<(), String> {
+    compute_layout_with_text(tree, root, width, height, None, frames)
+}
+
+/// Lay out `root` inside `tree` at `(width, height)` with an optional fixed `(width, height)` text override.
+pub fn compute_layout_with_text(
+    tree: &StyleTree,
+    root: u32,
+    width: f32,
+    height: f32,
+    fixed_text: Option<(f32, f32)>,
     frames: &mut HashMap<u32, Frame>,
 ) -> Result<(), String> {
     let Some(root_node) = tree.node(root) else {
@@ -462,9 +478,13 @@ pub(crate) fn compute_layout(
     if root_node.style.display == Display::None {
         return Ok(());
     }
-    let mut env = Env::default();
-    env.viewport_width = width;
-    env.viewport_height = height;
+    let mut env = tree.env_with_root_insets();
+    if width.is_finite() {
+        env.viewport_width = width;
+    }
+    if height.is_finite() {
+        env.viewport_height = height;
+    }
 
     let mut simple = SimpleTree::default();
     let mut key_to_view: HashMap<NodeKey, u32> = HashMap::new();
@@ -474,6 +494,7 @@ pub(crate) fn compute_layout(
         view: u32,
         parent: Option<NodeKey>,
         env: &Env,
+        fixed_text: Option<(f32, f32)>,
         simple: &mut SimpleTree,
         key_to_view: &mut HashMap<NodeKey, u32>,
     ) -> Option<NodeKey> {
@@ -486,16 +507,36 @@ pub(crate) fn compute_layout(
         key_to_view.insert(key, view);
         if is_leaf_node(&node) {
             let epoch = simple.epoch(key);
-            let _ = simple.set_measured_leaf(key, epoch, Some(make_leaf(tree, &node)));
+            let leaf: Rc<dyn MeasureLeaf> = if let Some((w, h)) = fixed_text {
+                if node.node_type == NodeType::Text {
+                    Rc::new(FixedLeaf {
+                        width: w,
+                        height: h,
+                    })
+                } else {
+                    make_leaf(tree, &node)
+                }
+            } else {
+                make_leaf(tree, &node)
+            };
+            let _ = simple.set_measured_leaf(key, epoch, Some(leaf));
         } else {
             for child in node.children() {
-                build(tree, child, Some(key), env, simple, key_to_view);
+                build(tree, child, Some(key), env, fixed_text, simple, key_to_view);
             }
         }
         Some(key)
     }
 
-    let Some(root_key) = build(tree, root, None, &env, &mut simple, &mut key_to_view) else {
+    let Some(root_key) = build(
+        tree,
+        root,
+        None,
+        &env,
+        fixed_text,
+        &mut simple,
+        &mut key_to_view,
+    ) else {
         return Ok(());
     };
     let root_solver = solver_for(simple.style(root_key).display);

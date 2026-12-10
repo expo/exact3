@@ -3,6 +3,9 @@
 use crate::CompileError;
 use exact_plan::Plan;
 
+/// Hostless exact-layout frame and solver helpers for test suites.
+pub use crate::bake::layout::{compute_layout, compute_layout_with_text, Frame};
+
 /// Compile a standalone semantics fixture with only the read-after-write
 /// refusal disabled. All other checks and lowering are the compiler's own.
 /// The refused reads are returned as warnings for the historical S arm.

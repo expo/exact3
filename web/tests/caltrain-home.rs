@@ -12,7 +12,8 @@ mod timetable;
 #[path = "support/core_engine.rs"]
 mod core_engine;
 use core_engine::{ControlValue, TestEvent as Event, TestRunner as Runner};
-use exact_kernel::{Kernel, PropId};
+use exact_kernel_style::style_tree::StyleTree;
+use exact_kernel_style::PropId;
 use serde_json::{json, Value};
 
 #[path = "support/script_bytes.rs"]
@@ -32,7 +33,7 @@ fn node<D: exact_data_seam::DataSource>(runner: &Runner<D>, name: &str) -> u32 {
 }
 
 fn texts(runner: &Home, name: &str) -> Vec<String> {
-    fn visit(kernel: &Kernel, id: u32, out: &mut Vec<String>) {
+    fn visit(kernel: &StyleTree, id: u32, out: &mut Vec<String>) {
         let node = kernel.node(id).unwrap();
         if let Some(text) = node.props.str(PropId::Text) {
             if !text.trim().is_empty() {

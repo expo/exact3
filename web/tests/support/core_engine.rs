@@ -7,7 +7,8 @@ use exact_engine_api::{
     CallFailure, CallFailureKind, Calls, Engine, Measurement, Metrics, Reply, StyledPlatform,
     Ticket, Verdict, Viewport,
 };
-use exact_kernel::{Kernel, ViewId};
+use exact_kernel_style::style_tree::StyleTree;
+type ViewId = u32;
 use exact_plan::{EventKind, Plan, Value};
 use exact_plan_analysis::viewport::Viewport as AnalysisViewport;
 use exact_route::Router;
@@ -24,7 +25,9 @@ impl DataSource for Declared {
 pub struct Mono;
 impl StyledPlatform for Mono {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        use exact_kernel_style::mono_text::{FromStyleRows as _, Monospace, Paragraph, TextRun, TextStyle};
+        use exact_kernel_style::mono_text::{
+            FromStyleRows as _, Monospace, Paragraph, TextRun, TextStyle,
+        };
         let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
         let size = r.runs[0].style.font_size;
         let runs = [TextRun::new(
@@ -413,12 +416,23 @@ impl<D: DataSource> TestRunner<D> {
         self.engine.plan()
     }
 
-    pub fn kernel(&self) -> &Kernel {
-        self.snapshot.kernel()
+    pub fn kernel(&self) -> &StyleTree {
+        self.snapshot.tree()
     }
 
-    pub fn kernel_mut(&mut self) -> &mut Kernel {
-        self.snapshot.kernel_mut()
+    pub fn kernel_mut(&mut self) -> &mut StyleTree {
+        self.snapshot.tree_mut()
+    }
+
+    pub fn layout_frames(
+        &self,
+        root: ViewId,
+        width: f32,
+        height: f32,
+    ) -> Result<std::collections::HashMap<ViewId, contract::testing::Frame>, String> {
+        let mut frames = std::collections::HashMap::new();
+        contract::testing::compute_layout(self.snapshot.tree(), root, width, height, &mut frames)?;
+        Ok(frames)
     }
 
     pub fn snapshot(&self) -> &DevStyleSnapshot {
@@ -565,7 +579,7 @@ impl<D: DataSource> TestRunner<D> {
     }
 
     fn control_payload(&self, view: ViewId, v: ControlValue) -> Result<Value, String> {
-        if let Some(n) = self.snapshot.kernel().node(view) {
+        if let Some(n) = self.snapshot.tree().node(view) {
             match exact_kernel_style::control::control_kind(n.node_type, n.props) {
                 Some(exact_kernel_style::ControlKind::Range) => {
                     let range = exact_kernel_style::Range::of(n.props);
@@ -578,7 +592,7 @@ impl<D: DataSource> TestRunner<D> {
                 }
                 Some(exact_kernel_style::ControlKind::Select) => {
                     if let ControlValue::Text(s) = &v {
-                        let choices = self.snapshot.kernel().select_choices(view);
+                        let choices = self.snapshot.tree().select_choices(view);
                         if !choices.iter().any(|c| !c.disabled && c.value == *s) {
                             return Err(format!("InvalidValue: choice {s:?} not enabled"));
                         }

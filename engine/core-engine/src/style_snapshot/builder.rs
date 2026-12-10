@@ -354,8 +354,8 @@ impl<'a> Builder<'a> {
                         });
                     }
                     Err(reason) => {
-                        let name =
-                            exact_kernel_style::PropId::from_wire(b.id).map_or("prop", |p| p.name());
+                        let name = exact_kernel_style::PropId::from_wire(b.id)
+                            .map_or("prop", |p| p.name());
                         self.journal
                             .push(format!("binding {} ({name}) invalid: {reason:?}", b_id.0));
                     }

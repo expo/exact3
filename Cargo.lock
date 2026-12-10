@@ -3076,7 +3076,6 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-slice",
  "exact-forma",
- "exact-kernel",
  "exact-kernel-style",
  "exact-location",
  "exact-markdown",

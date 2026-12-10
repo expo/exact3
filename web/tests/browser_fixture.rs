@@ -16,7 +16,6 @@ mod saves;
 mod saves_product;
 mod support;
 
-use exact_kernel::{Offer, TextMeasureRequest, TextMeasurer, TextMetrics};
 use exact_plan_analysis::viewport::Viewport;
 #[path = "support/core_engine.rs"]
 mod core_engine;
@@ -29,31 +28,6 @@ use std::{
     },
 };
 
-struct ChromeText {
-    width: f32,
-    height: f32,
-}
-
-impl TextMeasurer for ChromeText {
-    fn measure(&mut self, request: &TextMeasureRequest<'_>) -> TextMetrics {
-        assert_eq!(
-            request
-                .runs
-                .iter()
-                .map(|r| r.text.as_ref())
-                .collect::<String>(),
-            "Hello world"
-        );
-        assert_eq!(request.paragraph.strut.font_size, 16.0);
-        TextMetrics {
-            width: self.width,
-            height: self.height,
-            first_baseline: None,
-            pending: false,
-        }
-    }
-}
-
 fn oracle(path: &str) -> Vec<u8> {
     let values: Vec<f32> = path
         .split_once('?')
@@ -65,49 +39,19 @@ fn oracle(path: &str) -> Vec<u8> {
     let [width, height, advance, line]: [f32; 4] = values.try_into().unwrap();
     let plan = contract::compile_path(&support::hello().join("app.contract")).unwrap();
     let snap = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
-    let mut kernel = exact_kernel::Kernel::new(Box::new(ChromeText {
-        width: advance,
-        height: line,
-    }));
-    let snap_kernel = snap.kernel();
-    let snap_root = snap_kernel.roots()[0];
-    fn clone_ops(
-        src: &exact_kernel::Kernel,
-        id: exact_kernel::ViewId,
-        ops: &mut Vec<exact_kernel::Op>,
-    ) {
-        let node = src.node(id).unwrap();
-        ops.push(exact_kernel::Op::CreateView {
-            id,
-            node_type: node.node_type,
-        });
-        for (prop, val) in node.props.iter() {
-            ops.push(exact_kernel::Op::SetProp {
-                id,
-                prop,
-                value: val.clone(),
-            });
-        }
-        ops.push(exact_kernel::Op::SetStyle {
-            id,
-            patch: Box::new(node.style.clone()),
-        });
-        let children = node.children().to_vec();
-        for &child in &children {
-            clone_ops(src, child, ops);
-        }
-        if !children.is_empty() {
-            ops.push(exact_kernel::Op::SetChildren { id, children });
-        }
-    }
-    let mut ops = Vec::new();
-    clone_ops(snap_kernel, snap_root, &mut ops);
-    ops.push(exact_kernel::Op::AttachRoot { id: snap_root });
-    kernel.apply(snap_root, 1, &ops).unwrap();
-    kernel
-        .compute_layout(snap_root, Offer::definite(width, height))
-        .unwrap();
-    let frame = kernel.node(snap_root).unwrap().frame;
+    let tree = snap.tree();
+    let snap_root = tree.roots()[0];
+    let mut frames = std::collections::HashMap::new();
+    contract::testing::compute_layout_with_text(
+        tree,
+        snap_root,
+        width,
+        height,
+        Some((advance, line)),
+        &mut frames,
+    )
+    .unwrap();
+    let frame = frames.get(&snap_root).copied().unwrap_or_default();
     serde_json::to_vec(
         &serde_json::json!({"x":frame.x,"y":frame.y,"width":frame.width,"height":frame.height}),
     )
@@ -146,16 +90,13 @@ fn layout_defaults_site(site: &std::path::Path) {
                 .unwrap();
         }
         let root = runner.kernel().roots()[0];
-        runner
-            .kernel_mut()
-            .compute_layout(root, Offer::definite(800., 600.))
-            .unwrap();
+        let frames = runner.layout_frames(root, 800., 600.).unwrap();
         let frame = |name| {
             runner
                 .kernel()
                 .find_by_test_id(name)
                 .into_iter()
-                .map(|key| runner.kernel().node_by_key(key).unwrap().frame)
+                .filter_map(|key| frames.get(&key).copied())
                 .find(|frame| frame.height > 0.)
                 .unwrap_or_else(|| panic!("no visible {name} on {route} after change={change}"))
         };
@@ -287,7 +228,7 @@ fn std_site() {
         .node_by_key(count)
         .unwrap()
         .props
-        .str(exact_kernel::PropId::Text)
+        .str(exact_kernel_style::PropId::Text)
         .unwrap();
     std::fs::write(
         site.join("nested-state.json"),

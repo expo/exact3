@@ -1,7 +1,8 @@
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
-use exact_kernel::{
-    style::Rect, wire::Op, Dimension, Env, Kernel, NodeType, Offer, RowValue, StyleId, StyleProps,
-    StyleValue,
+use exact_kernel_style::{
+    style::Rect,
+    style_tree::{StyleOp as Op, StyleTree},
+    Dimension, Env, NodeType, RowValue, StyleId, StyleProps, StyleValue,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -314,12 +315,12 @@ fn dimension_style(row: StyleId, value: &str) -> Result<StyleProps, String> {
     Ok(style)
 }
 
-fn kernel_length(env: Env, style: StyleProps, nested: bool) -> (Kernel, u32) {
-    let mut kernel = Kernel::with_monospace();
-    kernel.set_env(env.clone()).unwrap();
-    kernel
-        .set_segments(env.cols, env.rows, env.segments)
-        .unwrap();
+fn kernel_length(mut env: Env, style: StyleProps, nested: bool) -> (Env, f32) {
+    env.viewport_width = 1000.;
+    env.viewport_height = 800.;
+    let mut tree = StyleTree::new();
+    tree.set_env(env);
+    let resolved_env = tree.env_with_root_insets();
     let tested = if nested { 2 } else { 1 };
     let mut ops = (1..=tested)
         .map(|id| Op::CreateView {
@@ -350,11 +351,11 @@ fn kernel_length(env: Env, style: StyleProps, nested: bool) -> (Kernel, u32) {
         },
         Op::AttachRoot { id: 1 },
     ]);
-    kernel.apply(0, 1, &ops).unwrap();
-    kernel
-        .compute_layout(1, Offer::definite(1000., 800.))
-        .unwrap();
-    (kernel, tested)
+    tree.apply(&ops).unwrap();
+    let mut frames = std::collections::HashMap::new();
+    contract::testing::compute_layout(&tree, 1, 1000., 800., &mut frames).unwrap();
+    let height = frames.get(&tested).map_or(0.0, |f| f.height);
+    (resolved_env, height)
 }
 
 fn expected(row: StyleId, text: &str, env: &Env) -> Result<(f32, bool), String> {
@@ -363,8 +364,7 @@ fn expected(row: StyleId, text: &str, env: &Env) -> Result<(f32, bool), String> 
         panic!("{} changed codec", row.name())
     };
     assert!(!matches!(value, Dimension::Auto));
-    let (kernel, site) = kernel_length(env.clone(), style.clone(), true);
-    let local = kernel.env_of(site);
+    let (local, _) = kernel_length(env.clone(), style.clone(), true);
     let defaults = style.env_resolved(&local);
     let RowValue::Dimension(value) = defaults.get(row) else {
         panic!(
@@ -460,7 +460,7 @@ fn dimensions_from_the_schema() {
         );
         return;
     }
-    exact_kernel::style::link_segments();
+    exact_kernel_style::style::link_segments();
     let rows = dimension_rows();
     let environment = env(true);
     let mut failures = Vec::new();
@@ -1013,7 +1013,7 @@ fn dimension_pages_publish_with_their_css_context_and_reachable_values() {
 
 #[test]
 fn generated_length_contexts() {
-    exact_kernel::style::link_segments();
+    exact_kernel_style::style::link_segments();
     let mut pages = BTreeMap::new();
     let mut failures = Vec::new();
     let mut admissions = BTreeMap::new();
@@ -1275,8 +1275,8 @@ fn generated_length_contexts() {
                     let style =
                         dimension_style(StyleId::Height, "env(viewport-segment-height 1 0, 50%)")
                             .unwrap();
-                    let (kernel, tested) = kernel_length(env(segmented), style, depth > 0);
-                    kernel.node(tested).unwrap().frame.height
+                    let (_, height) = kernel_length(env(segmented), style, depth > 0);
+                    height
                 });
                 Some(json!({"depth": depth, "html": document, "heights": heights}))
             })
@@ -1291,7 +1291,7 @@ fn generated_length_contexts() {
 
 #[test]
 fn bound_dimensions_publish_before_and_after_the_derive_changes() {
-    exact_kernel::style::link_segments();
+    exact_kernel_style::style::link_segments();
     let mut failures = Vec::new();
     let mut pages = BTreeMap::new();
     for (mode, development) in [("release", false), ("development", true)] {

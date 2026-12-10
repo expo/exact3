@@ -44,9 +44,9 @@ fn constant_markdown_lowers_to_existing_rows() {
     )
     .unwrap();
     let runner = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
-    let key = runner.kernel().find_by_test_id("markup")[0];
+    let key = runner.tree().find_by_test_id("markup")[0];
     let text = runner
-        .kernel()
+        .tree()
         .node_by_key(key)
         .unwrap()
         .props

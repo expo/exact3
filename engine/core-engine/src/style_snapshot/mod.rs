@@ -573,6 +573,16 @@ impl DevStyleSnapshot {
         self.viewport_dark
     }
 
+    /// Underlying layout-free [`StyleTree`] for SSR/development/test inspection.
+    pub fn tree(&self) -> &StyleTree {
+        &self.tree
+    }
+
+    /// Mutable access to the snapshot's [`StyleTree`].
+    pub fn tree_mut(&mut self) -> &mut StyleTree {
+        &mut self.tree
+    }
+
     /// Root view ids of this snapshot in document order.
     pub fn roots(&self) -> Vec<SsrViewId> {
         self.tree.roots()

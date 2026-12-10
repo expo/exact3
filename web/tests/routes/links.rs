@@ -103,8 +103,8 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
         if let Some(step) = step {
             let test_id = step["id"].as_str().unwrap();
             let snap = engine.style_snapshot().unwrap();
-            let key = snap.kernel().find_first_by_test_id(test_id).unwrap();
-            let node = snap.kernel().node_by_key(key).unwrap();
+            let key = snap.tree().find_first_by_test_id(test_id).unwrap();
+            let node = snap.tree().node_by_key(key).unwrap();
             if step["op"] == "link" {
                 let href =
                     exact_core_route::canonical_url(&plan, node.props.str(PropId::Href)).unwrap();

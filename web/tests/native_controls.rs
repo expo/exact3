@@ -594,15 +594,15 @@ fn select_option_projection_carries_implicit_values_and_disabled_state() {
     assert!(!html.contains("<script"));
     let plan = contract::compile(source).unwrap();
     let runner = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
-    let id = runner.kernel().roots()[0];
+    let id = runner.tree().roots()[0];
     let value = runner
-        .kernel()
+        .tree()
         .node(id)
         .unwrap()
         .props
         .str(PropId::Value)
         .unwrap();
-    let expected=runner.kernel().select_choices(id).iter().map(|c|json!({"role":"option","name":c.label,"value":c.value,"disabled":c.disabled,"selected":c.value==value})).collect::<Vec<_>>();
+    let expected=runner.tree().select_choices(id).iter().map(|c|json!({"role":"option","name":c.label,"value":c.value,"disabled":c.disabled,"selected":c.value==value})).collect::<Vec<_>>();
     assert_eq!(expected.len(), 3);
     if let Some(dest) = std::env::var_os("EXACT_NATIVE_CONTROLS") {
         fs::write(

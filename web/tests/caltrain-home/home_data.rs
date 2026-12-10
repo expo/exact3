@@ -140,9 +140,9 @@ fn rust_bake_refuses_reordered_same_type_caltrain_fields() {
     };
     let latitude = |plan| {
         let runner = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
-        let key = runner.kernel().find_by_test_id("latitude")[0];
+        let key = runner.tree().find_by_test_id("latitude")[0];
         runner
-            .kernel()
+            .tree()
             .node_by_key(key)
             .unwrap()
             .props
@@ -246,8 +246,8 @@ fn rust_bake_checks_names_in_lists_and_nested_records() {
         let baked = entry.evaluate(|_| Ok(answer.clone())).unwrap();
         let folded = entry.fold(baked).unwrap();
         let runner = exact_core_engine::project_static_snapshot(&folded, &[]).unwrap();
-        let key = runner.kernel().find_by_test_id("latitude")[0];
-        let node = runner.kernel().node_by_key(key).unwrap();
+        let key = runner.tree().find_by_test_id("latitude")[0];
+        let node = runner.tree().node_by_key(key).unwrap();
         assert_eq!(node.props.str(exact_kernel_style::PropId::Text), Some("10"));
         assert!(
             entry.evaluate(|_| Ok(value.clone())).is_err(),

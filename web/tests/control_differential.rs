@@ -1,4 +1,5 @@
-use exact_kernel::{Kernel, NodeRef, PropId};
+use exact_kernel_style::style_tree::{StyleNodeRef as NodeRef, StyleTree as Kernel};
+use exact_kernel_style::PropId;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};

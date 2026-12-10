@@ -1,6 +1,7 @@
 use super::saves_product::{self, Scenario};
 use exact_data_seam::{FailureKind, Outcome, Response};
-use exact_kernel::{Kernel, PropId};
+use exact_kernel_style::style_tree::StyleTree as Kernel;
+use exact_kernel_style::PropId;
 use exact_plan::Value;
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
