@@ -9,6 +9,8 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.FrameLayout
@@ -18,7 +20,6 @@ import exact.android.images.ImageDemandSpec
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.CodingErrorAction
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -221,7 +222,7 @@ class ExactActivity : Activity() {
                     null
                 }
                 if (launchFrame != null) {
-                    for (r in decodeHttpRequests(launchFrame)) {
+                    for (r in HttpTransport.decodeRequestsFrame(launchFrame)) {
                         val key = preloadKey(r.method, r.url, r.headers, r.body)
                         preloads.computeIfAbsent(key) {
                             val future = CompletableFuture<HttpReply>()
@@ -560,6 +561,10 @@ class ExactActivity : Activity() {
         return worldHost.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
     }
 
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        return worldHost.dispatchGenericMotionEvent(event) || super.dispatchGenericMotionEvent(event)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -713,11 +718,15 @@ class ExactActivity : Activity() {
         window.decorView.setBackgroundColor(if (dark) 0xFF0F172A.toInt() else 0xFFF8FAFC.toInt())
     }
 
+    @Suppress("DEPRECATION")
     private fun applySystemBarAppearance(dark: Boolean) {
         if (Build.VERSION.SDK_INT >= 30) {
             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
+        } else {
+            val decor = window.decorView
+            decor.systemUiVisibility = computeLegacySystemBarVisibility(decor.systemUiVisibility, dark)
         }
     }
 
@@ -871,7 +880,7 @@ class ExactActivity : Activity() {
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
             sawInitialHttp = true
-            for (r in decodeHttpRequests(reqs)) dispatchHttp(r.id, r.method, r.url, r.headers, r.body)
+            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r.id, r.method, r.url, r.headers, r.body)
         }
         val intents = try {
             Native.takeWindowIntents(h)
@@ -999,44 +1008,6 @@ class ExactActivity : Activity() {
         return false
     }
 
-    private class DecodedHttpRequest(
-        val id: Long,
-        val method: String,
-        val url: String,
-        val headers: List<Pair<String, String>>,
-        val body: ByteArray,
-    )
-
-    // The frame `encode_http_requests` writes, read whole before any request is sent: a
-    // length past what remains or a byte past the last request refuses the frame (P13).
-    private fun decodeHttpRequests(frame: ByteArray): List<DecodedHttpRequest> {
-        val buf = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
-        fun length(): Int {
-            check(buf.remaining() >= 4) { "http frame truncated at ${buf.position()}" }
-            val n = buf.int
-            check(n >= 0 && n <= buf.remaining()) { "http frame length $n past its end at ${buf.position()}" }
-            return n
-        }
-        fun bytes(): ByteArray = ByteArray(length()).also { buf.get(it) }
-        fun text(): String = Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes()))
-            .toString()
-        val out = ArrayList<DecodedHttpRequest>()
-        repeat(length()) {
-            check(buf.remaining() >= 8) { "http frame truncated at ${buf.position()}" }
-            val id = buf.long
-            val method = text()
-            val url = text()
-            val headers = ArrayList<Pair<String, String>>()
-            repeat(length()) { headers.add(text() to text()) }
-            out.add(DecodedHttpRequest(id, method, url, headers, bytes()))
-        }
-        check(buf.remaining() == 0) { "http frame has ${buf.remaining()} bytes past its last request" }
-        return out
-    }
-
     // A build given `--origin FROM=TO` carries the asset; other builds read nothing.
     private val originRewrite: Pair<String, String>? by lazy {
         try {
@@ -1077,7 +1048,7 @@ class ExactActivity : Activity() {
                         hidden = true
                         break
                     }
-                    absX += p.x + (scene.columnOf(pid)?.colX ?: 0f)
+                    absX += p.x + (scene.columnOf(pid)?.colX ?: 0f) - if (p.isScrollable) p.scrollX else 0f
                     absY += p.y - if (p.isScrollable) p.scrollY else 0f
                     pid = p.parentId
                     depth++
@@ -1191,11 +1162,7 @@ class ExactActivity : Activity() {
     private fun readKeptFile(): ByteArray? {
         val file = java.io.File(cacheDir, "exact-kept.bin")
         if (!file.isFile || file.length() <= 0L || file.length() > 512L * 1024L) return null
-        return try {
-            file.readBytes()
-        } catch (_: Throwable) {
-            null
-        }
+        return try { file.readBytes() } catch (_: Throwable) { null }
     }
 
     private fun writeKeptFileAsync(bytes: ByteArray) {
@@ -1207,15 +1174,8 @@ class ExactActivity : Activity() {
             val tmp = java.io.File(cacheDir, "exact-kept.$pid.$sid.$seq.tmp")
             try {
                 tmp.writeBytes(bytes)
-                if (!tmp.renameTo(target)) {
-                    target.delete()
-                    if (!tmp.renameTo(target)) {
-                        tmp.delete()
-                    }
-                }
-            } catch (_: Throwable) {
-                tmp.delete()
-            }
+                if (!tmp.renameTo(target) && (!target.delete() || !tmp.renameTo(target))) tmp.delete()
+            } catch (_: Throwable) { tmp.delete() }
         }
     }
 
@@ -1337,5 +1297,11 @@ class ExactActivity : Activity() {
             currentText: String,
             nodeText: String,
         ): Boolean = !hasFocus && !composing && currentText != nodeText
+
+        @Suppress("DEPRECATION")
+        fun computeLegacySystemBarVisibility(currentFlags: Int, dark: Boolean): Int {
+            val lightMask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            return if (dark) currentFlags and lightMask.inv() else currentFlags or lightMask
+        }
     }
 }

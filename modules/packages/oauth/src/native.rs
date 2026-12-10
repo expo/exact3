@@ -57,6 +57,27 @@ pub fn generate_csprng_token(rng: &mut dyn OAuthCsprng) -> Result<String, OAuthE
     Ok(base64url_encode(&bytes))
 }
 
+/// Options for [`OAuthNativeHost::sign_out_with`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignOutOptions {
+    /// Open the provider's `end_session_endpoint` after revoking tokens to clear the browser session.
+    pub end_session: bool,
+    /// Optional override for `post_logout_redirect_uri`; defaults to `ProviderConfig::redirect_uri`.
+    pub post_logout_redirect_uri: Option<String>,
+}
+
+/// Result of [`OAuthNativeHost::sign_out_with`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignOutOutcome {
+    /// Whether token revocation ran against `revocation_endpoint`.
+    pub revoked: bool,
+    /// Whether RP-initiated browser logout completed against `end_session_endpoint`.
+    pub end_session_completed: bool,
+    /// Populated with `"end_session"` when `end_session` was requested and the browser step
+    /// could not finish (or no `end_session_endpoint` is configured); local sign-out still holds.
+    pub code: Option<String>,
+}
+
 /// Thin OAuth network/browser exchange edge injected into `OAuthNativeHost`.
 pub trait OAuthEdge: Send {
     fn exchange_code(
@@ -75,6 +96,19 @@ pub trait OAuthEdge: Send {
     ) -> Result<TokenSet, OAuthError>;
 
     fn revoke_token(&mut self, revocation_endpoint: &str, token: &str) -> Result<(), OAuthError>;
+
+    /// Launches RP-initiated logout at `logout_url` and returns the callback URL (or error if
+    /// the provider did not redirect back / no logout bridge is bound).
+    fn end_session(
+        &mut self,
+        _logout_url: &str,
+        _post_logout_redirect_uri: &str,
+        _expected_state: &str,
+    ) -> Result<(), OAuthError> {
+        Err(OAuthError::Unavailable(
+            "no platform OAuth end-session bridge bound".into(),
+        ))
+    }
 
     fn destroy(&mut self);
 }
@@ -260,6 +294,8 @@ pub struct OAuthNativeHost<E: OAuthEdge> {
     granted_origins: BTreeSet<Origin>,
     now_unix_secs: i64,
     auth_epoch: u64,
+    login_id: Option<u64>,
+    next_login_id: u64,
     next_flight_id: u64,
     in_flight_refresh: Option<RefreshFlightHandle>,
     last_refreshed_epoch: Option<u64>,
@@ -294,6 +330,8 @@ impl<E: OAuthEdge> OAuthNativeHost<E> {
             granted_origins,
             now_unix_secs,
             auth_epoch: 0,
+            login_id: None,
+            next_login_id: 0,
             next_flight_id: 0,
             in_flight_refresh: None,
             last_refreshed_epoch: None,
@@ -324,6 +362,27 @@ impl<E: OAuthEdge> OAuthNativeHost<E> {
 
     pub fn auth_epoch(&self) -> u64 {
         self.auth_epoch
+    }
+
+    /// Stable identity of the active login across token refreshes; changes on every new `sign_in`
+    /// and clears on `sign_out` / `destroy`.
+    pub fn login_id(&self) -> Option<u64> {
+        self.login_id
+    }
+
+    /// Authorizes a 401 retry ONLY when `captured_login_id` still matches the active login.
+    /// Returns `SignedOut` when nobody is signed in, `SessionChanged` when another account
+    /// (or a newer login) replaced the original one, and `Ok(access_token)` otherwise.
+    pub fn authorize_retry_after_401(&self, captured_login_id: u64) -> Result<&str, OAuthError> {
+        match self.login_id {
+            None => Err(OAuthError::SignedOut),
+            Some(current) if current != captured_login_id => Err(OAuthError::SessionChanged),
+            Some(_) => self
+                .client
+                .tokens()
+                .map(|t| t.access_token.as_str())
+                .ok_or(OAuthError::SignedOut),
+        }
     }
 
     pub fn rotation_epoch(&self) -> u64 {
@@ -409,6 +468,8 @@ impl<E: OAuthEdge> OAuthNativeHost<E> {
             .store_tokens(tokens, pending.nonce.as_deref(), self.now_unix_secs)
             .map_err(|err| map_oauth_error(err, door, coords, ctx.request_id))?;
         self.auth_epoch = self.auth_epoch.wrapping_add(1);
+        self.next_login_id = self.next_login_id.wrapping_add(1);
+        self.login_id = Some(self.next_login_id);
         self.in_flight_refresh = None;
         self.last_refreshed_epoch = None;
         let value = json!({
@@ -604,25 +665,78 @@ impl<E: OAuthEdge> OAuthNativeHost<E> {
     /// handle is what lets `retire_stale_flight` release the door request it holds once the
     /// generation passes.
     pub fn sign_out(&mut self) -> Result<(), OAuthError> {
+        let _ = self.sign_out_with(SignOutOptions::default())?;
+        Ok(())
+    }
+
+    /// Signs out and optionally performs RP-initiated browser logout (`options.end_session = true`)
+    /// after token revocation completes, validating `end_session_endpoint` against `granted_origins`
+    /// and passing `id_token_hint`, `client_id`, `post_logout_redirect_uri`, and CSPRNG CSRF `state`.
+    pub fn sign_out_with(&mut self, options: SignOutOptions) -> Result<SignOutOutcome, OAuthError> {
         self.auth_epoch = self.auth_epoch.wrapping_add(1);
+        self.login_id = None;
+        let id_token_hint = self.client.tokens().and_then(|t| t.id_token.clone());
         let token = self.client.tokens().and_then(|t| {
             t.refresh_token
                 .clone()
                 .or_else(|| Some(t.access_token.clone()))
         });
+        let mut revoked = false;
         if let (Some(ep), Some(tok)) = (self.config.revocation_endpoint.as_deref(), token) {
             validate_endpoint_origin(ep, &self.granted_origins, self.config.allow_lan_dev_http)?;
             self.edge.revoke_token(ep, &tok)?;
+            revoked = true;
         }
         self.client.complete_revocation(true)?;
         self.last_refreshed_epoch = None;
-        Ok(())
+        if !options.end_session {
+            return Ok(SignOutOutcome {
+                revoked,
+                end_session_completed: false,
+                code: None,
+            });
+        }
+        let redirect_uri = options
+            .post_logout_redirect_uri
+            .as_deref()
+            .unwrap_or(&self.config.redirect_uri);
+        let logout_state = generate_csprng_token(self.csprng.as_mut())?;
+        let Some(logout_url) = self.client.build_logout_url(
+            redirect_uri,
+            id_token_hint.as_deref(),
+            &logout_state,
+            &self.granted_origins,
+        )?
+        else {
+            return Ok(SignOutOutcome {
+                revoked,
+                end_session_completed: false,
+                code: Some("end_session".into()),
+            });
+        };
+        match self
+            .edge
+            .end_session(&logout_url, redirect_uri, &logout_state)
+        {
+            Ok(()) => Ok(SignOutOutcome {
+                revoked,
+                end_session_completed: true,
+                code: None,
+            }),
+            Err(err @ OAuthError::UngrantedOrigin(_)) => Err(err),
+            Err(_) => Ok(SignOutOutcome {
+                revoked,
+                end_session_completed: false,
+                code: Some("end_session".into()),
+            }),
+        }
     }
 
     /// Clears all in-memory tokens and pending PKCE state, bumps `auth_epoch`, and destroys the door.
     pub fn destroy(&mut self, door: &mut ModuleDoor, coords: &mut HostCoordinatorRegistry) {
         self.destroyed = true;
         self.auth_epoch = self.auth_epoch.wrapping_add(1);
+        self.login_id = None;
         self.in_flight_refresh = None;
         let _ = self.client.complete_revocation(true);
         self.last_refreshed_epoch = None;
@@ -670,6 +784,8 @@ fn map_oauth_error(
         OAuthError::TokenExpired { .. } => "TokenExpired",
         OAuthError::NoRefreshToken => "NoRefreshToken",
         OAuthError::AuthEpochStale => "AuthEpochStale",
+        OAuthError::SessionChanged => "session_changed",
+        OAuthError::SignedOut => "signed_out",
         OAuthError::Unavailable(_) => "Unavailable",
         OAuthError::UngrantedOrigin(_) => "UngrantedOrigin",
         OAuthError::InvalidPkce(_) => "InvalidPkce",

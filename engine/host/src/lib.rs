@@ -8,8 +8,6 @@ use alloc::{string::String, vec::Vec};
 mod canonical;
 #[cfg(not(exact_core_no_std))]
 pub use canonical::CanonicalHost;
-#[cfg(not(exact_core_no_std))]
-mod web_entry;
 use exact_engine_api::*;
 #[cfg(not(exact_core_no_std))]
 use exact_kernel::{AxisOffer, Kernel, TextMeasureRequest, TextMeasurer, TextMetrics};
@@ -806,7 +804,7 @@ fn scroll_event(node: Node, text: &str) -> Result<Option<Event>, Verdict> {
 }
 
 #[cfg(not(exact_core_no_std))]
-pub use web_entry::web_entry_url;
+pub use exact_core_route::web_entry_url;
 
 /// Whether the page shows the control `node`: a native page takes no input on a control its
 /// computed `visibility` hides, as a browser does not.

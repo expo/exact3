@@ -55,11 +55,13 @@ fn acquire_simulator() -> Option<SimulatorLease> {
     }
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let devices = json.get("devices")?.as_object()?;
+    let mut runtimes: Vec<(&String, &serde_json::Value)> = devices
+        .iter()
+        .filter(|(rt, _)| rt.contains("iOS"))
+        .collect();
+    runtimes.sort_by(|a, b| b.0.cmp(a.0));
     let mut fallback_iphone: Option<String> = None;
-    for (runtime, list) in devices {
-        if !runtime.contains("iOS") {
-            continue;
-        }
+    for (_, list) in runtimes {
         let Some(arr) = list.as_array() else {
             continue;
         };
@@ -76,7 +78,7 @@ fn acquire_simulator() -> Option<SimulatorLease> {
             };
             let state = dev.get("state").and_then(|v| v.as_str()).unwrap_or("");
             let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if state == "Booted" && name.contains("iPhone") {
+            if state == "Booted" {
                 return Some(SimulatorLease {
                     udid: udid.to_owned(),
                     booted_by_us: false,
@@ -847,6 +849,7 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ f: Float, _ open: Bool) -> UnsafeMutableRawPointer? { nil }
 func createSessionInApp(_ a: UnsafeMutableRawPointer?, _ id: UInt64, _ p: Bool, _ r: Bool, _ w: Float, _ h: Float, _ f: Float, _ open: Bool) -> UnsafeMutableRawPointer? { nil }
 func installAppInputs(_ p: UnsafeMutableRawPointer?) -> Bool { true }
+func openAppSession(_ v: SessionView, _ s: UnsafeMutableRawPointer, _ location: String, launching: Bool) -> Bool { true }
 func pumpAppTransport(_ v: SessionView) {}
 func defersAppSession(_ t: SessionView.Type) -> Bool { true }
 

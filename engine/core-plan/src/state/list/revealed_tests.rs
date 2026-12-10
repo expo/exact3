@@ -231,3 +231,92 @@ fn a_row_handler_reads_the_enclosing_local_after_a_write_beside_it() {
     let shown = s.target("shown").unwrap();
     assert_eq!(s.reader().get(shown).unwrap().text, "2");
 }
+
+#[test]
+fn seeded_seek_window_by_id_rejects_nonfinite_negative_and_ambiguous_sibling_id_without_misrouting()
+{
+    // Two sibling virtualized lists in one forest: one has id="feed" with keys 0..20,
+    // another has id="feed" with keys 100..120 (or nested lists sharing outer keys).
+    // Seeking id="feed" for key 115 must target the matching list that holds key 115
+    // rather than stopping at the first id="feed" and silently returning Ok(false)!
+    let source = r#"component App
+  view
+    column
+      list id="feed" listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="first"
+        for i in range(20) key=i
+          view height=24 testId=`a-${i}`
+      list id="feed" listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="second"
+        for i in range(20) key=(100 + i)
+          view height=24 testId=`b-${100 + i}`
+"#;
+    let mut s = boot(source);
+    let first = s.target("first").unwrap();
+    let second = s.target("second").unwrap();
+    settle(&mut s, first, 0.);
+    settle(&mut s, second, 0.);
+    let first_before = s.window_position(first);
+
+    // Seeking key 115 in id="feed" must scroll `second` and leave `first` untouched.
+    assert_eq!(
+        s.seek_window_by_id("feed", &Value::Number(115.)).unwrap(),
+        true
+    );
+    assert_eq!(s.window_position(first), first_before);
+    assert!(s.window_position(second).unwrap().0 > 0.);
+
+    // Seeking an absent key must leave both lists untouched and return Ok(false).
+    let second_after = s.window_position(second);
+    assert_eq!(
+        s.seek_window_by_id("feed", &Value::Number(999.)).unwrap(),
+        false
+    );
+    assert_eq!(s.window_position(first), first_before);
+    assert_eq!(s.window_position(second), second_after);
+
+    // Non-finite key (NaN / Inf) must return Ok(false) without altering either list.
+    assert_eq!(
+        s.seek_window_by_id("feed", &Value::Number(f64::NAN))
+            .unwrap(),
+        false
+    );
+    assert_eq!(
+        s.seek_window_by_id("feed", &Value::Number(f64::INFINITY))
+            .unwrap(),
+        false
+    );
+    assert_eq!(s.window_position(first), first_before);
+    assert_eq!(s.window_position(second), second_after);
+}
+
+#[test]
+fn seeded_report_window_rejects_nan_and_negative_offset_without_mutating_state() {
+    let source = r#"component App
+  view
+    column
+      list id="feed" listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="window"
+        for i in range(40) key=i
+          view height=24 testId=`row-${i}`
+"#;
+    let mut s = boot(source);
+    let id = s.target("window").unwrap();
+    settle(&mut s, id, 120.);
+    let before = s.window_position(id);
+
+    // Non-finite offsets (NaN / +Inf / -Inf) must be rejected cleanly without mutating offset or poisoning the session.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(
+            s.report_window(id, bad).is_err(),
+            "report_window must reject invalid offset {bad}"
+        );
+        assert_eq!(s.window_position(id), before);
+    }
+
+    // Negative offset (iOS rubber-band overscroll / leading padding) clamps cleanly to 0 without poisoning.
+    let neg = s.report_window(id, -10.0).unwrap();
+    drain(&mut s);
+    assert_eq!(neg.offset, 0.0);
+
+    // Session stays completely healthy after rejected reports.
+    settle(&mut s, id, 240.);
+    assert_eq!(s.window_position(id).unwrap().0, 240.);
+}

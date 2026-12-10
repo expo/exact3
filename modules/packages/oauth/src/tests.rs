@@ -9,6 +9,10 @@ struct TestOAuthEdge {
     revoked_count: u64,
     seen_states: Vec<String>,
     seen_verifiers: Vec<String>,
+    events: Vec<String>,
+    seen_logout_urls: Vec<String>,
+    emit_id_token: bool,
+    fail_end_session: bool,
     destroyed: bool,
 }
 
@@ -21,6 +25,10 @@ impl TestOAuthEdge {
             revoked_count: 0,
             seen_states: Vec::new(),
             seen_verifiers: Vec::new(),
+            events: Vec::new(),
+            seen_logout_urls: Vec::new(),
+            emit_id_token: false,
+            fail_end_session: false,
             destroyed: false,
         }
     }
@@ -50,10 +58,18 @@ impl OAuthEdge for TestOAuthEdge {
         params.insert("state".into(), expected_state.into());
         params.insert("code".into(), format!("auth-code-{}", self.exchange_count));
         params.insert("iss".into(), self.issuer.clone());
+        let id_token = self.emit_id_token.then(|| {
+            make_jwt(&json!({
+                "iss": self.issuer,
+                "aud": "notes-app",
+                "sub": format!("user-{}", self.exchange_count),
+                "exp": now_unix_secs + 3600,
+            }))
+        });
         let tokens = TokenSet {
             access_token: format!("access-tok-{}", self.exchange_count),
             refresh_token: Some(format!("refresh-tok-{}", self.exchange_count)),
-            id_token: None,
+            id_token,
             expires_at_secs: now_unix_secs + 3600,
             rotation_epoch: 0,
         };
@@ -79,6 +95,21 @@ impl OAuthEdge for TestOAuthEdge {
 
     fn revoke_token(&mut self, _revocation_endpoint: &str, _token: &str) -> Result<(), OAuthError> {
         self.revoked_count += 1;
+        self.events.push("revoke".into());
+        Ok(())
+    }
+
+    fn end_session(
+        &mut self,
+        logout_url: &str,
+        _post_logout_redirect_uri: &str,
+        _expected_state: &str,
+    ) -> Result<(), OAuthError> {
+        self.events.push("end_session".into());
+        self.seen_logout_urls.push(logout_url.into());
+        if self.fail_end_session {
+            return Err(OAuthError::Unavailable("browser closed".into()));
+        }
         Ok(())
     }
 
@@ -182,7 +213,7 @@ fn pkce_rfc7636_vector_oauth_flow_refresh_and_ts_codegen() {
     // Logout URL only emitted AFTER revocation finishes.
     client_a.complete_revocation(true).unwrap();
     let logout = client_a
-        .build_logout_url("myapp://logged-out")
+        .build_logout_url("myapp://logged-out", None, "logout-state-1", &origins)
         .unwrap()
         .unwrap();
     assert!(logout.contains("https://idp.example/logout"));
@@ -238,7 +269,7 @@ fn seeded_refuses_rfc9207_mismatch_expired_token_without_date_and_premature_logo
 
     // Logout popup before revocation refused.
     assert_eq!(
-        client.build_logout_url("myapp://done"),
+        client.build_logout_url("myapp://done", None, "logout-state-0", &origins),
         Err(OAuthError::RevocationRequiredBeforeLogout)
     );
 }
@@ -809,4 +840,235 @@ fn seeded_refresh_flight_is_bound_to_its_session_and_redacts_its_token() {
     assert!(host_a
         .refresh_coalesced(&mut door_a, &mut coords_a, 1, None)
         .is_ok());
+}
+
+#[test]
+fn seeded_sign_out_end_session_validates_origin_carries_hint_and_state_after_revocation() {
+    let origins = BTreeSet::from([Origin::new("https", "idp.example", 443)]);
+
+    // 1. Untrusted cross-origin end_session_endpoint must be refused fail-closed.
+    let mut bad_cfg = sample_config();
+    bad_cfg.end_session_endpoint = Some("https://evil.example/logout".into());
+    let mut bad_client = OAuthClient::new(bad_cfg);
+    bad_client.complete_revocation(true).unwrap();
+    assert!(
+        matches!(
+            bad_client.build_logout_url(
+                "myapp://logged-out",
+                Some("id-tok-hint"),
+                "logout-csrf-state-123456789012345678901234567",
+                &origins,
+            ),
+            Err(OAuthError::UngrantedOrigin(_))
+        ),
+        "cross-origin end_session_endpoint must be refused"
+    );
+
+    // 2. Trusted end_session_endpoint emits id_token_hint, client_id, post_logout_redirect_uri, state.
+    let mut client = OAuthClient::new(sample_config());
+    client.complete_revocation(true).unwrap();
+    let url = client
+        .build_logout_url(
+            "myapp://logged-out",
+            Some("hdr.payload.sig"),
+            "logout-csrf-state-123456789012345678901234567",
+            &origins,
+        )
+        .unwrap()
+        .expect("logout URL");
+    assert!(url.starts_with("https://idp.example/logout?"), "{url}");
+    assert!(url.contains("id_token_hint=hdr.payload.sig"), "{url}");
+    assert!(url.contains("client_id=client-123"), "{url}");
+    assert!(
+        url.contains("post_logout_redirect_uri=myapp%3A%2F%2Flogged-out"),
+        "{url}"
+    );
+    assert!(
+        url.contains("state=logout-csrf-state-123456789012345678901234567"),
+        "{url}"
+    );
+
+    // 3. OAuthNativeHost::sign_out_with({ end_session: true }) revokes first, then launches
+    //    validated end_session_endpoint with id_token_hint, client_id, post_logout_redirect_uri,
+    //    and a 43-char CSPRNG state; cross-origin end_session_endpoint is refused fail-closed.
+    use crate::native::{OAuthNativeHost, SignOutOptions};
+    use exact_module_door::lease::HostCoordinatorRegistry;
+    use exact_module_door::{Binding, ModuleDoor, PermissionState, SessionGrants};
+
+    let origin = Origin::new("https", "idp.exact.example", 443);
+    let granted = BTreeSet::from([origin.clone()]);
+    let open_door = |session_id: u64| {
+        let mut grants = SessionGrants::default();
+        grants
+            .url_origins
+            .insert("net.fetch".into(), vec![origin.clone()]);
+        let mut door =
+            ModuleDoor::new(session_id, 1, Target::Ios, vec![schema()], grants, false).unwrap();
+        door.bind_package(
+            PACKAGE_ID,
+            "default",
+            Binding::Real,
+            BTreeSet::from(["protocol".into()]),
+            true,
+            PermissionState::Granted,
+        )
+        .unwrap();
+        door
+    };
+
+    let mut cfg = ProviderConfig {
+        issuer: "https://idp.exact.example".into(),
+        authorization_endpoint: "https://idp.exact.example/authorize".into(),
+        token_endpoint: "https://idp.exact.example/token".into(),
+        revocation_endpoint: Some("https://idp.exact.example/revoke".into()),
+        end_session_endpoint: Some("https://idp.exact.example/logout".into()),
+        client_id: "notes-app".into(),
+        redirect_uri: "exactapp://auth/cb".into(),
+        require_rfc9207_iss: true,
+        allow_lan_dev_http: false,
+    };
+    let mut edge = TestOAuthEdge::new(&cfg.issuer);
+    edge.emit_id_token = true;
+    let mut host = OAuthNativeHost::new(cfg.clone(), edge, granted.clone(), 1_700_000_000);
+    let mut door = open_door(91);
+    let mut coords = HostCoordinatorRegistry::default();
+    host.sign_in(&mut door, &mut coords, 1, &cfg.issuer)
+        .unwrap();
+    let outcome = host
+        .sign_out_with(SignOutOptions {
+            end_session: true,
+            post_logout_redirect_uri: None,
+        })
+        .unwrap();
+    assert!(outcome.revoked);
+    assert!(outcome.end_session_completed);
+    assert_eq!(outcome.code, None);
+    assert!(!host.has_tokens());
+    assert_eq!(host.edge().events, vec!["revoke", "end_session"]);
+    let launched = host.edge().seen_logout_urls.last().unwrap();
+    assert!(launched.starts_with("https://idp.exact.example/logout?"));
+    assert!(launched.contains("id_token_hint="), "{launched}");
+    assert!(launched.contains("client_id=notes-app"), "{launched}");
+    assert!(
+        launched.contains("post_logout_redirect_uri=exactapp%3A%2F%2Fauth%2Fcb"),
+        "{launched}"
+    );
+    assert!(launched.contains("state="), "{launched}");
+
+    // Failed browser logout leaves local sign-out intact and reports code = Some("end_session").
+    let mut fail_edge = TestOAuthEdge::new(&cfg.issuer);
+    fail_edge.emit_id_token = true;
+    fail_edge.fail_end_session = true;
+    let mut fail_host =
+        OAuthNativeHost::new(cfg.clone(), fail_edge, granted.clone(), 1_700_000_000);
+    let mut door2 = open_door(92);
+    fail_host
+        .sign_in(&mut door2, &mut coords, 1, &cfg.issuer)
+        .unwrap();
+    let partial = fail_host
+        .sign_out_with(SignOutOptions {
+            end_session: true,
+            post_logout_redirect_uri: None,
+        })
+        .unwrap();
+    assert!(partial.revoked);
+    assert!(!partial.end_session_completed);
+    assert_eq!(partial.code.as_deref(), Some("end_session"));
+    assert!(!fail_host.has_tokens());
+
+    // Untrusted cross-origin end_session_endpoint fails closed without calling edge.end_session.
+    cfg.end_session_endpoint = Some("https://evil.example/logout".into());
+    let mut evil_edge = TestOAuthEdge::new(&cfg.issuer);
+    evil_edge.emit_id_token = true;
+    let mut evil_host = OAuthNativeHost::new(cfg.clone(), evil_edge, granted, 1_700_000_000);
+    let mut door3 = open_door(93);
+    evil_host
+        .sign_in(&mut door3, &mut coords, 1, &cfg.issuer)
+        .unwrap();
+    assert!(matches!(
+        evil_host.sign_out_with(SignOutOptions {
+            end_session: true,
+            post_logout_redirect_uri: None,
+        }),
+        Err(OAuthError::UngrantedOrigin(_))
+    ));
+    assert!(evil_host.edge().seen_logout_urls.is_empty());
+    assert_eq!(evil_host.edge().revoked_count(), 1);
+    assert!(!evil_host.has_tokens());
+}
+
+#[test]
+fn seeded_account_switch_401_retry_rejects_session_changed_and_signed_out() {
+    use crate::native::OAuthNativeHost;
+    use exact_module_door::lease::HostCoordinatorRegistry;
+    use exact_module_door::{Binding, ModuleDoor, PermissionState, SessionGrants};
+
+    let origin = Origin::new("https", "idp.exact.example", 443);
+    let granted = BTreeSet::from([origin.clone()]);
+    let mut grants = SessionGrants::default();
+    grants.url_origins.insert("net.fetch".into(), vec![origin]);
+    let mut door = ModuleDoor::new(99, 1, Target::Ios, vec![schema()], grants, false).unwrap();
+    door.bind_package(
+        PACKAGE_ID,
+        "default",
+        Binding::Real,
+        BTreeSet::from(["protocol".into()]),
+        true,
+        PermissionState::Granted,
+    )
+    .unwrap();
+    let mut coords = HostCoordinatorRegistry::default();
+    let cfg = ProviderConfig {
+        issuer: "https://idp.exact.example".into(),
+        authorization_endpoint: "https://idp.exact.example/authorize".into(),
+        token_endpoint: "https://idp.exact.example/token".into(),
+        revocation_endpoint: Some("https://idp.exact.example/revoke".into()),
+        end_session_endpoint: None,
+        client_id: "notes-app".into(),
+        redirect_uri: "exactapp://auth/cb".into(),
+        require_rfc9207_iss: true,
+        allow_lan_dev_http: false,
+    };
+    let mut host = OAuthNativeHost::new(
+        cfg.clone(),
+        TestOAuthEdge::new(&cfg.issuer),
+        granted,
+        1_700_000_000,
+    );
+
+    // Account A signs in; request captures login_a.
+    host.sign_in(&mut door, &mut coords, 1, &cfg.issuer)
+        .unwrap();
+    let login_a = host.login_id().expect("login A id");
+    // Refresh within the same login preserves login_a and allows retry with rotated bearer.
+    let rotated = host
+        .refresh_coalesced(&mut door, &mut coords, 1, None)
+        .unwrap();
+    assert_eq!(host.login_id(), Some(login_a));
+    assert_eq!(
+        host.authorize_retry_after_401(login_a).unwrap(),
+        rotated["accessToken"].as_str().unwrap()
+    );
+
+    // Account A signs out: 401 retry rejects with SignedOut.
+    host.sign_out().unwrap();
+    assert_eq!(
+        host.authorize_retry_after_401(login_a),
+        Err(OAuthError::SignedOut)
+    );
+
+    // Account B signs in: Account A's 401 retry rejects with SessionChanged and never yields B's token.
+    let tok_b = host
+        .sign_in(&mut door, &mut coords, 1, &cfg.issuer)
+        .unwrap();
+    let login_b = host.login_id().expect("login B id");
+    assert_ne!(login_a, login_b);
+    assert_eq!(
+        host.authorize_retry_after_401(login_a),
+        Err(OAuthError::SessionChanged)
+    );
+    assert_eq!(
+        host.authorize_retry_after_401(login_b).unwrap(),
+        tok_b["accessToken"].as_str().unwrap()
+    );
 }

@@ -136,6 +136,13 @@ fn resolve_nonneg_one(
         LengthValue::Px(px) => Ok(
             LayoutUnit::saturating_from_f64(f64::from(px), Rounding::Trunc)?.max(LayoutUnit::ZERO),
         ),
+        // CSS Box Sizing 3 §5.2.1: a cyclic percentage in an edge resolves against 0
+        // during intrinsic sizing, so `calc()` keeps its fixed length terms.
+        LengthValue::Calc(_) if basis.is_none() => {
+            Ok(resolve_length_slow(value, Some(LayoutUnit::ZERO), calc)?
+                .unwrap_or(LayoutUnit::ZERO)
+                .max(LayoutUnit::ZERO))
+        }
         other => Ok(resolve_length_slow(other, basis, calc)?
             .unwrap_or(LayoutUnit::ZERO)
             .max(LayoutUnit::ZERO)),
@@ -206,6 +213,12 @@ fn resolve_signed_one(
         LengthValue::Auto => Ok(LayoutUnit::ZERO),
         LengthValue::Px(px) if (px.to_bits() & 0x7fff_ffff) == 0 => Ok(LayoutUnit::ZERO),
         LengthValue::Px(px) => LayoutUnit::saturating_from_f64(f64::from(px), Rounding::Trunc),
+        // CSS Box Sizing 3 §5.2.1: a cyclic percentage in an edge resolves against 0
+        // during intrinsic sizing, so `calc()` keeps its fixed length terms.
+        LengthValue::Calc(_) if basis.is_none() => {
+            Ok(resolve_length_slow(value, Some(LayoutUnit::ZERO), calc)?
+                .unwrap_or(LayoutUnit::ZERO))
+        }
         other => Ok(resolve_length_slow(other, basis, calc)?.unwrap_or(LayoutUnit::ZERO)),
     }
 }

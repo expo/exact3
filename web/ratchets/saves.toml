@@ -22,7 +22,9 @@
 # close or go unread, so the writer links none of those parts, and the counts are the page
 # without the recorder plus the observation and delivery code selected for this publication:
 # +1354 raw and +442 Brotli document bytes, +1337 raw and +381 Brotli script bytes.
-raw = 34646
-brotli = 8290
-script = 31528
-script_brotli = 7818
+# Caret-preserving controlled <input> writer (writeTextarea with selectable-type guard) and
+# query/control parity fixes add 1364 raw / 456 Brotli document bytes (LLP 1245 Wave 2).
+raw = 36010
+brotli = 8746
+script = 32892
+script_brotli = 8297

@@ -522,7 +522,9 @@ impl Session {
                 c,
                 CreateBuffer(..)
                     | CreateTexture(..)
+                    | CreateMipTexture(..)
                     | CreateTextureView(..)
+                    | CreateTextureViewMip { .. }
                     | CreateSampler(..)
                     | CreateAnisotropicSampler(..)
                     | CreateShaderModule(..)
@@ -530,6 +532,7 @@ impl Session {
                     | CreateBindGroup { .. }
                     | CreatePipelineLayout(..)
                     | CreateRenderPipeline(..)
+                    | CreateComputePipeline(..)
             )
         });
         if live {
@@ -545,6 +548,25 @@ impl Session {
     pub fn frame(&mut self, id: u32, phase: f32) -> u32 {
         let done = self.session.frame(ViewId(id), phase);
         let done = done.map(|(frame, _)| self.encode(frame, cfg!(target_arch = "wasm32")));
+        self.code(done)
+    }
+    /// Encodes a frame with a caller-supplied post-render hook before wire encoding,
+    /// leaving `0` bytes of overhead on callers that use [`Self::frame`].
+    #[inline]
+    pub fn frame_with(
+        &mut self,
+        id: u32,
+        phase: f32,
+        mut post: impl FnMut(&mut exact_game_session::Session<()>, &mut Frame) -> Result<(), Refusal>,
+    ) -> u32 {
+        let done = self
+            .session
+            .frame(ViewId(id), phase)
+            .and_then(|(mut frame, _)| {
+                post(&mut self.session, &mut frame)?;
+                Ok(frame)
+            });
+        let done = done.map(|frame| self.encode(frame, cfg!(target_arch = "wasm32")));
         self.code(done)
     }
     /// Reports the renderer's rectangles and visible colour counts, without advancing.

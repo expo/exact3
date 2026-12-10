@@ -566,6 +566,7 @@ pub(crate) fn graph_base_in(
     let mut loader = Loader::new(cx, app_root, path, root_key.clone(), src, &root_key);
     let loaded = loader
         .load_source(&root_key, src, 0)
+        .and_then(|()| loader.load_implicit_packages())
         .and_then(|()| loader.load_static_data());
     // The components' params (LLP 1121 D15), named as the build names them
     // (an icon param naming another): an icon param's SVG is read too.

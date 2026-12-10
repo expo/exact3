@@ -128,16 +128,26 @@ pub fn scan_raw(src: &str) -> Vec<RawToken> {
             col += (pos - start) as u32;
             RawKind::Ident
         } else if b.is_ascii_digit() {
+            // A number right after `.` is a list index, digits only, so
+            // `rows.1.0` is two indexes, not `rows` and the number `1.0`.
+            let index = out
+                .iter()
+                .rev()
+                .find(|t| !matches!(t.kind, RawKind::Whitespace | RawKind::Bom))
+                .is_some_and(|t| t.kind == RawKind::Punct && t.text(src) == ".");
             while pos < bytes.len() && bytes[pos].is_ascii_digit() {
                 pos += 1;
             }
-            if bytes.get(pos) == Some(&b'.') && bytes.get(pos + 1).is_some_and(u8::is_ascii_digit) {
+            if !index
+                && bytes.get(pos) == Some(&b'.')
+                && bytes.get(pos + 1).is_some_and(u8::is_ascii_digit)
+            {
                 pos += 1;
                 while pos < bytes.len() && bytes[pos].is_ascii_digit() {
                     pos += 1;
                 }
             }
-            if matches!(bytes.get(pos), Some(b'e' | b'E')) {
+            if !index && matches!(bytes.get(pos), Some(b'e' | b'E')) {
                 let sign = usize::from(matches!(bytes.get(pos + 1), Some(b'+' | b'-')));
                 if bytes.get(pos + 1 + sign).is_some_and(u8::is_ascii_digit) {
                     pos += 1 + sign;

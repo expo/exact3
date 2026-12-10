@@ -76,6 +76,12 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
     }
   }
 
+  func resetRecycledGlyphText() {
+    selectedRange = nil
+    selectionAnchor = nil
+    editMenu?.dismissMenu()
+  }
+
   func apply(wire: String, ink: UIColor, host: SessionView) {
     self.host = host
     host.ensureTier2EnvironmentObserver()
@@ -533,6 +539,7 @@ private final class Tier2EnvironmentObserver {
         guard let host, let session = host.session else { return }
         _ = exact_session_tier2_invalidate_env(session)
         host.setNeedsLayout()
+        host.take()
         for view in host.views.values {
           if let g = view as? GlyphTextView {
             g.setNeedsDisplay()
@@ -561,6 +568,10 @@ extension SessionView {
       observer,
       .OBJC_ASSOCIATION_RETAIN_NONATOMIC
     )
+  }
+
+  func resetRecycledGlyphText(_ view: UIView) {
+    (view as? GlyphTextView)?.resetRecycledGlyphText()
   }
 
   func syncGlyphTextFace(_ id: UInt32) {

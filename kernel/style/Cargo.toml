@@ -19,7 +19,6 @@ exact-num = { path = "../../num" }
 exact-schema = { path = "../schema" }
 exact-svg-filter = { path = "../../svg-filter" }
 exact-svg-parse = { path = "../../svg-parse" }
-exact-textflow = { path = "../../textflow" }
 
 [build-dependencies]
 serde = { version = "1.0", features = ["derive"] }

@@ -9,6 +9,7 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.CodingErrorAction
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
@@ -29,6 +30,14 @@ const val HTTP_PRIORITY_LOW = 1
 
 const val API_BODY_CEILING_BYTES = 1_048_576
 const val IMAGE_BODY_CEILING_BYTES = 16 * 1024 * 1024
+
+internal class DecodedHttpRequest(
+    val id: Long,
+    val method: String,
+    val url: String,
+    val headers: List<Pair<String, String>>,
+    val body: ByteArray,
+)
 
 class HttpReply(
     val status: Int,
@@ -308,6 +317,35 @@ class HttpTransport(
                 }
             }
             return PooledUrlConnectionBackend()
+        }
+
+        /** Decode the wire frame `encode_http_requests` writes whole before dispatching (P13). */
+        internal fun decodeRequestsFrame(frame: ByteArray): List<DecodedHttpRequest> {
+            val buf = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
+            fun length(): Int {
+                check(buf.remaining() >= 4) { "http frame truncated at ${buf.position()}" }
+                val n = buf.int
+                check(n >= 0 && n <= buf.remaining()) { "http frame length $n past its end at ${buf.position()}" }
+                return n
+            }
+            fun bytes(): ByteArray = ByteArray(length()).also { buf.get(it) }
+            fun text(): String = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes()))
+                .toString()
+            val out = ArrayList<DecodedHttpRequest>()
+            repeat(length()) {
+                check(buf.remaining() >= 8) { "http frame truncated at ${buf.position()}" }
+                val id = buf.long
+                val method = text()
+                val url = text()
+                val headers = ArrayList<Pair<String, String>>()
+                repeat(length()) { headers.add(text() to text()) }
+                out.add(DecodedHttpRequest(id, method, url, headers, bytes()))
+            }
+            check(buf.remaining() == 0) { "http frame has ${buf.remaining()} bytes past its last request" }
+            return out
         }
 
         /** Encode `(name, value)` pairs into the little-endian wire format `decode_http_headers` reads. */

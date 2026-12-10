@@ -148,3 +148,80 @@ component App
             .unwrap_or_else(|e| panic!("nested list with class {prop} failed: {e:#?}"));
     }
 }
+
+#[test]
+fn single_param_dial_only_when_still_reports_out_of_range_values() {
+    let src = "\
+component App
+  params
+    radius: length = \"8px\"  range=\"0..40\"
+  view
+    column border-radius=\"param.radius\"
+      text \"x\"
+";
+    let mut file = contract_syntax::parse(src).unwrap();
+    for c in &mut file.components {
+        c.params.identity = Some(format!("app.contract#{}", c.name));
+    }
+    let _ = contract_lower::params::rewrite(&mut file);
+    let params = contract_lower::params::tokens(&file);
+    let identities = contract_lower::params::identities(&file);
+
+    // The dial `roundness` is read ONLY by the `when` branch of the sole ranged param.
+    // Probing the base value `99px` clears `whens`, leaving `roundness` unread unless
+    // synthetic dial readers are attached even for single-entry probes.
+    let design_text = "\
+forma t
+
+axes
+  density = regular | compact
+
+dials
+  roundness: number = 1 in 0..2
+
+params
+  App.radius = 99px
+    when density=compact: calc(12px * roundness)
+";
+    let design = exact_forma::parse(design_text).unwrap();
+    let vocab = contract_lower::forma_vocab();
+    let errs = contract_lower::params::written_ranges(
+        &design,
+        &params,
+        &identities,
+        &vocab,
+        Some("app.forma"),
+    );
+    assert!(
+        errs.iter().any(|(_, _, e)| e.id == "forma-param-range"),
+        "expected forma-param-range for 99px despite dial-only when branch, got {errs:#?}"
+    );
+
+    // Also verify when the base value reads the dial and the `when` branch is an out-of-range
+    // literal: clearing `whens` and replacing base with `99px` would otherwise drop the range check.
+    let design_when_oor = "\
+forma t
+
+axes
+  density = regular | compact
+
+dials
+  roundness: number = 1 in 0..2
+
+params
+  App.radius = calc(12px * roundness)
+    when density=compact: 99px
+";
+    let design2 = exact_forma::parse(design_when_oor).unwrap();
+    let errs2 = contract_lower::params::written_ranges(
+        &design2,
+        &params,
+        &identities,
+        &vocab,
+        Some("app.forma"),
+    );
+    assert!(
+        errs2.iter().any(|(_, _, e)| e.id == "forma-param-range"),
+        "expected forma-param-range for out-of-range `when` value, got {errs2:#?}"
+    );
+}

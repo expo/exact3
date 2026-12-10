@@ -230,3 +230,138 @@ fn a_kind_or_role_uikit_does_not_present_is_refused_by_name() {
     );
     assert!(applied(&revision(Kind::Box, Some(Role::Heading))).0);
 }
+
+#[test]
+fn scroll_extent_accounts_for_negative_and_rtl_origins() {
+    use exact_scene::{flag, Item, Kind, Node, Producer, Tables};
+    let build = |rtl: bool, children: Vec<Node>| {
+        let mut t = Tables {
+            roots: vec![1],
+            ..Default::default()
+        };
+        let child_ids: Vec<u32> = children.iter().map(|n| n.node).collect();
+        t.items.push(Item {
+            node: Node {
+                node: 1,
+                generation: 1,
+                kind: Kind::Box as u32,
+                flags: flag::SCROLLS | if rtl { flag::LAYOUTRTL } else { 0 },
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 100.0,
+                ..Default::default()
+            },
+            children: child_ids,
+        });
+        for child in children {
+            t.items.push(Item {
+                node: child,
+                children: vec![],
+            });
+        }
+        Producer::new(1, 1).unwrap().walked(t).unwrap().unwrap()
+    };
+    let measure = |r: &Revision| unsafe {
+        let raw = exact_snapshot_create();
+        assert!(exact_snapshot_apply(raw, (r as *const Revision).cast()));
+        let (mut w, mut h) = (-1.0f32, -1.0f32);
+        exact_snapshot_scroll_extent(raw, 1, &mut w, &mut h);
+        exact_snapshot_free(raw);
+        (w, h)
+    };
+    // 1. RTL horizontal overflow extending left into negative x:
+    //    child1 at x = 100..200, child2 at x = -150..-50 -> span [-150, 200] = 350 wide!
+    let rtl_rev = build(
+        true,
+        vec![
+            Node {
+                node: 2,
+                generation: 1,
+                kind: Kind::Box as u32,
+                x: 100.0,
+                y: 0.0,
+                width: 100.0,
+                height: 50.0,
+                ..Default::default()
+            },
+            Node {
+                node: 3,
+                generation: 1,
+                kind: Kind::Box as u32,
+                x: -150.0,
+                y: 0.0,
+                width: 100.0,
+                height: 50.0,
+                ..Default::default()
+            },
+        ],
+    );
+    let (w, h) = measure(&rtl_rev);
+    assert!(
+        (w - 350.0).abs() < 0.01 && (h - 50.0).abs() < 0.01,
+        "RTL negative x scroll extent must span full range [-150, 200] = 350; got ({w}, {h})"
+    );
+
+    // 2. Column-reverse / upward overflow into negative y:
+    //    child at y = -220..80 -> span [-220, 80] = 300 tall!
+    let rev_y = build(
+        false,
+        vec![Node {
+            node: 2,
+            generation: 1,
+            kind: Kind::Box as u32,
+            x: 0.0,
+            y: -220.0,
+            width: 200.0,
+            height: 300.0,
+            ..Default::default()
+        }],
+    );
+    let (w, h) = measure(&rev_y);
+    assert!(
+        (w - 200.0).abs() < 0.01 && (h - 300.0).abs() < 0.01,
+        "negative y scroll extent must span [-220, 80] = 300; got ({w}, {h})"
+    );
+
+    // 3. Standard positive coordinates preserve exact [0, max] behavior (including leading offset).
+    let pos_rev = build(
+        false,
+        vec![Node {
+            node: 2,
+            generation: 1,
+            kind: Kind::Box as u32,
+            x: 20.0,
+            y: 30.0,
+            width: 180.0,
+            height: 320.0,
+            ..Default::default()
+        }],
+    );
+    let (w, h) = measure(&pos_rev);
+    assert!(
+        (w - 200.0).abs() < 0.01 && (h - 350.0).abs() < 0.01,
+        "positive offset extent must remain (200, 350); got ({w}, {h})"
+    );
+
+    // 4. Child completely in negative space (e.g. x = -300..-100 in a 200px container):
+    //    extent from min_x=-300 to max(0, max_x=0) = 300 (or container edge).
+    let all_neg = build(
+        true,
+        vec![Node {
+            node: 2,
+            generation: 1,
+            kind: Kind::Box as u32,
+            x: -300.0,
+            y: -120.0,
+            width: 200.0,
+            height: 80.0,
+            ..Default::default()
+        }],
+    );
+    let (w, h) = measure(&all_neg);
+    assert!(
+        (w - 300.0).abs() < 0.01 && (h - 120.0).abs() < 0.01,
+        "fully negative child extent must span [-300, 0] x [-120, 0]; got ({w}, {h})"
+    );
+}

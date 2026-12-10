@@ -353,7 +353,9 @@ final class ScreenController: LaunchScreen {
           #endif
           element.accessibilityLabel = snapshot.name(id)
           element.accessibilityTraits = snapshot.role(id).traits
-          element.accessibilityFrameInContainerSpace = frame
+          element.accessibilityFrameInContainerSpace =
+            frame.origin.x.isFinite && frame.origin.y.isFinite && frame.size.width.isFinite
+              && frame.size.height.isFinite ? frame : .zero
           return element
         }
       }

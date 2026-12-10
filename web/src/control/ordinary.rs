@@ -32,13 +32,17 @@ impl Hooks {
         let checked = pick(self.checked, "if(n.type==='checkbox'){if(write||n.checked!==n.model){n.checked=n.model;n._shown=null;}return}");
         let shown = pick(!text_only, "n._shown=null;");
         let bound = pick(self.unbound_text, "n.model!==undefined&&");
-        let write_value = if self.textarea_writer {
-            "if(n.localName==='textarea')writeTextarea(n,n.model);else n.value=n.model;"
+        let write_value = if self.text_writer {
+            if self.range {
+                "if(n.type==='range')n.value=n.model;else writeTextarea(n,n.model);"
+            } else {
+                "writeTextarea(n,n.model);"
+            }
         } else {
             "n.value=n.model;"
         };
         let paint = if text_only {
-            if self.textarea_writer {
+            if self.text_writer {
                 format!("if({bound}(write||n.value!==n.model)){{{write_value}}}")
             } else {
                 format!("if({bound}(write||n.value!==n.model))n.value=n.model;")
@@ -240,7 +244,7 @@ impl Hooks {
         #[rustfmt::skip]
         let script = [
             pick(self.range_reader, include_str!("../range-number.js")),
-            pick(self.textarea_writer, include_str!("textarea.js")),
+            pick(self.text_writer, include_str!("textarea.js")),
             &choices,
             &editor,
             &hold_helper,

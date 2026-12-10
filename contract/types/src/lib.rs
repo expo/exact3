@@ -323,6 +323,7 @@ pub struct Scope {
     // Authored sites of earlier named origin adds and their local indices.
     // Bare reads and status calls still use the ordinary frames.
     write_ids: Vec<(Span, u32)>,
+    action_captures: Option<Arc<[usize]>>,
 }
 
 impl Scope {
@@ -602,6 +603,11 @@ impl Types {
         }
         let mut scope = Scope {
             component: Arc::from(c.name.as_str()),
+            action_captures: c
+                .actions
+                .iter()
+                .any(|a| calls::capture_count(a) > 0)
+                .then(|| c.actions.iter().map(calls::capture_count).collect()),
             ..Scope::default()
         };
         scope.push(names);

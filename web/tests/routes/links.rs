@@ -107,7 +107,7 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
             let node = snap.kernel().node_by_key(key).unwrap();
             if step["op"] == "link" {
                 let href =
-                    exact_engine_host::canonical_url(&plan, node.props.str(PropId::Href)).unwrap();
+                    exact_core_route::canonical_url(&plan, node.props.str(PropId::Href)).unwrap();
                 engine.open(&href).unwrap();
             } else if step["op"] == "navigate" {
                 let target = step["url"].as_str().unwrap();
@@ -153,7 +153,7 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
             {
                 links.insert(
                     id.into(),
-                    exact_engine_host::canonical_url(plan, Some(href)).unwrap(),
+                    exact_core_route::canonical_url(plan, Some(href)).unwrap(),
                 );
             }
             for child in node.child_nodes() {

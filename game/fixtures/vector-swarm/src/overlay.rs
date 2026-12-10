@@ -20,8 +20,10 @@
 use crate::sim::{snapshot_drones, ArenaState, Drone, ARENA_RADIUS, MAX_DRONES};
 use exact_game_core::Sim;
 use exact_game_host::{Format, Frame, Handle, OsTextBridge, Refusal, Reply, Texture};
+#[cfg(not(target_arch = "wasm32"))]
 use exact_game_hosted::FrameOverlay;
 use exact_game_os_text::OsGlyphEngine;
+#[cfg(not(target_arch = "wasm32"))]
 use exact_game_render_core::{Selection, ShaderKeys};
 use exact_gpu_device::{
     self as d, Binding, BindingKind, BindingLayout, BindingResource, BlendComponent, BlendFactor,
@@ -53,6 +55,7 @@ const PAINTER_FIRST_TAG: u64 = 0x1000_0000;
 pub const DRONE_INDEX_COUNT: u32 = 18;
 const DRONE_VERTEX_STRIDE: u64 = 12; // (x: f32, y: f32, radial: f32)
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn cull_selection() -> Selection {
     Selection {
         name: "vector-swarm.cull".into(),
@@ -60,6 +63,7 @@ pub fn cull_selection() -> Selection {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn mesh_selection() -> Selection {
     Selection {
         name: "vector-swarm.mesh".into(),
@@ -67,6 +71,7 @@ pub fn mesh_selection() -> Selection {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn painter_selection() -> Selection {
     Selection {
         name: "vector-swarm.painter".into(),
@@ -74,6 +79,7 @@ pub fn painter_selection() -> Selection {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn glyph_selection() -> Selection {
     Selection {
         name: "vector-swarm.glyph".into(),
@@ -81,6 +87,7 @@ pub fn glyph_selection() -> Selection {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn blur_selection() -> Selection {
     Selection {
         name: "vector-swarm.blur".into(),
@@ -114,6 +121,7 @@ pub fn painter_layout() -> VertexLayout {
 }
 
 /// Resolved baked shader keys for all 5 overlay modules (cull, mesh, painter, glyph, blur).
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug)]
 pub struct OverlayShaderKeys {
     pub cull: ShaderKey,
@@ -123,6 +131,7 @@ pub struct OverlayShaderKeys {
     pub blur: ShaderKey,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl OverlayShaderKeys {
     pub fn from_table(keys: &ShaderKeys) -> Result<Self, Refusal> {
         let get = |sel: Selection| -> Result<ShaderKey, Refusal> {
@@ -218,6 +227,7 @@ impl SwarmGpuHandles {
 /// Combined compute-indirect + `exact-gpu-painter` Slice 2 frame overlay.
 pub struct SwarmOverlay {
     capabilities: Capabilities,
+    #[cfg(not(target_arch = "wasm32"))]
     keys: Option<OverlayShaderKeys>,
     gpu: Option<SwarmGpuHandles>,
     /// Persistent `TextureView` bound to the current mounted `picture` texture.
@@ -242,6 +252,7 @@ impl SwarmOverlay {
         });
         Self {
             capabilities,
+            #[cfg(not(target_arch = "wasm32"))]
             keys: None,
             gpu: None,
             picture_view: None,
@@ -255,6 +266,123 @@ impl SwarmOverlay {
     pub fn uses_indirect(&self) -> bool {
         self.capabilities
             .contains(Capabilities::INDIRECT_FIRST_INSTANCE)
+    }
+
+    /// Initializes the overlay for WGSL source-shader executors (e.g. WebGPU in `wasm32`)
+    /// where `exact-gpu-painter` compiles its embedded WGSL directly.
+    pub fn init_wgsl(&mut self, format: Format, generation: u32) {
+        if self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.generation != generation)
+        {
+            self.gpu = None;
+            self.picture_view = None;
+        }
+        let dummy = ShaderKey([0u8; 32]);
+        let painter = Painter::new(dummy, PAINTER_HANDLE_BASE, SubmissionId(PAINTER_FIRST_TAG))
+            .with_target_format(format)
+            .with_glyph_shader(dummy)
+            .with_blur_shader(dummy);
+        self.painter = Some(painter);
+        let mut tel = self.telemetry.get();
+        tel.painter_ready = true;
+        self.telemetry.set(tel);
+    }
+
+    /// Resets GPU handle and painter state after device loss/recovery into `generation`.
+    pub fn on_rebuild(&mut self, generation: u32) {
+        if self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.generation != generation)
+        {
+            self.gpu = None;
+            self.picture_view = None;
+        }
+        if let Some(painter) = self.painter.as_mut() {
+            painter.reset_for_generation();
+        }
+    }
+
+    /// Installs a named session-scoped host OS text bridge (e.g. `"WebCanvas2D"` or `"AndroidCanvas"`).
+    pub fn set_host_os_text_bridge(
+        &mut self,
+        name: &'static str,
+        bridge: std::sync::Arc<dyn OsTextBridge>,
+    ) {
+        self.glyphs.set_host_bridge(name, bridge);
+        let mut tel = self.telemetry.get();
+        tel.glyph_backend = self.glyphs.backend_name();
+        self.telemetry.set(tel);
+    }
+
+    /// Encodes both the compute-culled drone pass and the `exact-gpu-painter` Slice 2 overlay
+    /// into `frame`, targeting `picture` (extent `pixels`).
+    pub fn encode_frame(
+        &mut self,
+        sim: &Sim,
+        picture: Handle<Texture>,
+        pixels: [u32; 2],
+        generation: u32,
+        format: Format,
+        frame: &mut Frame,
+    ) -> Result<(), Refusal> {
+        let (arena, drones) = snapshot_drones(sim);
+        let picture_view = self.ensure_picture_view(picture, frame);
+        let visible = self.encode_swarm_compute_and_draw(
+            &arena,
+            &drones,
+            picture_view,
+            pixels,
+            generation,
+            format,
+            frame,
+        )?;
+
+        let mut charged_kib = 0u32;
+        if self.painter.is_some() {
+            let list = self.build_painter_list(&arena, visible, pixels);
+            let mut replay = Replay::new_with_rasterizer(
+                picture,
+                picture_view,
+                pixels[0],
+                pixels[1],
+                &list,
+                &mut self.glyphs,
+            );
+            if let Some(painter) = self.painter.as_mut() {
+                if painter.can_encode() {
+                    match painter.encode_step(generation, &mut replay, frame) {
+                        Ok((Progress::Submitted, _))
+                        | Ok((Progress::Complete, _))
+                        | Ok((Progress::Pending, _)) => {}
+                        Err(e) => {
+                            return Err(Refusal(format!(
+                                "vector-swarm painter encode failed: {e}"
+                            )));
+                        }
+                    }
+                }
+                charged_kib = (painter.charged_bytes() / 1024) as u32;
+            }
+        }
+
+        let mut tel = self.telemetry.get();
+        tel.frames_encoded = tel.frames_encoded.saturating_add(1);
+        tel.last_visible_drones = visible;
+        tel.painter_charged_kib = charged_kib;
+        tel.painter_ready = self.painter.is_some();
+        tel.glyph_backend = self.glyphs.backend_name();
+        self.telemetry.set(tel);
+        Ok(())
+    }
+
+    /// Forwards GPU executor replies into `Painter` so its 2 flight slots retire cleanly.
+    pub fn observe_replies(&mut self, replies: &[Reply]) {
+        if let Some(painter) = self.painter.as_mut() {
+            let _ = painter.observe_embedded_replies(replies);
+        }
     }
 
     fn ensure_picture_view(
@@ -303,27 +431,52 @@ impl SwarmOverlay {
         let vs_entry = push_bytes(frame, b"vs_drone");
         let fs_entry = push_bytes(frame, b"fs_drone");
 
-        let (cull_shader_cmd, mesh_shader_cmd) = match self.keys {
-            Some(keys) => (
-                Command::CreateBakedShaderModule(g.cull_shader, keys.cull, Capabilities::default()),
-                Command::CreateBakedShaderModule(g.mesh_shader, keys.mesh, Capabilities::default()),
-            ),
-            None => {
-                #[cfg(not(exact_baked_shaders))]
-                {
-                    let c_src = push_bytes(frame, CULL_SWARM_WGSL.as_bytes());
-                    let m_src = push_bytes(frame, SWARM_MESH_WGSL.as_bytes());
-                    (
-                        Command::CreateShaderModule(g.cull_shader, c_src, Capabilities::default()),
-                        Command::CreateShaderModule(g.mesh_shader, m_src, Capabilities::default()),
-                    )
-                }
-                #[cfg(exact_baked_shaders)]
-                {
-                    return Err(Refusal(
-                        "vector-swarm requires a baked shader bundle under exact_baked_shaders"
-                            .into(),
-                    ));
+        let (cull_shader_cmd, mesh_shader_cmd) = {
+            #[cfg(not(target_arch = "wasm32"))]
+            let baked = self.keys;
+            #[cfg(target_arch = "wasm32")]
+            let baked: Option<()> = None;
+            match baked {
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(keys) => (
+                    Command::CreateBakedShaderModule(
+                        g.cull_shader,
+                        keys.cull,
+                        Capabilities::default(),
+                    ),
+                    Command::CreateBakedShaderModule(
+                        g.mesh_shader,
+                        keys.mesh,
+                        Capabilities::default(),
+                    ),
+                ),
+                #[cfg(target_arch = "wasm32")]
+                Some(_) => unreachable!(),
+                None => {
+                    #[cfg(not(exact_baked_shaders))]
+                    {
+                        let c_src = push_bytes(frame, CULL_SWARM_WGSL.as_bytes());
+                        let m_src = push_bytes(frame, SWARM_MESH_WGSL.as_bytes());
+                        (
+                            Command::CreateShaderModule(
+                                g.cull_shader,
+                                c_src,
+                                Capabilities::default(),
+                            ),
+                            Command::CreateShaderModule(
+                                g.mesh_shader,
+                                m_src,
+                                Capabilities::default(),
+                            ),
+                        )
+                    }
+                    #[cfg(exact_baked_shaders)]
+                    {
+                        return Err(Refusal(
+                            "vector-swarm requires a baked shader bundle under exact_baked_shaders"
+                                .into(),
+                        ));
+                    }
                 }
             }
         };
@@ -895,6 +1048,7 @@ impl SwarmOverlay {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl FrameOverlay for SwarmOverlay {
     fn on_shaders(
         &mut self,
@@ -941,60 +1095,11 @@ impl FrameOverlay for SwarmOverlay {
         format: Format,
         frame: &mut Frame,
     ) -> Result<(), Refusal> {
-        let (arena, drones) = snapshot_drones(sim);
-        let picture_view = self.ensure_picture_view(picture, frame);
-        let visible = self.encode_swarm_compute_and_draw(
-            &arena,
-            &drones,
-            picture_view,
-            pixels,
-            generation,
-            format,
-            frame,
-        )?;
-
-        let mut charged_kib = 0u32;
-        if self.painter.is_some() {
-            let list = self.build_painter_list(&arena, visible, pixels);
-            let mut replay = Replay::new_with_rasterizer(
-                picture,
-                picture_view,
-                pixels[0],
-                pixels[1],
-                &list,
-                &mut self.glyphs,
-            );
-            if let Some(painter) = self.painter.as_mut() {
-                if painter.can_encode() {
-                    match painter.encode_step(generation, &mut replay, frame) {
-                        Ok((Progress::Submitted, _))
-                        | Ok((Progress::Complete, _))
-                        | Ok((Progress::Pending, _)) => {}
-                        Err(e) => {
-                            return Err(Refusal(format!(
-                                "vector-swarm painter encode failed: {e}"
-                            )));
-                        }
-                    }
-                }
-                charged_kib = (painter.charged_bytes() / 1024) as u32;
-            }
-        }
-
-        let mut tel = self.telemetry.get();
-        tel.frames_encoded = tel.frames_encoded.saturating_add(1);
-        tel.last_visible_drones = visible;
-        tel.painter_charged_kib = charged_kib;
-        tel.painter_ready = self.painter.is_some();
-        tel.glyph_backend = self.glyphs.backend_name();
-        self.telemetry.set(tel);
-        Ok(())
+        self.encode_frame(sim, picture, pixels, generation, format, frame)
     }
 
     fn on_replies(&mut self, replies: &[Reply]) {
-        if let Some(painter) = self.painter.as_mut() {
-            let _ = painter.observe_embedded_replies(replies);
-        }
+        self.observe_replies(replies);
     }
 
     fn wants_continuous_frames(&self) -> bool {
@@ -1002,10 +1107,7 @@ impl FrameOverlay for SwarmOverlay {
     }
 
     fn set_os_text_bridge(&mut self, bridge: std::sync::Arc<dyn OsTextBridge>) {
-        self.glyphs.set_android_bridge(bridge);
-        let mut tel = self.telemetry.get();
-        tel.glyph_backend = self.glyphs.backend_name();
-        self.telemetry.set(tel);
+        self.set_host_os_text_bridge("AndroidCanvas", bridge);
     }
 }
 

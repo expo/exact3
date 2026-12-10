@@ -178,15 +178,14 @@ fn finish_tier2_buttons(mut reg: SolverRegistry) -> Box<dyn LayoutDriver> {
         if let Some(&(fits, inner)) = buttons_for_cfg.borrow().get(&q.node) {
             let node = q.node;
             let slot_btn = slot_for_cfg.clone();
-            return Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
-                &q.kind,
-                fits,
-                move |k| match inner {
+            return Some(Ok(Box::new(
+                exact_layout_block::ButtonFrame::new(&q.kind, fits, move |k| match inner {
                     Solver::Flex => flex_factory(node, k),
                     Solver::Grid => grid_factory(node, k),
                     _ => Ok(tier2_block_frame(k, &slot_btn)),
-                },
-            ))));
+                })
+                .with_clamped_labels(),
+            )));
         }
         if q.solver == Solver::Block {
             return Some(Ok(tier2_block_frame(&q.kind, &slot_for_cfg)));
@@ -837,18 +836,28 @@ impl CoreLayoutDriver {
             } else {
                 &meta.text
             };
-        let clamp_limit = meta.style.typography().clamp as usize;
+        let typo = meta.style.typography();
+        let clamp_limit = typo.clamp as usize;
+        let single_line_ellipsis = clamp_limit == 0
+            && typo.whitespace == 2
+            && meta.style.overflow[0] == 1
+            && typo.overflow == 1;
         let box_width_px = meta.size.width.raw() as f32 / 64.0;
-        let ts = (clamp_limit > 0).then(|| text_style(meta.kind, &meta.style));
+        let ts =
+            (clamp_limit > 0 || single_line_ellipsis).then(|| text_style(meta.kind, &meta.style));
         let env_rev = inline.env_revision;
         let shaper_rc = &inline.shaper;
         Some(self.job.with_lines(lines_id, |records| {
-            let truncated = clamp_limit > 0
+            let clamped_truncated = clamp_limit > 0
                 && records.len() == clamp_limit
                 && records
                     .last()
                     .is_some_and(|line| line.source.end < source_text.len());
-            let ellipsis = truncated.then(|| {
+            let single_line_overflow = single_line_ellipsis
+                && box_width_px > 0.0
+                && records.len() == 1
+                && (records[0].used.raw() as f32 / 64.0) > box_width_px;
+            let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
                 let ts = ts.as_ref().unwrap();
                 let mut shaper = shaper_rc.borrow_mut();
                 let input = exact_text::shaping::block_ellipsis(ts, env_rev);

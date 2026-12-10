@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -22,6 +23,7 @@ internal class CanvasAccessibility(
     private val scene: SceneState,
     private val gestures: GestureController,
     private val onPress: (Long, Int, Int) -> Unit,
+    private val onScrollAction: (SceneNode, Boolean) -> Boolean = { _, _ -> false },
 ) : AccessibilityNodeProvider() {
     private val density = view.resources.displayMetrics.density
     private val axManager = view.context.getSystemService(AccessibilityManager::class.java)
@@ -32,6 +34,7 @@ internal class CanvasAccessibility(
     private val reorderTargets = HashMap<Int, ArrayList<Pair<Long, String>>>(16)
     private var lastAxRevision = -1L
     private var axFocusedId: Int = HOST_VIEW_ID
+    private var hoveredVirtualId: Int = HOST_VIEW_ID
 
     // Set by every draw (a scroll, a fling, a gesture or a new revision moves what is shown):
     // the next accessibility query rebuilds the tree from what is on screen.
@@ -71,6 +74,8 @@ internal class CanvasAccessibility(
         val node = scene.nodes[scrolledId]
         if (node != null) {
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_SCROLLED) { event ->
+                event.scrollX = (node.scrollX * density).roundToInt()
+                event.maxScrollX = (node.maxScrollX * density).roundToInt()
                 event.scrollY = (node.scrollY * density).roundToInt()
                 event.maxScrollY = (node.maxScrollY * density).roundToInt()
             }
@@ -203,8 +208,8 @@ internal class CanvasAccessibility(
             nextClipR = minOf(nextClipR, (clipBox.right * density).roundToInt())
             nextClipB = minOf(nextClipB, (clipBox.bottom * density).roundToInt())
         }
-        val childMatrix = if (node.isScrollable && node.scrollY != 0f) {
-            Matrix(nodeMatrix).apply { preTranslate(0f, -node.scrollY) }
+        val childMatrix = if (node.isScrollable && (node.scrollX != 0f || node.scrollY != 0f)) {
+            Matrix(nodeMatrix).apply { preTranslate(-node.scrollX, -node.scrollY) }
         } else {
             nodeMatrix
         }
@@ -212,6 +217,56 @@ internal class CanvasAccessibility(
             val child = scene.nodes[cid] ?: continue
             collectAx(child, childMatrix, effAlpha, nextClipL, nextClipT, nextClipR, nextClipB, nextAxParent)
         }
+    }
+
+    fun getVirtualViewAt(xPx: Float, yPx: Float): Int {
+        refresh()
+        val hit = hitVirtualAt(
+            scene = scene,
+            xDp = xPx / density,
+            yDp = yPx / density,
+            viewW = view.width / density,
+            viewH = view.height / density,
+            transformFor = gestures::transformFor,
+            hiddenReorderRowId = gestures.hiddenReorderRowId,
+        )
+        return if (hit != HOST_VIEW_ID && absRects.containsKey(hit)) hit else HOST_VIEW_ID
+    }
+
+    fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        if (!enabled || axManager?.isTouchExplorationEnabled != true) return false
+        return when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                val target = getVirtualViewAt(event.x, event.y)
+                updateHoveredVirtualView(target)
+                target != HOST_VIEW_ID
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> {
+                val hadHover = hoveredVirtualId != HOST_VIEW_ID
+                updateHoveredVirtualView(HOST_VIEW_ID)
+                hadHover
+            }
+            else -> false
+        }
+    }
+
+    private fun updateHoveredVirtualView(nextId: Int) {
+        if (hoveredVirtualId == nextId) return
+        val prev = hoveredVirtualId
+        hoveredVirtualId = nextId
+        if (nextId != HOST_VIEW_ID) {
+            sendVirtual(nextId, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER)
+        }
+        if (prev != HOST_VIEW_ID) {
+            sendVirtual(prev, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT)
+        }
+    }
+
+    override fun findFocus(focus: Int): AccessibilityNodeInfo? {
+        if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY && axFocusedId != HOST_VIEW_ID) {
+            return createAccessibilityNodeInfo(axFocusedId)
+        }
+        return null
     }
 
     private fun classNameOf(node: SceneNode): String = Companion.classNameOf(node)
@@ -262,6 +317,12 @@ internal class CanvasAccessibility(
             info.contentDescription = node.testId
         }
         if (info.isClickable) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+        if (canScrollForward(node)) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        }
+        if (canScrollBackward(node)) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         for (cid in childIds[virtualViewId].orEmpty()) info.addChild(view, cid)
         return info
@@ -337,7 +398,24 @@ internal class CanvasAccessibility(
                 return true
             }
         }
-        val node = actionable(virtualViewId) ?: return false
+        val node = exposed(virtualViewId) ?: return false
+        if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) {
+            return canScrollForward(node) && onScrollAction(node, true)
+        }
+        if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {
+            return canScrollBackward(node) && onScrollAction(node, false)
+        }
+        if (action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id ||
+            action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id
+        ) {
+            return canScrollBackward(node) && onScrollAction(node, false)
+        }
+        if (action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id ||
+            action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id
+        ) {
+            return canScrollForward(node) && onScrollAction(node, true)
+        }
+        if (actionable(virtualViewId) == null) return false
         if (action == AccessibilityNodeInfo.ACTION_CLICK) {
             if (!node.isPressable) return false
             onPress(scene.revision, node.id, node.generation)
@@ -390,6 +468,159 @@ internal class CanvasAccessibility(
             else -> false
         }
 
+        fun isScrollableNode(node: SceneNode): Boolean =
+            node.isScrollable && (node.maxScrollY > 0.5f || node.maxScrollX > 0.5f)
+
+        fun canScrollForward(node: SceneNode): Boolean =
+            node.isScrollable && (
+                (node.maxScrollY > 0.5f && node.scrollY < node.maxScrollY - 0.5f) ||
+                    (node.maxScrollX > 0.5f && node.scrollX < node.maxScrollX - 0.5f)
+                )
+
+        fun canScrollBackward(node: SceneNode): Boolean =
+            node.isScrollable && (
+                (node.maxScrollY > 0.5f && node.scrollY > 0.5f) ||
+                    (node.maxScrollX > 0.5f && node.scrollX > 0.5f)
+                )
+
+        fun isExposableNode(node: SceneNode): Boolean = !node.isEditable && (
+            node.testId.isNotEmpty() ||
+                node.isPressable ||
+                node.isScrollable ||
+                node.isReorderHandle ||
+                node.kind == KIND_TEXT ||
+                isSemanticRole(node.role)
+            )
+
+        /**
+         * Explore-by-Touch hit test matching canvas paint order, scroll offsets (`scrollX`/`scrollY`),
+         * clip rects, split columns, and later-sibling / modal occlusion.
+         */
+        fun hitVirtualAt(
+            scene: SceneState,
+            xDp: Float,
+            yDp: Float,
+            viewW: Float,
+            viewH: Float,
+            transformFor: (Int) -> GestureController.TransformState? = { null },
+            hiddenReorderRowId: Int = 0,
+        ): Int {
+            if (xDp < 0f || yDp < 0f || xDp > viewW || yDp > viewH) return HOST_VIEW_ID
+            for (i in scene.roots.size - 1 downTo 0) {
+                val root = scene.nodes[scene.roots[i]] ?: continue
+                val hit = hitVirtualNode(
+                    scene,
+                    root,
+                    xDp,
+                    yDp,
+                    0f,
+                    0f,
+                    0f,
+                    0f,
+                    viewW,
+                    viewH,
+                    1f,
+                    transformFor,
+                    hiddenReorderRowId,
+                )
+                if (hit == OPAQUE_BARRIER_SENTINEL) return HOST_VIEW_ID
+                if (hit != HOST_VIEW_ID) return hit
+            }
+            return HOST_VIEW_ID
+        }
+
+        private fun hitVirtualNode(
+            scene: SceneState,
+            node: SceneNode,
+            xDp: Float,
+            yDp: Float,
+            originX: Float,
+            originY: Float,
+            clipL: Float,
+            clipT: Float,
+            clipR: Float,
+            clipB: Float,
+            parentAlpha: Float,
+            transformFor: (Int) -> GestureController.TransformState?,
+            hiddenReorderRowId: Int,
+        ): Int {
+            if (node.inert || node.isAxHidden || node.id == hiddenReorderRowId) return HOST_VIEW_ID
+            val gt = transformFor(node.id)
+            val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
+            if (effAlpha <= 0f) return HOST_VIEW_ID
+            val column = scene.columnOf(node.id)
+            val h = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else node.height
+            val l = originX + node.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f)
+            val t = originY + node.y + (gt?.ty ?: 0f)
+            val r = l + node.width
+            val b = t + h
+            var ownL = clipL
+            var ownT = clipT
+            var ownR = clipR
+            var ownB = clipB
+            if (column != null) {
+                ownL = maxOf(ownL, l)
+                ownT = maxOf(ownT, t)
+                ownR = minOf(ownR, l + column.colW)
+                ownB = minOf(ownB, t + maxOf(h, clipB - clipT))
+            }
+            val vl = maxOf(l, ownL)
+            val vt = maxOf(t, ownT)
+            val vr = minOf(r, ownR)
+            val vb = minOf(b, ownB)
+            if (vr <= vl || vb <= vt || xDp < vl || xDp > vr || yDp < vt || yDp > vb) return HOST_VIEW_ID
+
+            var nextL = ownL
+            var nextT = ownT
+            var nextR = ownR
+            var nextB = ownB
+            if (node.isScrollable) {
+                nextL = maxOf(nextL, l)
+                nextT = maxOf(nextT, t)
+                nextR = minOf(nextR, r)
+                nextB = minOf(nextB, b)
+            } else if (node.clipEnabled) {
+                nextL = maxOf(nextL, l + node.clipX)
+                nextT = maxOf(nextT, t + node.clipY)
+                nextR = minOf(nextR, l + node.clipX + node.clipW)
+                nextB = minOf(nextB, t + node.clipY + node.clipH)
+            }
+            val childOriginX = if (node.isScrollable) l - node.scrollX else l
+            val childOriginY = if (node.isScrollable) t - node.scrollY else t
+            for (i in node.children.size - 1 downTo 0) {
+                val child = scene.nodes[node.children[i]] ?: continue
+                val childHit = hitVirtualNode(
+                    scene,
+                    child,
+                    xDp,
+                    yDp,
+                    childOriginX,
+                    childOriginY,
+                    nextL,
+                    nextT,
+                    nextR,
+                    nextB,
+                    effAlpha,
+                    transformFor,
+                    hiddenReorderRowId,
+                )
+                if (childHit != HOST_VIEW_ID) {
+                    return if (childHit == OPAQUE_BARRIER_SENTINEL && isExposableNode(node)) {
+                        node.id
+                    } else {
+                        childHit
+                    }
+                }
+            }
+            if (isExposableNode(node)) {
+                return node.id
+            }
+            val opaqueBarrier = ((node.bgColor ushr 24) and 0xFF) >= 0xF0 && effAlpha >= 0.99f
+            return if (opaqueBarrier) OPAQUE_BARRIER_SENTINEL else HOST_VIEW_ID
+        }
+
+        private const val OPAQUE_BARRIER_SENTINEL = Int.MIN_VALUE
+
         fun classNameOf(node: SceneNode): String = when (node.role) {
             ROLE_BUTTON, ROLE_LINK -> "android.widget.Button"
             ROLE_TEXTBOX, ROLE_SEARCHBOX -> "android.widget.EditText"
@@ -406,6 +637,8 @@ internal class CanvasAccessibility(
             else -> when {
                 node.isEditable -> "android.widget.EditText"
                 node.isPressable -> "android.widget.Button"
+                node.isScrollable && node.maxScrollX > 0.5f && node.maxScrollY <= 0.5f ->
+                    "android.widget.HorizontalScrollView"
                 node.isScrollable -> "android.widget.ScrollView"
                 node.kind == KIND_TEXT -> "android.widget.TextView"
                 node.kind == KIND_IMAGE -> "android.widget.ImageView"
@@ -426,7 +659,7 @@ internal class CanvasAccessibility(
         fun applyNodeSemantics(info: AccessibilityNodeInfo, node: SceneNode) {
             info.isEnabled = !node.isDisabled
             info.isClickable = node.isPressable && !node.isDisabled
-            info.isScrollable = node.isScrollable
+            info.isScrollable = isScrollableNode(node)
             info.className = classNameOf(node)
             info.isHeading = node.role == ROLE_HEADING
             info.isSelected = node.isAxSelected || node.isAxPressed

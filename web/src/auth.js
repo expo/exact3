@@ -15,6 +15,7 @@ const accountPendingLeaves=new Set();
 // One channel per app and configured issuer: configurations on one origin never fence each
 // other.
 const accountChannel=(()=>{try{const c=new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer);c.onmessage=e=>accountHeard(e.data);return c;}catch{return null;}})();
+if(typeof addEventListener==='function')addEventListener('pagehide',e=>{if(!e.persisted){accountPendingLeaves.clear();accountChannel?.close();}});
 for(const i of accountScoped){const row=resources[i],gate=row.gate;row.gate=()=>!accountHold&&gate();}
 // Readers ask nothing while a sign-out's request is in flight; it settles before the session
 // is asked again.

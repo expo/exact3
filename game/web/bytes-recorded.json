@@ -178,5 +178,15 @@
     "total": 262045,
     "grow": [],
     "tierAllowance": {"bytes": 36864, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates"}
+  },
+  "vector-swarm-contract-web-nightly": {
+    "total": 219186,
+    "grow": [],
+    "tierAllowance": {"bytes": 53248, "for": "Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"}
+  },
+  "vector-swarm-contract-web-stable": {
+    "total": 246929,
+    "grow": [],
+    "tierAllowance": {"bytes": 80896, "for": "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"}
   }
 }

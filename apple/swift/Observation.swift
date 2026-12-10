@@ -1,6 +1,9 @@
 import UIKit
 
-func rect(_ r: CGRect) -> [Double] { [r.minX, r.minY, r.width, r.height].map(Double.init) }
+func rect(_ r: CGRect) -> [Double] {
+  guard !r.isNull else { return [0.0, 0.0, 0.0, 0.0] }
+  return [r.minX, r.minY, r.width, r.height].map { $0.isFinite ? Double($0) : 0.0 }
+}
 #if OBSERVATION
   // The tree records the first content commit and the proxy from process start to the first
   // display-link target timestamp after it. Measuring presentation requires an outside observer.

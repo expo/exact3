@@ -1170,6 +1170,9 @@ pub fn hosted_with_assets_for(
         exact_game_hosted::HostedWorld::new(session, bundle.map(<[u8]>::to_vec))?
             .with_posts(plant_life_post)
             .with_absence(plant_life_absence)
+            .with_frame_overlay(crate::indirect_ambient::AmbientMoteOverlay::new(
+                capabilities,
+            ))
             .with_audio_output(audio_node)
             .with_sound_sink(move |session| {
                 let hw_rate = audio_sender.active_sample_rate();

@@ -532,6 +532,177 @@ mod shop {
             .unwrap_err()
             .contains("reachable"));
     }
+
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    #[test]
+    fn shop_boots_on_tier2_emitting_glyph_lines_on_balanced_headings_and_product_cards() {
+        use exact_text_android::{AndroidShaperBridge, HostGlyph, HostShapeRequest, HostShapedRun};
+
+        struct MockAndroidBridge;
+        impl AndroidShaperBridge for MockAndroidBridge {
+            fn shape_run(&mut self, req: &HostShapeRequest<'_>) -> HostShapedRun {
+                let utf16: Vec<u16> = req.context.encode_utf16().collect();
+                let end = (req.target_utf16_start + req.target_utf16_len).min(utf16.len());
+                let mut glyphs = Vec::with_capacity(end.saturating_sub(req.target_utf16_start));
+                let mut total = 0.0f32;
+                let scale = if req.weight >= 600 { 0.62 } else { 0.55 };
+                for (i, &u) in utf16[req.target_utf16_start..end].iter().enumerate() {
+                    let adv = if u == b' ' as u16 {
+                        req.size * 0.3
+                    } else {
+                        req.size * scale
+                    };
+                    glyphs.push(HostGlyph {
+                        id: u32::from(u),
+                        face_key: req.face_key.to_owned(),
+                        advance: adv,
+                        x_offset: 0.0,
+                        y_offset: 0.0,
+                        utf16_index: (req.target_utf16_start + i) as u32,
+                    });
+                    total += adv;
+                }
+                HostShapedRun {
+                    total_advance: total,
+                    glyphs,
+                }
+            }
+
+            fn font_metrics(
+                &mut self,
+                _face_key: &str,
+                size: f32,
+                _weight: u16,
+            ) -> exact_layout::FontMetrics {
+                exact_layout::FontMetrics {
+                    ascent: size * 0.82,
+                    descent: size * 0.22,
+                    line_gap: 0.0,
+                    x_height: size * 0.5,
+                    alphabetic_baseline: 0.0,
+                    ideographic_baseline: -(size * 0.22),
+                    hanging_baseline: size * 0.82,
+                }
+            }
+
+            fn word_boundaries(&mut self, _text: &str, _lang_tag: &str) -> Option<Vec<usize>> {
+                None
+            }
+
+            fn provider_version(&self) -> String {
+                "mock-android-tier2-shop".to_owned()
+            }
+        }
+
+        let viewport = Viewport {
+            width: 393.0,
+            height: 851.0,
+            font: 16.0,
+        };
+        let plan_bytes = plan("shop").unwrap();
+        let session = Session::boot_tier2_with_bridge(
+            &plan_bytes,
+            1,
+            viewport,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            MockAndroidBridge,
+        )
+        .expect("boot apps/shop on Tier-2");
+        let mut p = Phone {
+            session,
+            mirror: Mirror::default(),
+            app: "shop",
+        };
+        p.pump();
+        home(&mut p);
+
+        // Home featured collection hero title and best-seller ProductCard titles must carry
+        // decoded EXGL v3 GlyphLines in both the session snapshot and the Android delta wire.
+        let glyph_nodes_under = |phone: &Phone, test_id: &str| -> Vec<(u32, String)> {
+            let root = phone.node(test_id).expect(test_id);
+            let mut out = Vec::new();
+            let mut stack = vec![root];
+            while let Some(id) = stack.pop() {
+                if let Some(wire) = phone.mirror.glyph_lines.get(&id) {
+                    let doc = exact_scene::exgl::decode_base64(wire)
+                        .expect("valid EXGL v3 payload on apps/shop");
+                    assert!(!doc.lines.is_empty(), "node {id} under {test_id} has lines");
+                    out.push((id, doc.source_text));
+                }
+                if let Some(node) = phone.mirror.nodes.get(&id) {
+                    stack.extend(node.children.iter().rev().copied());
+                }
+            }
+            out
+        };
+
+        let featured_glyphs = glyph_nodes_under(&p, "featured-collection");
+        assert!(
+            featured_glyphs
+                .iter()
+                .any(|(_, text)| !text.is_empty() && text != "Shop now" && text != "FEATURED COLLECTION"),
+            "featured-collection balanced hero title must emit EXGL GlyphLines: {featured_glyphs:?}"
+        );
+        let card_glyphs = glyph_nodes_under(&p, "best-seller-0");
+        assert!(
+            card_glyphs
+                .iter()
+                .any(|(_, text)| text == "Breakwater Jacket"),
+            "ProductCard balanced title must emit EXGL GlyphLines: {card_glyphs:?}"
+        );
+
+        // Navigate into ProductScreen and verify the balanced h1 (`product-title`) emits GlyphLines.
+        p.press("best-seller-0").unwrap();
+        let req = one(p.requests());
+        p.reply(&req, "product-breakwater.json");
+        let title_id = p.node("product-title").expect("product-title");
+        let title_wire = p
+            .mirror
+            .glyph_lines
+            .get(&title_id)
+            .expect("product-title must emit EXGL GlyphLines");
+        let title_doc = exact_scene::exgl::decode_base64(title_wire).expect("valid EXGL v3");
+        assert_eq!(title_doc.source_text, "Breakwater Jacket");
+        assert!(!title_doc.lines.is_empty());
+
+        // Go back to Home, open CollectionRoute (exercises single-line nowrap+hidden+ellipsis
+        // navbar title + virtualized list ProductCard with line-clamp=2 + text-wrap=balance!).
+        assert!(p.session.back(2));
+        p.pump();
+        p.press("collection-chip-0").unwrap();
+        let coll_req = one(p.requests());
+        p.reply(&coll_req, "collection-1.json");
+        let coll_card_glyphs = glyph_nodes_under(&p, "product-card-0");
+        assert!(
+            coll_card_glyphs
+                .iter()
+                .any(|(_, text)| text == "Hearthline Jacket"),
+            "CollectionRoute virtualized ProductCard title must emit EXGL GlyphLines: {coll_card_glyphs:?}"
+        );
+
+        // Also exercise kept-answers Tier-2 boot path (`boot_tier2_with_bridge_and_kept`).
+        let mut kept_session = Session::boot_tier2_with_bridge_and_kept(
+            &plan_bytes,
+            2,
+            viewport,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            MockAndroidBridge,
+            None,
+        )
+        .expect("boot_tier2_with_bridge_and_kept");
+        let kept_delta = kept_session
+            .take_delta()
+            .expect("kept initial delta")
+            .to_vec();
+        let mut kept_mirror = Mirror::default();
+        kept_mirror.apply(&kept_delta);
+        assert!(
+            !kept_mirror.glyph_lines.is_empty(),
+            "kept Tier-2 boot must emit EXGL GlyphLines"
+        );
+    }
 }
 
 /// A plan without `viewport-fit="cover"` is laid out in the safe area, as `ExactActivity` sizes

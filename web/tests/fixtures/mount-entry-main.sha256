@@ -1,9 +1,10 @@
 # Published-site digests for source_state.rs ROOT_ONLY, ROOT_ONLY with a root `for` resource (keyed),
 # and web/tests/auth-cookie (auth), in release (false) and development (true).
-# Updated for 64 MiB streaming response body ceiling in request-transport.js (LLP 1241 / I027).
+# Updated for 64 MiB streaming response body ceiling in request-transport.js (LLP 1241 / I027)
+# and auth.js BroadcastChannel/pending-leave teardown on non-persisted pagehide (LLP 1245 Wave 2).
 2aabe56e9546505f7270a6b64eebc9fe988a29ef145a9e5f9d58198939baabce  root-false
 929d09d397ec4a286b6e381a3c7ec5f0650bbfb6d063049ab64af9fc1efaa52f  root-true
 a5a61691394a2a7613c28b83cfeb7d5cdf418ff646c174fa3104593c42a74083  keyed-false
 53157ef8133f756e7c51d02d708e5456081f78905c1e71dfb8ec2815c4547b1c  keyed-true
-d717ae2020359d9bd7afff6a1aaa2bfa5b5ca02a0abafd6943b9fd5831be7ddd  auth-false
-19b9ccb912f5cd9710f8544aa60366a54345e6063fbae50274803fc999d9fdc8  auth-true
+b79ec59fb2ec796af1c9efe35f1b1a61552cb808f4ec7eb7f2432811840bc6b1  auth-false
+7bbb9462d71b61c901782bf58ca7333e971c7f4c7ed830c597e5f786f3e8bd12  auth-true

@@ -329,7 +329,7 @@ class GestureController(
         var steps = 0
         while (pid != 0 && steps < 64) {
             val p = scene.nodes[pid] ?: break
-            x += p.x
+            x += p.x - if (p.isScrollable) p.scrollX else 0f
             y += p.y - if (p.isScrollable) p.scrollY else 0f
             pid = p.parentId
             steps++
@@ -810,7 +810,7 @@ class GestureController(
         var steps = 0
         while (pid != 0 && steps < 64) {
             val p = scene.nodes[pid] ?: break
-            ax += p.x
+            ax += p.x - if (p.isScrollable) p.scrollX else 0f
             ay += p.y - if (p.isScrollable) p.scrollY else 0f
             pid = p.parentId
             steps++

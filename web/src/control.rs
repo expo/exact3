@@ -480,7 +480,7 @@ pub(crate) struct Hooks {
     pub(crate) text_node: Option<u32>,
     textarea: bool,
     managed_textarea: bool,
-    textarea_writer: bool,
+    text_writer: bool,
     unbound_text: bool,
     routed: bool,
     editable: bool,
@@ -591,7 +591,7 @@ impl Hooks {
             hooks.textarea |= textarea;
             let kind = row_kind(plan, site, &node);
             hooks.managed_textarea |= textarea && kind == 2;
-            hooks.textarea_writer |= textarea && kind == 2 && bound_value(plan, &node);
+            hooks.text_writer |= kind == 2 && bound_value(plan, &node);
             if kind == 0 {
                 continue;
             }
@@ -769,8 +769,12 @@ impl Hooks {
         let checked = pick(self.checked, "if(n.type==='checkbox'){if(write||n.checked!==n.model){n.checked=n.model;n._shown=null;}return}");
         let shown = pick(!text_only, "n._shown=null;");
         let bound = pick(self.unbound_text, "n.model!==undefined&&");
-        let write_value = if self.textarea_writer {
-            "if(n.localName==='textarea')writeTextarea(n,n.model);else n.value=n.model;"
+        let write_value = if self.text_writer {
+            if self.range {
+                "if(n.type==='range')n.value=n.model;else writeTextarea(n,n.model);"
+            } else {
+                "writeTextarea(n,n.model);"
+            }
         } else {
             "n.value=n.model;"
         };
@@ -787,7 +791,7 @@ impl Hooks {
             pick(self.text, "n._ending=false;")
         };
         let paint = if !self.other_rows {
-            if self.textarea_writer {
+            if self.text_writer {
                 let unbound = pick(self.unbound_text, "if(n.model===undefined)return;");
                 format!("{unbound}if(n.value!==n.model){{{clear_end}{write_value}}}")
             } else if readonly_adopt {
@@ -1077,7 +1081,7 @@ impl Hooks {
         #[rustfmt::skip]
         let script = [
             pick(self.range_reader, include_str!("range-number.js")),
-            pick(self.textarea_writer, include_str!("control/textarea.js")),
+            pick(self.text_writer, include_str!("control/textarea.js")),
             &choices,
             pick(live_helper, "function controlLive(n){return !n._retired&&n.isConnected&&r.contains(n);}"),
             &editor,

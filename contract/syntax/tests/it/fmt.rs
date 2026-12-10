@@ -256,12 +256,14 @@ fn an_empty_list_is_spelled_without_a_space() {
 fn authored_test_steps_and_nested_types_keep_their_values() {
     let src = r#"shape Record
   values:option<string>[]
+fn advance(clock:number):number = clock+1
 fn choose(x:option<number>):number = match x { case some(n) => n, case none => -1 }
 test "é test"
   tap "open" // click
   type "input" "😃\n\t"
   type "input" key "Enter"
   clock +120
+  clock + 16 real
   clock settle
   expect state value == 1
   expect text "result" == "hello"
@@ -270,11 +272,27 @@ test "é test"
 "#;
     let after = preserved(src);
     assert!(after.contains("values: option<string>[]"));
+    assert!(
+        after.contains("clock +120\n  clock +16 real\n  clock settle"),
+        "{after}"
+    );
+    assert!(after.contains("clock + 1"), "{after}");
     let original = contract_syntax::parse(src).unwrap();
     let formatted = contract_syntax::parse(&after).unwrap();
     assert_eq!(
         original.tests[0].steps.len(),
         formatted.tests[0].steps.len()
+    );
+}
+
+#[test]
+fn numeric_path_indices_stay_tight() {
+    let src = "test \"indexed path\"\n  expect state nav.tabs.0.stack.3.name == \"home\"\n  expect state matrix.0.1 == \"x\"\n  expect state rows.1.0 == 3\n  clock until state rows.0.ready == true within 1000\n";
+    assert_eq!(preserved(src), src);
+    let spaced = "test \"indexed path\"\n  expect state rows.0 .id == \"a\"\n  expect state rows.0 .1 == 2\n";
+    assert_eq!(
+        preserved(spaced),
+        "test \"indexed path\"\n  expect state rows.0.id == \"a\"\n  expect state rows.0.1 == 2\n"
     );
 }
 

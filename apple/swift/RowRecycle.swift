@@ -24,6 +24,7 @@ extension SessionView {
     resetRecycledHover(view)
     resetRecycledColourScope(id, view)
     resetRecycledGesture(view)
+    resetRecycledGlyphText(view)
   }
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool {
     let vt = type(of: view)
@@ -39,6 +40,7 @@ extension SessionView {
       isLabel, isLabel ? .staticText : [], .unspecified
     )
     (view.layer.zPosition, view.layer.mask, view.layer.backgroundColor) = (0, nil, nil)
+    if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
     view.removeFromSuperview()
     pool.views[k, default: []].append(view)
     return true

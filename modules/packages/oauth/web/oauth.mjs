@@ -223,6 +223,8 @@ function createDefaultBrowserTransport(context, grants) {
   const authorizationEndpoint = config.authorizationEndpoint ?? "";
   const tokenEndpoint = config.tokenEndpoint ?? "";
   const revocationEndpoint = config.revocationEndpoint ?? "";
+  const endSessionEndpoint = config.endSessionEndpoint ?? "";
+  const logoutRedirectParam = config.logoutRedirectParam ?? "post_logout_redirect_uri";
   let cancelPending = null;
 
   // Every POST carries a secret: refuse redirects so a 3xx cannot forward the body elsewhere,
@@ -353,6 +355,7 @@ function createDefaultBrowserTransport(context, grants) {
     return {
       accessToken: data.access_token,
       refreshToken: data.refresh_token ?? null,
+      idToken: data.id_token ?? null,
       expiresAtSecs: nowSecs + Number(data.expires_in ?? 3600),
       returnedState,
       issuer,
@@ -407,6 +410,7 @@ function createDefaultBrowserTransport(context, grants) {
       return {
         accessToken: data.access_token,
         refreshToken: data.refresh_token ?? null,
+        idToken: data.id_token ?? null,
         expiresAtSecs: nowSecs + Number(data.expires_in ?? 3600),
       };
     },
@@ -415,6 +419,59 @@ function createDefaultBrowserTransport(context, grants) {
       if (!revocationEndpoint || typeof fetchFn !== "function") return;
       const validatedUrl = assertFetchGranted(revocationEndpoint, grants.fetch, "revocation endpoint");
       await postForm(validatedUrl, { token, client_id: clientId }, "RevocationFailed");
+    },
+
+    async endSession({ idTokenHint = null, state, postLogoutRedirectUri, signal } = {}) {
+      if (!endSessionEndpoint) return { completed: false, code: "end_session" };
+      const validatedEndSession = assertFetchGranted(
+        endSessionEndpoint,
+        grants.fetch,
+        "end_session endpoint"
+      );
+      if (!win || typeof win.open !== "function") {
+        return { completed: false, code: "end_session" };
+      }
+      const targetRedirect = String(postLogoutRedirectUri ?? redirectUri);
+      const logoutUrl = new URL(validatedEndSession);
+      if (idTokenHint) logoutUrl.searchParams.set("id_token_hint", String(idTokenHint));
+      if (clientId) logoutUrl.searchParams.set("client_id", String(clientId));
+      if (targetRedirect) {
+        if (!grants.callbacks.some((grant) => callbackMatchesGrant(targetRedirect, grant))) {
+          throw makeError("GrantDenied", `auth.callback grant missing for ${targetRedirect}`);
+        }
+        logoutUrl.searchParams.set(logoutRedirectParam, targetRedirect);
+      }
+      if (state) logoutUrl.searchParams.set("state", String(state));
+
+      const controller = new AbortController();
+      const onOuterAbort = () => controller.abort(signal.reason);
+      signal?.addEventListener?.("abort", onOuterAbort, { once: true });
+      if (signal?.aborted) onOuterAbort();
+      try {
+        if (controller.signal.aborted) return { completed: false, code: "end_session" };
+        const popup = win.open(logoutUrl.toString(), "exact-oauth-logout", "popup=yes,width=520,height=680");
+        if (!popup) return { completed: false, code: "end_session" };
+        if (!targetRedirect) return { completed: true, code: "" };
+        const redirectOrigin = parseUrl(targetRedirect, "postLogoutRedirectUri").origin;
+        const callbackUrl = await awaitCallback(popup, redirectOrigin, state, controller.signal);
+        const parsed = parseUrl(callbackUrl, "logout callback URL");
+        if (parsed.searchParams.get("code") || parsed.searchParams.get("error")) {
+          return { completed: false, code: "end_session" };
+        }
+        const returnedStates = parsed.searchParams.getAll("state");
+        if (returnedStates.length > 1) return { completed: false, code: "end_session" };
+        if (returnedStates.length === 1 && !constantTimeEqual(returnedStates[0], state)) {
+          return { completed: false, code: "end_session" };
+        }
+        return { completed: true, code: "" };
+      } catch (err) {
+        if (err?.code === "UngrantedOrigin" || err?.code === "GrantDenied" || err?.code === "InvalidUrl") {
+          throw err;
+        }
+        return { completed: false, code: "end_session" };
+      } finally {
+        signal?.removeEventListener?.("abort", onOuterAbort);
+      }
     },
 
     cancel(err) {
@@ -431,6 +488,7 @@ function createDefaultBrowserTransport(context, grants) {
 export function createOAuthSession(context = {}) {
   const cryptoObj = context?.crypto ?? globalThis.crypto;
   const subtle = context?.subtle ?? cryptoObj?.subtle;
+  const fetchFn = context?.fetch ?? globalThis.fetch ?? null;
   const grants = parseGrants(context?.grants);
   const transport = context?.transport ?? createDefaultBrowserTransport(context, grants);
   const setTimer = context?.setTimeout ?? globalThis.setTimeout;
@@ -439,7 +497,10 @@ export function createOAuthSession(context = {}) {
 
   let destroyed = false;
   let issuer = null;
+  let accessToken = null;
   let refreshToken = null;
+  let idToken = null;
+  let loginId = null;
   let rotationEpoch = 0;
   let authEpoch = 0;
   let nextFlightId = 0;
@@ -533,7 +594,10 @@ export function createOAuthSession(context = {}) {
         inFlightRefresh = null;
         activeRefreshFlightId = null;
         issuer = issuerUrl;
+        accessToken = outcome.accessToken ?? null;
         refreshToken = outcome.refreshToken ?? null;
+        idToken = outcome.idToken ?? null;
+        loginId = generateRandomToken(cryptoObj);
         rotationEpoch += 1;
         return {
           accessToken: outcome.accessToken,
@@ -572,8 +636,14 @@ export function createOAuthSession(context = {}) {
           if (authEpoch !== capturedEpoch || activeRefreshFlightId !== flightId) {
             throw makeError("AuthEpochStale", "refresh superseded by signOut or new signIn");
           }
+          if (outcome.accessToken) {
+            accessToken = outcome.accessToken;
+          }
           if (outcome.refreshToken) {
             refreshToken = outcome.refreshToken;
+          }
+          if (outcome.idToken) {
+            idToken = outcome.idToken;
           }
           rotationEpoch += 1;
           return {
@@ -591,7 +661,7 @@ export function createOAuthSession(context = {}) {
       return flight;
     },
 
-    async signOut() {
+    async signOut(options = {}) {
       ensureAlive();
       authEpoch += 1;
       const superseded = makeError("AuthEpochStale", "signIn superseded by signOut");
@@ -599,12 +669,87 @@ export function createOAuthSession(context = {}) {
       transport.cancel?.(superseded);
       const currentIssuer = issuer;
       const currentToken = refreshToken;
+      const currentIdToken = idToken;
+      accessToken = null;
       refreshToken = null;
+      idToken = null;
+      loginId = null;
       inFlightRefresh = null;
       activeRefreshFlightId = null;
       if (currentIssuer && currentToken && typeof transport.revoke === "function") {
         await transport.revoke({ issuer: currentIssuer, token: currentToken });
       }
+      if (options?.endSession === true) {
+        if (typeof transport.endSession !== "function") {
+          return { ok: true, endSession: false, code: "end_session" };
+        }
+        const logoutState = generateRandomToken(cryptoObj);
+        const outcome = await transport.endSession({
+          issuer: currentIssuer,
+          idTokenHint: currentIdToken,
+          state: logoutState,
+          postLogoutRedirectUri: options.postLogoutRedirectUri,
+        });
+        const completed = outcome?.completed !== false;
+        return {
+          ok: true,
+          endSession: completed,
+          code: completed ? "" : outcome?.code || "end_session",
+        };
+      }
+    },
+
+    /**
+     * Sends an authenticated request carrying the current login's bearer token and retries ONCE on
+     * HTTP 401 after refreshing ONLY when the same `loginId` is still active. If the session signed
+     * out or another account signed in before the 401 arrived (or while refreshing), refuses with
+     * `signed_out` or `session_changed` and never sends the new account's bearer token.
+     */
+    async authorizedFetch(rawUrl, init = {}) {
+      ensureAlive();
+      if (typeof fetchFn !== "function") {
+        throw makeError("Unavailable", "fetch transport is unavailable");
+      }
+      const validatedUrl = assertFetchGranted(rawUrl, grants.fetch, "authorized fetch URL");
+      if (!accessToken || !loginId) {
+        throw makeError("signed_out", "cannot send authorized request while signed out");
+      }
+      const capturedLogin = loginId;
+      const capturedToken = accessToken;
+      const withAuth = (token) => {
+        const headers = { ...(init?.headers ?? {}), Authorization: `Bearer ${token}` };
+        return fetchFn(validatedUrl, { ...init, headers });
+      };
+      const first = await withAuth(capturedToken);
+      if (first?.status !== 401) {
+        return first;
+      }
+      ensureAlive();
+      if (loginId === null) {
+        throw makeError("signed_out", "session signed out before 401 retry");
+      }
+      if (loginId !== capturedLogin) {
+        throw makeError("session_changed", "account changed before 401 retry");
+      }
+      let nextToken;
+      if (accessToken && accessToken !== capturedToken) {
+        nextToken = accessToken;
+      } else {
+        const refreshed = await this.refresh();
+        ensureAlive();
+        if (loginId === null) {
+          throw makeError("signed_out", "session signed out during 401 refresh");
+        }
+        if (loginId !== capturedLogin) {
+          throw makeError("session_changed", "account changed during 401 refresh");
+        }
+        nextToken = refreshed.accessToken;
+      }
+      return withAuth(nextToken);
+    },
+
+    getLoginId() {
+      return loginId;
     },
 
     getRotationEpoch() {
@@ -636,7 +781,10 @@ export function createOAuthSession(context = {}) {
       activeSignIn?.abort(gone);
       transport.cancel?.(gone);
       issuer = null;
+      accessToken = null;
       refreshToken = null;
+      idToken = null;
+      loginId = null;
       inFlightRefresh = null;
       activeRefreshFlightId = null;
     },

@@ -94,7 +94,8 @@ export async function engine({
   const put = (text) => {
     const b = enc.encode(text);
     const p = w.m_in(b.length);
-    new Uint8Array(w.memory.buffer, p, b.length).set(b);
+    if (!p && b.length > 0) throw Error('motion: failed to allocate input buffer');
+    if (b.length > 0) new Uint8Array(w.memory.buffer, p, b.length).set(b);
     return b.length;
   };
   const putF64 = (arr) => {

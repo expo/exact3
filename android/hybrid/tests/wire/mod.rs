@@ -14,6 +14,7 @@ const MASK_CHILDREN: u8 = 1 << 5;
 const MASK_TEXT_STR: u8 = 1 << 6;
 const MASK_META_STR: u8 = 1 << 7;
 const ENTRIES_MAGIC: u32 = 0x454E_5452;
+const GLYPH_TAIL_MAGIC: u32 = 0x4C47_5845;
 
 pub const PRESSABLE: u32 = 1 << 0;
 pub const EDITABLE: u32 = 1 << 1;
@@ -31,6 +32,7 @@ pub struct Node {
     pub frame: [f32; 4],
     pub inert: bool,
     pub clip: Option<[f32; 4]>,
+    pub content_width: f32,
     pub content_height: f32,
     pub background: u32,
     pub opacity: Option<f32>,
@@ -66,6 +68,7 @@ pub struct Mirror {
     pub roots: Vec<u32>,
     pub nodes: HashMap<u32, Node>,
     pub entries: Vec<Entry>,
+    pub glyph_lines: HashMap<u32, String>,
 }
 
 struct Reader<'a> {
@@ -110,12 +113,14 @@ impl Mirror {
         let whole = r.u8() != 0;
         if whole {
             self.nodes.clear();
+            self.glyph_lines.clear();
         }
         self.revision = revision;
         self.roots = r.ids();
         let removed = r.ids();
         for id in &removed {
             self.nodes.remove(id);
+            self.glyph_lines.remove(id);
         }
         let _renewed = r.ids();
         let count = r.u32() as usize;
@@ -154,7 +159,8 @@ impl Mirror {
                 node.clip = on.then_some(rect);
             }
             if mask & MASK_SCROLL != 0 {
-                let (_w, h, _lo, _hi) = (r.f32(), r.f32(), r.f32(), r.f32());
+                let (w, h, _lo, _hi) = (r.f32(), r.f32(), r.f32(), r.f32());
+                node.content_width = w;
                 node.content_height = h;
             }
             if mask & MASK_CHILDREN != 0 {
@@ -196,8 +202,10 @@ impl Mirror {
             let _ = r.string();
         }
         self.entries.clear();
-        if r.at < bytes.len() {
-            assert_eq!(r.u32(), ENTRIES_MAGIC, "only the entries tail follows");
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == ENTRIES_MAGIC
+        {
+            let _ = r.u32();
             let n = r.u32() as usize;
             for _ in 0..n {
                 let _visit = r.u64();
@@ -212,6 +220,27 @@ impl Mirror {
                     modal_group,
                     selected: flags & 1 != 0,
                 });
+            }
+        }
+        if r.at + 4 <= bytes.len()
+            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == GLYPH_TAIL_MAGIC
+        {
+            let _ = r.u32();
+            let faces = r.u32() as usize;
+            for _ in 0..faces {
+                let _idx = r.u32();
+                let _key = r.string();
+            }
+            let updates = r.u32() as usize;
+            for _ in 0..updates {
+                let id = r.u32();
+                let wire = r.string();
+                self.glyph_lines.insert(id, wire);
+            }
+            let removed_glyphs = r.u32() as usize;
+            for _ in 0..removed_glyphs {
+                let id = r.u32();
+                self.glyph_lines.remove(&id);
             }
         }
         assert_eq!(r.at, bytes.len(), "the delta is read to its end");

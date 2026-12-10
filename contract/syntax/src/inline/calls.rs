@@ -223,6 +223,7 @@ pub fn expand_file(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
             size: 0,
             over: false,
             errors: Vec::new(),
+            curried_args: BTreeSet::new(),
         };
         for (ai, action) in c.actions.iter().enumerate() {
             if !any_call(&action.body, &own) {
@@ -243,10 +244,12 @@ pub(super) fn resolve(
     actions: &mut [Action],
     records: &BTreeSet<String>,
     file: &File,
+    curried_args: &mut BTreeMap<String, (Expr, super::Owner)>,
     errors: &mut Vec<SyntaxError>,
 ) {
     let marked = |s: &Stmt| matches!(s, Stmt::Call { action, .. } if action.starts_with(MARK));
     if !actions.iter().any(|a| any_call(&a.body, &marked)) {
+        curried_args.clear();
         return;
     }
     let originals: Vec<Action> = actions.to_vec();
@@ -266,12 +269,14 @@ pub(super) fn resolve(
         size: 0,
         over: false,
         errors: Vec::new(),
+        curried_args: BTreeSet::new(),
     };
     for action in actions.iter_mut() {
         if any_call(&action.body, &marked) {
             action.body = cx.action(action);
         }
     }
+    curried_args.retain(|name, _| cx.curried_args.contains(name));
     let mut found = cx.errors;
     dedup(&mut found);
     errors.extend(found);
@@ -592,6 +597,7 @@ struct Cx<'a> {
     /// It passed [`LIMIT`]: no further call of it expands.
     over: bool,
     errors: Vec<SyntaxError>,
+    curried_args: BTreeSet<String>,
 }
 
 impl Cx<'_> {
@@ -724,6 +730,11 @@ impl Cx<'_> {
                 .count()
         });
         let curried = (args.len() - authored).saturating_sub(captures);
+        for arg in args.iter().skip(captures).take(curried) {
+            if let Expr::Ident(name, _) = arg {
+                self.curried_args.insert(name.clone());
+            }
+        }
         let body = self.body(callee, target, &args, span);
         Stmt::Call {
             action: target.to_string(),

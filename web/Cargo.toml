@@ -76,7 +76,6 @@ exact-core-engine = { path = "../engine/core-engine", features = ["development"]
 exact-core-link = { path = "../engine/core-link" }
 exact-core-plan = { path = "../engine/core-plan" }
 brotli = "9"
-exact-engine-host = { path = "../engine/host" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-style-api = { path = "../engine/style/api" }
 ring = "0.17"

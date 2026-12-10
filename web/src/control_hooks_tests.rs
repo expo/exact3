@@ -960,3 +960,22 @@ fn every_page_without_retirement_holds_its_controls_unconditionally() {
         "{published} {judged} {kept}"
     );
 }
+
+/// Bound single-line `<input>` controls link `writeTextarea` with a selectable-type guard so
+/// controlled updates preserve the caret without throwing on `email`/`number`/`date` (LLP 1245).
+#[test]
+fn single_line_controlled_input_links_caret_preserving_writer() {
+    let state = "  state draft = \"abcdef\"\n";
+    let actions =
+        "  action edit(v: string)\n    draft = v\n  action rewrite\n    draft = \"abcXYZdef\"\n";
+    let view = "      input value=draft input=edit aria-label=\"Draft\"\n      button press=rewrite\n        text \"Rewrite\"\n";
+    let (html, _) = published(state, actions, view);
+    assert!(
+        html.contains("function writeTextarea(") && html.contains("writeTextarea(n,n.model);"),
+        "controlled single-line <input> must use writeTextarea: {html}"
+    );
+    assert!(
+        html.contains("/^(text|search|url|tel|password)$/.test(n.type)"),
+        "writeTextarea must guard selection APIs to selectable input types"
+    );
+}

@@ -71,7 +71,10 @@ final class TextMeasurementResources {
       if len > 0 && start + len <= bytes.count {
         let font = resolveFont(run.style)
         var size: CGSize?
-        if run.style.numeric == SceneKernelFontVariantNumeric.tabularnums.rawValue {
+        let fontKey = MeasurementFont(run.style, bytes)
+        if run.style.numeric == SceneKernelFontVariantNumeric.tabularnums.rawValue
+          && fontKey.usesPlainSystemFont
+        {
           let tbl =
             ascii[font]
             ?? {
@@ -110,7 +113,7 @@ final class TextMeasurementResources {
       baseline = max(
         baseline, font.ascender + (height.map { ($0 - font.ascender + font.descender) / 2 } ?? 0))
       let style = Style(
-        font: MeasurementFont(run.style), height: height, alignment: p.alignment,
+        font: MeasurementFont(run.style, bytes), height: height, alignment: p.alignment,
         mode: settings.1, spacing: run.style.spacing, direction: p.direction)
       let values =
         attributes[style]

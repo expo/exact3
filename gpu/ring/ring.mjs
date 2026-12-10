@@ -2,7 +2,7 @@ import { replySchema } from './reply-schema.mjs';
 import { readCommand,frameMagic,frameVersion,textureUsage,mipCommands,computeCommands } from './command-reader.mjs';
 
 export const gpuTimestamps=typeof EXACT_GPU_TIMESTAMPS==='undefined'||EXACT_GPU_TIMESTAMPS;
-const FEATURES=[['shader-f16',16],['texture-compression-astc',32],['texture-compression-bc',64],['texture-compression-etc2',128]];
+const FEATURES=[['indirect-first-instance',1],['shader-f16',16],['texture-compression-astc',32],['texture-compression-bc',64],['texture-compression-etc2',128]];
 export function webGpuDeviceDescriptor(adapter,optionalFeatures=[]) {
   const f=adapter?.features,requiredFeatures=f?.has?optionalFeatures.filter(n=>f.has(n)):[];
   return requiredFeatures.length?{requiredFeatures}:undefined;
@@ -210,7 +210,7 @@ export function bindEncoder(raw,module,options={}) {
   if(!(module instanceof WebAssembly.Module))throw Error('encoder module required; fix: pass a compiled WebAssembly.Module');
   if(!options||typeof options!=='object'||'pointer' in options||'encoder' in options)throw Error('foreign encoder pointer; fix: let the ring construct its session');
   let binding;
-  const device=new RingDevice(raw,{...options,encoder:{module,identity:options.identity??1n,bind:value=>{binding=value;}}});
+  const device=new RingDevice(raw,{...options,encoder:{module,identity:options.identity??1n,imports:options.imports,bind:value=>{binding=value;}}});
   return {device,...binding};
 }
 
@@ -253,9 +253,9 @@ export class RingDevice {
     this.#objects=new Map();this.#surfaces=new Map();this.#replies=[];this.#waiting=[];
     this.#staged=null;this.#tasks=new Set();this.#dead=false;this.#watch(raw);
     if(encoder) {
-      const {module,identity=1n,bind}=encoder;
+      const {module,identity=1n,imports,bind}=encoder;
       if(!(module instanceof WebAssembly.Module)||'pointer' in encoder)fail('encoder module required; foreign encoder pointer');
-      const wasm=new WebAssembly.Instance(module).exports;
+      const wasm=(imports?new WebAssembly.Instance(module,imports):new WebAssembly.Instance(module)).exports;
       const {memory,session_new,frame,output,output_len,output_arena_len,output_staged}=wasm;
       if(!(memory instanceof WebAssembly.Memory)||[session_new,frame,output,output_len,output_arena_len,output_staged].some(f=>typeof f!=='function'))fail('encoder exports missing');
       const pointer=session_new(generation,identity);

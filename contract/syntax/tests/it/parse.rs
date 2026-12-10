@@ -1042,6 +1042,30 @@ fn a_list_maximum_is_a_positive_integer_literal() {
     }
 }
 
+#[test]
+fn a_state_path_reads_every_index_after_a_dot() {
+    let file = parse(
+        "test \"t\"\n  expect state rows.1.0 == 3\n  expect state rows.0.1 == 2\n  clock until state grid.2.10.ready == true within 10\n",
+    )
+    .unwrap();
+    let paths: Vec<&str> = file.tests[0]
+        .steps
+        .iter()
+        .map(|step| match step {
+            contract_syntax::Step::ExpectState { name, .. } => name.as_str(),
+            contract_syntax::Step::Clock { arg, .. } => arg.split(' ').nth(2).unwrap(),
+            other => panic!("unexpected step {other:?}"),
+        })
+        .collect();
+    assert_eq!(paths, ["rows.1.0", "rows.0.1", "grid.2.10.ready"]);
+    // An exponent is no index: `rows.1e1` is refused, not read as `rows.10`.
+    assert!(parse("test \"t\"\n  expect state rows.1e1 == 2\n").is_err());
+    // Normal decimal numbers in expressions remain unaffected.
+    let exprs =
+        parse("component A\n  derive a = 1.5\n  derive b = 0.5\n  derive c = 1e2\n").unwrap();
+    assert_eq!(exprs.components[0].derives.len(), 3);
+}
+
 /// An `action(...)` type nests one level around its parameters, and the
 /// whole type is bounded: a parameter of 127 list suffixes is 128 levels,
 /// the most a type may nest; 128 suffixes are 129, refused.

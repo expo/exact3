@@ -48,8 +48,8 @@ fn colour_products(
 #[test]
 #[ignore = "reads the actually mounted UIKit border colours"]
 fn inset_border_presents_the_shaded_role_fallback() -> Result<()> {
-    use exact_kernel::style::roles::{role, role_pair, Column};
-    let exact_kernel::ColorValue::LightDark(light, dark) =
+    use exact_kernel_style::style::roles::{role, role_pair, Column};
+    let exact_kernel_style::ColorValue::LightDark(light, dark) =
         role_pair(role("-exact-fill").unwrap(), Column::Apple)
     else {
         panic!("the fill role has a fallback pair")

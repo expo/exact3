@@ -216,12 +216,10 @@ where
             return Verdict::WrongSession;
         }
         let mut decoded = Vec::with_capacity(sizes.len());
+        let mut any_stale = false;
         for size in sizes {
             if size.session != header.session {
                 return Verdict::WrongSession;
-            }
-            if size.revision != header.revision {
-                return Verdict::Dropped;
             }
             let Some(source) = arena
                 .get(size.source_offset as usize..)
@@ -230,6 +228,10 @@ where
             else {
                 return Verdict::AppRefused;
             };
+            if size.revision != header.revision {
+                any_stale = true;
+                continue;
+            }
             let shown = snapshot
                 .row::<exact_scene::ImageSource>(size.node)
                 .map(|(_, s)| s.as_str())
@@ -239,7 +241,8 @@ where
                 .is_none_or(|item| item.node.generation != size.generation)
                 || shown != source
             {
-                return Verdict::Dropped;
+                any_stale = true;
+                continue;
             }
             decoded.push(ImageSize {
                 session: size.session,
@@ -250,6 +253,9 @@ where
                 width: size.width,
                 height: size.height,
             });
+        }
+        if decoded.is_empty() && any_stale {
+            return Verdict::Dropped;
         }
         self.apply_image_sizes(
             header.session,
@@ -275,6 +281,7 @@ where
             return Verdict::WrongSession;
         }
         let mut updates: Vec<(exact_core::SlotId, u32, u32, Option<(f32, f32)>)> = Vec::new();
+        let mut any_live = false;
         {
             let Some(session) = self.session.as_ref() else {
                 return Verdict::Ended;
@@ -291,27 +298,27 @@ where
                 if size.session != scene_session {
                     return Verdict::WrongSession;
                 }
-                if scene_revision == 0 || size.revision == 0 || size.revision > scene_revision {
-                    return Verdict::Dropped;
-                }
                 let dimensions = (!size.source.is_empty()).then_some((size.width, size.height));
                 if dimensions.map_or((size.width, size.height) != (0., 0.), |(w, h)| {
                     !(w.is_finite() && h.is_finite() && w > 0. && h > 0.)
                 }) {
                     return Verdict::AppRefused;
                 }
+                if scene_revision == 0 || size.revision == 0 || size.revision > scene_revision {
+                    continue;
+                }
                 if check_primary_snapshot
                     && snapshot
                         .item(size.node)
                         .is_none_or(|item| item.node.generation != size.generation)
                 {
-                    return Verdict::Dropped;
+                    continue;
                 }
                 let Some(slot) = self.view.numbers.resolve(&reader, size.node) else {
-                    return Verdict::Dropped;
+                    continue;
                 };
                 let Some(row) = reader.get(slot) else {
-                    return Verdict::Dropped;
+                    continue;
                 };
                 let live_gen = if const { SELECT & exact_core_plan::WINDOWS != 0 } {
                     style_reader
@@ -321,7 +328,7 @@ where
                     row.mount_generation
                 };
                 if live_gen != size.generation {
-                    return Verdict::Dropped;
+                    continue;
                 }
                 let is_image = self
                     .view
@@ -329,7 +336,7 @@ where
                     .site(core, slot)
                     .is_some_and(|(_, site)| site.node_type == NodeType::Image as u8);
                 if !is_image {
-                    return Verdict::Dropped;
+                    continue;
                 }
                 let current_source = resolved_image_source(&row, portable)
                     .ok()
@@ -337,8 +344,9 @@ where
                     .map(|(_, s, _)| s)
                     .unwrap_or_default();
                 if current_source != size.source {
-                    return Verdict::Dropped;
+                    continue;
                 }
+                any_live = true;
                 let existing = self
                     .host
                     .image_intrinsics
@@ -349,6 +357,9 @@ where
                     updates.push((slot, size.node, size.generation, dimensions));
                 }
             }
+        }
+        if !any_live {
+            return Verdict::Dropped;
         }
         let Some(&(_, first_node, first_gen, _)) = updates.first() else {
             return Verdict::Idle;

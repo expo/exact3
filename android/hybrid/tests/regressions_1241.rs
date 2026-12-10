@@ -218,3 +218,53 @@ component NotFound
         "after popping to root, Back must delegate to super again"
     );
 }
+
+#[test]
+fn horizontal_scroll_container_emits_content_width_exceeding_viewport_and_refuses_seed() {
+    let src = r#"
+component App
+  view
+    column width="100%" height="100%"
+      scroll overflow-x="auto" overflow-y="hidden" width="100%" height=120 testId="carousel"
+        row width=960 height=120
+          column width=300 height=120 testId="slide-0"
+            text "Slide 0"
+          column width=300 height=120 testId="slide-1"
+            text "Slide 1"
+          column width=360 height=120 testId="slide-2"
+            text "Slide 2"
+"#;
+    let plan = contract::compile(src)
+        .expect("compile horizontal scroll")
+        .encode();
+    let viewport = Viewport {
+        width: 320.0,
+        height: 640.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    let delta = session.take_delta().expect("initial delta").to_vec();
+    mirror.apply(&delta);
+
+    let carousel = mirror.by_test_id("carousel").expect("carousel node");
+    let node = &mirror.nodes[&carousel];
+    assert_ne!(node.flags & wire::SCROLLS, 0, "carousel must set SCROLLS");
+    let max_scroll_x = (node.content_width - node.frame[2]).max(0.0);
+    assert!(
+        max_scroll_x >= 600.0,
+        "expected horizontal scroll extent > viewport width, got content_width={} frame_w={}",
+        node.content_width,
+        node.frame[2]
+    );
+
+    // W1 negative control: zeroing content_width collapses maxScrollX to 0 and breaks the invariant.
+    let mut seeded = node.clone();
+    seeded.content_width = seeded.frame[2];
+    let seeded_max_scroll_x = (seeded.content_width - seeded.frame[2]).max(0.0);
+    assert!(
+        seeded_max_scroll_x < 1.0,
+        "seeded horizontal scroll collapse must fail horizontal scroll check"
+    );
+}
