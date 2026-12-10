@@ -32,13 +32,15 @@ extension SessionView {
 
     if snapshot == nil { snapshot = Snapshot() }
     guard let snapshot else { return }
+    let recyclePlan = prepareMacRowRecycle(snapshot, revision, removed)
     try snapshot.apply(revision)
     refreshShownAuthority(session!, snapshot)
 
     if let session, macosHasTestIdentifiers {
-      collectTestIdentifiers(session, &identifierCursor, &testIds)
+      collectTestIdentifiers(session, &identifierCursor, &testIdSlots, &testIds)
     }
 
+    let detachedRecycled = detachMacRecycledViews(recyclePlan)
     if whole {
       for (id, view) in views where snapshot.node(id) == nil {
         view.removeFromSuperview()
@@ -51,6 +53,7 @@ extension SessionView {
         }
       }
     }
+    adoptMacRecycledViews(detachedRecycled)
 
     let touched: [UInt32]
     if whole {
@@ -59,6 +62,7 @@ extension SessionView {
       var set = Set(revision.nodes.map(\.node))
       set.formUnion(revision.presented)
       set.formUnion(revision.raising)
+      addGlyphTextTouched(&set, revision)
       touched = snapshot.all.filter { set.contains($0) }
     }
 
@@ -124,7 +128,34 @@ extension SessionView {
     let wantedType: NSView.Type
     switch kind {
     case .text:
-      wantedType = SceneTextView.self
+      let wantGlyph = snapshot.map { hasGlyphLinesRow($0, id) } ?? false
+      if let existing = views[id] {
+        if wantGlyph && isMacGlyphTextView(existing) { return existing }
+        if !wantGlyph && existing is SceneTextView { return existing }
+      }
+      if let old = views.removeValue(forKey: id) {
+        old.removeFromSuperview()
+        focusChanged = true
+      }
+      let created = wantGlyph ? makeMacGlyphTextView() : SceneTextView(frame: .zero)
+      views[id] = created
+      createdViewCount += 1
+      focusChanged = true
+      return created
+    case .field:
+      let multiline = (node.flags & SceneFlag.fieldMultiline) != 0
+      if let existing = views[id], matchesMacFieldView(existing, multiline: multiline) {
+        return existing
+      }
+      if let old = views.removeValue(forKey: id) {
+        old.removeFromSuperview()
+        focusChanged = true
+      }
+      let created = makeMacFieldView(id, multiline: multiline, host: self)
+      views[id] = created
+      createdViewCount += 1
+      focusChanged = true
+      return created
     case .scroll:
       wantedType = SceneScrollView.self
     case .pressable, .button:
@@ -145,8 +176,12 @@ extension SessionView {
     switch kind {
     case .text:
       created = SceneTextView(frame: .zero)
+    case .field:
+      created = SceneBoxView(nodeId: id, frame: .zero)
     case .scroll:
-      created = SceneScrollView(nodeId: id, frame: .zero)
+      let s = SceneScrollView(nodeId: id, frame: .zero)
+      s.host = self
+      created = s
     case .pressable, .button:
       created = SceneControlView(nodeId: id, frame: .zero)
     default:
@@ -177,6 +212,14 @@ extension SessionView {
     }
     if view.alphaValue != opacity { view.alphaValue = opacity }
 
+    if configureMacGlyphTextView(view, id, snapshot, self, testIds[id]) {
+      return
+    }
+
+    if configureMacFieldView(view, id, node, snapshot, self, disabled, inert, testIds[id]) {
+      return
+    }
+
     if let textView = view as? SceneTextView {
       let fontSize = CGFloat(snapshot.font(id) ?? 15)
       let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
@@ -205,8 +248,17 @@ extension SessionView {
     }
 
     if let scroll = view as? SceneScrollView {
+      scroll.host = self
       if macosHasSnap, let snap = snapshotSnapPortRow(snapshot, id) {
         scroll.snapAxis = snap.axes
+      }
+      if let paint: ExactScenePaint = snapshot.row(id, .paint) {
+        let r = CGFloat(paint.top_left_x)
+        scroll.applyRoundedClip(
+          radius: r,
+          border: NSEdgeInsets(
+            top: CGFloat(paint.top), left: CGFloat(paint.left),
+            bottom: CGFloat(paint.bottom), right: CGFloat(paint.right)))
       }
       if let tid = testIds[id] { scroll.setAccessibilityIdentifier(tid) }
       return
@@ -270,13 +322,33 @@ extension SessionView {
         byParent[key]?.1.append(view)
       }
     }
+    // Reorder in place via `sortSubviews` instead of `parent.subviews = desired` so AppKit never
+    // resigns `firstResponder` on an active text field during sibling reorder (`Exact2 Trap 23`).
     for (_, (parent, desired)) in byParent {
       if parent.subviews.count == desired.count
         && zip(parent.subviews, desired).allSatisfy({ $0 === $1 })
       {
         continue
       }
-      parent.subviews = desired
+      var rank: [ObjectIdentifier: Int] = [:]
+      rank.reserveCapacity(desired.count)
+      for (i, v) in desired.enumerated() { rank[ObjectIdentifier(v)] = i }
+      final class RankBox {
+        let rank: [ObjectIdentifier: Int]
+        init(_ r: [ObjectIdentifier: Int]) { rank = r }
+      }
+      let box = RankBox(rank)
+      let ctx = Unmanaged.passUnretained(box).toOpaque()
+      parent.sortSubviews(
+        { a, b, raw in
+          guard let raw else { return .orderedSame }
+          let table = Unmanaged<RankBox>.fromOpaque(raw).takeUnretainedValue().rank
+          let ra = table[ObjectIdentifier(a)] ?? Int.max
+          let rb = table[ObjectIdentifier(b)] ?? Int.max
+          if ra < rb { return .orderedAscending }
+          if ra > rb { return .orderedDescending }
+          return .orderedSame
+        }, context: ctx)
     }
   }
 

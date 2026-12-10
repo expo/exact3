@@ -26,12 +26,15 @@ pub struct SelectedPlan {
     pub visual_effects: bool,
     pub snap: bool,
     pub scroll: bool,
+    pub field: bool,
+    pub textarea: bool,
     pub heading: bool,
     pub test_identifiers: bool,
     pub router: bool,
     pub captured: Option<CapturedInputs>,
     pub styled_measure: bool,
     pub no_std: bool,
+    pub tier2: bool,
 }
 
 /// Target triple for native Apple Silicon / Intel macOS builds.
@@ -77,6 +80,9 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         || hrefs
         || viewport;
     let scroll = selection::native(plan, "Scroll");
+    let field = selection::native(plan, "Field");
+    let textarea = selection::textarea(plan);
+    let tier2 = selection::needs_tier2_text(plan);
     let heading = selection::heading(plan);
     let test_identifiers = selection::test_identifiers(plan);
     let router = plan.router.is_some();
@@ -91,7 +97,8 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     };
     let catalogue = scene_catalogue(vectors, scene_admission, native_hints, typography, images);
     let development = !release;
-    let no_std = !development && !images && !vectors && catalogue == "rust" && piece == "session";
+    let no_std =
+        !development && !images && !vectors && !tier2 && catalogue == "rust" && piece == "session";
     let styled_measure = !no_std;
     let archive_plan = CoreArchivePlan {
         target: macos_target_triple().to_owned(),
@@ -101,7 +108,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         piece: piece.to_owned(),
         images,
         worlds: false,
-        tier2: false,
+        tier2,
         gestures: false,
         tier2_stress_lab: false,
         literal_colours: true,
@@ -115,12 +122,15 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         visual_effects,
         snap,
         scroll,
+        field,
+        textarea,
         heading,
         test_identifiers,
         router,
         captured,
         styled_measure,
         no_std,
+        tier2,
     }
 }
 
@@ -181,6 +191,20 @@ func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget
   }
   return ok
 }
+func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool {
+  guard let authority = snapshot.authority else { return false }
+  var t = target
+  var queued = false
+  let bytes = Array(value.utf8)
+  let ok = bytes.withUnsafeBufferPointer {
+    exact_session_text(session, &t, authority.raw, $0.baseAddress, $0.count, &queued)
+  }
+  if ok && queued {
+    var ran = false
+    _ = exact_session_run_shown(session, &ran)
+  }
+  return ok
+}
 func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {
   if let raw = exact_session_shown_identity(session) {
     snapshot.authority = ShownAuthority(raw)
@@ -188,10 +212,35 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 }
 "#,
             );
+            if selected.native_hints {
+                swift.push_str(
+                    r#"func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool {
+  guard let authority = snapshot.authority else { return false }
+  var t = target
+  var queued = false
+  let bytes = Array(value.utf8)
+  let ok = bytes.withUnsafeBufferPointer {
+    exact_session_native(session, &t, authority.raw, kind, 0, $0.baseAddress, $0.count, &queued)
+  }
+  if ok && queued {
+    var ran = false
+    _ = exact_session_run_shown(session, &ran)
+  }
+  return ok
+}
+"#,
+                );
+            } else {
+                swift.push_str(
+                    "@inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }\n",
+                );
+            }
         } else {
             swift.push_str(
                 r#"
 @inline(__always) func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }
+@inline(__always) func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool { false }
+@inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 "#,
             );
@@ -203,8 +252,65 @@ func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget
   var t = target
   return exact_session_press(session, &t) && exact_session_run(session)
 }
+func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool {
+  var t = target
+  let bytes = Array(value.utf8)
+  return bytes.withUnsafeBufferPointer {
+    exact_session_text(session, &t, $0.baseAddress, $0.count)
+  } && exact_session_run(session)
+}
+@inline(__always) func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool { false }
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 "#,
+        );
+    }
+
+    // Scroll reporting bridge (`P9`: no-ops when the plan declares no Scroll/List).
+    if selected.scroll {
+        swift.push_str(
+            r#"func queryAppScrollQuiet(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ lo: UnsafeMutablePointer<Double>, _ hi: UnsafeMutablePointer<Double>) -> Bool {
+  exact_session_scroll_quiet(session, node, lo, hi)
+}
+func postAppScrolled(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pubGen: UInt32, _ target: UnsafeMutablePointer<ExactSceneTarget>, _ offset: Double) -> Bool {
+  exact_session_scrolled(session, sessId, pubGen, target, offset)
+}
+func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool) {
+  exact_session_scroll_interactive(session, active)
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            r#"@inline(__always) func queryAppScrollQuiet(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ lo: UnsafeMutablePointer<Double>, _ hi: UnsafeMutablePointer<Double>) -> Bool { false }
+@inline(__always) func postAppScrolled(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pubGen: UInt32, _ target: UnsafeMutablePointer<ExactSceneTarget>, _ offset: Double) -> Bool { false }
+@inline(__always) func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}
+"#,
+        );
+    }
+
+    // Field submit bridge when `Field` + `native_hints` + `captured.shown` are active.
+    if selected.field && selected.native_hints && selected.captured.is_some_and(|c| c.shown) {
+        let prefix = selected.captured.unwrap().prefix();
+        header.push_str(&format!(
+            "bool {prefix}submit(void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *);\n"
+        ));
+        swift.push_str(&format!(
+            r#"func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {{
+  guard let authority = snapshot.authority else {{ return false }}
+  var t = target
+  var queued = false
+  let ok = {prefix}submit(session, &t, authority.raw, &queued)
+  if ok && queued {{
+    var ran = false
+    _ = exact_session_run_shown(session, &ran)
+  }}
+  return ok
+}}
+"#
+        ));
+    } else {
+        swift.push_str(
+            "@inline(__always) func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }\n",
         );
     }
 
@@ -320,16 +426,24 @@ func macWhitespaceIsNowrap(_ raw: UInt32) -> Bool {
     }
     if selected.test_identifiers {
         swift.push_str(
-            r#"func collectTestIdentifiers(_ session: UnsafeMutableRawPointer, _ cursor: inout OpaquePointer?, _ out: inout [UInt32: String]) {
-  class Box { var map: [UInt32: String]; init(_ m: [UInt32: String]) { map = m } }
-  let box = Box(out)
+            r#"func collectTestIdentifiers(_ session: UnsafeMutableRawPointer, _ cursor: inout OpaquePointer?, _ slots: inout [UInt32: UInt32], _ out: inout [UInt32: String]) {
+  class Box {
+    var slots: [UInt32: UInt32]
+    var map: [UInt32: String]
+    init(_ s: [UInt32: UInt32], _ m: [UInt32: String]) { slots = s; map = m }
+  }
+  let box = Box(slots, out)
   let ptr = Unmanaged.passUnretained(box).toOpaque()
-  cursor = exact_session_identifiers(session, cursor, ptr) { ctx, node, _, bytes, len in
-    guard let ctx, let bytes else { return }
+  cursor = exact_session_identifiers(session, cursor, ptr) { ctx, slot, node, bytes, len in
+    guard let ctx else { return }
     let b = Unmanaged<Box>.fromOpaque(ctx).takeUnretainedValue()
+    let prev = bytes == nil ? b.slots.removeValue(forKey: slot) : b.slots.updateValue(node, forKey: slot)
+    if let prev, prev != node || bytes == nil { b.map.removeValue(forKey: prev) }
+    guard let bytes else { return }
     let s = String(decoding: UnsafeBufferPointer(start: bytes, count: len), as: UTF8.self)
     b.map[node] = s.isEmpty ? nil : s
   }
+  slots = box.slots
   out = box.map
 }
 func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {
@@ -339,7 +453,7 @@ func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {
         );
     } else {
         swift.push_str(
-            "@inline(__always) func collectTestIdentifiers(_ session: UnsafeMutableRawPointer, _ cursor: inout OpaquePointer?, _ out: inout [UInt32: String]) {}\n@inline(__always) func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {}\n",
+            "@inline(__always) func collectTestIdentifiers(_ session: UnsafeMutableRawPointer, _ cursor: inout OpaquePointer?, _ slots: inout [UInt32: UInt32], _ out: inout [UInt32: String]) {}\n@inline(__always) func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {}\n",
         );
     }
     if selected.snap {
@@ -349,6 +463,154 @@ func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {
     } else {
         swift.push_str(
             "struct StubSnapPort { let axes: UInt32 = 0; let mandatory: UInt32 = 0 }\n@inline(__always) func snapshotSnapPortRow(_ snapshot: Snapshot, _ id: UInt32) -> StubSnapPort? { nil }\n",
+        );
+    }
+    swift.push_str(
+        r#"struct MacFieldHints {
+  let placeholder: String
+  let coloured: UInt32
+  let light: UInt32
+  let dark: UInt32
+  let secure: UInt32
+}
+"#,
+    );
+    if selected.field && selected.native_hints {
+        swift.push_str(
+            r#"func snapshotFieldHints(_ snapshot: Snapshot, _ id: UInt32) -> MacFieldHints? {
+  guard let row: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return nil }
+  let placeholder = stringBytes {
+    exact_snapshot_side_text(snapshot.raw, SceneTable.fieldhints.rawValue, UInt64(id), $0)
+  }
+  return MacFieldHints(
+    placeholder: placeholder, coloured: row.coloured, light: row.light, dark: row.dark,
+    secure: row.secure)
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            "@inline(__always) func snapshotFieldHints(_ snapshot: Snapshot, _ id: UInt32) -> MacFieldHints? { nil }\n",
+        );
+    }
+
+    // Optional Field views (`P9`: zero `SceneTextField`/`SceneTextAreaScroll` symbols in apps without Field).
+    if selected.field {
+        swift.push_str(
+            r#"func makeMacFieldView(_ id: UInt32, multiline: Bool, host: SessionView) -> NSView {
+  if multiline {
+    let area = SceneTextAreaScroll(nodeId: id, frame: .zero)
+    area.textArea.host = host
+    return area
+  }
+  let field = SceneTextField(nodeId: id, frame: .zero)
+  field.host = host
+  return field
+}
+func matchesMacFieldView(_ view: NSView, multiline: Bool) -> Bool {
+  multiline ? (view is SceneTextAreaScroll) : (view is SceneTextField)
+}
+func configureMacFieldView(
+  _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
+  _ disabled: Bool, _ inert: Bool, _ testId: String?
+) -> Bool {
+  if let field = view as? SceneTextField {
+    field.host = host
+    field.isEnabled = !disabled && !inert
+    field.isEditable = !disabled && !inert && (node.flags & SceneFlag.fieldReadonly == 0)
+    let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
+    let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
+    let font = resolveMacFont(size: fontSize, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
+    if field.font != font { field.font = font }
+    let alignRaw = ts?.alignment ?? 0
+    field.applyAlignmentSafely(alignRaw == 0 ? .natural : textAlignment(alignRaw - 1))
+    if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
+      let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      field.textColor = packedNSColor(dark ? ink.dark : ink.light)
+    }
+    field.applyControlledValue(snapshot.text(id))
+    if let hints = snapshotFieldHints(snapshot, id) {
+      let dark = host.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      let phColor: NSColor? =
+        hints.coloured != 0 ? packedNSColor(dark ? hints.dark : hints.light) : nil
+      field.applyPlaceholder(hints.placeholder, colour: phColor)
+    }
+    let name = snapshot.name(id)
+    field.setAccessibilityLabel(name.isEmpty ? nil : name)
+    if let testId { field.setAccessibilityIdentifier(testId) }
+    return true
+  }
+  if let areaScroll = view as? SceneTextAreaScroll {
+    let area = areaScroll.textArea
+    area.host = host
+    area.isEditable = !disabled && !inert && (node.flags & SceneFlag.fieldReadonly == 0)
+    area.isSelectable = !disabled && !inert
+    let fontSize = CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize))
+    area.font = NSFont.systemFont(ofSize: fontSize)
+    area.applyControlledValue(snapshot.text(id))
+    if let testId { areaScroll.setAccessibilityIdentifier(testId) }
+    return true
+  }
+  return false
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            r#"@inline(__always) func makeMacFieldView(_ id: UInt32, multiline: Bool, host: SessionView) -> NSView { SceneBoxView(nodeId: id, frame: .zero) }
+@inline(__always) func matchesMacFieldView(_ view: NSView, multiline: Bool) -> Bool { false }
+@inline(__always) func configureMacFieldView(
+  _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
+  _ disabled: Bool, _ inert: Bool, _ testId: String?
+) -> Bool { false }
+"#,
+        );
+    }
+
+    // Tier-2 inline text hooks (`P9`: zero `MacGlyphTextView` / `ExglWire` symbols in Tier-1 apps).
+    if selected.tier2 {
+        swift.push_str(
+            r#"func hasGlyphLinesRow(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  exact_snapshot_row(snapshot.raw, SceneTable.glyphlines.rawValue, UInt64(id)) != nil
+}
+func readGlyphLinesWire(_ snapshot: Snapshot, _ id: UInt32) -> String {
+  stringBytes {
+    exact_snapshot_side_text(snapshot.raw, SceneTable.glyphlines.rawValue, UInt64(id), $0)
+  }
+}
+func addGlyphTextTouched(_ set: inout Set<UInt32>, _ revision: Revision) {
+  for row in revision.glyph_lines { set.insert(row.node) }
+}
+func macTier2FontRef(_ session: UnsafeMutableRawPointer, _ face: UInt32, _ sizeBits: UInt32) -> UnsafeRawPointer? {
+  exact_session_font_ref(session, face, sizeBits)
+}
+func makeMacGlyphTextView() -> NSView { MacGlyphTextView(frame: .zero) }
+func isMacGlyphTextView(_ view: NSView) -> Bool { view is MacGlyphTextView }
+func configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool {
+  guard let glyphView = view as? MacGlyphTextView else { return false }
+  let wire = readGlyphLinesWire(snapshot, id)
+  let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
+  glyphView.apply(
+    wire: wire, lightInk: ink?.light ?? 0, darkInk: ink?.dark ?? 0, hasInk: ink != nil, host: host)
+  if let testId { glyphView.setAccessibilityIdentifier(testId) }
+  return true
+}
+func resetRecycledMacGlyphText(_ view: NSView) {
+  (view as? MacGlyphTextView)?.resetForRecycle()
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            r#"@inline(__always) func hasGlyphLinesRow(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+@inline(__always) func readGlyphLinesWire(_ snapshot: Snapshot, _ id: UInt32) -> String { "" }
+@inline(__always) func addGlyphTextTouched(_ set: inout Set<UInt32>, _ revision: Revision) {}
+@inline(__always) func macTier2FontRef(_ session: UnsafeMutableRawPointer, _ face: UInt32, _ sizeBits: UInt32) -> UnsafeRawPointer? { nil }
+@inline(__always) func makeMacGlyphTextView() -> NSView { SceneTextView(frame: .zero) }
+@inline(__always) func isMacGlyphTextView(_ view: NSView) -> Bool { false }
+@inline(__always) func configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool { false }
+@inline(__always) func resetRecycledMacGlyphText(_ view: NSView) {}
+"#,
         );
     }
     (header, swift)
@@ -512,6 +774,10 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
     );
     fs::write(work_dir.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
     fs::write(work_dir.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
+    if selected.tier2 {
+        fs::write(work_dir.join("ExglWire.swift"), exact_scene::EXGL_SWIFT)
+            .map_err(|e| e.to_string())?;
+    }
     let (links_h, links_swift) = emit_links(&selected);
     fs::write(work_dir.join("Links.h"), links_h).map_err(|e| e.to_string())?;
     fs::write(work_dir.join("Links.swift"), links_swift).map_err(|e| e.to_string())?;
@@ -578,11 +844,20 @@ pub fn build_app(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosPro
         "Applier.swift",
         "Text.swift",
         "Controls.swift",
+        "Scroll.swift",
+        "RowRecycle.swift",
         "Input.swift",
     ]
     .iter()
     .map(|f| swift_dir.join(f))
     .collect();
+    if selected.field {
+        swift_sources.push(swift_dir.join("Field.swift"));
+    }
+    if selected.tier2 {
+        swift_sources.push(swift_dir.join("GlyphText.swift"));
+        swift_sources.push(work_dir.join("ExglWire.swift"));
+    }
     swift_sources.push(work_dir.join("Scene.swift"));
     swift_sources.push(work_dir.join("Links.swift"));
 

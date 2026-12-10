@@ -5,6 +5,7 @@ import Foundation
 final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var window: ExactWindow?
   private var sessionView: SessionView?
+  private var sigtermSource: DispatchSourceSignal?
 
   static func main() {
     let app = NSApplication.shared
@@ -16,6 +17,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    installSigtermHandler()
     installStandardMenuBar()
     guard let planURL = Bundle.main.url(forResource: "plan", withExtension: "bin"),
       let planData = try? Data(contentsOf: planURL)
@@ -44,6 +46,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     win.minSize = NSSize(width: minWidth, height: minHeight)
     // Opt out of AppKit automatic restoration unless configured; avoids scroll-time window-server stalls (`D3.4`).
     win.isRestorable = false
+    // Prevent AppKit from over-releasing ARC-owned NSWindow on close (`Exact2 Trap 27`).
+    win.isReleasedWhenClosed = false
     // Disable AppKit automatic whole-tree key-view-loop recalculation (`D3.1`).
     win.autorecalculatesKeyViewLoop = false
     win.center()
@@ -67,6 +71,18 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     true
+  }
+
+  /// Intercept `SIGTERM` cleanly via `DispatchSource` so teardown finishes instead of leaving
+  /// half-closed sessions or sockets (`Exact2 Trap 34`).
+  private func installSigtermHandler() {
+    signal(SIGTERM, SIG_IGN)
+    let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    src.setEventHandler {
+      NSApp.terminate(nil)
+    }
+    src.resume()
+    sigtermSource = src
   }
 
   private func installStandardMenuBar() {

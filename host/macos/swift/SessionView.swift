@@ -8,17 +8,21 @@ final class SessionView: NSView {
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: NSView] = [:]
+  var testIdSlots: [UInt32: UInt32] = [:]
   var testIds: [UInt32: String] = [:]
   var identifierCursor: OpaquePointer?
   var keyViewLoopDirty = true
   var pendingFocusOutNode: UInt32?
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
+  let scrollReports = MacScrollReports()
 
   // Runtime work-law counters (`W10`).
   var keyLoopRebuildCount = 0
   var createdViewCount = 0
+  var recycledViewCount = 0
   var firstFrameTime: Double?
+  private var localEventMonitor: Any?
 
   private var rootTrackingArea: NSTrackingArea?
   private var lastViewportSize: CGSize = .zero
@@ -32,6 +36,7 @@ final class SessionView: NSView {
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     installRootTrackingArea()
+    installInputMonitor()
   }
 
   required init?(coder: NSCoder) {
@@ -39,11 +44,25 @@ final class SessionView: NSView {
   }
 
   deinit {
+    scrollReports.cancel()
+    if let mon = localEventMonitor { NSEvent.removeMonitor(mon) }
+    localEventMonitor = nil
     freeTestIdentifierCursor(identifierCursor)
     identifierCursor = nil
     if let s = session {
       exact_session_free(s)
       session = nil
+    }
+  }
+
+  private func installInputMonitor() {
+    // Flush any deferred `focusout` at the top of AppKit's event queue before the next key/mouse
+    // event runs so blur -> keystroke sequences never drop keys (`Exact2 Trap 11`).
+    localEventMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.keyDown, .leftMouseDown, .rightMouseDown]
+    ) { [weak self] event in
+      self?.flushPendingFocusOut()
+      return event
     }
   }
 
@@ -144,25 +163,43 @@ final class SessionView: NSView {
 
   /// Optional outside-process verification probe (`--exact-probe <path>`), emitting launch time,
   /// work-law counters, and mounted node summary once the first frame has presented (`P16`).
+  /// Supports optional `--exact-script <ops>` (comma-separated: `press:<testId>`, `type:<testId>:<val>`,
+  /// `scroll:<testId>:<y>`, `tab`, `key:<chars>:<keyCode>`, `bench-press:<testId>:<count>`) to run
+  /// deterministic AppKit hardware checks and latency benchmarks inside the live window.
   private func emitProbeIfRequested() {
     let args = ProcessInfo.processInfo.arguments
     guard let idx = args.firstIndex(of: "--exact-probe"), idx + 1 < args.count else { return }
     let outPath = args[idx + 1]
+    var scriptMetrics: [String: Any] = [:]
+    if let sIdx = args.firstIndex(of: "--exact-script"), sIdx + 1 < args.count {
+      scriptMetrics = runProbeScript(args[sIdx + 1])
+    }
     let start = exact_process_start()
     let now = firstFrameTime ?? (CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
     let launchMs = start > 0 ? max(0, (now - start) * 1000.0) : -1
     var trackingAreas = 0
+    var appOwnedTrackingAreas = 0
     func countTracking(_ v: NSView) {
       trackingAreas += v.trackingAreas.count
+      for area in v.trackingAreas {
+        let owner = area.owner
+        if owner is SessionView || owner is SceneBoxView || owner is SceneTextView {
+          appOwnedTrackingAreas += 1
+        }
+      }
       for c in v.subviews { countTracking(c) }
     }
     countTracking(self)
-    let payload: [String: Any] = [
+    var payload: [String: Any] = [
       "launch_ms": launchMs,
       "node_count": snapshot?.all.count ?? 0,
       "view_count": views.count,
       "created_views": createdViewCount,
-      "tracking_areas": trackingAreas,
+      "recycled_views": recycledViewCount,
+      "scroll_quiet_hits": scrollReports.quietHitCount,
+      "scroll_posted": scrollReports.postedCount,
+      "tracking_areas": appOwnedTrackingAreas,
+      "total_tracking_areas": trackingAreas,
       "key_loop_rebuilds": keyLoopRebuildCount,
       "window_width": bounds.width,
       "window_height": bounds.height,
@@ -171,6 +208,9 @@ final class SessionView: NSView {
         return t
       },
     ]
+    if !scriptMetrics.isEmpty {
+      payload["script"] = scriptMetrics
+    }
     if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
       try? data.write(to: URL(fileURLWithPath: outPath))
     }
@@ -179,5 +219,90 @@ final class SessionView: NSView {
         NSApp.terminate(nil)
       }
     }
+  }
+
+  private func nodeByTestId(_ tid: String) -> UInt32? {
+    for (id, value) in testIds where value == tid {
+      if views[id] != nil { return id }
+    }
+    return nil
+  }
+
+  private func runProbeScript(_ spec: String) -> [String: Any] {
+    var timingsMs: [Double] = []
+    var stepsRun = 0
+    for rawStep in spec.split(separator: ";") {
+      let parts = rawStep.split(separator: ":", maxSplits: 2).map(String.init)
+      guard let op = parts.first else { continue }
+      switch op {
+      case "press":
+        if parts.count >= 2, let id = nodeByTestId(parts[1]) {
+          let t0 = CFAbsoluteTimeGetCurrent()
+          _ = performAccessiblePress(id)
+          timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+          stepsRun += 1
+        }
+      case "bench-press":
+        if parts.count >= 3, let count = Int(parts[2]) {
+          for _ in 0..<count {
+            if let id = nodeByTestId(parts[1]) {
+              let t0 = CFAbsoluteTimeGetCurrent()
+              _ = performAccessiblePress(id)
+              timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+              stepsRun += 1
+            }
+          }
+        }
+      case "type":
+        if parts.count >= 3, let id = nodeByTestId(parts[1]),
+          let session, let snapshot, let node = snapshot.node(id)
+        {
+          let t0 = CFAbsoluteTimeGetCurrent()
+          let target = ExactSceneTarget(
+            revision: snapshot.header.revision, node: id, generation: node.generation)
+          if postAppText(session, target, parts[2], snapshot) { take() }
+          timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+          stepsRun += 1
+        }
+      case "scroll":
+        if parts.count >= 3, let id = nodeByTestId(parts[1]),
+          let scroll = views[id] as? SceneScrollView, let y = Double(parts[2])
+        {
+          let t0 = CFAbsoluteTimeGetCurrent()
+          scroll.isLiveScrolling = true
+          scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+          scroll.reflectScrolledClipView(scroll.contentView)
+          enqueueMacScroll(scroll, allowQuiet: true, interactive: true)
+          flushMacScrollReports()
+          timingsMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+          stepsRun += 1
+        }
+      case "scroll-settle":
+        if parts.count >= 2, let id = nodeByTestId(parts[1]),
+          let scroll = views[id] as? SceneScrollView
+        {
+          scroll.isLiveScrolling = false
+          flushMacScrollSettled(scroll)
+          stepsRun += 1
+        }
+      case "tab":
+        window?.selectNextKeyView(nil)
+        stepsRun += 1
+      default:
+        break
+      }
+    }
+    let sorted = timingsMs.sorted()
+    let median = sorted.isEmpty ? 0.0 : sorted[sorted.count / 2]
+    let p95 = sorted.isEmpty ? 0.0 : sorted[min(sorted.count - 1, (sorted.count * 95) / 100)]
+    return [
+      "steps": stepsRun,
+      "median_ms": median,
+      "p95_ms": p95,
+      "max_ms": sorted.last ?? 0.0,
+      "glyph_views": views.values.filter { isMacGlyphTextView($0) }.count,
+      "scroll_views": views.values.filter { $0 is SceneScrollView }.count,
+      "field_views": views.values.filter { matchesMacFieldView($0, multiline: false) }.count,
+    ]
   }
 }

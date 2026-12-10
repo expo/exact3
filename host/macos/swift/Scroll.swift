@@ -1,0 +1,325 @@
+import AppKit
+import QuartzCore
+
+/// Pure-function wheel router separated from AppKit side effects (`Exact2 Trap 3` — prevents stuck
+/// rubber-banding on zero-delta `.began`/`.ended` and supports deterministic hostless testing).
+enum MacWheelRouting: Equatable {
+  case appKit
+  case chain
+  case drop
+}
+
+struct MacWheelState {
+  var latchedToSelf = false
+  var unsentBegan: NSEvent?
+  var snapDropsMomentum = false
+}
+
+/// Flipped document view inside `SceneScrollView`.
+final class FlippedDocumentView: NSView {
+  weak var scrollOwner: SceneScrollView?
+  override var isFlipped: Bool { true }
+}
+
+/// Subpixel-safe `NSClipView` clamping `< 1` device-pixel drift outside `[0, max]` caused by
+/// backing-store alignment while preserving real elastic rubber-band overscroll (`Exact2 Trap 4`).
+final class RangeClipView: NSClipView {
+  override func scroll(to newOrigin: NSPoint) {
+    guard let doc = documentView else {
+      super.scroll(to: newOrigin)
+      return
+    }
+    let scale = window?.backingScaleFactor ?? 2.0
+    let eps = 1.0 / max(1.0, scale)
+    let maxX = max(0, doc.frame.width - bounds.width)
+    let maxY = max(0, doc.frame.height - bounds.height)
+    var p = newOrigin
+    if p.x < 0 && p.x > -eps { p.x = 0 }
+    if p.x > maxX && p.x < maxX + eps { p.x = maxX }
+    if p.y < 0 && p.y > -eps { p.y = 0 }
+    if p.y > maxY && p.y < maxY + eps { p.y = maxY }
+    super.scroll(to: p)
+  }
+}
+
+/// Responsive `NSScrollView` for macOS with quiet-band caching, knob-drag mouse-up jump protection
+/// (`Exact2 Trap 6`), padding-edge rounded clip masking (`Exact2 Trap 20`), and coalesced
+/// run-loop scroll reporting (`LLP 1172.002` E1, `LLP 1252` Slice 1b).
+final class SceneScrollView: NSScrollView {
+  var nodeId: UInt32
+  var incarnation: UInt64 = 1
+  weak var host: SessionView?
+  let flippedDoc = FlippedDocumentView(frame: .zero)
+  var snapAxis: UInt32 = 0
+  var isLiveScrolling = false
+  var isKnobDragging = false
+  var knobShownOrigin: NSPoint = .zero
+  var knobShownAtEnd = false
+  var wheelState = MacWheelState()
+  private var roundedMask: CAShapeLayer?
+  private var observers: [NSObjectProtocol] = []
+
+  init(nodeId: UInt32, frame: NSRect = .zero) {
+    self.nodeId = nodeId
+    super.init(frame: frame)
+    let clip = RangeClipView()
+    clip.drawsBackground = false
+    contentView = clip
+    wantsLayer = true
+    drawsBackground = false
+    borderType = .noBorder
+    hasVerticalScroller = true
+    hasHorizontalScroller = true
+    autohidesScrollers = true
+    scrollerStyle = .overlay
+    automaticallyAdjustsContentInsets = false
+    flippedDoc.wantsLayer = true
+    flippedDoc.scrollOwner = self
+    documentView = flippedDoc
+    contentView.postsBoundsChangedNotifications = true
+    installScrollObservers()
+  }
+
+  required init?(coder: NSCoder) {
+    preconditionFailure("create SceneScrollView programmatically")
+  }
+
+  deinit {
+    for token in observers { NotificationCenter.default.removeObserver(token) }
+  }
+
+  override class var isCompatibleWithResponsiveScrolling: Bool { true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // AppKit flips `automaticallyAdjustsContentInsets` back to true when moving into a window (`Trap 7`).
+    automaticallyAdjustsContentInsets = false
+  }
+
+  private func installScrollObservers() {
+    let nc = NotificationCenter.default
+    observers.append(
+      nc.addObserver(
+        forName: NSView.boundsDidChangeNotification, object: contentView, queue: .main
+      ) { [weak self] _ in
+        self?.handleBoundsDidChange()
+      })
+    observers.append(
+      nc.addObserver(
+        forName: NSScrollView.willStartLiveScrollNotification, object: self, queue: .main
+      ) { [weak self] _ in
+        self?.handleWillStartLiveScroll()
+      })
+    observers.append(
+      nc.addObserver(
+        forName: NSScrollView.didEndLiveScrollNotification, object: self, queue: .main
+      ) { [weak self] _ in
+        self?.handleDidEndLiveScroll()
+      })
+  }
+
+  private func handleWillStartLiveScroll() {
+    isLiveScrolling = true
+    if NSApp.currentEvent?.type == .leftMouseDown {
+      isKnobDragging = true
+      knobShownOrigin = contentView.bounds.origin
+      let m = mainAxis()
+      knobShownAtEnd = m.maximum > 0 && m.offset >= m.maximum - 1.0
+    }
+  }
+
+  private func handleBoundsDidChange() {
+    // Guard against AppKit's scrollbar thumb mouse-up offset jump when virtualized height shifts (`Trap 6`).
+    if isKnobDragging {
+      if NSApp.currentEvent?.type == .leftMouseUp {
+        let m = mainAxis()
+        if !knobShownAtEnd && abs(contentView.bounds.origin.y - knobShownOrigin.y) > 2.0 {
+          contentView.scroll(to: knobShownOrigin)
+          reflectScrolledClipView(contentView)
+          return
+        }
+        if knobShownAtEnd && m.maximum > 0 && m.offset < m.maximum - 1.0 {
+          let target = m.across ? NSPoint(x: m.maximum, y: 0) : NSPoint(x: 0, y: m.maximum)
+          contentView.scroll(to: target)
+          reflectScrolledClipView(contentView)
+          return
+        }
+      } else {
+        knobShownOrigin = contentView.bounds.origin
+        let m = mainAxis()
+        knobShownAtEnd = m.maximum > 0 && m.offset >= m.maximum - 1.0
+      }
+    }
+    host?.enqueueMacScroll(self, allowQuiet: isLiveScrolling, interactive: isLiveScrolling)
+  }
+
+  private func handleDidEndLiveScroll() {
+    let wasKnob = isKnobDragging
+    let restoreOrigin = knobShownOrigin
+    let wasAtEnd = knobShownAtEnd
+    isLiveScrolling = false
+    isKnobDragging = false
+    if wasKnob {
+      let m = mainAxis()
+      let target =
+        wasAtEnd
+        ? (m.across ? NSPoint(x: m.maximum, y: 0) : NSPoint(x: 0, y: m.maximum))
+        : restoreOrigin
+      if contentView.bounds.origin != target {
+        contentView.scroll(to: target)
+        reflectScrolledClipView(contentView)
+      }
+    }
+    host?.flushMacScrollSettled(self)
+  }
+
+  func mainAxis() -> (offset: Double, maximum: Double, across: Bool) {
+    let docSize = flippedDoc.frame.size
+    let port = contentView.bounds.size
+    let across = docSize.width > port.width + 0.5 && docSize.height <= port.height + 0.5
+    let raw = across ? contentView.bounds.origin.x : contentView.bounds.origin.y
+    let maxVal = max(0, across ? docSize.width - port.width : docSize.height - port.height)
+    // Clamp rubber-band overscroll offsets before reporting to CoreEngine (`Trap 7`).
+    let clamped = max(0, min(maxVal, raw))
+    return (Double(clamped), Double(maxVal), across)
+  }
+
+  func updateExtent(_ size: CGSize) {
+    let target = CGSize(
+      width: max(bounds.width, size.width), height: max(bounds.height, size.height))
+    if flippedDoc.frame.size != target {
+      flippedDoc.frame = CGRect(origin: .zero, size: target)
+    }
+  }
+
+  /// Apply rounded corner clipping at the scroller's padding edge (`Exact2 #1442` / `Trap 20`).
+  func applyRoundedClip(radius: CGFloat, border: NSEdgeInsets) {
+    guard let layer else { return }
+    if radius > 0 {
+      let inset = CGRect(
+        x: border.left, y: border.top,
+        width: max(0, bounds.width - border.left - border.right),
+        height: max(0, bounds.height - border.top - border.bottom))
+      let r = max(0, radius - min(border.left, border.top))
+      let mask = roundedMask ?? CAShapeLayer()
+      mask.actions = ["position": NSNull(), "bounds": NSNull(), "path": NSNull()]
+      mask.frame = bounds
+      mask.path = CGPath(roundedRect: inset, cornerWidth: r, cornerHeight: r, transform: nil)
+      if let scale = window?.backingScaleFactor { mask.contentsScale = scale }
+      if layer.mask !== mask { layer.mask = mask }
+      roundedMask = mask
+    } else if roundedMask != nil {
+      layer.mask = nil
+      roundedMask = nil
+    }
+  }
+
+  func resetForRecycle(newId: UInt32) {
+    nodeId = newId
+    incarnation &+= 1
+    isLiveScrolling = false
+    isKnobDragging = false
+    wheelState = MacWheelState()
+    if contentView.bounds.origin != .zero {
+      contentView.scroll(to: .zero)
+      reflectScrolledClipView(contentView)
+    }
+    applyRoundedClip(radius: 0, border: NSEdgeInsets())
+  }
+}
+
+struct MacScrollReport {
+  weak var view: SceneScrollView?
+  let session: UInt64
+  let publicationGeneration: UInt32
+  let target: ExactSceneTarget
+  let offset: Double
+  let interactive: Bool
+}
+
+final class MacScrollReports {
+  var pending: [UInt32: MacScrollReport] = [:]
+  var observer: CFRunLoopObserver?
+  var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
+  var skipped = Set<UInt32>()
+  var settle = Set<UInt32>()
+  var quietHitCount = 0
+  var postedCount = 0
+
+  func cancel() {
+    if let obs = observer { CFRunLoopObserverInvalidate(obs) }
+    observer = nil
+    pending.removeAll(keepingCapacity: true)
+  }
+}
+
+extension SessionView {
+  func enqueueMacScroll(_ scroll: SceneScrollView, allowQuiet: Bool, interactive: Bool) {
+    let id = scroll.nodeId
+    guard views[id] === scroll, let snapshot, let node = snapshot.node(id) else { return }
+    let header = snapshot.header
+    let axis = scroll.mainAxis()
+    let offset = axis.offset
+    if allowQuiet, let session {
+      var q = scrollReports.quiet[id]
+      if q?.revision != header.revision || q?.bounds != scroll.bounds.size {
+        var lo: Double = 0
+        var hi: Double = 0
+        let ok = queryAppScrollQuiet(session, id, &lo, &hi)
+        q = (header.revision, scroll.bounds.size, ok ? lo : 1, ok ? hi : -1)
+        scrollReports.quiet[id] = q
+      }
+      if let q, offset >= q.lo && offset <= q.hi {
+        scrollReports.skipped.insert(id)
+        scrollReports.quietHitCount += 1
+        return
+      }
+    }
+    scrollReports.skipped.remove(id)
+    if interactive { scrollReports.settle.insert(id) } else { scrollReports.settle.remove(id) }
+    scrollReports.pending[id] = MacScrollReport(
+      view: scroll, session: header.session, publicationGeneration: header.generation,
+      target: ExactSceneTarget(revision: header.revision, node: id, generation: node.generation),
+      offset: offset, interactive: interactive)
+    guard scrollReports.observer == nil else { return }
+    let obs = CFRunLoopObserverCreateWithHandler(
+      nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 1_000_000
+    ) { [weak self] _, _ in
+      self?.flushMacScrollReports()
+    }
+    scrollReports.observer = obs
+    CFRunLoopAddObserver(CFRunLoopGetMain(), obs, .commonModes)
+  }
+
+  func flushMacScrollSettled(_ scroll: SceneScrollView) {
+    let id = scroll.nodeId
+    if scrollReports.skipped.remove(id) != nil || scrollReports.settle.remove(id) != nil {
+      enqueueMacScroll(scroll, allowQuiet: false, interactive: false)
+      flushMacScrollReports()
+    }
+    // Re-hit-test hover/cursor once scrolling rests under a stationary pointer (`Exact2 Trap 31`).
+    if let window, window.isKeyWindow {
+      updatePointerTarget(windowPoint: window.mouseLocationOutsideOfEventStream)
+    }
+  }
+
+  func flushMacScrollReports() {
+    let pending = scrollReports.pending
+    scrollReports.cancel()
+    guard let session, !pending.isEmpty else { return }
+    var sent = false
+    for (id, report) in pending {
+      guard let scroll = report.view, views[id] === scroll else { continue }
+      var target = report.target
+      setAppScrollInteractive(session, report.interactive)
+      if postAppScrolled(
+        session, report.session, report.publicationGeneration, &target, report.offset)
+      {
+        sent = true
+        scrollReports.postedCount += 1
+      }
+    }
+    setAppScrollInteractive(session, false)
+    if sent { take() }
+  }
+}

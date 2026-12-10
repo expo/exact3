@@ -20,18 +20,26 @@ fn workspace_root() -> PathBuf {
         .unwrap()
 }
 
-fn run_with_probe(exec: &Path, probe_path: &Path) -> serde_json::Value {
+fn run_with_probe_and_script(
+    exec: &Path,
+    probe_path: &Path,
+    script: Option<&str>,
+) -> serde_json::Value {
     let _ = fs::remove_file(probe_path);
-    let mut child = Command::new(exec)
-        .args([
-            "--exact-background",
-            "--exact-probe",
-            probe_path.to_str().unwrap(),
-            "--exact-exit-after-probe",
-        ])
+    let mut cmd = Command::new(exec);
+    cmd.args([
+        "--exact-background",
+        "--exact-probe",
+        probe_path.to_str().unwrap(),
+        "--exact-exit-after-probe",
+    ]);
+    if let Some(s) = script {
+        cmd.args(["--exact-script", s]);
+    }
+    let mut child = cmd
         .spawn()
         .unwrap_or_else(|e| panic!("spawn {}: {e}", exec.display()));
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(20);
     let status = loop {
         if let Some(st) = child.try_wait().unwrap() {
             break st;
@@ -46,6 +54,10 @@ fn run_with_probe(exec: &Path, probe_path: &Path) -> serde_json::Value {
     let text = fs::read_to_string(probe_path)
         .unwrap_or_else(|e| panic!("read probe {}: {e}", probe_path.display()));
     serde_json::from_str(&text).unwrap()
+}
+
+fn run_with_probe(exec: &Path, probe_path: &Path) -> serde_json::Value {
+    run_with_probe_and_script(exec, probe_path, None)
 }
 
 fn measure_memory_at_rest(exec: &Path, probe_path: &Path, settle_secs: u64) -> (u64, f64) {
@@ -333,5 +345,140 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
         text_probe["launch_ms"].as_f64().unwrap_or(-1.0),
         text_app.piece,
         text_app.catalogue,
+    );
+}
+
+#[test]
+#[ignore = "compiles, signs, launches, and benchmarks Slice 1b apps (tier2-text, apple-fields, virtualized list) on Apple hardware (P16)"]
+fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
+    let ws = workspace_root();
+    let out_root = ws.join("target/macos-slice1b-qual");
+    fs::create_dir_all(&out_root).unwrap();
+
+    // 1. Tier-2 inline text (9 scripts + EXGL v3 + auto-promotion).
+    let tier2 = build_app(
+        &ws.join("apps/tier2-text"),
+        &MacosBuildOptions {
+            release: true,
+            out_dir: Some(out_root.join("tier2-text")),
+            ..Default::default()
+        },
+    )
+    .expect("build release apps/tier2-text");
+    let tier2_probe =
+        run_with_probe_and_script(&tier2.executable, &out_root.join("tier2.json"), Some("tab"));
+    assert_eq!(tier2_probe["tracking_areas"].as_u64(), Some(1));
+    assert_eq!(tier2_probe["key_loop_rebuilds"].as_u64(), Some(1));
+    let glyph_views = tier2_probe["script"]["glyph_views"].as_u64().unwrap_or(0);
+    assert!(
+        glyph_views >= 10,
+        "expected >= 10 MacGlyphTextView instances in apps/tier2-text, got {glyph_views}"
+    );
+
+    // 2. Fields & placeholder hints (`apps/apple-fields`).
+    let fields = build_app(
+        &ws.join("apps/apple-fields"),
+        &MacosBuildOptions {
+            release: true,
+            out_dir: Some(out_root.join("apple-fields")),
+            ..Default::default()
+        },
+    )
+    .expect("build release apps/apple-fields");
+    let fields_probe = run_with_probe_and_script(
+        &fields.executable,
+        &out_root.join("fields.json"),
+        Some("press:advance;press:advance"),
+    );
+    assert_eq!(fields_probe["tracking_areas"].as_u64(), Some(1));
+    assert_eq!(fields_probe["key_loop_rebuilds"].as_u64(), Some(0));
+    assert_eq!(fields_probe["script"]["field_views"].as_u64(), Some(2));
+    assert_eq!(fields_probe["script"]["steps"].as_u64(), Some(2));
+
+    // 3. 1,000-row virtualized list benchmark app exercising cursor moves (`press`),
+    //    scroll quiet-band skips, and `RowRecycle` adoption (`LLP 1251`, `LLP 1252` D3/W10).
+    let bench_dir = out_root.join("list-bench-app");
+    fs::create_dir_all(&bench_dir).unwrap();
+    fs::write(
+        bench_dir.join("app.contract"),
+        r##"component ListBench:
+  state cursor = 0
+  state batch = 0
+  action nextRow:
+    cursor = cursor + 1
+  action swapDataset:
+    batch = batch + 1
+  view:
+    column width="100%" height="100%" gap=4:
+      row gap=8:
+        button press=nextRow testId="next":
+          text `Cursor ${cursor}`
+        button press=swapDataset testId="swap":
+          text `Batch ${batch}`
+      list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=36 testId="rows":
+        for i in range(1000) key=(batch * 10000 + i):
+          row height=36 padding=6 background-color=(i == cursor ? "#dceaff" : "#ffffff"):
+            text `Batch ${batch} Row ${i} — subject line` font-size=13 color="#111111"
+"##,
+    )
+    .unwrap();
+    let bench = build_app(
+        &bench_dir,
+        &MacosBuildOptions {
+            release: true,
+            out_dir: Some(out_root.join("list-bench-build")),
+            ..Default::default()
+        },
+    )
+    .expect("build 1000-row virtualized list benchmark");
+
+    // 40 cursor moves (non-Tab!) + incremental scrolls + dataset swap.
+    let script = "bench-press:next:40;scroll:rows:2;scroll:rows:6;scroll:rows:12;scroll:rows:900;scroll:rows:1800;scroll-settle:rows;press:swap";
+    let bench_probe = run_with_probe_and_script(
+        &bench.executable,
+        &out_root.join("list-bench.json"),
+        Some(script),
+    );
+    assert_eq!(bench_probe["tracking_areas"].as_u64(), Some(1));
+    assert_eq!(
+        bench_probe["key_loop_rebuilds"].as_u64(),
+        Some(0),
+        "40 cursor moves + scrolling + dataset swap must perform 0 key-view-loop rebuilds (W10)"
+    );
+    let median_ms = bench_probe["script"]["median_ms"].as_f64().unwrap_or(999.0);
+    let p95_ms = bench_probe["script"]["p95_ms"].as_f64().unwrap_or(999.0);
+    let quiet_hits = bench_probe["scroll_quiet_hits"].as_u64().unwrap_or(0);
+    let recycled = bench_probe["recycled_views"].as_u64().unwrap_or(0);
+    assert!(
+        median_ms < 16.0,
+        "1000-row list turn median {median_ms:.3} ms exceeded 16 ms budget"
+    );
+    assert!(
+        quiet_hits >= 1,
+        "expected >= 1 quiet-band scroll skip, got {quiet_hits}"
+    );
+    assert!(
+        recycled >= 1,
+        "expected RowRecycle to adopt views on scroll/dataset swap, got {recycled}"
+    );
+
+    eprintln!(
+        "\n=== LLP 1252 Slice 1b macOS Hardware Measurements ===\n\
+         tier2-text  : exec={} B, glyph_views={glyph_views}, tracking_areas={}, key_loop_rebuilds={} (after 1 Tab), warm={:.1} ms\n\
+         apple-fields: exec={} B, field_views={}, tracking_areas={}, key_loop_rebuilds={}, warm={:.1} ms\n\
+         list-1000   : exec={} B, median={median_ms:.3} ms, p95={p95_ms:.3} ms, quiet_hits={quiet_hits}, recycled_views={recycled}, created_views={}, tracking_areas={}, key_loop_rebuilds={}\n",
+        tier2.executable_bytes,
+        tier2_probe["tracking_areas"],
+        tier2_probe["key_loop_rebuilds"],
+        tier2_probe["launch_ms"].as_f64().unwrap_or(-1.0),
+        fields.executable_bytes,
+        fields_probe["script"]["field_views"],
+        fields_probe["tracking_areas"],
+        fields_probe["key_loop_rebuilds"],
+        fields_probe["launch_ms"].as_f64().unwrap_or(-1.0),
+        bench.executable_bytes,
+        bench_probe["created_views"],
+        bench_probe["tracking_areas"],
+        bench_probe["key_loop_rebuilds"],
     );
 }

@@ -4,7 +4,8 @@ import QuartzCore
 /// Layer-backed box view (`wantsUpdateLayer = true` for uniform backgrounds, borders, and continuous
 /// corner radii so AppKit allocates zero backing bitmaps on ordinary boxes; `LLP 1252` D3.4).
 class SceneBoxView: NSView {
-  let nodeId: UInt32
+  var nodeId: UInt32
+  var incarnation: UInt64 = 1
   var paint: ExactScenePaint?
   var hasAuthoredPaint: Bool = false
   var pointerEventsNone: Bool = false
@@ -17,6 +18,7 @@ class SceneBoxView: NSView {
   var axEnabled: Bool = true
   private var lastAxHash: Int = 0
   private var borderLayer: CAShapeLayer?
+  private var fillLayer: CALayer?
   private var clipMaskLayer: CAShapeLayer?
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -33,6 +35,47 @@ class SceneBoxView: NSView {
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
   override var acceptsFirstResponder: Bool { isFocusableNode && !isDisabled }
+  /// Painted pressables in `.fullSizeContentView` titlebars must receive clicks instead of dragging
+  /// the window (`Exact2 #4124`).
+  override var mouseDownCanMoveWindow: Bool {
+    var cur: NSView? = self
+    while let box = cur as? SceneBoxView {
+      if box.isPressable && !box.isDisabled { return false }
+      cur = box.superview
+    }
+    return true
+  }
+
+  /// Bypass AppKit's sibling-searching `super.scrollWheel` inside scroll documents (`Exact2 Trap 1`).
+  override func scrollWheel(with event: NSEvent) {
+    var cur: NSView? = superview
+    while let v = cur {
+      if let doc = v as? FlippedDocumentView, let scroller = doc.scrollOwner {
+        scroller.scrollWheel(with: event)
+        return
+      }
+      cur = v.superview
+    }
+    super.scrollWheel(with: event)
+  }
+
+  func resetForRecycle(newId: UInt32) {
+    nodeId = newId
+    incarnation &+= 1
+    paint = nil
+    hasAuthoredPaint = false
+    pointerEventsNone = false
+    isDisabled = false
+    isPressable = false
+    isFocusableNode = false
+    lastAxHash = 0
+    axRole = .group
+    axLabel = ""
+    axIdentifier = ""
+    axEnabled = true
+    applyClip(nil)
+    needsDisplay = true
+  }
 
   override func updateLayer() {
     guard let layer else { return }
@@ -50,18 +93,38 @@ class SceneBoxView: NSView {
       return
     }
     let bg = dark ? p.background_dark : p.background_light
-    layer.backgroundColor = (bg & 255) == 0 ? nil : packedNSColor(bg).cgColor
+    let bgColor: CGColor? = (bg & 255) == 0 ? nil : packedNSColor(bg).cgColor
 
     let uniformRadius =
       p.top_left_x == p.top_right_x && p.top_right_x == p.bottom_right_x
       && p.bottom_right_x == p.bottom_left_x && p.top_left_x == p.top_left_y
       && p.top_right_x == p.top_right_y && p.bottom_right_x == p.bottom_right_y
       && p.bottom_left_x == p.bottom_left_y
-    if uniformRadius {
-      layer.cornerRadius = CGFloat(p.top_left_x)
-      layer.cornerCurve = .continuous
-    } else {
+    let clips = layer.masksToBounds || clipMaskLayer != nil
+    // Setting `cornerRadius` on AppKit's own backing layer forces `masksToBounds = true` (`Trap 20`).
+    // Use an underlying `fillLayer` when unclipped + rounded so overflowing children are never clipped.
+    if uniformRadius && p.top_left_x > 0 && !clips {
+      layer.backgroundColor = nil
       layer.cornerRadius = 0
+      let fill = fillLayer ?? CALayer()
+      fill.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull()]
+      fill.frame = bounds
+      fill.backgroundColor = bgColor
+      fill.cornerRadius = CGFloat(p.top_left_x)
+      fill.cornerCurve = .continuous
+      if let scale = window?.backingScaleFactor { fill.contentsScale = scale }
+      if fill.superlayer !== layer { layer.insertSublayer(fill, at: 0) }
+      fillLayer = fill
+    } else {
+      fillLayer?.removeFromSuperlayer()
+      fillLayer = nil
+      layer.backgroundColor = bgColor
+      if uniformRadius {
+        layer.cornerRadius = CGFloat(p.top_left_x)
+        layer.cornerCurve = .continuous
+      } else {
+        layer.cornerRadius = 0
+      }
     }
 
     let uniformWidth = p.top == p.right && p.right == p.bottom && p.bottom == p.left
@@ -109,6 +172,7 @@ class SceneBoxView: NSView {
     super.viewDidChangeBackingProperties()
     if let scale = window?.backingScaleFactor {
       layer?.contentsScale = scale
+      fillLayer?.contentsScale = scale
       borderLayer?.contentsScale = scale
       clipMaskLayer?.contentsScale = scale
     }
@@ -177,6 +241,16 @@ class SceneBoxView: NSView {
     return nil
   }
 
+  override func layout() {
+    super.layout()
+    if let fill = fillLayer, fill.frame != bounds {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      fill.frame = bounds
+      CATransaction.commit()
+    }
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !isHidden, alphaValue > 0.001 else { return nil }
     let local = convert(point, from: superview)
@@ -239,46 +313,11 @@ final class SceneControlView: SceneBoxView {
     }
     super.keyDown(with: event)
   }
-}
-
-/// Flipped document view inside `SceneScrollView`.
-final class FlippedDocumentView: NSView {
-  override var isFlipped: Bool { true }
-}
-
-/// Basic flipped `NSScrollView` for Slice 1a (`apps/apple-appearance` and `apps/apple-text`),
-/// ready for Slice 1b quiet-band caching and virtualized `RowRecycle`.
-final class SceneScrollView: NSScrollView {
-  let nodeId: UInt32
-  let flippedDoc = FlippedDocumentView(frame: .zero)
-  var snapAxis: UInt32 = 0
-  var snapOffsets: [CGFloat] = []
-
-  init(nodeId: UInt32, frame: NSRect = .zero) {
-    self.nodeId = nodeId
-    super.init(frame: frame)
-    wantsLayer = true
-    drawsBackground = false
-    borderType = .noBorder
-    hasVerticalScroller = true
-    hasHorizontalScroller = true
-    autohidesScrollers = true
-    scrollerStyle = .overlay
-    flippedDoc.wantsLayer = true
-    documentView = flippedDoc
-  }
-
-  required init?(coder: NSCoder) {
-    preconditionFailure("create SceneScrollView programmatically")
-  }
-
-  override class var isCompatibleWithResponsiveScrolling: Bool { true }
-
-  func updateExtent(_ size: CGSize) {
-    let target = CGSize(
-      width: max(bounds.width, size.width), height: max(bounds.height, size.height))
-    if flippedDoc.frame.size != target {
-      flippedDoc.frame = CGRect(origin: .zero, size: target)
-    }
+  override func resetForRecycle(newId: UInt32) {
+    super.resetForRecycle(newId: newId)
+    onPress = nil
+    pressed = false
+    isPressable = true
+    isFocusableNode = true
   }
 }

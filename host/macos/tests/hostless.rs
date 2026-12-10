@@ -330,4 +330,28 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     let (hdr, links_int) = emit_links(&sel_int);
     assert!(hdr.contains("exact_clock_shown_scroll_quiet"));
     assert!(links_int.contains("let exact_session_press = exact_clock_shown_press"));
+
+    // Tier-2 plan auto-promotes `tier2`, keeps Tier-1 (`apps/hello`) free of `MacGlyphTextView`.
+    assert!(!links_hello.contains("MacGlyphTextView(frame:"));
+    let tier2 = contract::compile(
+        "component App:\n  view:\n    text \"Balanced headline\" text-wrap=\"balance\"\n",
+    )
+    .unwrap();
+    let sel_t2 = select_for_plan(&tier2, &cfg, true);
+    assert!(sel_t2.tier2, "text-wrap=balance must auto-promote Tier-2");
+    assert!(sel_t2.archive_plan.tier2);
+    let (hdr_t2, links_t2) = emit_links(&sel_t2);
+    assert!(hdr_t2.contains("exact_session_font_ref"));
+    assert!(links_t2.contains("MacGlyphTextView(frame: .zero)"));
+
+    // Field plan selects `Field.swift` helpers while hello emits zero `SceneTextField` symbols.
+    assert!(!links_hello.contains("SceneTextField("));
+    let field_plan = contract::compile(
+        "component App:\n  state s = \"\"\n  action edit(v: string):\n    s = v\n  view:\n    input value=s input=edit placeholder=\"Search\" aria-label=\"Search\"\n",
+    )
+    .unwrap();
+    let sel_f = select_for_plan(&field_plan, &cfg, true);
+    assert!(sel_f.field);
+    let (_, links_f) = emit_links(&sel_f);
+    assert!(links_f.contains("SceneTextField(nodeId:"));
 }
