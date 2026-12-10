@@ -33,12 +33,28 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     let identifier: String?
   }
 
+  #if COLOUR_SCOPES
+    private struct ScopeSpec: Equatable {
+      let scheme: UInt32
+      let accent: UInt32
+      let light: UInt32
+      let dark: UInt32
+    }
+    private struct TabScopePair: Equatable {
+      let outlet: ScopeSpec
+      let bar: ScopeSpec
+    }
+  #endif
+
   private weak var sessionView: SessionView?
   private var tabController: UITabBarController?
   private weak var mountParent: UIView?
   private var barNode: UInt32 = 0
   private var outletNode: UInt32 = 0
   private var currentItems: [ItemSpec] = []
+  #if COLOUR_SCOPES
+    private var currentScope: TabScopePair?
+  #endif
   private var slotControllers: [UIViewController] = []
   private weak var adoptedNav: UINavigationController?
   private var adoptedSecondaryNavs: [UINavigationController] = []
@@ -128,6 +144,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     guard let tbc = tabController else { return }
 
     syncTabs(tbc: tbc, items: items, selectedIndex: Int(bar.selected_index))
+    syncTabBarScope(
+      barNode: bar.node, outletNode: bar.outlet, snapshot: snapshot, tbc: tbc, on: session)
     adoptOutletNav(outlet: bar.outlet, tbc: tbc, on: session)
     syncHidden(tbc: tbc, isHidden: bar.hidden != 0)
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
@@ -270,6 +288,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
     mountParent = nil
     slotControllers.removeAll()
     currentItems.removeAll()
+    #if COLOUR_SCOPES
+      currentScope = nil
+    #endif
     barNode = 0
     outletNode = 0
     hidden = false
@@ -555,6 +576,106 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate {
       adoptedNav = nav
     #else
       let _ = (outlet, tbc, session)
+    #endif
+  }
+
+  #if COLOUR_SCOPES
+    private func resolveScope(startingAt startNode: UInt32, in snapshot: Snapshot) -> ScopeSpec {
+      var resolvedScheme: UInt32 = 0
+      var resolvedAccent: UInt32 = 0
+      var resolvedLight: UInt32 = 0
+      var resolvedDark: UInt32 = 0
+      var cursor = Int64(startNode)
+      var seen = Set<UInt32>()
+      while cursor >= 0 {
+        let id = UInt32(cursor)
+        guard seen.insert(id).inserted else { break }
+        if let scope: ExactSceneColourScope = snapshot.row(id, .colourscope) {
+          if resolvedScheme == 0 && scope.scheme != 0 {
+            resolvedScheme = scope.scheme
+          }
+          if resolvedAccent == 0 && scope.accent != 0 {
+            resolvedAccent = scope.accent
+            resolvedLight = scope.light
+            resolvedDark = scope.dark
+          }
+          if resolvedScheme != 0 && resolvedAccent != 0 { break }
+        }
+        cursor = snapshot.parent(id)
+      }
+      return ScopeSpec(
+        scheme: resolvedScheme, accent: resolvedAccent, light: resolvedLight, dark: resolvedDark)
+    }
+
+    private func uiStyle(for scheme: UInt32) -> UIUserInterfaceStyle {
+      switch SceneScopeScheme(rawValue: scheme) ?? .inherit {
+      case .inherit: return .unspecified
+      case .light: return .light
+      case .dark: return .dark
+      }
+    }
+
+    private func uiTint(
+      for spec: ScopeSpec, fixedScheme: UIUserInterfaceStyle?, session: SessionView
+    )
+      -> UIColor?
+    {
+      switch SceneScopeAccent(rawValue: spec.accent) ?? .inherit {
+      case .inherit:
+        return nil
+      case .auto:
+        return UIColor { [weak session] traits in
+          let effective = fixedScheme.map { UITraitCollection(userInterfaceStyle: $0) } ?? traits
+          return (session?.window?.tintColor ?? .systemBlue).resolvedColor(with: effective)
+        }
+      case .rgba:
+        let dynamic = session.packedControlColour(spec.light, spec.dark)
+        if let fixedScheme {
+          return dynamic.resolvedColor(with: UITraitCollection(userInterfaceStyle: fixedScheme))
+        }
+        return dynamic
+      }
+    }
+  #endif
+
+  private func syncTabBarScope(
+    barNode: UInt32, outletNode: UInt32, snapshot: Snapshot, tbc: UITabBarController,
+    on session: SessionView
+  ) {
+    #if COLOUR_SCOPES
+      // Resolve the outlet's enclosing scope separately from the tablist's own scope so a
+      // tablist-local `accent-color` or `color-scheme` tints only the tab bar chrome without
+      // bleeding into adopted route navigation controllers.
+      let barScope = resolveScope(startingAt: barNode, in: snapshot)
+      let outletStart: UInt32 =
+        snapshot.node(outletNode) != nil
+        ? outletNode
+        : {
+          let p = snapshot.parent(barNode)
+          return p >= 0 ? UInt32(p) : barNode
+        }()
+      let outletScope = resolveScope(startingAt: outletStart, in: snapshot)
+      let next = TabScopePair(outlet: outletScope, bar: barScope)
+      guard currentScope != next else { return }
+      currentScope = next
+
+      let outletStyle = uiStyle(for: outletScope.scheme)
+      let barStyle = uiStyle(for: barScope.scheme)
+      if tbc.overrideUserInterfaceStyle != outletStyle {
+        tbc.overrideUserInterfaceStyle = outletStyle
+      }
+      if tbc.tabBar.overrideUserInterfaceStyle != barStyle {
+        tbc.tabBar.overrideUserInterfaceStyle = barStyle
+      }
+      tbc.view.tintColor = uiTint(for: outletScope, fixedScheme: nil, session: session)
+      // When the tablist pins a scheme that differs from `tbc`, resolve `light-dark(...)`
+      // against the tablist's pinned scheme so iOS 26+ Liquid Glass selected content matches.
+      let pinnedBarScheme: UIUserInterfaceStyle? =
+        (barStyle != .unspecified && barStyle != outletStyle) ? barStyle : nil
+      tbc.tabBar.tintColor = uiTint(
+        for: barScope, fixedScheme: pinnedBarScheme, session: session)
+    #else
+      let _ = (barNode, outletNode, snapshot, tbc, session)
     #endif
   }
 

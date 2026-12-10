@@ -1093,3 +1093,323 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
         String::from_utf8_lossy(&seeded_res.stderr)
     );
 }
+
+const TAB_BAR_ACCENT_HARNESS_SWIFT: &str = r##"
+import Foundation
+import UIKit
+
+enum SceneTable: UInt32 {
+  case tabbar = 1
+  case tabbaritem = 2
+  case colourscope = 3
+}
+
+enum SceneScopeScheme: UInt32 {
+  case inherit = 0
+  case light = 1
+  case dark = 2
+}
+
+enum SceneScopeAccent: UInt32 {
+  case inherit = 0
+  case auto = 1
+  case rgba = 2
+}
+
+struct ExactSceneTabBar {
+  var node: UInt32
+  var outlet: UInt32
+  var selected_index: UInt32
+  var hidden: UInt32
+  var accessory: UInt32
+}
+
+struct ExactSceneTabBarItem {
+  var node: UInt32
+  var bar: UInt32
+  var ordinal: UInt32
+  var flags: UInt32
+}
+
+struct ExactSceneColourScope {
+  var node: UInt32
+  var scheme: UInt32
+  var accent: UInt32
+  var light: UInt32
+  var dark: UInt32
+}
+
+struct ExactSceneNode {
+  var node: UInt32
+  var generation: UInt32
+}
+
+final class FakeSideTextStore {
+  var texts: [UInt64: String] = [:]
+}
+
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
+  var count = 0
+  guard let ptr = read(&count), count > 0 else { return "" }
+  return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
+}
+
+func exact_snapshot_side_text(
+  _ raw: UnsafeMutableRawPointer?,
+  _ table: UInt32,
+  _ key: UInt64,
+  _ len: UnsafeMutablePointer<Int>
+) -> UnsafePointer<UInt8>? {
+  guard let raw else {
+    len.pointee = 0
+    return nil
+  }
+  let store = Unmanaged<FakeSideTextStore>.fromOpaque(raw).takeUnretainedValue()
+  let s = store.texts[key] ?? ""
+  let bytes = Array(s.utf8)
+  len.pointee = bytes.count
+  let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: max(1, bytes.count))
+  if !bytes.isEmpty { buf.initialize(from: bytes, count: bytes.count) }
+  return UnsafePointer(buf)
+}
+
+final class Snapshot {
+  let sideTexts = FakeSideTextStore()
+  var raw: UnsafeMutableRawPointer? { Unmanaged.passUnretained(sideTexts).toOpaque() }
+  var all: [UInt32] = []
+  var parents: [UInt32: Int64] = [:]
+  var kids: [UInt32: [UInt32]] = [:]
+  var tabBarRow: ExactSceneTabBar?
+  var itemRows: [UInt32: ExactSceneTabBarItem] = [:]
+  var scopeRows: [UInt32: ExactSceneColourScope] = [:]
+
+  func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
+  func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
+  func node(_ id: UInt32) -> ExactSceneNode? { ExactSceneNode(node: id, generation: 1) }
+  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    switch table {
+    case .tabbar:
+      guard let row = tabBarRow, row.node == id else { return nil }
+      return row as? T
+    case .tabbaritem:
+      return itemRows[id] as? T
+    case .colourscope:
+      return scopeRows[id] as? T
+    }
+  }
+}
+
+final class SessionView: UIView {
+  var snapshot: Snapshot?
+  var views: [UInt32: UIView] = [:]
+  func hostViewController() -> UIViewController? { nil }
+  func mount(_ id: UInt32, ordering: Bool, framing: Bool) {}
+  func frameView(_ v: UIView, _ r: CGRect) { v.frame = r }
+  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {}
+  func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor {
+    UIColor { traits in
+      let n = traits.userInterfaceStyle == .dark ? dark : light
+      return UIColor(
+        red: CGFloat(n >> 24 & 255) / 255, green: CGFloat(n >> 16 & 255) / 255,
+        blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
+    }
+  }
+}
+
+@main
+@MainActor
+struct TabBarAccentMain {
+  static func check(_ cond: Bool, _ msg: String) {
+    if !cond {
+      fputs("FAIL: \(msg)\n", stderr)
+      exit(2)
+    }
+  }
+
+  static func rgbaComponents(_ color: UIColor?, dark: Bool) -> (CGFloat, CGFloat, CGFloat, CGFloat) {
+    guard let color else { return (-1, -1, -1, -1) }
+    let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+    let resolved = color.resolvedColor(with: traits)
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
+    return (r, g, b, a)
+  }
+
+  static func main() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let session = SessionView(frame: window.bounds)
+    window.addSubview(session)
+    window.isHidden = false
+
+    let snap = Snapshot()
+    // Root main (node 1) -> [outlet (node 10), tablist (node 2) -> tabs (nodes 3, 4)]
+    snap.all = [1, 10, 2, 3, 4]
+    snap.parents = [1: -1, 10: 1, 2: 1, 3: 2, 4: 2]
+    snap.kids = [1: [10, 2], 2: [3, 4]]
+    snap.tabBarRow = ExactSceneTabBar(node: 2, outlet: 10, selected_index: 0, hidden: 0, accessory: 0)
+    snap.itemRows[3] = ExactSceneTabBarItem(node: 3, bar: 2, ordinal: 0, flags: 1)
+    snap.itemRows[4] = ExactSceneTabBarItem(node: 4, bar: 2, ordinal: 1, flags: 0)
+    snap.sideTexts.texts[3] = "Home\0house.fill\0"
+    snap.sideTexts.texts[4] = "Settings\0gear\0"
+    // Root main declares accent-color="#ffffff" and color-scheme="dark".
+    snap.scopeRows[1] = ExactSceneColourScope(
+      node: 1, scheme: SceneScopeScheme.dark.rawValue, accent: SceneScopeAccent.rgba.rawValue,
+      light: 0xFFFF_FFFF, dark: 0xFFFF_FFFF)
+    session.snapshot = snap
+
+    // 1. Initial sync propagates white accent-color and dark color-scheme onto UITabBar.
+    session.syncTabBarHost()
+    let tabBar = session.tabBarAccessibleView() as? UITabBar
+    check(tabBar != nil, "TabBarHost must create a visible UITabBar")
+    let tbcView = tabBar?.superview
+    let (r1, g1, b1, a1) = rgbaComponents(tabBar?.tintColor, dark: true)
+    check(
+      abs(r1 - 1) < 0.01 && abs(g1 - 1) < 0.01 && abs(b1 - 1) < 0.01 && abs(a1 - 1) < 0.01,
+      "initial UITabBar.tintColor must match root accent-color #ffffff; got (\(r1),\(g1),\(b1),\(a1))"
+    )
+    check(
+      tabBar?.overrideUserInterfaceStyle == .dark,
+      "UITabBar must inherit dark color-scheme from root scope"
+    )
+
+    // 2. Switching to tab 1 keeps the authored white accent tint (never reverts to systemBlue).
+    snap.tabBarRow = ExactSceneTabBar(node: 2, outlet: 10, selected_index: 1, hidden: 0, accessory: 0)
+    snap.itemRows[3] = ExactSceneTabBarItem(node: 3, bar: 2, ordinal: 0, flags: 0)
+    snap.itemRows[4] = ExactSceneTabBarItem(node: 4, bar: 2, ordinal: 1, flags: 1)
+    session.syncTabBarHost()
+    let (r2, g2, b2, a2) = rgbaComponents(tabBar?.tintColor, dark: true)
+    check(
+      abs(r2 - 1) < 0.01 && abs(g2 - 1) < 0.01 && abs(b2 - 1) < 0.01 && abs(a2 - 1) < 0.01,
+      "UITabBar.tintColor after tab switch must remain #ffffff; got (\(r2),\(g2),\(b2),\(a2))"
+    )
+
+    // 3. Tablist-local accent-color (light-dark green/red) + light color-scheme overrides only
+    //    UITabBar and does NOT bleed into tbc.view (which hosts adopted route content).
+    snap.scopeRows[2] = ExactSceneColourScope(
+      node: 2, scheme: SceneScopeScheme.light.rawValue, accent: SceneScopeAccent.rgba.rawValue,
+      light: 0x00FF_00FF, dark: 0xFF00_00FF)
+    session.syncTabBarHost()
+    let (r3, g3, b3, _) = rgbaComponents(tabBar?.tintColor, dark: true)
+    check(
+      r3 < 0.01 && abs(g3 - 1) < 0.01 && b3 < 0.01,
+      "tablist-local light-dark accent with light scheme must resolve green on tabBar; got (\(r3),\(g3),\(b3))"
+    )
+    check(
+      tabBar?.overrideUserInterfaceStyle == .light,
+      "tablist-local light scheme must apply to UITabBar"
+    )
+    let (or3, og3, ob3, _) = rgbaComponents(tbcView?.tintColor, dark: true)
+    check(
+      abs(or3 - 1) < 0.01 && abs(og3 - 1) < 0.01 && abs(ob3 - 1) < 0.01,
+      "tablist-local accent must NOT leak into tbc.view (outlet stays #ffffff); got (\(or3),\(og3),\(ob3))"
+    )
+
+    // 4. accent-color="auto" resolves window.tintColor.
+    window.tintColor = UIColor(red: 0, green: 0, blue: 1, alpha: 1)
+    snap.scopeRows[2] = ExactSceneColourScope(
+      node: 2, scheme: SceneScopeScheme.inherit.rawValue, accent: SceneScopeAccent.auto.rawValue,
+      light: 0, dark: 0)
+    session.syncTabBarHost()
+    let (ra, ga, ba, _) = rgbaComponents(tabBar?.tintColor, dark: false)
+    check(
+      ra < 0.01 && ga < 0.01 && abs(ba - 1) < 0.01,
+      "accent-color=\"auto\" must resolve window.tintColor; got (\(ra),\(ga),\(ba))"
+    )
+
+    // 5. Clearing all ColourScope rows resets overrideUserInterfaceStyle and drops authored tint.
+    window.tintColor = nil
+    snap.scopeRows.removeAll()
+    session.syncTabBarHost()
+    check(
+      tabBar?.overrideUserInterfaceStyle == .unspecified,
+      "clearing ColourScope rows must reset overrideUserInterfaceStyle to .unspecified"
+    )
+
+    session.detachTabBarHost()
+    _ = window
+    print("TAB_BAR_ACCENT_COLOR_PASSED")
+    exit(0)
+  }
+}
+"##;
+
+#[test]
+fn tab_bar_host_propagates_accent_color_and_refuses_seed() {
+    let sdk = sim_sdk();
+    let triple = sim_target();
+    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+
+    let compile = |dir: &Path, src: &str, name: &str, colour_scopes: bool| -> PathBuf {
+        let tab_path = dir.join("TabBarHost.swift");
+        let harness_path = dir.join("Harness.swift");
+        let bin_path = dir.join(name);
+        fs::write(&tab_path, src).unwrap();
+        fs::write(&harness_path, TAB_BAR_ACCENT_HARNESS_SWIFT).unwrap();
+        let mut args = vec![
+            "swiftc",
+            "-parse-as-library",
+            "-sdk",
+            &sdk,
+            "-target",
+            &triple,
+            "-swift-version",
+            "5",
+        ];
+        if colour_scopes {
+            args.extend(["-D", "COLOUR_SCOPES"]);
+        }
+        args.extend([
+            tab_path.to_str().unwrap(),
+            harness_path.to_str().unwrap(),
+            "-o",
+            bin_path.to_str().unwrap(),
+        ]);
+        let out = Command::new("xcrun")
+            .args(&args)
+            .output()
+            .expect("compile TabBarHost accent harness");
+        assert!(
+            out.status.success(),
+            "swiftc (colour_scopes={colour_scopes}) failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        bin_path
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    // P9: TabBarHost must also compile cleanly without -D COLOUR_SCOPES.
+    let _no_scopes_bin = compile(tmp.path(), &tab_src, "tab_bar_no_scopes", false);
+    let bin = compile(tmp.path(), &tab_src, "tab_bar_accent", true);
+    let seeded_src = tab_src.replacen(
+        "syncTabBarScope(\n      barNode: bar.node, outletNode: bar.outlet, snapshot: snapshot, tbc: tbc, on: session)",
+        "let _ = (bar.node, bar.outlet, snapshot, tbc, session)",
+        1,
+    );
+    assert_ne!(
+        seeded_src, tab_src,
+        "W1 seed anchor `syncTabBarScope(...)` must exist in TabBarHost.swift"
+    );
+    let seeded_bin = compile(tmp.path(), &seeded_src, "tab_bar_accent_seeded", true);
+
+    let Some(sim) = acquire_simulator() else {
+        eprintln!("no simulator runtime; verified compilation only");
+        return;
+    };
+    let res = run_on_sim(&sim, &bin);
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert!(
+        res.status.success() && stdout.contains("TAB_BAR_ACCENT_COLOR_PASSED"),
+        "TabBarHost accent test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let seeded_res = run_on_sim(&sim, &seeded_bin);
+    assert!(
+        !seeded_res.status.success(),
+        "W1 seeded TabBarHost dropping tabBar.tintColor MUST fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&seeded_res.stderr).contains("initial UITabBar.tintColor"),
+        "unexpected TabBarHost accent seed stderr: {}",
+        String::from_utf8_lossy(&seeded_res.stderr)
+    );
+}
