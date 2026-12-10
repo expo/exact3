@@ -330,6 +330,7 @@ grow = [
   [531, "Add opt-in Apple Liquid Glass and system material presenter (apple/glass/GlassHost.swift) with UIGlassEffect, UIGlassContainerEffect, UIBlurEffect pre-iOS-26 fallback, UIButton.Configuration glass styles, zero-#if Links.swift hooks, and P9 symbol checks (LLP 1053.000, LLP 1069.011)."],
   [757, "Add opt-in Apple native UITabBarController and UITabAccessory presenter (apple/tabs/TabBarHost.swift), Table::TabBarItem side-text lookup, testId sync, zero-#if Links.swift hooks, and P9 symbol checks (LLP 1059, LLP 1212)."],
   [287, "Wire opt-in Revision::replaces row-pair dispatch across Apple session, inputs, origin, account-origin, core_product, and CoreImageScene, fix direct-adoption accessibility/order/field resets in Swift, and add unit tests (LLP 1251.000)."],
+  [37, "Parse and validate normalized URL hosts for Apple EXLS launch-sidecar cleartext admission instead of textual prefixes (LLP 1240.002 D3)."],
 ]
 
 [[piece]]
@@ -754,6 +755,7 @@ grow = [
   [485, "Add pure no_std EXLS v1 fail-closed launch manifest encoder/decoder with FIPS 180-4 SHA-256 plan binding and KeptAnswers forwarding on Loaded (LLP 1240.002 D3-D4)."],
   [61, "Add read-only GraphQL POST caching/coalescing under method+body-SHA256 CanonicalKey, strip conditional headers from CanonicalKey, guard caller-conditional 304 replies, and keep mutation POST invalidation (LLP 1240.004 D1)."],
   [209, "Fix Loaded::forget_turns monotonic refusal history leak with O(1) two-offset keep-newest pruning, make WireGroup phases explicit via GroupPhase with debug/test paired invariants, and add 16-seed deterministic fault simulation (LLP 1247.001)."],
+  [450, "Parse EXLS cleartext hosts strictly, prevent late GETs from overwriting forced refreshes, compute SWR deadlines from Age, preserve mutation invalidations across body limits, resolve relative Location/Content-Location URLs, and index LRU recency in O(log N)."],
 ]
 
 [[piece]]

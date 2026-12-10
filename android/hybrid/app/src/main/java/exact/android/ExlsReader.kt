@@ -97,18 +97,70 @@ object ExlsReader {
         return Manifest(flags, prefix, rows)
     }
 
-    private fun isAllowedUrl(url: String, allowCleartextHttp: Boolean): Boolean {
-        val https = url.startsWith("https://")
-        val loopback = url.startsWith("http://127.0.0.1") ||
-            url.startsWith("http://localhost") ||
-            url.startsWith("http://[::1]")
-        val anyHttp = url.startsWith("http://")
-        if (!(https || loopback || (allowCleartextHttp && anyHttp))) return false
+    internal fun isAllowedUrl(url: String, allowCleartextHttp: Boolean): Boolean {
+        if (url.isEmpty()) return false
         for (ch in url) {
             val c = ch.code
-            if (c < 0x21 || c == 0x7F) return false
+            if (c < 0x21 || c == 0x7F || ch == '\\') return false
         }
-        return true
+        val schemeEnd = url.indexOf("://")
+        if (schemeEnd <= 0) return false
+        val scheme = url.substring(0, schemeEnd).lowercase()
+        if (scheme != "https" && scheme != "http") return false
+        val afterScheme = url.substring(schemeEnd + 3)
+        var authEnd = afterScheme.length
+        for (i in afterScheme.indices) {
+            val ch = afterScheme[i]
+            if (ch == '/' || ch == '?' || ch == '#') {
+                authEnd = i
+                break
+            }
+        }
+        val authority = afterScheme.substring(0, authEnd)
+        if (authority.isEmpty() || authority.indexOf('@') >= 0) return false
+        val host = if (authority.startsWith("[")) {
+            val close = authority.indexOf(']')
+            if (close <= 1) return false
+            val ipv6 = authority.substring(1, close)
+            val rest = authority.substring(close + 1)
+            if (rest.isNotEmpty()) {
+                if (!rest.startsWith(":") || !isValidPort(rest.substring(1))) return false
+            }
+            ipv6
+        } else {
+            if (authority.indexOf('[') >= 0 || authority.indexOf(']') >= 0) return false
+            val colon = authority.indexOf(':')
+            if (colon >= 0) {
+                if (!isValidPort(authority.substring(colon + 1))) return false
+                authority.substring(0, colon)
+            } else {
+                authority
+            }
+        }
+        if (host.isEmpty()) return false
+        val uri = try {
+            java.net.URI(url)
+        } catch (_: Throwable) {
+            return false
+        }
+        val parsedScheme = uri.scheme?.lowercase() ?: return false
+        val parsedHost = uri.host ?: return false
+        if (uri.rawUserInfo != null || parsedScheme != scheme) return false
+        val normalizedHost = parsedHost.removeSurrounding("[", "]").trimEnd('.').lowercase()
+        val expectedHost = host.trimEnd('.').lowercase()
+        if (normalizedHost.isEmpty() || normalizedHost != expectedHost) return false
+        if (parsedScheme == "https") return true
+        if (allowCleartextHttp) return true
+        return normalizedHost == "localhost" || normalizedHost == "127.0.0.1" || normalizedHost == "::1"
+    }
+
+    private fun isValidPort(port: String): Boolean {
+        if (port.isEmpty() || port.length > 5) return false
+        for (ch in port) {
+            if (ch !in '0'..'9') return false
+        }
+        val value = port.toIntOrNull() ?: return false
+        return value in 0..65535
     }
 
     private fun isValidHeader(name: String, value: String): Boolean {

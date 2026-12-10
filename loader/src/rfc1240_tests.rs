@@ -136,14 +136,53 @@ fn forced_join_check(seed: Option<Seed>) -> Result<(), String> {
     }
     let old_x = w.started[0].0.clone();
     let forced_x = w.started[1].0.clone();
-    l.complete(&old_x, resp(200, &[], "old"), 3);
+    // Complete forced refresh FIRST with cacheable "new", then older GET with cacheable "old".
+    l.complete(
+        &forced_x,
+        resp(200, &[("Cache-Control", "max-age=60")], "new"),
+        3,
+    );
     l.pump(&mut e, &mut w, 3);
-    l.complete(&forced_x, resp(200, &[], "fresh"), 4);
+    l.complete(
+        &old_x,
+        resp(200, &[("Cache-Control", "max-age=60")], "old"),
+        4,
+    );
     l.pump(&mut e, &mut w, 4);
     assert_eq!(e.delivered.len(), 3);
-    assert_eq!(e.delivered[0].0, 1);
-    assert_eq!(e.delivered[1].0, 2);
-    assert_eq!(e.delivered[2].0, 3);
+    assert_eq!(e.delivered[0].0, 2);
+    assert_eq!(e.delivered[1].0, 3);
+    assert_eq!(e.delivered[2].0, 1);
+    assert!(matches!(
+        &e.delivered[0].1,
+        Reply::Response { body, .. } if body == b"new"
+    ));
+    assert!(matches!(
+        &e.delivered[1].1,
+        Reply::Response { body, .. } if body == b"new"
+    ));
+    assert!(matches!(
+        &e.delivered[2].1,
+        Reply::Response { body, .. } if body == b"old"
+    ));
+    // A subsequent ordinary GET must serve the newer forced refresh ("new") from cache
+    // without starting a third wire exchange.
+    e.ask("GET", false);
+    l.pump(&mut e, &mut w, 5);
+    if w.started.len() != 2 {
+        return Err(format!(
+            "subsequent GET should hit cache with forced refresh; started {}",
+            w.started.len()
+        ));
+    }
+    match &e.delivered.last().unwrap().1 {
+        Reply::Response { body, .. } if body == b"new" => {}
+        other => {
+            return Err(format!(
+                "late GET overwrote forced refresh in cache: got {other:?}"
+            ))
+        }
+    }
     Ok(())
 }
 
@@ -899,5 +938,417 @@ fn unsafe_methods_with_cacheable_true_refused_and_caller_conditional_safe_1240_0
         w.started.len(),
         before_hit + 1,
         "304 on caller-conditional request must not evict cached 200 entry"
+    );
+}
+
+#[test]
+fn late_get_with_no_store_does_not_evict_newer_forced_refresh() {
+    let (mut l, mut e, mut w) = (Loader::new(1024), Stub::default(), SpyWire::default());
+    e.ask("GET", false);
+    l.pump(&mut e, &mut w, 0);
+    e.ask("GET", true);
+    l.pump(&mut e, &mut w, 1);
+    assert_eq!(w.started.len(), 2);
+    let old_x = w.started[0].0.clone();
+    let forced_x = w.started[1].0.clone();
+
+    l.complete(
+        &forced_x,
+        resp(200, &[("Cache-Control", "max-age=60")], "new"),
+        2,
+    );
+    l.pump(&mut e, &mut w, 2);
+    // Older GET finishes later with no-store: must still deliver to waiter 1,
+    // but must NOT evict the newer forced refresh from cache.
+    l.complete(
+        &old_x,
+        resp(200, &[("Cache-Control", "no-store")], "old"),
+        3,
+    );
+    l.pump(&mut e, &mut w, 3);
+    assert_eq!(e.delivered.len(), 2);
+    assert!(matches!(&e.delivered[1].1, Reply::Response { body, .. } if body == b"old"));
+
+    e.ask("GET", false);
+    l.pump(&mut e, &mut w, 4);
+    assert_eq!(
+        w.started.len(),
+        2,
+        "newer forced refresh must remain cached"
+    );
+    assert!(matches!(&e.delivered[2].1, Reply::Response { body, .. } if body == b"new"));
+}
+
+#[test]
+fn age_exhausting_stale_while_revalidate_never_grants_fresh_stale_window() {
+    // (1) Inside fresh: max-age=10, swr=20, Age=5 -> fresh for 5s, stale until 25s.
+    {
+        let (mut l, mut e, mut w) = (Loader::new(1024), Stub::default(), SpyWire::default());
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 0);
+        let x1 = w.started[0].0.clone();
+        l.complete(
+            &x1,
+            resp(
+                200,
+                &[
+                    ("Cache-Control", "max-age=10, stale-while-revalidate=20"),
+                    ("Age", "5"),
+                    ("ETag", "\"v1\""),
+                ],
+                "v1",
+            ),
+            0,
+        );
+        l.pump(&mut e, &mut w, 0);
+        // At 4999ms: still fresh (0 new wire starts).
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 4_999);
+        assert_eq!(w.started.len(), 1);
+        assert_eq!(e.delivered.len(), 2);
+        // At 5000ms: stale-while-revalidate (delivers immediately + starts 1 bg refresh).
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 5_000);
+        assert_eq!(w.started.len(), 2);
+        assert_eq!(e.delivered.len(), 3);
+        // At 24_999ms: still in SWR window (delivers immediately, bg already in flight).
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 24_999);
+        assert_eq!(e.delivered.len(), 4);
+        assert_eq!(w.started.len(), 2);
+        // Complete bg refresh with a short non-storable reply to inspect boundary directly below.
+    }
+
+    // (2) Inside stale window on arrival: max-age=10, swr=20, Age=15 -> 0s fresh, 15s stale left.
+    {
+        let (mut l, mut e, mut w) = (Loader::new(1024), Stub::default(), SpyWire::default());
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 0);
+        let x1 = w.started[0].0.clone();
+        l.complete(
+            &x1,
+            resp(
+                200,
+                &[
+                    ("Cache-Control", "max-age=10, stale-while-revalidate=20"),
+                    ("Age", "15"),
+                    ("ETag", "\"v1\""),
+                ],
+                "v1",
+            ),
+            0,
+        );
+        l.pump(&mut e, &mut w, 0);
+        // At 14_999ms (< 15_000ms remaining): served via SWR immediately.
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 14_999);
+        assert_eq!(e.delivered.len(), 2);
+        assert_eq!(w.started.len(), 2);
+        // Cancel nothing; test exact expiry in a fresh loader at t=15_000ms.
+    }
+    {
+        let (mut l, mut e, mut w) = (Loader::new(1024), Stub::default(), SpyWire::default());
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 0);
+        let x1 = w.started[0].0.clone();
+        l.complete(
+            &x1,
+            resp(
+                200,
+                &[
+                    ("Cache-Control", "max-age=10, stale-while-revalidate=20"),
+                    ("Age", "15"),
+                    ("ETag", "\"v1\""),
+                ],
+                "v1",
+            ),
+            0,
+        );
+        l.pump(&mut e, &mut w, 0);
+        // At 15_000ms (== remaining stale allowance): must wait for wire, not serve stale.
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 15_000);
+        assert_eq!(e.delivered.len(), 1, "expired SWR must wait for wire");
+        assert_eq!(w.started.len(), 2);
+        assert_eq!(
+            w.started[1].0.info().ticket & crate::core::SYNTHETIC_TICKET_BIT,
+            0,
+            "expired SWR must trigger foreground revalidation, not background SWR"
+        );
+    }
+
+    // (3) Exact max-age + swr boundary (Age: 30) and far beyond (Age: 100, Age: 120):
+    // must NOT deliver cached body immediately at t=1ms; caller waits for foreground wire.
+    for (cc, age) in [
+        ("max-age=10, stale-while-revalidate=20", "30"),
+        ("max-age=10, stale-while-revalidate=20", "120"),
+        ("max-age=60, stale-while-revalidate=30", "100"),
+    ] {
+        let (mut l, mut e, mut w) = (Loader::new(1024), Stub::default(), SpyWire::default());
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 0);
+        let x1 = w.started[0].0.clone();
+        l.complete(
+            &x1,
+            resp(
+                200,
+                &[
+                    ("Cache-Control", cc),
+                    ("Age", age),
+                    ("ETag", "\"stale-etag\""),
+                ],
+                "old-body",
+            ),
+            0,
+        );
+        l.pump(&mut e, &mut w, 0);
+        assert_eq!(e.delivered.len(), 1);
+
+        e.ask("GET", false);
+        l.pump(&mut e, &mut w, 1);
+        assert_eq!(
+            e.delivered.len(),
+            1,
+            "exhausted response ({cc}, Age: {age}) must wait for wire instead of serving stale"
+        );
+        assert_eq!(w.started.len(), 2);
+        assert!(
+            w.started[1]
+                .1
+                .headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("if-none-match") && v == "\"stale-etag\""),
+            "foreground revalidation should still attach stored ETag"
+        );
+    }
+}
+
+#[test]
+fn oversized_mutation_preserves_related_location_and_content_location_invalidations() {
+    let (mut l, mut e, mut w) = (Loader::new(16), Stub::default(), SpyWire::default());
+
+    // Cache two target resources.
+    for url in ["https://api.example/items/1", "https://api.example/items/2"] {
+        e.ask_url("GET", url, false);
+        l.pump(&mut e, &mut w, 0);
+        let x = w.started.last().unwrap().0.clone();
+        l.complete(&x, resp(200, &[("Cache-Control", "max-age=60")], "v1"), 0);
+        l.pump(&mut e, &mut w, 0);
+    }
+    assert_eq!(w.started.len(), 2);
+
+    // POST returning 201 with Location + Content-Location and a 32-byte body (> 16 B bound).
+    e.ask_url("POST", "https://api.example/items", false);
+    l.pump(&mut e, &mut w, 1);
+    let post_x = w.started.last().unwrap().0.clone();
+    l.complete(
+        &post_x,
+        resp(
+            201,
+            &[
+                ("Location", "https://api.example/items/1"),
+                ("Content-Location", "/items/2"),
+            ],
+            &"x".repeat(32),
+        ),
+        1,
+    );
+    l.pump(&mut e, &mut w, 1);
+
+    // Caller receives the expected body-ceiling refusal.
+    assert!(matches!(
+        &e.delivered.last().unwrap().1,
+        Reply::Failed {
+            kind: exact_engine_api::FailureKind::Refused,
+            message
+        } if message.contains("body-ceiling") && message.contains("32") && message.contains("16")
+    ));
+
+    // Subsequent GETs for both related targets must miss cache and go to the wire.
+    e.ask_url("GET", "https://api.example/items/1", false);
+    e.ask_url("GET", "https://api.example/items/2", false);
+    l.pump(&mut e, &mut w, 2);
+    assert_eq!(
+        w.started.len(),
+        5,
+        "oversized 201 mutation must invalidate Location and Content-Location targets"
+    );
+}
+
+#[test]
+fn relative_and_normalized_location_headers_invalidate_same_origin_entries_only() {
+    let (mut l, mut e, mut w) = (Loader::new(1024), Stub::default(), SpyWire::default());
+
+    let cached_urls = [
+        "https://api.example/items/1",
+        "https://api.example/items/nested/2",
+        "https://api.example/sibling/3",
+        "https://api.example/items/4",
+        "https://api.example/items/5",
+        "https://other.example/items/1",
+    ];
+    for url in cached_urls {
+        e.ask_url("GET", url, false);
+        l.pump(&mut e, &mut w, 0);
+        let x = w.started.last().unwrap().0.clone();
+        l.complete(
+            &x,
+            resp(200, &[("Cache-Control", "max-age=60")], "before"),
+            0,
+        );
+        l.pump(&mut e, &mut w, 0);
+    }
+    let baseline = w.started.len();
+    assert_eq!(baseline, cached_urls.len());
+
+    // 1. Root-relative Location (`/items/1`) + cross-origin Content-Location (ignored).
+    e.ask_url("POST", "https://api.example/items", false);
+    l.pump(&mut e, &mut w, 1);
+    let x = w.started.last().unwrap().0.clone();
+    l.complete(
+        &x,
+        resp(
+            201,
+            &[
+                ("Location", "/items/1"),
+                ("Content-Location", "https://other.example/items/1"),
+            ],
+            "ok",
+        ),
+        1,
+    );
+    l.pump(&mut e, &mut w, 1);
+
+    // 2. Path-relative Location (`nested/2`) and dot-segment Content-Location (`../sibling/3`).
+    e.ask_url("POST", "https://api.example/items/create", false);
+    l.pump(&mut e, &mut w, 2);
+    let x = w.started.last().unwrap().0.clone();
+    l.complete(
+        &x,
+        resp(
+            201,
+            &[
+                ("Location", "nested/2"),
+                ("Content-Location", "../sibling/3"),
+            ],
+            "ok",
+        ),
+        2,
+    );
+    l.pump(&mut e, &mut w, 2);
+
+    // 3. Equivalent hostname casing and default port (`HTTPS://API.EXAMPLE:443/items/4`
+    //    and scheme-relative `//Api.Example:443/items/5`).
+    e.ask_url("POST", "https://api.example/items", false);
+    l.pump(&mut e, &mut w, 3);
+    let x = w.started.last().unwrap().0.clone();
+    l.complete(
+        &x,
+        resp(
+            200,
+            &[
+                ("Location", "HTTPS://API.EXAMPLE:443/items/4"),
+                ("Content-Location", "//Api.Example:443/items/5"),
+            ],
+            "ok",
+        ),
+        3,
+    );
+    l.pump(&mut e, &mut w, 3);
+
+    let after_mutations = w.started.len();
+    // Every same-origin target must miss cache and go to the wire.
+    for url in &cached_urls[..5] {
+        let before = w.started.len();
+        e.ask_url("GET", url, false);
+        l.pump(&mut e, &mut w, 4);
+        assert_eq!(
+            w.started.len(),
+            before + 1,
+            "same-origin target {url} must be invalidated"
+        );
+    }
+    assert_eq!(w.started.len(), after_mutations + 5);
+
+    // Cross-origin control MUST remain cached (0 new wire starts).
+    let before_cross = w.started.len();
+    e.ask_url("GET", "https://other.example/items/1", false);
+    l.pump(&mut e, &mut w, 4);
+    assert_eq!(
+        w.started.len(),
+        before_cross,
+        "cross-origin cached entry must not be invalidated"
+    );
+}
+
+#[test]
+fn lru_eviction_of_many_small_entries_by_large_entry_is_proportional_and_exact() {
+    // 500 small entries (~32 B each -> 16_000 B) inside a 20_000 B cache, then one 19_900 B entry
+    // that displaces nearly every entry. Victim selection must evict exact LRU order with
+    // exactly one pop per evicted victim (O(K log N), not O(N^2)).
+    let cap = 20_000;
+    let mut l = Loader::with_cache_ceiling(32_768, cap);
+    let (mut e, mut w) = (Stub::default(), SpyWire::default());
+    let small_count = 500usize;
+    for i in 0..small_count {
+        let url = format!("https://api.example/small/{i}");
+        e.ask_url("GET", &url, false);
+        l.pump(&mut e, &mut w, i as u64);
+        let x = w.started.last().unwrap().0.clone();
+        l.complete(
+            &x,
+            resp(200, &[("Cache-Control", "max-age=600")], "12345678"),
+            i as u64,
+        );
+        l.pump(&mut e, &mut w, i as u64);
+    }
+    assert_eq!(l.state.cache_stats().0, small_count);
+
+    // Promote entry #0 to most-recently-used so it must survive while entries 1..499 are evicted first.
+    let before_touch = w.started.len();
+    e.ask_url("GET", "https://api.example/small/0", false);
+    l.pump(&mut e, &mut w, 1000);
+    assert_eq!(w.started.len(), before_touch);
+
+    l.state.reset_cache_eviction_steps();
+
+    // Insert one large response leaving room for exactly entry #0 (which is 31 B: "Cache-Control"(13)+"max-age=600"(11)+"12345678"(8) = 32 B).
+    let small_entry_bytes = "Cache-Control".len() + "max-age=600".len() + 8;
+    let large_body_len = cap - small_entry_bytes - ("Cache-Control".len() + "max-age=600".len());
+    e.ask_url("GET", "https://api.example/large", false);
+    l.pump(&mut e, &mut w, 1001);
+    let lx = w.started.last().unwrap().0.clone();
+    l.complete(
+        &lx,
+        resp(
+            200,
+            &[("Cache-Control", "max-age=600")],
+            &"L".repeat(large_body_len),
+        ),
+        1001,
+    );
+    l.pump(&mut e, &mut w, 1001);
+
+    // Exactly 499 cold entries evicted in 499 steps (not ~125,000 quadratic comparisons).
+    assert_eq!(l.state.cache_eviction_steps(), small_count - 1);
+    assert_eq!(l.state.cache_stats().0, 2);
+    assert!(l.state.cache_stats().1 <= cap);
+
+    // Promoted entry #0 and the new large entry are cached; entry #1 (oldest unpromoted) was evicted.
+    let before_check = w.started.len();
+    e.ask_url("GET", "https://api.example/small/0", false);
+    e.ask_url("GET", "https://api.example/large", false);
+    l.pump(&mut e, &mut w, 1002);
+    assert_eq!(
+        w.started.len(),
+        before_check,
+        "most-recently-used small/0 and large entry must stay resident"
+    );
+    e.ask_url("GET", "https://api.example/small/1", false);
+    l.pump(&mut e, &mut w, 1003);
+    assert_eq!(
+        w.started.len(),
+        before_check + 1,
+        "oldest unpromoted small/1 must have been evicted"
     );
 }

@@ -634,8 +634,18 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
     assert!(loader.contains("config.timeoutIntervalForResource = 60"));
     assert!(loader.contains("config.httpMaximumConnectionsPerHost = 12"));
 
+    // EXLS cleartext URL admission parses URLComponents authority rather than textual prefixes,
+    // and never expands NSAllowsLocalNetworking into arbitrary off-device HTTP permission.
+    assert!(carrier.contains("static func isAllowedExlsURL("));
+    assert!(carrier.contains("URLComponents(string: raw)"));
+    assert!(!carrier.contains("url.hasPrefix(\"http://127.0.0.1\")"));
+    assert!(!carrier.contains("url.hasPrefix(\"http://localhost\")"));
+    assert!(!carrier.contains("url.hasPrefix(\"http://[::1]\")"));
+    assert!(!carrier.contains("\"NSAllowsLocalNetworking\""));
+
     // Runtime Darwin host verification of ImageDiskCache.lookupAsync (!Thread.isMainThread),
-    // ImageDecodeScheduler.updatePriority, classifyImagePriority, and ImageFailureBackoff.
+    // ImageDecodeScheduler.updatePriority, classifyImagePriority, ImageFailureBackoff,
+    // and URLCarrier.isAllowedExlsURL conformance cases.
     #[cfg(target_os = "macos")]
     {
         use std::process::Command;
@@ -654,6 +664,12 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
             Path::new(env!("CARGO_MANIFEST_DIR")).join("image-pipeline/ImageDecodeScheduler.swift"),
         )
         .unwrap();
+        let exls_helper = carrier
+            .split("    private static func isAllowedExlsURL(")
+            .nth(1)
+            .and_then(|rest| rest.split("    private static func decodeExls(").next())
+            .expect("Carrier.swift must define isAllowedExlsURL before decodeExls");
+        let exls_src = format!("import Foundation\nfunc isAllowedExlsURL({exls_helper}");
         // Keep only the platform-agnostic parts of ImageDiskCache (above decodeImage which imports UIKit)
         // and ImageDecodeScheduler (above extension ImageLoader.Flight) so it compiles cleanly on macOS.
         let disk_core = disk_src
@@ -763,16 +779,56 @@ precondition(backoff.remainingSeconds(for: gone, now: 200) == 30.0)
 backoff.clearAll()
 precondition(backoff.remainingSeconds(for: bad, now: 135) == nil)
 precondition(backoff.remainingSeconds(for: gone, now: 201) == nil)
+
+// 5. Verify URLCarrier.isAllowedExlsURL conformance (loopback, prefix bypasses, nonlocal HTTP, HTTPS).
+for u in [
+  "https://api.example/items",
+  "HTTPS://API.EXAMPLE:443/items",
+  "http://127.0.0.1/a",
+  "http://127.0.0.1:8080/a",
+  "http://localhost/a",
+  "http://LOCALHOST:3000/a",
+  "http://localhost./a",
+  "http://[::1]/a",
+  "http://[::1]:8080/a",
+  "http://127.0.0.1?q=1",
+] {
+  precondition(isAllowedExlsURL(u, allowArbitraryLoads: false), "expected allow: \(u)")
+}
+for u in [
+  "http://127.0.0.1.evil.example/a",
+  "http://localhost.evil.example/a",
+  "http://localhost@evil.example/a",
+  "http://127.0.0.1@evil.example/a",
+  "http://[::1].evil.example/a",
+  "http://[::1]@evil.example/a",
+  "http://localhost:8080@evil.example/a",
+  "http://127.0.0.1\\@evil.example/a",
+  "http://api.example/a",
+  "http://203.0.113.10:8080/a",
+  "http://[::1]:99999/a",
+  "http://localhost:abc/a",
+  "http:///a",
+  "https://user:pass@api.example/a",
+  "file:///etc/passwd",
+] {
+  precondition(!isAllowedExlsURL(u, allowArbitraryLoads: false), "expected refuse: \(u)")
+}
+precondition(isAllowedExlsURL("http://api.example/a", allowArbitraryLoads: true))
+precondition(!isAllowedExlsURL("http://localhost@evil.example/a", allowArbitraryLoads: true))
+precondition(!isAllowedExlsURL("http://[::1].evil.example/a", allowArbitraryLoads: true))
 print("OK_1240_005")
 "#;
         fs::write(out_dir.join("Disk.swift"), disk_core).unwrap();
         fs::write(out_dir.join("Sched.swift"), sched_core).unwrap();
+        fs::write(out_dir.join("Exls.swift"), exls_src).unwrap();
         fs::write(&harness, main_src).unwrap();
         let compile = Command::new("xcrun")
             .args([
                 "swiftc",
                 out_dir.join("Disk.swift").to_str().unwrap(),
                 out_dir.join("Sched.swift").to_str().unwrap(),
+                out_dir.join("Exls.swift").to_str().unwrap(),
                 harness.to_str().unwrap(),
                 "-o",
                 bin.to_str().unwrap(),

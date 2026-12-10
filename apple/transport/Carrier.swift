@@ -227,6 +227,49 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         }
       }
     }
+    private static func isAllowedExlsURL(
+      _ raw: String,
+      allowArbitraryLoads: Bool
+    ) -> Bool {
+      guard !raw.isEmpty,
+        !raw.utf8.contains(where: { $0 < 0x21 || $0 == 0x7F || $0 == 0x5C }),
+        let components = URLComponents(string: raw),
+        let scheme = components.scheme?.lowercased(),
+        scheme == "https" || scheme == "http",
+        components.user == nil,
+        components.password == nil,
+        let host = components.host,
+        !host.isEmpty
+      else { return false }
+      guard raw.lowercased().hasPrefix("\(scheme)://") else { return false }
+      let afterScheme = raw.dropFirst(scheme.count + 3)
+      let authority = afterScheme.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+      guard !authority.isEmpty, !authority.contains("@") else { return false }
+      if authority.hasPrefix("[") {
+        guard let close = authority.firstIndex(of: "]") else { return false }
+        let afterBracket = authority[authority.index(after: close)...]
+        if !afterBracket.isEmpty {
+          guard afterBracket.hasPrefix(":") else { return false }
+          let portStr = afterBracket.dropFirst()
+          guard !portStr.isEmpty, portStr.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+            let port = Int(portStr), (0...65535).contains(port)
+          else { return false }
+        }
+      } else {
+        guard !authority.contains("["), !authority.contains("]") else { return false }
+        if let colon = authority.firstIndex(of: ":") {
+          let portStr = authority[authority.index(after: colon)...]
+          guard !portStr.isEmpty, portStr.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+            let port = Int(portStr), (0...65535).contains(port)
+          else { return false }
+        }
+      }
+      if scheme == "https" { return true }
+      if allowArbitraryLoads { return true }
+      var normalized = host.lowercased()
+      while normalized.last == "." { normalized.removeLast() }
+      return normalized == "localhost" || normalized == "127.0.0.1" || normalized == "::1"
+    }
     private static func decodeExls(
       _ data: Data, planData: Data? = nil
     ) -> [(String, String, [(String, String)], Data)]? {
@@ -252,20 +295,14 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         pos += len
         return s
       }
-      let allowLocalHttp =
+      let allowArbitraryLoads =
         (Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any])?[
-          "NSAllowsLocalNetworking"] as? Bool == true
-        || (Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any])?[
           "NSAllowsArbitraryLoads"] as? Bool == true
       var rows: [(String, String, [(String, String)], Data)] = []
       for _ in 0..<count {
         guard let method = readStr(), method == "GET" || method == "POST",
           let url = readStr(),
-          url.hasPrefix("https://")
-            || url.hasPrefix("http://127.0.0.1")
-            || url.hasPrefix("http://localhost")
-            || url.hasPrefix("http://[::1]")
-            || (allowLocalHttp && url.hasPrefix("http://")),
+          Self.isAllowedExlsURL(url, allowArbitraryLoads: allowArbitraryLoads),
           pos < data.count
         else { return nil }
         let hcount = Int(data[pos])

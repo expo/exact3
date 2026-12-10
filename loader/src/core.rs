@@ -70,6 +70,7 @@ pub(crate) struct WireGroup<C> {
     caller_conditional: bool,
     pub(crate) phase: GroupPhase,
     invalidates: bool,
+    invalidation_headers: Vec<(String, String)>,
     from_cache: bool,
 }
 
@@ -119,6 +120,18 @@ impl<C> State<C> {
         self.cache
             .as_ref()
             .map_or((0, 0), |c| (c.len(), c.used_bytes()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cache_eviction_steps(&self) -> usize {
+        self.cache.as_deref().map_or(0, Cache::eviction_steps)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_cache_eviction_steps(&mut self) {
+        if let Some(c) = self.cache.as_mut() {
+            c.reset_eviction_steps();
+        }
     }
 
     fn cache_mut(&mut self) -> &mut Cache {
@@ -189,6 +202,20 @@ impl<C> State<C> {
                 group.request.method.as_str(),
                 "GET" | "HEAD" | "OPTIONS" | "TRACE"
             );
+        group.invalidation_headers.clear();
+        if group.invalidates {
+            if let Reply::Response { headers, .. } = &reply {
+                for (name, value) in headers {
+                    if name.eq_ignore_ascii_case("location")
+                        || name.eq_ignore_ascii_case("content-location")
+                    {
+                        group
+                            .invalidation_headers
+                            .push((name.clone(), value.clone()));
+                    }
+                }
+            }
+        }
         if let Reply::Response { body, .. } = &reply {
             let exceeds = body.len() > self.bound;
             #[cfg(test)]
@@ -197,6 +224,7 @@ impl<C> State<C> {
                 #[cfg(test)]
                 if self.seed == Some(Seed::LoseOversizedInvalidation) {
                     group.invalidates = false;
+                    group.invalidation_headers.clear();
                 }
                 reply = Reply::Failed {
                     kind: exact_engine_api::FailureKind::Refused,
@@ -312,6 +340,10 @@ impl<C> State<C> {
                 }
             }
         }
+        // 4. Cache recency & byte accounting invariants.
+        if let Some(cache) = self.cache.as_deref() {
+            cache.assert_invariants();
+        }
     }
 
     fn remember(&mut self, group: &WireGroup<C>) {
@@ -331,9 +363,12 @@ impl<C> State<C> {
         }
         let request = &group.request;
         if group.invalidates {
-            let resp_headers = match reply {
-                Reply::Response { headers, .. } => headers.as_slice(),
-                _ => &[],
+            let resp_headers = if !group.invalidation_headers.is_empty() {
+                group.invalidation_headers.as_slice()
+            } else if let Reply::Response { headers, .. } = reply {
+                headers.as_slice()
+            } else {
+                &[]
             };
             if let Some(cache) = self.cache.as_mut() {
                 cache.invalidate_related(&request.url, resp_headers);
@@ -374,6 +409,7 @@ impl<C> State<C> {
             store_key,
             reply,
             *at,
+            group.wire_id,
             allow_non_2xx,
             ignore_age,
             allow_vary_star,
@@ -633,6 +669,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         remembered: true,
                                     },
                                     invalidates: false,
+                                    invalidation_headers: Vec::new(),
                                     from_cache: true,
                                 },
                             );
@@ -663,6 +700,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         remembered: true,
                                     },
                                     invalidates: false,
+                                    invalidation_headers: Vec::new(),
                                     from_cache: true,
                                 },
                             );
@@ -700,6 +738,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         caller_conditional: false,
                                         phase: GroupPhase::InFlight,
                                         invalidates: false,
+                                        invalidation_headers: Vec::new(),
                                         from_cache: false,
                                     },
                                 );
@@ -769,6 +808,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                         caller_conditional,
                         phase: GroupPhase::InFlight,
                         invalidates: false,
+                        invalidation_headers: Vec::new(),
                         from_cache: false,
                     },
                 );

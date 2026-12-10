@@ -222,20 +222,8 @@ fn validate_row(row: &ExlsRow, allow_cleartext_http: bool) -> Result<(), String>
     if row.method != "GET" && row.method != "POST" {
         return Err(format!("exls.method: unsupported method {:?}", row.method));
     }
-    let https = row.url.starts_with("https://");
-    let loopback_http = row.url.starts_with("http://127.0.0.1")
-        || row.url.starts_with("http://localhost")
-        || row.url.starts_with("http://[::1]");
-    let any_http = row.url.starts_with("http://");
-    if !(https || loopback_http || (allow_cleartext_http && any_http)) {
-        return Err(format!("exls.url: refused scheme in {:?}", row.url));
-    }
-    if row
-        .url
-        .bytes()
-        .any(|b| b < 0x21 || b == 0x7F || b == b'\r' || b == b'\n')
-    {
-        return Err("exls.url: control or whitespace byte refused".into());
+    if !is_allowed_url(&row.url, allow_cleartext_http) {
+        return Err(format!("exls.url: refused url {:?}", row.url));
     }
     if row.headers.len() > EXLS_MAX_HEADERS {
         return Err(format!(
@@ -268,6 +256,79 @@ fn validate_row(row: &ExlsRow, allow_cleartext_http: bool) -> Result<(), String>
         ));
     }
     Ok(())
+}
+
+/// Validate an absolute HTTP/HTTPS URL against the `EXLS` admission policy (`LLP 1240.002` D3).
+/// Parses the authority cleanly instead of prefix-matching so non-loopback hosts like
+/// `http://127.0.0.1.evil.example/` or `http://localhost@evil.example/` are refused.
+pub(crate) fn is_allowed_url(url: &str, allow_cleartext_http: bool) -> bool {
+    if url.is_empty()
+        || url
+            .bytes()
+            .any(|b| b < 0x21 || b == 0x7F || b == b'\\' || b == b'\r' || b == b'\n')
+    {
+        return false;
+    }
+    let Some((scheme_raw, after_scheme)) = url.split_once("://") else {
+        return false;
+    };
+    let is_https = scheme_raw.eq_ignore_ascii_case("https");
+    let is_http = scheme_raw.eq_ignore_ascii_case("http");
+    if !(is_https || is_http) {
+        return false;
+    }
+    let auth_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..auth_end];
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((ipv6, after_bracket)) = rest.split_once(']') else {
+            return false;
+        };
+        if ipv6.is_empty() {
+            return false;
+        }
+        if let Some(port) = after_bracket.strip_prefix(':') {
+            if !is_valid_port(port) {
+                return false;
+            }
+        } else if !after_bracket.is_empty() {
+            return false;
+        }
+        ipv6
+    } else {
+        if authority.contains('[') || authority.contains(']') {
+            return false;
+        }
+        let (h, port_opt) = match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        if h.is_empty() {
+            return false;
+        }
+        if let Some(port) = port_opt {
+            if !is_valid_port(port) {
+                return false;
+            }
+        }
+        h
+    };
+    if is_https {
+        return true;
+    }
+    if allow_cleartext_http {
+        return true;
+    }
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    matches!(normalized.as_str(), "localhost" | "127.0.0.1" | "::1")
+}
+
+fn is_valid_port(port: &str) -> bool {
+    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
 }
 
 fn is_forbidden_header(name: &str) -> bool {
@@ -513,5 +574,89 @@ mod tests {
             }],
         };
         assert!(encode(&crlf).unwrap_err().contains("exls.header-value"));
+    }
+
+    #[test]
+    fn exls_url_admission_parses_authority_and_refuses_loopback_prefix_bypasses() {
+        let allowed_strict = [
+            "https://api.example/items",
+            "HTTPS://API.EXAMPLE:443/items",
+            "http://127.0.0.1/a",
+            "http://127.0.0.1:8080/a",
+            "http://localhost/a",
+            "http://LOCALHOST:3000/a",
+            "http://localhost./a",
+            "http://[::1]/a",
+            "http://[::1]:8080/a",
+            "http://127.0.0.1?q=1",
+        ];
+        for url in allowed_strict {
+            assert!(
+                is_allowed_url(url, false),
+                "expected strict EXLS admission for {url}"
+            );
+            let encoded = encode(&ExlsManifest {
+                flags: 0,
+                plan_sha256_prefix: [0; 8],
+                pre_url_rows: vec![ExlsRow {
+                    method: "GET".into(),
+                    url: url.into(),
+                    headers: vec![],
+                    body: vec![],
+                }],
+            })
+            .expect("encode allowed URL");
+            assert!(
+                decode(&encoded, None, false).is_ok(),
+                "decode should admit {url}"
+            );
+        }
+
+        // Adversarial loopback prefix bypasses and non-loopback HTTP must be refused when
+        // allow_cleartext_http == false.
+        let refused_strict = [
+            "http://127.0.0.1.evil.example/a",
+            "http://localhost.evil.example/a",
+            "http://localhost@evil.example/a",
+            "http://127.0.0.1@evil.example/a",
+            "http://[::1].evil.example/a",
+            "http://[::1]@evil.example/a",
+            "http://localhost:8080@evil.example/a",
+            "http://127.0.0.1\\@evil.example/a",
+            "http://api.example/a",
+            "http://203.0.113.10:8080/a",
+            "http://[::1]:99999/a",
+            "http://localhost:abc/a",
+            "http:///a",
+            "https://user:pass@api.example/a",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://api.example/a b",
+        ];
+        for url in refused_strict {
+            assert!(
+                !is_allowed_url(url, false),
+                "expected strict EXLS refusal for {url}"
+            );
+        }
+
+        // With allow_cleartext_http == true, well-formed non-loopback HTTP is admitted,
+        // while malformed authorities, userinfo, backslashes, and non-HTTP schemes stay refused.
+        assert!(is_allowed_url("http://api.example/a", true));
+        assert!(is_allowed_url("http://127.0.0.1.evil.example/a", true));
+        for always_refused in [
+            "http://localhost@evil.example/a",
+            "http://127.0.0.1\\@evil.example/a",
+            "http://[::1].evil.example/a",
+            "http://[::1]:99999/a",
+            "http:///a",
+            "https://user@api.example/a",
+            "ftp://api.example/a",
+        ] {
+            assert!(
+                !is_allowed_url(always_refused, true),
+                "expected unconditional EXLS refusal for {always_refused}"
+            );
+        }
     }
 }
