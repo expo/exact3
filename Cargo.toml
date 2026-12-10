@@ -227,14 +227,14 @@ license = "MIT"
 #   ibex-value = { path = "../ibex3/crates/ibex-value" }
 #   ibex-vm = { path = "../ibex3/crates/ibex-vm" }
 [workspace.dependencies]
-ibex-bc = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
-ibex-compile = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
-ibex-heap = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
-ibex-seam = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
-ibex-standalone = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb", default-features = false }
-ibex-ts = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
-ibex-value = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
-ibex-vm = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
+ibex-bc = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
+ibex-compile = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
+ibex-heap = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
+ibex-seam = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
+ibex-standalone = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115", default-features = false }
+ibex-ts = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
+ibex-value = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
+ibex-vm = { git = "https://github.com/expo/ibex3", rev = "241c865fa75a0682aacd64a9d6af2128e2bfa115" }
 oxc_allocator = "=0.158.0"
 oxc_ast = "=0.158.0"
 oxc_ast_visit = "=0.158.0"

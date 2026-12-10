@@ -717,8 +717,7 @@ fn compiled_data_enablers(package: &str, crate_: &Package, target: &str) -> BTre
 }
 
 /// Each product and the targets it ships on.
-const PRODUCTS: [(&str, &[&str]); 4] = [
-    ("exact-runner", &[HOST, IOS, ANDROID]),
+const PRODUCTS: [(&str, &[&str]); 3] = [
     ("exact-core-engine", &[HOST, IOS, ANDROID]),
     ("exact-apple-session", &[IOS]),
     ("exact-android-session", &[ANDROID]),
@@ -726,7 +725,7 @@ const PRODUCTS: [(&str, &[&str]); 4] = [
 const CARRIER: &str = "exact-js-ibex";
 const CARRIER_TARGETS: [&str; 3] = [HOST, IOS, ANDROID];
 /// The product whose default build is the baseline of ICU data.
-const RUNNER: &str = "exact-runner";
+const BASELINE: &str = "exact-core-engine";
 /// What no default product build links (LLP 1208 Bar 7).
 const NOT_IN_PRODUCTS: [&str; 5] = [
     "exact-js-ibex",
@@ -770,9 +769,7 @@ fn selections() -> Vec<Selection> {
     for (product, targets) in PRODUCTS {
         for target in targets {
             out.push(selection(product, &[], target));
-            if product != RUNNER {
-                out.push(selection(product, &["ibex-carrier"], target));
-            }
+            out.push(selection(product, &["ibex-carrier"], target));
         }
     }
     for target in CARRIER_TARGETS {
@@ -869,9 +866,6 @@ fn pay_for_use_violations(g: &Graphs) -> Vec<String> {
             let default = g.of(product, &[], target);
             let what = format!("default {product} on {target}");
             forbid(&mut errors, &what, default, &NOT_IN_PRODUCTS);
-            if product == RUNNER {
-                continue;
-            }
             let with = g.of(product, &["ibex-carrier"], target);
             let what = format!("{product} with ibex-carrier on {target}");
             forbid(&mut errors, &what, with, &NOT_IN_CARRIER);
@@ -892,16 +886,22 @@ fn pay_for_use_violations(g: &Graphs) -> Vec<String> {
         let carrier = g.of(CARRIER, &[], target);
         let what = format!("default exact-js-ibex on {target}");
         forbid(&mut errors, &what, carrier, &NOT_IN_CARRIER);
-        let runner = g.of(RUNNER, &[], target);
-        icu_data_beyond(&mut errors, &what, carrier, "default exact-runner", runner);
-        if icu_data(runner).next().is_none() {
+        let baseline = g.of(BASELINE, &[], target);
+        icu_data_beyond(
+            &mut errors,
+            &what,
+            carrier,
+            "default exact-core-engine",
+            baseline,
+        );
+        if icu_data(baseline).next().is_none() {
             errors.push(format!(
-                "control: default exact-runner on {target} links no ICU data"
+                "control: default exact-core-engine on {target} links no ICU data"
             ));
         }
-        if !icu_data(runner).any(|(_, compiled)| compiled) {
+        if !icu_data(baseline).any(|(_, compiled)| compiled) {
             errors.push(format!(
-                "control: default exact-runner on {target} links no compiled_data"
+                "control: default exact-core-engine on {target} links no compiled_data"
             ));
         }
     }
@@ -996,9 +996,9 @@ fn refused(errors: &[String], wanted: &[&str]) {
 }
 
 #[test]
-fn seeded_runner_edge_to_the_carrier_is_refused() {
+fn seeded_product_edge_to_the_carrier_is_refused() {
     let errors = seeded(|g| {
-        let at = selection("exact-runner", &[], IOS);
+        let at = selection(BASELINE, &[], IOS);
         link(
             g,
             at,
@@ -1008,8 +1008,8 @@ fn seeded_runner_edge_to_the_carrier_is_refused() {
     refused(
         &errors,
         &[
-            "default exact-runner on aarch64-apple-ios links exact-js-ibex",
-            "default exact-runner on aarch64-apple-ios links ibex-vm",
+            "default exact-core-engine on aarch64-apple-ios links exact-js-ibex",
+            "default exact-core-engine on aarch64-apple-ios links ibex-vm",
         ],
     );
 }
@@ -1085,8 +1085,8 @@ fn seeded_indirect_carrier_only_icu_data_is_refused() {
     refused(
         &errors,
         &[
-            "default exact-js-ibex on host-tuple links icu_calendar v2.0.0, which default exact-runner does not",
-            "default exact-js-ibex on host-tuple links icu_calendar_data v2.0.0, which default exact-runner does not",
+            "default exact-js-ibex on host-tuple links icu_calendar v2.0.0, which default exact-core-engine does not",
+            "default exact-js-ibex on host-tuple links icu_calendar_data v2.0.0, which default exact-core-engine does not",
             "exact-android-session with ibex-carrier on aarch64-linux-android links icu_calendar_data v2.0.0, which default exact-android-session does not",
         ],
     );
@@ -1103,15 +1103,15 @@ fn seeded_indirect_carrier_only_icu_data_is_refused() {
 #[test]
 fn seeded_compiled_data_on_a_shared_icu_crate_is_refused() {
     let errors = seeded(|g| {
-        let runner = g.of(RUNNER, &[], HOST);
-        let (package, _) = icu_data(runner)
+        let baseline = g.of(BASELINE, &[], HOST);
+        let (package, _) = icu_data(baseline)
             .find(|(_, compiled)| !compiled)
-            .expect("a data crate the runner links");
+            .expect("a data crate the baseline links");
         let package = package.clone();
         let at = selection(CARRIER, &[], HOST);
         link(g, at, &[(&shown(&package), &["compiled_data"])]);
-        // The same package without the feature in the runner's build.
-        let at = selection(RUNNER, &[], HOST);
+        // The same package without the feature in the baseline's build.
+        let at = selection(BASELINE, &[], HOST);
         g.builds
             .get_mut(&at)
             .unwrap()
@@ -1121,19 +1121,19 @@ fn seeded_compiled_data_on_a_shared_icu_crate_is_refused() {
     assert!(
         errors.iter().any(|e| e
             .starts_with("default exact-js-ibex on host-tuple enables compiled_data on ")
-            && e.ends_with(", which default exact-runner does not")),
+            && e.ends_with(", which default exact-core-engine does not")),
         "{errors:?}"
     );
 }
 
-/// A second version of a data crate the runner already links: the carrier
-/// would link both copies of its data, though the name is the runner's.
+/// A second version of a data crate the baseline already links: the carrier
+/// would link both copies of its data, though the name is the baseline's.
 #[test]
 fn seeded_second_version_of_a_data_crate_is_refused() {
     let data = "icu_properties_data";
-    let runner = real_graphs().of(RUNNER, &[], HOST);
-    let linked: Vec<_> = runner.links.keys().filter(|(n, _)| n == data).collect();
-    assert_eq!(linked.len(), 1, "the runner links one {data}: {linked:?}");
+    let baseline = real_graphs().of(BASELINE, &[], HOST);
+    let linked: Vec<_> = baseline.links.keys().filter(|(n, _)| n == data).collect();
+    assert_eq!(linked.len(), 1, "the baseline links one {data}: {linked:?}");
     assert_ne!(linked[0].1, "1.5.0");
     let second = format!("{data} v1.5.0");
     let errors = seeded(|g| {
@@ -1144,7 +1144,7 @@ fn seeded_second_version_of_a_data_crate_is_refused() {
     refused(
         &errors,
         &[
-            &format!("default exact-js-ibex on host-tuple links {second}, which default exact-runner does not"),
+            &format!("default exact-js-ibex on host-tuple links {second}, which default exact-core-engine does not"),
             &format!("exact-android-session with ibex-carrier on aarch64-linux-android links {second}, which default exact-android-session does not"),
         ],
     );
@@ -1153,14 +1153,14 @@ fn seeded_second_version_of_a_data_crate_is_refused() {
 #[test]
 fn seeded_graph_with_no_compiled_data_fails_its_control() {
     let errors = seeded(|g| {
-        let runner = g.builds.get_mut(&selection(RUNNER, &[], HOST)).unwrap();
-        for features in runner.links.values_mut() {
+        let baseline = g.builds.get_mut(&selection(BASELINE, &[], HOST)).unwrap();
+        for features in baseline.links.values_mut() {
             features.remove("compiled_data");
         }
     });
     refused(
         &errors,
-        &["control: default exact-runner on host-tuple links no compiled_data"],
+        &["control: default exact-core-engine on host-tuple links no compiled_data"],
     );
 }
 
