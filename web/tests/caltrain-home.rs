@@ -75,9 +75,9 @@ fn map_commands(runner: &mut Home, width: f64, height: f64, scale: f64) -> Value
         .unwrap();
     let mut commands = Vec::new();
     for bytes in ctx.take_lists() {
-        commands.extend(list::records(&bytes).unwrap().iter().map(|record| {
-            json!({"op":record.op.name(),"args":record.operands().collect::<Vec<_>>()})
-        }));
+        commands.extend(list::records(&bytes).unwrap().iter().map(
+            |record| json!({"op":record.op.name(),"args":record.operands().collect::<Vec<_>>()}),
+        ));
     }
     assert!(!commands.is_empty(), "headless runner draws the line map");
     json!(commands)

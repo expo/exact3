@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 use exact_core_engine::{Capability, CoreEngine, DevStyleSnapshot, HostInputs};
-use exact_data_seam::{Answer, DataError, DataSource, FailureKind, Outcome, Request, Response, Store};
+use exact_data_seam::{
+    Answer, DataError, DataSource, FailureKind, Outcome, Request, Response, Store,
+};
 use exact_engine_api::{
     CallFailure, CallFailureKind, Calls, Engine, Measurement, Metrics, Reply, StyledPlatform,
     Ticket, Verdict, Viewport,
@@ -56,7 +58,11 @@ pub fn from_plan(plan: Plan, session: u64) -> Result<CoreEngine, String> {
     from_plan_viewport(plan, session, DEFAULT_VIEWPORT)
 }
 
-pub fn from_plan_viewport(plan: Plan, session: u64, viewport: Viewport) -> Result<CoreEngine, String> {
+pub fn from_plan_viewport(
+    plan: Plan,
+    session: u64,
+    viewport: Viewport,
+) -> Result<CoreEngine, String> {
     let column = exact_kernel::style::metrics::column();
     let mut links = exact_core_link::dynamic(column);
     links.property_mask = (links.property_mask & !exact_core_plan::TABS)
@@ -580,18 +586,23 @@ impl<D: DataSource> TestRunner<D> {
     pub fn dispatch(&mut self, view: ViewId, event: TestEvent) -> Result<(), String> {
         let node = self.snapshot.map_back(view);
         let result = match event {
-            TestEvent::Press => self.engine.dispatch_node_event(node, EventKind::Press, None),
-            TestEvent::Submit => self.engine.dispatch_node_event(node, EventKind::Submit, None),
-            TestEvent::Focus => self.engine.dispatch_node_event(node, EventKind::Focus, None),
+            TestEvent::Press => self
+                .engine
+                .dispatch_node_event(node, EventKind::Press, None),
+            TestEvent::Submit => self
+                .engine
+                .dispatch_node_event(node, EventKind::Submit, None),
+            TestEvent::Focus => self
+                .engine
+                .dispatch_node_event(node, EventKind::Focus, None),
             TestEvent::Blur => self.engine.dispatch_node_event(node, EventKind::Blur, None),
             TestEvent::Reachstart => {
                 self.engine
                     .dispatch_node_event(node, EventKind::Reachstart, None)
             }
-            TestEvent::Reachend => {
-                self.engine
-                    .dispatch_node_event(node, EventKind::Reachend, None)
-            }
+            TestEvent::Reachend => self
+                .engine
+                .dispatch_node_event(node, EventKind::Reachend, None),
             TestEvent::Input(v) => match self.control_payload(view, v) {
                 Ok(val) => self
                     .engine
@@ -604,21 +615,18 @@ impl<D: DataSource> TestRunner<D> {
                     .dispatch_node_event(node, EventKind::Change, Some(val)),
                 Err(e) => Err(e),
             },
-            TestEvent::Hover(over) => self.engine.dispatch_node_event(
-                node,
-                EventKind::Hover,
-                Some(Value::Bool(over)),
-            ),
-            TestEvent::Key(k) => self.engine.dispatch_node_event(
-                node,
-                EventKind::Key,
-                Some(Value::str(&k.key)),
-            ),
-            TestEvent::Keyup(k) => self.engine.dispatch_node_event(
-                node,
-                EventKind::Keyup,
-                Some(Value::str(&k.key)),
-            ),
+            TestEvent::Hover(over) => {
+                self.engine
+                    .dispatch_node_event(node, EventKind::Hover, Some(Value::Bool(over)))
+            }
+            TestEvent::Key(k) => {
+                self.engine
+                    .dispatch_node_event(node, EventKind::Key, Some(Value::str(&k.key)))
+            }
+            TestEvent::Keyup(k) => {
+                self.engine
+                    .dispatch_node_event(node, EventKind::Keyup, Some(Value::str(&k.key)))
+            }
             TestEvent::Keycapture(k) => self.engine.dispatch_node_event(
                 node,
                 EventKind::Keycapture,
@@ -641,15 +649,16 @@ impl<D: DataSource> TestRunner<D> {
                     Value::Number(s.client_width),
                     Value::Number(s.client_height),
                 ];
-                let count = self.handler_extra_arity(view, EventKind::Scroll).min(extra.len());
+                let count = self
+                    .handler_extra_arity(view, EventKind::Scroll)
+                    .min(extra.len());
                 self.engine
                     .dispatch_node_event_args(node, EventKind::Scroll, &extra[..count])
             }
-            TestEvent::Navigate(url) => self.engine.dispatch_node_event(
-                node,
-                EventKind::Navigate,
-                Some(Value::str(&url)),
-            ),
+            TestEvent::Navigate(url) => {
+                self.engine
+                    .dispatch_node_event(node, EventKind::Navigate, Some(Value::str(&url)))
+            }
             TestEvent::Heightrelease(h, v) => self.engine.dispatch_node_event_args(
                 node,
                 EventKind::Heightrelease,

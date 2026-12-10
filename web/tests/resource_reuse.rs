@@ -13,7 +13,13 @@ mod differential;
 const SOURCE: &str = include_str!("../../apps/web-fixture/requests/reuse.contract");
 
 fn boot() -> Runner<()> {
-    Runner::boot(contract::compile(SOURCE).unwrap(), (), Viewport::default(), "/").unwrap()
+    Runner::boot(
+        contract::compile(SOURCE).unwrap(),
+        (),
+        Viewport::default(),
+        "/",
+    )
+    .unwrap()
 }
 
 fn dispatch(runner: &mut Runner<()>, id: &str, event: Event) {

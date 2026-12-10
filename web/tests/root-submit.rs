@@ -43,7 +43,9 @@ fn submit_uses_a_native_form_and_keeps_input_delivery() {
         None,
         Some(core_engine::TestEvent::Input("invalid".into())),
         Some(core_engine::TestEvent::Submit),
-        Some(core_engine::TestEvent::Input("valid@example.invalid".into())),
+        Some(core_engine::TestEvent::Input(
+            "valid@example.invalid".into(),
+        )),
         Some(core_engine::TestEvent::Submit),
         Some(core_engine::TestEvent::Submit),
     ] {

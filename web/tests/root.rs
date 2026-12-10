@@ -57,7 +57,9 @@ fn root_style_choices() {
         states.push(styles);
         let key = runner.kernel().find_by_test_id("next")[0];
         let view = runner.kernel().node_by_key(key).unwrap().id;
-        runner.dispatch(view, core_engine::TestEvent::Press).unwrap();
+        runner
+            .dispatch(view, core_engine::TestEvent::Press)
+            .unwrap();
     }
     println!("STYLE_STATES={}", serde_json::to_string(&states).unwrap());
     if let Ok(path) = std::env::var("EXACT_ROOT_STYLES") {
@@ -155,7 +157,9 @@ fn root_document_head_cases() {
         if press {
             let key = runner.kernel().find_by_test_id("change")[0];
             let view = runner.kernel().node_by_key(key).unwrap().id;
-            runner.dispatch(view, core_engine::TestEvent::Press).unwrap();
+            runner
+                .dispatch(view, core_engine::TestEvent::Press)
+                .unwrap();
         } else {
             runner.host_go(url).unwrap();
         }
