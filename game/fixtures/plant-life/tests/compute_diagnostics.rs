@@ -6,12 +6,17 @@
 mod support;
 
 use exact_game_bake::{
-    bake_spec, verify_bundle, BakeSpec, ComputeShaderDecl, ProbeStep, RendererKind, TargetKind,
+    bake_spec, verify_bundle, BakeSpec, ComputeShaderDecl, ProbeStep, RenderShaderDecl,
+    RendererKind, TargetKind,
 };
 use exact_game_host::ViewFacts;
 use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle_for};
 use exact_game_plant_life::diagnostics::{
     decode_histogram, histogram_frame, histogram_selection, HISTOGRAM_BINS, HISTOGRAM_SHADER,
+};
+use exact_game_plant_life::indirect_ambient::{
+    ambient_cull_selection, ambient_mote_selection, ambient_mote_vertex_layout, AMBIENT_MOTE_WGSL,
+    CULL_AMBIENT_WGSL,
 };
 use exact_game_plant_life::{Args, Command as PlantCommand, SEED};
 use exact_game_render_core::ShaderKeys;
@@ -45,14 +50,30 @@ fn opt_in_spec() -> BakeSpec {
         period_ns: 16_666_667,
         probes: PROBES,
         compute_shaders: Some(|_| {
-            let sel = histogram_selection();
-            vec![ComputeShaderDecl {
-                name: sel.name,
-                words: sel.words,
-                wgsl: HISTOGRAM_SHADER.into(),
+            let hist = histogram_selection();
+            let cull = ambient_cull_selection();
+            vec![
+                ComputeShaderDecl {
+                    name: hist.name,
+                    words: hist.words,
+                    wgsl: HISTOGRAM_SHADER.into(),
+                },
+                ComputeShaderDecl {
+                    name: cull.name,
+                    words: cull.words,
+                    wgsl: CULL_AMBIENT_WGSL.into(),
+                },
+            ]
+        }),
+        render_shaders: Some(|_| {
+            let mote = ambient_mote_selection();
+            vec![RenderShaderDecl {
+                name: mote.name,
+                words: mote.words,
+                wgsl: AMBIENT_MOTE_WGSL.into(),
+                layouts: vec![vec![ambient_mote_vertex_layout()]],
             }]
         }),
-        render_shaders: None,
     }
 }
 

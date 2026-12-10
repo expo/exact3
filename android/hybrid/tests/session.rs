@@ -366,6 +366,7 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
                 "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nrustflags='-C link-arg=-Wl,--gc-sections'\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
             );
             let out = Command::new("/bin/sh")
+                .env_remove("RUSTFLAGS")
                 .arg("-c")
                 .arg(&leak_probe)
                 .output()
@@ -393,6 +394,7 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
                 "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nrustflags='-C link-arg=-Wl,--gc-sections'\nrun_locked_cdylib_build() {{ :; }}\n{unisolated}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
             );
             let seeded_out = Command::new("/bin/sh")
+                .env_remove("RUSTFLAGS")
                 .arg("-c")
                 .arg(&seeded)
                 .output()

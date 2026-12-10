@@ -79,6 +79,17 @@ interface HttpBackend {
  * sockets reusable.
  */
 class PooledUrlConnectionBackend : HttpBackend {
+    init {
+        // Android's HttpURLConnection keep-alive pool defaults to 5 connections/host unless
+        // raised before first use; lift to 32 for API 29-30 fallback parity with HttpEngine.
+        try {
+            if (System.getProperty("http.maxConnections") == null) {
+                System.setProperty("http.maxConnections", "32")
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     private val pool: ExecutorService = ThreadPoolExecutor(
         32,
         32,

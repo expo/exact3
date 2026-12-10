@@ -24,6 +24,8 @@ pub mod garden;
 pub mod gardener;
 pub mod host;
 pub mod hud;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod indirect_ambient;
 pub mod look;
 mod paged;
 pub mod picture;

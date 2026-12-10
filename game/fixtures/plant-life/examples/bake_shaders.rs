@@ -145,6 +145,33 @@ fn bake_assets(out: &std::path::Path) {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+fn ambient_compute_decls(
+    _caps: exact_gpu_device::Capabilities,
+) -> Vec<exact_game_bake::ComputeShaderDecl> {
+    let sel = exact_game_plant_life::indirect_ambient::ambient_cull_selection();
+    vec![exact_game_bake::ComputeShaderDecl {
+        name: sel.name,
+        words: sel.words,
+        wgsl: exact_game_plant_life::indirect_ambient::CULL_AMBIENT_WGSL.into(),
+    }]
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn ambient_render_decls(
+    _caps: exact_gpu_device::Capabilities,
+) -> Vec<exact_game_bake::RenderShaderDecl> {
+    let sel = exact_game_plant_life::indirect_ambient::ambient_mote_selection();
+    vec![exact_game_bake::RenderShaderDecl {
+        name: sel.name,
+        words: sel.words,
+        wgsl: exact_game_plant_life::indirect_ambient::AMBIENT_MOTE_WGSL.into(),
+        layouts: vec![vec![
+            exact_game_plant_life::indirect_ambient::ambient_mote_vertex_layout(),
+        ]],
+    }]
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn bake_contract(
     target_name: &str,
     out: &std::path::Path,
@@ -187,7 +214,8 @@ fn bake_contract(
         frames: 8,
         period_ns: 16_666_667,
         probes: CONTRACT_PROBES,
-        render_shaders: None,
+        compute_shaders: Some(ambient_compute_decls),
+        render_shaders: Some(ambient_render_decls),
     };
     let report = exact_game_bake::bake_asset_spec(&spec, target).unwrap_or_else(|e| {
         eprintln!("plant-life shader bake failed: {e}");
@@ -262,7 +290,8 @@ fn verify_contract(
         frames: 8,
         period_ns: 16_666_667,
         probes: CONTRACT_PROBES,
-        render_shaders: None,
+        compute_shaders: Some(ambient_compute_decls),
+        render_shaders: Some(ambient_render_decls),
     };
     let report = exact_game_bake::verify_asset_bundle(&spec, &bytes, target).unwrap_or_else(|e| {
         eprintln!("verify shader bundle {} failed: {e}", path.display());

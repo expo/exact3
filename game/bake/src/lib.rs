@@ -142,6 +142,7 @@ pub struct AssetBakeSpec<'a> {
     pub frames: u64,
     pub period_ns: u64,
     pub probes: &'static [ProbeStep],
+    pub compute_shaders: Option<fn(Capabilities) -> Vec<ComputeShaderDecl>>,
     pub render_shaders: Option<fn(Capabilities) -> Vec<RenderShaderDecl>>,
 }
 
@@ -361,7 +362,7 @@ pub fn expected_table_with_assets(
         spec.name,
         spec.renderer,
         spec.producers,
-        None,
+        spec.compute_shaders,
         spec.render_shaders,
         target,
     )
@@ -641,9 +642,9 @@ pub fn capture_shaders(spec: &BakeSpec, target: TargetKind) -> Result<CapturedSh
             frames: spec.frames,
             period_ns: spec.period_ns,
             probes: spec.probes,
+            compute_shaders: spec.compute_shaders,
             render_shaders: spec.render_shaders,
         },
-        spec.compute_shaders,
         target,
     )
 }
@@ -654,12 +655,11 @@ pub fn capture_shaders_with_assets(
     spec: &AssetBakeSpec<'_>,
     target: TargetKind,
 ) -> Result<CapturedShaders, String> {
-    capture_shaders_inner(spec, None, target)
+    capture_shaders_inner(spec, target)
 }
 
 fn capture_shaders_inner(
     spec: &AssetBakeSpec<'_>,
-    compute_shaders: Option<fn(Capabilities) -> Vec<ComputeShaderDecl>>,
     target: TargetKind,
 ) -> Result<CapturedShaders, String> {
     if spec.frames == 0 {
@@ -678,7 +678,7 @@ fn capture_shaders_inner(
         spec.name,
         spec.renderer,
         spec.producers,
-        compute_shaders,
+        spec.compute_shaders,
         spec.render_shaders,
         target,
     )?;
@@ -729,7 +729,7 @@ fn capture_shaders_inner(
             .map_err(|e| format!("{}: capture frame {index} failed: {}", spec.name, e.why.0))?;
         acc.scan_frame(spec.name, &frame)?;
     }
-    if let Some(compute_fn) = compute_shaders {
+    if let Some(compute_fn) = spec.compute_shaders {
         let decls = compute_fn(target.capabilities());
         acc.add_declared_compute(spec.name, &decls)?;
     }

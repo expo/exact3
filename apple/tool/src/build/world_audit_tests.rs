@@ -248,7 +248,7 @@ fn rustflags_merge_filenames_targets_and_renderer_policies_hold() {
     assert_eq!(bake_target_name("aarch64-apple-darwin").unwrap(), "macos");
     assert!(bake_target_name("x86_64-unknown-linux-gnu").is_err());
 
-    // Live in-tree policies: Plant Life -> Baked, ChronoBounce -> None.
+    // Live in-tree policies: Plant Life -> Baked, ChronoBounce -> Baked.
     let root = repo_root();
     assert_eq!(
         resolve_renderer_policy(
@@ -260,6 +260,18 @@ fn rustflags_merge_filenames_targets_and_renderer_policies_hold() {
     );
     assert_eq!(
         resolve_renderer_policy(&root.join("game/fixtures/chronobounce"), "chronobounce").unwrap(),
+        WorldRendererPolicy::Baked
+    );
+
+    // Explicit renderer = "none" without renderer dependencies resolves to WorldRendererPolicy::None.
+    let none_tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        none_tmp.path().join("Cargo.toml"),
+        "[package]\nname = \"shaderless-world\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[package.metadata.exact.world]\nrenderer = \"none\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_renderer_policy(none_tmp.path(), "shaderless-world").unwrap(),
         WorldRendererPolicy::None
     );
 

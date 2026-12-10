@@ -100,7 +100,10 @@ component ProductCard(card: Card, testId: string, open: action(string)) {
         card.image, width="100%", aspect-ratio="3 / 4", object-fit="cover", border-radius=8,
         background-color="#F4F1EC", alt=""
       )
-      text(card.title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
+      text(
+        card.title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden",
+        text-wrap="balance"
+      )
       Price(price=card.price, compare=card.compare, size=15)
     }
   }
@@ -113,7 +116,10 @@ component MiniCard(card: Card, testId: string, open: action(string)) {
         card.image, width=140, height=187, object-fit="cover", border-radius=8,
         background-color="#F4F1EC", alt=""
       )
-      text(card.title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden")
+      text(
+        card.title, font-size=14, line-height="18px", line-clamp=2, overflow="hidden",
+        text-wrap="balance"
+      )
       Price(price=card.price, compare=card.compare, size=14)
     }
   }
@@ -130,7 +136,7 @@ component ErrorState(retry: action()) {
           Icon(name="alert", size=48, stroke=1.25)
         }
       }
-      text("Couldn’t load products", font-size=17, font-weight=700)
+      text("Couldn’t load products", font-size=17, font-weight=700, text-wrap="balance")
       text(
         "Check your connection and try again.", font-size=15, line-height="22px", color="#6E6A63"
       )

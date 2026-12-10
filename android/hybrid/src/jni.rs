@@ -449,7 +449,23 @@ pub unsafe extern "C" fn Java_exact_android_Native_createWithKept(
         bottom: inset_bottom,
         left: inset_left,
     };
-    match Session::boot_with_kept(&plan, 1, viewport, insets, measure, kept.as_deref()) {
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    let booted = {
+        let vm = measure.vm;
+        Session::boot_tier2_jni_with_kept(
+            &plan,
+            1,
+            viewport,
+            insets,
+            measure,
+            kept.as_deref(),
+            vm,
+            env,
+        )
+    };
+    #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]
+    let booted = Session::boot_with_kept(&plan, 1, viewport, insets, measure, kept.as_deref());
+    match booted {
         Ok(session) => Box::into_raw(Box::new(session)) as JLong,
         Err(refusal) => {
             throw_refusal(env, &format!("the session refused the plan: {refusal}"));

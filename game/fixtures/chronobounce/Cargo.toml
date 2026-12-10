@@ -3,20 +3,42 @@ name = "chronobounce"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "ChronoBounce: pure deterministic ricochet chime puzzle world crate (LLP 1221.000 D2.2)"
+description = "ChronoBounce: deterministic ricochet chime puzzle with baked exact-gpu-painter Slice 2 vector graphics, frosted blur, and OS-shaped EXGL glyphs (LLP 1221.000 D2.2, LLP 1244)"
 publish = false
+
+[package.metadata.exact.world]
+renderer = "baked"
+capabilities = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_baked_shaders)'] }
 
 [dependencies]
 exact-game-core.workspace = true
 exact-game-foresight.workspace = true
+exact-game-2d.workspace = true
+exact-game-render-core.workspace = true
+exact-game-host.workspace = true
+exact-game-hosted.workspace = true
+exact-game-os-text.workspace = true
+exact-game-session.workspace = true
+exact-gpu-device.workspace = true
+exact-gpu-painter.workspace = true
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+exact-apple-world.workspace = true
 
 [dev-dependencies]
 exact-game-audio.workspace = true
+exact-game-bake.workspace = true
 exact-game-durable.workspace = true
+exact-gpu-bake = { path = "../../../gpu/bake" }
+exact-gpu-manifest.workspace = true
+exact-gpu-wgpu.workspace = true
+pollster.workspace = true
 
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-exact-apple-world = { path = "../../../apple/world" }
-exact-game-host = { path = "../../host" }
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-gpu-metal = { path = "../../../gpu/metal" }
 
-[package.metadata.exact.world]
-renderer = "none"
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+exact-gpu-vulkan = { path = "../../../gpu/vulkan" }
