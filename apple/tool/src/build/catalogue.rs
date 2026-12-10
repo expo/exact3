@@ -553,9 +553,9 @@ fn run_recipe_output(
     Ok(output)
 }
 
-/// The configuration files Cargo reports it discovered, from its `cargo::util::context` debug
-/// log. Each resident recipe names its release configuration on the command line, so a log
-/// without that record is one this reader no longer understands.
+/// The configuration files Cargo reports it discovered, from its `cargo::context` (Cargo 1.100+)
+/// or legacy `cargo::util::context` debug log. Each resident recipe names its release configuration
+/// on the command line, so a log without that record is one this reader no longer understands.
 pub(super) fn cargo_configuration(log: &str) -> Result<Vec<PathBuf>> {
     let mut discovered = Vec::new();
     let mut command_line = false;
@@ -645,7 +645,7 @@ pub(super) fn compile_resident_with(
     }
     args.insert(cargo_options_end(&args), "--message-format=json".into());
     let mut cargo = archive_command(&mut args, wrapper, key)?;
-    cargo.env("CARGO_LOG", "cargo::util::context=debug");
+    cargo.env("CARGO_LOG", CARGO_CONFIG_LOG);
     if let Some(home) = cargo_home {
         cargo.env("CARGO_HOME", home);
     }
@@ -661,6 +661,7 @@ pub(super) fn compile_resident_with(
 }
 
 const VERIFIED_INPUTS: &str = "verified";
+pub(super) const CARGO_CONFIG_LOG: &str = "cargo::util::context=debug,cargo::context=debug";
 
 /// The intermediates keyed `key`, held from the removal of their mark until this build is
 /// verified or dropped. The lock sits in the checkout's archive directory, so a build from

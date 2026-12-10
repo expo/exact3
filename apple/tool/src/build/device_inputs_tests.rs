@@ -801,6 +801,19 @@ fn cargo_configuration_records_name_discovered_files() {
         catalogue::cargo_configuration(log).unwrap(),
         [PathBuf::from("/w/.cargo/config.toml")]
     );
+    let targets: Vec<_> = catalogue::CARGO_CONFIG_LOG.split(',').collect();
+    assert!(
+        targets.contains(&"cargo::context=debug")
+            && targets.contains(&"cargo::util::context=debug")
+    );
+    let cargo_1_100 = concat!(
+        "  0.1s DEBUG main:cli: cargo::context: load config from file path=\"/w/.cargo/config.toml\" why_load=FileDiscovery includes=true\n",
+        "  0.2s DEBUG main:configure_gctx: cargo::context: load config from file path=\"/w/toolchain/device/release.toml\" why_load=Cli includes=true\n",
+    );
+    assert_eq!(
+        catalogue::cargo_configuration(cargo_1_100).unwrap(),
+        [PathBuf::from("/w/.cargo/config.toml")]
+    );
     // A log without the recipe's own file is not one this reader understands.
     let discovered = log.lines().next().unwrap();
     let error = catalogue::cargo_configuration(discovered)
