@@ -487,13 +487,20 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             return Verdict::StaleGeneration;
         };
         let (mut reply, mut verdict) = (Some(reply), Verdict::StaleGeneration);
+        let mut kept_bytes: Option<Vec<u8>> = None;
         let held = committed.holding(opened, false, &mut || {
             if let Some(reply) = reply.take() {
                 verdict = engine.deliver(&capability.inner, reply);
+                if verdict == Verdict::Accepted {
+                    kept_bytes = engine.take_kept();
+                }
             }
         });
         match (held, reply) {
             (Ok(()), _) => {
+                if let (Some(bytes), Stage::Inside(_, key)) = (kept_bytes, &self.stage) {
+                    write_account_kept(&self.config.base, key, &bytes);
+                }
                 if let Some(resend) = &capability.resend {
                     resend.answered();
                 }
@@ -761,7 +768,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     fn inside(&mut self, started: Started<Engine>, key: String) -> Stage {
         let fence = self.fence();
         let mut started = started.with_door(move |writer| Fenced::new(writer, fence));
-        if let Err(refusal) = started.engine.0.open(&self.config.url) {
+        let kept = read_account_kept(&self.config.base, &key);
+        if let Err(refusal) = started
+            .engine
+            .0
+            .open_kept_for_account(&self.config.url, &key, &kept)
+        {
             self.failure = Some(format!("{refusal:?}"));
         }
         started.post_released();
@@ -881,6 +893,47 @@ pub(crate) fn current(stage: &mut Stage) -> Option<&mut AccountEngine> {
         Stage::Outside(engine, _) => Some(engine),
         Stage::Inside(started, _) => Some(&mut started.engine.0),
         _ => None,
+    }
+}
+
+/// Maximum size of an account-scoped `kept.exkp` image read from disk (`LLP 1162.000` D2).
+const ACCOUNT_KEPT_MAX_BYTES: u64 = 512 * 1024;
+
+/// Returns `<base>/Accounts/<account_key>/kept.exkp` using `AccountDirectory`'s validated path.
+fn account_kept_path(base: &std::path::Path, key: &str) -> Option<PathBuf> {
+    let dir = AccountDirectory::new(base, key).ok()?;
+    Some(dir.path().parent()?.join("kept.exkp"))
+}
+
+fn read_account_kept(base: &std::path::Path, key: &str) -> Vec<u8> {
+    let Some(path) = account_kept_path(base, key) else {
+        return Vec::new();
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return Vec::new();
+    };
+    if meta.len() > ACCOUNT_KEPT_MAX_BYTES {
+        return Vec::new();
+    }
+    std::fs::read(&path).unwrap_or_default()
+}
+
+fn write_account_kept(base: &std::path::Path, key: &str, bytes: &[u8]) {
+    if bytes.len() as u64 > ACCOUNT_KEPT_MAX_BYTES {
+        return;
+    }
+    let Some(path) = account_kept_path(base, key) else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let tmp = parent.join(format!("kept.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
     }
 }
 

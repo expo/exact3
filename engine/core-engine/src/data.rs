@@ -1066,7 +1066,16 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         if let Some(answer) = value.as_ref().filter(|_| http && receipt.answer_committed) {
             if let Some((res_idx, args)) = asked_for_kept {
-                if let Some(key) = exact_core_plan::kept::request_key(&self.plan, res_idx, &args) {
+                let account_key = self
+                    .kept
+                    .as_deref()
+                    .and_then(|s| s.image.account_key.as_deref());
+                if let Some(key) = exact_core_plan::kept::request_key_scoped(
+                    &self.plan,
+                    res_idx,
+                    &args,
+                    account_key,
+                ) {
                     let store = self
                         .kept
                         .get_or_insert_with(|| Box::new(KeptStore::default()));

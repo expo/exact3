@@ -291,6 +291,8 @@ impl Selected {
         plan: &exact_plan::Plan,
         router: bool,
         images: bool,
+        native_hints: bool,
+        scene_admission: bool,
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
@@ -299,12 +301,13 @@ impl Selected {
         }
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.images = images;
-            let emitted = match (self.is_tier2(), images) {
-                (true, true) => exact_core_link::emit_images_tier2(plan),
-                (true, false) => exact_core_link::emit_tier2(plan),
-                (false, true) => exact_core_link::emit_images(plan),
-                (false, false) => exact_core_link::emit(plan),
-            };
+            let emitted = exact_core_link::emit_native(
+                plan,
+                images,
+                self.is_tier2(),
+                native_hints,
+                scene_admission,
+            );
             self.links = Some(emitted.map_err(|refusal| {
                 Failure::finding(
                     format!("the incremental core does not admit this plan whole: {refusal}; build it on the current engine"),
@@ -953,7 +956,15 @@ mod tests {
         let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
         let (mut h_promoted, mut r_promoted) = (String::new(), String::new());
         promoted
-            .register(&plan, false, false, &mut h_promoted, &mut r_promoted)
+            .register(
+                &plan,
+                false,
+                false,
+                false,
+                false,
+                &mut h_promoted,
+                &mut r_promoted,
+            )
             .unwrap();
         assert!(h_promoted.contains("exact_session_font_ref"));
         assert!(!h_promoted.contains("exact_session_stress_prepare"));
@@ -961,7 +972,15 @@ mod tests {
         let mut explicit = Selected::of(&BuildAction::LinkOwn(Own::Tier2));
         let (mut h_explicit, mut r_explicit) = (String::new(), String::new());
         explicit
-            .register(&plan, false, false, &mut h_explicit, &mut r_explicit)
+            .register(
+                &plan,
+                false,
+                false,
+                false,
+                false,
+                &mut h_explicit,
+                &mut r_explicit,
+            )
             .unwrap();
         assert!(h_explicit.contains("exact_session_font_ref"));
         assert!(h_explicit.contains("exact_session_stress_prepare"));
@@ -1065,7 +1084,15 @@ mod tests {
                 links: None,
             };
             selected
-                .register(&plan, false, false, &mut header, &mut registry)
+                .register(
+                    &plan,
+                    false,
+                    false,
+                    false,
+                    false,
+                    &mut header,
+                    &mut registry,
+                )
                 .unwrap();
             let core = own == Some(Own::Core);
             assert_eq!(selected.links.is_some(), core, "{}", selected.suffix());

@@ -1215,7 +1215,9 @@ impl<'a> Lowerer<'a> {
                 None
             };
             let view_ref = body_view.as_deref_mut().map_or(c.view.as_slice(), |v| v);
+            let outer_arm_owners = std::mem::take(&mut self.sharing.svg_arm_owners);
             self.nodes(view_ref, None, Some(def.arm), &scope, 0, None)?;
+            self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);
             self.components.mappings.insert(def.id.0, tables);
         }

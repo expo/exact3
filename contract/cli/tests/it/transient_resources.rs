@@ -285,3 +285,101 @@ component App {
     let plan = contract::compile(graphql_query).unwrap();
     assert!(plan.resources.iter().any(|r| r.keep));
 }
+
+/// An app with `partition account keep-sealed` may declare `keep` on a secret-bearing resource
+/// gated on `exactAccount()`, while non-account-partitioned apps remain refused with
+/// `lower-resource-keep-secret` (LLP 1172.009 step 3).
+#[test]
+fn keep_on_secret_source_admits_under_account_partition_and_refuses_non_account_gate() {
+    let dir = std::env::temp_dir().join(format!("exact_keep_secret_acct_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/account/app.json"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("app.json"), &manifest).unwrap();
+    let account_app = r#"shape Note
+  id: string
+  title: string
+
+shape Account
+  state: string
+  subject: string
+  error: string
+
+shape Profile
+  subject: string
+
+source whoAmI() as shape Profile
+  url "http://127.0.0.1:8787/api/me"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+
+collection notes: Note key id origin
+  order (id)
+  partition account keep-sealed
+
+component Notebook
+  resource account = exactAccount() as shape Account
+  resource profile = whoAmI() when account.state == "signed-in" as shape Profile else empty(subject="") keep
+  view
+    column
+      text profile.subject
+      list virtualized=true height=384 estimated-item-height=48
+        for n in notes
+          row height=48
+            text n.title
+"#;
+    let app_path = dir.join("app.contract");
+    std::fs::write(&app_path, account_app).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&app_path)
+        .expect("account-partitioned secret keep compiles");
+    let plan = compiled.plan.plan();
+    let profile = plan
+        .resources
+        .iter()
+        .find(|r| plan.str(r.name) == "profile")
+        .expect("profile resource");
+    assert!(profile.keep, "profile resource must be marked keep");
+
+    // W1 seed: passing `account.subject` as a request argument (not just the `when` gate) is
+    // still refused because launch identity before network relies only on account_key + literals/router.
+    let arg_seed = r#"shape Note
+  id: string
+  title: string
+
+shape Account
+  state: string
+  subject: string
+  error: string
+
+shape Profile
+  subject: string
+
+source whoAmI(sub: string) as shape Profile
+  url "http://127.0.0.1:8787/api/me/{sub}"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+
+collection notes: Note key id origin
+  order (id)
+  partition account keep-sealed
+
+component Notebook
+  resource account = exactAccount() as shape Account
+  resource profile = whoAmI(account.subject) when account.state == "signed-in" as shape Profile else empty(subject="") keep
+  view
+    column
+      text profile.subject
+      list virtualized=true height=384 estimated-item-height=48
+        for n in notes
+          row height=48
+            text n.title
+"#;
+    std::fs::write(&app_path, arg_seed).unwrap();
+    let err = match contract::compile_path_collection_mapped(&app_path) {
+        Ok(_) => panic!("passing account.subject in args must be refused"),
+        Err(e) => e,
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(err.id, "lower-resource-keep-identity", "{err:?}");
+}

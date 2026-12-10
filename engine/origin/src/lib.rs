@@ -892,7 +892,32 @@ impl Collecting {
         })
     }
 
+    /// Open with account-keyed `keep` answers (`LLP 1172.009` step 3) without linking any auth crate.
+    pub fn open_kept_for_account(
+        &mut self,
+        url: &str,
+        account_key: &str,
+        kept: &[u8],
+    ) -> Result<String, Refusal> {
+        self.open_selected_with(url, |engine, url| {
+            engine.open_kept_for_account(url, account_key, kept)
+        })
+    }
+
+    /// Take the updated `EXKP` kept-answers image when any declared `keep` resource changed.
+    pub fn take_kept(&mut self) -> Option<Vec<u8>> {
+        self.engine.take_kept()
+    }
+
     fn open_selected(&mut self, url: &str) -> Result<String, Refusal> {
+        self.open_selected_with(url, |engine, url| engine.open(url))
+    }
+
+    fn open_selected_with(
+        &mut self,
+        url: &str,
+        open_fn: impl FnOnce(&mut CoreEngine, &str) -> Result<String, Refusal>,
+    ) -> Result<String, Refusal> {
         if !self.engine.is_open() {
             let start = exact_origin_state::time::launch_clock();
             let start =
@@ -918,7 +943,7 @@ impl Collecting {
             }
         }
         let before = self.engine.next_turn_index();
-        let opened = self.engine.open(url);
+        let opened = open_fn(&mut self.engine, url);
         self.after_turns(before);
         self.publish_owed();
         let opened = opened?;
