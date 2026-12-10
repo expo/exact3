@@ -881,7 +881,7 @@ pub enum RowValue<'a> {
     /// A validated CSS clipping path.
     ClipPath(&'a crate::clip::ClipPath),
     /// CSS shape-outside, resolved after layout (LLP 1043.000 D1).
-    ShapeOutside(&'a exact_textflow::ShapeOutside),
+    ShapeOutside(&'a crate::shape::ShapeOutside),
     /// CSS `aspect-ratio` as authored (LLP 1053 G1).
     AspectRatio(&'a crate::ratio::AspectRatio),
     /// Ordered invoker-popover flip attempts (LLP 1021 D2).

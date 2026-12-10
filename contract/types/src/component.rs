@@ -10,8 +10,54 @@ mod derives;
 
 use crate::calls::CAPTURE;
 use contract_syntax::inline::calls::shown;
-use contract_syntax::{Binding, Component, Expr, Node, Owner, Param, Span, Stmt};
+use contract_syntax::{Binding, Component, Expanded, Expr, Node, Owner, Param, Span, Stmt};
 use std::{collections::BTreeMap, sync::Arc};
+
+/// What expansion adds to the root's declarations and view for typechecking.
+#[derive(Default)]
+pub(crate) struct Expansion<'a> {
+    pub(crate) owners: Option<&'a [Owner]>,
+    pub(crate) curried_args: Option<&'a BTreeMap<String, (Expr, Owner)>>,
+    pub(crate) component_params: Vec<Option<&'a [Ty]>>,
+}
+
+impl<'a> Expansion<'a> {
+    pub(crate) fn checked(
+        expanded: &'a Expanded,
+        file: &'a contract_syntax::File,
+        types: &'a Types,
+    ) -> Self {
+        // Only a parameter its author left unannotated can be typed one way
+        // by its component and another by the root.
+        let inferred =
+            |c: &Component| (c.actions.iter().flat_map(|a| &a.params)).any(|p| p.ty.is_none());
+        let component_params = if file.components.iter().skip(1).any(inferred) {
+            let mut params = std::collections::HashMap::new();
+            for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
+                for (action, action_params) in c.actions.iter().zip(&ct.actions) {
+                    params
+                        .entry((c.name.as_str(), action.name.as_str()))
+                        .or_insert(action_params.as_slice());
+                }
+            }
+            expanded
+                .component_actions()
+                .map(|(instance, name)| {
+                    params
+                        .get(&(instance.component.as_str(), shown(name)))
+                        .copied()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self {
+            owners: Some(&expanded.owners),
+            curried_args: Some(&expanded.curried_args),
+            component_params,
+        }
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -132,7 +178,11 @@ pub(crate) fn check_component(
     owners: Option<&[Owner]>,
     sink: &mut Sink,
 ) -> ComponentTypes {
-    check_component_with(c, types, owners, &[], sink)
+    let expansion = Expansion {
+        owners,
+        ..Expansion::default()
+    };
+    check_component_expanded(c, types, &expansion, &[], sink)
 }
 
 /// [`check_component`], an untyped action parameter taking the type
@@ -145,6 +195,21 @@ pub(crate) fn check_component_with(
     inferred: &[Vec<Ty>],
     sink: &mut Sink,
 ) -> ComponentTypes {
+    let expansion = Expansion {
+        owners,
+        ..Expansion::default()
+    };
+    check_component_expanded(c, types, &expansion, inferred, sink)
+}
+
+pub(crate) fn check_component_expanded(
+    c: &Component,
+    types: &Types,
+    expansion: &Expansion<'_>,
+    inferred: &[Vec<Ty>],
+    sink: &mut Sink,
+) -> ComponentTypes {
+    let owners = expansion.owners;
     let shapes = &types.shapes;
     let mut ct = ComponentTypes {
         name: c.name.clone(),
@@ -340,6 +405,27 @@ pub(crate) fn check_component_with(
         }
     }
     let mut scope = types.component_scope(c, &ct);
+    let curried = expansion.curried_args.filter(|args| !args.is_empty());
+    let binding_scope = curried.map(|_| scope.clone());
+    let binding_owners: Vec<_> = curried
+        .into_iter()
+        .flat_map(|args| args.values().map(|(_, owner)| *owner))
+        .collect();
+    let binding_arms = checks::owned_scopes(c, &ct, types, &binding_owners);
+    let calls = crate::calls::Bindings {
+        curried: curried
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, (arg, owner))| {
+                let scope = match *owner {
+                    Owner::Root | Owner::Instance => binding_scope.as_ref(),
+                    Owner::Arm { tag, arm } => binding_arms.get(&(tag, arm)),
+                }?;
+                Some((name.as_str(), (arg, scope)))
+            })
+            .collect(),
+        component_params: &expansion.component_params,
+    };
     let names = crate::actions::Names::new(c);
     for (ai, a) in c.actions.iter().enumerate() {
         scope.push(
@@ -357,10 +443,7 @@ pub(crate) fn check_component_with(
         );
         scope.enter_action();
         crate::properties::check_requires_list(&a.requires, &scope, shapes, sink);
-        // A lifted child action is `name#N` (LLP 1017 P4c).
-        let lifted = a.name.contains('#');
-        let written =
-            crate::actions::check_body(&a.body, &scope, lifted, &names, &mut ct, shapes, sink);
+        let written = crate::actions::check_body(a, &scope, &names, &mut ct, shapes, &calls, sink);
         scope.pop();
         scope.retype_written(c, &ct, &written);
     }
@@ -644,14 +727,13 @@ fn probe_writes(c: &Component, ct: &mut ComponentTypes, types: &Types) -> bool {
                 .collect(),
         );
         scope.enter_action();
-        let lifted = a.name.contains('#');
         let written = crate::actions::check_body(
-            &a.body,
+            a,
             &scope,
-            lifted,
             &names,
             &mut probe,
             &types.shapes,
+            &Default::default(),
             &mut scratch,
         );
         scope.pop();
@@ -795,7 +877,8 @@ fn refine_element_handlers(
                             return err(
                                 "type-argument",
                                 format!(
-                                    "`{name}` expects `{}`, given `{t}`{}",
+                                    "`{}` expects `{}`, given `{t}`{}",
+                                    shown(name),
                                     ct.actions[ai][i],
                                     super::enums::rejection(&ct.actions[ai][i], arg)
                                 ),
@@ -1213,6 +1296,7 @@ fn first_free(
 /// bound, the rest left to the event; its type is what remains.
 pub(crate) fn action_call(
     name: &str,
+    target: Ref,
     params: Option<&[Ty]>,
     args: &[Expr],
     span: Span,
@@ -1226,30 +1310,22 @@ pub(crate) fn action_call(
         return Ok(Ty::Action(None));
     };
     if args.len() > params.len() && !params.is_empty() {
+        // A lifted action's captures lead both lists: the author wrote neither.
+        let captures = scope.action_captures(target);
         return err(
             "type-arity",
             format!(
-                "`{name}` takes at most {} argument(s), given {}{}",
-                params.len(),
-                args.len(),
+                "`{}` takes at most {} argument(s), given {}{}",
+                shown(name),
+                params.len().saturating_sub(captures),
+                args.len().saturating_sub(captures),
                 crate::shadows::note(name, Some(scope.component()), shapes)
             ),
             span,
         );
     }
     for (arg, pt) in args.iter().zip(params.iter()) {
-        let t = infer(arg, scope, shapes)?;
-        if !checks::accepts_expr(pt, arg, &t, scope, shapes) {
-            return err(
-                "type-argument",
-                format!(
-                    "`{name}` expects `{pt}`, given `{t}`{}{}",
-                    super::enums::rejection(pt, arg),
-                    crate::shadows::note(name, Some(scope.component()), shapes)
-                ),
-                arg.span(),
-            );
-        }
+        crate::calls::argument_type(name, arg, pt, scope, shapes, true)?;
     }
     Ok(Ty::Action(Some(
         params.iter().skip(args.len()).cloned().collect(),

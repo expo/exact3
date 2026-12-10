@@ -350,7 +350,7 @@ fn js(t: &Term) -> String {
         Term::Literal(v) => quote(v.as_str().unwrap_or_default()),
         Term::RouteName => "routeTop()[1]".into(),
         Term::Param(k) => format!("routeTop()[4][{k}]"),
-        Term::Query(q) => format!("(new Map(routeTop()[2].split('?')[1]?.split('&').map(p=>p.split('=').map(decodeURIComponent))||[]).get({})||'')", quote(q)),
+        Term::Query(q) => format!("((u,k)=>{{const q=u.indexOf('?');if(q<0)return'';for(const p of u.slice(q+1).split('&')){{const i=p.indexOf('=');try{{if(decodeURIComponent(i<0?p:p.slice(0,i))===k)return i<0?'':decodeURIComponent(p.slice(i+1));}}catch{{}}}}return'';}})(routeTop()[2],{})", quote(q)),
         Term::Eq(a, b) => format!("({}==={})", js(a), js(b)),
         Term::Not(t) => match &**t {
             Term::Eq(a, b) => format!("({}!=={})", js(a), js(b)),

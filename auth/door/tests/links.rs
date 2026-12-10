@@ -12,10 +12,9 @@ const ACCOUNT: [&str; 4] = [
     "exact-secrets",
 ];
 
-/// The crates every other plan's hosts link: the runner, the engines, the origin start, the
+/// The crates every other plan's hosts link: the engines, the origin start, the
 /// session and its hosts, the Apple session and its opt-in delivery unit among them.
-const HOSTS: [&str; 11] = [
-    "runner",
+const HOSTS: [&str; 10] = [
     "engine/core-engine",
     "engine/origin",
     "engine/origin-start",

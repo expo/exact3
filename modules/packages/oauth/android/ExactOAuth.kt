@@ -4,6 +4,8 @@
 package exact.modules.exact_oauth
 
 import exact.runtime.CallContext
+import java.net.URI
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -14,6 +16,23 @@ data class ExchangeOutcome(
     val bundle: TokenBundle,
     val refreshToken: String?,
     val returnedState: String? = null,
+    val idToken: String? = null,
+)
+
+data class SignOutOptions(
+    val endSession: Boolean = false,
+    val endSessionEndpoint: String? = null,
+    val clientId: String? = null,
+    val idTokenHint: String? = null,
+    val postLogoutRedirectUri: String? = null,
+    val grantedOrigins: Set<String> = emptySet(),
+    val allowLanDevHttp: Boolean = false,
+)
+
+data class SignOutOutcome(
+    val revoked: Boolean,
+    val endSessionCompleted: Boolean,
+    val code: String? = null,
 )
 
 interface OAuthTransport {
@@ -27,6 +46,10 @@ interface OAuthTransport {
     fun refresh(issuer: String, refreshToken: String): ExchangeOutcome
 
     fun revoke(issuer: String, token: String)
+
+    fun endSession(logoutUrl: String, postLogoutRedirectUri: String?, state: String) {
+        throw IllegalStateException("Unavailable: no platform OAuth end-session bridge bound")
+    }
 }
 
 /**
@@ -62,12 +85,76 @@ class ExactOAuthSession(
             val bb = b.toByteArray(Charsets.UTF_8)
             return MessageDigest.isEqual(ab, bb)
         }
+
+        private fun encodeQueryComponent(value: String): String =
+            URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+        /**
+         * Validates [endSessionEndpoint] against [grantedOrigins] (HTTPS, strict loopback HTTP, or
+         * explicit LAN dev HTTP when opted in) and builds the RP-initiated logout URL carrying
+         * `id_token_hint`, `client_id`, `post_logout_redirect_uri`, and CSRF `state`.
+         */
+        fun buildLogoutUrl(
+            endSessionEndpoint: String,
+            clientId: String?,
+            idTokenHint: String?,
+            postLogoutRedirectUri: String?,
+            state: String,
+            grantedOrigins: Set<String>,
+            allowLanDevHttp: Boolean = false,
+        ): String {
+            val uri = try {
+                URI(endSessionEndpoint)
+            } catch (_: Exception) {
+                throw SecurityException("UngrantedOrigin: invalid end_session_endpoint")
+            }
+            val scheme = uri.scheme?.lowercase()
+            val rawHost = uri.host
+            val rawAuthority = uri.rawAuthority.orEmpty()
+            if (scheme.isNullOrEmpty() || rawHost.isNullOrEmpty() || uri.rawUserInfo != null || rawAuthority.contains('@')) {
+                throw SecurityException("UngrantedOrigin: invalid end_session_endpoint authority")
+            }
+            val bareHost = rawHost.lowercase().trim('[', ']')
+            val isLoopback = bareHost == "127.0.0.1" || bareHost == "localhost" || bareHost == "::1"
+            if (scheme != "https" && !(scheme == "http" && (allowLanDevHttp || isLoopback))) {
+                throw SecurityException("UngrantedOrigin: scheme $scheme refused for end_session_endpoint")
+            }
+            val defaultPort = if (scheme == "https") 443 else 80
+            val port = if (uri.port == -1) defaultPort else uri.port
+            val canonicalHost = if (bareHost.contains(':')) "[$bareHost]" else bareHost
+            val originWithPort = "$scheme://$canonicalHost:$port"
+            val originDefault = if (port == defaultPort) "$scheme://$canonicalHost" else originWithPort
+            val allowed = grantedOrigins.any { grant ->
+                val g = grant.trim().lowercase()
+                g == originDefault || g == originWithPort
+            }
+            if (!allowed) {
+                throw SecurityException("UngrantedOrigin: end_session_endpoint origin is not granted")
+            }
+            val pairs = mutableListOf<String>()
+            if (!idTokenHint.isNullOrEmpty()) {
+                pairs.add("id_token_hint=${encodeQueryComponent(idTokenHint)}")
+            }
+            if (!clientId.isNullOrEmpty()) {
+                pairs.add("client_id=${encodeQueryComponent(clientId)}")
+            }
+            if (!postLogoutRedirectUri.isNullOrEmpty()) {
+                pairs.add("post_logout_redirect_uri=${encodeQueryComponent(postLogoutRedirectUri)}")
+            }
+            if (state.isNotEmpty()) {
+                pairs.add("state=${encodeQueryComponent(state)}")
+            }
+            if (pairs.isEmpty()) return endSessionEndpoint
+            val sep = if (endSessionEndpoint.contains('?')) '&' else '?'
+            return "$endSessionEndpoint$sep${pairs.joinToString("&")}"
+        }
     }
 
     private val destroyed = AtomicBoolean(false)
     private val lock = Any()
     private var issuer: String? = null
     private var refreshToken: String? = null
+    private var idToken: String? = null
     private var rotationEpoch: Long = 0L
     private var authEpoch: Long = 0L
     private var nextFlightId: Long = 0L
@@ -116,6 +203,7 @@ class ExactOAuthSession(
             activeRefreshFlightId = null
             issuer = args.issuer
             refreshToken = outcome.refreshToken
+            idToken = outcome.idToken
             rotationEpoch += 1L
             prev
         }
@@ -174,6 +262,9 @@ class ExactOAuthSession(
                 if (outcome.refreshToken != null) {
                     refreshToken = outcome.refreshToken
                 }
+                if (outcome.idToken != null) {
+                    idToken = outcome.idToken
+                }
                 rotationEpoch += 1L
                 inFlightRefresh = null
                 activeRefreshFlightId = null
@@ -193,7 +284,11 @@ class ExactOAuthSession(
     }
 
     fun signOut() {
-        val (iss, tok, pending) = synchronized(lock) {
+        signOut(SignOutOptions())
+    }
+
+    fun signOut(options: SignOutOptions): SignOutOutcome {
+        val snapshot = synchronized(lock) {
             ensureAlive()
             authEpoch += 1L
             val prev = inFlightRefresh
@@ -201,12 +296,41 @@ class ExactOAuthSession(
             activeRefreshFlightId = null
             val currentIssuer = issuer
             val currentTok = refreshToken
+            val currentIdTok = idToken
             refreshToken = null
-            Triple(currentIssuer, currentTok, prev)
+            idToken = null
+            SignOutSnapshot(currentIssuer, currentTok, currentIdTok, prev)
         }
-        pending?.cancel()
-        if (iss != null && tok != null) {
-            transport.revoke(iss, tok)
+        snapshot.pending?.cancel()
+        var revoked = false
+        if (snapshot.issuer != null && snapshot.refreshToken != null) {
+            transport.revoke(snapshot.issuer, snapshot.refreshToken)
+            revoked = true
+        }
+        if (!options.endSession) {
+            return SignOutOutcome(revoked = revoked, endSessionCompleted = false, code = null)
+        }
+        val endpoint = options.endSessionEndpoint
+        if (endpoint.isNullOrEmpty()) {
+            return SignOutOutcome(revoked = revoked, endSessionCompleted = false, code = "end_session")
+        }
+        val state = generateRandomToken()
+        val logoutUrl = buildLogoutUrl(
+            endSessionEndpoint = endpoint,
+            clientId = options.clientId,
+            idTokenHint = options.idTokenHint ?: snapshot.idToken,
+            postLogoutRedirectUri = options.postLogoutRedirectUri,
+            state = state,
+            grantedOrigins = options.grantedOrigins,
+            allowLanDevHttp = options.allowLanDevHttp,
+        )
+        return try {
+            transport.endSession(logoutUrl, options.postLogoutRedirectUri, state)
+            SignOutOutcome(revoked = revoked, endSessionCompleted = true, code = null)
+        } catch (err: SecurityException) {
+            throw err
+        } catch (_: Throwable) {
+            SignOutOutcome(revoked = revoked, endSessionCompleted = false, code = "end_session")
         }
     }
 
@@ -220,6 +344,7 @@ class ExactOAuthSession(
             inFlightRefresh = null
             activeRefreshFlightId = null
             refreshToken = null
+            idToken = null
             issuer = null
             prev
         }
@@ -231,6 +356,13 @@ class ExactOAuthSession(
     private fun ensureAlive() {
         check(!destroyed.get()) { "$PACKAGE_ID session is destroyed" }
     }
+
+    private data class SignOutSnapshot(
+        val issuer: String?,
+        val refreshToken: String?,
+        val idToken: String?,
+        val pending: CompletableDeferred<TokenBundle>?,
+    )
 
     private data class RefreshFlight(
         val deferred: CompletableDeferred<TokenBundle>,

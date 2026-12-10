@@ -35,6 +35,8 @@ pub enum OAuthError {
     InvalidIdToken(String),
     NoRefreshToken,
     AuthEpochStale,
+    SessionChanged,
+    SignedOut,
     Unavailable(String),
     RevocationRequiredBeforeLogout,
     RevocationFailed(String),
@@ -137,7 +139,8 @@ pub fn base64url_decode(input: &str) -> Result<Vec<u8>, OAuthError> {
 }
 
 /// Validates that an OAuth endpoint URL matches granted `net.fetch` origins (supports
-/// arbitrary `https:` grants and explicit non-loopback LAN dev mode when opted in).
+/// arbitrary `https:` grants, strict loopback `http:` when granted, and explicit non-loopback
+/// LAN dev mode when opted in).
 pub fn validate_endpoint_origin(
     url: &str,
     granted_origins: &BTreeSet<Origin>,
@@ -147,11 +150,6 @@ pub fn validate_endpoint_origin(
         .split_once("://")
         .ok_or_else(|| OAuthError::UngrantedOrigin(url.into()))?;
     let scheme_lc = scheme.to_ascii_lowercase();
-    if scheme_lc != "https" && !(allow_lan_dev_http && scheme_lc == "http") {
-        return Err(OAuthError::UngrantedOrigin(format!(
-            "scheme {scheme_lc} refused for {url}"
-        )));
-    }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty()
         || authority.contains('@')
@@ -161,19 +159,66 @@ pub fn validate_endpoint_origin(
     {
         return Err(OAuthError::UngrantedOrigin(url.into()));
     }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => (
-            h,
+    let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let (ipv6, tail) = after_bracket
+            .split_once(']')
+            .ok_or_else(|| OAuthError::UngrantedOrigin(url.into()))?;
+        let port = if tail.is_empty() {
+            if scheme_lc == "https" {
+                443
+            } else {
+                80
+            }
+        } else {
+            let p = tail
+                .strip_prefix(':')
+                .ok_or_else(|| OAuthError::UngrantedOrigin(url.into()))?;
             p.parse::<u16>()
-                .map_err(|_| OAuthError::UngrantedOrigin(url.into()))?,
-        ),
-        None => (authority, if scheme_lc == "https" { 443 } else { 80 }),
+                .map_err(|_| OAuthError::UngrantedOrigin(url.into()))?
+        };
+        (format!("[{ipv6}]"), port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((h, p)) => (
+                h.to_string(),
+                p.parse::<u16>()
+                    .map_err(|_| OAuthError::UngrantedOrigin(url.into()))?,
+            ),
+            None => (
+                authority.to_string(),
+                if scheme_lc == "https" { 443 } else { 80 },
+            ),
+        }
     };
-    let origin = Origin::new(&scheme_lc, host, port);
+    let is_loopback = matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "[::1]"
+    );
+    if scheme_lc != "https" && !(scheme_lc == "http" && (allow_lan_dev_http || is_loopback)) {
+        return Err(OAuthError::UngrantedOrigin(format!(
+            "scheme {scheme_lc} refused for {url}"
+        )));
+    }
+    let origin = Origin::new(&scheme_lc, &host, port);
     if !granted_origins.contains(&origin) {
         return Err(OAuthError::UngrantedOrigin(url.into()));
     }
     Ok(origin)
+}
+
+fn percent_encode_query_component(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
 }
 
 /// Verifies an ID token's `iss`, `aud`, `nonce`, and `exp` against an EXPLICIT clock
@@ -382,21 +427,47 @@ impl OAuthClient {
         Ok(())
     }
 
-    /// Returns the end-session logout popup URL ONLY after revocation finished when a
-    /// `revocation_endpoint` is configured (LLP 1172.008.000 §3.3).
+    /// Returns the RP-initiated logout URL (OpenID Connect RP-Initiated Logout 1.0 §2) ONLY after
+    /// revocation finished when a `revocation_endpoint` is configured, validating
+    /// `end_session_endpoint` against `granted_origins` (HTTPS / strict loopback / LAN dev policy)
+    /// and carrying `id_token_hint`, `client_id`, `post_logout_redirect_uri`, and CSRF `state`
+    /// (LLP 1172.008.000 §3.3).
     pub fn build_logout_url(
         &self,
         post_logout_redirect_uri: &str,
+        id_token_hint: Option<&str>,
+        state: &str,
+        granted_origins: &BTreeSet<Origin>,
     ) -> Result<Option<String>, OAuthError> {
         if self.config.revocation_endpoint.is_some() && !self.revoked_before_logout {
             return Err(OAuthError::RevocationRequiredBeforeLogout);
         }
-        Ok(self.config.end_session_endpoint.as_ref().map(|ep| {
-            format!(
-                "{ep}?client_id={}&post_logout_redirect_uri={post_logout_redirect_uri}",
-                self.config.client_id
-            )
-        }))
+        let Some(ep) = self.config.end_session_endpoint.as_deref() else {
+            return Ok(None);
+        };
+        validate_endpoint_origin(ep, granted_origins, self.config.allow_lan_dev_http)?;
+        let mut query = Vec::with_capacity(4);
+        if let Some(hint) = id_token_hint.filter(|h| !h.is_empty()) {
+            query.push(format!(
+                "id_token_hint={}",
+                percent_encode_query_component(hint)
+            ));
+        }
+        query.push(format!(
+            "client_id={}",
+            percent_encode_query_component(&self.config.client_id)
+        ));
+        if !post_logout_redirect_uri.is_empty() {
+            query.push(format!(
+                "post_logout_redirect_uri={}",
+                percent_encode_query_component(post_logout_redirect_uri)
+            ));
+        }
+        if !state.is_empty() {
+            query.push(format!("state={}", percent_encode_query_component(state)));
+        }
+        let sep = if ep.contains('?') { '&' } else { '?' };
+        Ok(Some(format!("{ep}{sep}{}", query.join("&"))))
     }
 
     pub fn tokens(&self) -> Option<&TokenSet> {

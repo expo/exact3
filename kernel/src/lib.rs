@@ -121,7 +121,8 @@ pub use region::{
 };
 
 /// CSS authored and resolved exclusion geometry (LLP 1043.000).
-pub use exact_textflow::{FlowShape, ShapeOutside};
+pub use exact_kernel_style::ShapeOutside;
+pub use exact_textflow::FlowShape;
 pub use flow::FlowRefusal;
 
 use crate::style::wide::{Colors, Settle, WideMark};

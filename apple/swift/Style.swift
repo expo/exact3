@@ -132,6 +132,21 @@ extension SessionView {
       red: CGFloat(n >> 24 & 255) / 255, green: CGFloat(n >> 16 & 255) / 255,
       blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
   }
+  private func applyNativeCornerClip(_ scroll: SceneScroll, _ layer: CALayer) -> Bool {
+    guard layer.mask == nil, layer.cornerRadius > 0 else { return false }
+    if scroll.layer.mask != nil { scroll.layer.mask = nil }
+    scroll.hasClipMask = false
+    if scroll.layer.cornerRadius != layer.cornerRadius {
+      scroll.layer.cornerRadius = layer.cornerRadius
+    }
+    if scroll.layer.cornerCurve != layer.cornerCurve {
+      scroll.layer.cornerCurve = layer.cornerCurve
+    }
+    if scroll.layer.maskedCorners != layer.maskedCorners {
+      scroll.layer.maskedCorners = layer.maskedCorners
+    }
+    return true
+  }
   func clip(_ id: UInt32, _ view: UIView) {
     let (r, scroll): (ExactSceneClipRect?, SceneScroll?) = (
       snapshot?.row(id, .cliprect), view as? SceneScroll
@@ -139,17 +154,24 @@ extension SessionView {
     if let scroll, scroll.clipsToBounds != (r != nil) { scroll.clipsToBounds = r != nil }
     guard let r else {
       if view.layer.mask != nil { view.layer.mask = nil }
+      if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
       scroll?.hasClipMask = false
       return
     }
+    let painted: ExactScenePaint? = snapshot?.row(id, .paint)
+    let rounded = painted.map { hasCornerRadii($0) } ?? false
     #if BOX_PAINT
       if let scroll,
         scroll.clipsToBounds && r.x == 0 && r.y == 0 && CGFloat(r.width) == view.bounds.width
           && CGFloat(r.height) == view.bounds.height
       {
-        if view.layer.mask != nil { view.layer.mask = nil }
-        scroll.hasClipMask = false
-        return
+        if !rounded {
+          if view.layer.mask != nil { view.layer.mask = nil }
+          if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
+          scroll.hasClipMask = false
+          return
+        }
+        if let layer = layers[id], applyNativeCornerClip(scroll, layer) { return }
       }
     #endif
     let mask = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
@@ -160,8 +182,57 @@ extension SessionView {
           x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height)),
         transform: nil)
     )
+    if rounded, let p = painted {
+      mask.path = roundedClipPath(p, in: r, size: view.bounds.size)
+    }
+    if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
     if view.layer.mask !== mask { view.layer.mask = mask }
     scroll?.hasClipMask = true
+  }
+  private func hasCornerRadii(_ p: ExactScenePaint) -> Bool {
+    p.top_left_x > 0 || p.top_left_y > 0 || p.top_right_x > 0 || p.top_right_y > 0
+      || p.bottom_right_x > 0 || p.bottom_right_y > 0 || p.bottom_left_x > 0
+      || p.bottom_left_y > 0
+  }
+  private func roundedClipPath(_ p: ExactScenePaint, in r: ExactSceneClipRect, size: CGSize)
+    -> CGPath
+  {
+    let (w, h) = (size.width, size.height)
+    let raw: [(CGFloat, CGFloat)] = [
+      (CGFloat(max(0, p.top_left_x)), CGFloat(max(0, p.top_left_y))),
+      (CGFloat(max(0, p.top_right_x)), CGFloat(max(0, p.top_right_y))),
+      (CGFloat(max(0, p.bottom_right_x)), CGFloat(max(0, p.bottom_right_y))),
+      (CGFloat(max(0, p.bottom_left_x)), CGFloat(max(0, p.bottom_left_y))),
+    ]
+    let f = min(
+      1, w / max(0.001, raw[0].0 + raw[1].0, raw[3].0 + raw[2].0),
+      h / max(0.001, raw[0].1 + raw[3].1, raw[1].1 + raw[2].1))
+    let (t, rt, b, l) = (
+      CGFloat(max(0, p.top)), CGFloat(max(0, p.right)),
+      CGFloat(max(0, p.bottom)), CGFloat(max(0, p.left))
+    )
+    let inner: [(CGFloat, CGFloat)] = [
+      (max(0, raw[0].0 * f - l), max(0, raw[0].1 * f - t)),
+      (max(0, raw[1].0 * f - rt), max(0, raw[1].1 * f - t)),
+      (max(0, raw[2].0 * f - rt), max(0, raw[2].1 * f - b)),
+      (max(0, raw[3].0 * f - l), max(0, raw[3].1 * f - b)),
+    ]
+    return roundedBoxPath(CGFloat(r.x), CGFloat(r.y), CGFloat(r.width), CGFloat(r.height), inner)
+  }
+  private func clipBoxCorners(_ id: UInt32, _ layer: CALayer?) {
+    guard let view = views[id], view is SceneBox || view is SceneScroll else { return }
+    guard let r: ExactSceneClipRect = snapshot?.row(id, .cliprect) else {
+      if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
+      return
+    }
+    if let scroll = view as? SceneScroll, scroll.clipsToBounds, let layer,
+      r.x == 0 && r.y == 0 && CGFloat(r.width) == view.bounds.width
+        && CGFloat(r.height) == view.bounds.height,
+      applyNativeCornerClip(scroll, layer)
+    {
+      return
+    }
+    clip(id, view)
   }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
@@ -215,6 +286,7 @@ extension SessionView {
       #if IMAGES
         (views[id] as? SceneImageView)?.clipCorners(from: nil)
       #endif
+      clipBoxCorners(id, nil)
       return
     }
     let solidDirect: Bool
@@ -236,6 +308,7 @@ extension SessionView {
       }
       let bg = packedColour(p.background_light, p.background_dark).cgColor
       if view.layer.backgroundColor != bg { view.layer.backgroundColor = bg }
+      clipBoxCorners(id, nil)
       return
     }
     clearDirectBackground()
@@ -261,6 +334,7 @@ extension SessionView {
     #if IMAGES
       (views[id] as? SceneImageView)?.clipCorners(from: layer)
     #endif
+    clipBoxCorners(id, layer)
   }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }
@@ -380,34 +454,13 @@ extension SessionView {
       }
     #endif
     let pt: (CGFloat, CGFloat) -> CGPoint = CGPoint.init
-    let scale: (CGFloat, CGFloat) -> CGFloat = { $0 / max(0.001, $1) }
     func path(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: [(CGFloat, CGFloat)])
       -> CGPath
     {
       let s = min(
-        1, scale(w, max(r[0].0 + r[1].0, r[3].0 + r[2].0)),
-        scale(h, max(r[0].1 + r[3].1, r[1].1 + r[2].1)))
-      let (r, b, m) = (r.map { ($0.0 * s, $0.1 * s) }, UIBezierPath(), CGFloat(1 - 0.552284749831))
-      let (x1, y1) = (x + w, y + h)
-      b.move(to: pt(x + r[0].0, y))
-      b.addLine(to: pt(x1 - r[1].0, y))
-      b.addCurve(
-        to: pt(x1, y + r[1].1), controlPoint1: pt(x1 - r[1].0 * m, y),
-        controlPoint2: pt(x1, y + r[1].1 * m))
-      b.addLine(to: pt(x1, y1 - r[2].1))
-      b.addCurve(
-        to: pt(x1 - r[2].0, y1), controlPoint1: pt(x1, y1 - r[2].1 * m),
-        controlPoint2: pt(x1 - r[2].0 * m, y1))
-      b.addLine(to: pt(x + r[3].0, y1))
-      b.addCurve(
-        to: pt(x, y1 - r[3].1), controlPoint1: pt(x + r[3].0 * m, y1),
-        controlPoint2: pt(x, y1 - r[3].1 * m))
-      b.addLine(to: pt(x, y + r[0].1))
-      b.addCurve(
-        to: pt(x + r[0].0, y), controlPoint1: pt(x, y + r[0].1 * m),
-        controlPoint2: pt(x + r[0].0 * m, y))
-      b.close()
-      return b.cgPath
+        1, w / max(0.001, max(r[0].0 + r[1].0, r[3].0 + r[2].0)),
+        h / max(0.001, max(r[0].1 + r[3].1, r[1].1 + r[2].1)))
+      return roundedBoxPath(x, y, w, h, r.map { ($0.0 * s, $0.1 * s) })
     }
     #if BOX_PAINT
       let useMask = !native
@@ -475,4 +528,35 @@ extension SessionView {
       layer.addSublayer(e)
     }
   }
+}
+private func roundedBoxPath(
+  _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: [(CGFloat, CGFloat)]
+) -> CGPath {
+  let scale: (CGFloat, CGFloat) -> CGFloat = { $0 / max(0.001, $1) }
+  let factor = min(
+    1, scale(w, max(r[0].0 + r[1].0, r[3].0 + r[2].0)),
+    scale(h, max(r[0].1 + r[3].1, r[1].1 + r[2].1)))
+  let (r, b, m) = (
+    r.map { ($0.0 * factor, $0.1 * factor) }, UIBezierPath(), CGFloat(1 - 0.552284749831)
+  )
+  let (x1, y1) = (x + w, y + h)
+  b.move(to: CGPoint(x: x + r[0].0, y: y))
+  b.addLine(to: CGPoint(x: x1 - r[1].0, y: y))
+  b.addCurve(
+    to: CGPoint(x: x1, y: y + r[1].1), controlPoint1: CGPoint(x: x1 - r[1].0 * m, y: y),
+    controlPoint2: CGPoint(x: x1, y: y + r[1].1 * m))
+  b.addLine(to: CGPoint(x: x1, y: y1 - r[2].1))
+  b.addCurve(
+    to: CGPoint(x: x1 - r[2].0, y: y1), controlPoint1: CGPoint(x: x1, y: y1 - r[2].1 * m),
+    controlPoint2: CGPoint(x: x1 - r[2].0 * m, y: y1))
+  b.addLine(to: CGPoint(x: x + r[3].0, y: y1))
+  b.addCurve(
+    to: CGPoint(x: x, y: y1 - r[3].1), controlPoint1: CGPoint(x: x + r[3].0 * m, y: y1),
+    controlPoint2: CGPoint(x: x, y: y1 - r[3].1 * m))
+  b.addLine(to: CGPoint(x: x, y: y + r[0].1))
+  b.addCurve(
+    to: CGPoint(x: x + r[0].0, y: y), controlPoint1: CGPoint(x: x, y: y + r[0].1 * m),
+    controlPoint2: CGPoint(x: x + r[0].0 * m, y: y))
+  b.close()
+  return b.cgPath
 }

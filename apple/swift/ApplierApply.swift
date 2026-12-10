@@ -633,6 +633,7 @@ extension SessionView {
     #if ACCESSIBILITY
       accessObjects.removeValue(forKey: id)
       presentedStates.removeValue(forKey: id)
+      liveRegionCadence.removeValue(forKey: id)
     #endif
     accessCustom.remove(id)
     if let view = views[id] {

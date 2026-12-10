@@ -100,11 +100,11 @@ import UIKit
     /// Debounces rapid streaming live-region announcements so 60 tokens/s updates
     /// announce on sentence boundaries, completion, or >= 350ms settle intervals.
     func shouldAnnounceLiveText(
-      _ id: UInt32, _ text: String, settled: Bool, now: TimeInterval
+      _ id: UInt32, _ text: String, settled: Bool, now: TimeInterval, forceDuplicate: Bool = false
     ) -> Bool {
       guard !text.isEmpty else { return false }
       let previous = liveRegionCadence[id]
-      if previous?.1 == text { return false }
+      if !forceDuplicate && previous?.1 == text { return false }
       let boundary = text.last.map { ".!?\n".contains($0) } ?? false
       let elapsed = previous.map { now - $0.0 } ?? 1.0
       guard settled || boundary || elapsed >= 0.35 else { return false }
@@ -288,11 +288,14 @@ import UIKit
     func accessObject(_ id: UInt32) -> UIAccessibilityElement? {
       guard let snapshot = snapshot, let n = snapshot.node(id), let (parent, frame) = placement(id)
       else { return nil }
+      let safeFrame =
+        frame.origin.x.isFinite && frame.origin.y.isFinite && frame.size.width.isFinite
+          && frame.size.height.isFinite ? frame : .zero
       let held = accessObjects[id].flatMap { $0.0 == n.generation ? $0.1 : nil }
       let element = held ?? UIAccessibilityElement(accessibilityContainer: parent)
       accessObjects[id] = (n.generation, element)
       element.accessibilityContainer = parent
-      element.accessibilityFrameInContainerSpace = frame
+      element.accessibilityFrameInContainerSpace = safeFrame
       #if TEST_IDENTIFIERS
         element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
       #else
@@ -414,10 +417,18 @@ import UIKit
           // What changed is read against the scene held before; what is announced goes
           // in the applied scene's order, whichever row named it. An id says which node
           // and never which is announced first.
+          let now = CACurrentMediaTime()
           let changed = visits.compactMap { id -> (UInt32, String)? in
             guard let (generation, text) = status(id), !text.isEmpty,
               prior[id]?.0 != generation || prior[id]?.1 != text
             else { return nil }
+            let revealed = prior[id] == nil || prior[id]?.0 != generation
+            guard
+              self.shouldAnnounceLiveText(
+                id, text, settled: revealed, now: now, forceDuplicate: revealed)
+            else {
+              return nil
+            }
             return (id, text)
           }
           // One status needs no order; of several, each is placed.

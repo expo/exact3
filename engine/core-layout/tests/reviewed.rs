@@ -621,3 +621,326 @@ component App
     let prod_rtl = prod_session.target("rtl-text").unwrap();
     assert!(prod_session.core().glyph_lines(prod_rtl).is_some());
 }
+
+#[test]
+fn sticky_position_preserves_sticky_style_insets_and_constraints_without_relative_shift() {
+    use exact_layout::LayoutTree as _;
+
+    let mut driver = exact_core_layout::inspectable_driver();
+    let root = SlotId {
+        slot: 0,
+        generation: 1,
+    };
+    let scroll = SlotId {
+        slot: 1,
+        generation: 1,
+    };
+    let section = SlotId {
+        slot: 2,
+        generation: 1,
+    };
+    let sticky = SlotId {
+        slot: 3,
+        generation: 1,
+    };
+    let body = SlotId {
+        slot: 4,
+        generation: 1,
+    };
+
+    let mut root_style = ComputedStyle::default();
+    root_style.width = px(200);
+    root_style.height = px(200);
+
+    let mut scroll_style = ComputedStyle::default();
+    scroll_style.width = px(200);
+    scroll_style.height = px(100);
+    scroll_style.overflow[1] = 2; // Overflow::Scroll
+
+    let mut section_style = ComputedStyle::default();
+    section_style.height = px(300);
+
+    let mut sticky_style = ComputedStyle::default();
+    sticky_style.position = 3; // position: sticky
+    sticky_style.insets[0] = px(12); // top: 12px
+    sticky_style.height = px(32);
+
+    let mut body_style = ComputedStyle::default();
+    body_style.height = px(200);
+
+    driver.begin();
+    assert!(driver
+        .mount(
+            root,
+            None,
+            LayoutKind::Container,
+            &root_style,
+            "",
+            Some(Constraints::new(200 * 64, 200 * 64)),
+        )
+        .unwrap());
+    assert!(driver
+        .mount(
+            scroll,
+            Some(root),
+            LayoutKind::Scroll,
+            &scroll_style,
+            "",
+            None,
+        )
+        .unwrap());
+    assert!(driver
+        .mount(
+            section,
+            Some(scroll),
+            LayoutKind::Container,
+            &section_style,
+            "",
+            None,
+        )
+        .unwrap());
+    assert!(driver
+        .mount(
+            sticky,
+            Some(section),
+            LayoutKind::Container,
+            &sticky_style,
+            "",
+            None,
+        )
+        .unwrap());
+    assert!(driver
+        .mount(
+            body,
+            Some(section),
+            LayoutKind::Container,
+            &body_style,
+            "",
+            None,
+        )
+        .unwrap());
+    let mut deltas = Vec::new();
+    let text = TextSource::default();
+    driver
+        .flush_sync(&text, &mut |d| {
+            deltas.push(d);
+            Ok(())
+        })
+        .unwrap();
+    while !driver.commit() {}
+
+    // At scroll 0, `position: sticky; top: 12px` keeps its normal-flow origin (not shifted by
+    // `position: relative` top: 12px).
+    let sticky_rect = deltas
+        .iter()
+        .rfind(|d| d.id == sticky)
+        .expect("sticky delta")
+        .rect;
+    assert_eq!(sticky_rect, in_px(0, 0, 200, 32));
+
+    // Its solver style keeps `Position::Sticky` and its authored `top: 12px` inset so
+    // `LayoutJob::sticky_constraints` projects the real constraint and scroll offset.
+    let (job, key) = driver.solver_box(sticky).expect("sticky solver box");
+    let solved_style = job.tree().style(key);
+    assert_eq!(solved_style.position, exact_layout::Position::Sticky);
+    assert_eq!(
+        solved_style.inset,
+        [
+            exact_layout::LengthValue::Px(12.),
+            exact_layout::LengthValue::Auto,
+            exact_layout::LengthValue::Auto,
+            exact_layout::LengthValue::Auto,
+        ]
+    );
+
+    let constraints = job
+        .sticky_constraints(
+            exact_layout::LayoutSize {
+                width: exact_layout::LayoutUnit::from_raw(200 * 64),
+                height: exact_layout::LayoutUnit::from_raw(200 * 64),
+            },
+            exact_layout::LayoutPoint::default(),
+        )
+        .unwrap();
+    let c = constraints
+        .get(&key)
+        .expect("sticky constraint must be projected for sticky box");
+    assert_eq!(
+        c.insets[0],
+        Some(exact_layout::LayoutUnit::from_raw(12 * 64))
+    );
+    // Scrolling down 50px pins the sticky header to `scroll.y + top = 62px`.
+    let offset = c.offset(exact_layout::LayoutPoint {
+        x: exact_layout::LayoutUnit::ZERO,
+        y: exact_layout::LayoutUnit::from_raw(50 * 64),
+    });
+    assert_eq!(offset.y, exact_layout::LayoutUnit::from_raw(62 * 64));
+
+    // A sticky box inside a flex container and a grid container also preserves normal-flow
+    // layout without applying a `position: relative` offset, while projecting sticky constraints.
+    for (display, extra_rule) in [
+        (Display::Flex, Some(FlexDirection::Column)),
+        (Display::Grid, None),
+    ] {
+        let mut d = exact_core_layout::inspectable_driver();
+        let mut container_style = ComputedStyle::default();
+        container_style.display = display;
+        if let Some(dir) = extra_rule {
+            container_style.flex_direction = dir;
+        }
+        container_style.height = px(300);
+
+        d.begin();
+        assert!(d
+            .mount(
+                root,
+                None,
+                LayoutKind::Container,
+                &root_style,
+                "",
+                Some(Constraints::new(200 * 64, 200 * 64)),
+            )
+            .unwrap());
+        assert!(d
+            .mount(
+                scroll,
+                Some(root),
+                LayoutKind::Scroll,
+                &scroll_style,
+                "",
+                None
+            )
+            .unwrap());
+        assert!(d
+            .mount(
+                section,
+                Some(scroll),
+                LayoutKind::Container,
+                &container_style,
+                "",
+                None,
+            )
+            .unwrap());
+        assert!(d
+            .mount(
+                sticky,
+                Some(section),
+                LayoutKind::Container,
+                &sticky_style,
+                "",
+                None,
+            )
+            .unwrap());
+        assert!(d
+            .mount(
+                body,
+                Some(section),
+                LayoutKind::Container,
+                &body_style,
+                "",
+                None,
+            )
+            .unwrap());
+        let mut out = Vec::new();
+        d.flush_sync(&text, &mut |delta| {
+            out.push(delta);
+            Ok(())
+        })
+        .unwrap();
+        while !d.commit() {}
+        let r = out.iter().rfind(|delta| delta.id == sticky).unwrap().rect;
+        assert_eq!(r, in_px(0, 0, 200, 32), "display {display:?}");
+        let (job, key) = d.solver_box(sticky).unwrap();
+        assert_eq!(
+            job.tree().style(key).position,
+            exact_layout::Position::Sticky
+        );
+        let sc = job
+            .sticky_constraints(
+                exact_layout::LayoutSize {
+                    width: exact_layout::LayoutUnit::from_raw(200 * 64),
+                    height: exact_layout::LayoutUnit::from_raw(200 * 64),
+                },
+                exact_layout::LayoutPoint::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            sc[&key].insets[0],
+            Some(exact_layout::LayoutUnit::from_raw(12 * 64))
+        );
+    }
+
+    // A sticky box holding an absolutely positioned child still acts as its containing block.
+    let mut d = exact_core_layout::inspectable_driver();
+    let abs = SlotId {
+        slot: 5,
+        generation: 1,
+    };
+    let mut abs_style = ComputedStyle::default();
+    abs_style.position = 2; // position: absolute
+    abs_style.insets[3] = px(7); // left: 7px
+    abs_style.insets[0] = px(5); // top: 5px
+    abs_style.width = px(20);
+    abs_style.height = px(10);
+
+    d.begin();
+    assert!(d
+        .mount(
+            root,
+            None,
+            LayoutKind::Container,
+            &root_style,
+            "",
+            Some(Constraints::new(200 * 64, 200 * 64)),
+        )
+        .unwrap());
+    assert!(d
+        .mount(
+            scroll,
+            Some(root),
+            LayoutKind::Scroll,
+            &scroll_style,
+            "",
+            None
+        )
+        .unwrap());
+    assert!(d
+        .mount(
+            section,
+            Some(scroll),
+            LayoutKind::Container,
+            &section_style,
+            "",
+            None,
+        )
+        .unwrap());
+    assert!(d
+        .mount(
+            sticky,
+            Some(section),
+            LayoutKind::Container,
+            &sticky_style,
+            "",
+            None,
+        )
+        .unwrap());
+    assert!(d
+        .mount(
+            abs,
+            Some(sticky),
+            LayoutKind::Container,
+            &abs_style,
+            "",
+            None
+        )
+        .unwrap());
+    let mut out = Vec::new();
+    d.flush_sync(&text, &mut |delta| {
+        out.push(delta);
+        Ok(())
+    })
+    .unwrap();
+    while !d.commit() {}
+    let abs_rect = out.iter().rfind(|delta| delta.id == abs).unwrap().rect;
+    assert_eq!(abs_rect, in_px(7, 5, 20, 10));
+}

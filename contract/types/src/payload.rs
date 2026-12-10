@@ -296,6 +296,7 @@ fn written(e: &Expr) -> Option<String> {
 /// The refusal's text. `control` is [`contract_syntax::input_control`] of
 /// the element; `params` the action's declared parameters with their types
 /// as far as they are known; `arg_types` the call site's arguments' types.
+/// The formatter omits captures injected by expansion.
 pub fn handler_arity_message(
     event: &str,
     control: Option<&str>,
@@ -304,6 +305,13 @@ pub fn handler_arity_message(
     params: &[(String, Ty)],
     arg_types: &[Option<Ty>],
 ) -> String {
+    let captures = params
+        .iter()
+        .take_while(|(n, _)| n.starts_with(crate::calls::CAPTURE))
+        .count();
+    let params = &params[captures..];
+    let args = &args[captures.min(args.len())..];
+    let arg_types = &arg_types[captures.min(arg_types.len())..];
     let name = name.split('#').next().unwrap_or(name);
     let quoted: Vec<String> = args
         .iter()
@@ -409,4 +417,23 @@ pub fn handler_signature(event: &str) -> Option<String> {
         signature += &format!(", or {} for its `{record}`", declare(&params));
     }
     Some(signature)
+}
+
+#[test]
+fn handler_arity_message_omits_lifted_captures() {
+    let span = contract_syntax::Span::default();
+    let args = [
+        Expr::Str("label".into(), span),
+        Expr::Ident("mode".into(), span),
+    ];
+    let params = [
+        ("@capture:1:0".into(), Ty::String),
+        ("x".into(), Ty::Unknown),
+        ("y".into(), Ty::Number),
+    ];
+    let arg_types = [Some(Ty::String), Some(Ty::Bool)];
+    assert_eq!(
+        handler_arity_message("press", None, "pick#1", &args, &params, &arg_types),
+        "`press=pick(mode)` calls `pick` with `mode` and nothing more; declare `action pick(x: bool)`, or `action pick(x: bool, event: MouseEvent)` for its `MouseEvent`"
+    );
 }

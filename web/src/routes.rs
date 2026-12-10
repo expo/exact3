@@ -931,7 +931,7 @@ pub(crate) fn call(
         SearchParam => {
             let name = pop(stack)?;
             let entry = pop(stack)?;
-            format!("(new Map({entry}[2].split('?')[1]?.split('&').map(p=>p.split('=').map(decodeURIComponent))||[]).get({name})||'')")
+            format!("((u,k)=>{{const q=u.indexOf('?');if(q<0)return'';for(const p of u.slice(q+1).split('&')){{const i=p.indexOf('=');try{{if(decodeURIComponent(i<0?p:p.slice(0,i))===k)return i<0?'':decodeURIComponent(p.slice(i+1));}}catch{{}}}}return'';}})({entry}[2],{name})")
         }
         Push | Replace | Go | Open | Reset => {
             let url = pop(stack)?;

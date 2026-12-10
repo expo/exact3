@@ -27,6 +27,60 @@ public protocol ExactOAuthTransport: Sendable {
     bundle: TokenBundle, refreshToken: String?
   )
   func revoke(issuer: String, token: String) async throws
+  func endSession(logoutUrl: URL, postLogoutRedirectUri: String?, state: String) async throws
+}
+
+extension ExactOAuthTransport {
+  public func endSession(
+    logoutUrl _: URL,
+    postLogoutRedirectUri _: String?,
+    state _: String
+  ) async throws {
+    throw ModuleCallError.custom(
+      code: "Unavailable",
+      message: "no platform OAuth end-session bridge bound"
+    )
+  }
+}
+
+public struct ExactOAuthSignOutOptions: Sendable, Equatable {
+  public let endSession: Bool
+  public let endSessionEndpoint: String?
+  public let clientId: String?
+  public let idTokenHint: String?
+  public let postLogoutRedirectUri: String?
+  public let grantedOrigins: Set<String>
+  public let allowLanDevHttp: Bool
+
+  public init(
+    endSession: Bool = false,
+    endSessionEndpoint: String? = nil,
+    clientId: String? = nil,
+    idTokenHint: String? = nil,
+    postLogoutRedirectUri: String? = nil,
+    grantedOrigins: Set<String> = [],
+    allowLanDevHttp: Bool = false
+  ) {
+    self.endSession = endSession
+    self.endSessionEndpoint = endSessionEndpoint
+    self.clientId = clientId
+    self.idTokenHint = idTokenHint
+    self.postLogoutRedirectUri = postLogoutRedirectUri
+    self.grantedOrigins = grantedOrigins
+    self.allowLanDevHttp = allowLanDevHttp
+  }
+}
+
+public struct ExactOAuthSignOutOutcome: Sendable, Equatable {
+  public let revoked: Bool
+  public let endSessionCompleted: Bool
+  public let code: String?
+
+  public init(revoked: Bool, endSessionCompleted: Bool, code: String?) {
+    self.revoked = revoked
+    self.endSessionCompleted = endSessionCompleted
+    self.code = code
+  }
 }
 
 /// Session-scoped Apple OAuth 2.0 / OIDC PKCE adapter conforming to `ExactOauthProtocolSlice`.
@@ -271,7 +325,83 @@ public final class ExactOAuthSession:
     return try await task.value
   }
 
+  /// Validates an OAuth endpoint URL against `grantedOrigins` (HTTPS, strict loopback HTTP, or
+  /// explicit LAN dev HTTP when opted in) and builds the RP-initiated logout URL carrying
+  /// `id_token_hint`, `client_id`, `post_logout_redirect_uri`, and CSRF `state`.
+  public static func buildLogoutUrl(
+    endSessionEndpoint: String,
+    clientId: String?,
+    idTokenHint: String?,
+    postLogoutRedirectUri: String?,
+    state: String,
+    grantedOrigins: Set<String>,
+    allowLanDevHttp: Bool = false
+  ) throws -> URL {
+    guard var components = URLComponents(string: endSessionEndpoint),
+      let scheme = components.scheme?.lowercased(),
+      let rawHost = components.host,
+      !rawHost.isEmpty,
+      components.user == nil,
+      components.password == nil
+    else {
+      throw ModuleCallError.custom(
+        code: "UngrantedOrigin",
+        message: "invalid end_session_endpoint origin"
+      )
+    }
+    let host = rawHost.lowercased()
+    let bareHost = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    let isLoopback = bareHost == "127.0.0.1" || bareHost == "localhost" || bareHost == "::1"
+    guard scheme == "https" || (scheme == "http" && (allowLanDevHttp || isLoopback)) else {
+      throw ModuleCallError.custom(
+        code: "UngrantedOrigin",
+        message: "scheme \(scheme) refused for end_session_endpoint"
+      )
+    }
+    let defaultPort = scheme == "https" ? 443 : 80
+    let effectivePort = components.port ?? defaultPort
+    let canonicalHost = bareHost.contains(":") ? "[\(bareHost)]" : bareHost
+    let originWithPort = "\(scheme)://\(canonicalHost):\(effectivePort)"
+    let originDefault =
+      effectivePort == defaultPort ? "\(scheme)://\(canonicalHost)" : originWithPort
+    let allowed = grantedOrigins.contains { raw in
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      return trimmed == originDefault || trimmed == originWithPort
+    }
+    guard allowed else {
+      throw ModuleCallError.custom(
+        code: "UngrantedOrigin",
+        message: "end_session_endpoint origin is not granted"
+      )
+    }
+    var items = components.queryItems ?? []
+    if let idTokenHint, !idTokenHint.isEmpty {
+      items.append(URLQueryItem(name: "id_token_hint", value: idTokenHint))
+    }
+    if let clientId, !clientId.isEmpty {
+      items.append(URLQueryItem(name: "client_id", value: clientId))
+    }
+    if let postLogoutRedirectUri, !postLogoutRedirectUri.isEmpty {
+      items.append(URLQueryItem(name: "post_logout_redirect_uri", value: postLogoutRedirectUri))
+    }
+    if !state.isEmpty {
+      items.append(URLQueryItem(name: "state", value: state))
+    }
+    components.queryItems = items
+    guard let url = components.url else {
+      throw ModuleCallError.custom(
+        code: "UngrantedOrigin",
+        message: "could not encode end_session_endpoint URL"
+      )
+    }
+    return url
+  }
+
   public func signOut() async throws {
+    _ = try await signOut(options: ExactOAuthSignOutOptions())
+  }
+
+  public func signOut(options: ExactOAuthSignOutOptions) async throws -> ExactOAuthSignOutOutcome {
     let snapshot: (String?, String?, Task<TokenBundle, Error>?) = try lock.withLock { st in
       if st.destroyed {
         throw ModuleCallError.custom(
@@ -288,8 +418,53 @@ public final class ExactOAuthSession:
       return pair
     }
     snapshot.2?.cancel()
+    var revoked = false
     if let issuer = snapshot.0, let token = snapshot.1 {
       try await transport.revoke(issuer: issuer, token: token)
+      revoked = true
+    }
+    guard options.endSession else {
+      return ExactOAuthSignOutOutcome(revoked: revoked, endSessionCompleted: false, code: nil)
+    }
+    guard let endpoint = options.endSessionEndpoint, !endpoint.isEmpty else {
+      return ExactOAuthSignOutOutcome(
+        revoked: revoked,
+        endSessionCompleted: false,
+        code: "end_session"
+      )
+    }
+    let state = try Self.generateRandomToken()
+    let logoutUrl = try Self.buildLogoutUrl(
+      endSessionEndpoint: endpoint,
+      clientId: options.clientId,
+      idTokenHint: options.idTokenHint,
+      postLogoutRedirectUri: options.postLogoutRedirectUri,
+      state: state,
+      grantedOrigins: options.grantedOrigins,
+      allowLanDevHttp: options.allowLanDevHttp
+    )
+    do {
+      try await transport.endSession(
+        logoutUrl: logoutUrl,
+        postLogoutRedirectUri: options.postLogoutRedirectUri,
+        state: state
+      )
+      return ExactOAuthSignOutOutcome(revoked: revoked, endSessionCompleted: true, code: nil)
+    } catch let err as ModuleCallError {
+      if case .custom(let code, _) = err, code == "UngrantedOrigin" {
+        throw err
+      }
+      return ExactOAuthSignOutOutcome(
+        revoked: revoked,
+        endSessionCompleted: false,
+        code: "end_session"
+      )
+    } catch {
+      return ExactOAuthSignOutOutcome(
+        revoked: revoked,
+        endSessionCompleted: false,
+        code: "end_session"
+      )
     }
   }
 

@@ -9,6 +9,12 @@ pub use exact_schema::*;
 #[allow(missing_docs, clippy::all)]
 mod storage {
     use super::*;
+    // Generated code from `kernel/schema/build/schema_types.rs` names `exact_textflow::ShapeOutside`.
+    // Keep `schema_types.rs` untouched so `SCHEMA_DIGEST` (which hashes `schema_types.rs`) does not
+    // rotate while `exact-kernel-style` owns `ShapeOutside` directly without depending on `exact-textflow`.
+    mod exact_textflow {
+        pub(super) use crate::shape::ShapeOutside;
+    }
     include!(concat!(env!("OUT_DIR"), "/schema.rs"));
 }
 

@@ -87,7 +87,16 @@ impl Hooks {
         let live = pick(self.removable, "if(!n._retired)");
         let closed = self.closed();
         let open = closed.map_or_else(String::new, |closed| format!("!n.matches('{closed}')"));
-        let mut runtime = compact_parts(
+        let write = if self.text_writer {
+            "writeTextarea(n,n.model);"
+        } else {
+            "n.value=n.model;"
+        };
+        let mut runtime = String::new();
+        if self.text_writer {
+            runtime.push_str(include_str!("textarea.js"));
+        }
+        runtime.push_str(&compact_parts(
             include_str!("text.js"),
             &[
                 ("gone", &gone),
@@ -102,6 +111,7 @@ impl Hooks {
                         "delete n._restored;",
                     ),
                 ),
+                ("write", write),
                 ("guard", guard),
                 ("hold", hold),
                 ("work", visits),
@@ -128,7 +138,7 @@ impl Hooks {
                 ("ime", self.retire_ime(adopting)),
                 ("release", release),
             ],
-        )?;
+        )?);
         // A field enters the ordered replay when it has a reader and can act.
         let sampled = tested(&[(!all_read, "read"), (closed.is_some(), &open)], "&&", "");
         if early && adopting {

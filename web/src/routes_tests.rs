@@ -439,3 +439,27 @@ fn seeded_route_source_contract_forbids_precommit_and_legacy_routers() {
         );
     }
 }
+
+/// SearchParam lowering uses `indexOf('?')` and `indexOf('=')` rather than `.split('?')[1]` /
+/// `.split('=')`, so query values containing `?` or `=` survive intact (LLP 1245 Wave 2).
+#[test]
+fn search_param_lowering_preserves_embedded_question_and_equals() {
+    let source = "routes nav\n  home \"/\"\ncomponent App\n  view\n    text searchParam(top(nav), \"next\")\n";
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let mut stack = vec!["routeTop()".to_string(), "\"next\"".to_string()];
+    let emitted = call(&plan, exact_plan::Stdlib::SearchParam, &mut stack).unwrap();
+    assert!(
+        emitted.contains("indexOf('?')") && emitted.contains("indexOf('=')"),
+        "expected indexOf-based query parser, got: {emitted}"
+    );
+    assert!(
+        !emitted.contains("split('?')") && !emitted.contains("split('=')"),
+        "must not truncate query at second ? or =: {emitted}"
+    );
+    let session_js = include_str!("route-session.js");
+    assert!(
+        session_js.contains("const routeQ=(u,k)=>{const q=u.indexOf('?');"),
+        "routeQ must use indexOf('?')"
+    );
+}

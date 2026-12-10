@@ -25,16 +25,24 @@ func measureStyledText(
 }
 
 struct MeasurementFont: Hashable {
-  let size: UInt32
-  let weight: UInt32
-  let slant: UInt32
-  let numeric: UInt32
+  let size, weight, slant, stretch, optical, family, numeric, ligatures: UInt32
+  let variations, features: String
 
-  init(_ style: ExactSceneResolvedStyle) {
-    size = style.size.bitPattern
-    weight = style.weight
-    slant = style.slant
-    numeric = style.numeric
+  init(_ style: ExactSceneResolvedStyle, _ bytes: UnsafeBufferPointer<UInt8>) {
+    (size, weight, slant, stretch) = (
+      style.size.bitPattern, style.weight, style.slant, style.stretch.bitPattern
+    )
+    (optical, family, numeric, ligatures) = (
+      style.optical, style.family, style.numeric, style.ligatures
+    )
+    variations = measurementSlice(style.variations_offset, style.variations_count, bytes)
+    features = measurementSlice(style.features_offset, style.features_count, bytes)
+  }
+
+  var usesPlainSystemFont: Bool {
+    let s = Float(bitPattern: stretch)
+    return family <= 2 && (s == 0 || s == 100) && optical == 0 && ligatures == 0
+      && variations.isEmpty && features.isEmpty
   }
 
   func resolve() -> UIFont {
@@ -45,8 +53,105 @@ struct MeasurementFont: Hashable {
         weight = .regular
       }
     #endif
-    let base = UIFont.systemFont(ofSize: points, weight: weight)
-    return resolveMeasurementFont(base, slant, numeric, points)
+    let base: UIFont
+    switch family {
+    case 5, 6: base = UIFont.monospacedSystemFont(ofSize: points, weight: weight)
+    case 3, 4, 7:
+      let sys = UIFont.systemFont(ofSize: points, weight: weight)
+      base =
+        sys.fontDescriptor.withDesign(family == 7 ? .rounded : .serif)
+        .map { UIFont(descriptor: $0, size: points) } ?? sys
+    default: base = UIFont.systemFont(ofSize: points, weight: weight)
+    }
+    return applyMeasurementTypography(
+      resolveMeasurementFont(base, slant, numeric, points), self, points)
+  }
+}
+
+private func measurementSlice(
+  _ offset: UInt32, _ count: UInt32, _ bytes: UnsafeBufferPointer<UInt8>
+) -> String {
+  let (start, len) = (Int(offset), Int(count))
+  guard len > 0, start >= 0, start + len <= bytes.count else { return "" }
+  let raw = String(
+    decoding: UnsafeBufferPointer(rebasing: bytes[start..<(start + len)]), as: UTF8.self)
+  return raw == "normal" ? "" : raw
+}
+
+private func applyMeasurementTypography(
+  _ base: UIFont, _ key: MeasurementFont, _ points: CGFloat
+) -> UIFont {
+  guard !key.usesPlainSystemFont else { return base }
+  var font = base
+  let (stretch, ownOptical) = (CGFloat(Float(bitPattern: key.stretch)), key.optical != 0)
+  let hasStretch = stretch > 0 && stretch != 100
+  let parsedVars = parseFontTagEntries(key.variations).compactMap { tag, rest -> (UInt32, Float)? in
+    guard let value = Float(rest), value.isFinite else { return nil }
+    return (tag.utf8.reduce(0) { ($0 << 8) | UInt32($1) }, value)
+  }
+  if hasStretch || ownOptical || !parsedVars.isEmpty {
+    let supported = Set(
+      (CTFontCopyVariationAxes(font as CTFont) as? [[CFString: Any]] ?? []).compactMap {
+        ($0[kCTFontVariationAxisIdentifierKey] as? NSNumber)?.uint32Value
+      })
+    var axes = CTFontCopyVariation(font as CTFont) as? [NSNumber: NSNumber] ?? [:]
+    let opsz: UInt32 = 0x6f70_737a
+    if ownOptical { axes[opsz as NSNumber] = nil }
+    if hasStretch, supported.contains(0x7764_7468) {
+      axes[0x7764_7468 as NSNumber] = stretch as NSNumber
+    }
+    for (tag, val) in parsedVars where supported.contains(tag) {
+      axes[tag as NSNumber] = val as NSNumber
+    }
+    if !ownOptical, supported.contains(opsz), axes[opsz as NSNumber] == nil {
+      axes[opsz as NSNumber] = points as NSNumber
+    }
+    if !axes.isEmpty || ownOptical {
+      var attrs: [CFString: Any] = [kCTFontVariationAttribute: axes]
+      if ownOptical { attrs[kCTFontOpticalSizeAttribute] = "none" }
+      let desc = CTFontDescriptorCreateWithAttributes(attrs as CFDictionary)
+      font = CTFontCreateCopyWithAttributes(font as CTFont, points, nil, desc) as UIFont
+    }
+  }
+  var otFeatures: [(String, Int)] = []
+  let ligBits = Int(key.ligatures)
+  if ligBits != 0 {
+    for (tags, shift) in [(["liga", "clig"], 0), (["dlig"], 2), (["hlig"], 4), (["calt"], 6)] {
+      let (on, off) = ((ligBits >> shift) & 1 != 0, (ligBits >> (shift + 1)) & 1 != 0)
+      if on || off { otFeatures += tags.map { ($0, on ? 1 : 0) } }
+    }
+  }
+  for (tag, rest) in parseFontTagEntries(key.features) {
+    let val = rest.isEmpty || rest == "on" ? 1 : (rest == "off" ? 0 : Int(rest))
+    guard let val, val >= 0 else { continue }
+    otFeatures.removeAll { $0.0 == tag }
+    otFeatures.append((tag, val))
+  }
+  if !otFeatures.isEmpty {
+    if key.numeric == 1 && !otFeatures.contains(where: { $0.0 == "tnum" }) {
+      otFeatures.insert(("tnum", 1), at: 0)
+    }
+    let settings =
+      otFeatures.map {
+        [kCTFontOpenTypeFeatureTag: $0.0, kCTFontOpenTypeFeatureValue: $0.1]
+      } as CFArray
+    let desc = CTFontDescriptorCreateWithAttributes(
+      [kCTFontFeatureSettingsAttribute: settings] as CFDictionary)
+    font = CTFontCreateCopyWithAttributes(font as CTFont, points, nil, desc) as UIFont
+  }
+  return font
+}
+
+private func parseFontTagEntries(_ css: String) -> [(String, String)] {
+  guard !css.isEmpty else { return [] }
+  return css.split(separator: ",").compactMap { raw in
+    let part = raw.trimmingCharacters(in: .whitespaces)
+    guard let q = part.first, q == "\"" || q == "'",
+      let end = part.dropFirst().firstIndex(of: q)
+    else { return nil }
+    let tag = String(part[part.index(after: part.startIndex)..<end])
+    guard tag.utf8.count == 4 else { return nil }
+    return (tag, part[part.index(after: end)...].trimmingCharacters(in: .whitespaces))
   }
 }
 
@@ -131,8 +236,9 @@ final class StyledTextMeasurer {
     resources = TextMeasurementResources()
   }
 
-  private func font(_ style: ExactSceneResolvedStyle) -> UIFont {
-    let key = MeasurementFont(style)
+  private func font(_ style: ExactSceneResolvedStyle, _ bytes: UnsafeBufferPointer<UInt8>) -> UIFont
+  {
+    let key = MeasurementFont(style, bytes)
     if let (_, font) = fonts.first(where: { $0.0 == key }) { return font }
     let font = key.resolve()
     if fonts.count == 64 { fonts.removeAll(keepingCapacity: true) }
@@ -234,7 +340,7 @@ final class StyledTextMeasurer {
     _ runs: UnsafeBufferPointer<ExactSceneMeasureRun>, _ paragraph: ExactSceneMeasureParagraph,
     _ bytes: UnsafeBufferPointer<UInt8>, _ width: Float
   ) -> ExactSceneMetrics {
-    resources.measure(runs, paragraph, bytes, width, font)
+    resources.measure(runs, paragraph, bytes, width) { self.font($0, bytes) }
   }
 }
 

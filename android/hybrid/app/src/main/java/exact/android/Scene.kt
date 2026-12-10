@@ -160,6 +160,7 @@ class SceneNode(var id: Int) {
     var reorderListNode: Int = 0
 
     // Platform-owned scroll state for scrollable containers.
+    var scrollX: Float = 0f
     var scrollY: Float = 0f
 
     // Cached HWUI display list for list rows and static panels.
@@ -194,7 +195,10 @@ class SceneNode(var id: Int) {
     val isAxPressed: Boolean get() = (flags and FLAG_AX_PRESSED) != 0
     val isAxExpanded: Boolean get() = (flags and FLAG_AX_EXPANDED) != 0
     val isAxHidden: Boolean get() = (flags and FLAG_AX_HIDDEN) != 0
+    val maxScrollX: Float get() = (contentWidth - width).coerceAtLeast(0f)
     val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
+    val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
+    val canScrollY: Boolean get() = isScrollable && maxScrollY > 0.5f
 
     fun reset(newId: Int) {
         id = newId
@@ -215,7 +219,7 @@ class SceneNode(var id: Int) {
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
         gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
         isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
-        scrollY = 0f; renderDirty = true
+        scrollX = 0f; scrollY = 0f; renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
         cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
     }
@@ -343,7 +347,10 @@ class SceneState {
         for (id in renewedIds) {
             val node = nodes[id]
             if (node != null) {
-                if (node.isScrollable) node.scrollY = 0f
+                if (node.isScrollable) {
+                    node.scrollX = 0f
+                    node.scrollY = 0f
+                }
                 node.renderDirty = true
                 dirtyVisual.add(id)
             }
@@ -496,6 +503,7 @@ class SceneState {
             }
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
+                node.scrollX = node.scrollX.coerceIn(0f, node.maxScrollX)
                 node.scrollY = node.scrollY.coerceIn(0f, node.maxScrollY)
             } else if (scrollableIds.remove(id)) {
                 scrollableTopologyChanged = true
@@ -883,7 +891,9 @@ class SceneState {
                 if (gt.rotateDeg != 0f) parentMatrix.preRotate(gt.rotateDeg, cur.width * 0.5f, curH * 0.5f)
                 if (gt.scale != 1f) parentMatrix.preScale(gt.scale, gt.scale, cur.width * 0.5f, curH * 0.5f)
             }
-            if (cur.isScrollable && cur.scrollY != 0f) parentMatrix.preTranslate(0f, -cur.scrollY)
+            if (cur.isScrollable && (cur.scrollX != 0f || cur.scrollY != 0f)) {
+                parentMatrix.preTranslate(-cur.scrollX, -cur.scrollY)
+            }
         }
         return false
     }
@@ -952,8 +962,8 @@ class SceneState {
         ) {
             return false
         }
-        val childMatrix = if (n.isScrollable && n.scrollY != 0f) {
-            Matrix(nodeMatrix).apply { preTranslate(0f, -n.scrollY) }
+        val childMatrix = if (n.isScrollable && (n.scrollX != 0f || n.scrollY != 0f)) {
+            Matrix(nodeMatrix).apply { preTranslate(-n.scrollX, -n.scrollY) }
         } else {
             nodeMatrix
         }

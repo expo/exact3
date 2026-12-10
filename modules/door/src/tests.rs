@@ -1029,3 +1029,57 @@ fn cancelling_a_granted_waiter_returns_the_successor_it_wakes() {
     let (_, adm) = admit_outer(&mut door, &mut coords);
     assert!(matches!(adm, Admission::Acquired(_)));
 }
+
+#[test]
+fn seeded_non_user_origins_cannot_open_interactive_auth_even_with_spoofed_flags() {
+    let (mut door, mut coords) = make_door(Target::Ios, Binding::Double);
+    let good_args = BTreeMap::from([
+        ("path".into(), json!("app:/allowed/note.txt")),
+        ("url".into(), json!("https://api.example/v1")),
+    ]);
+
+    // Tool, SystemWake, and Internal origins MUST be refused for user-activated operations
+    // (such as openAuthSession) even if a caller passes user_activation=true, foreground=true.
+    for origin in [
+        CallOrigin::Tool,
+        CallOrigin::SystemWake,
+        CallOrigin::Internal,
+    ] {
+        let res = door.admit_call(
+            &mut coords,
+            "@exact/demo",
+            "readScopedFile",
+            &good_args,
+            1,
+            origin,
+            true,
+            true,
+            false,
+            None,
+            None,
+        );
+        assert!(
+            matches!(res, Err(DoorError::UserActivationRequired { .. })),
+            "origin {origin:?} must be refused for interactive user-activated op, got {res:?}"
+        );
+    }
+
+    // App and UserGesture with genuine user_activation=true, foreground=true are still admitted.
+    let (ctx, _) = door
+        .admit_call(
+            &mut coords,
+            "@exact/demo",
+            "readScopedFile",
+            &good_args,
+            1,
+            CallOrigin::UserGesture,
+            true,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+    door.complete_call(&mut coords, ctx.request_id, false)
+        .unwrap();
+}

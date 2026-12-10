@@ -173,6 +173,15 @@ Without one of the two, a reviewer refuses the change.
   `max-content`/`fit-content`/`stretch`, `LastBaseline`, clearing `<br>`, `display: flow-root`,
   multi-occurrence/unknown named grid lines, and abspos self-alignment (`49 -> 345 / 1,056` WPT
   matches, `0` differs against pinned `HeadlessChrome/156.0.8078.4`).
+- **Option B `exact2` parity recovery, session `LayoutEnv`/foldable posture, multiline `textarea`, and `apps/duo-lab` / `apps/caltrain` parity**
+  ([LLP 1245](../llp/1245-exact2-regression-recovery-and-defect-verification.rfc.md),
+  [LLP 1245.000](../llp/1245.000-content-owners-local-safe-areas-and-duo-posture.rfc.md) `S1`–`S4`;
+  owner waiver 2026-12-09): promotes `apps/duo-lab` and `apps/caltrain` parity into cutover scope
+  through four thin `P9` vertical slices (session-owned `LayoutEnv` + single `ViewportFold` +
+  `FoldHost.swift`, multiline `textarea` via shared `TextInputView`, atomic owner clearance +
+  unified scroll-inset writer, and HTML menu popovers + opt-in iOS 27.1 `ArrangementHost.swift`),
+  keeping desktop hosts (`macOS`/`Windows`/`Linux`/`watchOS`/`tvOS`) deferred, `SCHEMA_DIGEST`
+  unchanged, and `apps/hello` at `+0 B`.
 
 ## Named debt carried past M2
 

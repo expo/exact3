@@ -31,6 +31,7 @@ pub struct Node {
     pub frame: [f32; 4],
     pub inert: bool,
     pub clip: Option<[f32; 4]>,
+    pub content_width: f32,
     pub content_height: f32,
     pub background: u32,
     pub opacity: Option<f32>,
@@ -154,7 +155,8 @@ impl Mirror {
                 node.clip = on.then_some(rect);
             }
             if mask & MASK_SCROLL != 0 {
-                let (_w, h, _lo, _hi) = (r.f32(), r.f32(), r.f32(), r.f32());
+                let (w, h, _lo, _hi) = (r.f32(), r.f32(), r.f32(), r.f32());
+                node.content_width = w;
                 node.content_height = h;
             }
             if mask & MASK_CHILDREN != 0 {

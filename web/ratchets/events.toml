@@ -8,5 +8,6 @@
 # The draft field is bound and read, so the page links the single control writer (LLP 1172.011.000 §7).
 # The resource script has no entry to the writer, so the page takes the row patcher and the
 # transactional turn with it (LLP 1191 D2 slice 4): +14354 raw, +3848 Brotli, of which the writer is 6930 raw.
+# Caret-preserving controlled <input> writer (writeTextarea with selectable-type guard) adds 7 Brotli bytes (LLP 1245 Wave 2).
 raw = 25173
-brotli = 6946
+brotli = 6953

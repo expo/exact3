@@ -5,7 +5,8 @@
 # Staged concat and finite checks refuse before any draft slot is written.
 # Every field is bound and read, so the small script links the single control writer in place
 # of its input glue (LLP 1172.011.000 §7): document and script +2432 raw, +782 / +776 Brotli.
-raw = 6600
-brotli = 1847
-script = 5492
-script_brotli = 1563
+# Caret-preserving controlled <input> writer (writeTextarea with selectable-type guard) adds 316 raw / 193 Brotli document bytes and 316 raw / 180 Brotli script bytes (LLP 1245 Wave 2).
+raw = 6916
+brotli = 2040
+script = 5808
+script_brotli = 1743
