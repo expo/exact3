@@ -177,6 +177,10 @@ fn display_only(c: &Component, classes: bool) -> bool {
                         })
                 })
         }
+        // Build-time SVG vector baking (`exact-vector`) requires constant geometry and branch
+        // selection; keep `<svg>` components with conditional children inlined so literal call
+        // arguments fold before vector lowering.
+        Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg => false,
         Node::Use { .. }
         | Node::Children { .. }
         | Node::WithStyle { .. }

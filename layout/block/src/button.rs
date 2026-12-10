@@ -74,6 +74,7 @@ pub struct ButtonFrame {
     pass: Pass,
     widths: Vec<LayoutUnit>,
     checked: bool,
+    allow_clamped_labels: bool,
 }
 
 impl ButtonFrame {
@@ -111,7 +112,16 @@ impl ButtonFrame {
             pass: measure.map_or(Pass::Final, Pass::Measure),
             widths: Vec::new(),
             checked: false,
+            allow_clamped_labels: false,
         }
+    }
+
+    /// Admit paragraph line-clamping (`paragraph_limit`) inside Tier-2 compound buttons
+    /// (such as product-card buttons holding `line-clamp` titles) while keeping the default
+    /// parity refusal unchanged (`P9`).
+    pub fn with_clamped_labels(mut self) -> Self {
+        self.allow_clamped_labels = true;
+        self
     }
 
     /// The border-box inline size the containing block offers the button:
@@ -147,7 +157,12 @@ impl ButtonFrame {
 impl SolverFrame for ButtonFrame {
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         if !self.checked {
-            if let Err(reason) = crate::check_button_contents(ctx.tree, ctx.node) {
+            let check = if self.allow_clamped_labels {
+                crate::button_scope::check_button_contents_with_clamped_labels(ctx.tree, ctx.node)
+            } else {
+                crate::check_button_contents(ctx.tree, ctx.node)
+            };
+            if let Err(reason) = check {
                 return FrameStep::Refuse(reason);
             }
             self.checked = true;

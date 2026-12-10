@@ -24,6 +24,7 @@ extension SessionView {
     resetRecycledHover(view)
     resetRecycledColourScope(id, view)
     resetRecycledGesture(view)
+    resetRecycledGlyphText(view)
   }
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool {
     let vt = type(of: view)

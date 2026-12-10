@@ -499,12 +499,12 @@ import UIKit
         )
       }
     #endif
-    func disposeAccess() {
+    func clearAccessibilityState() {
       accessObjects.removeAll()
       presentedStates.removeAll()
       liveRegionCadence.removeAll()
       openModal = nil
     }
   }
-  func disposeAccess(_ view: SessionView) { view.disposeAccess() }
+  func disposeAccess(_ view: SessionView) { view.clearAccessibilityState() }
 #endif

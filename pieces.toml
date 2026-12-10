@@ -481,6 +481,7 @@ grow = [
   [37, "Replace dense O(rows * total_colspan) table grid matrix with sparse downward-span intervals in engine/core-layout, decouple navigationBack guard selection from dialog_commands_required, and bound Event::Clock seek timer fires (LLP 1245 Wave 1)."],
   [30, "Admit and carry dynamic TextInput PropId::Type bindings in engine/core-plan and resolve live FieldHints.secure and keyboard traits in engine/core-engine publication (LLP 1246.000 D1)."],
   [7, "Skip stale entries in CoreEngine batched apply_image_sizes, preserve Position::Sticky and authored sticky insets in CoreLayoutDriver, and resolve sibling/nested list ids in seek_window_by_id (LLP 1245 Wave 2)."],
+  [9, "Support Tier-2 single-line white-space:nowrap + overflow-x:hidden + text-overflow:ellipsis truncation in engine/core-layout/src/inline.rs."],
 ]
 
 [[piece]]
@@ -1196,6 +1197,7 @@ grow = [
   [12, "Add transactional LayoutJob::txn_set_paragraph_limit for Tier-2 line-clamp with undo rollback in layout/api/src/incremental.rs."],
   [2108, "LLP 1244 D2: admit vertical writing modes (vertical-rl/vertical-lr), orthogonal block/flex/grid items, native non-flex intrinsic keywords (min-content/max-content/fit-content/stretch), LastBaseline alignment, clearing <br>, display: flow-root, multi-occurrence/unknown named grid lines, and abspos self-alignment across layout/{api,block,flex,grid,corpus} (49 -> 345 WPT matches, 0 differs)."],
   [9, "Evaluate calc() edge padding/margin against zero basis during intrinsic sizing to preserve fixed length terms per CSS Box Sizing 3 §5.2.1 (LLP 1245 Wave 2)."],
+  [18, "Add ButtonFrame::with_clamped_labels opt-in in layout/block so Tier-2 card buttons admit line-clamp text labels without altering default parity refusals."],
 ]
 
 [[piece]]
@@ -1370,6 +1372,7 @@ grow = [
   [116, "Add Android pre-ensureLoaded ExlsReader.kt, KeptAnswers JNI/atomic persistence for primary sessions, and viewport-ranked image priority updates on scroll/commit (LLP 1240.002 S2-S3, 1240.003 S3)."],
   [4, "Decode Android CoreEngine plans through LINKS.component_decoder() for compiled-once component plans (LLP 1243.002 D2)."],
   [454, "Add android/hybrid/src/fields.rs self-framing FieldHints wire projection, captured ShownInputs::post_shown migration for text/native_event/submit with UI-captured secure flag, field_edit_queued, lossless UTF-16 JNI decoding, and ExactFieldHost.kt E9 fencing (LLP 1246.000 D2-D4)."],
+  [32, "Wire Tier-2 JNI boot with kept answers (boot_tier2_jni_with_kept / boot_tier2_with_bridge_and_kept) into Native.createWithKept in android/hybrid."],
 ]
 
 [[piece]]

@@ -507,6 +507,7 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }\n");
             out.push_str("  @inline(__always) func glyphTextFace(_ id: UInt32) {}\n");
             out.push_str("  @inline(__always) func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) {}\n");
+            out.push_str("  @inline(__always) func resetRecycledGlyphText(_ view: UIView) {}\n");
             out.push_str("  @inline(__always) func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) {}\n");
             out.push_str("  @inline(__always) func bringTier2OverlayToFront() {}\n");
         }
@@ -1456,6 +1457,10 @@ mod tests {
             ),
             "{plain}"
         );
+        assert!(
+            plain.contains("@inline(__always) func resetRecycledGlyphText(_ view: UIView) {}"),
+            "{plain}"
+        );
 
         let mut tier2 = String::new();
         SwiftHooks {
@@ -1467,6 +1472,7 @@ mod tests {
         assert!(tier2.contains("if ancestor is UIControl { return true }"));
         assert!(tier2.contains("if ancestor === self { return false }"));
         assert!(!tier2.contains("view is UILabel || view is GlyphTextView"));
+        assert!(!tier2.contains("func resetRecycledGlyphText("));
     }
 
     #[test]

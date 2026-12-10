@@ -6,12 +6,22 @@ use exact_layout::*;
 
 /// Refuse label contexts whose intrinsic or fragmentation offer cannot be resolved.
 pub fn check_button_contents(tree: &dyn LayoutTree, owner: NodeKey) -> Result<(), LayoutRefusal> {
-    check(tree, owner, |node| tree.style(node))
+    check(tree, owner, false, |node| tree.style(node))
+}
+
+/// Variant of [`check_button_contents`] for Tier-2 inline text drivers that admit
+/// `paragraph_limit` (`line-clamp`) on text labels inside compound card buttons.
+pub(crate) fn check_button_contents_with_clamped_labels(
+    tree: &dyn LayoutTree,
+    owner: NodeKey,
+) -> Result<(), LayoutRefusal> {
+    check(tree, owner, true, |node| tree.style(node))
 }
 
 fn check<'a>(
     tree: &'a dyn LayoutTree,
     owner: NodeKey,
+    allow_clamped_labels: bool,
     mut read: impl FnMut(NodeKey) -> &'a BoxStyle,
 ) -> Result<(), LayoutRefusal> {
     let button = read(owner);
@@ -119,7 +129,7 @@ fn check<'a>(
                             .size
                             .iter()
                             .all(|s| matches!(s, LengthValue::Px(_) | LengthValue::Auto)))
-                || tree.paragraph_limit(node).is_some())
+                || (!allow_clamped_labels && tree.paragraph_limit(node).is_some()))
         {
             return Err(LayoutRefusal::UnsupportedFragmentation(
                 "button label in a nested formatting context",
@@ -159,7 +169,7 @@ mod tests {
                 read_count = 0;
                 let started = std::time::Instant::now();
                 for _ in 0..=usize::from(repeated) {
-                    check(tree, owner, |node| {
+                    check(tree, owner, false, |node| {
                         read_count += 1;
                         tree.style(node)
                     })
