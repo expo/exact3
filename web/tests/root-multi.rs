@@ -62,7 +62,7 @@ fn multiple_events_keep_separate_current_handlers() {
                     .node_by_key(k)
                     .unwrap()
                     .props
-                    .str(exact_kernel::PropId::Text)
+                    .str(exact_kernel_style::PropId::Text)
                     .unwrap()
                     .into(),
             );

@@ -89,7 +89,7 @@ fn select_static_uses_selected_options_without_script() {
 }
 #[test]
 fn select_semantics_from_the_copied_runner() {
-    use exact_kernel::PropId;
+    use exact_kernel_style::PropId;
     use serde_json::json;
     let plan = contract::compile(include_str!("fixtures/native-select.contract")).unwrap();
     let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
@@ -178,7 +178,7 @@ fn checkbox_native_and_controlled_event_paths_publish() {
 
 #[test]
 fn checkbox_semantics_from_the_copied_runner() {
-    use exact_kernel::PropId;
+    use exact_kernel_style::PropId;
     use serde_json::json;
     for name in ["checkbox", "switch"] {
         for accepted in [false, true] {
@@ -336,7 +336,7 @@ fn range_native_values_and_event_paths_publish() {
 
 #[test]
 fn range_semantics_from_the_copied_runner() {
-    use exact_kernel::PropId;
+    use exact_kernel_style::PropId;
     use serde_json::json;
     let plan = contract::compile(include_str!("fixtures/native-range.contract")).unwrap();
     let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
@@ -362,7 +362,7 @@ fn range_semantics_from_the_copied_runner() {
         let snap = runner.scene();
         let core_id = runner.core_node(id);
         let node = runner.kernel().node(id).unwrap();
-        let range = exact_kernel::Range::of(node.props);
+        let range = exact_kernel_style::Range::of(node.props);
         expected.push(json!({"role":format!("{:?}",snap.role(core_id).unwrap()).to_lowercase(),"name":snap.name(core_id).unwrap(),"value":range.shown(node.props),"min":range.min,"max":range.max}));
         assert!(node.props.str(PropId::Value).is_some());
     }
@@ -587,7 +587,7 @@ fn readonly_on_nontext_controls_refuses_instead_of_emitting_an_inert_attribute()
 
 #[test]
 fn select_option_projection_carries_implicit_values_and_disabled_state() {
-    use exact_kernel::PropId;
+    use exact_kernel_style::PropId;
     use serde_json::json;
     let source = "component App\n  view\n    select value=\"b\" autocomplete=\"off\" aria-label=\"Choices\"\n      option \" Alpha \"\n      option \"Beta\" value=\"b\" disabled=true\n      option \"Gamma\" value=\"g\"\n";
     let html = publish("select-options", source, false);
@@ -817,7 +817,7 @@ fn range_value_step_base_publications() {
         }
         let key = runner.kernel().find_first_by_test_id("amount").unwrap();
         let node = runner.kernel().node_by_key(key).unwrap();
-        expected.push(exact_kernel::control::Range::of(node.props).shown(node.props));
+        expected.push(exact_kernel_style::Range::of(node.props).shown(node.props));
     }
     if let Some(dest) = std::env::var_os("EXACT_NATIVE_CONTROLS") {
         fs::write(

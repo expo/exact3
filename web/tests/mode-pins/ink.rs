@@ -280,7 +280,7 @@ fn boundary_control_ink_publications() {
         rows.push(
             ids.iter()
                 .map(|id| {
-                    use exact_kernel::StyleId::TextColor;
+                    use exact_kernel_style::StyleId::TextColor;
                     let Answered::Node(Some(view)) = engine
                         .sync(Question::Find {
                             test_id: id.clone(),
@@ -436,13 +436,13 @@ fn wide_scheme_ink_publications() {
         let light = engine
             .read_development(|snap, _, _| {
                 let node = snap.node(reader).unwrap();
-                let row = node.computed(exact_kernel::StyleId::TextColor);
-                let exact_kernel::RowValue::ColorValue(color @ exact_kernel::ColorValue::Wide(id)) =
+                let row = node.computed(exact_kernel_style::StyleId::TextColor);
+                let exact_kernel_style::RowValue::ColorValue(color @ exact_kernel_style::ColorValue::Wide(id)) =
                     row
                 else {
                     panic!("the engine must retain the colour spaces");
                 };
-                let pair = exact_kernel::style::wide::wide(id).unwrap();
+                let pair = exact_kernel_style::style::wide::wide(id).unwrap();
                 assert_eq!(color.resolve(false), color.resolve(true));
                 assert_eq!(node.color_scheme_dark(), Some(on));
                 assert_ne!(pair.light, pair.dark.unwrap());

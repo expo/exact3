@@ -150,7 +150,7 @@ fn flat_control_publications() {
 
 #[test]
 fn range_sanitization_reference() {
-    use exact_kernel::Range;
+    use exact_kernel_style::Range;
     let default = Range {
         min: 0.25,
         max: 100.0,
@@ -279,7 +279,7 @@ fn dirty_control_publications() {
 }
 #[test]
 fn range_endpoint_publications() {
-    use exact_kernel::Range;
+    use exact_kernel_style::Range;
     let cases = [
         (0.0000000001, 2.0, 1.0, 1.0),
         (-2.0, -0.0000000001, 1.0, -1.0),
@@ -317,7 +317,7 @@ fn range_endpoint_publications() {
 
 #[test]
 fn numeric_reader_oracle() {
-    use exact_kernel::Range;
+    use exact_kernel_style::Range;
     let mut rows = vec![];
     for (min, max, step) in [
         (0.0000000001, 2.0, Some(1.0)),
@@ -458,7 +458,7 @@ fn select_after_escape_publications() {
 
 #[test]
 fn range_grammar_publications() {
-    use exact_kernel::{PropId, PropList, PropValue, Range};
+    use exact_kernel_style::{PropId, PropList, PropValue, Range};
     let hex = DECIMAL_RANGE
         .replace("amount = 0.84", "amount = 2")
         .replace("min=0 max=1 step=0.01", "min=0 max=32 step=\"0x10\"");

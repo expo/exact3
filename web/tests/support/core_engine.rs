@@ -24,7 +24,7 @@ impl DataSource for Declared {
 pub struct Mono;
 impl StyledPlatform for Mono {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        use exact_kernel_style::mono_text::{AxisOffer, FromStyleRows as _, Monospace, Paragraph, TextRun, TextStyle};
+        use exact_kernel_style::mono_text::{FromStyleRows as _, Monospace, Paragraph, TextRun, TextStyle};
         let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
         let size = r.runs[0].style.font_size;
         let runs = [TextRun::new(
@@ -58,7 +58,7 @@ pub fn from_plan_viewport(
     session: u64,
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
-    let column = exact_kernel::style::metrics::column();
+    let column = exact_kernel_style::style::metrics::column();
     let mut links = exact_core_link::dynamic(column);
     links.property_mask = (links.property_mask & !exact_core_plan::TABS)
         | exact_core_plan::tabs(&plan)
@@ -566,9 +566,9 @@ impl<D: DataSource> TestRunner<D> {
 
     fn control_payload(&self, view: ViewId, v: ControlValue) -> Result<Value, String> {
         if let Some(n) = self.snapshot.kernel().node(view) {
-            match exact_kernel::ControlKind::of(n.node_type, n.props) {
-                Some(exact_kernel::ControlKind::Range) => {
-                    let range = exact_kernel::Range::of(n.props);
+            match exact_kernel_style::control::control_kind(n.node_type, n.props) {
+                Some(exact_kernel_style::ControlKind::Range) => {
+                    let range = exact_kernel_style::Range::of(n.props);
                     let num = match &v {
                         ControlValue::Number(x) => *x,
                         ControlValue::Text(s) => s.parse::<f64>().unwrap_or(range.min),
@@ -576,7 +576,7 @@ impl<D: DataSource> TestRunner<D> {
                     };
                     return Ok(Value::Number(range.sanitize(num)));
                 }
-                Some(exact_kernel::ControlKind::Select) => {
+                Some(exact_kernel_style::ControlKind::Select) => {
                     if let ControlValue::Text(s) = &v {
                         let choices = self.snapshot.kernel().select_choices(view);
                         if !choices.iter().any(|c| !c.disabled && c.value == *s) {

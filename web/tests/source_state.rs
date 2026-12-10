@@ -67,7 +67,7 @@ fn boot(source: &str) -> CoreEngine {
                 font: 17.,
             },
             platform: Box::new(Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();
@@ -572,7 +572,7 @@ fn dialog_commands_release_only_after_the_runner_accepts() {
                 .node_by_key(key)
                 .unwrap()
                 .props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_kernel_style::PropId::Text)
                 .unwrap()
                 .to_string(),
         );

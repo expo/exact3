@@ -75,7 +75,7 @@ fn independent_route_roots_share_the_existing_transaction() {
                 .node_by_key(key)
                 .unwrap()
                 .props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_kernel_style::PropId::Text)
                 .unwrap()
                 .into();
         }

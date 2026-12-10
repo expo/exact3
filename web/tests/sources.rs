@@ -104,7 +104,7 @@ fn engine(source: &str, body: &str, status: u16, ids: &[String]) -> BTreeMap<Str
                 font: 17.,
             },
             platform: Box::new(Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();

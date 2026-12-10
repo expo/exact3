@@ -1,5 +1,5 @@
 use crate::{census::Census, prepare_checked, Build};
-use exact_kernel::{Dimension, NodeType, PropId};
+use exact_kernel_style::{Dimension, NodeType, PropId};
 use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, SlotsId};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -56,7 +56,7 @@ fn observe(runner: &Runner<()>, ids: &[&str]) -> Value {
         .collect::<Vec<_>>())
 }
 
-fn view(runner: &Runner<()>, id: &str) -> exact_kernel::ViewId {
+fn view(runner: &Runner<()>, id: &str) -> u32 {
     let key = runner.kernel().find_first_by_test_id(id).unwrap();
     runner.kernel().node_by_key(key).unwrap().id
 }

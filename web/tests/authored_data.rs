@@ -892,10 +892,10 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
         let pane = runner.kernel().find_by_test_id("pane")[0];
         let node = runner.kernel().node_by_key(pane).unwrap();
         let attrs: serde_json::Value =
-            serde_json::from_str(node.props.str(exact_kernel::PropId::Dataset).unwrap()).unwrap();
+            serde_json::from_str(node.props.str(exact_kernel_style::PropId::Dataset).unwrap()).unwrap();
         (
             node.props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_kernel_style::PropId::Text)
                 .unwrap()
                 .to_owned(),
             attrs["fixed"].as_str().unwrap().to_owned(),
@@ -1021,7 +1021,7 @@ fn runner_refuses_two_individually_valid_strings_in_one_dataset() {
         .bindings
         .iter()
         .find(|b| {
-            b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Dataset as u16
+            b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Dataset as u16
         })
         .unwrap()
         .expr;

@@ -333,7 +333,7 @@ fn repaired_scalar_visit_handlers_match_the_copied_runner() {
             .node_by_key(key)
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text)
+            .str(exact_kernel_style::PropId::Text)
             .unwrap();
         assert_eq!(text, "Changed");
         frames.push(json!({"name":format!("{name}+routed-href"),"id":format!("m{id}"),"event":dom,"value":text}));

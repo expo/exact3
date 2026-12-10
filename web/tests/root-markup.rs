@@ -50,7 +50,7 @@ fn constant_markdown_lowers_to_existing_rows() {
         .node_by_key(key)
         .unwrap()
         .props
-        .str(exact_kernel::PropId::Text)
+        .str(exact_kernel_style::PropId::Text)
         .unwrap();
     let pieces = exact_markdown::pieces(text)
         .into_iter()

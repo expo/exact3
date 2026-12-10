@@ -442,7 +442,7 @@ impl exact_data_seam::DataSource for Held {
 fn runner_state(r: &core_engine::TestRunner<Held>) -> String {
     let k = r.kernel();
     let node = k.node_by_key(k.find_by_test_id("state")[0]).unwrap();
-    node.props.str(exact_kernel::PropId::Text).unwrap().into()
+    node.props.str(exact_kernel_style::PropId::Text).unwrap().into()
 }
 fn cases() -> serde_json::Value {
     use core_engine::{ControlValue as C, KeyboardEvent as K, ScrollEvent, TestEvent as V};
@@ -1079,11 +1079,11 @@ fn control_free_apps_keep_current_main_artifacts() {
     for (app, files) in baseline {
         let plan = contract::compile_path(&root().join(&app).join("app.contract")).unwrap();
         if plan.nodes.iter().any(|n| {
-            n.node_type == exact_kernel::NodeType::Control as u8
+            n.node_type == exact_kernel_style::NodeType::Control as u8
                 && n.bindings.iter().any(|id| {
                     let b = plan.binding(id);
                     b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_kernel::PropId::Type as u16
+                        && b.id == exact_kernel_style::PropId::Type as u16
                         && exact_plan::bytecode::instructions(plan.code(b.expr)).any(|op| {
                             op.is_ok_and(|op| {
                                 op.op == exact_plan::Opcode::Str

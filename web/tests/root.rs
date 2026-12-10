@@ -52,7 +52,7 @@ fn root_style_choices() {
         for id in ["choice", "row-red", "row-blue"] {
             let key = runner.kernel().find_by_test_id(id)[0];
             let node = runner.kernel().node_by_key(key).unwrap();
-            styles.insert(id.into(), serde_json::json!({"color":format!("#{:08x}", match node.computed(exact_kernel::StyleId::TextColor) {exact_kernel::RowValue::ColorValue(exact_kernel::ColorValue::Fixed(c))=>c.0, _=>panic!("fixed color fixture")}), "width":format!("{:?}", node.style.width)}));
+            styles.insert(id.into(), serde_json::json!({"color":format!("#{:08x}", match node.computed(exact_kernel_style::StyleId::TextColor) {exact_kernel_style::RowValue::ColorValue(exact_kernel_style::ColorValue::Fixed(c))=>c.0, _=>panic!("fixed color fixture")}), "width":format!("{:?}", node.style.width)}));
         }
         states.push(styles);
         let key = runner.kernel().find_by_test_id("next")[0];

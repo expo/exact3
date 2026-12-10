@@ -786,7 +786,7 @@ fn retired_callback(s: &Scenario) -> exact_engine_api::Verdict {
                 font: 17.,
             },
             platform: Box::new(Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();

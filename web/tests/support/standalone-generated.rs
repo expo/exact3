@@ -1,6 +1,6 @@
 use super::{Active, Expr};
 use crate::{census::Census, plan::Plan};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{
     asm::Asm, builder::PlanBuilder, ActionsId, DerivesId, NodesId, Opcode, SlotsId, Stdlib, Value,
 };

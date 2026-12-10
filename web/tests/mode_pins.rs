@@ -402,13 +402,13 @@ fn resolved_ink(engine: &mut Interim, target: &str) -> Option<String> {
 }
 
 fn ink_in_scheme(engine: &mut Interim, target: &str, scheme: Option<bool>) -> Option<String> {
-    resolved_color(engine, target, exact_kernel::StyleId::TextColor, scheme)
+    resolved_color(engine, target, exact_kernel_style::StyleId::TextColor, scheme)
 }
 
 fn resolved_color(
     engine: &mut Interim,
     target: &str,
-    row: exact_kernel::StyleId,
+    row: exact_kernel_style::StyleId,
     scheme: Option<bool>,
 ) -> Option<String> {
     let Answered::Node(node) = engine
@@ -424,15 +424,15 @@ fn resolved_color(
         engine
             .read_development(|snap, _, _| {
                 let node = snap.node(node).unwrap();
-                let exact_kernel::RowValue::ColorValue(color) = node.computed(row) else {
+                let exact_kernel_style::RowValue::ColorValue(color) = node.computed(row) else {
                     panic!("expected themed colour");
                 };
                 let color =
                     color.resolve(scheme.or_else(|| node.color_scheme_dark()).unwrap_or(false));
                 let mut rendered = String::new();
-                exact_kernel::row_json::row_json(
+                exact_kernel_style::row_json::row_json(
                     row,
-                    exact_kernel::RowValue::ColorValue(exact_kernel::ColorValue::Fixed(color)),
+                    exact_kernel_style::RowValue::ColorValue(exact_kernel_style::ColorValue::Fixed(color)),
                     &mut rendered,
                 );
                 Ok(serde_json::from_str::<String>(&rendered).unwrap())
@@ -1149,7 +1149,7 @@ fn pinned_ink_publications() {
 
 #[test]
 fn inherited_rows_awaiting_live_pin_projection_are_named() {
-    use exact_kernel::StyleId;
+    use exact_kernel_style::StyleId;
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     let design = "forma pins\n\naxes\n  density = compact | roomy\n\ntheme\n  ink = #112233 scheme=fixed\n    when density=roomy: #aabbcc\n";
@@ -1192,7 +1192,7 @@ fn inherited_rows_awaiting_live_pin_projection_are_named() {
                 .read_development(|snap, _, _| {
                     let node = snap.node(node).unwrap();
                     let mut css = String::new();
-                    exact_kernel::row_json::row_json(row, node.computed(row), &mut css);
+                    exact_kernel_style::row_json::row_json(row, node.computed(row), &mut css);
                     Ok(css)
                 })
                 .unwrap()

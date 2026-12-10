@@ -1,7 +1,7 @@
 // The plan interface can carry native properties on a hatched node even
 // when the current Contract surface generates those rows only for module views.
 use crate::{census::Census, prepare_checked, Build, Prepared};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{asm::Asm, builder::PlanBuilder};
 
 const NATIVE_WORD: &str = "native-fixture-prop";

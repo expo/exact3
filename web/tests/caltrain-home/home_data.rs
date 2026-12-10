@@ -146,7 +146,7 @@ fn rust_bake_refuses_reordered_same_type_caltrain_fields() {
             .node_by_key(key)
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text)
+            .str(exact_kernel_style::PropId::Text)
             .unwrap()
             .to_owned()
     };
@@ -248,7 +248,7 @@ fn rust_bake_checks_names_in_lists_and_nested_records() {
         let runner = exact_core_engine::project_static_snapshot(&folded, &[]).unwrap();
         let key = runner.kernel().find_by_test_id("latitude")[0];
         let node = runner.kernel().node_by_key(key).unwrap();
-        assert_eq!(node.props.str(exact_kernel::PropId::Text), Some("10"));
+        assert_eq!(node.props.str(exact_kernel_style::PropId::Text), Some("10"));
         assert!(
             entry.evaluate(|_| Ok(value.clone())).is_err(),
             "unnamed positional records"

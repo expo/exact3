@@ -44,7 +44,7 @@ fn runner_refuses_the_derive_before_releasing_a_command() {
             .node_by_key(key)
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text)
+            .str(exact_kernel_style::PropId::Text)
             .unwrap()
             .to_string();
         frames.push(serde_json::json!({"accepted":accepted,"commands":commands,"value":value}));

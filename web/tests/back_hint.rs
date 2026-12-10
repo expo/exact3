@@ -76,7 +76,7 @@ fn focus_guide_keeps_the_native_hint_and_emits_no_web_bytes() {
                 .node_by_key(kernel.find_by_test_id("container")[0])
                 .unwrap();
             assert_eq!(
-                node.props.str(exact_kernel::PropId::FocusGuide),
+                node.props.str(exact_kernel_style::PropId::FocusGuide),
                 Some("auto")
             );
         }
