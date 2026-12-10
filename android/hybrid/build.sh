@@ -232,6 +232,9 @@ has_fonts=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-
 has_font_typography=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-font-typography "$stage/assets/app.plan")
+has_color_scheme=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-color-scheme "$stage/assets/app.plan")
 if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
     if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
         has_fonts="1"
@@ -255,6 +258,9 @@ fi
 if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
     rustflags="--cfg exact_typography $rustflags"
 fi
+if [ "$has_color_scheme" = "1" ]; then
+    rustflags="--cfg exact_scene_admission $rustflags"
+fi
 if [ "$has_clock" = "1" ]; then
     rustflags="--cfg exact_clock $rustflags"
 fi
@@ -267,7 +273,7 @@ if [ "$has_tier2" = "1" ]; then
     cargo_tier2_flags="--features tier2-text"
 fi
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts)..."
+    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2 has_fonts=$has_fonts has_color_scheme=$has_color_scheme)..."
     link_extra_flags=""
     if [ "$has_images" = "1" ]; then
         link_extra_flags="$link_extra_flags --images"
@@ -286,11 +292,14 @@ if [ "$use_core" = "1" ]; then
     if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography"
     fi
+    if [ "$has_color_scheme" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_scene_admission"
+    fi
     if [ "$has_tier2" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
     fi
     # shellcheck disable=SC2086
-    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}" RUSTFLAGS="$link_cfg" \
+    CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_color_scheme}" RUSTFLAGS="$link_cfg" \
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
         "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags

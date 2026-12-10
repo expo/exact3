@@ -92,6 +92,9 @@ pub const fn unpack_traits(packed: u32, placeholder_color: u32) -> DecodedFieldH
 /// Encode the optional self-framing `FieldHints` tail inside `MASK_META_STR`:
 /// - `0u8` when no `FieldHints` row exists (or under `not(exact_native)` / seeded drop).
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
+/// When `h.coloured == 0`, `placeholder_color_argb` carries the node's effective-scheme
+/// fallback hint colour so `ExactFieldHost` honours local `color-scheme` scopes even when
+/// the host OS theme differs.
 pub fn encode_field_hints(
     buf: &mut Vec<u8>,
     snapshot: &Snapshot,
@@ -116,8 +119,10 @@ pub fn encode_field_hints(
                 );
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })
+                } else if dark {
+                    0xFF94_A3B8
                 } else {
-                    0
+                    0xFF64_748B
                 };
                 buf.push(1);
                 buf.extend_from_slice(&packed.to_le_bytes());

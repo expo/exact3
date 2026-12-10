@@ -466,7 +466,7 @@ internal class ExactFieldHost(
             edit.setTextColor(tColor)
         }
         val hasPlaceholderCol = node.hasFieldHints && (node.fieldHints and PLACEHOLDER_COLOURED_BIT) != 0
-        val hColor = if (hasPlaceholderCol) {
+        val hColor = if (hasPlaceholderCol || (node.hasFieldHints && node.placeholderColor != 0)) {
             node.placeholderColor
         } else if (darkMode) {
             0xFF94A3B8.toInt()

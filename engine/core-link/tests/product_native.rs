@@ -218,3 +218,44 @@ fn plan_uses_material_distinguishes_static_none_from_active_and_dynamic_material
     );
     assert!(exact_core_link::plan_uses_material(&tinted));
 }
+
+#[test]
+fn plan_uses_color_scheme_gates_only_color_scheme_bindings() {
+    let compile = |body: &str| {
+        let src = format!("component App\n{body}");
+        contract::compile(&src).unwrap_or_else(|e| panic!("compile failed for `{src}`: {e}"))
+    };
+    let hello = contract::compile_path(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract"),
+    )
+    .unwrap();
+    assert!(!exact_core_link::plan_uses_color_scheme(&hello));
+
+    let accent_only = compile(
+        r##"  view
+    column accent-color="#0a84ff"
+      text "AccentOnly"
+"##,
+    );
+    assert!(
+        !exact_core_link::plan_uses_color_scheme(&accent_only),
+        "accent-color alone must not link color-scheme admission on Android"
+    );
+
+    let dark_scope = compile(
+        r#"  view
+    main color-scheme="dark"
+      text "Dark"
+"#,
+    );
+    assert!(exact_core_link::plan_uses_color_scheme(&dark_scope));
+
+    let lexical_scope = compile(
+        r#"  view:
+    with style(color-scheme="dark"):
+      column:
+        text "Scoped"
+"#,
+    );
+    assert!(exact_core_link::plan_uses_color_scheme(&lexical_scope));
+}

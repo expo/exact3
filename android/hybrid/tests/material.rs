@@ -296,6 +296,146 @@ component App
         );
     }
 
+    #[cfg(exact_scene_admission)]
+    #[test]
+    fn color_scheme_scope_overrides_host_theme_for_material_fallback_and_dynamic_scope_changes() {
+        let src = r##"
+component App
+  state forceDark = true
+  state accent = "#0a84ff"
+  state q = ""
+  action toggleScope
+    forceDark = !forceDark
+  action toggleAccent
+    accent = accent == "#0a84ff" ? "#30d158" : "#0a84ff"
+  action onInput(v: string)
+    q = v
+  view
+    column width="100%" height="100%"
+      column color-scheme=(forceDark ? "dark" : "light") background-color="#050506" width="100%"
+        column accent-color=accent width="100%"
+          box backgroundMaterial="glass" width=140 height=44
+            text "DarkGlass" color="CanvasText"
+          input value=q input=onInput placeholder="Search" aria-label="Search" width=140 height=40
+          button press=toggleAccent width=140 height=40
+            text "ToggleAccent"
+        button buttonStyle="glass" press=toggleScope width=140 height=44
+          text "ToggleScope"
+        column color-scheme="light" width="100%"
+          box backgroundMaterial="glass" width=140 height=44
+            text "NestedLightGlass" color="CanvasText"
+      box backgroundMaterial="glass" width=140 height=44
+        text "HostGlass" color="CanvasText"
+"##;
+        let plan_bytes = compile_plan(src);
+        let mut session = Session::boot(
+            &plan_bytes,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+
+        let glass = exact_core_plan::vocab::material("glass").expect("glass vocab");
+        let rgba_to_argb = |c: [u8; 4]| -> u32 {
+            let rgba = u32::from_be_bytes(c);
+            ((rgba & 0xFF) << 24) | (rgba >> 8)
+        };
+        let glass_light_argb = rgba_to_argb(glass.light);
+        let glass_dark_argb = rgba_to_argb(glass.dark);
+        assert_ne!(glass_light_argb, glass_dark_argb);
+
+        // Host starts in Light mode (`dark == false`).
+        let d1 = session.take_and_acknowledge_delta().expect("initial delta");
+        let paint1 = decode_paint_rows(&d1);
+
+        let (dark_glass_id, _) = find_by_text(&session, "DarkGlass");
+        let (nested_light_id, _) = find_by_text(&session, "NestedLightGlass");
+        let (host_glass_id, _) = find_by_text(&session, "HostGlass");
+        let (toggle_id, toggle_gen) = find_by_text(&session, "ToggleScope");
+        let (accent_btn_id, accent_btn_gen) = find_by_text(&session, "ToggleAccent");
+        let field_id = session
+            .snapshot()
+            .all_reading_order()
+            .into_iter()
+            .find(|&id| {
+                session
+                    .snapshot()
+                    .item(id)
+                    .is_some_and(|i| i.node.kind == exact_scene::Kind::Field as u32)
+            })
+            .expect("field node");
+
+        // 1. Descendant of `color-scheme="dark"` (through an `accent-color` `Inherit` node) uses
+        // dark glass fallback even on a Light host, and unstyled fields get matching dark bg.
+        assert_eq!(paint1[&dark_glass_id].0, glass_dark_argb);
+        assert_eq!(paint1[&dark_glass_id].2, 0x2EFF_FFFF);
+        assert_eq!(
+            paint1[&field_id].0, 0xFF1E_293B,
+            "unstyled field inside color-scheme=\"dark\" gets dark default bg on Light host"
+        );
+        // Glass button inside `color-scheme="dark"` also uses dark fallback.
+        assert_eq!(paint1[&toggle_id].0, 0xB326_2629);
+        assert_eq!(paint1[&toggle_id].2, 0x2EFF_FFFF);
+        // 2. Nested `color-scheme="light"` overrides enclosing dark scope.
+        assert_eq!(paint1[&nested_light_id].0, glass_light_argb);
+        assert_eq!(paint1[&nested_light_id].2, 0x1F00_0000);
+        // 3. Node outside any `color-scheme` scope follows host Light mode.
+        assert_eq!(paint1[&host_glass_id].0, glass_light_argb);
+        assert_eq!(paint1[&host_glass_id].2, 0x1F00_0000);
+
+        // 4. Switching host OS to Dark mode flips unscoped node only; scoped subtrees hold.
+        assert!(session.set_dark(true));
+        let d2 = session
+            .take_and_acknowledge_delta()
+            .expect("host dark delta");
+        let paint2 = decode_paint_rows(&d2);
+        assert_eq!(paint2[&host_glass_id].0, glass_dark_argb);
+        assert_eq!(paint2[&host_glass_id].2, 0x2EFF_FFFF);
+        assert_eq!(paint2[&dark_glass_id].0, glass_dark_argb);
+        assert_eq!(paint2[&nested_light_id].0, glass_light_argb);
+        assert_eq!(paint2[&nested_light_id].2, 0x1F00_0000);
+
+        // 5. An accent-only ColourScope edit does not re-encode unchanged descendant paint (P1).
+        assert!(session.press(
+            session.snapshot().header.revision,
+            accent_btn_id,
+            accent_btn_gen,
+            10
+        ));
+        if let Some(d_accent) = session.take_and_acknowledge_delta() {
+            let paint_accent = decode_paint_rows(&d_accent);
+            assert!(
+                !paint_accent.contains_key(&dark_glass_id),
+                "accent-only ColourScope update must not repaint unchanged descendants"
+            );
+        }
+
+        // 6. Dynamically toggling the enclosing `color-scheme` from "dark" to "light" repaints
+        // affected descendants in the incremental delta without repainting the isolated nested
+        // `color-scheme="light"` subtree (P1).
+        assert!(session.press(
+            session.snapshot().header.revision,
+            toggle_id,
+            toggle_gen,
+            20
+        ));
+        let d3 = session
+            .take_and_acknowledge_delta()
+            .expect("delta after dynamic color-scheme toggle");
+        let paint3 = decode_paint_rows(&d3);
+        assert_eq!(paint3[&dark_glass_id].0, glass_light_argb);
+        assert_eq!(paint3[&dark_glass_id].2, 0x1F00_0000);
+        assert_eq!(paint3[&field_id].0, 0xFFF1_F5F9);
+        assert_eq!(paint3[&toggle_id].0, 0xB3FF_FFFF);
+        assert_eq!(paint3[&toggle_id].2, 0x1F00_0000);
+        assert!(
+            !paint3.contains_key(&nested_light_id),
+            "unchanged nested explicit color-scheme subtree must not be repainted"
+        );
+    }
+
     #[test]
     fn schema_material_and_button_style_ordinals_match_glass_host_contract() {
         assert_eq!(exact_core_plan::vocab::MATERIALS.len(), 36);

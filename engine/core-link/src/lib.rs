@@ -572,6 +572,14 @@ pub fn plan_uses_material(p: &Plan) -> bool {
     })
 }
 
+/// Whether `p` declares any `color-scheme` binding (`Table::ColourScope` scheme override).
+pub fn plan_uses_color_scheme(p: &Plan) -> bool {
+    let color_scheme = exact_kernel_style::StyleId::ColorScheme as u16;
+    p.bindings
+        .iter()
+        .any(|b| b.kind == exact_plan::BindingKind::Style && b.id == color_scheme)
+}
+
 /// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
 pub fn plan_uses_video(p: &Plan) -> bool {
     let video_type = exact_kernel_style::generated::NodeType::Video as u8;

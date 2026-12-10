@@ -109,6 +109,155 @@ component App
     );
 }
 
+#[cfg(all(exact_native, exact_scene_admission))]
+#[test]
+fn colour_scope_overrides_host_scheme_for_material_paint_and_text_and_refuses_seed() {
+    let src = r##"
+component App
+  state scheme = "dark"
+  action toggle
+    scheme = scheme == "dark" ? "normal" : "dark"
+  view
+    column width="100%" height="100%" color-scheme=scheme
+      box backgroundMaterial="glass" width=120 height=44
+        text "GlassLabel" color="CanvasText"
+      button press=toggle width=120 height=44
+        text "Toggle"
+"##;
+    let plan = contract::compile(src).unwrap().encode();
+    let viewport = Viewport {
+        width: 390.0,
+        height: 844.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let scoped_delta = session
+        .take_and_acknowledge_delta()
+        .expect("initial dark-scoped delta on light host")
+        .to_vec();
+
+    // Find glass box and text node.
+    let glass_id = session
+        .snapshot()
+        .all_reading_order()
+        .into_iter()
+        .find(|&id| session.snapshot().row::<Material>(id).is_some())
+        .expect("material node");
+    assert!(
+        material::effective_dark(session.snapshot(), glass_id, false, false),
+        "color-scheme=\"dark\" ancestor resolves effective_dark=true on light host"
+    );
+    assert!(
+        !material::effective_dark(session.snapshot(), glass_id, false, true),
+        "seeded ignore falls back to host_dark=false"
+    );
+
+    // Re-encoding with seed_ignore_colour_scope produces distinct light-mode bytes.
+    session.seed_ignore_colour_scope = true;
+    session.encode_whole_from_snapshot(
+        session.snapshot().header.revision,
+        session.snapshot().header.generation,
+    );
+    assert_ne!(
+        scoped_delta, session.delta_buf,
+        "ignoring ColourScope changes encoded material/text colours"
+    );
+    session.seed_ignore_colour_scope = false;
+
+    // Removing the ColourScope row dynamically (`color-scheme="normal"`) reverts descendants to host Light.
+    let btn_id = session
+        .snapshot()
+        .all_reading_order()
+        .into_iter()
+        .find(|&id| {
+            session
+                .snapshot()
+                .item(id)
+                .is_some_and(|i| i.node.flags & flag::PRESSABLE != 0)
+        })
+        .expect("button node");
+    let btn_gen = session.snapshot().item(btn_id).unwrap().node.generation;
+    assert!(session.press(session.snapshot().header.revision, btn_id, btn_gen, 10));
+    let removed_delta = session
+        .take_and_acknowledge_delta()
+        .expect("delta after removing ColourScope")
+        .to_vec();
+    assert!(
+        !material::effective_dark(session.snapshot(), glass_id, false, false),
+        "removing ColourScope reverts effective_dark to host Light"
+    );
+    assert_eq!(removed_delta[12], 0, "removal emits incremental delta");
+    // Decode node entries from removed_delta and assert glass_id carries light fallback paint.
+    let mut at = 8 + 4 + 1;
+    let u32_at = |b: &[u8], i: &mut usize| -> u32 {
+        let v = u32::from_le_bytes(b[*i..*i + 4].try_into().unwrap());
+        *i += 4;
+        v
+    };
+    let skip_ids = |b: &[u8], i: &mut usize| {
+        let n = u32_at(b, i) as usize;
+        *i += n * 4;
+    };
+    let skip_str = |b: &[u8], i: &mut usize| {
+        let n = u32_at(b, i) as usize;
+        *i += n;
+    };
+    skip_ids(&removed_delta, &mut at); // roots
+    skip_ids(&removed_delta, &mut at); // removed
+    skip_ids(&removed_delta, &mut at); // renewed
+    let count = u32_at(&removed_delta, &mut at) as usize;
+    let mut glass_bg_after = None;
+    for _ in 0..count {
+        let id = u32_at(&removed_delta, &mut at);
+        let mask = removed_delta[at];
+        at += 1;
+        if mask & MASK_GEOM != 0 {
+            at += 4 + 1 + 1 + 4 + 4 + 16 + 1;
+        }
+        if mask & MASK_PAINT != 0 {
+            let bg = u32_at(&removed_delta, &mut at);
+            if id == glass_id {
+                glass_bg_after = Some(bg);
+            }
+            at += 16 + 16 + 16;
+        }
+        if mask & MASK_TEXT_STYLE != 0 {
+            at += 4 + 4 + 2 + 4 + 1 + 1 + 4 + 1 + 2;
+        }
+        if mask & MASK_CLIP != 0 {
+            at += 1 + 16;
+        }
+        if mask & MASK_SCROLL != 0 {
+            at += 16;
+        }
+        if mask & MASK_CHILDREN != 0 {
+            skip_ids(&removed_delta, &mut at);
+        }
+        if mask & MASK_TEXT_STR != 0 {
+            skip_str(&removed_delta, &mut at);
+        }
+        if mask & MASK_META_STR != 0 {
+            skip_str(&removed_delta, &mut at);
+            skip_str(&removed_delta, &mut at);
+            skip_str(&removed_delta, &mut at);
+            skip_str(&removed_delta, &mut at);
+            let has_hints = removed_delta[at];
+            at += 1;
+            if has_hints != 0 {
+                at += 8;
+            }
+        }
+    }
+    let glass = exact_core_plan::vocab::material("glass").expect("glass vocab");
+    let glass_light_argb = rgba_to_argb(u32::from_be_bytes(glass.light));
+    assert_eq!(
+        glass_bg_after,
+        Some(glass_light_argb),
+        "removing ColourScope must repaint descendant glass node with light fallback paint"
+    );
+}
+
 #[test]
 fn incremental_delta_omits_unchanged_fields_and_seeded_full_is_larger() {
     let src = r##"

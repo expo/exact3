@@ -1,5 +1,5 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_images --cfg exact_video' cargo test -p exact-android"
-builds = "Compiles exact-android and its CoreEngine/scene/kernel dependencies with exact_native, exact_typography, exact_canvas_images, and exact_video enabled."
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_scene_admission --cfg exact_typography --cfg exact_canvas_images --cfg exact_video' cargo test -p exact-android"
+builds = "Compiles exact-android and its CoreEngine/scene/kernel dependencies with exact_native, exact_scene_admission, exact_typography, exact_canvas_images, and exact_video enabled."
 exclusive = ["build-directory"]
 gate = false
 package = "exact-android"

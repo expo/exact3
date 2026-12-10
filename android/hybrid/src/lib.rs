@@ -17,6 +17,8 @@ use exact_scene::{
     flag, state, Authored, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot,
     Table, Target, Text, TextColour,
 };
+#[cfg(all(exact_native, exact_scene_admission))]
+use exact_scene::{ColourScope, ScopeScheme};
 #[cfg(exact_native)]
 use exact_scene::{Effect, FieldHints, Material};
 #[cfg(exact_canvas_images)]
@@ -94,6 +96,8 @@ pub struct Session {
     pub(crate) prev_quiet: HashMap<u32, (u32, u32)>,
     pub(crate) sent_nodes: HashMap<u32, u32>,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,
+    #[cfg(all(exact_native, exact_scene_admission))]
+    pub(crate) sent_schemes: HashMap<u32, u32>,
     pub(crate) gesture_nodes: BTreeSet<u32>,
     pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
     pub(crate) test_id_cursor: Option<(u64, u64)>,
@@ -116,6 +120,8 @@ pub struct Session {
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
     seed_ignore_dark: bool,
+    #[cfg(test)]
+    seed_ignore_colour_scope: bool,
     #[cfg(test)]
     seed_force_full_delta: bool,
     pub(crate) seed_eager_ack: bool,
@@ -232,6 +238,8 @@ impl Session {
             prev_quiet: HashMap::new(),
             sent_nodes: HashMap::with_capacity(512),
             sent_children: HashMap::with_capacity(256),
+            #[cfg(all(exact_native, exact_scene_admission))]
+            sent_schemes: HashMap::new(),
             gesture_nodes: BTreeSet::new(),
             prev_gesture_styles: HashMap::new(),
             test_id_cursor: None,
@@ -254,6 +262,8 @@ impl Session {
             seed_drop_quiet_interval: false,
             #[cfg(test)]
             seed_ignore_dark: false,
+            #[cfg(test)]
+            seed_ignore_colour_scope: false,
             #[cfg(test)]
             seed_force_full_delta: false,
             seed_eager_ack: false,
@@ -607,12 +617,20 @@ impl Session {
     pub(crate) fn encode_whole_from_snapshot(&mut self, revision: u64, generation: u32) {
         self.sent_nodes.clear();
         self.sent_children.clear();
+        #[cfg(all(exact_native, exact_scene_admission))]
+        self.sent_schemes.clear();
         let mut node_ids: Vec<(u32, u8)> = Vec::new();
         let mut seen: BTreeSet<u32> = BTreeSet::new();
         let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
         while let Some(id) = stack.pop() {
             if seen.insert(id) {
                 node_ids.push((id, MASK_ALL));
+                #[cfg(all(exact_native, exact_scene_admission))]
+                if let Some((scope, _)) = self.snapshot.row::<ColourScope>(id) {
+                    if scope.scheme != ScopeScheme::Inherit as u32 {
+                        self.sent_schemes.insert(id, scope.scheme);
+                    }
+                }
                 if let Some(item) = self.snapshot.item(id) {
                     for &c in item.children.iter().rev() {
                         stack.push(c);
@@ -654,6 +672,8 @@ impl Session {
         if whole {
             self.sent_nodes.clear();
             self.sent_children.clear();
+            #[cfg(all(exact_native, exact_scene_admission))]
+            self.sent_schemes.clear();
             self.scrollables.clear();
             for id in self.snapshot.all_reading_order() {
                 if self
@@ -663,11 +683,19 @@ impl Session {
                 {
                     self.scrollables.insert(id);
                 }
+                #[cfg(all(exact_native, exact_scene_admission))]
+                if let Some((scope, _)) = self.snapshot.row::<ColourScope>(id) {
+                    if scope.scheme != ScopeScheme::Inherit as u32 {
+                        self.sent_schemes.insert(id, scope.scheme);
+                    }
+                }
             }
         } else {
             for &id in &removed {
                 self.sent_nodes.remove(&id);
                 self.sent_children.remove(&id);
+                #[cfg(all(exact_native, exact_scene_admission))]
+                self.sent_schemes.remove(&id);
                 self.scrollables.remove(&id);
             }
             for n in &rev.nodes {
@@ -773,6 +801,10 @@ impl Session {
             #[cfg(exact_native)]
             for row in &rev.materials {
                 add_mask(row.node, MASK_PAINT);
+            }
+            #[cfg(all(exact_native, exact_scene_admission))]
+            for id in material::collect_scope_invalidations(snapshot, rev, &mut self.sent_schemes) {
+                add_mask(id, MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR);
             }
             #[cfg(exact_canvas_images)]
             for row in &rev.images {
@@ -946,7 +978,11 @@ impl Session {
         gesture_updates: &[(u32, String)],
         removed_gestures: &[u32],
     ) {
-        let dark = self.dark;
+        let host_dark = self.dark;
+        #[cfg(test)]
+        let ignore_colour_scope = self.seed_ignore_colour_scope;
+        #[cfg(not(test))]
+        let ignore_colour_scope = false;
         let mut buf = std::mem::take(&mut self.delta_buf);
         buf.clear();
         push_u64(&mut buf, revision);
@@ -981,6 +1017,19 @@ impl Session {
 
             push_u32(&mut buf, id);
             buf.push(mask);
+            let dark = if mask & (MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR) != 0 {
+                #[cfg(exact_native)]
+                {
+                    material::effective_dark(&self.snapshot, id, host_dark, ignore_colour_scope)
+                }
+                #[cfg(not(exact_native))]
+                {
+                    let _ = ignore_colour_scope;
+                    host_dark
+                }
+            } else {
+                host_dark
+            };
 
             if mask & MASK_GEOM != 0 {
                 let role = self.snapshot.role(id).unwrap_or(Role::None) as u8;
@@ -1081,6 +1130,9 @@ impl Session {
                         &mut bb,
                         &mut bl,
                     );
+                }
+                if bg == 0 && n.kind == Kind::Field as u32 {
+                    bg = if dark { 0x1E29_3BFF } else { 0xF1F5_F9FF };
                 }
                 push_u32(&mut buf, rgba_to_argb(bg));
                 push_f32(&mut buf, top);

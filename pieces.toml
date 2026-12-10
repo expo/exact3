@@ -532,6 +532,7 @@ grow = [
   [181, "Recognize statically inactive material bindings in plan_uses_material, select auto glass spacing by display (grid/block/flex), treat only -1 as auto spacing, and add material tests."],
   [329, "Admit app.forma family tokens, custom font stacks, and declared font faces in core-plan/core-link, emit TextStyle.family, map custom stacks in core-layout, and serialize shared font-stacks.json with plan_uses_custom_fonts/plan_uses_font_typography predicates (LLP 1019)."],
   [91, "Add literal_colours threading through exact_core_link::emit_native_with_colours and exact_no_scene_colours cfg gating in engine/core-engine and engine/core-plan (LLP 1252 D2.2)."],
+  [8, "Add plan_uses_color_scheme and --has-color-scheme CLI check in engine/core-link so Android hybrid enables exact_scene_admission only when a plan declares color-scheme."],
 ]
 
 [[piece]]
@@ -1431,6 +1432,7 @@ grow = [
   [113, "Add Android translucent fill and subtle hairline border fallback for Table::Material rows (android/hybrid/src/material.rs) and dynamic Liquid Glass integration tests (LLP 1053.000, LLP 1069.011)."],
   [9, "Emit FLAG_COVERED separately from authored inertness and raise scene traversal depth to 256 in android/hybrid/src/lib.rs."],
   [144, "Extract android/hybrid/src/measure.rs, wire font_family and italic across Android Tier-1 measurement, scene delta, EditText, and Tier-2 shaper/renderer with P9-gated ExactFontRegistry and ExactFontRegistryStub (LLP 1019)."],
+  [150, "Resolve effective color-scheme from enclosing Table::ColourScope rows in android/hybrid wire encoding (including apply_material_fallback and default field bg/placeholder colours), prune unchanged nested scopes and accent-only edits during incremental invalidation, and add hostless colour-scope tests."],
 ]
 
 [[piece]]
