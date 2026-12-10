@@ -241,10 +241,19 @@ impl Session {
         Ok(session)
     }
 
-    /// Navigate this window to `url` on its single-writer owner thread.
+    /// Navigate this window to `url` on its single-writer owner thread and pump loader state.
     pub fn open_url(&mut self, url: &str) -> bool {
+        self.open_url_at(url, 0)
+    }
+
+    /// Navigate this window to `url` at monotonic timestamp `now_ms`, releasing new requests
+    /// and aborting cancelled flights immediately (`LLP 1240.001` D4).
+    pub fn open_url_at(&mut self, url: &str, now_ms: u64) -> bool {
         match self.engine.open(url) {
-            Ok(_) => true,
+            Ok(_) => {
+                self.pump_loader(now_ms);
+                true
+            }
             Err(e) => {
                 self.error = format!("open {} failed: {:?} ({})", url_named(url), e.reason, e.fix);
                 false
@@ -270,7 +279,16 @@ impl Session {
 
     /// Apply any sibling `auth-fence` broadcast before draining input or presenting frames.
     pub fn sync_auth_fence(&mut self) -> bool {
-        self.engine.sync_auth_fence()
+        self.sync_auth_fence_at(0)
+    }
+
+    /// Apply any sibling `auth-fence` broadcast at `now_ms` and pump loader cancellations/work.
+    pub fn sync_auth_fence_at(&mut self, now_ms: u64) -> bool {
+        let changed = self.engine.sync_auth_fence();
+        if changed {
+            self.pump_loader(now_ms);
+        }
+        changed
     }
 
     /// Drain pending outbound multi-window intents (`Open` / `Close`).

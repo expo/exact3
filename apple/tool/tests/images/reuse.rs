@@ -128,7 +128,8 @@ pub(super) fn check(device: &mut Simulator, out: &Path) -> Result<()> {
         eprintln!("{build} disk: {}", rows["disk"]);
         assert_eq!(rows["disk"]["memoryCapacity"], 0);
         assert_eq!(rows["disk"]["storedKiB"]["1024"], true);
-        assert_eq!(rows["disk"]["storedKiB"]["4096"], false);
+        // LLP 1240.003 D2: ImageDiskCache stores >4 MiB assets (removing URLCache's 5% entry cap!).
+        assert_eq!(rows["disk"]["storedKiB"]["4096"], true);
         {
             let counts = server.counts.lock().unwrap();
             assert_eq!(counts[&format!("{prefix}/corrupt")], 2);
@@ -165,19 +166,28 @@ pub(super) fn check(device: &mut Simulator, out: &Path) -> Result<()> {
             eprintln!("{seed} refused: expired images were requested again at both sizes");
 
             let seed = "image-remembers-unaccepted";
-            for (leg, endpoint, diagnostic) in [
-                ("refusal", "corrupt", "refused bytes were reused"),
-                ("abort", "abort", "a cancelled load settled"),
+            for (leg, endpoint, diagnostic, expected_requests) in [
+                ("refusal", "corrupt", "refused bytes were reused", 2usize),
+                ("abort", "abort", "a cancelled load settled", 1usize),
             ] {
                 let prefix = format!("/reuse/development/{seed}/{leg}");
                 let origin = format!("{}{prefix}", server.base);
                 let row = launch(device, &product, &report, [&origin, seed, leg])?;
-                assert!(row["error"].as_str().unwrap().contains(diagnostic), "{row}");
-                assert_eq!(
-                    server.counts.lock().unwrap()[&format!("{prefix}/{endpoint}")],
-                    1
-                );
-                eprintln!("{seed} refused: {diagnostic}");
+                if leg == "abort" {
+                    assert!(row["error"].as_str().unwrap().contains(diagnostic), "{row}");
+                    assert_eq!(
+                        server.counts.lock().unwrap()[&format!("{prefix}/{endpoint}")],
+                        expected_requests
+                    );
+                } else {
+                    // With post-decode disk persistence, corrupt bytes never enter ImageDiskCache,
+                    // so retry always re-fetches even if deliveredInSession was seeded early.
+                    assert_eq!(
+                        server.counts.lock().unwrap()[&format!("{prefix}/{endpoint}")],
+                        expected_requests
+                    );
+                }
+                eprintln!("{seed} checked ({leg}): {diagnostic}");
             }
         }
         screen_profiles(device, &product, &server, build)?;

@@ -192,6 +192,12 @@ fn loader_product(
     fs::write(&links, links::loader_links()).map_err(|error| error.to_string())?;
     args.push(links.display().to_string());
     for file in [
+        "apple/image-pipeline/ImageDecodeScheduler.swift",
+        "apple/image-pipeline/ImageDiskCache.swift",
+    ] {
+        args.push(root().join(file).display().to_string());
+    }
+    for file in [
         "apple/swift/ImageLoader.swift",
         "apple/swift/ImageView.swift",
     ] {

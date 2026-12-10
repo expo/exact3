@@ -24,6 +24,7 @@
     public static <methods>;
 }
 -dontwarn androidx.window.extensions.**
+-dontwarn android.net.http.**
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.**
 -dontobfuscate

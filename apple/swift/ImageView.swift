@@ -149,7 +149,7 @@ final class SceneImageView: UIImageView {
     #endif
     updateMode()
     if kind != 2 {
-      requestIfSized(changed || refit, in: (kind == 0 ? initialSize : nil) ?? bounds.size)
+      requestIfSized(changed || refit, in: initialSize ?? bounds.size)
     }
   }
   override func layoutSubviews() {

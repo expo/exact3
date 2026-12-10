@@ -238,14 +238,14 @@ pub unsafe extern "C" fn Java_exact_android_Native_open(
     _class: JClass,
     handle: JLong,
     url: JString,
-    _now_ms: JLong,
+    now_ms: JLong,
 ) -> JBoolean {
     if handle == 0 {
         return 0;
     }
     let session = &mut *(handle as *mut Session);
     let u = read_jstring(env, url);
-    u8::from(session.open_url(&u))
+    u8::from(session.open_url_at(&u, now_ms.max(0) as u64))
 }
 
 #[no_mangle]

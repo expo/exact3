@@ -367,6 +367,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_images" = "1" ] && [ "$base" = "ExactSymbolStub.kt" ]; then
         continue
     fi
+    if [ "$has_images" = "1" ] && [ "$base" = "ImageStoreStub.kt" ]; then
+        continue
+    fi
     if [ "$has_tier2" = "1" ] && [ "$base" = "Tier2HostStub.kt" ]; then
         continue
     fi
@@ -377,6 +380,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
 done
 if [ "$has_images" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
+    for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
+        kt_sources="$kt_sources $imf"
+    done
 fi
 if [ "$has_tier2" = "1" ]; then
     for tf in "$root"/android/hybrid/app/src/main/java/exact/android/tier2/*.kt; do

@@ -1612,8 +1612,8 @@
         "image-cache-over-budget"
       ],
       "infrastructure": false,
-      "find": "  let decodedLimit: Int\n  private func remember(_ image: LoadedImage, _ key: NSString) {\n",
-      "replace": "  let decodedLimit: Int\n  private var unboundedSeed: Bool {\n    #if DEVELOPMENT\n      return seed == \"image-cache-over-budget\"\n    #else\n      return false\n    #endif\n  }\n  private func remember(_ image: LoadedImage, _ key: NSString) {\n"
+      "find": "  private(set) var decodedLimit: Int\n  private func remember(_ image: LoadedImage, _ key: NSString) {\n",
+      "replace": "  private(set) var decodedLimit: Int\n  private var unboundedSeed: Bool {\n    #if DEVELOPMENT\n      return seed == \"image-cache-over-budget\"\n    #else\n      return false\n    #endif\n  }\n  private func remember(_ image: LoadedImage, _ key: NSString) {\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1694,8 +1694,8 @@
         "image-decode-main"
       ],
       "infrastructure": false,
-      "find": "      decodes += 1\n    #endif\n    worker.async(execute: work)\n  }\n",
-      "replace": "      decodes += 1\n      if seed == \"image-decode-main\" { work() } else { worker.async(execute: work) }\n    #else\n      worker.async(execute: work)\n    #endif\n  }\n"
+      "find": "      decodes += 1\n    #endif\n    scheduler.enqueue(priority: priority, work: work)\n  }\n",
+      "replace": "      decodes += 1\n      if seed == \"image-decode-main\" { work() } else { scheduler.enqueue(priority: priority, work: work) }\n    #else\n      scheduler.enqueue(priority: priority, work: work)\n    #endif\n  }\n"
     },
     {
       "file": "ImageLoader.swift",
@@ -1703,8 +1703,8 @@
         "image-cancels-in-turn"
       ],
       "infrastructure": false,
-      "find": "    else { return }\n    flight.cancellationPosted = true\n",
-      "replace": "    else { return }\n    #if DEVELOPMENT\n      if seed == \"image-cancels-in-turn\" && !flight.decoding {\n        flight.task?.cancel()\n        flights.removeValue(forKey: url)\n        return\n      }\n    #endif\n    flight.cancellationPosted = true\n"
+      "find": "    guard !flight.cancellationPosted else { return }\n    flight.cancellationPosted = true\n",
+      "replace": "    guard !flight.cancellationPosted else { return }\n    #if DEVELOPMENT\n      if seed == \"image-cancels-in-turn\" && !flight.decoding {\n        flight.task?.cancel()\n        flights.removeValue(forKey: url)\n        return\n      }\n    #endif\n    flight.cancellationPosted = true\n"
     },
     {
       "file": "ImageView.swift",

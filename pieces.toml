@@ -105,6 +105,7 @@ grow = [
   [95, "Keep Web delivery release blobs in the origin's CacheStorage, written and swept under the state lock, so a release larger than the 5 MiB localStorage quota stages; keep them inline when the cache refuses to open; check every signed expiry after the cache writes and just before the commit; remove uncommitted blobs when a write fails before it and leave a failed sweep after it to the next save; deselect without quarantine a release whose cached blobs are gone, and fetch it again at page boot when the embedded build cannot read the state it migrated (LLP 1172.014)."],
   [483, "Add LLP 1232 data-driven static route prerendering (web/src/static_pages.rs), closed-domain route_codec pages enforcement, settled per-page static Markdown projection, non-Entry url_inputs discrimination, and --previous web.url-continuity receipt verification."],
   [120, "Migrate pure-import web/src expression evaluation and helper modules off exact-runner onto exact-core-eval, exact-data-seam, exact-plan-analysis, and exact-plan-kernel-helpers (LLP 1230 Wave 5C-2a)."],
+  [35, "Admit verified query-only GraphQL POST & Launch::Record rows with REQUEST_HELPERS and <link rel=preconnect> in web/src/route_requests.rs (LLP 1240.002 D2)."],
 ]
 
 [[piece]]
@@ -270,6 +271,7 @@ grow = [
   [83, "Emit build-generated per-route sheet detents hook in Links.swift and wire Navigation.swift presentModals to read declared route detents (LLP 1212 D3, P9/P18)."],
   [6, "Read Cargo 1.100 build/<pkg>/<hash>/{out,run/stdout} compiler and build-script dependency records in apple/tool/src/build/catalogue_audit.rs."],
   [6, "Negotiate optional Capabilities::INDIRECT_FIRST_INSTANCE in apple/world/src/host.rs (LLP 1239 D1)."],
+  [815, "Add Apple live monotonic clock in carrier.rs/captured.rs, URLCarrier task priority & POST preloads, and opt-in apple/image-pipeline/{ImageDecodeScheduler,ImageDiskCache}.swift with true LRU, memory-warning purge, redirect/ceiling delegate, and self-describing atomic disk cache (LLP 1240.001 D3, 1240.002 D2, 1240.003 D1-D4)."],
 ]
 
 [[piece]]
@@ -691,6 +693,7 @@ grow = [
   [46, "Add encoded-plan launch-set request derivation helper and unit test."],
   [1, "Pass Declared.tab into exact_location from loader/src/launch.rs (LLP 1212 D1)."],
   [1, "Populate exact_route::Route.allowed_values from plan.route_static_pages in loader/src/launch.rs (LLP 1235 D2)."],
+  [919, "Add WireGroup in-flight GET coalescing with independent leases, bounded RFC 9111 cache (ETag/304, Age, no-cache, Vary: *, stale-while-revalidate, must-revalidate, byte LRU), live Loaded::set_now clock, route-guard Hold suppression, and byte-exact query-only GraphQL POST launch resolution (LLP 1240.001 D1-D3, 1240.002 D1-D2)."],
 ]
 
 [[piece]]
@@ -1307,6 +1310,7 @@ grow = [
   [15, "Fail closed on node.Image in non-product android/hybrid builds without exact_canvas_images after 0780c5f9c enabled IMAGES in exact_core_link::DYNAMIC (P13)."],
   [223, "Isolate Android Tier-2 behind Tier2Host/Tier2HostStub and generated ExglWire.kt (0 Tier-2 DEX/state in Tier-1), add pre-open createInApp Tier-2 wiring, queried SDK_INT, incremental face-table + MASK_ALL deltas, variable-font axes, monotonic combining-mark pen, and API 29 RELR tags (P9, P12, P15, LLP 1236.000 D4)."],
   [12, "Split android/hybrid/src/jni.rs (1,482 -> 676 lines) into jni/gestures.rs and jni/window.rs preserving all JNI exports."],
+  [191, "Extract android/hybrid/src/http.rs (1 MiB ceiling, JNI response headers, failure kinds, abort drain, launch_requests, open_url/sync_auth_fence pump), add HttpTransport/PlatformHttpEngineBackend, and move ImageStore/ImageDiskCache into P9-gated exact/android/images/ with ImageStoreStub and scene-commit prefetch (LLP 1240.001 D4, 1240.003 D3-D4)."],
 ]
 
 [[piece]]
