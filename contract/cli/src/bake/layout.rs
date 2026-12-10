@@ -82,6 +82,7 @@ impl MeasureLeaf for TextLeaf {
 struct FixedLeaf {
     width: f32,
     height: f32,
+    has_ratio: bool,
 }
 
 impl MeasureLeaf for FixedLeaf {
@@ -101,7 +102,7 @@ impl MeasureLeaf for FixedLeaf {
                     max_content: h,
                 },
             ],
-            ratio: (self.width > 0.0 && self.height > 0.0)
+            ratio: (self.has_ratio && self.width > 0.0 && self.height > 0.0)
                 .then(|| f64::from(self.width) / f64::from(self.height)),
             baseline: Some(h),
         })
@@ -117,7 +118,7 @@ fn lower_dim(
     match d {
         Dimension::Auto => auto_default,
         Dimension::Points(v) => LengthValue::Px(*v),
-        Dimension::Percent(p) => LengthValue::Percent(*p),
+        Dimension::Percent(p) => LengthValue::Percent(*p / 100.0),
         Dimension::Calc(p, v) => LengthValue::Calc(calc.insert(CalcExpression {
             px: f64::from(*v),
             fraction: f64::from(*p) / 100.0,
@@ -172,6 +173,11 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
     };
     let leaf_sizing = match node.node_type {
         NodeType::Text => LeafSizing::BlockText,
+        NodeType::TextInput
+            if node.style.field_sizing == exact_kernel_style::FieldSizing::Content =>
+        {
+            LeafSizing::BlockText
+        }
         NodeType::Image | NodeType::Canvas | NodeType::Svg | NodeType::WebView => {
             LeafSizing::Replaced {
                 ratio_from_host: true,
@@ -193,6 +199,31 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         Direction::Ltr => el::Direction::Ltr,
         Direction::Rtl => el::Direction::Rtl,
     };
+    let is_block_button = node.node_type == NodeType::Pressable
+        && display == el::Display::Block
+        && node.props.str(PropId::AccessibilityRole) == Some("button");
+    let align_content = if is_block_button && !s.mask.has(StyleId::AlignContent) {
+        el::AlignContent::Center
+    } else {
+        match s.align_content {
+            AlignContent::Normal => el::AlignContent::Normal,
+            AlignContent::Stretch => el::AlignContent::Stretch,
+            AlignContent::FlexStart => el::AlignContent::FlexStart,
+            AlignContent::FlexEnd => el::AlignContent::FlexEnd,
+            AlignContent::Start => el::AlignContent::Start,
+            AlignContent::End => el::AlignContent::End,
+            AlignContent::Center => el::AlignContent::Center,
+            AlignContent::SpaceBetween => el::AlignContent::SpaceBetween,
+            AlignContent::SpaceAround => el::AlignContent::SpaceAround,
+            AlignContent::SpaceEvenly => el::AlignContent::SpaceEvenly,
+        }
+    };
+    let aspect_ratio = s
+        .rare
+        .aspect_ratio
+        .preferred()
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .map(|r| el::AspectRatio::new(r, 1.0));
     BoxStyle {
         display,
         position,
@@ -283,18 +314,8 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
             JustifyContent::SpaceAround => el::JustifyContent::SpaceAround,
             JustifyContent::SpaceEvenly => el::JustifyContent::SpaceEvenly,
         },
-        align_content: match s.align_content {
-            AlignContent::Normal => el::AlignContent::Normal,
-            AlignContent::Stretch => el::AlignContent::Stretch,
-            AlignContent::FlexStart => el::AlignContent::FlexStart,
-            AlignContent::FlexEnd => el::AlignContent::FlexEnd,
-            AlignContent::Start => el::AlignContent::Start,
-            AlignContent::End => el::AlignContent::End,
-            AlignContent::Center => el::AlignContent::Center,
-            AlignContent::SpaceBetween => el::AlignContent::SpaceBetween,
-            AlignContent::SpaceAround => el::AlignContent::SpaceAround,
-            AlignContent::SpaceEvenly => el::AlignContent::SpaceEvenly,
-        },
+        align_content,
+        aspect_ratio,
         writing: el::Writing {
             direction: dir,
             mode: el::WritingMode::HorizontalTb,
@@ -348,10 +369,26 @@ fn make_leaf(tree: &StyleTree, node: &StyleNodeRef<'_>) -> Rc<dyn MeasureLeaf> {
             let paragraph = Paragraph::from_style(&resolved);
             Rc::new(TextLeaf { text, paragraph })
         }
-        NodeType::TextInput => Rc::new(FixedLeaf {
-            width: 150.0,
-            height: (em * 1.25 + 16.0).max(36.0),
-        }),
+        NodeType::TextInput => {
+            if node.style.field_sizing == exact_kernel_style::FieldSizing::Content {
+                let text = node.props.str(PropId::Value).unwrap_or("").to_owned();
+                let mut resolved = node.style.clone();
+                resolved.font_size = em;
+                if node.props.str(PropId::SemanticTag) == Some("textarea")
+                    && !resolved.mask.has(StyleId::WhiteSpace)
+                {
+                    resolved.white_space = exact_kernel_style::WhiteSpace::PreWrap;
+                }
+                let paragraph = Paragraph::from_style(&resolved);
+                Rc::new(TextLeaf { text, paragraph })
+            } else {
+                Rc::new(FixedLeaf {
+                    width: 150.0,
+                    height: (em * 1.25 + 16.0).max(36.0),
+                    has_ratio: false,
+                })
+            }
+        }
         NodeType::Control => {
             let (w, h) = control_kind(node.node_type, node.props)
                 .map(|k| default_control_size(k, em))
@@ -359,19 +396,23 @@ fn make_leaf(tree: &StyleTree, node: &StyleNodeRef<'_>) -> Rc<dyn MeasureLeaf> {
             Rc::new(FixedLeaf {
                 width: w,
                 height: h,
+                has_ratio: false,
             })
         }
         NodeType::Image => Rc::new(FixedLeaf {
             width: 0.0,
             height: 0.0,
+            has_ratio: false,
         }),
         NodeType::Canvas | NodeType::Svg | NodeType::WebView => Rc::new(FixedLeaf {
             width: 300.0,
             height: 150.0,
+            has_ratio: false,
         }),
         _ => Rc::new(FixedLeaf {
             width: 0.0,
             height: 0.0,
+            has_ratio: false,
         }),
     }
 }
@@ -512,6 +553,7 @@ pub fn compute_layout_with_text(
                     Rc::new(FixedLeaf {
                         width: w,
                         height: h,
+                        has_ratio: false,
                     })
                 } else {
                     make_leaf(tree, &node)

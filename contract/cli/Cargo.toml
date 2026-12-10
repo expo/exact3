@@ -74,7 +74,6 @@ sha2 = "0.10"
 libc = "0.2"
 
 [dev-dependencies]
-exact-kernel = { path = "../../kernel" }
 # The account framing check counts the encoder's write-site work.
 exact-plan = { path = "../../plan", features = ["account-work"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -82,7 +81,7 @@ toml = "1"
 # Pure SHA-2 and UUID helpers for Rust source entropy tests (LLP 1069.005 D5).
 exact-data-crypto = { path = "../../data/crypto" }
 exact-motion = { path = "../../motion" }
-exact-core-engine = { path = "../../engine/core-engine", features = ["kernel-snapshot"] }
+exact-core-engine = { path = "../../engine/core-engine", features = ["ssr"] }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-engine-api = { path = "../../engine/api" }

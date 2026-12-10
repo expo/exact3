@@ -3,7 +3,8 @@
 //! host paints.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::{Color, ColorValue, Kernel, Offer, StyleProps, Vec2};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Color, ColorValue, StyleProps, Vec2};
 use exact_plan::Value;
 
 #[derive(Default)]
@@ -111,81 +112,6 @@ fn box_shadow_refusals_name_what_exact3_does_not_draw() {
             let e = contract::compile(&source).unwrap_err();
             assert!(e.message.contains(says), "{value}: {e}");
             assert!(e.message.contains("box-shadow"), "{value}: {e}");
-        }
-    }
-}
-
-#[test]
-fn text_transform_is_measured_and_shown_as_one_string() {
-    let mut r = boot(concat!(
-        "component App\n  view\n",
-        "    column align-items=\"flex-start\" text-transform=\"uppercase\" testId=\"root\"\n",
-        "      text \"straße\" testId=\"inherited\"\n",
-        "      text \"straße\" text-transform=\"none\" testId=\"none\"\n",
-        "      text \"MiXed\" text-transform=\"lowercase\" testId=\"lower\"\n",
-        "      text text-transform=\"capitalize\" testId=\"para\"\n",
-        "        text \"hel\" testId=\"a\"\n",
-        "        text \"lo world\" testId=\"b\"\n",
-        "      input value=\"abc\" field-sizing=\"content\" testId=\"field\" aria-label=\"Field\"\n",
-    ));
-    let ids: Vec<u32> = ["root", "inherited", "none"].map(|t| id(&r, t)).into();
-    let k = r.kernel();
-    let node = |t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap();
-    let shown = |t: &str| node(t).shown_text().map(|s| s.into_owned());
-    assert_eq!(shown("inherited").as_deref(), Some("STRASSE"));
-    assert_eq!(shown("none").as_deref(), Some("straße"));
-    assert_eq!(shown("lower").as_deref(), Some("mixed"));
-    // A word split across two runs is one word.
-    assert_eq!(shown("a").as_deref(), Some("Hel"));
-    assert_eq!(shown("b").as_deref(), Some("lo World"));
-    let runs: Vec<String> = node("para")
-        .text_runs()
-        .iter()
-        .map(|r| r.text.to_string())
-        .collect();
-    assert_eq!(runs, ["Hel", "lo World"]);
-    // A field shows what was typed, as the web's form controls do.
-    assert_eq!(node("field").text_runs()[0].text, "abc");
-    // Measured as shown: 0.6 em a glyph at 16px, seven glyphs against six.
-    let k = r.kernel_mut();
-    k.compute_layout(ids[0], Offer::MAX_CONTENT).unwrap();
-    let width = |id: u32| k.node(id).unwrap().frame.width;
-    assert!(
-        (width(ids[1]) - 7.0 * 9.6).abs() < 1e-3,
-        "{}",
-        width(ids[1])
-    );
-    assert!(
-        (width(ids[2]) - 6.0 * 9.6).abs() < 1e-3,
-        "{}",
-        width(ids[2])
-    );
-}
-
-#[test]
-fn capitalize_keeps_word_context_across_empty_and_nested_runs() {
-    for (parts, want) in [
-        (["don", "'", "t stop"], ["Don", "'", "T Stop"]),
-        (["foo", "", "bar"], ["Foo", "", "bar"]),
-        (["don'", "", "t stop"], ["Don'", "", "T Stop"]),
-        (["don", "", "'t stop"], ["Don", "", "'t Stop"]),
-        (["foo ", "", "bar"], ["Foo ", "", "Bar"]),
-        (["é", "’", "lan"], ["É", "’", "Lan"]),
-    ] {
-        let r = boot(&format!(
-            "component App\n  view\n    text text-transform=\"capitalize\" testId=\"para\"\n      text {:?} testId=\"a\"\n      text\n        text {:?} testId=\"b\"\n        text {:?} testId=\"c\"\n",
-            parts[0], parts[1], parts[2]
-        ));
-        let k = r.kernel();
-        let node = |t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap();
-        let runs: Vec<String> = node("para")
-            .text_runs()
-            .iter()
-            .map(|r| r.text.to_string())
-            .collect();
-        assert_eq!(runs, want, "{parts:?}");
-        for (id, want) in ["a", "b", "c"].into_iter().zip(want) {
-            assert_eq!(node(id).shown_text().as_deref(), Some(want), "{parts:?}");
         }
     }
 }

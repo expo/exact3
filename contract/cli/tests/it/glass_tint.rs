@@ -2,7 +2,8 @@
 //! (`-exact-glass-tint`) and interactivity (`glassInteractive`).
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Color, ColorValue, Kernel, PropId, PropValue, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Color, ColorValue, PropId, PropValue, StyleId};
 use exact_plan::Value;
 
 struct NoData;

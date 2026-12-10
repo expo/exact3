@@ -1,7 +1,8 @@
 //! ARIA states the Contract carries by their web names.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 
 struct NoData;
 
@@ -459,7 +460,7 @@ fn role_fallbacks_and_computed_roles_compile() {
         .unwrap_err().to_string();
     assert!(error.contains("did you mean `tabpanel`?"), "{error}");
     boot("component App\n  state on = false\n  view\n    box role=(on ? \"status\" : \"\")\n");
-    for role in exact_kernel::ARIA_ROLES {
+    for role in exact_kernel_style::ARIA_ROLES {
         boot(&format!(
             "component App\n  view\n    box role=\"{role}\" aria-label=\"{role}\"\n"
         ));

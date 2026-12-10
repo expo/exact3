@@ -3,7 +3,8 @@
 //! `scroll document` (D4).
 
 use crate::exact_runner::{agent, DataError, DataSource, Head, Runner, Value};
-use exact_kernel::{Kernel, NodeType, Offer, PropId};
+use crate::exact_runner::{Kernel, Offer};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{ActivatePolicy, RenderPolicy};
 use std::path::Path;
 
@@ -248,7 +249,7 @@ fn scroll_document_marks_the_page_scroller_and_nothing_else() {
     assert_eq!(page.node_type, NodeType::ScrollView);
     assert_eq!(
         page.props.get(PropId::ScrollDocument),
-        Some(&exact_kernel::PropValue::Bool(true))
+        Some(&exact_kernel_style::PropValue::Bool(true))
     );
     let inner = k.node_by_key(k.find_by_test_id("inner")[0]).unwrap();
     assert_eq!(inner.props.get(PropId::ScrollDocument), None);
@@ -429,7 +430,7 @@ fn a_parameterized_route_lists_its_pages_with_a_source() {
 
 #[test]
 fn scroll_document_binds_an_expression_too() {
-    use exact_kernel::PropValue;
+    use exact_kernel_style::PropValue;
     let marked = |src: &str| {
         let r = Runner::boot(
             contract::compile(src).unwrap(),

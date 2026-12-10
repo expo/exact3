@@ -38,7 +38,7 @@ fn the_reversal_reverse_names_is_the_list_last_to_first() {
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         Nothing,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
@@ -50,7 +50,7 @@ fn the_reversal_reverse_names_is_the_list_last_to_first() {
             .props
             .iter()
             .find_map(|(p, v)| match v {
-                exact_kernel::PropValue::Str(s) if p.name() == "text" => Some(s.to_string()),
+                exact_kernel_style::PropValue::Str(s) if p.name() == "text" => Some(s.to_string()),
                 _ => None,
             })
             .unwrap_or_default()

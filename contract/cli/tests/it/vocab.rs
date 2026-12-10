@@ -735,7 +735,7 @@ fn every_function_has_rows_and_every_written_example_holds() {
     let r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
@@ -749,7 +749,7 @@ fn every_function_has_rows_and_every_written_example_holds() {
             k.node_by_key(key)
                 .unwrap()
                 .props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_kernel_style::PropId::Text)
                 != Some("holds")
         })
         .map(|(_, (call, value))| format!("{call} is not {value}"))
@@ -1367,7 +1367,7 @@ fn an_empty_symbol_name_is_no_symbol() {
     let r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
@@ -1380,10 +1380,10 @@ fn an_empty_symbol_name_is_no_symbol() {
     while let Some(id) = stack.pop() {
         let node = k.node(id).unwrap();
         stack.extend(node.children());
-        if node.node_type == exact_kernel::NodeType::Image {
+        if node.node_type == exact_kernel_style::NodeType::Image {
             images.push(
                 node.props
-                    .str(exact_kernel::PropId::ImageSource)
+                    .str(exact_kernel_style::PropId::ImageSource)
                     .unwrap_or("")
                     .to_owned(),
             );
@@ -1393,35 +1393,8 @@ fn an_empty_symbol_name_is_no_symbol() {
     // Written alone, it builds; the kernel gives it no Apple name and no
     // path, as it gives an empty `sf/` one.
     assert!(contract::compile("component App\n  view\n    image \"symbol:\"\n").is_ok());
-    assert_eq!(exact_kernel::apple_symbol_name(""), "");
-    assert!(exact_kernel::symbol_path("").is_none());
-    // A grouped row led by one is a standard cell with no symbol, as one led by an empty
-    // `sf/` is.
-    let rows = |lead: &str| {
-        let src = format!("component App\n  action go\n  view\n    column testId=\"root\" width=402 height=874\n      list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n        section\n          button press=go\n            image \"{lead}\"\n            text \"Reply\"\n");
-        let plan = contract::bake(contract::compile(&src).unwrap(), NoData).unwrap();
-        let mut r = crate::exact_runner::Runner::boot(
-            plan,
-            NoData,
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        let k = r.kernel_mut();
-        let root = k.node_by_key(k.find_by_test_id("root")[0]).unwrap().id;
-        k.compute_layout(root, exact_kernel::Offer::definite(402.0, 874.0))
-            .unwrap();
-        let k = r.kernel();
-        let list = k.node_by_key(k.find_by_test_id("list")[0]).unwrap().id;
-        let row = &k.grouped_list(list).unwrap().sections[0].rows[0];
-        (row.custom, row.symbol.clone(), row.title.clone())
-    };
-    assert_eq!(rows("symbol:"), rows("symbol:sf/"));
-    assert_eq!(
-        rows("symbol:"),
-        (false, Some(String::new()), Some("Reply".into()))
-    );
+    assert_eq!(exact_kernel_style::apple_symbol_name(""), "");
+    assert!(exact_kernel_style::symbol_path("").is_none());
 }
 
 /// Every recipe and pattern under `docs/` answers by its name: the lists

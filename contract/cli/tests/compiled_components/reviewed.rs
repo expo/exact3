@@ -384,7 +384,7 @@ component Badge
             let mut sum = 0;
             for e in termination_bounds(plan) {
                 if let (Site::RenderNode(n), Bound::AtMost(k)) = (e.site, e.instances) {
-                    if plan.node(n).node_type == exact_kernel::NodeType::Text as u8 {
+                    if plan.node(n).node_type == exact_kernel_style::NodeType::Text as u8 {
                         sum += k;
                     }
                 }
@@ -397,7 +397,7 @@ component Badge
         assert_eq!(total(&compiled), 7, "two uses in three rows, and one");
         let (compiled, _) = accepted(&fixture_source(400));
         assert!(termination_bounds(&compiled).iter().any(|e| {
-            matches!(e.site, Site::RenderNode(n) if compiled.node(n).node_type == exact_kernel::NodeType::Text as u8)
+            matches!(e.site, Site::RenderNode(n) if compiled.node(n).node_type == exact_kernel_style::NodeType::Text as u8)
                 && e.instances == Bound::AtMost(400)
         }));
     }
@@ -433,7 +433,7 @@ component Badge
                     .map(|key| {
                         let node = runner.kernel().node_by_key(key).unwrap();
                         node.props
-                            .str(exact_kernel::PropId::Text)
+                            .str(exact_kernel_style::PropId::Text)
                             .unwrap()
                             .to_string()
                     })
@@ -462,7 +462,7 @@ component Badge
                     .node_by_key(first)
                     .unwrap()
                     .props
-                    .str(exact_kernel::PropId::Text),
+                    .str(exact_kernel_style::PropId::Text),
                 Some("first")
             );
         }
@@ -567,7 +567,7 @@ component Badge
             .filter_map(|node| {
                 let id = node.test_id()?;
                 let body = node.bindings().find(|b| {
-                    b.kind == BindingKind::Prop && b.id == exact_kernel::PropId::Text as u16
+                    b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::Text as u16
                 })?;
                 let text = node.literal_value(body.expr)?;
                 Some((node.node, node.use_id, id, text.as_str()?.to_owned()))
@@ -671,7 +671,7 @@ fn prop_fed_literal_attributes_match_inline() {
                             .node(super::find_by_test_id(&runner, id).unwrap())
                             .unwrap();
                         assert_eq!(
-                            node.props.str(exact_kernel::PropId::ImageSource),
+                            node.props.str(exact_kernel_style::PropId::ImageSource),
                             Some("symbol:settings")
                         );
                     }
@@ -747,7 +747,7 @@ component Badge
             .kernel()
             .node(super::find_by_test_id(&runner, id).unwrap())
             .unwrap();
-        assert!(node.props.get(exact_kernel::PropId::Atoms).is_some());
+        assert!(node.props.get(exact_kernel_style::PropId::Atoms).is_some());
     }
     super::compare(
         "atom lists",

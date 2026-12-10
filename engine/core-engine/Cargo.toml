@@ -9,7 +9,6 @@ publish = false
 default = []
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 ssr = ["dep:exact-core-eval", "dep:exact-kernel-style", "dep:exact-plan-analysis", "dep:exact-plan-kernel-helpers", "dep:serde_json"]
-kernel-snapshot = ["ssr", "dep:exact-kernel"]
 development = ["ssr", "dep:contract", "dep:exact-plan-observe"]
 state-schema = ["development"]
 canvas-draw = ["dep:exact-canvas"]
@@ -27,7 +26,6 @@ exact-plan = { path = "../../plan" }
 exact-num = { path = "../../num" }
 contract = { path = "../../contract/cli", default-features = false, optional = true }
 exact-core-eval = { path = "../core-eval", optional = true }
-exact-kernel = { path = "../../kernel", optional = true }
 exact-kernel-style = { path = "../../kernel/style", optional = true }
 exact-plan-analysis = { path = "../../plan/analysis", optional = true }
 exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers", optional = true }

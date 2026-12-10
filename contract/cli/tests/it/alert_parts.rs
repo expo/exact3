@@ -6,7 +6,8 @@
 //! as written.
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, PropId, ViewId};
+use crate::exact_runner::{Kernel, ViewId};
+use exact_kernel_style::PropId;
 
 struct NoData;
 

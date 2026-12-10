@@ -4,7 +4,8 @@
 //! test steps parse and reach the driver.
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, PropId, PropValue};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{PropId, PropValue};
 use exact_plan::EventKind;
 
 struct NoData;

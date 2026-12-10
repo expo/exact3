@@ -1,7 +1,7 @@
 //! LLP 1017 P8: `use Name from "./file.contract"`, resolved by path.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 use exact_plan::Value;
 #[cfg(unix)]
 use std::os::unix::fs::symlink as symlink_file;
@@ -48,7 +48,7 @@ fn a_used_component_brings_its_shape_and_style_and_the_using_file_stays_the_root
     let line = k.find_by_test_id("line-mv")[0];
     assert_eq!(
         k.node_by_key(line).unwrap().style.padding_top,
-        exact_kernel::Dimension::Points(10.0)
+        exact_kernel_style::Dimension::Points(10.0)
     );
     r.act("pick", vec![Value::str("pa")]).unwrap();
     assert_eq!(r.slot("picked"), Some(&Value::str("pa")));
@@ -287,10 +287,10 @@ fn two_files_of_the_same_names_load_together_and_each_reads_its_own() {
             .clone()
     };
     let (ui, app) = (style("ui-card"), style("app-card"));
-    assert_eq!(ui.padding_top, exact_kernel::Dimension::Points(10.0));
-    assert_eq!(app.padding_top, exact_kernel::Dimension::Points(20.0));
-    assert_eq!(ui.width, exact_kernel::Dimension::Points(101.0));
-    assert_eq!(app.width, exact_kernel::Dimension::Points(2.0));
+    assert_eq!(ui.padding_top, exact_kernel_style::Dimension::Points(10.0));
+    assert_eq!(app.padding_top, exact_kernel_style::Dimension::Points(20.0));
+    assert_eq!(ui.width, exact_kernel_style::Dimension::Points(101.0));
+    assert_eq!(app.width, exact_kernel_style::Dimension::Points(2.0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

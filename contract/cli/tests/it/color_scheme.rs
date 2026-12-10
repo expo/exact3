@@ -1,7 +1,7 @@
 //! LLP 1034 §8: `color-scheme` on a subtree.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 use exact_plan::Value;
 
 struct NoData;
@@ -31,7 +31,7 @@ fn color_scheme_is_inherited_and_initially_normal() {
     let src = "component App\n  view\n    column\n      column testId=\"sheet\" color-scheme=\"dark\"\n        text \"a\" testId=\"inner\"\n        column color-scheme=\"light\"\n          text \"b\" testId=\"card\"\n      text \"c\" testId=\"plain\"\n";
     let r = boot(src);
     let k = r.kernel();
-    let row = exact_kernel::StyleId::ColorScheme;
+    let row = exact_kernel_style::StyleId::ColorScheme;
     for (id, want) in [
         ("sheet", "dark"),
         ("inner", "dark"),

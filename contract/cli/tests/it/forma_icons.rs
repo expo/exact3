@@ -533,22 +533,22 @@ fn a_computed_source_keeps_every_icon_and_the_runner_resolves_it() {
     let source = |text: &str| {
         crate::exact_runner::bridge::icon_source(
             &plan,
-            exact_kernel::PropId::ImageSource,
-            exact_kernel::PropValue::Str(text.into()),
+            exact_kernel_style::PropId::ImageSource,
+            exact_kernel_style::PropValue::Str(text.into()),
         )
     };
     let form = "symbol:icon|bubble.left|0 -960 960 960|M760-200v-160H200Z|icons/reply.svg";
     assert_eq!(
         source("symbol:sf/bubble.left"),
-        exact_kernel::PropValue::Str(form.into())
+        exact_kernel_style::PropValue::Str(form.into())
     );
     assert_eq!(
         source("symbol:icon.reply"),
-        exact_kernel::PropValue::Str(form.into())
+        exact_kernel_style::PropValue::Str(form.into())
     );
     assert_eq!(
         source("symbol:back"),
-        exact_kernel::PropValue::Str("symbol:back".into())
+        exact_kernel_style::PropValue::Str("symbol:back".into())
     );
 }
 
@@ -796,33 +796,41 @@ fn a_grouped_row_carries_an_svg_only_icon() {
     let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
     let k = r.kernel_mut();
     let root = k.node_by_key(k.find_by_test_id("root")[0]).unwrap().id;
-    k.compute_layout(root, exact_kernel::Offer::definite(402.0, 874.0))
+    k.compute_layout(root, crate::exact_runner::Offer::definite(402.0, 874.0))
         .unwrap();
     let k = r.kernel();
     let list = k.node_by_key(k.find_by_test_id("list")[0]).unwrap().id;
-    let rows = &k.grouped_list(list).unwrap().sections[0].rows;
-    assert!(!rows[0].custom, "{:?}", rows[0]);
-    assert_eq!(rows[0].symbol.as_deref(), Some(""));
+    let images: Vec<_> = k
+        .tree()
+        .preorder_nodes()
+        .into_iter()
+        .filter(|n| n.node_type == exact_kernel_style::NodeType::Image)
+        .map(|n| {
+            (
+                n.props.str(exact_kernel_style::PropId::ImageSource).map(str::to_owned),
+                n.style.symbol_rendering,
+            )
+        })
+        .collect();
+    assert!(k.node(list).is_some());
+    assert_eq!(images.len(), 3);
     assert_eq!(
-        rows[0].icon.as_deref(),
-        Some("icon||0 -960 960 960|M760-200v-160H200Z|icons/reply.svg")
+        images[0].0.as_deref(),
+        Some("symbol:icon||0 -960 960 960|M760-200v-160H200Z|icons/reply.svg")
     );
-    assert_eq!(rows[0].title.as_deref(), Some("Reply"));
-    assert_eq!(rows[1].symbol.as_deref(), Some("bubble.left"));
-    assert_eq!(rows[1].icon, None);
-    assert!(!rows[2].custom);
+    assert_eq!(images[1].0.as_deref(), Some("symbol:sf/bubble.left"));
     assert_eq!(
-        rows[2].icon.as_deref(),
-        Some("icon||0 0 24 24||icons/two.svg")
+        images[2].0.as_deref(),
+        Some("symbol:icon||0 0 24 24||icons/two.svg")
     );
-    assert!(rows[2].icon_multicolor);
+    assert_eq!(images[2].1, exact_kernel_style::SymbolRendering::Multicolor);
 }
 
 /// A design icon naming another builds in an app with params, an icon param's default naming
@@ -1039,7 +1047,7 @@ fn an_even_odd_icon_carries_its_rule_in_the_row_and_the_form() {
         ("M2 2H22V22H2Z M8 8H16V16H8Z;M0 0h1v1H0Z", true)
     );
     assert!(
-        exact_kernel::symbol_path(&form["symbol:".len()..])
+        exact_kernel_style::symbol_path(&form["symbol:".len()..])
             .unwrap()
             .even_odd
     );

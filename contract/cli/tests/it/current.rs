@@ -4,7 +4,8 @@
 use crate::exact_runner::{
     Answer, DataError, DataSource, FailureKind, Outcome, Request, Response, Runner, Store, Value,
 };
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 
 /// `search(q)` answers later, one request per query; `fail` makes the next
 /// replies failures.

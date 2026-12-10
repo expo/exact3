@@ -50,12 +50,6 @@ pub use style_snapshot::{
     SsrNode, SsrViewId,
 };
 #[cfg(all(
-    feature = "kernel-snapshot",
-    not(exact_core_no_std),
-    not(exact_core_product)
-))]
-pub use style_snapshot::project_static_kernel;
-#[cfg(all(
     feature = "development",
     not(exact_core_no_std),
     not(exact_core_product)

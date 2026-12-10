@@ -877,7 +877,7 @@ component NotFound
         .bindings
         .iter()
         .filter(|b| {
-            b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Target as u16
+            b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Target as u16
         })
         .filter_map(|b| {
             let mut ops = exact_plan::bytecode::instructions(plan.code(b.expr));

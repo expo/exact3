@@ -1,7 +1,8 @@
 //! @ref LLP 1069.000 D3 — `rem` and `em` from a Contract source to the
 //! kernel, and the root font size a host sets through the runner.
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Dimension, Kernel, RowValue, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Dimension, RowValue, StyleId};
 
 struct NoData;
 
@@ -13,7 +14,7 @@ impl DataSource for NoData {
 
 const SOURCE: &str = "component App\n  view\n    column testId=\"box\" padding-top=\"1rem\" font-size=\"0.875rem\"\n      text \"Offline\" testId=\"label\" letter-spacing=\"0.1em\" margin-top=\"8px\"\n";
 
-fn node<'a>(r: &'a Runner<NoData>, id: &str) -> exact_kernel::NodeRef<'a> {
+fn node<'a>(r: &'a Runner<NoData>, id: &str) -> crate::exact_runner::NodeRef<'a> {
     let key = r.kernel().find_by_test_id(id)[0];
     r.kernel().node_by_key(key).unwrap()
 }

@@ -5,7 +5,8 @@
 //! text style's weight; web, neutral and terminal looks emphasize titles.
 //! An authored `font`, `font-size` or `font-weight` wins over its defaults.
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, RowValue, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{RowValue, StyleId};
 
 struct NoData;
 
@@ -56,7 +57,7 @@ fn a_heading_is_its_levels_text_style_at_the_root_size_unless_written() {
     assert_eq!(size(&r, "h1"), 28.0);
     assert_eq!(size(&r, "h2"), 22.0, "ARIA's default level is 2");
     // And said, so a host that reads the level (iOS's header-shaped route) sees it.
-    let level = exact_kernel::PropId::from_name("accessibilityHeadingLevel").unwrap();
+    let level = exact_kernel_style::PropId::from_name("accessibilityHeadingLevel").unwrap();
     let node = |id| {
         r.kernel()
             .node_by_key(r.kernel().find_by_test_id(id)[0])
@@ -64,11 +65,11 @@ fn a_heading_is_its_levels_text_style_at_the_root_size_unless_written() {
     };
     assert_eq!(
         node("h2").props.get(level),
-        Some(&exact_kernel::PropValue::Int(2))
+        Some(&exact_kernel_style::PropValue::Int(2))
     );
     assert_eq!(
         node("h3").props.get(level),
-        Some(&exact_kernel::PropValue::Int(3))
+        Some(&exact_kernel_style::PropValue::Int(3))
     );
     assert_eq!(size(&r, "h3"), 20.0);
     assert_eq!(size(&r, "h5"), 17.0);

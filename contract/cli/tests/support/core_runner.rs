@@ -32,16 +32,20 @@ use exact_engine_api::{
     CallFailure, CallFailureKind, Calls, Engine, Measurement, Metrics, Reply as EngineReply,
     StyledPlatform, Ticket, Verdict, Viewport as EngineViewport,
 };
-use exact_kernel::{Kernel, PropId, ViewId};
+use exact_kernel_style::{Env, PropId};
 use exact_plan::{EventKind, Plan};
 use exact_route::Router;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "test_kernel.rs"]
+mod test_kernel;
+pub use test_kernel::{Frame, Kernel, NodeRef, Offer, SortedMap, TestKernel, TestNodeRef, ViewId};
+
 pub struct Mono;
 impl StyledPlatform for Mono {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        use exact_kernel::{
-            AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun, TextStyle,
+        use exact_kernel_style::mono_text::{
+            FromStyleRows as _, Monospace, Paragraph, TextRun, TextStyle,
         };
         let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
         let size = r.runs[0].style.font_size;
@@ -52,14 +56,11 @@ impl StyledPlatform for Mono {
                 ..TextStyle::from_style(&Default::default())
             },
         )];
-        let m = exact_kernel::MonospaceMeasurer::default().measure(&TextMeasureRequest {
-            runs: &runs,
-            paragraph: exact_kernel::text::Paragraph::from_style(&Default::default()),
-            width: r.width,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        });
+        let m = Monospace::default().measure(
+            &runs,
+            &Paragraph::from_style(&Default::default()),
+            r.width,
+        );
         Metrics::new(m.width, m.height, m.first_baseline.unwrap_or(0.))
     }
 }
@@ -69,7 +70,7 @@ pub fn from_plan_viewport(
     session: u64,
     viewport: EngineViewport,
 ) -> Result<CoreEngine, String> {
-    let column = exact_kernel::style::metrics::column();
+    let column = exact_kernel_style::style::metrics::column();
     let mut links = exact_core_link::dynamic(column);
     links.property_mask = (links.property_mask & !exact_core_plan::TABS)
         | exact_core_plan::tabs(&plan)
@@ -430,6 +431,7 @@ pub struct Runner<D: DataSource = ()> {
     pub engine: CoreEngine,
     pub data: D,
     snapshot: DevStyleSnapshot,
+    kernel: TestKernel,
     store: Store,
     pending_http: Vec<PendingRequest>,
     live_caps: BTreeMap<Ticket, EngineCapability>,
@@ -450,7 +452,7 @@ impl<D: DataSource> Runner<D> {
     pub fn boot(
         plan: Plan,
         data: D,
-        _kernel: Kernel,
+        _kernel: TestKernel,
         viewport: AnalysisViewport,
         url: &str,
     ) -> Result<Self, String> {
@@ -460,7 +462,7 @@ impl<D: DataSource> Runner<D> {
     pub fn boot_stored(
         plan: Plan,
         data: D,
-        _kernel: Kernel,
+        _kernel: TestKernel,
         store_entries: Vec<(String, Vec<u8>)>,
         viewport: AnalysisViewport,
         url: &str,
@@ -471,7 +473,7 @@ impl<D: DataSource> Runner<D> {
     pub fn boot_carrying(
         plan: Plan,
         data: D,
-        _kernel: Kernel,
+        _kernel: TestKernel,
         carried: &Carried,
         viewport: AnalysisViewport,
         url: &str,
@@ -509,6 +511,7 @@ impl<D: DataSource> Runner<D> {
         }
         let store = Store::new(data.grants(), store_entries);
         let snapshot = engine.style_snapshot()?;
+        let kernel = TestKernel::from_tree(snapshot.tree().clone());
         let last_url = engine.url();
         let last_top = engine
             .committed_router()
@@ -518,6 +521,7 @@ impl<D: DataSource> Runner<D> {
             engine,
             data,
             snapshot,
+            kernel,
             store,
             pending_http: Vec::new(),
             live_caps: BTreeMap::new(),
@@ -549,17 +553,18 @@ impl<D: DataSource> Runner<D> {
             });
         }
         self.snapshot = self.engine.style_snapshot().expect("style_snapshot");
+        let prev_env = self.kernel.env();
+        let prev_bold = self.kernel.bold_text;
+        self.kernel = TestKernel::from_tree(self.snapshot.tree().clone());
+        if prev_env != Env::default() {
+            let _ = self.kernel.set_env(prev_env);
+        }
+        self.kernel.set_bold_text(prev_bold);
         if (self.root_font_size - 16.0).abs() > f32::EPSILON {
-            let _ = self
-                .snapshot
-                .kernel_mut()
-                .set_root_font_size(self.root_font_size);
+            let _ = self.kernel.set_root_font_size(self.root_font_size);
         }
         if (self.display_scale - 1.0).abs() > f32::EPSILON {
-            let _ = self
-                .snapshot
-                .kernel_mut()
-                .set_display_scale(self.display_scale);
+            let _ = self.kernel.set_display_scale(self.display_scale);
         }
         let url = self.engine.url();
         let top = self
@@ -647,12 +652,12 @@ impl<D: DataSource> Runner<D> {
         self.engine.plan()
     }
 
-    pub fn kernel(&self) -> &Kernel {
-        self.snapshot.kernel()
+    pub fn kernel(&self) -> &TestKernel {
+        &self.kernel
     }
 
-    pub fn kernel_mut(&mut self) -> &mut Kernel {
-        self.snapshot.kernel_mut()
+    pub fn kernel_mut(&mut self) -> &mut TestKernel {
+        &mut self.kernel
     }
 
     /// Map a snapshot `ViewId` back to its stable live `CoreEngine` node ID.
@@ -661,7 +666,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn roots(&self) -> Vec<ViewId> {
-        self.snapshot.kernel().roots()
+        self.kernel.roots()
     }
 
     pub fn data(&mut self) -> &mut D {
@@ -676,9 +681,9 @@ impl<D: DataSource> Runner<D> {
         self.snapshot.view_site(view).map(|s| (s, ()))
     }
 
-    pub fn handlers(&self) -> exact_kernel::SortedMap<ViewId, Vec<EventKind>> {
-        let mut map = exact_kernel::SortedMap::new();
-        let k = self.snapshot.kernel();
+    pub fn handlers(&self) -> SortedMap<ViewId, Vec<EventKind>> {
+        let mut map = SortedMap::new();
+        let k = &self.kernel;
         let mut stack = k.roots();
         while let Some(view) = stack.pop() {
             let events = self.snapshot.handlers_of_view(view);
@@ -704,7 +709,7 @@ impl<D: DataSource> Runner<D> {
 
     pub fn collections(&self) -> Vec<CollectionSnapshot> {
         let mut out = Vec::new();
-        for row in self.snapshot.kernel().rows(None).unwrap_or_default() {
+        for row in self.kernel.tree().preorder_nodes() {
             if let Some(c) = self.snapshot.collection(row.id) {
                 out.push(CollectionSnapshot {
                     view: row.id,
@@ -717,7 +722,7 @@ impl<D: DataSource> Runner<D> {
 
     pub fn intersect_due(&self) -> Vec<IntersectDue> {
         let mut out = Vec::new();
-        for row in self.snapshot.kernel().rows(None).unwrap_or_default() {
+        for row in self.kernel.tree().preorder_nodes() {
             if self
                 .snapshot
                 .handlers_of_view(row.id)
@@ -858,10 +863,7 @@ impl<D: DataSource> Runner<D> {
             return Err("invalid root font size".into());
         }
         self.root_font_size = size;
-        self.snapshot
-            .kernel_mut()
-            .set_root_font_size(size)
-            .map_err(|e| format!("{e:?}"))?;
+        self.kernel.set_root_font_size(size)?;
         Ok(Some(()))
     }
 
@@ -871,10 +873,7 @@ impl<D: DataSource> Runner<D> {
             return Err("invalid display scale".into());
         }
         self.display_scale = s;
-        self.snapshot
-            .kernel_mut()
-            .set_display_scale(s)
-            .map_err(|e| format!("{e:?}"))?;
+        self.kernel.set_display_scale(s)?;
         Ok(Some(()))
     }
 
@@ -895,7 +894,7 @@ impl<D: DataSource> Runner<D> {
             return Ok(None);
         }
         self.viewport.preferences = prefs;
-        self.snapshot.kernel_mut().set_bold_text(prefs.bold_text);
+        self.kernel.set_bold_text(prefs.bold_text);
         Ok(Some(CommitReceipt {
             epoch: self.engine.turns(0).len() as u64 + 1,
             layout_invalidated: true,
@@ -1013,10 +1012,10 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn control_payload(&self, view: ViewId, v: ControlValue) -> Result<Value, String> {
-        if let Some(n) = self.snapshot.kernel().node(view) {
-            match exact_kernel::ControlKind::of(n.node_type, n.props) {
-                Some(exact_kernel::ControlKind::Range) => {
-                    let range = exact_kernel::Range::of(n.props);
+        if let Some(n) = self.kernel.node(view) {
+            match exact_kernel_style::control::control_kind(n.node_type, n.props) {
+                Some(exact_kernel_style::ControlKind::Range) => {
+                    let range = exact_kernel_style::Range::of(n.props);
                     let num = match &v {
                         ControlValue::Number(x) => *x,
                         ControlValue::Text(s) => s.parse::<f64>().unwrap_or(range.min),
@@ -1024,9 +1023,9 @@ impl<D: DataSource> Runner<D> {
                     };
                     return Ok(Value::Number(range.sanitize(num)));
                 }
-                Some(exact_kernel::ControlKind::Select) => {
+                Some(exact_kernel_style::ControlKind::Select) => {
                     if let ControlValue::Text(s) = &v {
-                        let choices = self.snapshot.kernel().select_choices(view);
+                        let choices = self.kernel.select_choices(view);
                         if !choices.iter().any(|c| !c.disabled && c.value == *s) {
                             return Err(format!("InvalidValue: choice {s:?} not enabled"));
                         }
@@ -1067,8 +1066,7 @@ impl<D: DataSource> Runner<D> {
         let res = self.engine.dispatch_node_event(node, kind, payload.clone());
         if res.is_err() {
             if let Some(tid) = self
-                .snapshot
-                .kernel()
+                .kernel
                 .node(view)
                 .and_then(|n| n.props.str(PropId::TestId))
                 .map(str::to_owned)
@@ -1265,8 +1263,8 @@ impl<D: DataSource> Runner<D> {
 
 /// Minimal `agent::{state, tree, node, logs}` JSON readback helpers over [`Runner`].
 pub mod agent {
-    use super::{DataSource, Runner};
-    use exact_kernel::{PropId, ViewId};
+    use super::{DataSource, Runner, TestKernel, ViewId};
+    use exact_kernel_style::PropId;
     use serde_json::{json, Map, Value as Json};
 
     pub fn state<D: DataSource>(r: &Runner<D>) -> String {
@@ -1302,7 +1300,7 @@ pub mod agent {
     }
 
     pub fn tree<D: DataSource>(r: &Runner<D>) -> String {
-        fn build(k: &exact_kernel::Kernel, id: ViewId) -> Json {
+        fn build(k: &TestKernel, id: ViewId) -> Json {
             let Some(n) = k.node(id) else {
                 return Json::Null;
             };

@@ -4,7 +4,7 @@
 use crate::exact_runner::{
     Answer, DataError, DataSource, Outcome, Request, Response, Runner, Store, Value,
 };
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 
 /// `search(q)` answers later, one request per query.
 #[derive(Default)]

@@ -8,7 +8,8 @@
 //! list/press rule; the compiler must not invent an author opt-out.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Display, Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Display, PropId};
 use exact_plan::Value;
 
 struct NoData;

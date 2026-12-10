@@ -1,6 +1,6 @@
 //! The compiler's map names authored locations, not generated names or runtime text.
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 use exact_plan::Plan;
 use serde_json::Value as Json;
 use std::{path::PathBuf, process::Command};

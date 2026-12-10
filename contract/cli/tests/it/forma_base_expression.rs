@@ -7,7 +7,7 @@
 //! numbers is refused. A shadow over a base name is stage 12 B3's
 //! (`forma_base_shadow.rs`).
 
-use exact_kernel::style::scale;
+use exact_kernel_style::style::scale;
 use std::path::PathBuf;
 
 fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
@@ -276,7 +276,7 @@ fn what_is_no_lengths_function_over_px_is_refused() {
 /// px, as an alias is, the expression the source it keeps.
 #[test]
 fn an_expression_exports_the_neutral_columns_px() {
-    use exact_kernel::style::metrics::Column;
+    use exact_kernel_style::style::metrics::Column;
     let design = "forma t\n\ntheme\n  card.pad: length = calc(space.md * 2 + 1px)\n";
     let vocab = contract_lower::forma_vocab();
     let folding = exact_forma::check_design(exact_forma::parse(design).unwrap(), &vocab).unwrap();
@@ -454,7 +454,7 @@ fn a_fold_past_f32_is_refused_and_exports_sum_as_hosts_do() {
     ))
     .unwrap_err();
     assert!(e.message.contains("doesn't fold to a length"), "{e:?}");
-    use exact_kernel::style::metrics::Column;
+    use exact_kernel_style::style::metrics::Column;
     let expr = "calc(space.md * 1e16 - space.sm * 2e16 + 1px)";
     let want = scale::evaluate(expr, Column::Neutral).unwrap();
     let vocab = contract_lower::forma_vocab();

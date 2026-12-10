@@ -15,6 +15,7 @@ pub(super) struct Builder<'a> {
     pub(super) row_keys: HashMap<ViewId, Vec<String>>,
     pub(super) roots: Vec<ViewId>,
     pub(super) journal: Vec<String>,
+    keyframes: bridge::KeyframesTable,
 }
 
 struct DevSlotLink {
@@ -40,6 +41,7 @@ impl<'a> Builder<'a> {
             row_keys: HashMap::new(),
             roots: Vec::new(),
             journal: Vec::new(),
+            keyframes: bridge::keyframes(plan),
         }
     }
 
@@ -389,6 +391,16 @@ impl<'a> Builder<'a> {
         }
 
         if has_style {
+            if style_patch.mask.has(StyleId::Animation) {
+                for msg in self.keyframes.resolve(&mut style_patch.animation) {
+                    self.journal.push(msg);
+                }
+            }
+            if style_patch.mask.has(StyleId::ExitAnimation) {
+                for msg in self.keyframes.resolve(&mut style_patch.rare.exit_animation) {
+                    self.journal.push(msg);
+                }
+            }
             self.ops.push(Op::SetStyle {
                 id,
                 patch: Box::new(style_patch),

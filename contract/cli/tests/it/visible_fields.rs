@@ -2,7 +2,8 @@
 //! and corners devolve them once, while explicit `auto` refuses those rows.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
-use exact_kernel::{Appearance, Kernel, NodeType, PropId, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Appearance, NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, Plan};
 
 struct NoData;
@@ -258,13 +259,13 @@ fn a_conditional_class_clears_to_the_kernel_without_sheet_fallbacks() {
     let mut r = boot("style Roomy\n  padding=12\n  border-top-width=2\nstyle Plain\n  font-weight=600\n", "input class=(on ? Roomy : Plain) testId=\"field\" aria-label=\"Field\"\nbutton press=flip testId=\"flip\"\n  text \"Flip\"");
     assert_eq!(
         r.kernel().node(id(&r, "field")).unwrap().style.padding_top,
-        exact_kernel::Dimension::Points(12.0)
+        exact_kernel_style::Dimension::Points(12.0)
     );
     r.dispatch(id(&r, "flip"), Event::Press).unwrap();
     let field = r.kernel().node(id(&r, "field")).unwrap();
     assert_eq!(
         field.style.padding_top,
-        exact_kernel::Dimension::Points(0.0)
+        exact_kernel_style::Dimension::Points(0.0)
     );
     assert_eq!(field.style.border_widths(), [0.0; 4]);
 }
@@ -529,7 +530,7 @@ fn textfield_is_the_platforms_field_without_a_number_fields_stepper() {
 /// only on a text field; the names an author might guess point at the block.
 #[test]
 fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
-    use exact_kernel::{Color, ColorValue};
+    use exact_kernel_style::{Color, ColorValue};
     let mut r = boot(
         "style Themed\n  padding=4\n  ::placeholder\n    color=\"#6b7280\"\n",
         "input placeholder=\"Search\" class=Themed testId=\"class\" aria-label=\"Class\"\ninput placeholder=\"Name\" class=Themed testId=\"own\" aria-label=\"Own\"\n  ::placeholder\n    color=\"red\"\ntextarea placeholder=\"Notes\" testId=\"arm\" aria-label=\"Arm\"\n  ::placeholder\n    color=(on ? \"#00800080\" : none)\ninput placeholder=\"Plain\" testId=\"plain\" aria-label=\"Plain\"\nbutton press=flip testId=\"flip\"\n  text \"Flip\"",

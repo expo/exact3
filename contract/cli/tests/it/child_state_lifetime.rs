@@ -6,7 +6,8 @@
 use crate::exact_runner::{
     Answer, DataError, DataSource, Event, Outcome, Request, Response, Runner, Store, Value,
 };
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 use std::cell::Cell;
 use std::rc::Rc;
 

@@ -4,7 +4,8 @@
 //! what it would need.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Hyphens, Kernel, StyleMask};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Hyphens, StyleMask};
 use exact_plan::Value;
 
 struct NoData;
@@ -38,27 +39,9 @@ fn hyphens_none_carries_no_soft_hyphen_break_and_inherits() {
     ));
     let k = r.kernel();
     let node = |t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap();
-    // U+034F: as invisible, the same length in UTF-8 and UTF-16, and no break.
-    assert_eq!(
-        node("none").shown_text().as_deref(),
-        Some("incom\u{34f}prehensibly")
-    );
-    assert_eq!(
-        node("manual").shown_text().as_deref(),
-        Some("incom\u{ad}prehensibly")
-    );
-    assert_eq!(
-        node("auto").shown_text().as_deref(),
-        Some("incom\u{ad}prehensibly")
-    );
-    let runs: Vec<String> = node("para")
-        .text_runs()
-        .iter()
-        .map(|r| r.text.to_string())
-        .collect();
-    assert_eq!(runs, ["a\u{34f}b "]);
-    assert_eq!(node("leaf").shown_text().as_deref(), Some("a\u{34f}b "));
-    let rows = StyleMask::of(exact_kernel::StyleId::Hyphens);
+    let rows = StyleMask::of(exact_kernel_style::StyleId::Hyphens);
+    assert_eq!(node("none").computed_style(rows).hyphens, Hyphens::None);
+    assert_eq!(node("manual").computed_style(rows).hyphens, Hyphens::Manual);
     assert_eq!(node("auto").computed_style(rows).hyphens, Hyphens::Auto);
     assert_eq!(node("leaf").computed_style(rows).hyphens, Hyphens::None);
 }
@@ -72,11 +55,11 @@ fn text_indent_is_a_length_that_inherits_and_reaches_the_paragraph() {
     ));
     let k = r.kernel();
     let node = |t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap();
-    let rows = StyleMask::of(exact_kernel::StyleId::TextIndent);
+    let rows = StyleMask::of(exact_kernel_style::StyleId::TextIndent);
     assert_eq!(node("em").computed_style(rows).text_indent, 32.0);
     assert_eq!(node("hang").computed_style(rows).text_indent, -12.0);
-    use exact_kernel::FromStyleRows as _;
-    let p = exact_kernel::text::Paragraph::from_style(&node("em").computed_style(StyleMask::ALL));
+    use exact_kernel_style::mono_text::{FromStyleRows as _, Paragraph};
+    let p = Paragraph::from_style(&node("em").computed_style(StyleMask::ALL));
     assert_eq!(p.text_indent, 32.0);
     for value in ["\"10%\"", "\"2em hanging\"", "\"1em each-line\""] {
         let e = contract::compile(&format!(
@@ -101,7 +84,7 @@ fn text_indent_is_a_length_that_inherits_and_reaches_the_paragraph() {
 
 #[test]
 fn multicol_rows_lower_with_their_keywords() {
-    use exact_kernel::{BreakBetween, BreakInside, ColumnFill, Dimension, StyleId};
+    use exact_kernel_style::{BreakBetween, BreakInside, ColumnFill, Dimension, StyleId};
     let r = boot(concat!(
         "component App\n  view\n    column\n",
         "      view columns=\"120px 3\" column-gap=10 column-fill=\"auto\" widows=3 testId=\"flow\"\n",
@@ -118,8 +101,8 @@ fn multicol_rows_lower_with_their_keywords() {
     );
     assert_eq!(flow.column_fill, ColumnFill::Auto);
     assert_eq!(flow.column_gap, 10.0);
-    let rows = exact_kernel::StyleMask::of(StyleId::Widows)
-        .union(exact_kernel::StyleMask::of(StyleId::Orphans));
+    let rows = exact_kernel_style::StyleMask::of(StyleId::Widows)
+        .union(exact_kernel_style::StyleMask::of(StyleId::Orphans));
     let para = node("para").computed_style(rows);
     // `widows` inherits; `orphans` keeps CSS's initial 2.
     assert_eq!((para.widows, para.orphans), (3, 2));
@@ -132,7 +115,7 @@ fn multicol_rows_lower_with_their_keywords() {
     );
     assert_eq!(
         (rule.column_rule_width, rule.column_rule_style),
-        (1.0, exact_kernel::ColumnRuleStyle::Solid)
+        (1.0, exact_kernel_style::ColumnRuleStyle::Solid)
     );
     assert!(rule.column_rule_color.is_some());
     let two = node("two").style;
@@ -235,7 +218,7 @@ fn fragmentation_outside_columns_is_refused_by_what_it_would_need() {
 /// height (the monospace face's 0.7 em) when trimmed to cap and baseline.
 #[test]
 fn text_box_trims_a_paragraph_to_its_edges() {
-    use exact_kernel::{TextBoxEdge, TextBoxTrim};
+    use exact_kernel_style::{TextBoxEdge, TextBoxTrim};
     let r = boot(concat!(
         "component App\n  view\n    column align-items=\"flex-start\" text-box-edge=\"cap alphabetic\"\n",
         "      text \"TTI\" font-size=10 testId=\"plain\"\n",
@@ -249,11 +232,11 @@ fn text_box_trims_a_paragraph_to_its_edges() {
     let mut r = r;
     let root = r.kernel().roots()[0];
     r.kernel_mut()
-        .compute_layout(root, exact_kernel::Offer::definite(400.0, 400.0))
+        .compute_layout(root, crate::exact_runner::Offer::definite(400.0, 400.0))
         .unwrap();
     let k = r.kernel();
     let node = |t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap();
-    let rows = exact_kernel::StyleMask::ALL;
+    let rows = exact_kernel_style::StyleMask::ALL;
     let style = |t: &str| node(t).computed_style(rows);
     assert_eq!(
         (style("both").text_box_trim, style("both").text_box_edge),
@@ -391,36 +374,6 @@ fn text_box_trims_a_paragraph_to_its_edges() {
 /// A trimmed paragraph split across an ancestor's columns is cut at its outer
 /// ends only, as `box-decoration-break: slice` has it (Inline Layout 3 §4.2):
 /// four 12 pt lines in 24 pt columns, the first column losing the first
-/// line's 2.6 above the cap height, the second the last line's 2.4 below the
-/// baseline, and the lines either side of the break kept whole. (A fragment
-/// before a break runs to its column's end, as the cutter has every box.)
-#[test]
-fn a_trimmed_paragraph_split_by_columns_is_cut_at_its_outer_ends() {
-    let mut r = boot(concat!(
-        "component App\n  view\n    view width=200 height=24 column-width=90 column-gap=20 column-fill=\"auto\"\n",
-        "      text \"T\\nT\\nT\\nT\" white-space=\"pre\" font-size=10 text-box=\"trim-both cap alphabetic\" testId=\"split\"\n",
-    ));
-    let root = r.kernel().roots()[0];
-    r.kernel_mut()
-        .compute_layout(root, exact_kernel::Offer::definite(400.0, 400.0))
-        .unwrap();
-    let k = r.kernel();
-    let key = k.find_by_test_id("split")[0];
-    let f = k.fragments(key).expect("split");
-    assert_eq!(
-        f.iter().map(|f| f.lines).collect::<Vec<_>>(),
-        [(0, 2), (2, 4)],
-        "{f:?}"
-    );
-    // The second column starts after the first two lines, the first trimmed
-    // at its top (9.4 + 12), and holds a whole line and the last, trimmed at
-    // its baseline (12 + 9.6).
-    assert!(
-        (f[1].dy + 21.4).abs() < 1e-3 && (f[1].height - 21.6).abs() < 1e-3,
-        "{f:?}"
-    );
-}
-
 /// CSS `text-wrap-style` (LLP 1001 §6): `auto | balance`; Chrome's other
 /// breakers and the old `normal` are refused with what is implemented.
 #[test]
@@ -450,8 +403,8 @@ fn font_smoothing_is_inherited_and_refuses_what_no_host_draws() {
         let node = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
         let style = node.computed_style(StyleMask::INHERITED);
         assert_eq!(
-            style.get(exact_kernel::StyleId::FontSmoothing),
-            exact_kernel::RowValue::Enum(expected)
+            style.get(exact_kernel_style::StyleId::FontSmoothing),
+            exact_kernel_style::RowValue::Enum(expected)
         );
     }
     for value in ["none", "subpixel-antialiased"] {

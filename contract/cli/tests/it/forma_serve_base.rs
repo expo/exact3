@@ -5,8 +5,8 @@
 #![cfg(unix)]
 
 use crate::forma_serve::{app, Serve};
-use exact_kernel::style::metrics::Column;
-use exact_kernel::style::scale;
+use exact_kernel_style::style::metrics::Column;
+use exact_kernel_style::style::scale;
 use serde_json::{json, Value};
 
 const DESIGN: &str = "forma t

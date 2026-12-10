@@ -3,7 +3,8 @@
 //! method spellings are.
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Color, Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Color, PropId};
 use std::path::Path;
 
 fn corpus(name: &str) -> String {
@@ -46,7 +47,7 @@ fn text(r: &Runner<Sessions>, id: &str) -> String {
         .to_string()
 }
 
-fn background(r: &Runner<Sessions>, id: &str) -> Option<exact_kernel::ColorValue> {
+fn background(r: &Runner<Sessions>, id: &str) -> Option<exact_kernel_style::ColorValue> {
     let k = r.kernel();
     k.node_by_key(k.find_by_test_id(id)[0])
         .unwrap()

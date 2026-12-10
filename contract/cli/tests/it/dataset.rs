@@ -4,7 +4,8 @@
 //! spell, is refused; and a word `app.json` does not declare fails the bake.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
-use exact_kernel::{Kernel, NodeType, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{NodeType, PropId};
 use std::path::PathBuf;
 
 struct NoData;

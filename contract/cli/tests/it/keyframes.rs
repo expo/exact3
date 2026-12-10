@@ -5,7 +5,8 @@
 //! runner resolves after boot, and on what the compiler refuses.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use exact_kernel::{Kernel, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::StyleId;
 use exact_motion::{Animations, Direction, Easing, FillMode, Property, Value};
 use exact_plan::{Plan, Value as PlanValue};
 use std::path::Path;
@@ -220,7 +221,7 @@ fn each_names_the_position_and_a_moved_row_reads_its_new_one() {
         (
             node.key,
             node.props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_kernel_style::PropId::Text)
                 .unwrap()
                 .to_string(),
             node.style.animation.0[0].delay,
@@ -469,7 +470,12 @@ fn keyframe_folding_matches_the_vms_operators_and_number_text() {
         let (_, row) = animation(&r, "a");
         let k = r.kernel();
         let node = k.node_by_key(k.find_by_test_id("a")[0]).unwrap();
-        let runtime: f64 = node.text_runs()[0].text.parse().unwrap();
+        let runtime: f64 = node
+            .props
+            .str(exact_kernel_style::PropId::Text)
+            .unwrap()
+            .parse()
+            .unwrap();
         assert_eq!(
             row.0[0].keyframes.0[0].values,
             [(Property::Opacity, Value::scalar(runtime))],
@@ -553,7 +559,12 @@ fn translate_takes_percentages_of_the_box_everywhere_it_takes_lengths() {
         (
             (s.translate.x, s.translate.y),
             (s.translate_percent.x, s.translate_percent.y),
-            exact_kernel::motion::targets(s)[0].1,
+            Value::four(
+                f64::from(s.translate.x),
+                f64::from(s.translate.y),
+                f64::from(s.translate_percent.x),
+                f64::from(s.translate_percent.y),
+            ),
         )
     };
     assert_eq!(

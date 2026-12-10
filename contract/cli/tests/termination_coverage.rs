@@ -278,7 +278,7 @@ fn replacement_growth_names_both_action_inputs() {
     let mut runner = exact_runner::Runner::boot(
         plan.unwrap().redecode().unwrap(),
         (),
-        exact_kernel::Kernel::with_monospace(),
+        exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )

@@ -1,7 +1,8 @@
 //! LLP 1017 P5: `fn` in Contract, expanded inline, proven on the runner.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Kernel, PropValue};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropValue;
 use exact_plan::Value;
 use std::path::Path;
 

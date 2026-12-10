@@ -9,7 +9,8 @@ mod llp1223_001;
 mod llp1223_002;
 mod llp1223_003;
 
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 use exact_plan::{Plan, Value};
 use exact_runner::{DataError, DataSource, Event, FailureKind, Outcome, Response, Runner};
 use std::path::Path;
@@ -38,7 +39,7 @@ pub(crate) fn boot<S: DataSource>(src: &str, source: S) -> (Plan, Runner<S>) {
     (plan, runner)
 }
 
-pub(crate) fn view_id<S: DataSource>(r: &Runner<S>, test_id: &str) -> exact_kernel::ViewId {
+pub(crate) fn view_id<S: DataSource>(r: &Runner<S>, test_id: &str) -> crate::exact_runner::ViewId {
     let keys = r.kernel().find_by_test_id(test_id);
     assert!(!keys.is_empty(), "missing testId `{test_id}`");
     r.kernel().node_by_key(keys[0]).unwrap().id

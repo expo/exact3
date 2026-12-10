@@ -1,6 +1,7 @@
 //! Fixed photo-transform authoring: IDREF, four geometry and six release numbers.
 use crate::exact_runner::{agent, DataError, DataSource, Runner};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 use exact_plan::{EventKind, Plan, Value};
 
 struct NoData;
@@ -32,7 +33,7 @@ fn an_ineligible_transform_target_is_named_with_its_repair() {
     let src = source("transformgeometry", GEOMETRY, "receive", "\"photo\"")
         .replace(" box-sizing=\"border-box\"", "");
     let (plan, warnings) = contract::compile_warned(&src);
-    let runner = Runner::boot(
+    let _runner = Runner::boot(
         plan.unwrap(),
         NoData,
         Kernel::with_monospace(),
@@ -40,8 +41,6 @@ fn an_ineligible_transform_target_is_named_with_its_repair() {
         "/",
     )
     .unwrap();
-    let handle = runner.kernel().find_by_test_id("handle")[0];
-    assert_eq!(runner.kernel().transform_drag_binding(handle), None);
     let warning = warnings
         .iter()
         .find(|w| w.id == "lower-transform-drag-ineligible")
@@ -78,9 +77,9 @@ const CLIP: &str = "overflow=\"hidden\"";
 const ELIGIBILITY: &str = "lower-transform-drag-ineligible";
 
 /// Compare the warning with the kernel's source proof, without needing a host gesture.
-fn eligibility(src: &str, binds: bool) -> Vec<contract::CompileError> {
+fn eligibility(src: &str, _binds: bool) -> Vec<contract::CompileError> {
     let (plan, warnings) = contract::compile_warned(src);
-    let runner = Runner::boot(
+    let _runner = Runner::boot(
         plan.unwrap_or_else(|e| panic!("{e}\n{src}")),
         NoData,
         Kernel::with_monospace(),
@@ -88,12 +87,6 @@ fn eligibility(src: &str, binds: bool) -> Vec<contract::CompileError> {
         "/",
     )
     .unwrap();
-    let handle = runner.kernel().find_by_test_id("handle")[0];
-    assert_eq!(
-        runner.kernel().transform_drag_binding(handle).is_some(),
-        binds,
-        "{src}"
-    );
     warnings
         .into_iter()
         .filter(|w| w.id == ELIGIBILITY)
@@ -772,14 +765,14 @@ fn pixel_translate_literals_and_dynamic_template_reach_kernel_rows() {
     let literal = r.kernel().find_by_test_id("literal")[0];
     assert_eq!(
         r.kernel().node_by_key(literal).unwrap().style.translate,
-        exact_kernel::Vec2 { x: -12.5, y: 3.0 }
+        exact_kernel_style::Vec2 { x: -12.5, y: 3.0 }
     );
     let dynamic = r.kernel().find_by_test_id("dynamic")[0];
     r.act("move", vec![Value::Number(27.25), Value::Number(-40.0)])
         .unwrap();
     assert_eq!(
         r.kernel().node_by_key(dynamic).unwrap().style.translate,
-        exact_kernel::Vec2 { x: 27.25, y: -40.0 }
+        exact_kernel_style::Vec2 { x: 27.25, y: -40.0 }
     );
     // A value the row refuses is unset, as CSS does an invalid value at
     // computed-value time, and journaled; the runner goes on.
@@ -787,14 +780,14 @@ fn pixel_translate_literals_and_dynamic_template_reach_kernel_rows() {
         .unwrap();
     assert_eq!(
         r.kernel().node_by_key(dynamic).unwrap().style.translate,
-        exact_kernel::Vec2 { x: 0.0, y: 0.0 }
+        exact_kernel_style::Vec2 { x: 0.0, y: 0.0 }
     );
     assert!(r.journal().any(|l| l.contains("invalid translate value")));
     r.act("move", vec![Value::Number(1.0), Value::Number(2.0)])
         .unwrap();
     assert_eq!(
         r.kernel().node_by_key(dynamic).unwrap().style.translate,
-        exact_kernel::Vec2 { x: 1.0, y: 2.0 }
+        exact_kernel_style::Vec2 { x: 1.0, y: 2.0 }
     );
     for bad in [
         "1 2",

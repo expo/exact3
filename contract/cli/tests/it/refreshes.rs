@@ -5,7 +5,8 @@
 use crate::exact_runner::{
     Answer, DataError, DataSource, Outcome, Overlaid, Request, Response, Runner, Value, Write,
 };
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 
 const SRC: &str = r#"
 shape Msg

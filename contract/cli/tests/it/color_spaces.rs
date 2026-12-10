@@ -1,7 +1,7 @@
 //! LLP 1100: `dynamic-range-limit` and `color-profile`.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 use exact_plan::Value;
 
 struct NoData;
@@ -30,7 +30,7 @@ fn dynamic_range_limit_is_inherited_and_initially_no_limit() {
     let src = "component App\n  view\n    column\n      column testId=\"outer\" dynamic-range-limit=\"constrained\"\n        image \"a.png\" testId=\"inner\"\n      image \"b.png\" testId=\"plain\"\n";
     let r = boot(src);
     let k = r.kernel();
-    let limit = exact_kernel::StyleId::DynamicRangeLimit;
+    let limit = exact_kernel_style::StyleId::DynamicRangeLimit;
     for (id, want) in [
         ("outer", "constrained"),
         ("inner", "constrained"),

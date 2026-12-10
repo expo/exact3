@@ -5,7 +5,8 @@
 //! plan's bytes again: the value never changes for a reader.
 
 use crate::exact_runner::{DataError, DataSource, Items, Runner, Value};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 
 const SRC: &str = r#"
 shape Row

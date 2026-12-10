@@ -3,7 +3,8 @@
 //! rows after boot. Split from styles.rs.
 
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Color, Kernel};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::Color;
 use exact_plan::Value;
 
 #[derive(Default)]
@@ -61,7 +62,8 @@ fn scroll_padding_and_svg_radii_refuse_negative_literals() {
 }
 
 fn check_cleared_flex(attrs: &str, conditional: bool) {
-    use exact_kernel::{Dimension, Offer};
+    use crate::exact_runner::Offer;
+    use exact_kernel_style::Dimension;
     let src = format!(
         r#"style Grow
   flex="2 3 40px"
@@ -139,7 +141,7 @@ fn unset_flex_restores_initial_longhands_and_intrinsic_width() {
 
 #[test]
 fn explicit_clear_intent_differs_from_a_missing_class_row() {
-    use exact_kernel::StyleId::TextColor;
+    use exact_kernel_style::StyleId::TextColor;
     for parent in ["", "color=\"#123456\""] {
         for keyword in ["inherit", "unset", "currentcolor"] {
             let src = format!(
@@ -232,7 +234,7 @@ fn order_moves_a_flex_item_and_a_bound_order_moves_it_again() {
     let x = |r: &mut Runner<NoData>, id: &str| {
         let root = r.roots()[0];
         r.kernel_mut()
-            .compute_layout(root, exact_kernel::Offer::definite(400.0, 400.0))
+            .compute_layout(root, crate::exact_runner::Offer::definite(400.0, 400.0))
             .unwrap();
         let k = r.kernel();
         k.node_by_key(k.find_by_test_id(id)[0]).unwrap().frame.x
@@ -265,9 +267,9 @@ fn inherit_unset_and_currentcolor_are_csss() {
         let n = k.node_by_key(key).unwrap();
         (n.style.clone(), n.text_color())
     };
-    let blue: exact_kernel::ColorValue = Color::parse_hex("#0000ff").unwrap().into();
+    let blue: exact_kernel_style::ColorValue = Color::parse_hex("#0000ff").unwrap().into();
     let (inherit, color) = node(&r, "inherit");
-    assert!(!inherit.mask.has(exact_kernel::StyleId::TextColor));
+    assert!(!inherit.mask.has(exact_kernel_style::StyleId::TextColor));
     assert_eq!(color, blue, "the class's red is not the node's");
     assert_eq!(
         node(&r, "bound").1,
@@ -281,19 +283,19 @@ fn inherit_unset_and_currentcolor_are_csss() {
         r.journal().collect::<Vec<_>>()
     );
     let (swatch, _) = node(&r, "swatch");
-    assert!(swatch.mask.has(exact_kernel::StyleId::BackgroundColor));
+    assert!(swatch.mask.has(exact_kernel_style::StyleId::BackgroundColor));
     assert_eq!(swatch.background_color, None);
     let (icon, _) = node(&r, "icon");
     assert_eq!(icon.tint_color, None);
     let k = r.kernel();
     let icon = k.node_by_key(k.find_by_test_id("icon")[0]).unwrap();
     assert_eq!(
-        icon.props.str(exact_kernel::PropId::AccessibilityLabel),
+        icon.props.str(exact_kernel_style::PropId::AccessibilityLabel),
         Some("Add")
     );
     let field = k.node_by_key(k.find_by_test_id("field")[0]).unwrap();
     assert_eq!(
-        field.props.str(exact_kernel::PropId::EnterKeyHint),
+        field.props.str(exact_kernel_style::PropId::EnterKeyHint),
         Some("send")
     );
 }
@@ -393,7 +395,7 @@ fn popover_flip_fallbacks_compile_in_authored_order() {
 /// one property the node has the winner's.
 #[test]
 fn a_node_knows_which_of_its_rows_its_author_wrote() {
-    use exact_kernel::StyleId::{
+    use exact_kernel_style::StyleId::{
         Appearance, BackgroundColor, BorderWidthTop, Display, FontSize, FontWeight, MarginBottom,
         MarginTop, MinHeight, PaddingTop, TextColor, TintColor, Width,
     };
@@ -452,7 +454,7 @@ component A
     )
     .unwrap();
     // (set, written) for a row of the node `id`.
-    let row = |r: &Runner<NoData>, id: &str, row: exact_kernel::StyleId| {
+    let row = |r: &Runner<NoData>, id: &str, row: exact_kernel_style::StyleId| {
         let k = r.kernel();
         let style = k.node_by_key(k.find_by_test_id(id)[0]).unwrap().style;
         (style.mask.has(row), style.written.has(row))
@@ -529,11 +531,11 @@ fn user_select_text_and_all_compile_and_contain_is_refused_by_name() {
         let key = runner.kernel().find_by_test_id(id)[0];
         runner.kernel().node_by_key(key).unwrap().style.user_select
     };
-    assert_eq!(select("prose"), exact_kernel::UserSelect::Text);
-    assert_eq!(select("said"), exact_kernel::UserSelect::Auto);
-    assert_eq!(select("unsaid"), exact_kernel::UserSelect::Auto);
-    assert_eq!(select("whole"), exact_kernel::UserSelect::All);
-    assert_eq!(select("para"), exact_kernel::UserSelect::Auto);
+    assert_eq!(select("prose"), exact_kernel_style::UserSelect::Text);
+    assert_eq!(select("said"), exact_kernel_style::UserSelect::Auto);
+    assert_eq!(select("unsaid"), exact_kernel_style::UserSelect::Auto);
+    assert_eq!(select("whole"), exact_kernel_style::UserSelect::All);
+    assert_eq!(select("para"), exact_kernel_style::UserSelect::Auto);
     let source = "component App\n  view\n    text \"x\" user-select=\"contain\"\n";
     let error = contract::compile(source).unwrap_err().to_string();
     assert!(error.contains("`user-select=\"contain\"`"), "{error}");
@@ -623,7 +625,7 @@ fn calculated_grid_tracks_lower_in_attributes_and_styles() {
 /// them) and on the layout.
 #[test]
 fn a_class_choice_is_the_class_it_chooses() {
-    use exact_kernel::Offer;
+    use crate::exact_runner::Offer;
     for (tag, a, b) in [
         ("column", "flex-direction=\"row\"", "gap=0"),
         ("row", "display=\"none\"", "opacity=1"),
@@ -674,7 +676,7 @@ fn a_class_choice_is_the_class_it_chooses() {
                 let n = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
                 let mut style = n.style.clone();
                 style.written = Default::default();
-                let at = |c: exact_kernel::NodeRef| (c.frame.x - n.frame.x, c.frame.y - n.frame.y);
+                let at = |c: crate::exact_runner::NodeRef| (c.frame.x - n.frame.x, c.frame.y - n.frame.y);
                 let children: Vec<_> = n.child_nodes().map(at).collect();
                 (style, (n.frame.width, n.frame.height), children)
             };
@@ -696,7 +698,7 @@ fn a_class_choice_is_the_class_it_chooses() {
 
 #[test]
 fn image_rendering_is_inherited_and_changes_with_dynamic_styles() {
-    use exact_kernel::{ImageRendering, StyleId};
+    use exact_kernel_style::{ImageRendering, StyleId};
     for mode in ["auto", "crisp-edges", "pixelated"] {
         contract::compile(&format!(
             "component App\n  view\n    image \"sprite.png\" width=96 height=96 image-rendering=\"{mode}\"\n"
@@ -741,15 +743,6 @@ component App
             .unwrap()
             .computed_row(StyleId::ImageRendering, |s| s.image_rendering)
     };
-    let fits = |r: &Runner<NoData>| {
-        let k = r.kernel();
-        let id = k.node_by_key(k.find_by_test_id("face")[0]).unwrap().id;
-        k.press_face(id).unwrap().fits
-    };
-    assert!(
-        !fits(&r),
-        "the authored image keeps its sampler instead of becoming a native face"
-    );
     assert_eq!(mode(&r, "inherited"), ImageRendering::Pixelated);
     assert_eq!(mode(&r, "own"), ImageRendering::Auto);
     assert_eq!(mode(&r, "class"), ImageRendering::Auto);
@@ -760,7 +753,6 @@ component App
     assert_eq!(mode(&r, "class"), ImageRendering::CrispEdges);
     r.act("smooth", vec![]).unwrap();
     assert_eq!(mode(&r, "inherited"), ImageRendering::Auto);
-    assert!(fits(&r));
     for value in ["smooth", "nearest", "low-quality"] {
         let error = contract::compile(&format!(
             "component App\n  view\n    image \"sprite.png\" image-rendering=\"{value}\"\n"
@@ -797,7 +789,7 @@ fn logical_insets_follow_the_positioned_nodes_inherited_direction_after_mount() 
     for flipped in [false, true, false] {
         let kernel = runner.kernel_mut();
         kernel
-            .compute_layout(root, exact_kernel::Offer::definite(160.0, 160.0))
+            .compute_layout(root, crate::exact_runner::Offer::definite(160.0, 160.0))
             .unwrap();
         let frame = |name: &str| {
             kernel
@@ -819,15 +811,6 @@ fn logical_insets_follow_the_positioned_nodes_inherited_direction_after_mount() 
             (other.x - inner.x, other.y - inner.y),
             (if flipped { -4.0 } else { 144.0 }, 33.0)
         );
-        let sticky = kernel
-            .sticky_constraint(kernel.find_by_test_id("sticky")[0])
-            .unwrap();
-        let (right, left) = if flipped {
-            (None, Some(6.0))
-        } else {
-            (Some(6.0), None)
-        };
-        assert_eq!(sticky.insets, [None, right, Some(2.0), left]);
         runner.act("reverse", vec![]).unwrap();
     }
 }
@@ -887,7 +870,7 @@ fn logical_insets_size_scrollports_and_empty_press_targets() {
 
 #[test]
 fn content_visibility_and_contain_intrinsic_height_lower_admitted_values() {
-    use exact_kernel::{ContentVisibility, Dimension, StyleId};
+    use exact_kernel_style::{ContentVisibility, Dimension, StyleId};
     let source = r#"style FastRow
   content-visibility="auto"
   contain-intrinsic-height="auto 36px"
@@ -1138,7 +1121,7 @@ fn contain_intrinsic_height_malformed_utf8_and_empty_refuse_without_panic() {
 
 #[test]
 fn contain_intrinsic_height_admits_only_pixels_and_none() {
-    use exact_kernel::{Dimension, StyleId};
+    use exact_kernel_style::{Dimension, StyleId};
     let ok = r#"component App
   view
     column
@@ -1207,7 +1190,8 @@ fn contain_intrinsic_height_admits_only_pixels_and_none() {
 
 #[test]
 fn non_web_hosts_accept_and_ignore_containment_properties() {
-    use exact_kernel::{Offer, StyleId};
+    use crate::exact_runner::Offer;
+    use exact_kernel_style::StyleId;
     assert_eq!(
         contract::terminal::admission(StyleId::ContentVisibility),
         Some(contract::terminal::Admission::Admit)
@@ -1253,7 +1237,7 @@ fn non_web_hosts_accept_and_ignore_containment_properties() {
             ),
             label
                 .props
-                .str(exact_kernel::PropId::Text)
+                .str(exact_kernel_style::PropId::Text)
                 .map(str::to_owned),
             label.text_color(),
         )

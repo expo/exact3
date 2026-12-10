@@ -28,7 +28,7 @@ fn each_post_is_its_own_command_in_order() {
     let mut r = Runner::boot(
         contract::compile(APP).unwrap(),
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
@@ -83,7 +83,7 @@ fn iframe_posts_use_live_ids_without_entering_the_canvas_queue() {
     let mut runner = Runner::boot(
         contract::compile(source).unwrap(),
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )
@@ -127,7 +127,7 @@ fn an_unmounted_declared_canvas_keeps_the_existing_post_protocol() {
     let mut runner = Runner::boot(
         contract::compile(&source).unwrap(),
         NoData,
-        exact_kernel::Kernel::with_monospace(),
+        crate::exact_runner::Kernel::with_monospace(),
         Default::default(),
         "/",
     )

@@ -3,7 +3,7 @@
 //! layout did not return.
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, Offer};
+use crate::exact_runner::{Kernel, Offer};
 use std::sync::mpsc;
 use std::time::Duration;
 

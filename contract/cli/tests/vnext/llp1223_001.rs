@@ -4,7 +4,8 @@
 
 use crate::exact_runner::{Event, FailureKind, Outcome, Response, Runner};
 use crate::{boot, text_of, view_id, EmptySource};
-use exact_kernel::{Display, Kernel, PositionType, PropId, StyleId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Display, PositionType, PropId, StyleId};
 use exact_plan::Plan;
 use std::path::{Path, PathBuf};
 

@@ -2,7 +2,7 @@
 //! and LLP 1235 (pure compile-time `pages=<expr>`).
 
 use crate::exact_runner::Runner;
-use exact_kernel::Kernel;
+use crate::exact_runner::Kernel;
 use exact_plan::Opcode;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -300,9 +300,9 @@ component App {
     let runner = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
     let k = runner.kernel();
     let count_node = k.node_by_key(k.find_by_test_id("count")[0]).unwrap();
-    assert_eq!(count_node.props.str(exact_kernel::PropId::Text), Some("2"));
+    assert_eq!(count_node.props.str(exact_kernel_style::PropId::Text), Some("2"));
     let first_node = k.node_by_key(k.find_by_test_id("first")[0]).unwrap();
-    assert_eq!(first_node.props.str(exact_kernel::PropId::Text), Some("p1"));
+    assert_eq!(first_node.props.str(exact_kernel_style::PropId::Text), Some("p1"));
 }
 
 #[test]
@@ -382,21 +382,21 @@ component App {
         k.node_by_key(k.find_by_test_id("total")[0])
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text),
+            .str(exact_kernel_style::PropId::Text),
         Some("1000")
     );
     assert_eq!(
         k.node_by_key(k.find_by_test_id("open")[0])
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text),
+            .str(exact_kernel_style::PropId::Text),
         Some("500")
     );
     assert_eq!(
         k.node_by_key(k.find_by_test_id("high")[0])
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text),
+            .str(exact_kernel_style::PropId::Text),
         Some("100")
     );
 }
@@ -532,7 +532,7 @@ component App { view { text(top(nav).name, testId="route") } }"#,
         k.node_by_key(k.find_by_test_id("route")[0])
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text),
+            .str(exact_kernel_style::PropId::Text),
         Some("notfound")
     );
 }
@@ -581,7 +581,7 @@ component App {
             k.node_by_key(k.find_by_test_id("out")[0])
                 .unwrap()
                 .props
-                .str(exact_kernel::PropId::Text),
+                .str(exact_kernel_style::PropId::Text),
             Some(expected),
             "Runner mismatch for {url}"
         );

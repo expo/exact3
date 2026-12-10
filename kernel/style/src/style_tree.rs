@@ -357,6 +357,50 @@ impl StyleTree {
         Ok(())
     }
 
+    /// Set the display scale (hairline pixel density, default 1.0) and re-resolve relative rows.
+    pub fn set_display_scale(&mut self, scale: f32) -> Result<(), String> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err("invalid display scale".into());
+        }
+        self.display_scale = scale;
+        self.resolve_relative();
+        Ok(())
+    }
+
+    /// Update viewport segment grid dimensions and rectangles.
+    pub fn set_segments(
+        &mut self,
+        cols: u8,
+        rows: u8,
+        segments: Vec<crate::Rect>,
+    ) -> Result<bool, String> {
+        let changed =
+            self.env.cols != cols || self.env.rows != rows || self.env.segments != segments;
+        self.env.cols = cols;
+        self.env.rows = rows;
+        self.env.segments = segments;
+        if changed {
+            self.resolve_relative();
+        }
+        Ok(changed)
+    }
+
+    /// Preorder walk of all mounted node handles.
+    pub fn preorder_nodes(&self) -> Vec<StyleNodeRef<'_>> {
+        let mut out = Vec::with_capacity(self.nodes.len());
+        let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
+            let Some(&idx) = self.by_id.get(&id) else {
+                continue;
+            };
+            if let Some(node) = self.node(id) {
+                out.push(node);
+            }
+            stack.extend(self.nodes[idx].children.iter().rev().copied());
+        }
+        out
+    }
+
     /// Root view ids in document order.
     pub fn roots(&self) -> Vec<u32> {
         self.roots.clone()
@@ -811,6 +855,29 @@ impl<'a> StyleNodeRef<'a> {
             ColorScheme::Normal => None,
             ColorScheme::Light => Some(false),
             ColorScheme::Dark => Some(true),
+        }
+    }
+
+    /// Compute a full `StyleProps` for the rows requested in `rows` under CSS inheritance.
+    pub fn computed_style(&self, rows: StyleMask) -> StyleProps {
+        let mut out = self.style.clone();
+        for id in StyleMask::INHERITED.iter() {
+            if !rows.has(id) || out.mask.has(id) {
+                continue;
+            }
+            let src = self.tree.computed_source(self.idx, id);
+            if src.mask.has(id) {
+                out.copy_rows(src, StyleMask::of(id));
+            }
+        }
+        out
+    }
+
+    /// Computed `color` (`StyleId::TextColor`).
+    pub fn text_color(&self) -> ColorValue {
+        match self.computed(StyleId::TextColor) {
+            RowValue::ColorValue(c) => c,
+            _ => unreachable!("text_color is a colour row"),
         }
     }
 

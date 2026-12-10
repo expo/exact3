@@ -4,11 +4,11 @@
 
 use crate::exact_runner::{DataError, DataSource, Runner};
 use contract_lower::style_names::{RENAMED_TOKENS, STYLE_NAMES};
-use exact_kernel::corner::{CornerShape, KEYWORDS};
-use exact_kernel::style::env::ENV_NAMES;
-use exact_kernel::style::roles::{is_css_system, role};
-use exact_kernel::Kernel;
-use exact_kernel::COLOR_ROLES;
+use exact_kernel_style::corner::{CornerShape, KEYWORDS};
+use exact_kernel_style::style::env::ENV_NAMES;
+use exact_kernel_style::style::roles::{is_css_system, role};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::COLOR_ROLES;
 use exact_motion::parse::EASING_FUNCTIONS;
 use exact_motion::{Keyframes, Property, Transitions};
 use exact_plan::Value;
@@ -33,7 +33,7 @@ fn boot(src: &str) -> Runner<NoData> {
     .unwrap()
 }
 
-fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel::StyleProps {
+fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel_style::StyleProps {
     let k = r.kernel();
     k.node_by_key(k.find_by_test_id(id)[0])
         .unwrap()
@@ -101,7 +101,7 @@ fn every_name_is_its_kind() {
             check(r.name, "css CSS Color 4");
             assert_eq!(
                 role(r.name)
-                    .and_then(exact_kernel::style::roles::role_of)
+                    .and_then(exact_kernel_style::style::roles::role_of)
                     .map(|x| x.name),
                 Some(r.name)
             );
@@ -124,7 +124,7 @@ fn every_name_is_its_kind() {
     for (name, provenance) in ENV_NAMES {
         check(name, provenance);
     }
-    let (clock, provenance) = exact_kernel::timeline::CLOCK_FUNCTION;
+    let (clock, provenance) = exact_kernel_style::timeline::CLOCK_FUNCTION;
     check(clock, provenance);
 }
 
@@ -339,7 +339,7 @@ fn review_cases_values_in_keyframes_composites_and_author_names() {
     // A reference names the author's own element, whatever it is called.
     assert!(contract_lower::style_names::renamed_token(
         "url(#-apple-system-fill)",
-        &[exact_kernel::StyleId::ClipPath]
+        &[exact_kernel_style::StyleId::ClipPath]
     )
     .is_none());
     // An author's own name that looks like an old token stays theirs (D5).

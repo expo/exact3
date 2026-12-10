@@ -1,6 +1,6 @@
 use crate::{boot, compare, compile_both_source, find_by_test_id, snap_tree, Outcome};
 use contract_lower::style_names::STYLE_NAMES;
-use exact_kernel::StyleCodec;
+use exact_kernel_style::StyleCodec;
 
 fn authored(property: &str) -> String {
     match property {
@@ -220,7 +220,7 @@ fn generated_prop_fed_styles_have_inline_plan_and_scene_semantics() {
                             if property == "-exact-mode" {
                                 return Some(vec![format!(
                                     "{:?}",
-                                    node.computed(exact_kernel::StyleId::TextColor)
+                                    node.computed(exact_kernel_style::StyleId::TextColor)
                                 )]);
                             }
                             Some(

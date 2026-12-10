@@ -1,6 +1,7 @@
 //! LLP 1017 P6: named styles, proven on the kernel's rows after boot.
 use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_kernel::{Color, Dimension, Kernel, WhiteSpace};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::{Color, Dimension, WhiteSpace};
 use exact_plan::Value;
 use std::path::Path;
 #[derive(Default)]
@@ -29,7 +30,7 @@ fn a_class_applies_its_style_and_the_nodes_own_attribute_wins() {
     assert_eq!(card.padding_left, Dimension::Points(16.0));
     assert_eq!(
         card.border_radius_top_left,
-        exact_kernel::Dimension::Points(16.0)
+        exact_kernel_style::Dimension::Points(16.0)
     );
     assert_eq!(card.row_gap, 10.0);
     assert_eq!(
@@ -42,7 +43,7 @@ fn a_class_applies_its_style_and_the_nodes_own_attribute_wins() {
     assert_eq!(tight.padding_bottom, Dimension::Points(4.0));
     assert_eq!(
         tight.border_radius_top_left,
-        exact_kernel::Dimension::Points(16.0)
+        exact_kernel_style::Dimension::Points(16.0)
     );
     assert_eq!(
         tight.background_color,
@@ -154,7 +155,7 @@ fn attribute_typos_suggest_only_unambiguous_accepted_spellings() {
 }
 #[test]
 fn enum_refusals_list_accepted_values_and_each_suggestion_compiles() {
-    use exact_kernel::StyleId;
+    use exact_kernel_style::StyleId;
     for (attr, row, invalid) in [
         ("align-items", StyleId::AlignItems, "middle"),
         ("display", StyleId::Display, "flexbox"),
@@ -225,7 +226,7 @@ fn enum_refusals_list_accepted_values_and_each_suggestion_compiles() {
                 let k = r.kernel();
                 let style = &k.node_by_key(k.find_by_test_id("target")[0]).unwrap().style;
                 assert!(style.mask.has(row), "authored row must reach the kernel");
-                let exact_kernel::RowValue::Enum(actual) = style.get(row) else {
+                let exact_kernel_style::RowValue::Enum(actual) = style.get(row) else {
                     panic!("expected enum row")
                 };
                 assert_eq!(format!("{actual:?}"), value, "{corrected}");
@@ -256,7 +257,7 @@ fn nowrap_and_tabular_nums_reach_the_kernel_and_other_numeric_keywords_are_refus
     .unwrap();
     let k = r.kernel();
     let style = &k.node_by_key(k.find_by_test_id("target")[0]).unwrap().style;
-    assert_eq!(style.white_space, exact_kernel::WhiteSpace::Nowrap);
+    assert_eq!(style.white_space, exact_kernel_style::WhiteSpace::Nowrap);
     assert_eq!(style.font_variant_numeric, 1);
     for word in ["oldstyle-nums", "slashed-zero", "tabular-nums slashed-zero"] {
         let error = contract::compile(&format!(
@@ -286,14 +287,14 @@ fn nowrap_and_tabular_nums_reach_the_kernel_and_other_numeric_keywords_are_refus
 fn text_wrap_balance_shorthand_and_longhand_reach_the_kernel() {
     let source = "component App\n  view\n    column text-wrap=\"balance\"\n      text \"Settle every thread in this section and keep the newest one open\" testId=\"balanced\"\n      text \"Plain\" text-wrap-style=\"auto\" testId=\"auto\"\n";
     let r = boot(source);
-    let row = exact_kernel::StyleId::TextWrapStyle;
+    let row = exact_kernel_style::StyleId::TextWrapStyle;
     for (id, expected) in [("balanced", "balance"), ("auto", "auto")] {
         let node = r
             .kernel()
             .node_by_key(r.kernel().find_by_test_id(id)[0])
             .unwrap();
-        let style = node.computed_style(exact_kernel::StyleMask::INHERITED);
-        assert_eq!(style.get(row), exact_kernel::RowValue::Enum(expected));
+        let style = node.computed_style(exact_kernel_style::StyleMask::INHERITED);
+        assert_eq!(style.get(row), exact_kernel_style::RowValue::Enum(expected));
     }
 }
 #[test]
@@ -310,7 +311,7 @@ fn auto_enum_literals_in_branches_keep_dimension_refusals_separate() {
     .unwrap();
     let k = r.kernel();
     let style = &k.node_by_key(k.find_by_test_id("target")[0]).unwrap().style;
-    assert_eq!(style.align_self, exact_kernel::AlignSelf::Auto);
+    assert_eq!(style.align_self, exact_kernel_style::AlignSelf::Auto);
     assert_eq!(style.width, Dimension::Auto);
     let error =
         contract::compile("component App\n  view\n    view padding=\"auto\"\n").unwrap_err();
@@ -333,7 +334,7 @@ fn boot(src: &str) -> Runner<NoData> {
     .unwrap()
 }
 
-fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel::StyleProps {
+fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel_style::StyleProps {
     let k = r.kernel();
     k.node_by_key(k.find_by_test_id(id)[0])
         .unwrap()
@@ -348,7 +349,7 @@ fn refused(attrs: &str) -> contract::CompileError {
 /// LLP 1053 G1: CSS `aspect-ratio` — `auto`, a ratio, or both.
 #[test]
 fn aspect_ratio_takes_the_css_grammar() {
-    use exact_kernel::ratio::AspectRatio;
+    use exact_kernel_style::ratio::AspectRatio;
     let r = boot("component App\n  state wide = true\n  view\n    column\n      view aspect-ratio=\"16 / 9\" testId=\"a\"\n      view aspect-ratio=1.5 testId=\"b\"\n      view aspect-ratio=\"auto 4/3\" testId=\"c\"\n      view aspect-ratio=\"auto\" testId=\"d\"\n      view aspect-ratio=(wide ? \"2/1\" : \"1\") testId=\"e\"\n");
     for (id, css) in [
         ("a", "16/9"),
@@ -404,14 +405,14 @@ fn flex_grow_is_a_longhand_and_the_later_binding_wins() {
 /// spelling of `flex-direction`.
 #[test]
 fn direction_is_css_direction() {
-    use exact_kernel::Direction;
+    use exact_kernel_style::Direction;
     let r = boot("component App\n  view\n    column direction=\"rtl\" testId=\"outer\"\n      text \"שלום\" testId=\"inner\"\n");
     assert_eq!(style_of(&r, "outer").direction, Direction::Rtl);
     let k = r.kernel();
     let inner = k.node_by_key(k.find_by_test_id("inner")[0]).unwrap();
     assert_eq!(
         inner
-            .computed_style(exact_kernel::StyleMask::INHERITED)
+            .computed_style(exact_kernel_style::StyleMask::INHERITED)
             .direction,
         Direction::Rtl
     );
@@ -438,7 +439,7 @@ fn transparent_is_a_colour() {
     )
     .unwrap();
     let clear = Color::rgba(0, 0, 0, 0);
-    fn style(r: &Runner<NoData>, id: &str) -> exact_kernel::StyleProps {
+    fn style(r: &Runner<NoData>, id: &str) -> exact_kernel_style::StyleProps {
         let k = r.kernel();
         k.node_by_key(k.find_by_test_id(id)[0])
             .unwrap()
@@ -451,7 +452,7 @@ fn transparent_is_a_colour() {
     assert_eq!(b.border_colors(clear.into())[0], clear.into());
     assert_eq!(
         style(&r, "text").background_color,
-        Some(exact_kernel::ColorValue::LightDark(
+        Some(exact_kernel_style::ColorValue::LightDark(
             clear,
             Color::parse_hex("#000000").unwrap()
         ))
@@ -472,7 +473,7 @@ fn transparent_is_a_colour() {
 /// is refused at compile time, by name.
 #[test]
 fn background_image_takes_one_gradient_and_refuses_the_rest_by_name() {
-    use exact_kernel::gradient::BackgroundImage;
+    use exact_kernel_style::gradient::BackgroundImage;
     let fade = "linear-gradient(transparent, light-dark(#ffffff, #000000) 40%)";
     let r = boot(&format!("style Veil\n  background-image=\"{fade}\"\n\ncomponent App\n  state on = true\n  view\n    column\n      view class=Veil testId=\"a\"\n      view background-image=(on ? \"radial-gradient(circle at top, #000, #fff)\" : \"none\") testId=\"b\"\n      view background-image=\"none\" testId=\"c\"\n"));
     assert_eq!(
@@ -575,7 +576,7 @@ fn pre_and_backdrop_filter_reach_the_kernel_and_the_rest_of_css_filters_is_refus
             .style
             .clone()
     };
-    assert_eq!(style("code").white_space, exact_kernel::WhiteSpace::Pre);
+    assert_eq!(style("code").white_space, exact_kernel_style::WhiteSpace::Pre);
     assert_eq!(
         style("glass").backdrop_filter.css(),
         "blur(8px) saturate(1.14)"
@@ -601,7 +602,7 @@ fn pre_and_backdrop_filter_reach_the_kernel_and_the_rest_of_css_filters_is_refus
 /// spacing from 0 to 10,000; any other string is refused.
 #[test]
 fn a_glass_group_may_take_its_spacing_from_its_gap() {
-    use exact_kernel::{PropId, PropValue};
+    use exact_kernel_style::{PropId, PropValue};
     let plan = contract::compile(
         r#"component App
   state wide = true
@@ -694,7 +695,7 @@ component Group
 /// be: beside the element's own material, on a scroll, on a canvas.
 #[test]
 fn a_glass_group_is_a_spacing_and_refused_where_it_cannot_group() {
-    use exact_kernel::{PositionType::Static, PropId, PropValue};
+    use exact_kernel_style::{PositionType::Static, PropId, PropValue};
     let plan = contract::compile(
         r#"component App
   state gap = 8
@@ -773,7 +774,7 @@ fn a_glass_group_is_a_spacing_and_refused_where_it_cannot_group() {
 /// lowered `relative`; an authored `static` there is refused.
 #[test]
 fn a_box_that_clips_transforms_or_animates_is_lowered_relative() {
-    use exact_kernel::PositionType::{Absolute, Relative, Static};
+    use exact_kernel_style::PositionType::{Absolute, Relative, Static};
     let r = boot(
         r#"component App
   view
@@ -954,7 +955,7 @@ fn css_grid_rows_compile_with_the_closed_kernel_grammar() {
 
 #[test]
 fn host_context_transform_recipients_contain_absolute_descendants() {
-    use exact_kernel::PositionType::{Relative, Static};
+    use exact_kernel_style::PositionType::{Relative, Static};
     let source = r#"style Panel
   position = "absolute"
 component App
@@ -985,7 +986,7 @@ component App
     .unwrap();
     let root = r.roots()[0];
     r.kernel_mut()
-        .compute_layout(root, exact_kernel::Offer::definite(300., 400.))
+        .compute_layout(root, crate::exact_runner::Offer::definite(300., 400.))
         .unwrap();
     let k = r.kernel();
     let node = |id: &str| k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
@@ -1043,7 +1044,7 @@ fn repeated_context_branches_contain_descendants_in_every_instance() {
         .unwrap();
         let root = r.roots()[0];
         r.kernel_mut()
-            .compute_layout(root, exact_kernel::Offer::definite(300., 400.))
+            .compute_layout(root, crate::exact_runner::Offer::definite(300., 400.))
             .unwrap();
         let k = r.kernel();
         for id in ["a", "b"] {
@@ -1058,7 +1059,7 @@ fn repeated_context_branches_contain_descendants_in_every_instance() {
                 (p.frame.x + 95., p.frame.y + 25.),
                 "{virtualized}: {id}"
             );
-            assert_eq!(p.style.position_type, exact_kernel::PositionType::Relative);
+            assert_eq!(p.style.position_type, exact_kernel_style::PositionType::Relative);
         }
     }
 }
@@ -1074,7 +1075,7 @@ fn check_context_root(source: &str) {
     .unwrap();
     let root = r.roots()[0];
     r.kernel_mut()
-        .compute_layout(root, exact_kernel::Offer::definite(300., 400.))
+        .compute_layout(root, crate::exact_runner::Offer::definite(300., 400.))
         .unwrap();
     let k = r.kernel();
     let node = |id: &str| k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
@@ -1082,7 +1083,7 @@ fn check_context_root(source: &str) {
     assert_eq!((c.x, c.y), (p.x + p.width - 5., p.y + p.height - 5.));
     assert_eq!(
         node("recipient").style.position_type,
-        exact_kernel::PositionType::Relative
+        exact_kernel_style::PositionType::Relative
     );
 }
 
@@ -1160,7 +1161,7 @@ fn corner_radii_refuse_negative_nonfinite_lengths_percentages_and_auto() {
 #[test]
 fn overflow_auto_is_a_scroll_container_on_either_axis() {
     let r = boot("component App\n  view\n    column\n      box overflow=\"auto\" testId=\"both\"\n      box overflow-x=\"auto\" testId=\"x\"\n      box overflow-y=\"auto\" testId=\"y\"\n");
-    use exact_kernel::Overflow;
+    use exact_kernel_style::Overflow;
     assert_eq!(style_of(&r, "both").overflow_x, Overflow::Auto);
     assert_eq!(style_of(&r, "both").overflow_y, Overflow::Auto);
     for name in ["both", "x", "y"] {
@@ -1235,7 +1236,7 @@ fn a_zero_minimum_scroller_can_shrink_under_a_bounded_column() {
 
 #[test]
 fn viewport_units_are_admitted_on_dimension_rows() {
-    for unit in exact_kernel::ViewportUnit::ALL {
+    for unit in exact_kernel_style::ViewportUnit::ALL {
         let r = boot(&format!(
             "component App\n  view\n    box width=\"50{}\" padding-top=\"5{}\" testId=\"item\"\n",
             unit.name(),
@@ -1297,15 +1298,15 @@ fn a_css_width_transition_names_the_engine_limit_not_a_syntax_error() {
 
 #[test]
 fn cursor_keywords_are_css_and_inherit() {
-    for value in exact_kernel::StyleId::Cursor.enum_names() {
+    for value in exact_kernel_style::StyleId::Cursor.enum_names() {
         let r = boot(&format!(
             "component App\n  view\n    box cursor=\"{value}\"\n      box testId=\"child\"\n"
         ));
         let key = r.kernel().find_by_test_id("child")[0];
         let node = r.kernel().node_by_key(key).unwrap();
         assert_eq!(
-            node.computed(exact_kernel::StyleId::Cursor),
-            exact_kernel::RowValue::Enum(value)
+            node.computed(exact_kernel_style::StyleId::Cursor),
+            exact_kernel_style::RowValue::Enum(value)
         );
     }
 }
@@ -1361,9 +1362,9 @@ component App
     let card = runner.kernel().find_by_test_id("card")[0];
     let style = runner.kernel().node_by_key(card).unwrap().style;
     assert_eq!(style.border_width_top, 5.0);
-    assert_eq!(style.border_style_top, exact_kernel::BorderStyle::None);
+    assert_eq!(style.border_style_top, exact_kernel_style::BorderStyle::None);
     assert_eq!(style.border_width_right, 2.0);
-    assert_eq!(style.border_style_right, exact_kernel::BorderStyle::Solid);
+    assert_eq!(style.border_style_right, exact_kernel_style::BorderStyle::Solid);
     assert_eq!(style.border_width_bottom, 3.0);
     assert_eq!(
         style.border_color_bottom, None,
@@ -1383,7 +1384,7 @@ component App
             .unwrap()
             .style
             .text_decoration_line,
-        exact_kernel::TextDecorationLine::UnderlineLineThrough
+        exact_kernel_style::TextDecorationLine::UnderlineLineThrough
     );
 }
 
@@ -1429,7 +1430,7 @@ fn both_decoration_lines_are_written_as_css_in_either_order() {
     for id in ["a", "b"] {
         assert_eq!(
             style_of(&r, id).text_decoration_line,
-            exact_kernel::TextDecorationLine::UnderlineLineThrough,
+            exact_kernel_style::TextDecorationLine::UnderlineLineThrough,
             "{id}"
         );
     }
@@ -1461,7 +1462,7 @@ fn the_background_shorthand_names_background_color() {
 fn a_computed_decoration_and_a_class_take_the_css_pair_in_either_order_and_case() {
     let mut r = boot("style Both\n  text-decoration-line=\"Line-Through Underline\"\nstyle Plain\n  opacity=1\n\ncomponent App\n  state n = 0\n  state deco = \"line-through underline\"\n  action next\n    let was = n\n    n = n + 1\n    deco = was == 0 ? \"underline\" : \"overline\"\n  view\n    column\n      button \"Next\" press=next testId=\"next\"\n      text \"a\" text-decoration-line=deco testId=\"a\"\n      text \"b\" class=(n == 0 ? Both : Plain) testId=\"b\"\n");
     let line = |r: &Runner<NoData>, id| style_of(r, id).text_decoration_line;
-    use exact_kernel::TextDecorationLine as L;
+    use exact_kernel_style::TextDecorationLine as L;
     assert_eq!(line(&r, "a"), L::UnderlineLineThrough);
     assert_eq!(line(&r, "b"), L::UnderlineLineThrough);
     let next = r

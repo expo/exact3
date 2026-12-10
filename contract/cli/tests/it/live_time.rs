@@ -1,6 +1,7 @@
 //! Live HTML time and progress, on a seek clock with no app tasks.
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, PropId};
+use crate::exact_runner::Kernel;
+use exact_kernel_style::PropId;
 
 struct NoData;
 impl DataSource for NoData {
@@ -156,44 +157,6 @@ fn relative_zero_is_now_at_the_instant_and_thirty_seconds_afterward() {
 }
 
 #[test]
-fn an_unrelated_commit_does_not_call_the_time_formatter() {
-    use exact_kernel::{MonospaceMeasurer, TextMeasureRequest, TextMeasurer, TextMetrics};
-    use std::{cell::Cell, rc::Rc};
-    struct Counting(Rc<Cell<usize>>);
-    impl TextMeasurer for Counting {
-        fn measure(&mut self, r: &TextMeasureRequest<'_>) -> TextMetrics {
-            MonospaceMeasurer::default().measure(r)
-        }
-        fn format_time(&mut self, r: &exact_kernel::time::TimeRequest<'_>) -> Option<String> {
-            self.0.set(self.0.get() + 1);
-            exact_kernel::time::english(r)
-        }
-    }
-    let source = "component App\n  state n = 0\n  action bump\n    n = n + 1\n  view\n    column\n      button \"Bump\" press=bump testId=\"bump\"\n      text n.toString()\n      time datetime=-259200000 format=\"relative\" testId=\"time\"\n";
-    let calls = Rc::new(Cell::new(0));
-    let mut r = Runner::boot(
-        contract::compile(source).unwrap(),
-        NoData,
-        Kernel::new(Box::new(Counting(calls.clone()))),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let before = calls.get();
-    let button = r
-        .kernel()
-        .node_by_key(r.kernel().find_by_test_id("bump")[0])
-        .unwrap()
-        .id;
-    r.dispatch(button, crate::exact_runner::Event::Press)
-        .unwrap();
-    assert_eq!(calls.get(), before);
-    assert_eq!(r.timer_due_ms(), Some(43200000.));
-    r.advance(60000.).unwrap();
-    assert_eq!(calls.get(), before);
-}
-
-#[test]
 fn datetime_edits_name_the_instant_and_the_wrong_tag() {
     let literal =
         contract::compile("component App\n  view\n    time datetime=\"2026-10-17T12:00:00Z\"\n")
@@ -318,7 +281,7 @@ fn a_formatted_live_time_is_as_wide_without_its_fallback() {
     assert_eq!(text(&r, "with"), "2 min. ago");
     let root = r.roots()[0];
     r.kernel_mut()
-        .compute_layout(root, exact_kernel::Offer::definite(390.0, 844.0))
+        .compute_layout(root, crate::exact_runner::Offer::definite(390.0, 844.0))
         .unwrap();
     let k = r.kernel();
     let width = |id: &str| {

@@ -3,7 +3,8 @@
 //! from assistive technology (`aria-hidden`, its decorative glyph).
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, Offer, PropId};
+use crate::exact_runner::{Kernel, Offer};
+use exact_kernel_style::PropId;
 
 struct NoData;
 impl DataSource for NoData {

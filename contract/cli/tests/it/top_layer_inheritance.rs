@@ -5,7 +5,7 @@
 //! tree, not the top layer).
 
 use crate::exact_runner::{DataError, DataSource, Runner, Value};
-use exact_kernel::{Kernel, Offer};
+use crate::exact_runner::{Kernel, Offer};
 
 struct NoData;
 
@@ -44,10 +44,7 @@ fn hit_with(view: &str, open: &[&str], (x, y): (u32, u32)) -> Option<String> {
         .unwrap();
     let ids: Vec<_> = open
         .iter()
-        .map(|name| {
-            let key = r.kernel().find_by_id(name)[0];
-            r.kernel().arena().local_id(key.index)
-        })
+        .map(|name| r.kernel().find_by_id(name)[0])
         .collect();
     r.top_layer(&ids);
     r.act("read", vec![]).unwrap();
