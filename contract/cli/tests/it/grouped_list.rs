@@ -3,10 +3,10 @@
 //! kernel reads its sections and rows as a native list draws them. Bare row
 //! fixtures exercise LLP 1104's default in the grouped-list context.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{
     Accessory, Color, ColorValue, GroupedRow, Kernel, Offer, PropId, StyleMask, TextFont, TextLook,
 };
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 pub(super) struct NoData;
 impl DataSource for NoData {
@@ -207,7 +207,7 @@ fn a_radio_is_its_rows_accessory() {
         "the row is no button: its tap is the radio's"
     );
     let dark = id(&r, "dark");
-    r.dispatch(dark, exact_runner::Event::Press).unwrap();
+    r.dispatch(dark, crate::exact_runner::Event::Press).unwrap();
     let after = rows(&r);
     assert_eq!(after[0].accessory, Accessory::Radio(free, false));
     assert_eq!(after[1].accessory, Accessory::Radio(pro, true));
@@ -217,7 +217,7 @@ fn a_radio_is_its_rows_accessory() {
 fn the_rows_read_live() {
     let mut r = boot(SETTINGS);
     let dark = id(&r, "dark");
-    r.dispatch(dark, exact_runner::Event::Press).unwrap();
+    r.dispatch(dark, crate::exact_runner::Event::Press).unwrap();
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     assert_eq!(list.sections[1].rows[1].accessory, Accessory::Checkmark);
 }
@@ -324,7 +324,7 @@ fn a_symbol_under_a_condition_moves_the_text_with_it() {
     let x = |r: &Runner<NoData>| r.kernel().node(id(r, "title")).unwrap().frame.x;
     assert_eq!(x(&r), 32.0, "no symbol: 16 into the group");
     let row = id(&r, "row");
-    r.dispatch(row, exact_runner::Event::Press).unwrap();
+    r.dispatch(row, crate::exact_runner::Event::Press).unwrap();
     let k = r.kernel_mut();
     let root = k.node_by_key(k.find_by_test_id("root")[0]).unwrap().id;
     k.compute_layout(root, Offer::definite(402.0, 874.0))
@@ -392,7 +392,7 @@ fn a_text_after_a_condition_is_styled_by_the_condition() {
     let grow = |r: &Runner<NoData>| r.kernel().node(id(r, "title")).unwrap().style.flex_grow;
     assert_eq!(grow(&r), 1.0, "the title while `dark` is false");
     let row = id(&r, "row");
-    r.dispatch(row, exact_runner::Event::Press).unwrap();
+    r.dispatch(row, crate::exact_runner::Event::Press).unwrap();
     assert_eq!(grow(&r), 0.0, "the value once `New` is the title");
     let list = r.kernel().grouped_list(id(&r, "list")).unwrap();
     assert_eq!(
@@ -462,7 +462,7 @@ fn round_three_shapes() {
         "a hidden symbol reserves no inset"
     );
     let row = id(&r, "row");
-    r.dispatch(row, exact_runner::Event::Press).unwrap();
+    r.dispatch(row, crate::exact_runner::Event::Press).unwrap();
     let k = r.kernel_mut();
     let root = k.node_by_key(k.find_by_test_id("root")[0]).unwrap().id;
     k.compute_layout(root, Offer::definite(402.0, 874.0))
@@ -749,7 +749,7 @@ fn a_hidden_text_in_a_subtitle_column_and_a_hidden_first_line() {
     let size = |r: &Runner<NoData>| r.kernel().node(id(r, "lock")).unwrap().frame.height;
     let alone = size(&r);
     let row = id(&r, "row");
-    r.dispatch(row, exact_runner::Event::Press).unwrap();
+    r.dispatch(row, crate::exact_runner::Event::Press).unwrap();
     let k = r.kernel_mut();
     let root = k.node_by_key(k.find_by_test_id("root")[0]).unwrap().id;
     k.compute_layout(root, Offer::definite(402.0, 874.0))
@@ -916,7 +916,7 @@ fn default_buttons_keep_grouped_titles_presses_and_detail_accessories() {
     }
     assert_eq!(rows[0].accessory, Accessory::Disclosure);
     assert_eq!(rows[3].accessory, Accessory::Detail(id(&r, "info")));
-    r.dispatch(id(&r, "dark"), exact_runner::Event::Press)
+    r.dispatch(id(&r, "dark"), crate::exact_runner::Event::Press)
         .unwrap();
     assert_eq!(
         r.kernel().grouped_list(id(&r, "list")).unwrap().sections[0].rows[1].accessory,
@@ -1309,7 +1309,8 @@ fn a_disabled_row_is_the_tertiary_labels_grey() {
     );
     assert_eq!(colour(&r, "plain"), grey);
     let bound = id(&r, "bound");
-    r.dispatch(bound, exact_runner::Event::Press).unwrap();
+    r.dispatch(bound, crate::exact_runner::Event::Press)
+        .unwrap();
     assert_eq!(
         colour(&r, "bound"),
         grey,

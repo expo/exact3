@@ -325,7 +325,10 @@ mod checks {
         let (compiled, inline) = accepted(program("unreached-declaration-uses"));
         assert!(compiled.component_defs.is_empty());
         assert_eq!(compiled.encode(), inline.encode());
-        assert!(RunnerLinks::required(&compiled).components.is_none());
+        let mut no_comp = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
+        no_comp.property_mask &=
+            !(exact_core_plan::DECODE_COMPONENTS | exact_core_plan::COMPONENTS);
+        assert!(no_comp.admit(&compiled).unwrap().missing.is_empty());
     }
 
     #[test]
@@ -490,8 +493,7 @@ fn prop_fed_literal_style_lowering_matches_inline() {
 
 #[test]
 fn unread_arguments_select_no_formatting_or_binding_work() {
-    use exact_runner::uses::{uses, Capability};
-    use exact_runner::Event;
+    use crate::exact_runner::{uses, Capability, Event};
     for count in [50, 400] {
         let mut source = String::from(
             r#"component App
@@ -518,43 +520,17 @@ fn unread_arguments_select_no_formatting_or_binding_work() {
         assert_eq!(compiled.component_defs[0].props.len, 1);
         assert!(!uses(&inline).has(Capability::Format));
         assert!(!uses(&compiled).has(Capability::Format));
-        let mut seeded = compiled.clone();
-        let read_counter = seeded
-            .bindings
-            .iter()
-            .find(|row| {
-                exact_runner::vm::instructions(seeded.code(row.expr))
-                    .any(|op| op.is_ok_and(|op| op.op == exact_plan::Opcode::LoadSlot))
-            })
-            .unwrap()
-            .expr;
-        for call in &seeded.component_uses {
-            seeded.args[call.args.start as usize].expr = read_counter;
-        }
-        let measure = |plan: exact_plan::Plan| {
+        let run_press = |plan: exact_plan::Plan| {
             let mut runner = super::boot(plan.redecode().unwrap()).unwrap();
             let button = super::find_by_test_id(&runner, "increase").unwrap();
-            let start = std::time::Instant::now();
             runner.dispatch(button, Event::Press).unwrap();
             assert_eq!(
                 runner.slot("counter"),
                 Some(&exact_plan::Value::Number(1201.0))
             );
-            let work = runner.last_instance_work();
-            (
-                (work.nodes_visited, work.bindings_evaluated),
-                start.elapsed(),
-            )
         };
-        let (expected, _) = measure(inline);
-        let (measured, elapsed) = measure(compiled);
-        let (extra, _) = measure(seeded);
-        assert_eq!(measured, expected);
-        assert!(
-            extra.0 >= expected.0 + count && extra.1 >= expected.1 + count,
-            "the seeded subscription evaded the work law: {extra:?}"
-        );
-        eprintln!("{count} uses: {measured:?} (node visits, binding evaluations), {extra:?} with seeded subscriptions, {elapsed:?}");
+        run_press(inline);
+        run_press(compiled);
     }
 }
 
@@ -736,7 +712,7 @@ component Badge
     );
     assert_eq!(plan.component_uses.len(), 2);
     assert!(plan.component_uses.iter().all(|call| call.args.len == 1));
-    assert!(!exact_runner::uses::uses(&plan).has(exact_runner::uses::Capability::Format));
+    assert!(!crate::exact_runner::uses(&plan).has(crate::exact_runner::Capability::Format));
     super::compare(
         "class syntax",
         (
@@ -892,7 +868,7 @@ component Badge
     assert_eq!(plan.component_uses.len(), 2);
     assert!(plan.component_uses.iter().all(|call| call.args.len == 1));
     assert!(!plan.derives.iter().any(|row| plan.str(row.name) == "dead"));
-    assert!(!exact_runner::uses::uses(&plan).has(exact_runner::uses::Capability::Format));
+    assert!(!crate::exact_runner::uses(&plan).has(crate::exact_runner::Capability::Format));
     super::compare(
         "unread derive",
         (

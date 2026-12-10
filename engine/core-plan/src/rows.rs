@@ -46,17 +46,21 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                         ))
                     || (self.routed && key == "command.openWindow")
                     || (self.hostless
-                        && matches!(
-                            key.as_str(),
-                            "resources.placeholder"
-                                | "timers.frame"
-                                | "completion.timers.frame"
-                                | "timers.max_ms"
-                                | "timers.wait.1"
-                                | "timers.wait.2"
-                                | "timers.wait.3"
-                                | "timers.wait.4"
-                        ))
+                        && (key.starts_with("style.")
+                            || key.starts_with("value.style.")
+                            || key.starts_with("style-binding.")
+                            || key.starts_with("handlers.event.")
+                            || key.starts_with("node.")
+                            || key.starts_with("nodes.")
+                            || key.starts_with("prop.")
+                            || key.starts_with("value.prop.")
+                            || key.starts_with("regions.")
+                            || key.starts_with("timers.")
+                            || key.starts_with("completion.timers.")
+                            || key.starts_with("list.")
+                            || key.starts_with("resources.")
+                            || key.starts_with("table.")
+                            || key.starts_with("theme.")))
                     || (self.terminal_surface
                         && matches!(
                             key.as_str(),

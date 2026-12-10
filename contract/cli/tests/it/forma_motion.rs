@@ -41,8 +41,8 @@ fn a_motion_token_is_written_into_its_transition_and_animation() {
     .unwrap();
     let edited = contract::compile_path(&path).unwrap();
     assert_ne!(
-        exact_runner::design::structure(&plan),
-        exact_runner::design::structure(&edited)
+        exact_plan_kernel_helpers::design::structure(&plan),
+        exact_plan_kernel_helpers::design::structure(&edited)
     );
 }
 

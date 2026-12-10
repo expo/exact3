@@ -2,9 +2,9 @@
 //! takes no space, whose fields the innermost active head sets field by field;
 //! `scroll document` (D4).
 
+use crate::exact_runner::{agent, DataError, DataSource, Head, Runner, Value};
 use exact_kernel::{Kernel, NodeType, Offer, PropId};
 use exact_plan::{ActivatePolicy, RenderPolicy};
-use exact_runner::{agent, DataError, DataSource, Head, Runner, Value};
 use std::path::Path;
 
 #[derive(Default)]

@@ -2,8 +2,8 @@
 //! `View` its `semanticTag` names, a cell's `colspan`, `rowspan` and `scope`
 //! are props, and the compiler holds them to HTML's content model.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, PropId, PropValue};
-use exact_runner::{DataError, DataSource, Runner, Value};
 use std::process::Command;
 
 struct NoData;

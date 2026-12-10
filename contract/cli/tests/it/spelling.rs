@@ -2,6 +2,7 @@
 //! kinds — CSS's (bare), a browser's (its own prefix), or Exact's
 //! (`-exact-`) — and the old spellings are refused with their new ones.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use contract_lower::style_names::{RENAMED_TOKENS, STYLE_NAMES};
 use exact_kernel::corner::{CornerShape, KEYWORDS};
 use exact_kernel::style::env::ENV_NAMES;
@@ -11,7 +12,6 @@ use exact_kernel::COLOR_ROLES;
 use exact_motion::parse::EASING_FUNCTIONS;
 use exact_motion::{Keyframes, Property, Transitions};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 #[derive(Default)]
 struct NoData;
@@ -267,7 +267,7 @@ fn a_class_sets_and_clears_a_renamed_row() {
     let k = r.kernel();
     let a = k.node_by_key(k.find_by_test_id("a")[0]).unwrap().id;
     let mut r = r;
-    r.dispatch(a, exact_runner::Event::Press).unwrap();
+    r.dispatch(a, crate::exact_runner::Event::Press).unwrap();
     assert_eq!(
         style_of(&r, "a").press_scale,
         1.0,

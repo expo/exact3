@@ -2,10 +2,10 @@
 //! and props on the kernel, the keyframes resolved onto the `animation` row,
 //! the longhands composed, and every refusal by its id.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Kernel, NodeType, PropId, StyleId};
 use exact_motion::{Direction, Easing, FillMode, Property};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 #[derive(Default)]
 struct NoData;
@@ -752,7 +752,8 @@ fn stage_six_events() {
     let c = k.node_by_key(k.find_by_test_id("c")[0]).unwrap();
     assert_eq!(c.style.pointer_events, exact_kernel::PointerEvents::Stroke);
     let button = k.node_by_key(k.find_by_test_id("draw")[0]).unwrap().id;
-    r.dispatch(button, exact_runner::Event::Press).unwrap();
+    r.dispatch(button, crate::exact_runner::Event::Press)
+        .unwrap();
     assert_eq!(r.slot("n"), Some(&Value::Number(1.0)));
 }
 

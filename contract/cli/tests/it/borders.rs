@@ -2,9 +2,9 @@
 //! longhands, `border-color` with one to four values, and `currentcolor`
 //! kept a keyword that follows `color`, never an RGB baked at compile time.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel::{BorderStyle, Color, ColorValue, Kernel, StyleId, StyleMask, StyleProps};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Event, Runner};
 
 #[derive(Default)]
 struct NoData;

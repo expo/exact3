@@ -3,8 +3,8 @@
 //! in the row's height, and the later text is the value at the far edge. A lone button row
 //! stays an action cell, and an authored `text-align` wins.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, Offer, StyleMask, TextAlign};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {

@@ -493,12 +493,12 @@ fn a_bake_does_not_distribute_the_build_hosts_account() {
     const SUBJECT: &str = "build-host-only-account-subject";
     use exact_plan::{ResourcesId, Value};
     struct SignedIn<'a>(&'a std::cell::RefCell<Vec<String>>);
-    impl exact_runner::DataSource for SignedIn<'_> {
+    impl exact_data_seam::DataSource for SignedIn<'_> {
         fn query(
             &mut self,
             source: &str,
             args: &[Value],
-        ) -> Result<Value, exact_runner::DataError> {
+        ) -> Result<Value, exact_data_seam::DataError> {
             self.0.borrow_mut().push(source.into());
             Ok(Value::record(match source {
                 "exactAccount" => vec![Value::str("signed-in"), Value::str(SUBJECT)],

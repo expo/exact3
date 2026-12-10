@@ -649,9 +649,8 @@ impl BakedSession {
                 }
 
                 // Declared HTTP fetches or native modules defer at bake.
-                // Account-scoped resources still query `data` during boot (so build-time shape and
-                // layout checks exercise the real data source, while `bake_with_warnings` clears
-                // all account-scoped initials before finishing the baked plan).
+                // Account-scoped app sources are asked synchronously during bake so shapes
+                // and lint are validated, then stripped from the plan by `clear_account_initials`.
                 if plan.fetch_named(&source).is_some() || plan.module_named(&source).is_some() {
                     if let Some(ph) = exact_plan_analysis::resource_placeholder(
                         &plan,

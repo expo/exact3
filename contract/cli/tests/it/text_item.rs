@@ -2,8 +2,8 @@
 //! (the tennis game's `text has no attribute flex-grow`), and can be hidden
 //! from assistive technology (`aria-hidden`, its decorative glyph).
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, Offer, PropId};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {

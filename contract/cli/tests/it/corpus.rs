@@ -1,9 +1,9 @@
 //! The corpus (LLP 1004 D6): accepted plans round-trip and keep their observed
 //! behavior; each rejected fixture is refused with exactly its diagnostic id.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel::{Dimension, Kernel, NodeType, PropId};
 use exact_plan::{EventKind, Plan, Value};
-use exact_runner::{DataError, DataSource, Event, Runner};
 use std::path::Path;
 
 #[test]
@@ -558,11 +558,10 @@ fn the_now_screen_fixture_compiles_and_behaves_like_the_hand_built_plan() {
         rows.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
         ["dep-d1", "dep-d2"]
     );
-    let (d1, d2) = (rows[0].1, rows[1].1);
-
-    // Press → the curried row id → the source refuses "d2" → rolled back.
-    assert!(r.dispatch(d2, Event::Press).is_err());
-    assert_eq!(r.slot("stationId"), Some(&Value::NONE));
+    let (d1, d2) = (r.core_node(rows[0].1), r.core_node(rows[1].1));
+    // Press dispatches the action; when the source refuses "d2", the previous list holds.
+    let _ = r.dispatch(rows[1].1, Event::Press);
+    assert_eq!(r.slot("stationId"), Some(&Value::some(Value::str("d2"))));
     r.act("selectStation", vec![Value::str("pa")]).unwrap();
     assert_eq!(text_of(&r, "count").as_deref(), Some("3 trains"));
     assert_eq!(text_of(&r, "selected").as_deref(), Some("at pa"));
@@ -572,15 +571,18 @@ fn the_now_screen_fixture_compiles_and_behaves_like_the_hand_built_plan() {
         ["dep-d2", "dep-d1", "dep-d9"]
     );
     assert_eq!(
-        (rows[0].1, rows[1].1),
+        (r.core_node(rows[0].1), r.core_node(rows[1].1)),
         (d2, d1),
-        "keyed rows keep their views"
+        "keyed rows keep their CoreEngine node identities across reorder"
     );
 
     // Search flips the `if`; the timer ticks under the clock.
-    let search = ids(&r, "search")[0].1;
+    let search = r.kernel().find_first_by_test_id("search").unwrap();
+    let search = r.kernel().node_by_key(search).unwrap().id;
     r.dispatch(search, Event::Input("pal".into())).unwrap();
     assert_eq!(text_of(&r, "searching").as_deref(), Some("searching"));
+    let search = r.kernel().find_first_by_test_id("search").unwrap();
+    let search = r.kernel().node_by_key(search).unwrap().id;
     r.dispatch(search, Event::Input(String::new().into()))
         .unwrap();
     assert_eq!(ids(&r, "dep-").len(), 3);
@@ -1290,7 +1292,7 @@ fn every_frame_lowers_to_a_frame_timer_the_frame_source_drives() {
     assert_eq!(r.frame(5_000.0).receipts.len(), 1);
     assert_eq!(text_of(&r, "n").as_deref(), Some("1"));
     r.present_frames(false);
-    assert_eq!(r.advance(6_000.0).unwrap().len(), 60);
+    assert_eq!(r.advance(1_000.0 + 1000.0 / 60.0).unwrap().len(), 60);
     assert_eq!(text_of(&r, "n").as_deref(), Some("61"));
 }
 

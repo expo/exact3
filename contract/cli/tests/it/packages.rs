@@ -239,13 +239,13 @@ fn a_file_install_of_linked_files_is_the_library_where_its_files_are() {
 }
 
 struct NoData;
-impl exact_runner::DataSource for NoData {
+impl crate::exact_runner::DataSource for NoData {
     fn query(
         &mut self,
         source: &str,
-        _: &[exact_runner::Value],
-    ) -> Result<exact_runner::Value, exact_runner::DataError> {
-        Err(exact_runner::DataError::UnknownSource(source.into()))
+        _: &[crate::exact_runner::Value],
+    ) -> Result<crate::exact_runner::Value, crate::exact_runner::DataError> {
+        Err(crate::exact_runner::DataError::UnknownSource(source.into()))
     }
 }
 
@@ -297,7 +297,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -445,7 +445,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -506,7 +506,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -635,7 +635,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -693,7 +693,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -812,7 +812,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -988,7 +988,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -997,7 +997,7 @@ component App
     )
     .unwrap();
     let at = |k: &exact_kernel::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
-    let layout = |r: &mut exact_runner::Runner<NoData>| {
+    let layout = |r: &mut crate::exact_runner::Runner<NoData>| {
         let k = r.kernel_mut();
         let top = at(k, "root");
         k.compute_layout(top, Offer::definite(400.0, 900.0))
@@ -1052,9 +1052,10 @@ component App
     ));
     // Its press is the author's action, with its captured arguments.
     let (lap, start) = (at(k, "lap"), at(k, "start"));
-    r.dispatch(lap, exact_runner::Event::Press).unwrap();
-    r.dispatch(start, exact_runner::Event::Press).unwrap();
-    assert_eq!(r.slot("n"), Some(&exact_runner::Value::Number(11.0)));
+    r.dispatch(lap, crate::exact_runner::Event::Press).unwrap();
+    r.dispatch(start, crate::exact_runner::Event::Press)
+        .unwrap();
+    assert_eq!(r.slot("n"), Some(&crate::exact_runner::Value::Number(11.0)));
     // Untold: a neutral fill, a target over 44 points; the selected one
     // carries the accent's outline and says so.
     let k = r.kernel();
@@ -1071,7 +1072,8 @@ component App
         Some("Caracas, selected")
     );
     let bogota = at(k, "Bogota");
-    r.dispatch(bogota, exact_runner::Event::Press).unwrap();
+    r.dispatch(bogota, crate::exact_runner::Event::Press)
+        .unwrap();
     assert_eq!(r.slot("picked").and_then(|v| v.as_str()), Some("Bogota"));
     layout(&mut r);
     // Told: green under a light scheme (dark ink), red under a dark one
@@ -1099,7 +1101,7 @@ component App
     // A Windows contrast theme gives the label and every system hue one
     // colour: a told tile is the theme's highlight pair, its mark included.
     let mut preferences = r.viewport().preferences;
-    preferences.contrast = exact_runner::Contrast::Custom;
+    preferences.contrast = crate::exact_runner::Contrast::Custom;
     r.set_preferences(preferences).unwrap();
     let k = r.kernel();
     for t in ["Quito", "Bogota"] {
@@ -1146,7 +1148,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -1155,7 +1157,7 @@ component App
     )
     .unwrap();
     let at = |k: &exact_kernel::Kernel, t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id;
-    let rows = |r: &mut exact_runner::Runner<NoData>| {
+    let rows = |r: &mut crate::exact_runner::Runner<NoData>| {
         let k = r.kernel_mut();
         let top = at(k, "root");
         k.compute_layout(top, Offer::definite(400.0, 900.0))
@@ -1193,7 +1195,8 @@ component App
         );
     }
     let close = at(r.kernel(), "close");
-    r.dispatch(close, exact_runner::Event::Press).unwrap();
+    r.dispatch(close, crate::exact_runner::Event::Press)
+        .unwrap();
     assert_eq!(
         rows(&mut r),
         [
@@ -1238,7 +1241,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -1354,7 +1357,7 @@ component App
 "#,
     );
     let plan = contract::bake(contract::compile_path(&root).unwrap(), NoData).unwrap();
-    let r = exact_runner::Runner::boot(
+    let r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),

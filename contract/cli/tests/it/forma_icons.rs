@@ -347,8 +347,8 @@ fn icon_duplicates_across_roots_compare_the_emitted_form() {
             let plan = result.unwrap_or_else(|e| panic!("{case}: {e:?}"));
             assert_eq!(plan.icons.len(), 2, "{case}");
             assert_ne!(
-                exact_runner::icon_of(&plan, &plan.icons[0]),
-                exact_runner::icon_of(&plan, &plan.icons[1]),
+                crate::exact_runner::icon_of(&plan, &plan.icons[0]),
+                crate::exact_runner::icon_of(&plan, &plan.icons[1]),
                 "{case}"
             );
         }
@@ -361,8 +361,8 @@ fn icon_duplicates_across_roots_compare_the_emitted_form() {
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(plan.icons.len(), 2);
     assert_eq!(
-        exact_runner::icon_of(&plan, &plan.icons[0]),
-        exact_runner::icon_of(&plan, &plan.icons[1]),
+        crate::exact_runner::icon_of(&plan, &plan.icons[0]),
+        crate::exact_runner::icon_of(&plan, &plan.icons[1]),
     );
     let _ = std::fs::remove_dir_all(root);
 }
@@ -531,7 +531,7 @@ fn a_computed_source_keeps_every_icon_and_the_runner_resolves_it() {
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(plan.icons.len(), 2);
     let source = |text: &str| {
-        exact_runner::bridge::icon_source(
+        crate::exact_runner::bridge::icon_source(
             &plan,
             exact_kernel::PropId::ImageSource,
             exact_kernel::PropValue::Str(text.into()),
@@ -776,13 +776,13 @@ fn a_refused_icons_uses_are_not_refused_again() {
 #[test]
 fn a_grouped_row_carries_an_svg_only_icon() {
     struct NoData;
-    impl exact_runner::DataSource for NoData {
+    impl crate::exact_runner::DataSource for NoData {
         fn query(
             &mut self,
             source: &str,
-            _: &[exact_runner::Value],
-        ) -> Result<exact_runner::Value, exact_runner::DataError> {
-            Err(exact_runner::DataError::UnknownSource(source.into()))
+            _: &[crate::exact_runner::Value],
+        ) -> Result<crate::exact_runner::Value, crate::exact_runner::DataError> {
+            Err(crate::exact_runner::DataError::UnknownSource(source.into()))
         }
     }
     let path = app(
@@ -793,7 +793,7 @@ fn a_grouped_row_carries_an_svg_only_icon() {
     );
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let plan = contract::bake(plan, NoData).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -1033,7 +1033,7 @@ fn an_even_odd_icon_carries_its_rule_in_the_row_and_the_form() {
             .unwrap()
     };
     let ring = row("icon.ring");
-    let icon = exact_runner::icon_of(&plan, ring).unwrap();
+    let icon = crate::exact_runner::icon_of(&plan, ring).unwrap();
     assert_eq!(
         (icon.path, icon.even_odd),
         ("M2 2H22V22H2Z M8 8H16V16H8Z;M0 0h1v1H0Z", true)
@@ -1050,7 +1050,7 @@ fn an_even_odd_icon_carries_its_rule_in_the_row_and_the_form() {
         plan.strings
     );
     let nonzero = row("icon.reply");
-    let icon = exact_runner::icon_of(&plan, nonzero).unwrap();
+    let icon = crate::exact_runner::icon_of(&plan, nonzero).unwrap();
     assert_eq!((icon.path, icon.even_odd), ("M760-200v-160H200Z", false));
     // Rules mixed across the paths: no template, so iOS draws the file.
     std::fs::write(

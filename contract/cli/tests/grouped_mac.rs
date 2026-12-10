@@ -2,6 +2,8 @@
 //! its 36 points under `border-box`, rows stand a point apart, and the
 //! separator is drawn in that gap, 10 points in from both ends of the card.
 //! Its own process: every test uses the Mac metric column.
+#[path = "support/core_runner.rs"]
+pub(crate) mod exact_runner;
 use exact_kernel::style::metrics::{set_column, Column};
 use exact_kernel::{Color, ColorValue, Kernel, Offer};
 use exact_runner::{DataError, DataSource, Runner, Value};

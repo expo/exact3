@@ -1,6 +1,6 @@
 //! Live HTML time and progress, on a seek clock with no app tasks.
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, PropId};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {
@@ -185,7 +185,8 @@ fn an_unrelated_commit_does_not_call_the_time_formatter() {
         .node_by_key(r.kernel().find_by_test_id("bump")[0])
         .unwrap()
         .id;
-    r.dispatch(button, exact_runner::Event::Press).unwrap();
+    r.dispatch(button, crate::exact_runner::Event::Press)
+        .unwrap();
     assert_eq!(calls.get(), before);
     assert_eq!(r.timer_due_ms(), Some(43200000.));
     r.advance(60000.).unwrap();
@@ -284,7 +285,7 @@ fn a_runtime_inverted_interval_has_no_range_and_can_recover() {
             .node_by_key(r.kernel().find_by_test_id(button)[0])
             .unwrap()
             .id;
-        r.dispatch(id, exact_runner::Event::Press).unwrap();
+        r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
         let props = &r.kernel().node(bar).unwrap().props;
         assert_eq!(props.get(PropId::Start).is_some(), valid);
         assert_eq!(props.get(PropId::End).is_some(), valid);

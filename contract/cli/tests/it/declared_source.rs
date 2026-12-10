@@ -45,7 +45,7 @@ fn a_declaration_is_written_to_the_plan_with_its_origin() {
     );
     assert!(plan.fetch_named("loadOther").is_none());
     assert_eq!(
-        exact_runner::grants::declared(&plan),
+        exact_data_seam::grants::declared(&plan),
         ["net.fetch https://api.example.test"]
     );
     // The data module answers `loadOther` alone.

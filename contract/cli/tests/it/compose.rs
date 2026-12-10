@@ -2,9 +2,9 @@
 //! the kernel after boot; `provide` is a component section (LLP
 //! 1035.005.000 D9).
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Color, Kernel, PropValue};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 use std::path::Path;
 
 #[derive(Default)]
@@ -320,7 +320,7 @@ component Row
             assert_eq!(texts, [expected; 4], "{prefix}");
             let key = r.kernel().find_by_test_id("change")[0];
             let id = r.kernel().node_by_key(key).unwrap().id;
-            r.dispatch(id, exact_runner::Event::Press).unwrap();
+            r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
         }
     }
 }

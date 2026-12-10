@@ -162,6 +162,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.derive(exact_plan::DerivesId(index as u32))
     }
 
+    /// Read the canonical asked arguments held for root resource `name`, if any.
+    pub fn resource_asked_by_name(&self, name: &str) -> Option<&[Value]> {
+        if !DATA {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        let data = state.data.as_ref()?;
+        let (index, _) = self
+            .plan
+            .resources
+            .iter()
+            .enumerate()
+            .find(|(_, row)| self.plan.str(row.name) == name)?;
+        data.resource_asked(index)
+    }
+
     /// Read a scalar resource's settled value by its declared Contract name.
     pub fn resource_by_name(&self, name: &str) -> Option<&Value> {
         if !DATA {

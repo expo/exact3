@@ -39,7 +39,15 @@ pub fn project(plan: &Plan, ty: TypesId, [width, height]: [f32; 2]) -> Option<Va
                 "pointer" => Value::str("fine"),
                 "hover" => Value::str("hover"),
                 "update" => Value::str("fast"),
-                "accessibilityTextSize" => Value::str("normal"),
+                "accessibilityTextSize" => {
+                    if plan.type_(field.ty).kind == TypeKind::Bool {
+                        Value::Bool(false)
+                    } else if plan.type_(field.ty).kind == TypeKind::Number {
+                        Value::Number(1.0)
+                    } else {
+                        Value::str("normal")
+                    }
+                }
                 "gpuTier" => Value::str("unknown"),
                 "segments" => Value::list(Vec::new()),
                 _ => return None,

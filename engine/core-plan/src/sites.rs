@@ -311,6 +311,7 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
         });
     match rule {
         Some(crate::support::Lower::Node(kind)) => Some(kind),
+        _ if ROWS & crate::CONTROLS != 0 => Some(LayoutKind::Container),
         _ => None,
     }
 }

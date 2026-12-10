@@ -1,9 +1,9 @@
 //! Glass materials and groups carried by classes, and a material's tint
 //! (`-exact-glass-tint`) and interactivity (`glassInteractive`).
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Color, ColorValue, Kernel, PropId, PropValue, StyleId};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 struct NoData;
 
@@ -101,7 +101,7 @@ component App
         );
         let k = r.kernel();
         let flip = k.node_by_key(k.find_by_test_id("flip")[0]).unwrap().id;
-        r.dispatch(flip, exact_runner::Event::Press).unwrap();
+        r.dispatch(flip, crate::exact_runner::Event::Press).unwrap();
     }
 }
 

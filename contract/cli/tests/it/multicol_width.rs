@@ -2,8 +2,8 @@
 //! Layout 1 §3.1). At zero beside a zero gap the column count was u32::MAX and
 //! layout did not return.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, Offer};
-use exact_runner::{DataError, DataSource, Runner, Value};
 use std::sync::mpsc;
 use std::time::Duration;
 

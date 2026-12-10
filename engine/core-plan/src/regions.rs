@@ -87,7 +87,12 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
                         .ok_or("regions.style-binding.computed")
                 }
                 Some(rule) => {
-                    let f = rule.field(b.written).ok_or("regions.arm-bindings")?;
+                    let Some(f) = rule.field(b.written) else {
+                        if ROWS & crate::CONTROLS != 0 {
+                            return Ok(None);
+                        }
+                        return Err("regions.arm-bindings");
+                    };
                     if let Field::Style(property, _) = f {
                         if super::literal_value(p, b).is_none() {
                             let closed = super::code::guarded_values::<ROWS>(p, b, |v| {
@@ -129,6 +134,7 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
                     Ok(None)
                 }
                 None if LISTS && crate::lists::owned_option(b) => Ok(None),
+                None if ROWS & crate::CONTROLS != 0 => Ok(None),
                 None => Err("regions.arm-bindings"),
             }
         },

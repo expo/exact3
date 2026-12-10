@@ -723,16 +723,16 @@ fn every_function_has_rows_and_every_written_example_holds() {
     );
     let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     struct NoData;
-    impl exact_runner::DataSource for NoData {
+    impl crate::exact_runner::DataSource for NoData {
         fn query(
             &mut self,
             source: &str,
-            _: &[exact_runner::Value],
-        ) -> Result<exact_runner::Value, exact_runner::DataError> {
-            Err(exact_runner::DataError::UnknownSource(source.into()))
+            _: &[crate::exact_runner::Value],
+        ) -> Result<crate::exact_runner::Value, crate::exact_runner::DataError> {
+            Err(crate::exact_runner::DataError::UnknownSource(source.into()))
         }
     }
-    let r = exact_runner::Runner::boot(
+    let r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -1352,19 +1352,19 @@ fn symbol_lists_the_roles() {
 #[test]
 fn an_empty_symbol_name_is_no_symbol() {
     struct NoData;
-    impl exact_runner::DataSource for NoData {
+    impl crate::exact_runner::DataSource for NoData {
         fn query(
             &mut self,
             source: &str,
-            _: &[exact_runner::Value],
-        ) -> Result<exact_runner::Value, exact_runner::DataError> {
-            Err(exact_runner::DataError::UnknownSource(source.into()))
+            _: &[crate::exact_runner::Value],
+        ) -> Result<crate::exact_runner::Value, crate::exact_runner::DataError> {
+            Err(crate::exact_runner::DataError::UnknownSource(source.into()))
         }
     }
     let src = "component App\n  view\n    column testId=\"root\"\n      Row(symbol=\"\")\n      Row(symbol=\"close\")\n\ncomponent Row\n  props\n    symbol: string\n  view\n    row\n      if symbol != \"\"\n        image `symbol:${symbol}`\n      text \"a\"\n";
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("{e}"));
     let plan = contract::bake(plan, NoData).unwrap();
-    let r = exact_runner::Runner::boot(
+    let r = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -1400,7 +1400,7 @@ fn an_empty_symbol_name_is_no_symbol() {
     let rows = |lead: &str| {
         let src = format!("component App\n  action go\n  view\n    column testId=\"root\" width=402 height=874\n      list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n        section\n          button press=go\n            image \"{lead}\"\n            text \"Reply\"\n");
         let plan = contract::bake(contract::compile(&src).unwrap(), NoData).unwrap();
-        let mut r = exact_runner::Runner::boot(
+        let mut r = crate::exact_runner::Runner::boot(
             plan,
             NoData,
             exact_kernel::Kernel::with_monospace(),

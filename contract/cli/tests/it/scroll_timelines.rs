@@ -5,11 +5,11 @@
 //! holds the consumer there with nothing in between: the follower moves in
 //! the frame the scroller does.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::timeline::{Found, TimelineScroller};
 use exact_kernel::{motion_node, Kernel, MotionSync, Offer};
 use exact_motion::{Engine, NamedTimeline, Property};
 use exact_plan::{Plan, Value};
-use exact_runner::{DataError, DataSource, Runner};
 
 pub(crate) struct NoData;
 impl DataSource for NoData {

@@ -1,9 +1,9 @@
 //! LLP 1116.018 D2: where a refusal's message claims the same behaviour, the
 //! edit it names is run, and shows what the refused form was for.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Kernel, PropValue};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 struct NoData;
 impl DataSource for NoData {

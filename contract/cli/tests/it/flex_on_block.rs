@@ -2,9 +2,9 @@
 //! is `display: block`. Each named case is laid out too: the child stays at
 //! the box's left edge, as in a bare `<div>`, and the named repair centres it.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use crate::warnings::warned;
 use exact_kernel::{Kernel, Offer};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 const ID: &str = "lower-flex-on-block";
 

@@ -3,9 +3,9 @@
 //! optional `MediaSessionActionDetails`, the offsets are checked, and the two
 //! test steps parse and reach the driver.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, PropId, PropValue};
 use exact_plan::EventKind;
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {

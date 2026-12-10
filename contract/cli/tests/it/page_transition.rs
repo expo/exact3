@@ -6,9 +6,9 @@
 //! for each return, never at launch, and not for a page only hidden (a
 //! minimized or covered window).
 
+use crate::exact_runner::{DataError, DataSource, Page, Runner};
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Page, Runner};
 
 struct NoData;
 impl DataSource for NoData {

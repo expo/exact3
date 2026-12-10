@@ -4,10 +4,10 @@
 //! timeline drives paint rows only (Q1): a bound animation whose keyframes
 //! animate layout or geometry is refused when the app compiles.
 
+use crate::exact_runner::{agent, DataError, DataSource, Event, Runner};
 use exact_kernel::timeline::{AnimationTimeline, Axis, DragTimeline, TimelineScope};
 use exact_kernel::Kernel;
 use exact_plan::{Plan, Value};
-use exact_runner::{agent, DataError, DataSource, Event, Runner};
 
 struct NoData;
 impl DataSource for NoData {

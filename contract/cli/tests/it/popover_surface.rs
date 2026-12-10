@@ -3,8 +3,8 @@
 //! (`defaultSurface`), for a host that paints the popover to draw the platform's surface
 //! under it.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, PropId};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {
@@ -141,7 +141,7 @@ component App
             }
             let k = r.kernel();
             let flip = k.node_by_key(k.find_by_test_id("flip")[0]).unwrap().id;
-            r.dispatch(flip, exact_runner::Event::Press).unwrap();
+            r.dispatch(flip, crate::exact_runner::Event::Press).unwrap();
         }
     }
 }

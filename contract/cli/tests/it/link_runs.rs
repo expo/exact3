@@ -5,9 +5,9 @@
 //! row or a column, or has a `role`, is the author's row or button and keeps
 //! inheriting, as the bare node it is.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use exact_kernel::style::roles::role;
 use exact_kernel::{Color, ColorValue, Kernel, StyleId, StyleMask};
-use exact_runner::{DataError, DataSource, Event, Runner, Value};
 
 struct NoData;
 

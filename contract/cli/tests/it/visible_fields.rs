@@ -1,9 +1,9 @@
 //! LLP 1104 D1/D2: fields default native; authored backgrounds, borders
 //! and corners devolve them once, while explicit `auto` refuses those rows.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use exact_kernel::{Appearance, Kernel, NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, Plan};
-use exact_runner::{DataError, DataSource, Event, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {

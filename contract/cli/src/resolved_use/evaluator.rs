@@ -140,8 +140,79 @@ impl Scope for ConstantScope<'_, '_> {
         evaluate(self.node, code, frames, self.fuel, self.depth + 1)
     }
 
-    fn executable(&self, _id: u32) -> Option<Rc<[Step]>> {
-        None
+    fn component_prop(
+        &mut self,
+        _plan: &Plan,
+        index: u32,
+        pc: usize,
+        depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        let Some((_, arg)) = self.node.argument(index) else {
+            return Ok(None);
+        };
+        if depth >= 64 {
+            return Err(Trap::CallDepth { pc });
+        }
+        self.fuel.set(
+            self.fuel
+                .get()
+                .checked_sub(1)
+                .ok_or(Trap::CallLimit { pc })?,
+        );
+        let frames = self
+            .node
+            .caller_frames(self.frames)
+            .ok_or(Trap::BadScope { pc, depth: 0 })?;
+        evaluate(self.node, arg, frames, self.fuel, depth + 1).map(Some)
+    }
+
+    fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
+        let derive = self.node.views.plan.derives.get(id as usize)?;
+        let bytes = self.node.views.plan.code(derive.body);
+        if !exact_plan::bytecode::instructions(bytes).all(|i| {
+            i.is_ok_and(|i| match i.op {
+                Opcode::Str
+                | Opcode::Number
+                | Opcode::Bool
+                | Opcode::Unit
+                | Opcode::List
+                | Opcode::None
+                | Opcode::Some
+                | Opcode::Concat
+                | Opcode::LoadDerive
+                | Opcode::LoadItem
+                | Opcode::LoadBound
+                | Opcode::Return
+                | Opcode::Add
+                | Opcode::Sub
+                | Opcode::Mul
+                | Opcode::Div
+                | Opcode::Rem
+                | Opcode::Neg
+                | Opcode::Eq
+                | Opcode::Ne
+                | Opcode::Lt
+                | Opcode::Le
+                | Opcode::Gt
+                | Opcode::Ge
+                | Opcode::Not
+                | Opcode::Record
+                | Opcode::Field
+                | Opcode::Jump
+                | Opcode::JumpIfFalse
+                | Opcode::JumpIfNone
+                | Opcode::Unwrap
+                | Opcode::Pop
+                | Opcode::BindLocal
+                | Opcode::LoadLocal
+                | Opcode::DropLocal => true,
+                Opcode::Call => i.args[0] == Stdlib::ToString as u64,
+                _ => false,
+            })
+        }) {
+            return None;
+        }
+        exact_core_eval::lower(bytes).ok().map(Rc::from)
     }
 
     fn cut(&self, region: Option<u32>) -> Option<u16> {

@@ -1,3 +1,5 @@
+#[path = "support/core_runner.rs"]
+pub(crate) mod exact_runner;
 use exact_kernel::{Kernel, NodeType, PropId, StyleId};
 use exact_runner::{DataError, DataSource, Event, Runner, Value};
 

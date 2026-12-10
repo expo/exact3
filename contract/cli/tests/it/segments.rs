@@ -10,9 +10,9 @@
 //! the fold's counts outrun (a host mid-switch, or an index past the grid)
 //! resolves to the rows' initial values.
 
+use crate::exact_runner::{DataError, DataSource, Fold, Posture, Runner};
 use exact_kernel::{Kernel, Offer, PropId, Rect};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Fold, Posture, Runner};
 use std::path::Path;
 
 #[derive(Default)]

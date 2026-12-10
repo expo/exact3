@@ -1,7 +1,7 @@
+use crate::exact_runner::vm::instructions;
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel::Kernel;
 use exact_plan::{Opcode, Value};
-use exact_runner::vm::instructions;
-use exact_runner::{DataError, DataSource, Event, Runner};
 use std::path::Path;
 
 struct Empty;
@@ -76,10 +76,10 @@ fn component_form_stays_within_ten_percent_of_its_root_twin_and_edits_identicall
         );
         if step == 0 {
             assert_ne!(before, a.kernel().export(None).unwrap());
-            assert!(exact_runner::agent::tree(&a).contains("label 0"));
+            assert!(crate::exact_runner::agent::tree(&a).contains("label 0"));
         }
         if step == 1 {
-            assert!(!exact_runner::agent::tree(&a).contains("label 0"));
+            assert!(!crate::exact_runner::agent::tree(&a).contains("label 0"));
         }
         assert!(a.journal().all(|line| !line.contains("trapped")));
         assert!(b.journal().all(|line| !line.contains("trapped")));
@@ -104,7 +104,7 @@ fn derives_in_stateless_arms_keep_their_owner_through_deeper_frames() {
         .id;
     runner.dispatch(view, Event::Press).unwrap();
     assert!(runner.journal().all(|line| !line.contains("trapped")));
-    let tree = exact_runner::agent::tree(&runner);
+    let tree = crate::exact_runner::agent::tree(&runner);
     assert!(tree.contains("second!") && tree.contains("c!"), "{tree}");
 }
 
@@ -265,7 +265,7 @@ fn distinct_derive_dependencies_preserve_valid_call_depth() {
         let mut depths = vec![0; plan.derives.len()];
         for (i, row) in plan.derives.iter().enumerate() {
             if row.unsettled {
-                depths[i] = 1 + exact_runner::vm::instructions(plan.code(row.body))
+                depths[i] = 1 + crate::exact_runner::vm::instructions(plan.code(row.body))
                     .map(Result::unwrap)
                     .filter(|ins| ins.op == exact_plan::Opcode::LoadDerive)
                     .map(|ins| depths[ins.args[0] as usize])
@@ -304,7 +304,7 @@ fn executable_call_limit_names_the_load_instruction() {
         .derives
         .iter()
         .filter(|r| r.unsettled)
-        .flat_map(|r| exact_runner::vm::instructions(plan.code(r.body)).map(Result::unwrap))
+        .flat_map(|r| crate::exact_runner::vm::instructions(plan.code(r.body)).map(Result::unwrap))
         .find(|i| i.op == exact_plan::Opcode::LoadDerive)
         .unwrap()
         .pc;

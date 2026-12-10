@@ -2,9 +2,9 @@
 //! `Shape(base, field=…)`, lowered to the plan's `Record` and proven on the
 //! runner over `contract/corpus/records.contract`.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel::{Kernel, PropId};
 use exact_plan::{Opcode, Plan, Value};
-use exact_runner::{DataError, DataSource, Event, Runner};
 use std::path::Path;
 
 /// Answers `echo(x)` with `x`: a record passed as a source's argument
@@ -54,7 +54,7 @@ fn ops(plan: &Plan, action: &str, op: Opcode) -> usize {
         .iter()
         .find(|a| plan.str(a.name) == action)
         .unwrap();
-    exact_runner::vm::instructions(plan.code(a.body))
+    crate::exact_runner::vm::instructions(plan.code(a.body))
         .map(Result::unwrap)
         .filter(|i| i.op == op)
         .count()

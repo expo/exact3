@@ -1,8 +1,8 @@
 //! LLP 1017 P8: `use Name from "./file.contract"`, resolved by path.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 #[cfg(unix)]
 use std::os::unix::fs::symlink as symlink_file;
 #[cfg(windows)]

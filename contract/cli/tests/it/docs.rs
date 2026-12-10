@@ -142,9 +142,9 @@ pub(crate) fn blocks() -> Vec<Block> {
 
 #[test]
 fn the_paging_columns_recipe_ignores_leave_and_loads_until_the_last_page() {
+    use crate::exact_runner::{Event, Runner};
     use exact_kernel::{Kernel, Offer};
     use exact_plan::Value;
-    use exact_runner::{Event, Runner};
 
     let source = blocks()
         .into_iter()
@@ -199,9 +199,9 @@ fn the_paging_columns_recipe_ignores_leave_and_loads_until_the_last_page() {
 
 #[test]
 fn the_long_list_recipe_appends_pages_and_stops_at_the_last() {
+    use crate::exact_runner::{DataError, DataSource, Runner};
     use exact_kernel::Kernel;
     use exact_plan::Value;
-    use exact_runner::{DataError, DataSource, Runner};
 
     struct Pager(usize);
     impl DataSource for Pager {

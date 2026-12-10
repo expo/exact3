@@ -63,7 +63,6 @@ rust = [
     "apps/forma-workload/tests/web.rs#web_bar_toml_agrees_with_bun",
     "contract/cli/tests/behavior/conditional_attribute_selection.rs#condition_lists_exactly_its_two_leaves",
     "contract/cli/tests/compile_cost.rs#profile_duo",
-    "contract/cli/tests/it/forma.rs#wide_mark_cost",
     "contract/cli/tests/it/stack_depth.rs#probe_view_pass_on_a_small_stack",
     "contract/lower/tests/operand_limits.rs#a_collection_row_past_what_a_field_read_addresses_is_refused_at_its_declaration",
     "contract/lower/tests/operand_limits.rs#a_set_that_holds_more_locals_than_an_instruction_addresses_is_refused_by_name",

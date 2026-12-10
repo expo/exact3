@@ -2,9 +2,9 @@
 //! `var(--exact-safe-area-inset-*)` in a length and `--exact-safe-area-inset-*`
 //! declared on a box, through the compiler to the kernel's layout.
 
+use crate::exact_runner::Runner;
 use exact_kernel::{HostCover, Kernel, Offer};
 use exact_plan::Plan;
-use exact_runner::Runner;
 
 const APP: &str = r#"routes nav
   home "/"

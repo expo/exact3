@@ -3,9 +3,9 @@
 //! exact3 leaves out of fragmentation (the spanning element, pages, regions) is refused by
 //! what it would need.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Hyphens, Kernel, StyleMask};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 struct NoData;
 
