@@ -271,6 +271,7 @@ pub fn admission(plan: &exact_plan::Plan, raw: &str) -> Value {
 
 struct Trace {
     engine: CoreEngine,
+    scene: exact_scene::Snapshot,
     routes: Routes,
     plan: Plan,
     url: String,
@@ -564,34 +565,32 @@ impl Trace {
         } else {
             "home"
         };
-        let tables = exact_scene::walk(
-            snap.kernel(),
-            &exact_scene::Facts {
-                visits: &self.visits,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let mut scene = exact_scene::Snapshot::default();
-        scene
-            .apply(
-                &exact_scene::Producer::new(1, 1)
-                    .unwrap()
-                    .next(tables)
-                    .unwrap()
-                    .unwrap(),
-            )
-            .unwrap();
-        let nodes: Vec<Value> = scene
+        if let Some(rev) = self.engine.take_revision().unwrap() {
+            let ack = exact_scene::Acknowledgement {
+                session: rev.header.session,
+                generation: rev.header.generation,
+                revision: rev.header.revision,
+            };
+            if self.scene.header.revision != 0
+                && (self.scene.header.session != rev.header.session
+                    || self.scene.header.generation != rev.header.generation)
+            {
+                self.scene = exact_scene::Snapshot::default();
+            }
+            self.scene.apply(&rev).unwrap();
+            let _ = self.engine.acknowledge(ack);
+        }
+        let nodes: Vec<Value> = self
+            .scene
             .reading_order()
             .into_iter()
             .map(|id| {
-                let n = snap.kernel().node(id).unwrap();
+                let n = snap.node(id);
                 json!({
-                    "id": n.props.str(PropId::TestId).unwrap_or(""),
-                    "text": n.props.str(PropId::Text).unwrap_or(""),
-                    "input": scene.item(id).is_some_and(|n| n.node.flags & exact_scene::flag::FOCUSABLE != 0),
-                    "press": scene.item(id).is_some_and(|n| n.node.flags & exact_scene::flag::PRESSABLE != 0)
+                    "id": n.as_ref().and_then(|n| n.props.str(PropId::TestId)).unwrap_or(""),
+                    "text": n.as_ref().and_then(|n| n.props.str(PropId::Text)).unwrap_or(""),
+                    "input": self.scene.item(id).is_some_and(|n| n.node.flags & exact_scene::flag::FOCUSABLE != 0),
+                    "press": self.scene.item(id).is_some_and(|n| n.node.flags & exact_scene::flag::PRESSABLE != 0)
                 })
             })
             .collect();
@@ -852,6 +851,7 @@ pub fn trace_plan(c: &Case, plan: exact_plan::Plan, title: String) -> Value {
     }
     let mut t = Trace {
         engine,
+        scene: exact_scene::Snapshot::default(),
         routes,
         plan,
         url,
