@@ -59,6 +59,7 @@ const FN_DELETE_LOCAL_REF: usize = 23;
 const FN_GET_OBJECT_CLASS: usize = 31;
 const FN_GET_METHOD_ID: usize = 33;
 const FN_CALL_VOID_METHOD_A: usize = 63;
+const FN_GET_STRING_LENGTH: usize = 164;
 const FN_NEW_STRING_UTF: usize = 167;
 const FN_GET_STRING_UTF_CHARS: usize = 169;
 const FN_RELEASE_STRING_UTF_CHARS: usize = 170;
@@ -75,6 +76,7 @@ const FN_SET_LONG_ARRAY_REGION: usize = 212;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
+const FN_GET_STRING_REGION: usize = 220;
 
 // JNIInvokeInterface function table indices.
 const VM_ATTACH_CURRENT_THREAD: usize = 4;
@@ -149,6 +151,29 @@ unsafe fn try_read_jstring(env: JNIEnv, s: JString) -> Option<String> {
     let out = CStr::from_ptr(ptr).to_string_lossy().into_owned();
     rel(env, s, ptr);
     Some(out)
+}
+
+unsafe fn try_read_jstring_utf16(env: JNIEnv, s: JString) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    let len_fn: extern "C" fn(JNIEnv, JString) -> JSize =
+        std::mem::transmute(env_fn(env, FN_GET_STRING_LENGTH));
+    let len = len_fn(env, s);
+    if len < 0 || raw::exception_pending(env) {
+        return None;
+    }
+    if len == 0 {
+        return Some(String::new());
+    }
+    let mut units = vec![0u16; len as usize];
+    let region_fn: extern "C" fn(JNIEnv, JString, JSize, JSize, *mut u16) =
+        std::mem::transmute(env_fn(env, FN_GET_STRING_REGION));
+    region_fn(env, s, 0, len, units.as_mut_ptr());
+    if raw::exception_pending(env) {
+        return None;
+    }
+    crate::fields::decode_utf16_strict(&units)
 }
 
 unsafe fn read_jstring(env: JNIEnv, s: JString) -> String {
@@ -602,20 +627,62 @@ pub unsafe extern "C" fn Java_exact_android_Native_text(
     node: JInt,
     generation: JInt,
     value: JString,
+    secure: JBoolean,
     now_ms: JLong,
 ) -> JBoolean {
     if handle == 0 {
         return 0;
     }
     let session = &mut *(handle as *mut Session);
-    let text = read_jstring(env, value);
-    u8::from(session.text(
+    let Some(text) = try_read_jstring_utf16(env, value) else {
+        return 0;
+    };
+    u8::from(session.text_with_capture(
         revision as u64,
         node as u32,
         generation as u32,
         text,
+        secure != 0,
         now_ms.max(0) as u64,
     ))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_submit(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    revision: JLong,
+    node: JInt,
+    generation: JInt,
+    now_ms: JLong,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    u8::from(session.submit(
+        revision as u64,
+        node as u32,
+        generation as u32,
+        now_ms.max(0) as u64,
+    ))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_fieldEditQueued(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    revision: JLong,
+    node: JInt,
+    generation: JInt,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &*(handle as *const Session);
+    u8::from(session.field_edit_queued(revision as u64, node as u32, generation as u32))
 }
 
 #[no_mangle]
@@ -634,7 +701,9 @@ pub unsafe extern "C" fn Java_exact_android_Native_nativeEvent(
         return 0;
     }
     let session = &mut *(handle as *mut Session);
-    let payload = read_jstring(env, value);
+    let Some(payload) = try_read_jstring_utf16(env, value) else {
+        return 0;
+    };
     u8::from(session.native_event(
         revision as u64,
         node as u32,

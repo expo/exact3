@@ -59,7 +59,6 @@ exact-core-link = { path = "../engine/core-link" }
 [dev-dependencies]
 contract = { path = "../contract/cli" }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
-exact-kernel = { path = "../kernel" }
 exact-plan = { path = "../plan" }
 toml = "1"
 

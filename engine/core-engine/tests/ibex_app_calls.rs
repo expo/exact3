@@ -86,7 +86,7 @@ fn core_engine_drives_precompiled_ibex_app_calls_end_to_end() {
                 font: 17.0,
             },
             platform: Box::new(FixedMeasure),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .expect("boot core engine");

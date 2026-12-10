@@ -90,60 +90,6 @@ fn publish<const EXCESS: bool>(
     update(slot, id, value);
 }
 
-#[cfg(all(test, not(exact_core_product)))]
-fn sample<const EXCESS: bool>(
-    kernel: &exact_kernel::Kernel,
-    cursor: &mut Cursor,
-    mut count_read: impl FnMut(),
-    mut update: impl FnMut(u32, u32, Option<&str>),
-) {
-    use exact_kernel::PropId;
-    let incarnation = kernel.incarnation();
-    let epoch = kernel.epoch();
-    let same = cursor.incarnation == incarnation;
-    if same && cursor.epoch == epoch {
-        return;
-    }
-    let arena = kernel.arena();
-    let mut sample = |names: &mut _, slot, id, update: &mut _| {
-        count_read();
-        publish::<EXCESS>(
-            names,
-            slot,
-            id,
-            arena.props(slot).str(PropId::TestId),
-            update,
-        );
-    };
-    if let Some(receipts) = same.then(|| kernel.receipts_since(cursor.epoch)).flatten() {
-        for receipt in receipts {
-            for key in receipt.destroyed {
-                if !arena.is_live(key.index) {
-                    publish::<false>(&mut cursor.names, key.index, 0, None, &mut update);
-                }
-            }
-            for key in receipt.created.into_iter().chain(receipt.touched) {
-                if let Some(id) = kernel.node_by_key(key).map(|node| node.id) {
-                    sample(&mut cursor.names, key.index, id, &mut update);
-                }
-            }
-        }
-    } else {
-        for slot in arena.iter_live() {
-            sample(&mut cursor.names, slot, arena.local_id(slot), &mut update);
-        }
-        cursor.names.retain(|&slot, _| {
-            if arena.is_live(slot) {
-                return true;
-            }
-            update(slot, 0, None);
-            false
-        });
-    }
-    cursor.incarnation = incarnation;
-    cursor.epoch = epoch;
-}
-
 /// # Safety
 /// All pointers belong to the current exclusive UIKit session turn.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -163,133 +109,32 @@ pub unsafe extern "C" fn exact_session_identifiers(
 #[cfg(all(test, not(any(exact_apple_canvas, exact_core_product))))]
 mod tests {
     use super::*;
-    use exact_kernel::{Kernel, NodeType, Op, PropId};
-
-    fn set(id: u32, prop: PropId, value: &str) -> Op {
-        Op::SetProp {
-            id,
-            prop,
-            value: value.into(),
-        }
-    }
-
-    fn counted<const EXCESS: bool>(
-        kernel: &Kernel,
-        cursor: &mut Cursor,
-    ) -> (usize, Vec<(u32, Option<String>)>) {
-        let mut reads = 0;
-        let mut updates = Vec::new();
-        sample::<EXCESS>(
-            kernel,
-            cursor,
-            || reads += 1,
-            |_, id, text| {
-                updates.push((id, text.map(str::to_owned)));
-            },
-        );
-        (reads, updates)
-    }
 
     #[test]
-    fn the_identifier_cursor_reads_only_new_commit_candidates() {
-        for size in [8, 64] {
-            let mut kernel = Kernel::with_monospace();
-            let mut ops: Vec<_> = (1..=size)
-                .map(|id| Op::CreateView {
-                    id,
-                    node_type: NodeType::View,
-                })
-                .collect();
-            ops.push(set(2, PropId::TestId, "same"));
-            kernel.apply(0, 1, &ops).unwrap();
-            let mut cursor = Cursor::default();
-            let mut seeded = Cursor::default();
-            for cursor in [&mut cursor, &mut seeded] {
-                assert_eq!(
-                    counted::<false>(&kernel, cursor),
-                    (size as usize, vec![(2, Some("same".into()))])
-                );
-                assert_eq!(cursor.names.len(), 1);
+    fn publish_emits_only_changed_identifiers_unless_seeded() {
+        let mut names = BTreeMap::new();
+        let mut run = |excess: bool, slot: u32, id: u32, value: Option<&str>| {
+            let mut updates = Vec::new();
+            let mut push = |slot: u32, id: u32, value: Option<&str>| {
+                updates.push((slot, id, value.map(str::to_owned)));
+            };
+            if excess {
+                publish::<true>(&mut names, slot, id, value, &mut push);
+            } else {
+                publish::<false>(&mut names, slot, id, value, &mut push);
             }
-            assert_eq!(counted::<false>(&kernel, &mut cursor), (0, vec![]));
-
-            let started = std::time::Instant::now();
-            kernel
-                .apply(
-                    0,
-                    2,
-                    &[
-                        set(2, PropId::Text, "Tagged content only"),
-                        set(3, PropId::Text, "Untagged content only"),
-                    ],
-                )
-                .unwrap();
-            let within_budget = |reads, callbacks| reads <= 2 && callbacks == 0;
-            let (reads, callbacks) = counted::<false>(&kernel, &mut cursor);
-            assert_eq!(reads, 2);
-            assert!(
-                within_budget(reads, callbacks.len()),
-                "{size} nodes: content-only commit called Swift"
-            );
-            let (seed_reads, seed_callbacks) = counted::<true>(&kernel, &mut seeded);
-            assert_eq!((seed_reads, seed_callbacks.len()), (2, 2));
-            assert!(
-                !within_budget(seed_reads, seed_callbacks.len()),
-                "the always-callback seed must exceed the bound"
-            );
-            eprintln!("{size} nodes: {reads} reads, {} callbacks in {:?}; seed refused at {seed_reads} reads and {} callbacks", callbacks.len(), started.elapsed(), seed_callbacks.len());
-
-            kernel
-                .apply(0, 3, &[set(2, PropId::TestId, "renamed-λ")])
-                .unwrap();
-            assert_eq!(
-                counted::<false>(&kernel, &mut cursor),
-                (1, vec![(2, Some("renamed-λ".into()))])
-            );
-
-            let before_abort = cursor.epoch;
-            assert!(kernel
-                .apply(
-                    0,
-                    4,
-                    &[
-                        set(2, PropId::TestId, "aborted"),
-                        Op::SetChildren {
-                            id: size + 1,
-                            children: vec![2]
-                        },
-                    ]
-                )
-                .is_err());
-            assert_eq!(counted::<false>(&kernel, &mut cursor), (0, vec![]));
-            assert_eq!(cursor.epoch, before_abort);
-
-            kernel.apply(0, 5, &[set(2, PropId::TestId, "")]).unwrap();
-            assert_eq!(
-                counted::<false>(&kernel, &mut cursor),
-                (1, vec![(2, None)]),
-                "an empty authored identifier clears the same node"
-            );
-            assert!(cursor.names.is_empty());
-            kernel
-                .apply(0, 6, &[set(2, PropId::TestId, "restored")])
-                .unwrap();
-            assert_eq!(
-                counted::<false>(&kernel, &mut cursor),
-                (1, vec![(2, Some("restored".into()))])
-            );
-            kernel
-                .apply(
-                    0,
-                    7,
-                    &[Op::ClearProp {
-                        id: 2,
-                        prop: PropId::TestId,
-                    }],
-                )
-                .unwrap();
-            assert_eq!(counted::<false>(&kernel, &mut cursor), (1, vec![(2, None)]));
-            assert!(cursor.names.is_empty());
-        }
+            updates
+        };
+        assert_eq!(
+            run(false, 2, 2, Some("same")),
+            vec![(2, 2, Some("same".into()))]
+        );
+        assert!(run(false, 2, 2, Some("same")).is_empty());
+        assert_eq!(
+            run(true, 2, 2, Some("same")),
+            vec![(2, 2, Some("same".into()))]
+        );
+        assert_eq!(run(false, 2, 2, Some("")), vec![(2, 2, None)]);
+        assert!(names.is_empty());
     }
 }

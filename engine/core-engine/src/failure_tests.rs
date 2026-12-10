@@ -44,9 +44,9 @@ fn restored_frames(a: &Snapshot, b: &Snapshot) -> Result<(), (coordinate::Class,
 /// The text, size and width a size-only measurer reads from a styled request.
 pub(crate) fn sized(r: &exact_scene::text::Measurement<'_>) -> (String, f32, f32) {
     let width = match r.width {
-        exact_kernel::AxisOffer::Definite(w) => w,
-        exact_kernel::AxisOffer::MinContent => 0.,
-        exact_kernel::AxisOffer::MaxContent => f32::INFINITY,
+        exact_schema::AxisOffer::Definite(w) => w,
+        exact_schema::AxisOffer::MinContent => 0.,
+        exact_schema::AxisOffer::MaxContent => f32::INFINITY,
     };
     let text = r.runs.iter().map(|run| run.text.as_ref()).collect();
     (text, r.runs[0].style.font_size, width)
@@ -76,7 +76,7 @@ pub(crate) fn test_host(viewport: Viewport) -> HostInputs {
     HostInputs {
         viewport,
         platform: Box::new(Grid),
-        column: exact_kernel::style::metrics::Column::Web,
+        column: exact_kernel_style::style::metrics::Column::Web,
     }
 }
 

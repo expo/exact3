@@ -28,6 +28,7 @@ use std::collections::{BTreeSet, HashMap};
 
 mod core_engine;
 pub mod entries_delta;
+pub mod fields;
 pub mod gestures;
 pub mod http;
 #[cfg(target_os = "android")]
@@ -186,6 +187,8 @@ type ActiveEngine = core_engine::CoreEngine;
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
     engine: core_engine::CoreEngine,
+    #[cfg(exact_native)]
+    shown_identity: exact_engine_api::ShownIdentity,
     loader: Loader<<ActiveEngine as Engine>::Capability>,
     transport: QueueTransport,
     snapshot: Snapshot,
@@ -227,6 +230,18 @@ impl Session {
     #[inline]
     fn run_engine(&mut self) -> Verdict {
         self.engine.run()
+    }
+
+    /// Run queued engine work until `Idle`, returning the last non-idle verdict (`LLP 1246.000` D3).
+    fn drain_engine(&mut self) -> Verdict {
+        let mut last = Verdict::Idle;
+        loop {
+            let v = self.engine.run();
+            if v == Verdict::Idle {
+                return last;
+            }
+            last = v;
+        }
     }
 
     /// Boot a compiled plan with the initial viewport, safe-area insets, and text measurer.
@@ -330,8 +345,12 @@ impl Session {
                 .open("/")
                 .map_err(|error| format!("open /: {error:?}"))?,
         };
+        #[cfg(exact_native)]
+        let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
         let mut out = Self {
             engine,
+            #[cfg(exact_native)]
+            shown_identity,
             loader: Loader::new(BODY_CEILING),
             transport: QueueTransport::new(),
             snapshot: Snapshot::default(),
@@ -488,18 +507,98 @@ impl Session {
         value: String,
         now_ms: u64,
     ) -> bool {
+        #[cfg(exact_native)]
+        let secure = self
+            .snapshot
+            .row::<FieldHints>(node)
+            .is_some_and(|(h, _)| h.secure != 0);
+        #[cfg(not(exact_native))]
+        let secure = false;
+        self.text_with_capture(revision, node, generation, value, secure, now_ms)
+    }
+
+    /// Post and run a text edit with UI-captured password privacy (`LLP 1246.000` D3).
+    pub fn text_with_capture(
+        &mut self,
+        revision: u64,
+        node: u32,
+        generation: u32,
+        value: String,
+        secure_at_capture: bool,
+        now_ms: u64,
+    ) -> bool {
         if !self
             .snapshot
             .accepts_target(&Target::new(revision, node, generation))
         {
             return false;
         }
-        if self.engine_mut().post(Event::Text { node, text: value }) != Verdict::Queued {
-            return false;
+        #[cfg(exact_native)]
+        {
+            let identity = self.shown_identity;
+            let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
+            if exact_engine_api::ShownInputs::post_shown(
+                &mut self.engine,
+                identity,
+                revision,
+                generation,
+                input,
+            ) != Verdict::Queued
+            {
+                return false;
+            }
+            let v = self.drain_engine();
+            self.pump_loader(now_ms);
+            matches!(v, Verdict::Accepted | Verdict::Idle)
         }
-        let v = self.run_engine();
-        self.pump_loader(now_ms);
-        matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
+        #[cfg(not(exact_native))]
+        {
+            let _ = secure_at_capture;
+            if self.engine_mut().post(Event::Text { node, text: value }) != Verdict::Queued {
+                return false;
+            }
+            let v = self.drain_engine();
+            self.pump_loader(now_ms);
+            matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
+        }
+    }
+
+    /// Post and run a field submit (`Event::Submit`) against a displayed submittable field
+    /// (`LLP 1172.015` E9, `LLP 1246.000` D3).
+    pub fn submit(&mut self, revision: u64, node: u32, generation: u32, now_ms: u64) -> bool {
+        #[cfg(exact_native)]
+        {
+            let target = Target::new(revision, node, generation);
+            if !self.snapshot.accepts_target(&target) || !self.snapshot.field_accepts_submit(node) {
+                return false;
+            }
+            let identity = self.shown_identity;
+            if exact_engine_api::ShownInputs::post_shown(
+                &mut self.engine,
+                identity,
+                revision,
+                generation,
+                exact_engine_api::ShownInput::from(Event::Submit { target }),
+            ) != Verdict::Queued
+            {
+                return false;
+            }
+            let v = self.drain_engine();
+            self.pump_loader(now_ms);
+            v == Verdict::Accepted
+        }
+        #[cfg(not(exact_native))]
+        {
+            let _ = (revision, node, generation, now_ms);
+            false
+        }
+    }
+
+    /// Whether a text edit for `(revision, node, generation)` is still waiting in the engine
+    /// queue (`LLP 1172.015` E9, `LLP 1246.000` D3).
+    pub fn field_edit_queued(&self, revision: u64, node: u32, generation: u32) -> bool {
+        self.engine
+            .field_edit_queued(Target::new(revision, node, generation))
     }
 
     /// Post and run a captured-shown native event (including gesture commits, `LLP 1215.003` D3).
@@ -524,10 +623,18 @@ impl Session {
                 request: 0,
                 value,
             };
-            if self.engine_mut().post(ev) != Verdict::Queued {
+            let identity = self.shown_identity;
+            if exact_engine_api::ShownInputs::post_shown(
+                &mut self.engine,
+                identity,
+                revision,
+                generation,
+                exact_engine_api::ShownInput::from(ev),
+            ) != Verdict::Queued
+            {
                 return false;
             }
-            let v = self.run_engine();
+            let v = self.drain_engine();
             self.pump_loader(now_ms);
             matches!(v, Verdict::Accepted | Verdict::Idle)
         }
@@ -1264,6 +1371,7 @@ impl Session {
                 push_str(&mut buf, test_id);
                 push_str(&mut buf, image_url);
                 push_str(&mut buf, placeholder);
+                crate::fields::encode_field_hints(&mut buf, &self.snapshot, id, dark, false);
             }
         }
 
