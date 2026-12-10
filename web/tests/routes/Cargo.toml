@@ -15,14 +15,14 @@ syn = "2"
 exact-route = { path = "../../../route" }
 exact-core-engine = { path = "../../../engine/core-engine", features = ["ssr"] }
 exact-core-route = { path = "../../../engine/core-route" }
-exact-engine-api = { path = "../../../engine/api", features = ["kernel"] }
+exact-engine-api = { path = "../../../engine/api" }
 contract = { path = "../../../contract/cli" }
 exact-static-web = { path = "../.." }
 exact-op = { path = "../../../cli/op" }
 exact-location = { path = "../../../location" }
-exact-kernel = { path = "../../../kernel" }
+exact-kernel-style = { path = "../../../kernel/style" }
 exact-plan = { path = "../../../plan" }
-exact-scene = { path = "../../../scene" }
+exact-scene = { path = "../../../scene", features = ["kernel"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

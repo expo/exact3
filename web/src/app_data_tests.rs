@@ -312,11 +312,10 @@ component App
     let folded = entry.fold(baked).unwrap();
     assert!(folded.resources.is_empty());
     let runner = crate::projection::boot(folded, "/").unwrap();
-    let node = runner.kernel().find_by_test_id("train")[0];
+    let view = runner.find_views_by_test_id("train")[0];
     assert_eq!(
         runner
-            .kernel()
-            .node_by_key(node)
+            .view_node(view)
             .unwrap()
             .props
             .str(exact_kernel_style::PropId::Text),

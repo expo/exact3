@@ -487,6 +487,7 @@ grow = [
   [21, "Pass tree callbacks from DevStyleSnapshot into exact_plan_kernel_helpers::head so exact-plan-kernel-helpers drops its exact-kernel dependency."],
   [4, "Allow empty [patch.crates-io] in engine/carrier/src/build.rs after retiring vendor/taffy."],
   [892, "Add atomic #[repr(C)] ViewportSample, boxed LayoutEnv/LayoutRegions/ViewportFold, single eval_ops Region/Segment math evaluator, live exactViewport() posture/segments/insets projection, and transactional resize_with_sample rollback across engine/{api,core-data,core-layout,core-link,core-plan,core-engine} (LLP 1245.000 S1)."],
+  [18, "Expose SsrViewId, SsrNode, roots, view_node, select_chosen, and find_views_by_test_id on DevStyleSnapshot so exact-static-web and exact-web-routes-check drop their direct exact-kernel dependency."],
 ]
 
 [[piece]]

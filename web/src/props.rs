@@ -2,7 +2,7 @@
 //! live projection. Attribute rows name their value printer and element scope.
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
-use exact_kernel::{PropId, PropValue};
+use exact_kernel_style::{PropId, PropValue};
 
 #[path = "destructive.rs"]
 pub(crate) mod destructive;
@@ -869,7 +869,7 @@ pub(crate) fn expression_scoped(
     if id == PropId::Type
         && plan.router.is_some()
         && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel::NodeType::TextInput as u8
+            == exact_kernel_style::NodeType::TextInput as u8
         && literal(plan, site, id).is_none()
     {
         let typ = binding(plan, site, id).ok_or("a changing input type needs a binding")?;
@@ -966,7 +966,7 @@ pub(crate) fn expression_scoped(
     if id == PropId::AccessibilityLabel
         && tag == "svg"
         && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel::NodeType::Image as u8
+            == exact_kernel_style::NodeType::Image as u8
         && !has_prop(plan, site, PropId::AccessibilityRole)
         && !has_prop(plan, site, PropId::AccessibilityElementsHidden)
     {
@@ -1067,7 +1067,7 @@ pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usiz
 pub(crate) fn attribute_at(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
-    node: exact_kernel::NodeRef<'_>,
+    node: exact_core_engine::SsrNode<'_>,
     id: PropId,
     value: &PropValue,
     (tag, ns): (&str, &str),
@@ -1090,7 +1090,7 @@ pub(crate) fn attribute_at(
         return Ok(String::new());
     }
     if id == PropId::ImageSource
-        && node.style.mask.has(exact_kernel::StyleId::TintColor)
+        && node.style.mask.has(exact_kernel_style::StyleId::TintColor)
         && !value.as_str().is_some_and(|s| s.starts_with("symbol:"))
     {
         return Err(RASTER_TINT.into());
@@ -1124,10 +1124,10 @@ pub(crate) fn attribute_at(
         }
         fn find(
             runner: &exact_core_engine::DevStyleSnapshot,
-            node: exact_kernel::NodeRef<'_>,
+            node: exact_core_engine::SsrNode<'_>,
             target: usize,
             path: &[exact_core_engine::SsrInstanceStep],
-            found: &mut Vec<exact_kernel::ViewId>,
+            found: &mut Vec<exact_core_engine::SsrViewId>,
         ) {
             if runner
                 .view_site_path(node.id)
@@ -1140,10 +1140,10 @@ pub(crate) fn attribute_at(
             }
         }
         let mut found = vec![];
-        for root in runner.kernel().roots() {
+        for root in runner.roots() {
             find(
                 runner,
-                runner.kernel().node(root).unwrap(),
+                runner.view_node(root).unwrap(),
                 target,
                 &path,
                 &mut found,
@@ -1233,7 +1233,7 @@ pub(crate) fn symbol(source: &str) -> Result<(String, String), String> {
     let name = source
         .strip_prefix("symbol:")
         .ok_or("symbol source needs its namespace")?;
-    let art=exact_kernel::symbol_path(name).ok_or_else(||format!("imageSource {source} has no licensed portable web glyph; supply application SVG art or a browser image URL"))?;
+    let art=exact_kernel_style::symbol_path(name).ok_or_else(||format!("imageSource {source} has no licensed portable web glyph; supply application SVG art or a browser image URL"))?;
     let paint = if art.filled {
         format!(
             "fill=\"currentColor\" fill-rule=\"{}\"",
@@ -1266,9 +1266,9 @@ pub(crate) fn range_min(plan: &Plan, site: usize, scope: &Scope) -> Result<Strin
     };
     let value = lower(plan, binding.expr, scope)?;
     if let Ok(text) = serde_json::from_str::<String>(&value) {
-        let mut props = exact_kernel::PropList::new();
+        let mut props = exact_kernel_style::PropList::new();
         props.set(PropId::Min, text.into());
-        return Ok(exact_kernel::Range::of(&props).min.to_string());
+        return Ok(exact_kernel_style::Range::of(&props).min.to_string());
     }
     crate::expr::Helper::Number.require(plan);
     Ok(format!("($num(String({value}))??0)"))

@@ -8,7 +8,7 @@ use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::{
     Engine, Measurement, Metrics, Platform, Reply, StyledPlatform, Verdict, DEFAULT_VIEWPORT,
 };
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_scene::{flag, walk, Facts, Producer, Snapshot};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -59,7 +59,7 @@ fn expected(name: &str, app: &str, entry: &str, site: &Path) -> Value {
         HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(MonoPlatform),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
         false,
     )

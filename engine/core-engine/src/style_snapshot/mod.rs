@@ -487,6 +487,12 @@ impl Scope for DevScope<'_> {
     }
 }
 
+/// Snapshot node id (matches the wire view id within [`DevStyleSnapshot`]).
+pub type SsrViewId = ViewId;
+
+/// Borrowed read-only node handle inside a [`DevStyleSnapshot`].
+pub type SsrNode<'a> = exact_kernel::NodeRef<'a>;
+
 /// Read-only development & SSR inspection snapshot over a live [`CoreEngine`] session or static [`Plan`].
 pub struct DevStyleSnapshot {
     plan: Arc<Plan>,
@@ -535,6 +541,30 @@ impl DevStyleSnapshot {
     /// Whether the viewport preference is dark mode.
     pub fn viewport_dark(&self) -> bool {
         self.viewport_dark
+    }
+
+    /// Root view ids of this snapshot in document order.
+    pub fn roots(&self) -> Vec<SsrViewId> {
+        self.kernel.roots()
+    }
+
+    /// Borrow a snapshot node by its [`SsrViewId`].
+    pub fn view_node(&self, view: SsrViewId) -> Option<SsrNode<'_>> {
+        self.kernel.node(view)
+    }
+
+    /// Chosen option of a `<select>` node, if any.
+    pub fn select_chosen(&self, view: SsrViewId) -> Option<exact_kernel::Choice> {
+        self.kernel.select_chosen(view)
+    }
+
+    /// Snapshot `SsrViewId`s whose `testId` equals `test_id`.
+    pub fn find_views_by_test_id(&self, test_id: &str) -> Vec<SsrViewId> {
+        self.kernel
+            .find_by_test_id(test_id)
+            .into_iter()
+            .filter_map(|k| self.kernel.node_by_key(k).map(|n| n.id))
+            .collect()
     }
 
     /// Underlying `exact_kernel::Kernel` for snapshot geometry/SVG inspection.
