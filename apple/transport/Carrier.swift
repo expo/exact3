@@ -1,4 +1,5 @@
 import CoreFoundation
+import CryptoKit
 import Dispatch
 import Foundation
 
@@ -130,12 +131,13 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       }
     }
     /// Fire pre-URL, guard-safe requests directly from baked `launch.exls` bytes (`LLP 1240.002` D3).
-    public func preload(exlsURL: URL?) {
+    /// When `planURL` is supplied, verifies the 8-byte SHA-256 plan digest prefix fail-closed.
+    public func preload(exlsURL: URL?, planURL: URL? = nil) {
       guard let exlsURL else { return }
       wire.async { [self] in
-        guard !closed, let client, let data = try? Data(contentsOf: exlsURL),
-          let rows = Self.decodeExls(data)
-        else { return }
+        guard !closed, let client, let data = try? Data(contentsOf: exlsURL) else { return }
+        let planBytes = planURL.flatMap { try? Data(contentsOf: $0) }
+        guard let rows = Self.decodeExls(data, planData: planBytes) else { return }
         for (method, address, hdrs, reqBody) in rows {
           startPreload(
             client: client, method: method, address: address, hdrs: hdrs, reqBody: reqBody)
@@ -219,13 +221,19 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         }
       }
     }
-    private static func decodeExls(_ data: Data) -> [(String, String, [(String, String)], Data)]? {
+    private static func decodeExls(
+      _ data: Data, planData: Data? = nil
+    ) -> [(String, String, [(String, String)], Data)]? {
       guard data.count >= 17, data.count <= 65_536,
         data[0] == 0x45, data[1] == 0x58, data[2] == 0x4C, data[3] == 0x53
       else { return nil }
       let ver = UInt16(data[4]) | (UInt16(data[5]) << 8)
       let flags = UInt16(data[6]) | (UInt16(data[7]) << 8)
       guard ver == 1, (flags & ~3) == 0 else { return nil }
+      if let planData {
+        let digest = Array(SHA256.hash(data: planData).prefix(8))
+        guard Array(data[8..<16]) == digest else { return nil }
+      }
       let count = Int(data[16])
       guard count <= 8 else { return nil }
       var pos = 17
@@ -265,6 +273,26 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         rows.append((method, url, hdrs, body))
       }
       return pos == data.count ? rows : nil
+    }
+  #endif
+  #if !CARRIER_CHECK
+    public func openKept(location: String, kept: Data) -> Bool {
+      guard !closed, let engine else { return false }
+      let bytes = Array(location.utf8)
+      return bytes.withUnsafeBufferPointer { u in
+        kept.withUnsafeBytes { k in
+          exact_carrier_open_kept(
+            engine, u.baseAddress, u.count, k.bindMemory(to: UInt8.self).baseAddress, k.count)
+        }
+      }
+    }
+    public func takeKept() -> Data? {
+      guard !closed, let engine else { return nil }
+      var count = 0
+      guard let raw = exact_carrier_take_kept(engine, &count), count > 0 else { return nil }
+      let data = Data(bytes: raw, count: count)
+      exact_carrier_free_bytes(UnsafeMutablePointer(mutating: raw), count)
+      return data
     }
   #endif
   public func pump() {

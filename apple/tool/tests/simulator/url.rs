@@ -506,6 +506,9 @@ void *exact_carrier_failure(const char *m, uint32_t k) { (void)m; (void)k; retur
 const uint8_t *exact_carrier_deliver(void *s, const void *req, void *rep, size_t *n) { (void)s; (void)req; free(rep); *n = 8; return (const uint8_t *)"Accepted"; }
 const uint8_t *exact_carrier_request_debug(const void *r, size_t *n) { (void)r; *n = 2; return (const uint8_t *)strdup("{}"); }
 void exact_carrier_debug_free(uint8_t *b, size_t n) { (void)n; free(b); }
+bool exact_carrier_open_kept(void *s, const uint8_t *u, size_t ul, const uint8_t *k, size_t kl) { (void)k; (void)kl; return exact_session_open(s, u, ul); }
+const uint8_t *exact_carrier_take_kept(void *s, size_t *n) { (void)s; *n = 0; return NULL; }
+void exact_carrier_free_bytes(uint8_t *b, size_t n) { (void)n; free(b); }
 "#;
 
     let harness_swift = r#"import UIKit
@@ -518,6 +521,9 @@ func observeLaunchTransport(_ owner: TransportOwner) {}
 func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {}
 final class ScreenController {
     let count = 1
+    var isPrimaryScene = true
+    var rootedLaunch = false
+    var sessions: [SessionView] = []
     var launchTransports: [TransportOwner] = []
     func shouldAttachTransport() -> Bool { false }
 }

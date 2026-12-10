@@ -33,7 +33,12 @@ fn archive_with(
     let header = if let Some(prefix) = selected {
         let out_header = out.join("Carrier.h");
         let contents = fs::read_to_string(header).map_err(|e| e.to_string())?;
-        let declarations = format!("void {prefix}carrier_poll(void *, void *, void (*)(void *, void *), void (*)(void *, uint64_t));\nconst uint8_t *{prefix}carrier_deliver(void *, const void *, void *, size_t *);\n");
+        let declarations = format!(
+            "void {prefix}carrier_poll(void *, void *, void (*)(void *, void *), void (*)(void *, uint64_t));\n\
+             const uint8_t *{prefix}carrier_deliver(void *, const void *, void *, size_t *);\n\
+             bool {prefix}carrier_open_kept(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
+             const uint8_t *{prefix}carrier_take_kept(void *, size_t *);\n"
+        );
         fs::write(&out_header, contents + &declarations).map_err(|e| e.to_string())?;
         out_header
     } else {
@@ -72,7 +77,16 @@ fn archive_with(
     }
     if let Some(prefix) = selected {
         let aliases = out.join("CarrierSelection.swift");
-        fs::write(&aliases, format!("let exact_carrier_poll = {prefix}carrier_poll\nlet exact_carrier_deliver = {prefix}carrier_deliver\n")).map_err(|e| e.to_string())?;
+        fs::write(
+            &aliases,
+            format!(
+                "let exact_carrier_poll = {prefix}carrier_poll\n\
+                 let exact_carrier_deliver = {prefix}carrier_deliver\n\
+                 let exact_carrier_open_kept = {prefix}carrier_open_kept\n\
+                 let exact_carrier_take_kept = {prefix}carrier_take_kept\n"
+            ),
+        )
+        .map_err(|e| e.to_string())?;
         args.push(aliases.display().to_string());
     }
     args.extend([

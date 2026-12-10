@@ -541,6 +541,55 @@ macro_rules! host_entries {
             *len = bytes.len();
             bytes.as_ptr()
         }
+
+        #[export_name = concat!($prefix, "carrier_open_kept")]
+        unsafe extern "C" fn carrier_open_kept(
+            raw: *mut c_void,
+            url: *const u8,
+            url_len: usize,
+            kept: *const u8,
+            kept_len: usize,
+        ) -> bool {
+            let s = &mut *raw.cast::<Session<$e>>();
+            let Ok(original) = std::str::from_utf8(if url.is_null() || url_len == 0 {
+                b"/"
+            } else {
+                slice::from_raw_parts(url, url_len)
+            }) else {
+                return false;
+            };
+            let kept_slice = if kept.is_null() || kept_len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(kept, kept_len)
+            };
+            let settle = s.settler();
+            let stripped = original
+                .strip_prefix("exact3://")
+                .or_else(|| original.strip_prefix("exact://"))
+                .unwrap_or(original);
+            let result = s.engine().and_then(|e| {
+                e.open_kept(stripped, kept_slice)
+                    .map_err(|err| format!("unknown location {original}: {err:?}; open exact3:///"))?;
+                settle(e);
+                Ok(())
+            });
+            s.record(result)
+        }
+
+        #[export_name = concat!($prefix, "carrier_take_kept")]
+        unsafe extern "C" fn carrier_take_kept(raw: *mut c_void, len: *mut usize) -> *const u8 {
+            let s = &mut *raw.cast::<Session<$e>>();
+            let Some(bytes) = s.engine().ok().and_then(|e| e.take_kept()) else {
+                *len = 0;
+                return ptr::null();
+            };
+            let mut boxed = bytes.into_boxed_slice();
+            *len = boxed.len();
+            let ptr = boxed.as_mut_ptr();
+            std::mem::forget(boxed);
+            ptr
+        }
     }
 }
 
