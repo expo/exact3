@@ -139,6 +139,35 @@ pub fn build_unmeasured(options: &Build) -> Envelope {
     build_recorded_with_measure(options, None, Measure::RawOnly)
 }
 
+/// Build inside an explicit [`contract::CompileSession`] so `exact dev` reuses Layer 1
+/// parsed-file, design, and static-data caches across rebuilds (`LLP 1239.003` D2/D3).
+pub fn build_in_session(
+    options: &Build,
+    session: &mut contract::CompileSession,
+    measure: Measure,
+) -> Envelope {
+    let mut census = census::Census::default();
+    let app = match options.app.canonicalize() {
+        Ok(app) => app,
+        Err(_) => return build_recorded_with_measure(options, None, measure),
+    };
+    let entry = app.join("app.contract");
+    census.development = options.development;
+    let compiled = match session.compile_path_mapped_with_omissions(&entry, options.development) {
+        Ok(pair) => Some(pair),
+        Err(_) => None,
+    };
+    build_for_checked(
+        options,
+        None,
+        ColdEntries::Automatic,
+        drawing::Transport::Worker,
+        measure,
+        &mut census,
+        compiled.as_ref(),
+    )
+}
+
 /// Build a recorded publication with explicit measurement policy (`LLP 1239.001` D1).
 pub fn build_recorded_with_measure(
     options: &Build,
@@ -210,6 +239,26 @@ fn build_for(
     measure: Measure,
     census: &mut census::Census,
 ) -> Envelope {
+    build_for_checked(
+        options,
+        recording,
+        cold_entries,
+        drawing_transport,
+        measure,
+        census,
+        None,
+    )
+}
+
+fn build_for_checked(
+    options: &Build,
+    recording: Option<&build_record::Recording<'_>>,
+    cold_entries: ColdEntries,
+    drawing_transport: drawing::Transport,
+    measure: Measure,
+    census: &mut census::Census,
+    checked: Option<&Compiled>,
+) -> Envelope {
     let start = Instant::now();
     let prepared = prepare_for(
         options,
@@ -217,7 +266,7 @@ fn build_for(
         recording,
         cold_entries,
         drawing_transport,
-        None,
+        checked,
     );
     let (outcome, hash, wasm) = match prepared {
         Ok(mut prepared) => {

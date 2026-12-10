@@ -406,13 +406,68 @@ fn design_path_from(root: &Path, manifest: Option<&serde_json::Value>) -> Option
 struct DesignOverlay {
     text: Option<(PathBuf, String)>,
     verification_entry: Option<PathBuf>,
+    cache: Option<crate::cache::SessionCache>,
 }
 
 std::thread_local! {
-    /// The staged design and compile context for the current edit.
+    /// The staged design, compile context, and active session cache for the current edit.
     static DESIGN_TEXT: std::cell::RefCell<DesignOverlay> = const {
-        std::cell::RefCell::new(DesignOverlay { text: None, verification_entry: None })
+        std::cell::RefCell::new(DesignOverlay {
+            text: None,
+            verification_entry: None,
+            cache: None,
+        })
     };
+}
+
+/// Temporarily bind `cache` onto the current compile invocation and return it afterward.
+pub(crate) fn with_session_cache<R>(
+    cache: crate::cache::SessionCache,
+    run: impl FnOnce() -> R,
+) -> (R, crate::cache::SessionCache) {
+    struct Restore(Option<crate::cache::SessionCache>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DESIGN_TEXT.with(|o| o.borrow_mut().cache = self.0.take());
+        }
+    }
+    let prev = DESIGN_TEXT.with(|o| o.borrow_mut().cache.replace(cache));
+    let mut restore = Restore(prev);
+    let result = run();
+    let returned = DESIGN_TEXT
+        .with(|o| o.borrow_mut().cache.take())
+        .unwrap_or_default();
+    let prev_back = restore.0.take();
+    DESIGN_TEXT.with(|o| o.borrow_mut().cache = prev_back);
+    std::mem::forget(restore);
+    (result, returned)
+}
+
+pub(crate) fn try_parse_cached(
+    path: &Path,
+    src: &str,
+    source_id: u32,
+) -> Option<Result<(File, Arc<contract_syntax::scope::FileRefSummary>), contract_syntax::Partial>> {
+    DESIGN_TEXT.with(|o| {
+        let mut guard = o.borrow_mut();
+        let cache = guard.cache.as_mut()?;
+        Some(cache.parse_unit(&path.to_path_buf(), src, source_id))
+    })
+}
+
+pub(crate) fn intern_cached_data_bytes(
+    canonical_path: &Path,
+    bytes: Vec<u8>,
+) -> Result<Arc<str>, std::string::FromUtf8Error> {
+    let cached = DESIGN_TEXT.with(|o| {
+        let mut guard = o.borrow_mut();
+        let cache = guard.cache.as_mut()?;
+        Some(cache.intern_data_bytes(&canonical_path.to_path_buf(), bytes.clone()))
+    });
+    match cached {
+        Some(res) => res,
+        None => String::from_utf8(bytes).map(Arc::from),
+    }
 }
 
 pub(super) fn with_verification_edit<R>(app: &Path, run: impl FnOnce() -> R) -> R {
@@ -730,6 +785,7 @@ pub(crate) fn graph_base(path: &Path, src: &str, app_root: &Path) -> GraphBase {
 /// One loaded file and, for each of its `use` lines, the file it names.
 struct Unit {
     file: File,
+    summary: Option<Arc<contract_syntax::scope::FileRefSummary>>,
     targets: Vec<usize>,
     /// What its components' `members` lines loaded (LLP 1091.002).
     parts: Vec<members::Part>,
@@ -839,6 +895,7 @@ impl<'a> Loader<'a> {
             while self.units.len() < self.sources.paths.len() {
                 self.units.push(Unit {
                     file: File::default(),
+                    summary: None,
                     targets: Vec::new(),
                     parts: Vec::new(),
                 });
@@ -860,22 +917,40 @@ impl Loader<'_> {
         // Every syntax refusal in this file, not only its first; what parsed
         // is still loaded and checked, unless the file's declarations
         // cannot be told apart.
-        let mut file = match contract_syntax::parse_source_partial_raw(src, source_id) {
-            Ok(file) => file,
-            Err(partial) => {
+        let cached_parse = try_parse_cached(path, src, source_id);
+        let (mut file, cached_summary) = match cached_parse {
+            Some(Ok((file, summary))) => (file, Some(summary)),
+            Some(Err(partial)) => {
                 let sources = &self.sources;
                 let errors = partial.errors.into_iter();
                 (self.refused.errors).extend(errors.map(|e| sources.resolve(e.into())));
                 let hidden = partial.hidden.into_iter();
                 self.refused.hidden.extend(hidden.map(|h| (source_id, h)));
                 match partial.file {
-                    Some(file) => *file,
+                    Some(file) => (*file, None),
                     None => {
                         self.refused.whole = true;
                         return Err(Vec::new());
                     }
                 }
             }
+            None => match contract_syntax::parse_source_partial_raw(src, source_id) {
+                Ok(file) => (file, None),
+                Err(partial) => {
+                    let sources = &self.sources;
+                    let errors = partial.errors.into_iter();
+                    (self.refused.errors).extend(errors.map(|e| sources.resolve(e.into())));
+                    let hidden = partial.hidden.into_iter();
+                    self.refused.hidden.extend(hidden.map(|h| (source_id, h)));
+                    match partial.file {
+                        Some(file) => (*file, None),
+                        None => {
+                            self.refused.whole = true;
+                            return Err(Vec::new());
+                        }
+                    }
+                }
+            },
         };
         // Each component's identity, its file relative to its root and its
         // name (LLP 1121 D15): what its params are named by.
@@ -924,6 +999,7 @@ impl Loader<'_> {
         }
         self.units.push(Unit {
             file,
+            summary: cached_summary,
             targets: Vec::new(),
             parts: Vec::new(),
         });
@@ -1242,13 +1318,28 @@ impl Loader<'_> {
     /// `{name}__{file stem}`, numbered until unique. One file's two
     /// declarations of a name keep it, so the passes that refuse that refuse it.
     fn unique_names(&self) -> Vec<HashMap<(Kind, String), String>> {
-        let summaries: Vec<contract_syntax::scope::FileRefSummary> = self
+        // Note: `self.vars()` may rewrite `var(...)` in place before `unique_names()`, so
+        // use the cached raw summary when no var/motion rewrites occurred, otherwise compute
+        // directly from `&unit.file` (single read-only pass, zero File clones).
+        let use_cached = self.vars.is_none() && self.motion.is_empty();
+        let summaries: Vec<std::borrow::Cow<'_, contract_syntax::scope::FileRefSummary>> = self
             .units
             .iter()
-            .map(|unit| contract_syntax::scope::summary(&unit.file))
+            .map(|unit| {
+                if use_cached {
+                    if let Some(s) = &unit.summary {
+                        return std::borrow::Cow::Borrowed(s.as_ref());
+                    }
+                }
+                std::borrow::Cow::Owned(contract_syntax::scope::summary(&unit.file))
+            })
+            .collect();
+        let owned_summaries: Vec<contract_syntax::scope::FileRefSummary> = summaries
+            .iter()
+            .map(|s| s.as_ref().clone())
             .collect();
         let mut taken: HashSet<(Kind, String)> = self
-            .data_sources_from(&summaries)
+            .data_sources_from(&owned_summaries)
             .into_iter()
             .map(|name| (Kind::Call, name))
             .collect();
@@ -1256,7 +1347,7 @@ impl Loader<'_> {
         // these names is renamed, or the binding's calls would reach it. A
         // members block's are its listing file's (LLP 1091.002 D4).
         let listed = self.listed_by();
-        let (bound, in_blocks) = self.bindings_by_file_from(&summaries);
+        let (bound, in_blocks) = self.bindings_by_file_from(&owned_summaries);
         // Collision checks need only the files that bind this spelling.
         let by_name = |files: &[&HashSet<String>]| {
             let mut by: HashMap<String, Vec<usize>> = HashMap::new();
@@ -1268,7 +1359,7 @@ impl Loader<'_> {
             by
         };
         let (bound_by, in_blocks_by) = (by_name(&bound), by_name(&in_blocks));
-        let called: Vec<&HashSet<String>> = summaries.iter().map(|s| &s.called).collect();
+        let called: Vec<&HashSet<String>> = owned_summaries.iter().map(|s| &s.called).collect();
         self.units
             .iter()
             .enumerate()

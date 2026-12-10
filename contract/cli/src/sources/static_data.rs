@@ -11,7 +11,6 @@ use crate::workspace_policy::{read_static_data_bytes, StaticDataReadError};
 use crate::CompileError;
 use contract_syntax::ast::vnext::{LoadedDataFile, StaticDataFormat};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// Refuse `data ... from "..."` declarations when compiling raw source text without a file path.
 pub(crate) fn check_text_data_decls(file: &contract_syntax::File) -> Result<(), CompileError> {
@@ -217,7 +216,7 @@ impl Loader<'_> {
                 ),
             })?;
 
-        let text = String::from_utf8(bytes).map_err(|e| {
+        let arc = super::intern_cached_data_bytes(&key, bytes).map_err(|e| {
             name_error(
                 "data-invalid-utf8",
                 format!("`data {name} from \"{spec}\"` is not valid UTF-8: {e}"),
@@ -229,7 +228,6 @@ impl Loader<'_> {
             .filter(|p| crate::map::public_path(p))
             .unwrap_or_else(|| spec.to_owned());
 
-        let arc: Arc<str> = Arc::from(text);
         let digest = super::load::digest(&arc);
         if !self.sources.paths.iter().any(|p| p == &key) {
             self.sources.paths.push(key.clone());

@@ -10,6 +10,10 @@
 //! compiler is, for one frame, a host.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+mod cache;
+pub use cache::CacheStats;
+mod session;
+pub use session::CompileSession;
 mod build_advice;
 mod collection;
 pub use build_advice::{

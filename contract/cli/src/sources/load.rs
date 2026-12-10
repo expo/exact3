@@ -129,6 +129,7 @@ impl Loader<'_> {
             }
             self.units.push(Unit {
                 file,
+                summary: None,
                 targets: Vec::new(),
                 parts: Vec::new(),
             });
