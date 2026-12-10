@@ -467,3 +467,23 @@ fn a_pending_curve_taken_over_or_cancelled_leaves_the_node_at_rest() {
     }
     assert_eq!(format!("{cancelled:?}"), format!("{direct:?}"));
 }
+
+/// A pending zero-duration curve that finishes during `advance` before its
+/// first frame is presented clears `self.pending` so the node is at rest at
+/// once.
+#[test]
+fn a_pending_curve_that_finishes_in_advance_clears_pending() {
+    let mut e = Engine::new();
+    e.set_start_on_frame(true, 0.0).unwrap();
+    let mut t = Transition::new(TransitionProperty::All, 0.1, linear());
+    t.delay = -0.2;
+    e.set_transitions(NODE, Transitions(vec![t])).unwrap();
+    observe(&mut e, 0.0);
+    observe(&mut e, 1.0);
+    e.advance(0.01).unwrap();
+    e.set_transitions(NODE, Transitions(Vec::new())).unwrap();
+    assert!(
+        e.at_rest(NODE),
+        "a curve that finished in advance must not leave a stale pending key"
+    );
+}

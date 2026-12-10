@@ -155,6 +155,7 @@ struct Parser<'src> {
     tokens: Vec<Token>,
     pos: usize,
     names: NameSpans,
+    margin_ranges: Vec<(Span, Span, Span)>,
     /// Expression IDs index this file's ranges, including its interpolations.
     expression_ranges: Vec<(Span, Span)>,
     /// Expressions (and prefix operators) open around the current token.
@@ -1240,10 +1241,15 @@ impl Parser<'_> {
                     (name, aspan)
                 };
                 let start = self.pos;
+                let value_start = self.peek().span;
                 let value = self.attr_value().map_err(|error| {
                     self.view_write_error(error, element, start, attrs.is_empty())
                 })?;
                 let value = self.apply_physical_unit(value)?;
+                if matches!(raw_name.as_str(), "margin" | "margin-top" | "margin-bottom") {
+                    self.margin_ranges
+                        .push((aspan, value_start, self.tokens[self.pos - 1].span));
+                }
                 self.unquoted_unit(&raw_name, &value)?;
                 let name = if raw_name == "style"
                     && !matches!(value, Expr::Str(..) | Expr::Template(..))

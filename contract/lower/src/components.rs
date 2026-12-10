@@ -1109,9 +1109,9 @@ impl<'a> Lowerer<'a> {
     pub(crate) fn lower_component_bodies(&mut self) -> Result<(), LowerError> {
         let mut root = Mappings::new(self.root);
         self.swap_mappings(&mut root);
-        let flags = (self.popover_child, self.button_context);
+        let flags = (self.menu_parent, self.button_context);
         let lowered = self.lower_bodies();
-        (self.popover_child, self.button_context) = flags;
+        (self.menu_parent, self.button_context) = flags;
         self.components.active_def = None;
         self.swap_mappings(&mut root);
         lowered
@@ -1151,7 +1151,12 @@ impl<'a> Lowerer<'a> {
                 self.derives[di] = id;
             }
             self.components.active_def = Some(def.id);
-            (self.popover_child, self.button_context) = (def.context.popover_child, None);
+            (self.menu_parent, self.button_context) = (
+                def.context
+                    .popover_child
+                    .then_some(crate::menu_rows::Parent::Popover),
+                None,
+            );
             // Compile local state initializers (evaluated in the def's frame upon instance creation).
             for (si, s) in c.states.iter().enumerate() {
                 let code = self.expr_code(&s.expr, &scope, 0)?;

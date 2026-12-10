@@ -1,4 +1,5 @@
-//! `lower-menu-row-popover`, a note: a row of a menu (`role="menu"`) whose `popovertarget`
+//! Menu row positions and the `lower-menu-row-popover` note.
+//! The note describes a row of a menu (`role="menu"`) whose `popovertarget`
 //! names a popover that is no menu. exact3's menu rule opens it as if by the menu's own
 //! invoker, so the menu closing as its row is chosen doesn't take it along: the note says
 //! where it opens, and blames nothing. Only rows the source settles: literal ids, roles,
@@ -23,6 +24,42 @@ fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
     {
         Some(Expr::Str(s, _)) => Some(s.as_str()),
         _ => None,
+    }
+}
+
+/// A popover and its immediate sections can each supply native menu rows (LLP 1021 D3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Parent {
+    Popover,
+    Section,
+}
+
+impl Parent {
+    /// Menu container state for this element's children, and the button context
+    /// restriction (if any) inherited by its children.
+    pub(crate) fn step(
+        parent: Option<Self>,
+        tag: &str,
+        control: Option<&str>,
+        button: bool,
+        attrs: &[Attr],
+    ) -> (Option<Self>, Option<&'static str>) {
+        let next = if has(attrs, "popover") {
+            Some(Self::Popover)
+        } else if parent == Some(Self::Popover)
+            && !button
+            && literal(attrs, "role") == Some("group")
+        {
+            Some(Self::Section)
+        } else {
+            None
+        };
+        // A nested popover or section supplies its own rows; it is no row of its parent's.
+        let menu_row = parent.is_some() && next.is_none();
+        (
+            next,
+            crate::controls::button_context(tag, control, menu_row),
+        )
     }
 }
 

@@ -749,7 +749,9 @@ fn opportunities(text: &str, words: &[usize]) -> Vec<usize> {
             } else if latin1(previous) && latin1(ch) && !(previous == '-' && !ch.is_ascii()) {
                 chrome::breaks(previous, ch)
             } else {
-                listed || east_asian_break(text, at, ch)
+                numeric_break(text, at, ch).unwrap_or_else(|| {
+                    (listed && !word_initial_hyphen(text, at, ch)) || east_asian_break(text, at, ch)
+                })
             };
             if open {
                 result.push(at);
@@ -814,6 +816,91 @@ fn east_asian_break(text: &str, at: usize, ch: char) -> bool {
             && last(previous)
             && wide(ch)
             && base_before(text, start).is_some_and(|(_, c)| wide(c))))
+}
+
+/// Where Chrome keeps a hyphen that starts a word on the letter after it,
+/// which `unicode-linebreak`'s Unicode 15.0 table breaks: `-Привет`, `x –word`
+/// (Unicode 16.0 UAX #14 LB20a). The hyphen is `-` or one of class HH, and
+/// nothing, a space, tab, line break, zero-width space or no-break glue comes
+/// before it.
+fn word_initial_hyphen(text: &str, at: usize, ch: char) -> bool {
+    use BreakClass::*;
+    // Rule out by `ch` alone first, as `east_asian_break` does.
+    if !matches!(
+        break_property(ch as u32),
+        Alphabetic | HebrewLetter | Ambiguous | ComplexContext | Surrogate | Unknown
+    ) {
+        return false;
+    }
+    let Some((start, hyphen)) = base_before(text, at) else {
+        return false;
+    };
+    // `-` and Unicode 16.0's unambiguous hyphens (class HH).
+    let hyphen = matches!(
+        hyphen,
+        '-' | '\u{58a}'
+            | '\u{5be}'
+            | '\u{1400}'
+            | '\u{2010}'
+            | '\u{2012}'
+            | '\u{2013}'
+            | '\u{2e17}'
+            | '\u{2e40}'
+            | '\u{2e5d}'
+            | '\u{10ead}'
+    );
+    hyphen
+        && base_before(text, start).is_none_or(|(_, c)| {
+            c == '\t'
+                || matches!(
+                    break_property(c as u32),
+                    Mandatory
+                        | CarriageReturn
+                        | LineFeed
+                        | NextLine
+                        | Space
+                        | ZeroWidthSpace
+                        | NonBreakingGlue
+                )
+        })
+}
+
+/// Chrome's answer beside a currency or percent sign where
+/// `unicode-linebreak`'s Unicode 15.0 pairs differ from Unicode 15.1 LB25,
+/// which keeps a prefix or postfix only with a number: a break after a
+/// closing bracket no number comes before (`（税込）|￥`), and after a prefix
+/// or postfix before an opening bracket no number follows (`€|(a)`); none
+/// after a number's separator (`1,/％`). `None` defers.
+fn numeric_break(text: &str, at: usize, ch: char) -> Option<bool> {
+    use BreakClass::*;
+    let class = |c: char| break_property(c as u32);
+    // Rule out by `ch` alone first, as `east_asian_break` does.
+    let right = class(ch);
+    if !matches!(right, Prefix | Postfix | OpenPunctuation) {
+        return None;
+    }
+    let (start, previous) = base_before(text, at)?;
+    let left = class(previous);
+    // `NU (NU | SY | IS)*` ends at `end`, marks standing for their base.
+    let number_before = |end: usize| {
+        text[..end]
+            .chars()
+            .rev()
+            .filter(|&c| class(c) != CombiningMark)
+            .take_while(|&c| matches!(class(c), Numeric | Symbol | InfixSeparator))
+            .any(|c| class(c) == Numeric)
+    };
+    match (left, right) {
+        (Prefix | Postfix, OpenPunctuation) => Some(
+            !text[at + ch.len_utf8()..]
+                .chars()
+                .find(|&c| class(c) != CombiningMark)
+                .is_some_and(|c| class(c) == Numeric),
+        ),
+        (ClosePunctuation | CloseParenthesis, Prefix | Postfix) => Some(!number_before(start)),
+        (Symbol | InfixSeparator, Prefix | Postfix) if number_before(at) => Some(false),
+        _ => None,
+    }
 }
 
 /// The character ending before `end`, where it starts, with a combining mark

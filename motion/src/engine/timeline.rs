@@ -221,12 +221,20 @@ impl Engine {
                 }),
             // Unclamped, as a drag's: the rubber band past either end moves
             // the consumer on, and its fill decides outside the range. A
-            // zero-length range has no progress, an inactive timeline's.
+            // zero-length or inverted range has no positive duration: short
+            // of its start the animation is before its interval, and from
+            // the start on after it, as Chrome 158 shows it.
             NamedTimeline::Scroll { scroller, x } => {
                 let at = (self.timelines.scrolls.iter())
                     .find(|s| s.0 == scroller)
                     .map_or(0.0, |s| s.1[usize::from(!x)]);
-                Some(if a == b { f64::NAN } else { (at - a) / (b - a) })
+                Some(if b > a {
+                    (at - a) / (b - a)
+                } else if at < a {
+                    -1.0
+                } else {
+                    1.0
+                })
             }
             NamedTimeline::Inactive => Some(f64::NAN),
             NamedTimeline::Missing => None,

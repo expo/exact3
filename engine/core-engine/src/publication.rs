@@ -870,7 +870,18 @@ impl<const SELECT: u32> Sites<SELECT> {
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
             });
-        let flags = kind.flags() | if rtl { exact_scene::flag::LAYOUTRTL } else { 0 };
+        let multiline = kind == Kind::Field
+            && row
+                .properties
+                .string(StringProperty::SemanticTag)
+                .is_some_and(|tag| tag == "textarea");
+        let flags = kind.flags()
+            | if rtl { exact_scene::flag::LAYOUTRTL } else { 0 }
+            | if multiline {
+                exact_scene::flag::FIELDMULTILINE
+            } else {
+                0
+            };
         #[cfg(exact_native)]
         let flags = crate::submit::native_flags(self, site, &row.properties, flags);
         #[cfg(exact_native)]

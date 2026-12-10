@@ -412,3 +412,97 @@ component NotFound
     mirror.apply(&flat_delta);
     assert_eq!(grid_text(&mirror), "continuous:1x1");
 }
+
+#[test]
+fn textarea_projects_field_multiline_flag_over_android_wire_and_refuses_seed_1245_s2() {
+    const WIRE_FIELD_MULTILINE: u32 = 1 << 19;
+    let src = r##"
+component App
+  state title = "Note"
+  state body = "Line 1\nLine 2"
+  action onTitle(v: string)
+    title = v
+  action onBody(v: string)
+    body = v
+  view
+    column width="100%" height="100%"
+      input value=title input=onTitle placeholder="Title" aria-label="Title" testId="title-input"
+      textarea value=body input=onBody placeholder="Write here" aria-label="Body" testId="body-textarea"
+"##;
+    let plan = contract::compile(src)
+        .expect("compile textarea app")
+        .encode();
+    let viewport = Viewport {
+        width: 393.0,
+        height: 851.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    let initial = session.take_delta().expect("initial delta").to_vec();
+    mirror.apply(&initial);
+
+    let title_id = mirror.by_test_id("title-input").expect("title input");
+    let body_id = mirror.by_test_id("body-textarea").expect("body textarea");
+
+    let check = |m: &Mirror| -> Result<(), String> {
+        let single = &m.nodes[&title_id];
+        let multi = &m.nodes[&body_id];
+        if single.flags & WIRE_FIELD_MULTILINE != 0 {
+            return Err("single-line input erroneously set WIRE_FIELD_MULTILINE".into());
+        }
+        if multi.flags & WIRE_FIELD_MULTILINE == 0 {
+            return Err("textarea missing WIRE_FIELD_MULTILINE on Android wire".into());
+        }
+        if multi.flags & (WIRE_AX_SELECTED | WIRE_AX_CHECKED | WIRE_AX_PRESSED | WIRE_AX_EXPANDED)
+            != 0
+        {
+            return Err("WIRE_FIELD_MULTILINE collided with ARIA state bits 20..24".into());
+        }
+        Ok(())
+    };
+    check(&mirror).unwrap();
+    assert_eq!(mirror.nodes[&body_id].text, "Line 1\nLine 2");
+
+    // Multiline text edit with newlines round-trips over Android hybrid session.
+    let gen = mirror.nodes[&body_id].generation;
+    assert!(session.text(mirror.revision, body_id, gen, "a\nb\nc".into(), 10));
+    let delta = session.take_delta().expect("multiline edit delta").to_vec();
+    mirror.apply(&delta);
+    assert_eq!(mirror.nodes[&body_id].text, "a\nb\nc");
+    check(&mirror).unwrap();
+
+    // W1 negative control: stripping WIRE_FIELD_MULTILINE fails the wire check.
+    let mut seeded = mirror.clone();
+    seeded.nodes.get_mut(&body_id).unwrap().flags &= !WIRE_FIELD_MULTILINE;
+    let err = check(&seeded).unwrap_err();
+    assert!(err.contains("WIRE_FIELD_MULTILINE"), "{err}");
+
+    // Verify Kotlin Scene.kt + ExactFieldHost.kt source contracts for multiline EditText.
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let scene_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt")).unwrap();
+    let host_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactFieldHost.kt"))
+            .unwrap();
+    assert!(
+        scene_kt.contains("FLAG_FIELD_MULTILINE = 1 shl 19"),
+        "Scene.kt must define FLAG_FIELD_MULTILINE = 1 shl 19"
+    );
+    assert!(
+        scene_kt.contains("val isFieldMultiline: Boolean"),
+        "Scene.kt must expose SceneNode.isFieldMultiline"
+    );
+    for needle in [
+        "node.isFieldMultiline",
+        "InputType.TYPE_TEXT_FLAG_MULTI_LINE",
+        "Gravity.TOP or Gravity.START",
+        "edit.isSingleLine = !multiline",
+    ] {
+        assert!(
+            host_kt.contains(needle),
+            "ExactFieldHost.kt missing multiline contract `{needle}`"
+        );
+    }
+}

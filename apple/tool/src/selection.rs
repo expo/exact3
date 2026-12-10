@@ -838,6 +838,27 @@ pub fn native(plan: &exact_plan::Plan, kind: &str) -> bool {
         })
 }
 
+/// Whether the plan contains any multiline `textarea` (`NodeType::TextInput` with
+/// `PropId::SemanticTag == "textarea"`, or dynamic `SemanticTag` on a `TextInput`).
+/// Selects `apple/swift/TextArea.swift` via `Links.swift` (`LLP 1245.000` S2, `P9`: 0 B in
+/// `apps/hello`, `apps/shop`, `apps/caltrain`, and single-line-only apps).
+pub fn textarea(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::BindingKind;
+    use exact_schema::{NodeType, PropId};
+    plan.nodes
+        .iter()
+        .filter(|node| node.node_type == NodeType::TextInput as u8)
+        .any(|node| {
+            node.bindings.iter().any(|id| {
+                let binding = plan.binding(id);
+                binding.kind == BindingKind::Prop
+                    && PropId::from_wire(binding.id) == Some(PropId::SemanticTag)
+                    && literal_string(plan, binding.expr)
+                        .is_none_or(|value| value.eq_ignore_ascii_case("textarea"))
+            })
+        })
+}
+
 /// A field with a value and only an input handler already uses the ordinary editor.
 pub(crate) fn field_policy(plan: &exact_plan::Plan) -> bool {
     use exact_plan::{BindingKind, EventKind};

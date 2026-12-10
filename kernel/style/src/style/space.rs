@@ -155,13 +155,11 @@ fn axis_only(text: &str) -> Option<[f32; 3]> {
     }
 }
 
-/// `translate`'s x and y: each a length in px (unitless zero allowed) or a
-/// percentage of the node's own border box, as `(lengths, percentages)` —
-/// an axis is one or the other, the other part zero. `none` is deliberately
-/// not zero: CSS gives the two different containing-block and stacking
-/// semantics. A third length is z, its own row (LLP 1077 D8); `calc()` is
-/// refused.
-pub fn translate(text: &str) -> Option<(Vec2, Vec2)> {
+/// `translate`'s x, y and z: x and y are each a length in px (unitless zero
+/// allowed) or a percentage of the node's own border box, and optional z is a
+/// length in px. `none` is deliberately not zero: CSS gives the two different
+/// containing-block and stacking semantics; `calc()` is refused.
+fn translate_parts(text: &str) -> Option<(Vec2, Vec2, f32)> {
     // CSS whitespace is TAB, LF, FF, CR and SPACE; ASCII VT is not included.
     let mut parts = text
         .split(['\t', '\n', '\u{c}', '\r', ' '])
@@ -172,24 +170,27 @@ pub fn translate(text: &str) -> Option<(Vec2, Vec2)> {
     };
     let (x, px) = axis(parts.next()?)?;
     let (y, py) = parts.next().map_or(Some((0.0, 0.0)), axis)?;
-    if parts
-        .next()
-        .is_some_and(|z| parse_pixel_length(z).is_none())
-        || parts.next().is_some()
-    {
+    let z = match parts.next() {
+        None => 0.0,
+        Some(token) => parse_pixel_length(token)?,
+    };
+    if parts.next().is_some() {
         return None;
     }
-    Some((Vec2 { x, y }, Vec2 { x: px, y: py }))
+    Some((Vec2 { x, y }, Vec2 { x: px, y: py }, z))
 }
 
-/// `translate`'s z: its third length, 0 when it has two or fewer.
+/// `translate`'s x and y as `(lengths, percentages)`.
+pub fn translate(text: &str) -> Option<(Vec2, Vec2)> {
+    let (px, pct, _) = translate_parts(text)?;
+    Some((px, pct))
+}
+
+/// `translate`'s z: its third length, 0 when it has two or fewer, validating
+/// x and y with the same reader as [`translate`].
 pub fn translate_z(text: &str) -> Option<f32> {
-    let words: Vec<&str> = text.split_ascii_whitespace().collect();
-    match words[..] {
-        [_] | [_, _] => Some(0.0),
-        [_, _, z] => parse_pixel_length(z),
-        _ => None,
-    }
+    let (_, _, z) = translate_parts(text)?;
+    Some(z)
 }
 
 /// `perspective`: `none` (0) or a nonnegative length in px.
@@ -335,5 +336,23 @@ mod tests {
         assert_eq!(perspective("none"), Some(0.0));
         assert_eq!(perspective("800px"), Some(800.0));
         assert_eq!(perspective("-1px"), None);
+    }
+
+    #[test]
+    fn translate_z_validates_x_and_y_like_translate() {
+        for bad in [
+            "bogus",
+            "bogus 10px",
+            "10px bogus 20px",
+            "10px 20px 10%",
+            "10px 20px 30px 40px",
+            "10px\u{b}20px",
+        ] {
+            assert_eq!(translate(bad), None, "translate({bad:?})");
+            assert_eq!(translate_z(bad), None, "translate_z({bad:?})");
+        }
+        assert_eq!(translate_z("50% 10px 20px"), Some(20.0));
+        assert_eq!(translate_z("0 0 0"), Some(0.0));
+        assert_eq!(translate_z("10px\t20px\n30px"), Some(30.0));
     }
 }

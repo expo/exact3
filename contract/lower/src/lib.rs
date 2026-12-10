@@ -236,6 +236,8 @@ pub(crate) fn prop_row(id: exact_kernel_style::PropId, expr: Code, written: bool
 pub(crate) struct Lowerer<'a> {
     authored_choices: Option<selection::Authored<'a>>,
     pub b: PlanBuilder,
+    window_margin_themes: std::cell::OnceCell<Vec<exact_kernel_style::style::theme::Table>>,
+    margin_values: &'a BTreeMap<Span, (Span, Box<str>)>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
     sites: Option<Sites>,
@@ -348,8 +350,8 @@ pub(crate) struct Lowerer<'a> {
     parent_horizontal_flex: Option<bool>,
     /// Where a native button may not be, from the nearest ancestor that says.
     pub(crate) button_context: Option<&'static str>,
-    /// Whether the element being lowered is a popover's direct child.
-    pub(crate) popover_child: bool,
+    /// Which menu container, if any, supplies the element being lowered as a row.
+    pub(crate) menu_parent: Option<menu_rows::Parent>,
     /// Where the element being lowered sits relative to a navigation root.
     nav_place: routes::NavPlace,
     /// Declarative `routes` metadata for implicit navigation IR synthesis (LLP 1212 D2/D3).
@@ -430,6 +432,8 @@ fn lower_with_sites(
     let mut l = Lowerer {
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
+        window_margin_themes: std::cell::OnceCell::new(),
+        margin_values: &file.names.margin_values,
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
@@ -481,7 +485,7 @@ fn lower_with_sites(
         parent_stacks: true,
         parent_horizontal_flex: Some(false),
         button_context: None,
-        popover_child: false,
+        menu_parent: None,
         nav_place: Default::default(),
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
         route_entry_var: None,
@@ -980,7 +984,7 @@ impl<'a> Lowerer<'a> {
                 let new_button_context = step.button_context.or(self.button_context);
                 let button_context =
                     std::mem::replace(&mut self.button_context, new_button_context);
-                let popover_child = std::mem::replace(&mut self.popover_child, step.popover_child);
+                let menu_parent = std::mem::replace(&mut self.menu_parent, step.menu_parent);
                 let bounded = std::mem::replace(&mut self.parent_bounded_column, step.bounded);
                 let stacks = std::mem::replace(&mut self.parent_stacks, step.stacks);
                 let nav_place = std::mem::replace(&mut self.nav_place, step.nav_place);
@@ -1016,7 +1020,7 @@ impl<'a> Lowerer<'a> {
                 self.parent_bounded_column = bounded;
                 self.parent_stacks = stacks;
                 self.button_context = button_context;
-                self.popover_child = popover_child;
+                self.menu_parent = menu_parent;
                 self.parent_positioned = parent_positioned;
                 self.svg_depth -= step.enters as u32;
                 lowered

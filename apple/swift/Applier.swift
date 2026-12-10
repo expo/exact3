@@ -571,6 +571,8 @@ final class SessionView: UIView {
         if let field = view as? UITextField {
           field.delegate = nil
           retireField(id, field)
+        } else {
+          disposeTextArea(self, id, view)
         }
       }
       fieldValues.removeAll()
@@ -642,3 +644,7 @@ private func closeFoldHost<T: UIView>(_: T) {}
 // Accessibility cache teardown for an app that does not link `Accessibility.swift`.
 @inline(__always)
 private func disposeAccess<T: UIView>(_: T) {}
+
+// Multiline textarea teardown for an app that does not link `TextArea.swift` (LLP 1245.000 S2).
+@inline(__always)
+private func disposeTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}

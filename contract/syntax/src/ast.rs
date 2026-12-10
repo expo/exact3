@@ -30,6 +30,8 @@ pub struct NameSpans {
     pub names: BTreeMap<Span, Span>,
     /// Data source name in a resource or send, keyed by its construct.
     pub sources: BTreeMap<Span, Span>,
+    /// Authored margin values for diagnostics on windowed flow roots.
+    pub margin_values: BTreeMap<Span, (Span, Box<str>)>,
     pub(crate) expressions: ExpressionRanges,
     pub(crate) collections: Option<Box<CollectionSyntax>>,
     pub(crate) vnext: Option<Box<VNextSyntax>>,
@@ -57,6 +59,7 @@ impl NameSpans {
         self.extents.extend(other.extents);
         self.names.extend(other.names);
         self.sources.extend(other.sources);
+        self.margin_values.extend(other.margin_values);
         self.expressions.0.extend(other.expressions.0);
         if let Some(collections) = other.collections {
             let local = self.collections.get_or_insert_with(Box::default);

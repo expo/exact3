@@ -20,7 +20,7 @@ pub(super) struct ElementStep<'n> {
     pub(super) enters: bool,
     pub(super) positioned: bool,
     pub(super) button_context: Option<&'static str>,
-    pub(super) popover_child: bool,
+    pub(super) menu_parent: Option<menu_rows::Parent>,
     pub(super) bounded: bool,
     /// Whether this element stacks its children top to bottom.
     pub(super) stacks: bool,
@@ -1456,6 +1456,9 @@ impl Lowerer<'_> {
         } else {
             std::borrow::Cow::Borrowed(authored_children.as_slice())
         };
+        let is_button = native_button || t.node_type == NodeType::Pressable;
+        let (menu_parent, button_context) =
+            menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
         Ok(ElementStep {
             id,
             children,
@@ -1470,18 +1473,15 @@ impl Lowerer<'_> {
                 || t.fixed_styles
                     .iter()
                     .any(|(id, v)| *id == StyleId::PositionType && *v != "static"),
-            button_context: controls::button_context(tag, control, self.popover_child),
-            popover_child: expanded.iter().any(|a| a.name == "popover"),
+            button_context,
+            menu_parent,
             bounded: scroll_bounds::bounded_column(tag, expanded, self.parent_bounded_column),
             stacks: scroll_bounds::stacks(tag, t.fixed_styles, expanded),
-            horizontal_flex: if attrs
+            horizontal_flex: (!attrs
                 .iter()
-                .any(|a| a.name == "class" && !matches!(a.value, Expr::Ident(..)))
-            {
-                None
-            } else {
-                warnings::horizontal_flex(t.fixed_styles, expanded)
-            },
+                .any(|a| a.name == "class" && !matches!(a.value, Expr::Ident(..))))
+            .then(|| warnings::horizontal_flex(t.fixed_styles, expanded))
+            .flatten(),
             nav_place,
             // A row that says `delete=` is its swipe's `scroll` (swipe_rows.rs):
             // the author's row is the scroll's content, a row still.

@@ -37,7 +37,8 @@ pub(crate) fn input(plan: &Plan) -> bool {
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Navigate)
             || plan.bindings.iter().any(|b| {
-                b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Href as u16
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_kernel_style::PropId::Href as u16
             }))
 }
 #[path = "route_locations.rs"]
@@ -271,7 +272,8 @@ fn navigation_helpers(
     if plan.facts.route_href.get()
         || (plan.facts.tx_split
             && plan.bindings.iter().any(|b| {
-                b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Href as u16
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_kernel_style::PropId::Href as u16
             }))
     {
         js = href_helper(plan)? + &js;
@@ -1242,11 +1244,21 @@ pub(crate) fn session(
     // The templates use explicit statement boundaries. Authored strings enter after this step.
     let source: String = source.lines().map(str::trim).collect();
     const OVERLAY: &str = "||Array.from(r.querySelectorAll('dialog[open],:popover-open,[role=menu]:not([popover])')).some(routeVisible)";
+    const EMBED_MODAL: &str = "||!!(typeof document==='object'&&document.querySelector?.('dialog:modal')&&!r.closest?.('dialog:modal'))";
+    let arrival_overlay = [
+        overlay.then_some(OVERLAY).unwrap_or(""),
+        plan.facts
+            .embed_non_doc
+            .get()
+            .then_some(EMBED_MODAL)
+            .unwrap_or(""),
+    ]
+    .concat();
     checked_route_hooks(
         source,
         &[
             ("/*arrival.pane*/", &pane),
-            ("/*arrival.overlay*/", if overlay { OVERLAY } else { "" }),
+            ("/*arrival.overlay*/", &arrival_overlay),
             ("/*route.blur*/", &blur),
         ],
     )

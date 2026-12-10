@@ -207,6 +207,7 @@ final class SessionView: UIView {
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
+  func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }
 }
 
 @main

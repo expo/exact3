@@ -61,7 +61,8 @@
     "nativeHover",
     "fieldSubmit",
     "authoredInert",
-    "layoutRtl"
+    "layoutRtl",
+    "fieldMultiline"
   ],
   "roles": [
     {

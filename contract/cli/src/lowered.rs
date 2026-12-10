@@ -123,6 +123,7 @@ fn compile_path_lowered(
             target,
             warned,
             holes_out.as_deref_mut(),
+            &mut refused,
         )
     });
     // A warning about a program some of which was refused may be about what
@@ -214,7 +215,16 @@ pub(crate) fn compile_publication_in(
         // as `compile_path_mapped`.
         let tier = ComponentTier::Frames;
         let options = (capture, true, contract_lower::Profile::Web, port, tier);
-        compile_loaded_lowered(cx, path, &root, file, sources, options, collect)
+        compile_loaded_lowered(
+            cx,
+            path,
+            &root,
+            file,
+            sources,
+            options,
+            collect,
+            &mut refused,
+        )
     });
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
         warned.extend(own);
@@ -234,8 +244,20 @@ pub(crate) fn compile_loaded(
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
+    let mut refused = sources::Refused::default();
     let target = (capture, surfaces, profile, false, ComponentTier::Frames);
-    compile_loaded_lowered(&mut cx, path, app_root, file, sources, target, warned).map(ordinary)
+    let compiled = compile_loaded_lowered(
+        &mut cx,
+        path,
+        app_root,
+        file,
+        sources,
+        target,
+        warned,
+        &mut refused,
+    )
+    .map(ordinary);
+    refused.join(compiled)
 }
 
 /// What a compile is for: its sites' capture, whether surface arguments are checked, its
@@ -248,6 +270,7 @@ type Target = (
     ComponentTier,
 );
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compile_loaded_lowered(
     cx: &mut CompileCx<'_>,
     path: &Path,
@@ -256,8 +279,11 @@ pub(crate) fn compile_loaded_lowered(
     sources: sources::Sources,
     target: Target,
     warned: Option<&mut Vec<CompileError>>,
+    refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
-    compile_loaded_lowered_with_holes(cx, path, app_root, file, sources, target, warned, None)
+    compile_loaded_lowered_with_holes(
+        cx, path, app_root, file, sources, target, warned, None, refused,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -270,6 +296,7 @@ fn compile_loaded_lowered_with_holes(
     (capture, surfaces, profile, port, tier): Target,
     warned: Option<&mut Vec<CompileError>>,
     holes_out: Option<&mut TypedHoles>,
+    refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     if sources.manifest.is_none() {
         let (manifest, bytes) = Manifest::read_with_source(app_root).map_err(|message| {
@@ -317,11 +344,14 @@ fn compile_loaded_lowered_with_holes(
         return Ok((LoweredPlan::Ordinary(plan), map));
     }
     let app_root = app_root.to_path_buf();
-    let views = native::check(&file, manifest, &sources.views).map_err(|all| {
-        all.into_iter()
-            .map(|e| sources.resolve(e))
-            .collect::<Vec<_>>()
-    })?;
+    debug_assert!(refused.data_words.is_empty());
+    let views = native::check(
+        &file,
+        manifest,
+        &sources.views,
+        &sources,
+        &mut refused.data_words,
+    )?;
     let declared_views: BTreeMap<String, DeclaredView> = views
         .iter()
         .map(|v| (v.tag.clone(), v.declared.clone()))
