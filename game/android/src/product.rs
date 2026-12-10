@@ -14,8 +14,8 @@ use crate::readings::DevelopmentReadings;
 use crate::save::AtomicSaveWriter;
 use crate::vulkan::{select_capabilities, Owner, VulkanSurface, CAPABILITIES};
 use exact_android_shell::android::{Boot, NativeWindow, Product};
-use exact_android_shell::FrameHandle;
-use exact_game_host::{AudioPull, MobileAudioStream, Refusal};
+use exact_android_shell::{FrameHandle, OsTextCallbacks};
+use exact_game_host::{AudioPull, MobileAudioStream, OsTextBridge, Refusal};
 use exact_game_hosted::DeviceEvent;
 use exact_game_mount::{channel, FrameExecutor, Launch, Mount};
 use exact_gpu_vulkan::{AndroidWindow, SurfacePlatform, VulkanAdapter, VulkanFrameExecutor};
@@ -39,6 +39,18 @@ pub trait Library {
         _wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<Box<dyn MobileAudioStream>>, Refusal> {
         Ok(None)
+    }
+}
+
+struct ShellOsTextBridge(OsTextCallbacks);
+
+impl OsTextBridge for ShellOsTextBridge {
+    fn shape_line(&self, text: &str, size_px: f32, bold: bool) -> Option<Vec<u8>> {
+        (self.0.shape_line)(text, size_px, bold)
+    }
+
+    fn rasterize_glyph(&self, face_index: u32, gid: u16, size_px: f32) -> Option<Vec<u8>> {
+        (self.0.rasterize_glyph)(face_index, gid, size_px)
     }
 }
 
@@ -157,6 +169,10 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
             }
         };
     let haptics_inbox = boot.haptics.clone();
+    let os_text_bridge: Option<Arc<dyn OsTextBridge>> = boot
+        .os_text
+        .clone()
+        .map(|cb| Arc::new(ShellOsTextBridge(cb)) as Arc<dyn OsTextBridge>);
     let audio_slot: Arc<Mutex<Option<Arc<dyn AudioPull>>>> = Arc::default();
     let capture_audio = Arc::clone(&audio_slot);
     #[cfg(debug_assertions)]
@@ -172,6 +188,9 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
             move |world| {
                 dev_prepare(world);
                 install_haptics(world, haptics_inbox);
+                if let Some(bridge) = os_text_bridge {
+                    world.set_os_text_bridge(bridge);
+                }
                 if let Some(pull) = world.audio_output() {
                     *capture_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(pull);
                 }
@@ -186,6 +205,9 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
         None,
         move |world| {
             install_haptics(world, haptics_inbox);
+            if let Some(bridge) = os_text_bridge {
+                world.set_os_text_bridge(bridge);
+            }
             if let Some(pull) = world.audio_output() {
                 *capture_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(pull);
             }

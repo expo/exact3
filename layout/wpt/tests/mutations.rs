@@ -1,0 +1,620 @@
+//! Bounded parser for declarative `support/style-change.js` scripts and
+//! straight-line `.style.<prop> = "..."` + `checkLayout(...)` mutation sequences.
+//!
+//! No arbitrary JavaScript execution is attempted: any unrecognized statement,
+//! loop, branch, or DOM call fails closed with `"script"`.
+
+use crate::css::Selectors;
+use std::collections::BTreeMap;
+
+/// Exact SHA-256 of pinned `css/css-grid/alignment/support/style-change.js`.
+pub const STYLE_CHANGE_HELPER_SUFFIX: &str = "support/style-change.js";
+
+/// A single bounded action in a WPT script sequence.
+pub enum ScriptAction {
+    /// Set inline CSS property `prop` (kebab-case) to `value` on element `target`.
+    SetStyle {
+        target: ElementRef,
+        prop: String,
+        value: String,
+    },
+    /// Set a `data-*` expectation attribute on element `target`.
+    SetDataAttr {
+        target: ElementRef,
+        attr: String,
+        value: String,
+    },
+    /// Force a synchronous layout flush (e.g. `document.body.offsetTop;`), which
+    /// commits the pending transaction and runs a real incremental relayout step.
+    ForceLayout,
+    /// `checkLayout(selector, done)` call.
+    Check { selectors: Selectors, done: bool },
+    /// `evaluateStyleChange` / `evaluateStyleChangeMultiple` check: records the
+    /// expectations on the named elements and checks those elements directly.
+    CheckTargets { targets: Vec<ElementRef> },
+}
+
+/// A statically resolved reference to a DOM element inside a script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ElementRef {
+    Body,
+    Id(String),
+}
+
+/// Parsed straight-line script block.
+pub struct ParsedScript {
+    pub actions: Vec<ScriptAction>,
+    pub has_done_call: bool,
+}
+
+fn js_space(c: char) -> bool {
+    crate::document::js_space(c)
+}
+
+const LINE_END: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+
+fn skip_comments(mut source: &str) -> Result<&str, String> {
+    loop {
+        source = source.trim_matches(js_space);
+        if let Some(comment) = source.strip_prefix("//") {
+            source = comment.split_once(LINE_END).map_or("", |(_, rest)| rest);
+        } else if let Some(comment) = source.strip_prefix("/*") {
+            source = comment.split_once("*/").ok_or("script comment")?.1;
+        } else {
+            return Ok(source);
+        }
+    }
+}
+
+/// Convert a camelCase CSSOM `.style` property name to kebab-case CSS property name.
+pub fn camel_to_kebab(name: &str) -> Option<String> {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let mut out = String::with_capacity(name.len() + 4);
+    for ch in name.chars() {
+        if ch.is_ascii_uppercase() {
+            out.push('-');
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+/// Parse a JS string literal (`'...'` or `"..."`) with no escape sequences or line ends.
+fn parse_string_lit(s: &str) -> Option<(&str, &str)> {
+    let s = s.trim_start_matches(js_space);
+    let quote = s.chars().next()?;
+    if quote != '\'' && quote != '"' {
+        return None;
+    }
+    let rest = &s[1..];
+    let end = rest.find(quote)?;
+    let inner = &rest[..end];
+    if inner.contains('\\') || inner.contains(LINE_END) {
+        return None;
+    }
+    Some((inner, &rest[end + 1..]))
+}
+
+/// Parse a string or integer/decimal number literal as a string value.
+fn parse_scalar_lit(s: &str) -> Option<(String, &str)> {
+    let s = s.trim_start_matches(js_space);
+    if let Some((inner, rest)) = parse_string_lit(s) {
+        return Some((inner.to_owned(), rest));
+    }
+    let end = s
+        .bytes()
+        .take_while(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.'))
+        .count();
+    if end == 0 {
+        return None;
+    }
+    let num = &s[..end];
+    num.parse::<f64>().ok()?;
+    Some((num.to_owned(), &s[end..]))
+}
+
+fn is_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+}
+
+/// Parse a target expression: `document.body`, `document.getElementById('x')`, or a known var/id.
+fn parse_target_expr<'a>(
+    s: &'a str,
+    vars: &BTreeMap<String, ElementRef>,
+) -> Option<(ElementRef, &'a str)> {
+    let s = s.trim_start_matches(js_space);
+    if let Some(rest) = s.strip_prefix("document.body") {
+        if rest.is_empty() || !rest.chars().next().unwrap().is_ascii_alphanumeric() {
+            return Some((ElementRef::Body, rest));
+        }
+    }
+    if let Some(rest) = s.strip_prefix("document.getElementById") {
+        let rest = rest.trim_start_matches(js_space).strip_prefix('(')?;
+        let (id, rest) = parse_string_lit(rest)?;
+        let rest = rest.trim_start_matches(js_space).strip_prefix(')')?;
+        if !id.is_empty() {
+            return Some((ElementRef::Id(id.to_owned()), rest));
+        }
+    }
+    let end = s
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+        .count();
+    if end > 0 {
+        let ident = &s[..end];
+        if !matches!(
+            ident,
+            "document" | "window" | "var" | "let" | "const" | "function" | "return"
+        ) {
+            let target = vars
+                .get(ident)
+                .cloned()
+                .unwrap_or_else(|| ElementRef::Id(ident.to_owned()));
+            return Some((target, &s[end..]));
+        }
+    }
+    None
+}
+
+type MultiObj = Vec<(String, Vec<(String, String)>)>;
+
+/// Parse an object literal `{ item1: { "data-offset-y": 30 }, ... }` into a vector of `(id, [(attr, val)])`.
+fn parse_multi_object(s: &str) -> Option<(MultiObj, &str)> {
+    let mut rest = skip_comments(s).ok()?.strip_prefix('{')?;
+    let mut out = Vec::new();
+    loop {
+        rest = skip_comments(rest).ok()?;
+        if let Some(tail) = rest.strip_prefix('}') {
+            return Some((out, tail));
+        }
+        let (id, tail) = if let Some((lit, tail)) = parse_string_lit(rest) {
+            (lit.to_owned(), tail)
+        } else {
+            let end = rest
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+                .count();
+            if end == 0 {
+                return None;
+            }
+            (rest[..end].to_owned(), &rest[end..])
+        };
+        rest = skip_comments(tail).ok()?.strip_prefix(':')?;
+        rest = skip_comments(rest).ok()?.strip_prefix('{')?;
+        let mut attrs = Vec::new();
+        loop {
+            rest = skip_comments(rest).ok()?;
+            if let Some(tail) = rest.strip_prefix('}') {
+                rest = tail;
+                break;
+            }
+            let (attr, tail) = parse_string_lit(rest)?;
+            if !attr.starts_with("data-") {
+                return None;
+            }
+            rest = skip_comments(tail).ok()?.strip_prefix(':')?;
+            let (val, tail) = parse_scalar_lit(rest)?;
+            attrs.push((attr.to_owned(), val));
+            rest = skip_comments(tail).ok()?;
+            if let Some(tail) = rest.strip_prefix(',') {
+                rest = tail;
+            } else if let Some(tail) = rest.strip_prefix('}') {
+                rest = tail;
+                break;
+            } else {
+                return None;
+            }
+        }
+        out.push((id, attrs));
+        rest = skip_comments(rest).ok()?;
+        if let Some(tail) = rest.strip_prefix(',') {
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix('}') {
+            return Some((out, tail));
+        } else {
+            return None;
+        }
+    }
+}
+
+/// Extract a single parameterless named function definition `function name() { body }`
+/// from `source` if present (used when `<body onload="name()">` or `document.fonts.ready.then(() => { name(); })`).
+pub fn extract_named_function<'a>(
+    source: &'a str,
+    fn_name: &str,
+) -> Result<Option<&'a str>, String> {
+    let mut rest = skip_comments(source)?;
+    for directive in [r#""use strict";"#, "'use strict';"] {
+        if let Some(tail) = rest.strip_prefix(directive) {
+            rest = skip_comments(tail)?;
+            break;
+        }
+    }
+    // Optional leading `setup({ explicit_done: true });`
+    if let Some(tail) = rest.strip_prefix("setup") {
+        let after = tail.trim_start_matches(js_space);
+        if let Some(after) = after.strip_prefix('(') {
+            let end = after.find(')').ok_or("script")?;
+            rest = skip_comments(
+                after[end + 1..]
+                    .trim_start_matches(js_space)
+                    .strip_prefix(';')
+                    .unwrap_or(&after[end + 1..]),
+            )?;
+        }
+    }
+    let Some(tail) = rest.strip_prefix("function") else {
+        return Ok(None);
+    };
+    if !tail.starts_with(js_space) {
+        return Ok(None);
+    }
+    let tail = tail.trim_start_matches(js_space);
+    let Some(tail) = tail.strip_prefix(fn_name) else {
+        return Ok(None);
+    };
+    let tail = tail.trim_start_matches(js_space);
+    let tail = tail
+        .strip_prefix('(')
+        .and_then(|s| s.trim_start_matches(js_space).strip_prefix(')'))
+        .ok_or("script")?;
+    let tail = tail.trim_start_matches(js_space);
+    let body = tail.strip_prefix('{').ok_or("script")?;
+    // Match balanced braces up to the closing `}` of the function.
+    let mut depth = 1usize;
+    let mut in_quote: Option<char> = None;
+    let mut end_pos = None;
+    let mut chars = body.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if let Some(q) = in_quote {
+            if ch == '\\' {
+                chars.next();
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => in_quote = Some(ch),
+            '/' if chars.peek().is_some_and(|&(_, next)| next == '/') => {
+                while let Some((_, c)) = chars.next() {
+                    if LINE_END.contains(&c) {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek().is_some_and(|&(_, next)| next == '*') => {
+                chars.next();
+                while let Some((_, c)) = chars.next() {
+                    if c == '*' && chars.peek().is_some_and(|&(_, next)| next == '/') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end_pos = Some(idx);
+                    break;
+                }
+            }
+            _ => (),
+        }
+    }
+    let end = end_pos.ok_or("script")?;
+    let trailing = skip_comments(&body[end + 1..])?;
+    if !trailing.is_empty() && trailing != ";" {
+        return Err("script".into());
+    }
+    Ok(Some(&body[..end]))
+}
+
+/// Parse a bounded straight-line sequence of style mutations, forced layouts,
+/// `setAttribute`, `evaluateStyleChange`, `evaluateStyleChangeMultiple`, `checkLayout`, and `done()`.
+pub fn parse_mutation_body(source: &str, allow_style_change: bool) -> Result<ParsedScript, String> {
+    let mut body = skip_comments(source)?;
+    let mut vars: BTreeMap<String, ElementRef> = BTreeMap::new();
+    let mut obj_vars: BTreeMap<String, MultiObj> = BTreeMap::new();
+    let mut actions = Vec::new();
+    let mut has_done_call = false;
+
+    while !body.is_empty() {
+        if actions.len() > 256 {
+            return Err("script".into());
+        }
+        // `var/let/const x = ...;`
+        let decl_rest = body
+            .strip_prefix("var")
+            .or_else(|| body.strip_prefix("let"))
+            .or_else(|| body.strip_prefix("const"))
+            .filter(|r| r.starts_with(js_space));
+        if let Some(after_kw) = decl_rest {
+            let after_kw = after_kw.trim_start_matches(js_space);
+            let id_len = after_kw
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+                .count();
+            if id_len == 0 {
+                return Err("script".into());
+            }
+            let var_name = &after_kw[..id_len];
+            let after_eq = after_kw[id_len..]
+                .trim_start_matches(js_space)
+                .strip_prefix('=')
+                .ok_or("script")?;
+            let after_eq = skip_comments(after_eq)?;
+            if after_eq.starts_with('{') && allow_style_change {
+                let (obj, tail) = parse_multi_object(after_eq).ok_or("script")?;
+                obj_vars.insert(var_name.to_owned(), obj);
+                let tail = skip_comments(tail)?;
+                body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
+                continue;
+            }
+            let (target, tail) = parse_target_expr(after_eq, &vars).ok_or("script")?;
+            vars.insert(var_name.to_owned(), target);
+            let tail = skip_comments(tail)?;
+            body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
+            continue;
+        }
+
+        // `done();`
+        if let Some(tail) = body.strip_prefix("done") {
+            let tail = tail.trim_start_matches(js_space);
+            if let Some(tail) = tail
+                .strip_prefix('(')
+                .and_then(|s| s.trim_start_matches(js_space).strip_prefix(')'))
+            {
+                has_done_call = true;
+                let tail = skip_comments(tail)?;
+                body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
+                continue;
+            }
+        }
+
+        // `[window.]checkLayout('sel'[, true|false]);`
+        let check_tail = body
+            .strip_prefix("window.")
+            .unwrap_or(body)
+            .strip_prefix("checkLayout")
+            .filter(|r| {
+                let t = r.trim_start_matches(js_space);
+                t.starts_with('(')
+            });
+        if let Some(tail) = check_tail {
+            let tail = tail.trim_start_matches(js_space).strip_prefix('(').unwrap();
+            let (selector, tail) = parse_string_lit(tail).ok_or("script")?;
+            let tail = tail.trim_start_matches(js_space);
+            let (done, tail) = if let Some(after_comma) = tail.strip_prefix(',') {
+                let after_comma = after_comma.trim_start_matches(js_space);
+                if let Some(rest) = after_comma.strip_prefix("true") {
+                    (true, rest)
+                } else if let Some(rest) = after_comma.strip_prefix("false") {
+                    (false, rest)
+                } else {
+                    return Err("script".into());
+                }
+            } else {
+                (true, tail)
+            };
+            let tail = tail
+                .trim_start_matches(js_space)
+                .strip_prefix(')')
+                .ok_or("script")?;
+            actions.push(ScriptAction::Check {
+                selectors: Selectors::parse(selector)?,
+                done,
+            });
+            let tail = skip_comments(tail)?;
+            body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
+            continue;
+        }
+
+        // `evaluateStyleChange(element, phase, expectedProperty, expectedResult);`
+        if allow_style_change {
+            if let Some(tail) = body.strip_prefix("evaluateStyleChangeMultiple") {
+                if let Some(tail) = tail.trim_start_matches(js_space).strip_prefix('(') {
+                    let (_phase, tail) = parse_string_lit(tail).ok_or("script")?;
+                    let tail = skip_comments(tail)?.strip_prefix(',').ok_or("script")?;
+                    let tail = skip_comments(tail)?;
+                    let (obj, tail) = if tail.starts_with('{') {
+                        parse_multi_object(tail).ok_or("script")?
+                    } else {
+                        let id_len = tail
+                            .bytes()
+                            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+                            .count();
+                        let name = &tail[..id_len];
+                        let obj = obj_vars.get(name).cloned().ok_or("script")?;
+                        (obj, &tail[id_len..])
+                    };
+                    let tail = skip_comments(tail)?.strip_prefix(')').ok_or("script")?;
+                    let mut targets = Vec::new();
+                    for (id, attrs) in obj {
+                        let target = ElementRef::Id(id);
+                        for (attr, value) in attrs {
+                            actions.push(ScriptAction::SetDataAttr {
+                                target: target.clone(),
+                                attr,
+                                value,
+                            });
+                        }
+                        targets.push(target);
+                    }
+                    actions.push(ScriptAction::CheckTargets { targets });
+                    let tail = skip_comments(tail)?;
+                    body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
+                    continue;
+                }
+            }
+            if let Some(tail) = body.strip_prefix("evaluateStyleChange") {
+                if let Some(tail) = tail.trim_start_matches(js_space).strip_prefix('(') {
+                    let (target, tail) = parse_target_expr(tail, &vars).ok_or("script")?;
+                    let tail = skip_comments(tail)?.strip_prefix(',').ok_or("script")?;
+                    let (_phase, tail) = parse_string_lit(tail).ok_or("script")?;
+                    let tail = skip_comments(tail)?.strip_prefix(',').ok_or("script")?;
+                    let (attr, tail) = parse_string_lit(tail).ok_or("script")?;
+                    if !attr.starts_with("data-") {
+                        return Err("script".into());
+                    }
+                    let tail = skip_comments(tail)?.strip_prefix(',').ok_or("script")?;
+                    let (val, tail) = parse_scalar_lit(tail).ok_or("script")?;
+                    let tail = skip_comments(tail)?.strip_prefix(')').ok_or("script")?;
+                    actions.push(ScriptAction::SetDataAttr {
+                        target: target.clone(),
+                        attr: attr.to_owned(),
+                        value: val,
+                    });
+                    actions.push(ScriptAction::CheckTargets {
+                        targets: vec![target],
+                    });
+                    let tail = skip_comments(tail)?;
+                    body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
+                    continue;
+                }
+            }
+        }
+
+        // Reassignment to an existing variable: `container = document.getElementById('...');`
+        let ident_len = body
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
+            .count();
+        if ident_len > 0 {
+            let lhs = &body[..ident_len];
+            let after_lhs = body[ident_len..].trim_start_matches(js_space);
+            if after_lhs.starts_with('=') && !after_lhs.starts_with("==") && vars.contains_key(lhs)
+            {
+                let rhs = skip_comments(&after_lhs[1..])?;
+                let (target, tail) = parse_target_expr(rhs, &vars).ok_or("script")?;
+                vars.insert(lhs.to_owned(), target);
+                let tail = skip_comments(tail)?;
+                body = skip_comments(tail.strip_prefix(';').unwrap_or(tail))?;
+                continue;
+            }
+        }
+
+        // Target-based statements:
+        //   <target>.offsetTop | offsetLeft | offsetWidth | offsetHeight;
+        //   <target>.style.<prop> = "<val>";
+        //   <target>.setAttribute("data-...", "...");
+        let (target, tail) = parse_target_expr(body, &vars).ok_or("script")?;
+        let tail = tail.trim_start_matches(js_space);
+        let dot = tail.strip_prefix('.').ok_or("script")?;
+        if let Some(after_style) = dot.strip_prefix("style.") {
+            let prop_len = after_style
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric())
+                .count();
+            let camel = &after_style[..prop_len];
+            let prop = camel_to_kebab(camel).ok_or("script")?;
+            let after_eq = after_style[prop_len..]
+                .trim_start_matches(js_space)
+                .strip_prefix('=')
+                .ok_or("script")?;
+            let (val, rest) = parse_string_lit(after_eq).ok_or("script")?;
+            actions.push(ScriptAction::SetStyle {
+                target,
+                prop,
+                value: val.to_owned(),
+            });
+            let rest = skip_comments(rest)?;
+            body = skip_comments(rest.strip_prefix(';').unwrap_or(rest))?;
+            continue;
+        }
+        if let Some(after_set) = dot.strip_prefix("setAttribute") {
+            let after_set = after_set
+                .trim_start_matches(js_space)
+                .strip_prefix('(')
+                .ok_or("script")?;
+            let (attr, after_attr) = parse_string_lit(after_set).ok_or("script")?;
+            if !attr.starts_with("data-") {
+                return Err("script".into());
+            }
+            let after_comma = skip_comments(after_attr)?
+                .strip_prefix(',')
+                .ok_or("script")?;
+            let (val, rest) = parse_scalar_lit(after_comma).ok_or("script")?;
+            let rest = skip_comments(rest)?.strip_prefix(')').ok_or("script")?;
+            actions.push(ScriptAction::SetDataAttr {
+                target,
+                attr: attr.to_owned(),
+                value: val,
+            });
+            let rest = skip_comments(rest)?;
+            body = skip_comments(rest.strip_prefix(';').unwrap_or(rest))?;
+            continue;
+        }
+        // Forced synchronous layout read (`offsetTop`, `offsetLeft`, `offsetWidth`, `offsetHeight`).
+        let prop_len = dot
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .count();
+        let prop = &dot[..prop_len];
+        if matches!(
+            prop,
+            "offsetTop" | "offsetLeft" | "offsetWidth" | "offsetHeight"
+        ) {
+            let rest = dot[prop_len..].trim_start_matches(js_space);
+            if rest.is_empty() || rest.starts_with(';') {
+                actions.push(ScriptAction::ForceLayout);
+                body = skip_comments(rest.strip_prefix(';').unwrap_or(rest))?;
+                continue;
+            }
+        }
+        return Err("script".into());
+    }
+
+    if actions.is_empty() {
+        return Err("script".into());
+    }
+    Ok(ParsedScript {
+        actions,
+        has_done_call,
+    })
+}
+
+/// Parse an `onload` attribute that calls a single parameterless named function, e.g.:
+/// `runTest()` or `document.fonts.ready.then(() => { runTest(); })`.
+pub fn parse_onload_fn_call(attr: &str) -> Option<(String, bool)> {
+    let s = skip_comments(attr).ok()?;
+    let (inner, waits_fonts) = if let Some(rest) = s.strip_prefix("document.fonts.ready.then") {
+        let rest = rest.trim_start_matches(js_space).strip_prefix('(')?;
+        let rest = rest.trim_start_matches(js_space).strip_prefix('(')?;
+        let rest = rest.trim_start_matches(js_space).strip_prefix(')')?;
+        let rest = rest.trim_start_matches(js_space).strip_prefix("=>")?;
+        let rest = rest.trim_start_matches(js_space);
+        let rest = rest
+            .strip_suffix(';')
+            .unwrap_or(rest)
+            .trim_end_matches(js_space);
+        let rest = rest.strip_suffix(')')?.trim_matches(js_space);
+        let rest = rest
+            .strip_prefix('{')
+            .and_then(|r| r.strip_suffix('}'))
+            .unwrap_or(rest);
+        (skip_comments(rest).ok()?, true)
+    } else {
+        (s, false)
+    };
+    let inner = inner
+        .strip_suffix(';')
+        .unwrap_or(inner)
+        .trim_matches(js_space);
+    let call = inner.strip_suffix(')')?;
+    let (name, args) = call.rsplit_once('(')?;
+    let name = name.trim_matches(js_space);
+    if !args.trim_matches(js_space).is_empty() || !is_ident(name) || name == "checkLayout" {
+        return None;
+    }
+    Some((name.to_owned(), waits_fonts))
+}

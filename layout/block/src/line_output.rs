@@ -597,15 +597,20 @@ impl LineOutput {
             let pos = translate(offset, point(a.inline, line.block + a.top));
             if let Some(&id) = fragments.get(&a.node) {
                 let style = ctx.tree.style(a.node);
+                let parent_writing = ctx.tree.style(ctx.node).writing;
                 let calc = ctx.tree.calc_table();
                 let m = sides(style.margin, f.metrics.inner(0), calc)?;
-                let mut at = translate(pos, point(m.left, m.top));
+                let lm = logical::LogicalMargins::from_physical(parent_writing, m);
+                let mut at = translate(pos, point(lm.inline_low, lm.block_start));
                 if style.position == Position::Relative {
                     // CSS 2 §9.4.3: the box moves after the line is laid
                     // out; its advance and baseline stay where they were.
                     let basis = f.child_percent_basis();
-                    let writing = ctx.tree.style(ctx.node).writing;
-                    at = translate(at, relative_offset(style.inset, basis, writing, calc)?);
+                    let shift = relative_offset(style.inset, basis, parent_writing, calc)?;
+                    at = translate(
+                        at,
+                        logical::physical_shift_to_logical(parent_writing, shift),
+                    );
                 }
                 f.place(ctx, id, at);
             } else {

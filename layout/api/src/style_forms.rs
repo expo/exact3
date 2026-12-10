@@ -21,6 +21,29 @@ impl SizeKeyword {
             Self::Content => "content",
         }
     }
+
+    pub const fn is_intrinsic(self) -> bool {
+        matches!(self, Self::MinContent | Self::MaxContent | Self::FitContent)
+    }
+
+    /// Evaluate an intrinsic size keyword given `(min_content, max_content)` and an optional
+    /// definite available offer (all in the same box model: border-box or content-box).
+    #[inline]
+    pub fn evaluate(
+        self,
+        sizes: crate::MinMaxSizes,
+        available: Option<LayoutUnit>,
+    ) -> Option<LayoutUnit> {
+        Some(match self {
+            Self::MinContent => sizes.min_content,
+            Self::MaxContent => sizes.max_content,
+            Self::FitContent => match available {
+                Some(offer) => offer.min(sizes.max_content).max(sizes.min_content),
+                None => sizes.max_content,
+            },
+            Self::Stretch | Self::Content => return None,
+        })
+    }
 }
 
 use crate::{

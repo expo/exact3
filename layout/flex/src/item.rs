@@ -82,8 +82,22 @@ impl Item {
         ];
         let align = align(parent, s);
         let cross_sides = c.sides(1 - c.main);
+        let mut keywords = s.flex_item_keywords;
+        for a in 0..2 {
+            if keywords.preferred(a).is_none() {
+                if let Some(kw) = s.size[a].intrinsic_keyword() {
+                    let mapped = match kw {
+                        SizeKeyword::MinContent => IntrinsicSizeKeyword::MinContent,
+                        SizeKeyword::MaxContent => IntrinsicSizeKeyword::MaxContent,
+                        SizeKeyword::FitContent => IntrinsicSizeKeyword::FitContent,
+                        _ => unreachable!(),
+                    };
+                    keywords.set_preferred(a, Some(mapped));
+                }
+            }
+        }
         let stretch = matches!(align, AlignItems::Stretch | AlignItems::Normal)
-            && s.flex_item_keywords.preferred(other).is_none()
+            && keywords.preferred(other).is_none()
             && s.size[other] == LengthValue::Auto
             && cross_sides.iter().all(|&i| !auto[i]);
         let inner_base = |v: U| match s.box_sizing {
@@ -97,13 +111,26 @@ impl Item {
             resolve_length(s.flex_basis, basis[c.main], calc)?.map(inner_base)
         };
         // `metrics.size[axis]` already resolved `s.size[axis]` against `basis[c.main]`.
-        let specified = metrics.size[axis].map(|v| v - metrics.edges[axis]);
+        let specified = if s.leaf_sizing.is_replaced()
+            && (s.min_size[axis].is_intrinsic_keyword() || s.max_size[axis].is_intrinsic_keyword())
+        {
+            None
+        } else {
+            metrics.size[axis].map(|v| v - metrics.edges[axis])
+        };
         let base = explicit.or_else(|| {
-            (s.flex_basis == LengthValue::Auto && s.flex_item_keywords.basis().is_none())
+            (s.flex_basis == LengthValue::Auto && keywords.basis().is_none())
                 .then_some(specified)
                 .flatten()
         });
-        let cross = metrics.size[other].map(|v| metrics.clamp(other, v));
+        let cross = if s.leaf_sizing.is_replaced()
+            && (s.min_size[other].is_intrinsic_keyword()
+                || s.max_size[other].is_intrinsic_keyword())
+        {
+            None
+        } else {
+            metrics.size[other].map(|v| metrics.clamp(other, v))
+        };
         let transfer_cross = cross.or_else(|| {
             (stretch && parent.flex_wrap == FlexWrap::Nowrap && c.definite[1 - c.main]).then(|| {
                 metrics.clamp(
@@ -122,10 +149,7 @@ impl Item {
             });
         let base = base.or_else(|| {
             let transferred = transfer_cross
-                .filter(|_| {
-                    s.flex_item_keywords.basis().is_none()
-                        && s.flex_item_keywords.preferred(axis).is_none()
-                })
+                .filter(|_| keywords.basis().is_none() && keywords.preferred(axis).is_none())
                 .and_then(|v| metrics.ratio(s, axis, v))
                 .map(|v| (v - metrics.edges[axis]).max(ZERO));
             if transferred.is_some() && automatic && empty_box {
@@ -133,10 +157,15 @@ impl Item {
             }
             transferred
         });
+        let needs_min_kw = s.min_size[axis].is_intrinsic_keyword();
+        let needs_max_kw = s.max_size[axis].is_intrinsic_keyword();
+        if needs_min_kw || needs_max_kw {
+            deferred = false;
+        }
         Ok(Self {
             node,
             metrics,
-            keywords: s.flex_item_keywords,
+            keywords,
             axis,
             margin,
             auto,
@@ -145,7 +174,8 @@ impl Item {
             single_line: parent.flex_wrap == FlexWrap::Nowrap,
             base,
             basis_definite: base.is_some(),
-            minimum: (!automatic).then_some(metrics.min[axis] - metrics.edges[axis]),
+            minimum: (!automatic && !needs_min_kw)
+                .then_some(metrics.min[axis] - metrics.edges[axis]),
             deferred,
             cross,
             cross_size_suggestion: transfer_cross,
@@ -217,11 +247,13 @@ impl Item {
         c.inner[1 - c.main].map(|v| unit(i64::from(v.raw()) - self.margin_sum(c, 1 - c.main)))
     }
     pub fn base_space(&self, s: &BoxStyle, c: &Container, env: EnvRevision) -> ConstraintSpace {
+        let swap = usize::from(vertical(s.writing) != vertical(c.writing));
+        let item_basis = c.item_basis();
         let mut space = ConstraintSpace {
             writing: s.writing,
             env,
             new_formatting_context: true,
-            percent_basis: c.item_basis(),
+            percent_basis: [item_basis[swap], item_basis[1 ^ swap]],
             ..Default::default()
         };
         let b = 1 - self.axis;
@@ -303,6 +335,19 @@ impl Item {
 
     /// Resolve the authored inline size before the automatic minimum caps its suggestion.
     pub fn resolve_inline_keywords(&mut self, s: &BoxStyle, offer: U, sizes: MinMaxSizes) {
+        if let Some(kw) = s.min_size[0].intrinsic_keyword() {
+            if let Some(v) = kw.evaluate(sizes, Some(offer)) {
+                self.metrics.min[0] = self.metrics.min[0].max(v);
+                if self.axis == 0 {
+                    self.minimum = Some((self.metrics.min[0] - self.metrics.edges[0]).max(ZERO));
+                }
+            }
+        }
+        if let Some(kw) = s.max_size[0].intrinsic_keyword() {
+            if let Some(v) = kw.evaluate(sizes, Some(offer)) {
+                self.metrics.max[0] = Some(self.metrics.max[0].map_or(v, |m| m.min(v)));
+            }
+        }
         let preferred = self
             .keywords
             .preferred(0)
@@ -336,7 +381,11 @@ impl Item {
             space.available[0] = Available::Definite(inline);
         }
         let kind = if self.axis == 0 {
-            space.ignore_own_size[0] = self.metrics.size[0].is_some();
+            space.ignore_own_size[0] =
+                self.metrics.size[0].is_some() || s.size[0].is_intrinsic_keyword();
+            space.ignore_own_bounds[0] = space.ignore_own_bounds[0]
+                || s.min_size[0].is_intrinsic_keyword()
+                || s.max_size[0].is_intrinsic_keyword();
             QuestionKind::Intrinsic(intrinsic_input(ctx.tree, self.node, &space))
         } else {
             space.ignore_own_size[1] = true;
@@ -352,7 +401,10 @@ impl Item {
         let s = ctx.tree.style(self.node);
         match child_answer(ctx) {
             FrameAnswer::Intrinsic(sizes) => {
-                if self.keywords != FlexItemKeywords::default() {
+                if self.keywords != FlexItemKeywords::default()
+                    || s.min_size[0].is_intrinsic_keyword()
+                    || s.max_size[0].is_intrinsic_keyword()
+                {
                     let available = c.inner[0].map_or(sizes.max_content, |v| {
                         unit(i64::from(v.raw()) - self.margin_sum(c, 0))
                     });
@@ -371,6 +423,21 @@ impl Item {
             }
             FrameAnswer::Layout(id) => {
                 let size = dimensions(ctx.arena.with(id, |f| f.size), s.writing)[self.axis];
+                if s.leaf_sizing.is_replaced()
+                    && (s.min_size[self.axis].is_intrinsic_keyword()
+                        || s.max_size[self.axis].is_intrinsic_keyword())
+                {
+                    if s.min_size[self.axis].is_intrinsic_keyword() {
+                        self.metrics.min[self.axis] = self.metrics.min[self.axis].max(size);
+                        self.minimum = Some(
+                            (self.metrics.min[self.axis] - self.metrics.edges[self.axis]).max(ZERO),
+                        );
+                    }
+                    if s.max_size[self.axis].is_intrinsic_keyword() {
+                        self.metrics.max[self.axis] =
+                            Some(self.metrics.max[self.axis].map_or(size, |m| m.min(size)));
+                    }
+                }
                 self.supply_content(s, size, size, s.leaf_sizing.is_replaced());
             }
         }

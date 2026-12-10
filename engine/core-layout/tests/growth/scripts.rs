@@ -947,7 +947,7 @@ pub fn narrow_undo(depth: usize, t: &mut Trace) {
         parent
     });
     let mut refusing = sized(3., 4.);
-    refusing.writing.mode = WritingMode::VerticalRl;
+    refusing.writing.mode = WritingMode::SidewaysRl;
     let leaf = tree.insert(Some(tips[0]), refusing);
     let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers());
     job.begin_txn();

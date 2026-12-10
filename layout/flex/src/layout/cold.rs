@@ -71,6 +71,7 @@ impl Layout {
             .static_alignment(c.flex_reverse[a], c.reverse[a]);
         let alignment = match align(parent, ctx.tree.style(node)) {
             AlignItems::Baseline => AlignItems::Start,
+            AlignItems::LastBaseline => AlignItems::End,
             other => other,
         };
         sides[physical(b, c.writing)] = cross_packing(alignment, c.flex_reverse[b])
@@ -260,32 +261,93 @@ impl Layout {
                 }
                 Phase::InlineSize => {
                     self.phase = Phase::InlineSizeAnswer;
+                    let mut input = intrinsic_input(ctx.tree, ctx.node, &self.space);
+                    if parent.size[0].is_intrinsic_keyword()
+                        || parent.min_size[0].is_intrinsic_keyword()
+                        || parent.max_size[0].is_intrinsic_keyword()
+                    {
+                        input.ignore_preferred_inline_size = true;
+                        input.ignore_inline_bounds = true;
+                    }
                     return Some(FrameStep::Ask(Question {
                         node: ctx.node,
                         solver: Solver::Flex,
-                        kind: QuestionKind::Intrinsic(intrinsic_input(
-                            ctx.tree,
-                            ctx.node,
-                            &self.space,
-                        )),
+                        kind: QuestionKind::Intrinsic(input),
                     }));
                 }
                 Phase::InlineSizeAnswer => {
                     let FrameAnswer::Intrinsic(sizes) = child_answer(ctx) else {
                         panic!("expected intrinsic flex sizes")
                     };
-                    let border = if let Some(inline) = self.c.inner[0] {
-                        // A transferred preferred inline size uses the min-content
-                        // floor before line collection (CSS Sizing 4 §4.3).
-                        (inline + self.c.metrics.edges[0]).max(sizes.min_content)
+                    let has_kw = parent.size[0].is_intrinsic_keyword()
+                        || parent.min_size[0].is_intrinsic_keyword()
+                        || parent.max_size[0].is_intrinsic_keyword();
+                    let (border, was_kw_definite) = if !has_kw {
+                        let border = if let Some(inline) = self.c.inner[0] {
+                            // A transferred preferred inline size uses the min-content
+                            // floor before line collection (CSS Sizing 4 §4.3).
+                            (inline + self.c.metrics.edges[0]).max(sizes.min_content)
+                        } else {
+                            match self.space.available[0] {
+                                Available::MinContent => sizes.min_content,
+                                Available::MaxContent => sizes.max_content,
+                                Available::Definite(v) => {
+                                    v.min(sizes.max_content).max(sizes.min_content)
+                                }
+                            }
+                        };
+                        (border, false)
                     } else {
-                        match self.space.available[0] {
-                            Available::MinContent => sizes.min_content,
-                            Available::MaxContent => sizes.max_content,
-                            Available::Definite(v) => {
-                                v.min(sizes.max_content).max(sizes.min_content)
+                        let offer = match self.space.available[0] {
+                            Available::Definite(v) => Some(v),
+                            _ => None,
+                        };
+                        let mut min_b = self.c.metrics.min[0];
+                        let mut max_b = self.c.metrics.max[0].unwrap_or(U::MAX);
+                        if !self.space.ignore_own_bounds[0] {
+                            if let Some(kw) = parent.min_size[0].intrinsic_keyword() {
+                                if let Some(v) = kw.evaluate(sizes, offer) {
+                                    min_b = min_b.max(v);
+                                }
+                            }
+                            if let Some(kw) = parent.max_size[0].intrinsic_keyword() {
+                                if let Some(v) = kw.evaluate(sizes, offer) {
+                                    max_b = max_b.min(v);
+                                }
                             }
                         }
+                        let clamp_kw = |v: U| v.min(max_b).max(min_b);
+                        let border = if let Some(inline) = self.c.inner[0] {
+                            clamp_kw((inline + self.c.metrics.edges[0]).max(sizes.min_content))
+                        } else if !self.space.ignore_own_size[0]
+                            && parent.size[0].is_intrinsic_keyword()
+                        {
+                            let kw = parent.size[0].intrinsic_keyword().unwrap();
+                            clamp_kw(kw.evaluate(sizes, offer).unwrap_or(sizes.max_content))
+                        } else if !self.space.ignore_own_size[0] && self.c.metrics.size[0].is_some()
+                        {
+                            clamp_kw(self.c.metrics.size[0].unwrap())
+                        } else {
+                            clamp_kw(match self.space.available[0] {
+                                Available::MinContent => sizes.min_content,
+                                Available::MaxContent => sizes.max_content,
+                                Available::Definite(v) => {
+                                    if parent.display == Display::Flex
+                                        && (parent.min_size[0].is_intrinsic_keyword()
+                                            || parent.max_size[0].is_intrinsic_keyword())
+                                    {
+                                        v
+                                    } else {
+                                        v.min(sizes.max_content).max(sizes.min_content)
+                                    }
+                                }
+                            })
+                        };
+                        let definite = (!self.space.ignore_own_size[0]
+                            && (parent.size[0].is_intrinsic_keyword()
+                                || self.c.metrics.size[0].is_some()))
+                            || (parent.display == Display::Flex && offer.is_some());
+                        (border, definite)
                     };
                     if let Err(error) = self.c.set_intrinsic_inline(
                         parent,
@@ -294,6 +356,10 @@ impl Layout {
                         ctx.tree.calc_table(),
                     ) {
                         return Some(error.into());
+                    }
+                    if was_kw_definite {
+                        self.c.definite[0] = true;
+                        self.space.available[0] = Available::Definite(border);
                     }
                     // Re-resolve percentage bases on wrapped rows after determining
                     // the used min-content width.

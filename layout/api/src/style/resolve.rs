@@ -1,6 +1,48 @@
 //! Length resolution from computed style values into layout units.
 use super::*;
 
+/// Resolve CSS Sizing 4 `stretch` keyword to a border-box size on logical `axis`.
+/// Returns `Ok(Some(border_box_size))` when `value` is `Stretch` and `basis` is definite,
+/// subtracting non-auto margins along `axis` (CSS Sizing 4 §4.1: auto margins count as 0).
+#[inline]
+pub fn resolve_stretch(
+    style: &BoxStyle,
+    axis: usize,
+    basis: Option<LayoutUnit>,
+    inline_basis: Option<LayoutUnit>,
+    edges: LayoutUnit,
+    calc: &CalcTable,
+) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
+    let Some(avail) = basis else {
+        return Ok(None);
+    };
+    let m = resolve_signed_edges(&style.margin, inline_basis, calc)?;
+    let [a, b] = match style.writing.mode {
+        WritingMode::HorizontalTb => {
+            if axis == 0 {
+                [3, 1]
+            } else {
+                [0, 2]
+            }
+        }
+        WritingMode::VerticalRl | WritingMode::SidewaysRl => {
+            if axis == 0 {
+                [0, 2]
+            } else {
+                [1, 3]
+            }
+        }
+        WritingMode::VerticalLr | WritingMode::SidewaysLr => {
+            if axis == 0 {
+                [0, 2]
+            } else {
+                [3, 1]
+            }
+        }
+    };
+    Ok(Some((avail - m[a] - m[b]).max(edges)))
+}
+
 /// Resolve an authored length once. Indefiniteness is separate from an invalid value.
 #[inline]
 pub fn resolve_length(
@@ -10,6 +52,7 @@ pub fn resolve_length(
 ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
     match value {
         LengthValue::Auto => Ok(None),
+        LengthValue::Keyword(k) if k.is_intrinsic() || k == SizeKeyword::Stretch => Ok(None),
         LengthValue::Px(px) if (px.to_bits() & 0x7fff_ffff) == 0 => Ok(Some(LayoutUnit::ZERO)),
         LengthValue::Px(px) => {
             LayoutUnit::saturating_from_f64(f64::from(px), Rounding::Trunc).map(Some)
@@ -26,6 +69,9 @@ fn resolve_length_slow(
 ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
     let px = match value {
         LengthValue::Auto => return Ok(None),
+        LengthValue::Keyword(k) if k.is_intrinsic() || k == SizeKeyword::Stretch => {
+            return Ok(None)
+        }
         LengthValue::Keyword(_) => return Err(UnitDiagnostic::NeedsIntrinsicSize),
         LengthValue::Px(px) => f64::from(px),
         // A programmatic fraction that is not finite is refused whether or

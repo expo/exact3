@@ -38,6 +38,7 @@ const BUNDLED_IMAGE_EXTS: [&str; 8] = [
 /// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
 const ORIGIN_ASSET: &str = "assets/exact-origin.txt";
 const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
+const WORLD_GLYPHS_CLASS: &str = "dev.exact.shell.ExactWorldGlyphs";
 const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
 const HYBRID_MIN_SDK: u32 = 29;
 const WORLD_MIN_SDK: u32 = 33;
@@ -680,6 +681,9 @@ pub(crate) fn verify_hybrid_with(
     let has_world_surface_class = dex_entries
         .iter()
         .any(|dex| game::defines(dex, WORLD_SURFACE_CLASS).is_ok());
+    let has_world_glyphs_class = dex_entries
+        .iter()
+        .any(|dex| game::defines(dex, WORLD_GLYPHS_CLASS).is_ok());
 
     if let Some(world) = &expected.world {
         let surf =
@@ -711,6 +715,10 @@ pub(crate) fn verify_hybrid_with(
     } else if has_world_surface_class {
         return Err(format!(
             "non-world APK DEX leaked {WORLD_SURFACE_CLASS} (violates P9 zero-world isolation)"
+        ));
+    } else if has_world_glyphs_class {
+        return Err(format!(
+            "non-world APK DEX leaked {WORLD_GLYPHS_CLASS} (violates P9 zero-world isolation)"
         ));
     }
 

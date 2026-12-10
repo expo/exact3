@@ -115,9 +115,13 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         {
             return None;
         }
-        if item_alignment(self.s, cs, 0).0 == AlignSelf::Baseline
-            || item_alignment(self.s, cs, 1).0 == AlignSelf::Baseline
-        {
+        if matches!(
+            item_alignment(self.s, cs, 0).0,
+            AlignSelf::Baseline | AlignSelf::LastBaseline
+        ) || matches!(
+            item_alignment(self.s, cs, 1).0,
+            AlignSelf::Baseline | AlignSelf::LastBaseline
+        ) {
             return None;
         }
         Some((has_kids, is_leaf))

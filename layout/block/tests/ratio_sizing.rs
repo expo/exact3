@@ -149,7 +149,7 @@ fn ratio_cross_caps_distinguish_rows_columns_and_orthogonal_items() {
         );
         let writing = if orthogonal {
             Writing {
-                mode: WritingMode::VerticalRl,
+                mode: WritingMode::SidewaysRl,
                 ..Default::default()
             }
         } else {

@@ -179,7 +179,7 @@ macro_rules! tags {
         }
     };
 }
-tags!(WritingMode{HorizontalTb=0,VerticalRl=1,VerticalLr=2});
+tags!(WritingMode{HorizontalTb=0,VerticalRl=1,VerticalLr=2,SidewaysRl=3,SidewaysLr=4});
 tags!(Direction{Ltr=0,Rtl=1});
 tags!(StaticAlignment{Near=0,Far=1,Center=2,SafeCenterNear=3,SafeCenterFar=4,SafeFar=5,SafeNear=6,SpaceCenter=7,SpaceEnd=8,SafeSpaceCenter=9,SafeSpaceEnd=10,SafeSpaceStart=11});
 tags!(FloatSide{None=0,Left=1,Right=2,InlineStart=3,InlineEnd=4});

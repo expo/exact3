@@ -14,7 +14,7 @@ use crate::{
 };
 use std::fmt::Write;
 
-const VOID: [&str; 3] = ["br", "link", "meta"];
+const VOID: [&str; 4] = ["br", "img", "link", "meta"];
 
 /// The URL path the reading of `path` is served at, beside the original so
 /// that relative references resolve the same.
@@ -37,9 +37,19 @@ fn escape(text: &str, attribute: bool) -> String {
     out
 }
 
-pub fn html(doc: &Document<'_>, styles: &[String]) -> String {
+pub fn html(doc: &Document<'_>, styles: &[String], before_styles: &[Option<String>]) -> String {
     let mut out = String::from("<!DOCTYPE html>");
-    element(doc, styles, 0, &mut out);
+    let mut extra_style = String::new();
+    for (idx, bs) in before_styles.iter().enumerate() {
+        if let Some(css) = bs {
+            write!(
+                extra_style,
+                ".exact-before-{idx}::before{{content:'';{css}}}"
+            )
+            .unwrap();
+        }
+    }
+    element(doc, styles, before_styles, &extra_style, 0, &mut out);
     out
 }
 
@@ -54,7 +64,14 @@ fn text_of(doc: &Document<'_>, index: usize) -> String {
         .collect()
 }
 
-fn element(doc: &Document<'_>, styles: &[String], index: usize, out: &mut String) {
+fn element(
+    doc: &Document<'_>,
+    styles: &[String],
+    before_styles: &[Option<String>],
+    extra_style: &str,
+    index: usize,
+    out: &mut String,
+) {
     let node = &doc.elements[index];
     let name = node.name.as_str();
     let stylesheet_link = name == "link"
@@ -63,13 +80,36 @@ fn element(doc: &Document<'_>, styles: &[String], index: usize, out: &mut String
                 .eq_ignore_ascii_case("stylesheet")
         });
     write!(out, "<{name}").unwrap();
+    let has_before = before_styles.get(index).is_some_and(Option::is_some);
+    let mut wrote_class = false;
     for (attribute, value) in &node.attrs {
         if attribute == "style" || (stylesheet_link && attribute == "href" && value != AHEM) {
             continue;
         }
-        write!(out, " {attribute}=\"{}\"", escape(value, true)).unwrap();
+        let attr_out = if name == "svg" && attribute == "viewbox" {
+            "viewBox"
+        } else {
+            attribute.as_str()
+        };
+        if has_before && attribute == "class" {
+            wrote_class = true;
+            write!(
+                out,
+                " class=\"{} exact-before-{index}\"",
+                escape(value, true)
+            )
+            .unwrap();
+        } else {
+            write!(out, " {attr_out}=\"{}\"", escape(value, true)).unwrap();
+        }
     }
-    write!(out, " style=\"{}\">", escape(&styles[index], true)).unwrap();
+    if has_before && !wrote_class {
+        write!(out, " class=\"exact-before-{index}\"").unwrap();
+    }
+    if !styles[index].is_empty() {
+        write!(out, " style=\"{}\"", escape(&styles[index], true)).unwrap();
+    }
+    out.push('>');
     if VOID.contains(&name) {
         return;
     }
@@ -82,6 +122,9 @@ fn element(doc: &Document<'_>, styles: &[String], index: usize, out: &mut String
         }
         "script" => out.push_str(&text_of(doc, index)),
         _ => {
+            if name == "head" && !extra_style.is_empty() {
+                write!(out, "<style>{extra_style}</style>").unwrap();
+            }
             if name == "pre"
                 && matches!(node.children.first(), Some(Child::Text(text)) if text.starts_with('\n'))
             {
@@ -90,7 +133,9 @@ fn element(doc: &Document<'_>, styles: &[String], index: usize, out: &mut String
             }
             for child in &node.children {
                 match child {
-                    Child::Element(child) => element(doc, styles, *child, out),
+                    Child::Element(child) => {
+                        element(doc, styles, before_styles, extra_style, *child, out)
+                    }
                     Child::Text(text) => out.push_str(&escape(text, false)),
                 }
             }

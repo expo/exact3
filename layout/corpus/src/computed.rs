@@ -129,6 +129,8 @@ pub const ROWS: &[(&str, Read)] = &[
             WritingMode::HorizontalTb => "horizontal-tb",
             WritingMode::VerticalRl => "vertical-rl",
             WritingMode::VerticalLr => "vertical-lr",
+            WritingMode::SidewaysRl => "sideways-rl",
+            WritingMode::SidewaysLr => "sideways-lr",
         }
         .into()
     }),

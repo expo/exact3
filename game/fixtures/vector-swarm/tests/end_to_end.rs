@@ -360,6 +360,10 @@ fn vector_swarm_runs_compute_indirect_and_painter_on_wgpu_and_handles_commands()
     assert!(hud.contains(r#""indirect":true"#), "hud={hud}");
     assert!(hud.contains(r#""painterReady":true"#), "hud={hud}");
     assert!(hud.contains(r#""blur":false"#), "hud={hud}");
+    #[cfg(target_vendor = "apple")]
+    assert!(hud.contains(r#""glyphBackend":"CoreText""#), "hud={hud}");
+    #[cfg(not(target_vendor = "apple"))]
+    assert!(hud.contains(r#""glyphBackend":"Fallback""#), "hud={hud}");
 
     // W1 seeded check: without INDIRECT_FIRST_INSTANCE, world emits DrawIndexed and sets indirect=false.
     let no_ind = hosted_with_bundle_for(
@@ -499,6 +503,14 @@ fn vector_swarm_runs_end_to_end_on_metal_with_indirect_blur_glyphs_within_12_mib
     assert!(
         arena_bright > 300,
         "Metal DrawIndexedIndirect drones + analytic rings must render visibly (got {arena_bright})"
+    );
+
+    let mut hud_metal = String::new();
+    let rec_metal = world.record(&mut hud_metal).expect("Metal record");
+    assert!(rec_metal.sequence.is_some());
+    assert!(
+        hud_metal.contains(r#""glyphBackend":"CoreText""#),
+        "hud_metal={hud_metal}"
     );
 
     #[cfg(debug_assertions)]

@@ -853,7 +853,7 @@ fn a_relative_flex_item_unions_shifted_overflow_with_its_in_flow_margin_box() {
 
 #[test]
 fn a_vertical_flex_offer_is_refused_at_dispatch() {
-    for mode in [WritingMode::VerticalRl, WritingMode::VerticalLr] {
+    for mode in [WritingMode::SidewaysRl, WritingMode::SidewaysLr] {
         let (tree, root) = flat(container(), &[item(20.)]);
         let releases = LayoutReleases::default();
         let mut job = releases.job(1, 1, tree, SolverRegistry::new(flex_factory));

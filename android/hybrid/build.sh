@@ -394,7 +394,8 @@ if [ "$has_tier2" = "1" ]; then
 fi
 if [ -n "$world_game" ]; then
     javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" \
-        "$root/android/shell/java/dev/exact/shell/ExactWorldSurface.java"
+        "$root/android/shell/java/dev/exact/shell/ExactWorldSurface.java" \
+        "$root/android/shell/java/dev/exact/shell/ExactWorldGlyphs.java"
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/world/ExactWorldHost.kt"
 fi
 compile_cp="$android_jar:$kotlin_stdlib:$stage/classes"

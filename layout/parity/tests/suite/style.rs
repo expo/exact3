@@ -210,7 +210,7 @@ fn grid_alignment(value: &str) -> Result<GridAlignment, Missing> {
         "left" => return Ok(GridAlignment::Left { safe }),
         "right" => return Ok(GridAlignment::Right { safe }),
         _ => {
-            keyword!(value,AlignSelf,"auto"=>Auto,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"center"=>Center,"baseline"=>Baseline)
+            keyword!(value,AlignSelf,"auto"=>Auto,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"center"=>Center,"baseline"=>Baseline,"first baseline"=>Baseline,"last baseline"=>LastBaseline)
         }
     };
     Ok(if safe {
@@ -342,7 +342,7 @@ pub fn compute_for_node_with_columns(
             }
             "direction" => s.writing.direction = keyword!(v,Direction,"ltr"=>Ltr,"rtl"=>Rtl),
             "writing-mode" => {
-                s.writing.mode = keyword!(v,WritingMode,"horizontal-tb"=>HorizontalTb,"vertical-rl"=>VerticalRl,"vertical-lr"=>VerticalLr)
+                s.writing.mode = keyword!(v,WritingMode,"horizontal-tb"=>HorizontalTb,"vertical-rl"=>VerticalRl,"vertical-lr"=>VerticalLr,"sideways-rl"=>SidewaysRl,"sideways-lr"=>SidewaysLr)
             }
             "aspect-ratio" => {
                 let value = v.trim();
@@ -373,7 +373,7 @@ pub fn compute_for_node_with_columns(
                 s.justify_content = keyword!(v,JustifyContent,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"space-around"=>SpaceAround,"space-evenly"=>SpaceEvenly,"space-between"=>SpaceBetween)
             }
             "align-content" => {
-                s.align_content = keyword!(v,AlignContent,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"space-around"=>SpaceAround,"space-evenly"=>SpaceEvenly,"space-between"=>SpaceBetween,"baseline"=>Baseline)
+                s.align_content = keyword!(v,AlignContent,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"space-around"=>SpaceAround,"space-evenly"=>SpaceEvenly,"space-between"=>SpaceBetween,"baseline"=>Baseline,"first baseline"=>Baseline,"last baseline"=>LastBaseline)
             }
             "align-items" => align_items = v,
             "align-self" => align_self = v,
@@ -571,7 +571,7 @@ pub fn compute_for_node_with_columns(
     {
         self_aligned_items = Some(align_items == "self-start");
     } else {
-        s.align_items = keyword!(align_items,AlignItems,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"baseline"=>Baseline);
+        s.align_items = keyword!(align_items,AlignItems,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"baseline"=>Baseline,"first baseline"=>Baseline,"last baseline"=>LastBaseline);
     }
     if grid_child {
         s.grid_item.justify_self = grid_alignment(justify_self)?;
@@ -608,12 +608,9 @@ pub fn compute_for_node_with_columns(
                 } else {
                     1
                 };
-                let reverse = if axis == 0 {
-                    p.style.writing.direction != s.writing.direction
-                } else {
-                    (p.style.writing.mode == WritingMode::VerticalRl)
-                        != (s.writing.mode == WritingMode::VerticalRl)
-                };
+                let physical = axis ^ usize::from(p.style.writing.mode.is_vertical());
+                let reverse = p.style.writing.reversed_physical_axes()[physical]
+                    != s.writing.reversed_physical_axes()[physical];
                 Some(if start ^ reverse {
                     AlignSelf::Start
                 } else {
@@ -623,7 +620,7 @@ pub fn compute_for_node_with_columns(
         s.align_self = if let Some(edge) = self_edge {
             edge
         } else {
-            keyword!(align_self,AlignSelf,"auto"=>Auto,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"baseline"=>Baseline)
+            keyword!(align_self,AlignSelf,"auto"=>Auto,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"baseline"=>Baseline,"first baseline"=>Baseline,"last baseline"=>LastBaseline)
         };
     }
     if !allow_columns && s.display == Display::Block && columns.into_iter().any(|active| active) {
@@ -632,14 +629,21 @@ pub fn compute_for_node_with_columns(
     // Block containers align their in-flow block-level children inline
     // (CSS Box Alignment 3 §6.1); `legacy` inheritance and positioned boxes
     // are refused.
-    if matches!(s.display, Display::Block | Display::InlineBlock) {
+    if matches!(
+        s.display,
+        Display::Block | Display::FlowRoot | Display::InlineBlock
+    ) {
         if justify_items.contains("legacy") {
             return Err("justify-items-legacy");
         }
         s.grid_container.justify_items = grid_alignment(justify_items)?;
     }
-    let block_parent =
-        parent.filter(|p| matches!(p.style.display, Display::Block | Display::InlineBlock));
+    let block_parent = parent.filter(|p| {
+        matches!(
+            p.style.display,
+            Display::Block | Display::FlowRoot | Display::InlineBlock
+        )
+    });
     if let Some(p) = block_parent {
         s.grid_item.justify_self = grid_alignment(justify_self)?;
         // A positioned box's own `align-self` reaches the block frame, which
@@ -670,6 +674,11 @@ pub fn compute_for_node_with_columns(
         physical_overflow[1].unwrap_or(default_overflow[1]),
     ]);
     let inline = usize::from(s.writing.mode != WritingMode::HorizontalTb);
+    if inline == 1 {
+        s.size.swap(0, 1);
+        s.min_size.swap(0, 1);
+        s.max_size.swap(0, 1);
+    }
     s.overflow = [physical[inline], physical[1 - inline]];
     let [top, right, bottom, left] = std::array::from_fn(|i| {
         let width = if painted[i] { widths[i] * zoom } else { 0. };

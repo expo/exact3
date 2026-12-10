@@ -17,11 +17,11 @@
 //! shipping iOS/Android builds contain zero WGSL tokens and zero `naga` symbols.
 #![forbid(unsafe_code)]
 
-use crate::glyphs::{build_exgl_banner, SwarmGlyphRasterizer, BADGE_BOLT, BADGE_CORE};
 use crate::sim::{snapshot_drones, ArenaState, Drone, ARENA_RADIUS, MAX_DRONES};
 use exact_game_core::Sim;
-use exact_game_host::{Format, Frame, Handle, Refusal, Reply, Texture};
+use exact_game_host::{Format, Frame, Handle, OsTextBridge, Refusal, Reply, Texture};
 use exact_game_hosted::FrameOverlay;
+use exact_game_os_text::OsGlyphEngine;
 use exact_game_render_core::{Selection, ShaderKeys};
 use exact_gpu_device::{
     self as d, Binding, BindingKind, BindingLayout, BindingResource, BlendComponent, BlendFactor,
@@ -34,7 +34,7 @@ use exact_gpu_device::{
 use exact_gpu_painter::{
     decode_exgl, encode_exgl_v3, vertex_layout as painter_vertex_layout, Color, CompositeOp,
     FillRule, LineCap, LineJoin, PaintList, Painter, PainterCommand, Path, Progress, Replay,
-    StrokeStyle, Transform,
+    StrokeStyle, Transform, EXGL_DECO_LINE_THROUGH, EXGL_DECO_UNDERLINE,
 };
 
 #[cfg(not(exact_baked_shaders))]
@@ -144,13 +144,27 @@ impl OverlayShaderKeys {
 }
 
 /// Shared live telemetry exported from the overlay to the Contract HUD record.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct OverlayTelemetry {
     pub indirect_active: bool,
     pub painter_ready: bool,
     pub frames_encoded: u64,
     pub last_visible_drones: u32,
     pub painter_charged_kib: u32,
+    pub glyph_backend: &'static str,
+}
+
+impl Default for OverlayTelemetry {
+    fn default() -> Self {
+        Self {
+            indirect_active: false,
+            painter_ready: false,
+            frames_encoded: 0,
+            last_visible_drones: 0,
+            painter_charged_kib: 0,
+            glyph_backend: "Fallback",
+        }
+    }
 }
 
 struct SwarmGpuHandles {
@@ -210,7 +224,7 @@ pub struct SwarmOverlay {
     picture_view: Option<(Handle<Texture>, Handle<TextureView>)>,
     next_view_index: u32,
     painter: Option<Painter>,
-    rasterizer: SwarmGlyphRasterizer,
+    glyphs: OsGlyphEngine,
     telemetry: std::rc::Rc<std::cell::Cell<OverlayTelemetry>>,
 }
 
@@ -219,9 +233,11 @@ impl SwarmOverlay {
         capabilities: Capabilities,
         telemetry: std::rc::Rc<std::cell::Cell<OverlayTelemetry>>,
     ) -> Self {
+        let glyphs = OsGlyphEngine::new();
         let indirect_active = capabilities.contains(Capabilities::INDIRECT_FIRST_INSTANCE);
         telemetry.set(OverlayTelemetry {
             indirect_active,
+            glyph_backend: glyphs.backend_name(),
             ..OverlayTelemetry::default()
         });
         Self {
@@ -231,7 +247,7 @@ impl SwarmOverlay {
             picture_view: None,
             next_view_index: OVERLAY_HANDLE_BASE + 128,
             painter: None,
-            rasterizer: SwarmGlyphRasterizer,
+            glyphs,
             telemetry,
         }
     }
@@ -643,7 +659,12 @@ impl SwarmOverlay {
         Ok(alive_count)
     }
 
-    fn build_painter_list(&self, arena: &ArenaState, alive: u32, pixels: [u32; 2]) -> PaintList {
+    fn build_painter_list(
+        &mut self,
+        arena: &ArenaState,
+        alive: u32,
+        pixels: [u32; 2],
+    ) -> PaintList {
         let w = pixels[0] as f32;
         let h = pixels[1] as f32;
         let cx = w * 0.5;
@@ -752,17 +773,60 @@ impl SwarmOverlay {
         );
 
         // 3. Top glass HUD banner: GPU two-pass separable Gaussian blur over the live arena!
-        // Keep blur region compact (<= 4 tiles = 256×128 max) so single-submission HUD stays
-        // within 1-2 ms even on mobile GPUs while still crossing multi-tile boundaries (`x=64`).
         // Offset safely below mobile status-bar / camera-cutout area when full-bleed (`viewport-fit="cover"`).
+        let is_hidpi_phone = pixels[0] >= 900 || pixels[1] > 1400;
+        let (head_px, sub_px, line_gap, pad_x, pad_y) = if is_hidpi_phone {
+            (26.0f32, 20.0f32, 8.0f32, 18u32, 14u32)
+        } else {
+            (18.0f32, 14.0f32, 5.0f32, 12u32, 10u32)
+        };
+        let headline = format!("⚡ VECTOR SWARM · W{} · SCORE {}", arena.wave, arena.score);
+        let mode_tag = if self.uses_indirect() { "IND" } else { "DIR" };
+        let blur_tag = if arena.blur_enabled { "ON" } else { "OFF" };
+        let subline = format!("🛡️ {} · {} DRONES · 🔥 BLUR {}", mode_tag, alive, blur_tag);
+        let sub_deco = if arena.blur_enabled {
+            0
+        } else {
+            EXGL_DECO_LINE_THROUGH
+        };
+        let doc = self.glyphs.shape_banner_doc(
+            &[
+                (&headline, head_px, true, 0xEAF8_FFFF, EXGL_DECO_UNDERLINE),
+                (&subline, sub_px, false, 0x78E6_FFFF, sub_deco),
+            ],
+            line_gap,
+        );
+        let max_text_w = doc
+            .lines
+            .iter()
+            .map(|l| l.used)
+            .fold(0.0f32, f32::max)
+            .ceil() as u32;
+        let text_h = doc
+            .lines
+            .last()
+            .map(|l| (l.origin_y + l.height).ceil() as u32)
+            .unwrap_or(56);
+
         let banner_x = ((w * 0.06) as u32).min(pixels[0].saturating_sub(16));
         let banner_y = ((h * 0.08) as u32)
             .max(if pixels[1] > 1400 { 160 } else { 20 })
             .min(pixels[1].saturating_sub(16));
-        let banner_w = ((w * 0.88) as u32)
-            .clamp(160, 440)
-            .min(pixels[0] - banner_x);
-        let banner_h = 84u32.min(pixels[1] - banner_y);
+        let max_banner_w = pixels[0].saturating_sub(banner_x + 8).max(16);
+        let desired_w = max_text_w.saturating_add(pad_x * 2 + 8);
+        let banner_w = desired_w
+            .clamp(
+                if is_hidpi_phone { 420 } else { 220 },
+                if is_hidpi_phone { 940 } else { 440 },
+            )
+            .min(max_banner_w);
+        let banner_h = text_h
+            .saturating_add(pad_y * 2)
+            .clamp(
+                if is_hidpi_phone { 92 } else { 68 },
+                if is_hidpi_phone { 140 } else { 104 },
+            )
+            .min(pixels[1].saturating_sub(banner_y));
         if arena.blur_enabled && banner_w >= 64 && banner_h >= 32 {
             list.blur_rect(
                 banner_x,
@@ -813,22 +877,11 @@ impl SwarmOverlay {
             },
         );
 
-        // 4. EXGL v3 wire round-trip -> dual-atlas glyph runs (Alpha8 text + RGBA8 badges + decorations).
-        let headline = format!("SWARM W{} S:{}", arena.wave, arena.score);
-        let mode_tag = if self.uses_indirect() { "IND" } else { "DIR" };
-        let blur_tag = if arena.blur_enabled { "ON" } else { "OFF" };
-        let subline = format!("{} DRN:{} BLUR:{}", mode_tag, alive, blur_tag);
-        let badge = if arena.pulse_alpha > 0.25 {
-            BADGE_BOLT
-        } else {
-            BADGE_CORE
-        };
-        let doc = build_exgl_banner(badge, &headline, &subline, 16.0, 0xEAF8_FFFF, 0x78E6_FFFF);
-        // Round-trip through `encode_exgl_v3` -> `decode_exgl` so the wire decoder runs live every frame.
+        // 4. EXGL v3 wire round-trip -> OS-shaped dual-atlas glyph runs (Alpha8 text + RGBA8 OS emoji + decorations).
         let wire = encode_exgl_v3(&doc);
         if let Ok(decoded) = decode_exgl(&wire) {
             list.glyph_doc(
-                [(banner_x + 12) as f32, (banner_y + 10) as f32],
+                [(banner_x + pad_x) as f32, (banner_y + pad_y) as f32],
                 decoded,
                 Color {
                     r: 235,
@@ -909,7 +962,7 @@ impl FrameOverlay for SwarmOverlay {
                 pixels[0],
                 pixels[1],
                 &list,
-                &mut self.rasterizer,
+                &mut self.glyphs,
             );
             if let Some(painter) = self.painter.as_mut() {
                 if painter.can_encode() {
@@ -933,6 +986,7 @@ impl FrameOverlay for SwarmOverlay {
         tel.last_visible_drones = visible;
         tel.painter_charged_kib = charged_kib;
         tel.painter_ready = self.painter.is_some();
+        tel.glyph_backend = self.glyphs.backend_name();
         self.telemetry.set(tel);
         Ok(())
     }
@@ -945,6 +999,13 @@ impl FrameOverlay for SwarmOverlay {
 
     fn wants_continuous_frames(&self) -> bool {
         true
+    }
+
+    fn set_os_text_bridge(&mut self, bridge: std::sync::Arc<dyn OsTextBridge>) {
+        self.glyphs.set_android_bridge(bridge);
+        let mut tel = self.telemetry.get();
+        tel.glyph_backend = self.glyphs.backend_name();
+        self.telemetry.set(tel);
     }
 }
 
