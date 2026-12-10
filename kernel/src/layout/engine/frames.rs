@@ -200,7 +200,8 @@ impl el::SolverFrame for MulticolFlowFrame {
                 frag.self_collapsing = false;
                 if need_oof {
                     let existing: Vec<el::PlacedChild> = frag.children.iter().copied().collect();
-                    let mut writable = el::ChildList::with_hint(existing.len() + frag.out_of_flow.len());
+                    let mut writable =
+                        el::ChildList::with_hint(existing.len() + frag.out_of_flow.len());
                     for c in existing {
                         writable.push(ctx.arena, c);
                     }
@@ -237,7 +238,8 @@ impl MulticolFlowFrame {
             let contains = e.containing_block.is_some()
                 || space.layout_root
                 || ctx.tree.parent(ctx.node).is_none()
-                || (style.position != el::Position::Static && child.position != el::Position::Fixed);
+                || (style.position != el::Position::Static
+                    && child.position != el::Position::Fixed);
             if !contains {
                 let frag = self.deferred_frag.as_mut().unwrap();
                 let mut exported = std::mem::take(&mut frag.out_of_flow).into_vec();

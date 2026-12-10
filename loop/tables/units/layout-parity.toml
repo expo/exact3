@@ -41,4 +41,4 @@ paths = [
     "kernel/tests/it/support/reader.rs",
 ]
 
-reason = "Each sample reading starts 5,463 solver layouts over 5,804 generated turns. It admits 3,633 turns and projects 49,929 boxes from 3,385 recording layouts. The comparison checks divided rectangles and reachable scroll origins. The row asserts the replay workload and runs the generated column families on one test thread."
+reason = "Compares every twentieth recorded browser fixture/case in the parity ledger and exercises the comparator's offset seeds, document reconstruction, and generated column families on one test thread."

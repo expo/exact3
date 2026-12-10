@@ -1202,6 +1202,7 @@ grow = [
   [9, "Evaluate calc() edge padding/margin against zero basis during intrinsic sizing to preserve fixed length terms per CSS Box Sizing 3 §5.2.1 (LLP 1245 Wave 2)."],
   [18, "Add ButtonFrame::with_clamped_labels opt-in in layout/block so Tier-2 card buttons admit line-clamp text labels without altering default parity refusals."],
   [140, "Add native absolute_clearance/inset_credit, optional grid track_limit override, O(1) definite placement and duplicate span coalescing, measured block alignment factory, fixed-size flex scrollbar-gutter handling, and receipt remaining-budget guard for exact-kernel's layout bridge."],
+  [12, "Add block_factory_with_measured_leaves_and_alignment_exporting_oof so MulticolFlowFrame positions absolute children against the widened multicol outer box."],
 ]
 
 [[piece]]
