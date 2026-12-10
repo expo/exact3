@@ -78,7 +78,7 @@ toml = "1"
 # Pure SHA-2 and UUID helpers for Rust source entropy tests (LLP 1069.005 D5).
 exact-data-crypto = { path = "../../data/crypto" }
 exact-motion = { path = "../../motion" }
-exact-core-engine = { path = "../../engine/core-engine", features = ["ssr"] }
+exact-core-engine = { path = "../../engine/core-engine", features = ["kernel-snapshot"] }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-engine-api = { path = "../../engine/api" }

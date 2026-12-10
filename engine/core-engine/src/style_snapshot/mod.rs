@@ -15,7 +15,11 @@ use super::*;
 use builder::Builder;
 use exact_core_eval::{run, ResourcePart, Scope, Step, Trap};
 use exact_core_route::Routes;
-use exact_kernel::{Kernel, NodeType, Op, StyleId, StyleProps, ViewId};
+#[cfg(feature = "kernel-snapshot")]
+use exact_kernel::Kernel;
+use exact_kernel_style::style_tree::{StyleNodeRef, StyleOp as Op, StyleTree};
+use exact_kernel_style::{NodeType, StyleId, StyleProps};
+type ViewId = u32;
 use exact_plan::{
     ArmsId, BindingKind, Code, ComponentUsesId, NodesId, Opcode, Plan, RegionKind, RegionsId,
     SlotsId, Value,
@@ -491,11 +495,37 @@ impl Scope for DevScope<'_> {
 pub type SsrViewId = ViewId;
 
 /// Borrowed read-only node handle inside a [`DevStyleSnapshot`].
-pub type SsrNode<'a> = exact_kernel::NodeRef<'a>;
+pub type SsrNode<'a> = StyleNodeRef<'a>;
+
+#[cfg(feature = "kernel-snapshot")]
+fn to_kernel_op(op: &Op) -> exact_kernel::Op {
+    match op {
+        Op::CreateView { id, node_type } => exact_kernel::Op::CreateView {
+            id: *id,
+            node_type: *node_type,
+        },
+        Op::SetProp { id, prop, value } => exact_kernel::Op::SetProp {
+            id: *id,
+            prop: *prop,
+            value: value.clone(),
+        },
+        Op::SetStyle { id, patch } => exact_kernel::Op::SetStyle {
+            id: *id,
+            patch: patch.clone(),
+        },
+        Op::SetChildren { id, children } => exact_kernel::Op::SetChildren {
+            id: *id,
+            children: children.clone(),
+        },
+        Op::AttachRoot { id } => exact_kernel::Op::AttachRoot { id: *id },
+    }
+}
 
 /// Read-only development & SSR inspection snapshot over a live [`CoreEngine`] session or static [`Plan`].
 pub struct DevStyleSnapshot {
     plan: Arc<Plan>,
+    tree: StyleTree,
+    #[cfg(feature = "kernel-snapshot")]
     kernel: Kernel,
     core_to_kernel: HashMap<Node, ViewId>,
     kernel_to_core: HashMap<ViewId, Node>,
@@ -545,52 +575,45 @@ impl DevStyleSnapshot {
 
     /// Root view ids of this snapshot in document order.
     pub fn roots(&self) -> Vec<SsrViewId> {
-        self.kernel.roots()
+        self.tree.roots()
     }
 
     /// Borrow a snapshot node by its [`SsrViewId`].
     pub fn view_node(&self, view: SsrViewId) -> Option<SsrNode<'_>> {
-        self.kernel.node(view)
+        self.tree.node(view)
     }
 
     /// Chosen option of a `<select>` node, if any.
-    pub fn select_chosen(&self, view: SsrViewId) -> Option<exact_kernel::Choice> {
-        self.kernel.select_chosen(view)
+    pub fn select_chosen(&self, view: SsrViewId) -> Option<exact_kernel_style::Choice> {
+        self.tree.select_chosen(view)
     }
 
     /// Snapshot `SsrViewId`s whose `testId` equals `test_id`.
     pub fn find_views_by_test_id(&self, test_id: &str) -> Vec<SsrViewId> {
-        self.kernel
-            .find_by_test_id(test_id)
-            .into_iter()
-            .filter_map(|k| self.kernel.node_by_key(k).map(|n| n.id))
-            .collect()
+        self.tree.find_by_test_id(test_id)
     }
 
-    /// Underlying `exact_kernel::Kernel` for snapshot geometry/SVG inspection.
+    /// Underlying `exact_kernel::Kernel` for legacy test geometry/layout inspection.
+    #[cfg(feature = "kernel-snapshot")]
     pub fn kernel(&self) -> &Kernel {
         &self.kernel
     }
 
-    /// Mutable access to the snapshot's `exact_kernel::Kernel` for hostless layout tests.
+    /// Mutable access to the snapshot's `exact_kernel::Kernel` for legacy hostless layout tests.
+    #[cfg(feature = "kernel-snapshot")]
     pub fn kernel_mut(&mut self) -> &mut Kernel {
         &mut self.kernel
     }
 
     /// Consume this snapshot and return its owned `exact_kernel::Kernel`.
+    #[cfg(feature = "kernel-snapshot")]
     pub fn into_kernel(self) -> Kernel {
         self.kernel
     }
 
     fn head_node(&self, id: ViewId) -> Option<exact_plan_kernel_helpers::head::HeadNode<'_>> {
-        let node = self.kernel.node(id)?;
-        let arena = self.kernel.arena();
-        let slot = arena.key_of(id)?.index;
-        let kids: Vec<ViewId> = arena
-            .children(slot)
-            .iter()
-            .map(|&child| arena.local_id(child))
-            .collect();
+        let node = self.tree.node(id)?;
+        let kids = node.children();
         Some((
             node.node_type,
             node.props,
@@ -600,21 +623,16 @@ impl DevStyleSnapshot {
 
     /// Active document `<head>` fields (skipping inactive navigation routes).
     pub fn head(&self) -> exact_plan_kernel_helpers::head::Head {
-        exact_plan_kernel_helpers::head::head_of(self.kernel.roots(), |id| self.head_node(id))
+        exact_plan_kernel_helpers::head::head_of(self.tree.roots(), |id| self.head_node(id))
     }
 
     /// Whether `view` lies under a route unselected by its navigation root.
     pub fn inactive(&self, view: ViewId) -> bool {
-        use exact_kernel::BlockAxis;
         exact_plan_kernel_helpers::head::inactive_of(
             view,
             |id| self.head_node(id),
-            |id| self.kernel.node(id).and_then(|n| n.parent),
-            |id| {
-                self.kernel
-                    .host_block(id)
-                    .map(|b| matches!((b.width, b.height), (BlockAxis::Is(_), BlockAxis::Is(_))))
-            },
+            |id| self.tree.node(id).and_then(|n| n.parent),
+            |_| None,
         )
     }
 
@@ -646,10 +664,10 @@ impl DevStyleSnapshot {
         self.collections.get(&view)
     }
 
-    /// Map a `CoreEngine` `Node` to its snapshot `exact_kernel::NodeRef`.
-    pub fn node(&self, node: Node) -> Option<exact_kernel::NodeRef<'_>> {
+    /// Map a `CoreEngine` `Node` to its snapshot [`SsrNode`].
+    pub fn node(&self, node: Node) -> Option<SsrNode<'_>> {
         let view = *self.core_to_kernel.get(&node)?;
-        self.kernel.node(view)
+        self.tree.node(view)
     }
 
     /// Map a snapshot `ViewId` (e.g. returned by `NodeRef::source_of`) back to `CoreEngine` `Node`.
@@ -864,11 +882,10 @@ impl DevStyleSnapshot {
 
     /// Find the first mounted `CoreEngine` node whose `testId` prop equals `test_id`.
     pub fn find_by_test_id(&self, test_id: &str) -> Option<Node> {
-        self.kernel
+        self.tree
             .find_by_test_id(test_id)
             .into_iter()
-            .filter_map(|k| self.kernel.node_by_key(k))
-            .find_map(|n| self.kernel_to_core.get(&n.id).copied())
+            .find_map(|id| self.kernel_to_core.get(&id).copied())
     }
 
     /// Handler event kinds declared on `view`'s authored node site.
@@ -1039,15 +1056,24 @@ where
         let mut builder = Builder::new(&authored_arc, &index, &eval);
         builder.build_roots();
 
-        let mut kernel = Kernel::on_demand(Box::new(exact_kernel::MonospaceMeasurer::default()));
+        let mut tree = StyleTree::new();
         if !builder.ops.is_empty() {
-            let root = builder.roots.first().copied().unwrap_or(1);
-            kernel
-                .apply(root, 1, &builder.ops)
-                .map_err(|e| format!("dev style snapshot kernel apply failed: {e:?}"))?;
+            tree.apply(&builder.ops)
+                .map_err(|e| format!("dev style snapshot apply failed: {e}"))?;
         }
+        #[cfg(feature = "kernel-snapshot")]
+        let mut kernel = {
+            let mut k = Kernel::on_demand(Box::new(exact_kernel::MonospaceMeasurer::default()));
+            if !builder.ops.is_empty() {
+                let root = builder.roots.first().copied().unwrap_or(1);
+                let kops: Vec<_> = builder.ops.iter().map(to_kernel_op).collect();
+                k.apply(root, 1, &kops)
+                    .map_err(|e| format!("dev style snapshot kernel apply failed: {e:?}"))?;
+            }
+            k
+        };
 
-        // Pair CoreEngine Node IDs with snapshot Kernel ViewIds by (authored NodesId, row_keys) in tree order.
+        // Pair CoreEngine Node IDs with snapshot ViewIds by (authored NodesId, row_keys) in tree order.
         let core = session.core();
         let reader = session.reader();
         let mut core_entries: HashMap<(u32, Vec<String>), Vec<(Node, exact_core::SlotId)>> =
@@ -1076,10 +1102,10 @@ where
         }
 
         let mut snap_entries: HashMap<(u32, Vec<String>), Vec<ViewId>> = HashMap::new();
-        let mut rstack = kernel.roots();
+        let mut rstack = tree.roots();
         rstack.reverse();
         while let Some(view) = rstack.pop() {
-            let Some(shown) = kernel.node(view) else {
+            let Some(shown) = tree.node(view) else {
                 continue;
             };
             if let Some((site, _)) = builder.sites.get(&view) {
@@ -1104,20 +1130,21 @@ where
                         {
                             live_overrides.push(Op::SetProp {
                                 id: r,
-                                prop: exact_kernel::PropId::Value,
-                                value: exact_kernel::PropValue::Str(value.into()),
+                                prop: exact_kernel_style::PropId::Value,
+                                value: exact_kernel_style::PropValue::Str(value.into()),
                             });
                         }
                         if let Ok(text) = row.text.try_string() {
                             if !text.is_empty()
-                                && kernel.node(r).is_some_and(|n| {
-                                    n.props.str(exact_kernel::PropId::Text) != Some(text.as_str())
+                                && tree.node(r).is_some_and(|n| {
+                                    n.props.str(exact_kernel_style::PropId::Text)
+                                        != Some(text.as_str())
                                 })
                             {
                                 live_overrides.push(Op::SetProp {
                                     id: r,
-                                    prop: exact_kernel::PropId::Text,
-                                    value: exact_kernel::PropValue::Str(text.into()),
+                                    prop: exact_kernel_style::PropId::Text,
+                                    value: exact_kernel_style::PropValue::Str(text.into()),
                                 });
                             }
                         }
@@ -1126,8 +1153,13 @@ where
             }
         }
         if !live_overrides.is_empty() {
-            let root = builder.roots.first().copied().unwrap_or(1);
-            let _ = kernel.apply(root, 2, &live_overrides);
+            let _ = tree.apply(&live_overrides);
+            #[cfg(feature = "kernel-snapshot")]
+            {
+                let root = builder.roots.first().copied().unwrap_or(1);
+                let kops: Vec<_> = live_overrides.iter().map(to_kernel_op).collect();
+                let _ = kernel.apply(root, 2, &kops);
+            }
         }
 
         let Builder {
@@ -1142,6 +1174,8 @@ where
 
         Ok(DevStyleSnapshot {
             plan: authored_arc,
+            tree,
+            #[cfg(feature = "kernel-snapshot")]
             kernel,
             core_to_kernel,
             kernel_to_core,
@@ -1223,13 +1257,22 @@ pub fn project_static_snapshot_indexed(
     }
     let mut builder = Builder::new(plan, index, &eval);
     builder.build_roots();
-    let mut kernel = Kernel::on_demand(Box::new(exact_kernel::MonospaceMeasurer::default()));
+    let mut tree = StyleTree::new();
     if !builder.ops.is_empty() {
-        let root = builder.roots.first().copied().unwrap_or(1);
-        kernel
-            .apply(root, 1, &builder.ops)
-            .map_err(|e| format!("static kernel apply failed: {e:?}"))?;
+        tree.apply(&builder.ops)
+            .map_err(|e| format!("static style tree apply failed: {e}"))?;
     }
+    #[cfg(feature = "kernel-snapshot")]
+    let kernel = {
+        let mut k = Kernel::on_demand(Box::new(exact_kernel::MonospaceMeasurer::default()));
+        if !builder.ops.is_empty() {
+            let root = builder.roots.first().copied().unwrap_or(1);
+            let kops: Vec<_> = builder.ops.iter().map(to_kernel_op).collect();
+            k.apply(root, 1, &kops)
+                .map_err(|e| format!("static kernel apply failed: {e:?}"))?;
+        }
+        k
+    };
     let mut core_to_kernel = HashMap::new();
     let mut kernel_to_core = HashMap::new();
     for &view in builder.sites.keys() {
@@ -1247,6 +1290,8 @@ pub fn project_static_snapshot_indexed(
     } = builder;
     Ok(DevStyleSnapshot {
         plan: Arc::clone(plan),
+        tree,
+        #[cfg(feature = "kernel-snapshot")]
         kernel,
         core_to_kernel,
         kernel_to_core,
@@ -1272,6 +1317,7 @@ pub fn project_static_snapshot(
 
 /// Project a static [`Plan`] (at its initial state, with no running `CoreEngine`) into an
 /// `exact_kernel::Kernel` using `exact-core-eval` + `exact-plan-kernel-helpers`.
+#[cfg(feature = "kernel-snapshot")]
 pub fn project_static_kernel(plan: &Plan) -> Result<Kernel, String> {
     project_static_snapshot(plan, &[]).map(DevStyleSnapshot::into_kernel)
 }

@@ -40,6 +40,7 @@ pub mod ratio;
 pub mod row_json;
 pub mod shape;
 pub mod style;
+pub mod style_tree;
 pub mod svg;
 pub mod timeline;
 pub mod wire;

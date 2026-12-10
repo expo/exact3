@@ -323,7 +323,9 @@ impl<'a> Builder<'a> {
         let prev_tuple = bridge::set_tuple(tuple);
         let theme_table =
             (!self.plan.theme.is_empty()).then(|| bridge::theme_table_at(self.plan, tuple));
-        let _theme_scope = theme_table.as_ref().map(exact_kernel::style::theme::bind);
+        let _theme_scope = theme_table
+            .as_ref()
+            .map(exact_kernel_style::style::theme::bind);
 
         let mut style_patch = StyleProps::default();
         let mut has_style = false;
@@ -353,7 +355,7 @@ impl<'a> Builder<'a> {
                     }
                     Err(reason) => {
                         let name =
-                            exact_kernel::PropId::from_wire(b.id).map_or("prop", |p| p.name());
+                            exact_kernel_style::PropId::from_wire(b.id).map_or("prop", |p| p.name());
                         self.journal
                             .push(format!("binding {} ({name}) invalid: {reason:?}", b_id.0));
                     }
@@ -363,7 +365,7 @@ impl<'a> Builder<'a> {
                         continue;
                     };
                     let authored_text = val.as_str().map(str::to_owned);
-                    let (res, names) = exact_kernel::style::theme::recorded(|| {
+                    let (res, names) = exact_kernel_style::style::theme::recorded(|| {
                         bridge::set_binding_style(&mut style_patch, &b, &val, self.plan)
                     });
                     if res.is_ok() {
