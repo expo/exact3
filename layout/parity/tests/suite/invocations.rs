@@ -26,8 +26,16 @@ const KERNEL_REFUSES: usize = 14;
 const OWED_FILE: &str = "browser_containing_block.tsv";
 /// The 130 px clamped image (LLP 1177.005 §3.1).
 const CLAMPED_IMAGE: &str = "browser_flex.rs/939/R: an image at max-height";
-/// The kernel's source that holds its refusal list.
-const KERNEL_LIST: &str = include_str!("../../../../kernel/tests/it/browser_position.rs");
+/// The retired kernel's containing-block refusal list, kept as a frozen record.
+const KERNEL_LIST: &str = r#"const NOT_IN_THE_KERNEL: &[&str] = &[
+    "inset 0 under translate: the box",
+    "inset 0 under translate 0: the box",
+    "inset 0 under scale: the box",
+    "inset 0 under rotate: the box",
+    "inset 0 under transform: the box",
+    "inset 0 under filter: the box",
+    "inset 0 under backdrop-filter: the box",
+];"#;
 
 /// A ported case whose source asserts the whole rectangle of each node it
 /// names at the comparator's tolerance. The kernel's max-content test

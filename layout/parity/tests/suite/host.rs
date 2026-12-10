@@ -117,7 +117,7 @@ impl Hosts {
 
 #[test]
 fn recorded_host_blocks() {
-    let rows = include_str!("../../../../kernel/tests/it/fixtures/browser_host_block.tsv");
+    let rows = include_str!("../../fixtures/browser_host_block.tsv");
     let mut failures = Vec::new();
     for row in rows.lines() {
         let case = fixture("browser_host_block.tsv", row, Variant::Original);

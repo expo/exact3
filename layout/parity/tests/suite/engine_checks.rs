@@ -265,7 +265,14 @@ fn comparison_refuses_changes_to_either_content_extent() {
 fn a_protected_height_after_the_first_recorded_difference() {
     use super::super::{agreements::Turns, attribution};
     let id = "layout_equality/size_cache.rs/multicol/00000055/baseline";
-    let drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
+    let mut drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
+    // Synthesize a height difference on #22 before the protected #6 check.
+    drawn
+        .expected
+        .iter_mut()
+        .find(|(id, _)| *id == 22)
+        .unwrap()
+        .1[3] = Some(1.0);
     let mut frames = frames(&drawn.case).unwrap();
     let read = |frames: &Frames| {
         let mut fields = Fields::default();
@@ -293,14 +300,11 @@ fn the_farther_grid_neighbour_after_a_first_difference_is_refused() {
     let id = "layout_equality/size_cache.rs/multicol/00000055/baseline";
     let mut drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
     // Synthesize an off-grid binary32 recording value (101.33333587646484 = 304/3)
-    // to exercise the recording-unit nearest-grid-neighbour guard after retirement
-    // of the binary32 Taffy solver.
-    drawn
-        .expected
-        .iter_mut()
-        .find(|(id, _)| *id == 22)
-        .unwrap()
-        .1[4] = Some(101.33333587646484);
+    // and an earlier height difference on #22 to exercise the recording-unit
+    // nearest-grid-neighbour guard after retirement of exact-kernel.
+    let node22 = drawn.expected.iter_mut().find(|(id, _)| *id == 22).unwrap();
+    node22.1[3] = Some(1.0);
+    node22.1[4] = Some(101.33333587646484);
     let mut frames = frames(&drawn.case).unwrap();
     let read = |frames: &Frames| {
         let mut fields = Fields::default();

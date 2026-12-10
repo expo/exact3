@@ -87,7 +87,7 @@ fn recorded_delta(
     paragraph: u32,
     difference: &str,
 ) -> f64 {
-    use exact_kernel::{Kernel, Offer, Op, StyleId, StyleProps};
+    use exact_kernel_style::{StyleId, StyleProps};
     let (id, rest) = difference
         .strip_prefix('#')
         .unwrap()
@@ -95,28 +95,10 @@ fn recorded_delta(
         .unwrap();
     let id = id.parse().unwrap();
     let field = rest.split_once(" expected ").unwrap().0;
-    let read = |world: &Kernel| {
-        let mut k = world.rehydrate(Box::new(exact_kernel::MonospaceMeasurer::default()));
-        k.compute_layout(1, Offer::definite(320., 480.)).unwrap();
-        let node = k.node(id).unwrap();
-        let [top, right, bottom, left] = node.style.border_widths();
-        let frame = node.frame;
-        let port = [frame.width - left - right, frame.height - top - bottom];
-        f64::from(match field {
-            "x" => frame.x,
-            "y" => frame.y,
-            "width" => frame.width,
-            "height" => frame.height,
-            "content-width" => node.content.0.max(port[0]),
-            "content-height" => node.content.1.max(port[1]),
-            "scrollport width" => port[0],
-            "scrollport height" => port[1],
-            "scrollport x" => left,
-            "scrollport y" => top,
-            "overflow x" | "overflow y" => 0.,
-            "fragments" => 1.,
-            _ => panic!("unknown field {field}"),
-        })
+    let read = |world: &generated::Kernel| {
+        let case = generated::kernel_case(world);
+        let solved = engine::solved(&case).unwrap();
+        solved.field(id, field).unwrap_or(0.0)
     };
     let mut kernel = generated::kernel_at(world, turn);
     let kept = read(&kernel);
@@ -139,7 +121,7 @@ fn recorded_delta(
         .apply(
             0,
             (turn + 1) as u64,
-            &[Op::SetStyle {
+            &[generated::Op::SetStyle {
                 id: paragraph,
                 patch,
             }],

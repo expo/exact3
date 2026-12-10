@@ -11,12 +11,7 @@ exact-layout-block = { path = "../block" }
 exact-layout-columns = { path = "../columns" }
 exact-layout-flex = { path = "../flex" }
 exact-layout-grid = { path = "../grid" }
-exact-kernel = { path = "../../kernel" }
 exact-kernel-style = { path = "../../kernel/style" }
 serde_json = "1"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
-
-[build-dependencies]
-syn = { version = "2", features = ["full"] }
-quote = "1"

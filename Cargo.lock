@@ -2255,17 +2255,14 @@ dependencies = [
 name = "exact-layout-parity"
 version = "0.1.0"
 dependencies = [
- "exact-kernel",
  "exact-kernel-style",
  "exact-layout",
  "exact-layout-block",
  "exact-layout-columns",
  "exact-layout-flex",
  "exact-layout-grid",
- "quote",
  "serde",
  "serde_json",
- "syn 2.0.119",
  "tempfile",
 ]
 
