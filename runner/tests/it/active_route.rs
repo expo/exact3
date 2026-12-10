@@ -207,10 +207,7 @@ fn a_test_id_resolves_on_the_selected_tab_and_the_other_tabs_are_flagged() {
 
 #[test]
 fn the_head_follows_the_selected_tabs_top_screen() {
-    let plan = contract::compile(include_str!(
-        "../../../host/web-js/conformance/heads-tabs.contract"
-    ))
-    .unwrap();
+    let plan = contract::compile(include_str!("../fixtures/heads-tabs.contract")).unwrap();
     let mut r = Runner::boot(
         plan,
         NoData,

@@ -12,13 +12,13 @@ use crate::{
 };
 
 /// Build without measuring Brotli-11 sizes (`Measure::RawOnly`), for `exact dev`
-/// and human-readable `--dev` CLI runs (`LLP 1241.001` D1).
+/// and human-readable `--dev` CLI runs (`LLP 1243.001` D1).
 pub fn build_unmeasured(options: &Build) -> Envelope {
     build_recorded_with_measure(options, None, Measure::RawOnly)
 }
 
 /// Build inside an explicit [`contract::CompileSession`] so `exact dev` reuses Layer 1
-/// parsed-file, design, and static-data caches across rebuilds (`LLP 1241.003` D2/D3).
+/// parsed-file, design, and static-data caches across rebuilds (`LLP 1243.003` D2/D3).
 pub fn build_in_session(
     options: &Build,
     session: &mut contract::CompileSession,
@@ -46,7 +46,7 @@ pub fn build_in_session(
     )
 }
 
-/// Build a recorded publication with explicit measurement policy (`LLP 1241.001` D1).
+/// Build a recorded publication with explicit measurement policy (`LLP 1243.001` D1).
 pub fn build_recorded_with_measure(
     options: &Build,
     recording: Option<&build_record::Recording<'_>>,

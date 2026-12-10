@@ -20,7 +20,6 @@ pub mod expansion;
 mod finding;
 pub mod gate;
 pub mod gen;
-pub mod js;
 mod launch;
 pub mod leanrun;
 pub mod lowering;

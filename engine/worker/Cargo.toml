@@ -14,4 +14,3 @@ exact-engine-slice = { path = "../slice" }
 exact-kernel = { path = "../../kernel" }
 contract = { path = "../../contract/cli" }
 exact-scene = { path = "../../scene" }
-exact-plan = { path = "../../plan" }

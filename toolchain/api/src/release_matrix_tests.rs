@@ -77,3 +77,32 @@ fn stability_inventory_covers_all_nine_1_0_surface_families_and_six_month_overla
         &["web", "ios", "android", "macos"]
     );
 }
+
+#[test]
+fn dev_stampable_ios_uses_local_stamp_on_linux_x64_and_mac_arm64_but_release_never_does() {
+    let bare = HostEnvironment::default();
+    for host in [Target::LinuxX64, Target::MacArm64] {
+        assert_eq!(
+            plan_ios_build_mode(host, false, true, bare).unwrap(),
+            HostBuildMode::LocalStampPrebuiltHost
+        );
+        // Release builds NEVER stamp prebuilt dev hosts, even when stampable is true.
+        assert!(plan_ios_build_mode(host, true, true, bare).is_err());
+        // Non-stampable dev builds fall back to Xcode or remote host.
+        assert!(plan_ios_build_mode(host, false, false, bare).is_err());
+    }
+    // macOS with Xcode builds --release via LocalXcode.
+    assert_eq!(
+        plan_ios_build_mode(
+            Target::MacArm64,
+            true,
+            true,
+            HostEnvironment {
+                has_xcode: true,
+                ..Default::default()
+            }
+        )
+        .unwrap(),
+        HostBuildMode::LocalXcode
+    );
+}

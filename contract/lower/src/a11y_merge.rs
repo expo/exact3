@@ -33,7 +33,7 @@ pub(crate) fn lower_a11y_merge(nodes: &mut [Node]) -> Result<(), Vec<LowerError>
 }
 
 /// Transform all `a11y-merge` attributes in `nodes` in place, resolving retained
-/// `Node::Use` sites via precomputed derive-hygienic templates (`LLP 1241.002` D4).
+/// `Node::Use` sites via precomputed derive-hygienic templates (`LLP 1243.002` D4).
 pub(crate) fn lower_a11y_merge_with_templates(
     nodes: &mut [Node],
     templates: Option<&BTreeMap<String, Option<Expr>>>,
@@ -48,7 +48,7 @@ pub(crate) fn lower_a11y_merge_with_templates(
 }
 
 /// Compute the derive-substituted accessible-text expression template for a pure-display
-/// component (`LLP 1241.002` D4): returns `Ok(Some(expr))` for text-bearing bodies,
+/// component (`LLP 1243.002` D4): returns `Ok(Some(expr))` for text-bearing bodies,
 /// `Ok(None)` for silent bodies (e.g. decorative `<svg>`), or `Err` when extraction
 /// cannot be summarized cleanly (caller keeps `a11y-merge` uses of this component inline).
 pub(crate) fn component_template(c: &Component) -> Result<Option<Expr>, LowerError> {
@@ -67,7 +67,7 @@ pub(crate) fn component_template(c: &Component) -> Result<Option<Expr>, LowerErr
 }
 
 /// Mark passive text/accessible leaves inside a compiled-once component view as
-/// `aria-hidden="true"` when lowering its `a11y_merged` variant (`LLP 1241.002` D4).
+/// `aria-hidden="true"` when lowering its `a11y_merged` variant (`LLP 1243.002` D4).
 pub(crate) fn mark_merged_view(nodes: &mut [Node], span: Span) -> Result<(), LowerError> {
     let _ = extract_nodes(nodes, span, None)?;
     Ok(())

@@ -56,7 +56,7 @@ Verbs:
   fmt              Format a Contract source file without changing literal spelling.
   check            Check a Contract file or emit table-generated editor syntax grammars.
   setup            Check host triple and Web, iOS, and Android build readiness.
-  build            Build a target app or game release artifact and sidecar symbols.
+  build            Build a target app or stamp an iOS development host.
   push             Publish an E4-checked signed OTA update for a distribution profile.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
@@ -3816,7 +3816,7 @@ Its result, when it passes:
 ```text
 exact update: Move the app's toolchain pin to the qualified release.
 
-Usage: exact update [--check]
+Usage: exact update [--trust-root <path>] [--check] [--releases] [--all-pages]
 
 Uses the HTTPS origin in EXACT_TOOLCHAIN_ORIGIN; for a directory, run exact-bootstrap
 APP DIRECTORY CACHE --airgapped-origin -- update. Verifies the pack before changing
@@ -3824,8 +3824,12 @@ app.json. A check reads no pack.
 
 Hosts: none; it takes no host.
 Target: none.
+Arguments:
+  --trust-root <path>  optional. Root trust file or enrolled directory for read-only --releases verification.
 Flags:
-  --check  Report the qualified pin without changing app.json.
+  --check      Report the qualified pin without changing app.json.
+  --releases   Verify and list qualified releases from the signed release catalog (read-only; requires --check).
+  --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -3837,48 +3841,166 @@ Its result, when it passes:
 
 ```json
 {
-  "additionalProperties": false,
-  "properties": {
-    "commit": {
-      "type": "string"
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "head_age_seconds": {
+          "type": "integer"
+        },
+        "head_age_warning": {
+          "type": "boolean"
+        },
+        "head_future_seconds": {
+          "type": "integer"
+        },
+        "previous": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "available",
+            "current",
+            "updated"
+          ]
+        },
+        "toolchain": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "previous",
+        "toolchain",
+        "commit",
+        "sequence",
+        "head_age_seconds",
+        "head_future_seconds",
+        "head_age_warning"
+      ],
+      "type": "object"
     },
-    "head_age_seconds": {
-      "type": "integer"
-    },
-    "head_age_warning": {
-      "type": "boolean"
-    },
-    "head_future_seconds": {
-      "type": "integer"
-    },
-    "previous": {
-      "type": "string"
-    },
-    "sequence": {
-      "type": "integer"
-    },
-    "status": {
-      "enum": [
-        "available",
-        "current",
-        "updated"
-      ]
-    },
-    "toolchain": {
-      "type": "string"
+    {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "integer"
+        },
+        "has_more_pages": {
+          "type": "boolean"
+        },
+        "head_sequence": {
+          "type": "integer"
+        },
+        "head_targets_sha256": {
+          "type": "string"
+        },
+        "issued_at": {
+          "type": "integer"
+        },
+        "pages_fetched": {
+          "type": "integer"
+        },
+        "releases": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "core_bytes": {
+                "type": "integer"
+              },
+              "core_sha256": {
+                "type": "string"
+              },
+              "parts": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "archive_bytes": {
+                      "type": "integer"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "archive_bytes"
+                  ],
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              "record_sha256": {
+                "type": "string"
+              },
+              "sequence": {
+                "type": "integer"
+              },
+              "signed_at": {
+                "type": "integer"
+              },
+              "status": {
+                "enum": [
+                  "active",
+                  "withdrawn"
+                ]
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sequence",
+              "signed_at",
+              "commit",
+              "status",
+              "record_sha256",
+              "core_sha256",
+              "core_bytes",
+              "parts"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "root_version": {
+          "type": "integer"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "domain",
+        "channel",
+        "target",
+        "root_version",
+        "head_sequence",
+        "head_targets_sha256",
+        "issued_at",
+        "expires_at",
+        "pages_fetched",
+        "has_more_pages",
+        "releases"
+      ],
+      "type": "object"
     }
-  },
-  "required": [
-    "status",
-    "previous",
-    "toolchain",
-    "commit",
-    "sequence",
-    "head_age_seconds",
-    "head_future_seconds",
-    "head_age_warning"
-  ],
-  "type": "object"
+  ]
 }
 ```
 
@@ -4146,24 +4268,35 @@ Its result, when it passes:
 ## `build`
 
 ```text
-exact build: Build a target app or game release artifact and sidecar symbols.
+exact build: Build a target app or stamp an iOS development host.
 
-Usage: exact build [host] [--profile <string>] [--release]
+Usage: exact build [host] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack]
 
-Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile
-(app-store, play, enterprise, app-drop, direct), generating PrivacyInfo.xcprivacy
-for iOS release builds and naming the digest-keyed sidecar symbol archive.
+Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile.
+On iOS, `--plan` classifies stampability and native blockers in-process with
+zero download; development-flavor stampable apps stamp onto `ios-dev-host` or
+`ios-sim-host` (`--unsigned` on Linux/macOS, `codesign` on macOS); `--release`
+builds route to per-app dead-stripped catalogue linking (LLP 1242 D3/D4).
 
 Hosts: web, ios, android, macos, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
   --profile <string>  optional. E7 distribution profile: app-store, play, enterprise, app-drop, or direct.
+  --sdk <string>  optional. iOS SDK family: device (default) or simulator.
+  --out <string>  optional. Output directory for stamped artifacts (default .exact/build/ios/<sdk>).
+  --host-pack <string>  optional. Path to an unpacked prebuilt iOS host pack directory.
+  --bundle-id <string>  optional. Override CFBundleIdentifier without mutating app.json.
+  --version <string>  optional. Override CFBundleShortVersionString without mutating app.json.
+  --build-number <string>  optional. Override CFBundleVersion without mutating app.json.
 Flags:
-  --release  Produce a release build with PrivacyInfo.xcprivacy and sidecar symbols.
+  --release                   Produce a release build (per-app catalogue link, PrivacyInfo.xcprivacy, sidecar symbols).
+  --plan                      Classify stampability, target host template, and native blockers without building or downloading hosts.
+  --unsigned                  Emit an unsigned .app bundle and entitlements.plist without running codesign.
+  --allow-unpinned-host-pack  Allow a --host-pack whose commit differs from core.commit (ABI and digest checks still apply).
 Global flags: --json, --strict, --help.
-Side effects: writes-files.
-Progress: none. Cancellation: per-file.
-Refusals: the parser's.
+Side effects: writes-files, network, spawns.
+Progress: events. Cancellation: per-file.
+Refusals: build.release-requires-catalogue-link, build.signing-unavailable, build.stamp-refused, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4174,12 +4307,81 @@ Its result, when it passes:
   "additionalProperties": false,
   "properties": {
     "build_mode": {
-      "type": "string"
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "build_record_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "bundle": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "cohort_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "distributable": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "entitlements": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "entitlements_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "flavor": {
+      "enum": [
+        "development",
+        "release"
+      ]
+    },
+    "grants": {
+      "type": "array"
+    },
+    "host": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "native_reasons": {
+      "type": "array"
     },
     "permits_native_code_ota": {
       "type": "boolean"
     },
+    "plan_digest": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "privacy_manifest": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "product_path": {
       "type": [
         "string",
         "null"
@@ -4191,6 +4393,28 @@ Its result, when it passes:
     "release": {
       "type": "boolean"
     },
+    "sdk": {
+      "enum": [
+        "device",
+        "simulator",
+        null
+      ]
+    },
+    "signed": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "stampable": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "steps": {
+      "type": "array"
+    },
     "symbol_archive": {
       "type": [
         "string",
@@ -4199,6 +4423,12 @@ Its result, when it passes:
     },
     "target": {
       "type": "string"
+    },
+    "unpinned_host_pack": {
+      "type": [
+        "boolean",
+        "null"
+      ]
     }
   },
   "required": [

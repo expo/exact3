@@ -1,5 +1,5 @@
-// Web Contract UI <-> exact3 World Bridge (LLP 1183.011, LLP 1225.003).
-// Connects `host/web-js` (`canvas surface=world()`, `exactSurface("world")`,
+// Web Contract UI <-> exact3 World Bridge (LLP 1183.011, LLP 1225.003, LLP 1241 D2).
+// Connects `exact-static-web` (`canvas surface=world()`, `exactSurface("world")`,
 // `postMessage(cmd, "world")`) directly to `game/web/embed.mjs` (`mount`) with
 // pass-through single-source Rust `hud_json` and per-mount lifecycle tokens.
 
@@ -16,9 +16,9 @@ export function extractHudJson(record) {
   return null;
 }
 
-/** Attaches a `game/web/embed.mjs` world mount function to `host/web-js`'s
- *  `exact.gpu` + `exact.surfaceRecord` boundary with isolated per-mount tokens,
- *  queues, and close-once lifecycle guarantees (LLP 1225.003 D3). */
+/** Attaches a `game/web/embed.mjs` world mount function to the static web
+ *  runtime's `exact.gpu` + `exact.surfaceRecord` boundary with isolated per-mount
+ *  tokens, queues, and close-once lifecycle guarantees (LLP 1225.003 D3). */
 export function attachWorldBridge({
   mount,
   name = 'world',
@@ -122,6 +122,8 @@ export function attachWorldBridge({
     const canvas =
       options.canvas ??
       exact.views?.get(id) ??
+      globalThis.document?.querySelector?.(`canvas[data-exact-world="${name}"]`) ??
+      globalThis.document?.querySelector?.('[data-testid="world-canvas"] canvas') ??
       globalThis.document?.querySelector?.('[data-testid="world-canvas"]') ??
       null;
 

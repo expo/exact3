@@ -309,7 +309,7 @@ pub(crate) fn core_engine(plan: &[u8]) -> exact_core_engine::CoreEngine {
         exact_core_engine::HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(Font),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_core_plan::StyleColumn::Web,
         },
     )
     .unwrap()
@@ -397,25 +397,6 @@ pub fn calibration(empty: u64, a: u64, b: u64) -> Result<(), String> {
     } else {
         Ok(())
     }
-}
-
-#[cfg(test)]
-fn run_refused<E: Engine>(mut e: E, n: usize) -> Sample {
-    let mut snapshot = Snapshot::default();
-    listed(&mut e, &mut snapshot, &bodies(n, false));
-    let node = find(&mut e, "refuse");
-    let mut sample = Sample::default();
-    sample.phase("refused", || {
-        assert_eq!(e.post(Event::Press { node }), Verdict::Queued);
-        assert_eq!(e.run(), Verdict::CommitRefused);
-        assert_eq!(e.run(), Verdict::Idle);
-    });
-    present(&mut e, &mut snapshot, &mut sample);
-    assert_eq!(sample.revisions, 0, "a refused action publishes nothing");
-    press(&mut e, "row-1");
-    settle(&mut e, &mut snapshot);
-
-    sample
 }
 
 #[cfg(test)]

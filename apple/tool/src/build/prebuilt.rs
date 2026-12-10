@@ -866,23 +866,32 @@ pub fn prepare(stage: impl FnMut(&str) -> Result<()>) -> Result<PathBuf> {
     Ok(prepare_for(ResidentKind::Core, stage)?.host)
 }
 
-struct Prepared {
-    host: PathBuf,
+pub(super) struct Prepared {
+    pub(super) host: PathBuf,
     key: String,
     selection: BTreeMap<String, String>,
     steps: [BuildStep; 2],
 }
 
-fn step(name: &str, status: BuildStatus, reason: impl Into<String>) -> BuildStep {
+fn step(
+    name: &str,
+    status: BuildStatus,
+    reason: impl Into<String>,
+    elapsed_ms: Option<u64>,
+) -> BuildStep {
     BuildStep {
         name: name.into(),
         status,
         inputs: vec![],
         reason: Some(reason.into()),
+        elapsed_ms,
     }
 }
 
-fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) -> Result<Prepared> {
+pub(super) fn prepare_for(
+    kind: ResidentKind,
+    mut stage: impl FnMut(&str) -> Result<()>,
+) -> Result<Prepared> {
     let workspace_root = root();
     let recipe = Recipe::new(kind);
     let env: BTreeMap<_, _> = std::env::vars_os().collect();
@@ -913,14 +922,23 @@ fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) ->
         claim_host_build(&host, &key)?
     };
     let Some(building) = building else {
+        let validate_started = Instant::now();
         validate(&host, &key)?;
-        let steps = [ARCHIVE, LINK].map(|name| {
+        let elapsed = validate_started.elapsed().as_millis() as u64;
+        let steps = [
             step(
-                name,
+                ARCHIVE,
                 BuildStatus::Reused,
                 format!("restored from catalogue cache {key}"),
-            )
-        });
+                Some(0),
+            ),
+            step(
+                LINK,
+                BuildStatus::Reused,
+                format!("restored from catalogue cache {key}"),
+                Some(elapsed),
+            ),
+        ];
         return Ok(Prepared {
             host,
             key,
@@ -951,6 +969,7 @@ fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) ->
     if kind == ResidentKind::Calls {
         rust_args.extend(strings(&["--features", "app-calls"]));
     }
+    let archive_started = Instant::now();
     let frozen_home = read.freeze_cargo_home(&work)?;
     let (archive, fresh, inputs) = catalogue::compile_resident_in(
         &workspace_root,
@@ -965,14 +984,17 @@ fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) ->
             ARCHIVE,
             BuildStatus::Reused,
             "Cargo reported the selected archive fresh",
+            Some(archive_started.elapsed().as_millis() as u64),
         )
     } else {
         step(
             ARCHIVE,
             BuildStatus::Rebuilt,
             "Cargo reported the selected archive out of date or absent",
+            Some(archive_started.elapsed().as_millis() as u64),
         )
     };
+    let link_started = Instant::now();
     let mut swift = String::new();
     let product = app_product_at(
         Options {
@@ -1001,6 +1023,7 @@ fn prepare_for(kind: ResidentKind, mut stage: impl FnMut(&str) -> Result<()>) ->
         LINK,
         BuildStatus::Rebuilt,
         format!("no prebuilt host at catalogue key {key}"),
+        Some(link_started.elapsed().as_millis() as u64),
     );
     for file in ["hello.plan", "hello.sites", "hello.selections"] {
         fs::remove_file(product.bundle.join(file)).map_err(|e| e.to_string())?;
@@ -1073,6 +1096,7 @@ pub(super) fn stamp_with<'a>(
             "captured app.json is missing; restore it or close and reopen the iOS host".into(),
         );
     }
+    let plan_started = Instant::now();
     let (plan, map) = origin::compile(source, origin::Target::Resident, |errors| {
         Failure::Admission(
             errors
@@ -1099,6 +1123,7 @@ pub(super) fn stamp_with<'a>(
         } else {
             "compiled the app publication"
         },
+        Some(plan_started.elapsed().as_millis() as u64),
     );
     plan_step.inputs.extend(input);
     let prepared = if kind.draws() {
@@ -1110,6 +1135,7 @@ pub(super) fn stamp_with<'a>(
             development: true,
             reference: false,
         };
+        let canvas_archive_started = Instant::now();
         let canvas = super::canvas::prepare(
             data_app,
             &host,
@@ -1119,6 +1145,8 @@ pub(super) fn stamp_with<'a>(
             surfaces.has_undrawn,
             &plan,
         )?;
+        let canvas_archive_ms = canvas_archive_started.elapsed().as_millis() as u64;
+        let canvas_link_started = Instant::now();
         let mut swift_selection = String::new();
         app_product_at(
             options,
@@ -1132,6 +1160,7 @@ pub(super) fn stamp_with<'a>(
             },
             Some(&canvas),
         )?;
+        let canvas_link_ms = canvas_link_started.elapsed().as_millis() as u64;
         let recipe = Recipe::new(kind);
         let identity = recipe.key(|path| fs::read(path))?;
         let key =
@@ -1150,11 +1179,13 @@ pub(super) fn stamp_with<'a>(
                     ARCHIVE,
                     BuildStatus::Rebuilt,
                     "linked the selected data crate and Canvas 2D adapter",
+                    Some(canvas_archive_ms),
                 ),
                 step(
                     LINK,
                     BuildStatus::Rebuilt,
                     "linked the app-specific Canvas 2D host",
+                    Some(canvas_link_ms),
                 ),
             ],
         }
@@ -1165,6 +1196,7 @@ pub(super) fn stamp_with<'a>(
     steps.push(plan_step);
     steps.extend(prepared.steps);
     stage("bundle assembly")?;
+    let assembly_started = Instant::now();
     let out = output.path;
     let bundle = out.join("Hello.app");
     if bundle.exists() {
@@ -1177,16 +1209,6 @@ pub(super) fn stamp_with<'a>(
         &identifier,
         &manifest.name,
         true,
-        crate::selection::test_identifiers(&plan),
-        !kind.draws() && crate::selection::field_submit(&plan),
-        (!kind.draws()).then(|| {
-            (
-                exact_core_plan::dialog_commands_required(&plan),
-                exact_core_plan::back_guards_required(&plan),
-                crate::selection::alerts(&plan),
-            )
-        }),
-        (!kind.draws()).then(|| authored_inert(&plan)),
         false,
         publication::supports_multiple_scenes(&plan),
     );
@@ -1219,7 +1241,9 @@ pub(super) fn stamp_with<'a>(
         "bundle assembly",
         BuildStatus::Rebuilt,
         "stamped the app into the resident bundle",
+        Some(assembly_started.elapsed().as_millis() as u64),
     ));
+    let signing_started = Instant::now();
     run(
         "/usr/bin/codesign",
         &[
@@ -1233,6 +1257,7 @@ pub(super) fn stamp_with<'a>(
         "signing",
         BuildStatus::Rebuilt,
         "signed the assembled bundle ad hoc",
+        Some(signing_started.elapsed().as_millis() as u64),
     ));
     let executable = bundle.join("Hello");
     let executable_bytes = fs::metadata(&executable).map_err(|e| e.to_string())?.len();

@@ -1,5 +1,5 @@
 //! Pure-input memoization of `resource::script` across concrete documents of a publication
-//! (`LLP 1241.001` D4).
+//! (`LLP 1243.001` D4).
 //!
 //! Large multi-document publications (`apps/shop`, Curve B1, Curve E2 with 256+ interactive
 //! `pages="@static"` documents) project many concrete documents that share identical

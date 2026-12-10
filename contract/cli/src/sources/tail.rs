@@ -6,7 +6,7 @@
 use super::*;
 
 /// Construct a [`GraphBase`] directly from an already-compiled [`Sources`] and merged [`File`]
-/// without re-lexing or re-parsing any Contract files (`LLP 1241.001` D3).
+/// without re-lexing or re-parsing any Contract files (`LLP 1243.001` D3).
 pub(crate) fn graph_base_from_compiled(
     sources: &Sources,
     app_root: &Path,

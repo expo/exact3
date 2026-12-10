@@ -1,4 +1,4 @@
-//! Immutable per-plan index shared across route/document snapshot projections (`LLP 1241.001` D3).
+//! Immutable per-plan index shared across route/document snapshot projections (`LLP 1243.001` D3).
 //!
 //! Pre-sorts parent/arm children adjacency lists, indexes owned slots, caches decoded
 //! `exact-core-eval` `Step` sequences per `Code` slice, and builds a pure primary-key
@@ -215,7 +215,7 @@ impl PlanIndex {
 
     /// Match the exact bytecode shape `filter(LoadDerive(id), item => item.field == key)[0]`
     /// (compiled from `articles.find(a => a.slug == slug)` / `first(filter(...))`) and
-    /// answer it in O(1) using an immutable primary-key map over `list_val` (`LLP 1241.001` D3).
+    /// answer it in O(1) using an immutable primary-key map over `list_val` (`LLP 1243.001` D3).
     pub(super) fn try_pk_lookup(
         &self,
         derive_id: u32,

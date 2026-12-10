@@ -33,7 +33,6 @@ paths = [
   "contract/lower/Cargo.toml",
   "contract/syntax/Cargo.toml",
   "contract/types/Cargo.toml",
-  "data/Cargo.toml",
   "delivery/Cargo.toml",
   "diag/Cargo.toml",
   "engine/api/Cargo.toml",

@@ -341,7 +341,7 @@ dependencies = [
  "contract-syntax",
  "contract-types",
  "exact-core-eval",
- "exact-data",
+ "exact-data-crypto",
  "exact-data-seam",
  "exact-filesystem",
  "exact-forma",
@@ -922,7 +922,6 @@ dependencies = [
  "exact-delivery",
  "exact-loader",
  "exact-module-schema",
- "exact-piece-table",
  "exact-pkg-notifications",
  "libc",
  "ring",
@@ -1121,6 +1120,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-apple-stamp"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-module-schema",
+ "exact-plan",
+ "exact-scene",
+ "exact-scene-images",
+ "exact-schema",
+ "exact-session-host",
+ "exact-toolchain-api",
+ "exact-vector",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-apple-tool"
 version = "0.1.0"
 dependencies = [
@@ -1128,6 +1150,7 @@ dependencies = [
  "exact-apple-images",
  "exact-apple-images-shown",
  "exact-apple-session",
+ "exact-apple-stamp",
  "exact-auth-test-idp",
  "exact-canvas",
  "exact-collection-api",
@@ -1295,6 +1318,7 @@ dependencies = [
  "contract",
  "contract-lower",
  "contract-syntax",
+ "exact-apple-stamp",
  "exact-apple-tool",
  "exact-delivery",
  "exact-diag",
@@ -1302,7 +1326,7 @@ dependencies = [
  "exact-op",
  "exact-session",
  "exact-session-host",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-session-ios",
  "exact-session-verify",
  "exact-session-web",
@@ -1373,22 +1397,10 @@ dependencies = [
 name = "exact-core"
 version = "0.1.0"
 dependencies = [
- "contract",
- "contract-difftest",
- "exact-apple-session",
- "exact-core-engine",
  "exact-core-layout",
- "exact-core-link",
- "exact-core-plan",
- "exact-engine-api",
  "exact-kernel",
- "exact-location",
  "exact-model",
- "exact-plan",
- "exact-scene",
  "exact-schema",
- "serde",
- "serde_json",
  "tempfile",
 ]
 
@@ -1619,24 +1631,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-data"
-version = "0.1.0"
-dependencies = [
- "exact-data-crypto",
- "exact-data-seam",
- "exact-fs",
- "exact-grants",
- "exact-kernel",
- "exact-plan",
- "getrandom 0.4.4",
- "libc",
- "p256",
- "same-file",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "exact-data-actor-api"
 version = "0.1.0"
 dependencies = [
@@ -1740,9 +1734,9 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-plan",
  "exact-data-seam",
  "exact-engine-api",
- "exact-kernel",
  "exact-plan",
  "exact-scene",
  "libc",
@@ -1781,7 +1775,6 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-engine-origin",
- "exact-engine-wire",
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1873,7 +1866,6 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-slice",
  "exact-kernel",
- "exact-plan",
  "exact-scene",
 ]
 
@@ -2266,7 +2258,6 @@ dependencies = [
  "exact-layout-columns",
  "exact-layout-flex",
  "exact-layout-grid",
- "exact-web",
  "quote",
  "serde",
  "serde_json",
@@ -2376,13 +2367,6 @@ dependencies = [
 [[package]]
 name = "exact-markdown"
 version = "0.1.0"
-
-[[package]]
-name = "exact-markdown-editor"
-version = "0.1.0"
-dependencies = [
- "exact-markdown",
-]
 
 [[package]]
 name = "exact-model"
@@ -2528,8 +2512,10 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-slice",
  "exact-kernel",
+ "exact-op",
  "exact-plan",
  "exact-scene",
+ "exact-static-web",
  "png",
  "serde_json",
  "tempfile",
@@ -2778,14 +2764,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-raw-sqlite"
-version = "0.1.0"
-dependencies = [
- "rusqlite",
- "tempfile",
-]
-
-[[package]]
 name = "exact-route"
 version = "0.1.0"
 dependencies = [
@@ -2928,8 +2906,6 @@ dependencies = [
 name = "exact-secrets"
 version = "0.1.0"
 dependencies = [
- "exact-data",
- "exact-data-seam",
  "exact-grants",
  "libc",
  "rustix",
@@ -2973,7 +2949,7 @@ dependencies = [
  "exact-scene",
  "exact-session-api",
  "exact-session-host",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-session-web",
  "exact-store-api",
  "exact-store-file-host",
@@ -3021,13 +2997,13 @@ dependencies = [
  "exact-scene",
  "exact-session",
  "exact-session-host",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "serde",
  "toml",
 ]
 
 [[package]]
-name = "exact-session-host-interim"
+name = "exact-session-host-engine"
 version = "0.1.0"
 dependencies = [
  "exact-diag",
@@ -3051,7 +3027,7 @@ dependencies = [
  "exact-session",
  "exact-session-host",
  "exact-session-host-conformance",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "serde",
  "serde_json",
 ]
@@ -3111,7 +3087,7 @@ dependencies = [
  "exact-session",
  "exact-session-host",
  "exact-session-host-conformance",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-static-web",
  "serde_json",
  "tempfile",
@@ -3290,7 +3266,7 @@ dependencies = [
  "exact-engine-api",
  "exact-session",
  "exact-session-host",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-session-web",
  "exact-studio-api",
 ]
@@ -3307,7 +3283,7 @@ dependencies = [
 name = "exact-studio-server"
 version = "0.1.0"
 dependencies = [
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-session-web",
  "exact-static-web",
  "exact-studio",
@@ -3555,19 +3531,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-web"
-version = "0.1.0"
-dependencies = [
- "contract",
- "contract-lower",
- "exact-kernel",
- "exact-motion",
- "exact-num",
- "exact-plan",
- "serde_json",
-]
-
-[[package]]
 name = "exact-web-bake"
 version = "0.1.0"
 dependencies = [
@@ -3586,35 +3549,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-web-capabilities"
-version = "0.1.0"
-dependencies = [
- "exact-kernel",
- "exact-markdown",
- "exact-web",
-]
-
-[[package]]
-name = "exact-web-js"
-version = "0.1.0"
-dependencies = [
- "contract",
- "exact-core-engine",
- "exact-data-seam",
- "exact-engine-api",
- "exact-kernel",
- "exact-motion",
- "exact-origin-state",
- "exact-plan",
- "exact-plan-analysis",
- "exact-plan-kernel-helpers",
- "exact-web",
- "exact-web-capabilities",
- "serde_json",
-]
-
-[[package]]
-name = "exact-web-js-motion"
+name = "exact-web-motion"
 version = "0.1.0"
 dependencies = [
  "exact-motion",

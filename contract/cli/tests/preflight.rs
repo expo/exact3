@@ -560,7 +560,7 @@ fn web_manifest(app: &App, bindings: Option<&Value>) -> std::process::ExitStatus
             "-e",
             r#"
           import { readManifest } from "./tools/browser/app.mjs";
-          import { packageConfig } from "./host/web-js/module-packages.mjs";
+          import { packageConfig } from "./modules/web/package-config.mjs";
           const [app, bindings] = process.argv.slice(1);
           let manifest;
           try { manifest = readManifest(app, "Compat"); }

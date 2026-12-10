@@ -13,13 +13,15 @@ const FIX: [&str; 7] = [
     "device",
 ];
 
-/// A product with a session archive of its own: Hello on the incremental core, or the same
-/// build with the current engine in the core's place.
+/// A product with a session archive of its own: Hello on the incremental core, the same
+/// build with the current engine in the core's place, or the stampable `dev-device` host
+/// linked against `exact_core_link::dynamic(StyleColumn::Web)` (LLP 1242 D2.2).
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Own {
     Core,
     Seed,
     Tier2,
+    DynamicCore,
 }
 
 impl Own {
@@ -30,6 +32,7 @@ impl Own {
             (Self::Core, false) => "-core",
             (Self::Seed, false) => "-core-seed",
             (Self::Tier2, false) => "-tier2",
+            (Self::DynamicCore, _) => "-dev-device",
             (Self::Core, true) => "-core-observed",
             (Self::Seed, true) => "-core-seed-observed",
             (Self::Tier2, true) => "-tier2-observed",
@@ -117,6 +120,21 @@ pub fn build_app_core_from(options: Options, app: &str, source: &Path) -> Result
 pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
     let source = root().join(format!("apps/{app}/app.contract"));
     product_for(options, app, &source, Own::Seed, false)
+}
+
+/// Build the stampable unsigned physical-device development host (`dev-device`,
+/// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Web`, live clock, and
+/// unconditional `URLSession` transport, compiled without `-D RESIDENT` (LLP 1242 D2.2).
+pub fn build_dev_device() -> Result<Product> {
+    hello(
+        Options {
+            simulator: false,
+            development: true,
+            reference: false,
+        },
+        Own::DynamicCore,
+        false,
+    )
 }
 
 /// The pair linked again for a device with the host's launch mark compiled in, the core
@@ -252,6 +270,11 @@ impl Selected {
         self.own.is_some()
     }
 
+    /// Whether the product is the stampable `dev-device` dynamic-core host (LLP 1242 D2.2).
+    pub(super) fn is_dynamic_core(&self) -> bool {
+        self.own == Some(Own::DynamicCore)
+    }
+
     /// What names the product apart from the default one; nothing for the default.
     pub(super) fn suffix(&self) -> &'static str {
         self.own.map_or("", |own| own.suffix(self.observed))
@@ -271,22 +294,24 @@ impl Selected {
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
-        if !self.is_core() {
+        if !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
-        self.images = images;
-        let emitted = match (self.is_tier2(), images) {
-            (true, true) => exact_core_link::emit_images_tier2(plan),
-            (true, false) => exact_core_link::emit_tier2(plan),
-            (false, true) => exact_core_link::emit_images(plan),
-            (false, false) => exact_core_link::emit(plan),
-        };
-        self.links = Some(emitted.map_err(|refusal| {
-            Failure::finding(
-                format!("the incremental core does not admit this plan whole: {refusal}; build it on the current engine"),
-                &FIX,
-            )
-        })?);
+        if matches!(self.own, Some(Own::Core | Own::Tier2)) {
+            self.images = images;
+            let emitted = match (self.is_tier2(), images) {
+                (true, true) => exact_core_link::emit_images_tier2(plan),
+                (true, false) => exact_core_link::emit_tier2(plan),
+                (false, true) => exact_core_link::emit_images(plan),
+                (false, false) => exact_core_link::emit(plan),
+            };
+            self.links = Some(emitted.map_err(|refusal| {
+                Failure::finding(
+                    format!("the incremental core does not admit this plan whole: {refusal}; build it on the current engine"),
+                    &FIX,
+                )
+            })?);
+        }
         header.clear();
         if self.is_tier2() {
             header.push_str(swift_hooks::TIER2_TEXT_C_HEADER);
@@ -314,6 +339,7 @@ impl Selected {
         (catalogue, target, piece): (&str, &str, &str),
     ) -> Result<PathBuf> {
         match self.own {
+            Some(Own::DynamicCore) => dynamic_archive(out, options, (catalogue, piece)),
             Some(own) => archive(
                 out,
                 options,
@@ -394,7 +420,9 @@ fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static s
 /// cfg that selects the core in it. No catalogue recipe has either.
 const DIRECTORY: &str = "rust-core";
 const DIRECTORY_TIER2: &str = "rust-core-tier2";
+const DYNAMIC_DIRECTORY: &str = "rust-core-dynamic";
 const SELECTS: &str = "exact_core_product";
+const DYNAMIC: &str = "exact_core_dynamic";
 const NO_STD: &str = "exact_core_no_std";
 const TIER2_TEXT: &str = "exact_tier2_text";
 
@@ -555,6 +583,70 @@ fn recipe_with_options(
         args.push(format!("build.rustflags=[{joined}]"));
     }
     args
+}
+
+/// Cargo's arguments for the stampable `dev-device` dynamic-core archive (LLP 1242 D2.2):
+/// isolated in `rust-core-dynamic` with `exact_core_dynamic` so per-app core products never
+/// depend on `exact-core-link`, `exact-runner`, or `exact-kernel` (P9).
+fn dynamic_recipe(directory: &str, target: &str, catalogue: &str, piece: &str) -> Vec<String> {
+    let (package, _) = package_for(piece).expect("admitted core product piece");
+    let mut args = strings(&[
+        "rustc",
+        "--locked",
+        "--offline",
+        "--message-format=json-render-diagnostics",
+        "-p",
+        package,
+        "--release",
+        "--lib",
+        "--target",
+        target,
+        "--crate-type",
+        "staticlib",
+        "--target-dir",
+        directory,
+        "--config",
+        "toolchain/device/release.toml",
+        "--config",
+        "profile.release.panic=\"abort\"",
+    ]);
+    let mut flags = vec![
+        "--remap-path-prefix=.=exact3",
+        "--remap-path-prefix=/rustc/=/rustc/",
+        "--cfg",
+        SELECTS,
+        "--cfg",
+        DYNAMIC,
+    ];
+    if catalogue == "rust-typography" {
+        flags.extend(["--cfg", "exact_typography"]);
+    }
+    let joined = flags
+        .iter()
+        .map(|flag| format!("'{flag}'"))
+        .collect::<Vec<_>>()
+        .join(",");
+    args.push("--config".into());
+    args.push(format!("build.rustflags=[{joined}]"));
+    args
+}
+
+fn dynamic_archive(
+    out: &Path,
+    options: Options,
+    (catalogue, piece): (&str, &str),
+) -> Result<PathBuf> {
+    let (_, library) = admit(options.development, catalogue, piece)?;
+    let dir = out
+        .join(DYNAMIC_DIRECTORY)
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "the dev-device archive output path is not UTF-8")?;
+    let mut args = dynamic_recipe(&dir, catalogue::target(options.simulator), catalogue, piece);
+    let cargo = catalogue::device_cargo(&root(), Path::new(&dir), &mut args)?;
+    let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
+    artifact_archive(&messages, library)
+        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
 }
 
 /// The session's archive for one product, built in the product's own directory: with
@@ -873,6 +965,41 @@ mod tests {
             .unwrap();
         assert!(h_explicit.contains("exact_session_font_ref"));
         assert!(h_explicit.contains("exact_session_stress_prepare"));
+    }
+
+    #[test]
+    fn dynamic_recipe_is_isolated_from_per_app_core_products() {
+        let hello = recipe(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust",
+            "session",
+            false,
+            false,
+            Some("links.rs"),
+        );
+        let notes = recipe(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust",
+            "shown",
+            false,
+            false,
+            Some("links.rs"),
+        );
+        assert!(!hello.iter().any(|a| a.contains(DYNAMIC)), "{hello:?}");
+        assert!(!notes.iter().any(|a| a.contains(DYNAMIC)), "{notes:?}");
+        let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-typography", "inputs");
+        assert!(dev.iter().any(|a| a.contains(SELECTS)), "{dev:?}");
+        assert!(dev.iter().any(|a| a.contains(DYNAMIC)), "{dev:?}");
+        assert!(
+            dev.iter().any(|a| a.contains("exact_typography")),
+            "{dev:?}"
+        );
+        assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
+        assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
     }
 
     /// The reference app links no engine, so neither build of the pair exists for it.

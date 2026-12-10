@@ -715,7 +715,7 @@ fn engine_style_refuses_the_missing_private_design_without_moving_the_checkpoint
     let hosts = Hosts::default().carrier(
         "engine",
         Arc::new(|app, dir| {
-            Ok(Box::new(exact_session_host_interim::Interim::launch(
+            Ok(Box::new(exact_session_host_engine::Interim::launch(
                 app, dir,
             )?))
         }),
@@ -834,7 +834,7 @@ fn failed_style_commit_and_reopen_leave_plain_and_candidate_hosts_unchanged() {
             Hosts::default().carrier_with_candidate_style(
                 "engine",
                 Arc::new(|app, dir| {
-                    Ok(Box::new(exact_session_host_interim::Interim::launch(
+                    Ok(Box::new(exact_session_host_engine::Interim::launch(
                         app, dir,
                     )?))
                 }),
@@ -843,7 +843,7 @@ fn failed_style_commit_and_reopen_leave_plain_and_candidate_hosts_unchanged() {
             Hosts::default().carrier(
                 "engine",
                 Arc::new(|app, dir| {
-                    Ok(Box::new(exact_session_host_interim::Interim::launch(
+                    Ok(Box::new(exact_session_host_engine::Interim::launch(
                         app, dir,
                     )?))
                 }),

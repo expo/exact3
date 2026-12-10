@@ -1,0 +1,30 @@
+{
+  "id": "build.stamp-refused",
+  "class": "finding",
+  "severity": "error",
+  "message": "app is not stampable onto prebuilt iOS development host: manifest_native_binary: `worlds` requires a native iOS binary",
+  "range": null,
+  "lost": "No iOS development bundle was stamped.",
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Inspect structured blockers with --plan --json",
+      "applicability": "none",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "build",
+          "ios",
+          "--plan",
+          "--json"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#build.stamp-refused",
+  "consequences": []
+}

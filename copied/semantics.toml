@@ -2,15 +2,15 @@
 [[copy]]
 path = "semantics"
 from = "exact2 9d95ed765:semantics"
-oracle = "Lean kernel checking, VM extraction refinement, and unchanged differential comparisons with the copied runner, compiler and web JS target"
-check = "(cd semantics && lake build) && sh semantics/vm-extract/check.sh && cargo test -p contract-difftest && cargo run -p contract-difftest -- quick && cargo run -p contract-difftest -- corpus && cargo run -p contract-difftest -- corpus --js"
+oracle = "Lean kernel checking, VM extraction refinement, and unchanged differential comparisons with the copied runner and compiler"
+check = "(cd semantics && lake build) && sh semantics/vm-extract/check.sh && cargo test -p contract-difftest && cargo run -p contract-difftest -- quick && cargo run -p contract-difftest -- corpus"
 gate = false
 requires = ["command -v lake", 'test -n "${CHARON:-}" && test -x "$CHARON" || { echo "set CHARON to the pinned executable path"; exit 1; }']
 unavailable_exit = 77
-checks = ["lean", "vm-extract", "difftest", "difftest-corpus", "difftest-tests", "difftest-js", "difftest-gate", "difftest-gate-record"]
-removed = ["semantics/Apps/*.lean", "semantics/Apps/Proofs/*.lean", "the fixed difftest apps command and registry"]
-removal_reason = "The four app embeddings and proofs arrive with their absent source apps at M4 (LLP 1172.024 §6.4). Generic verify --prove remains available."
-paths = ["semantics", "runner", "contract", "host/web-js"]
+checks = ["lean", "vm-extract", "difftest", "difftest-corpus", "difftest-tests", "difftest-gate", "difftest-gate-record"]
+removed = ["semantics/Apps/*.lean", "semantics/Apps/Proofs/*.lean", "the fixed difftest apps command and registry", "semantics/difftest/src/js.rs", "semantics/difftest/js/drive.mjs", "semantics/difftest/js-differences.toml"]
+removal_reason = "The four app embeddings and proofs arrive with their absent source apps at M4 (LLP 1172.024 §6.4). Generic verify --prove remains available. The exact2 host/web-js --js driver was retired with host/web-js in LLP 1241 D5; exact-static-web parity runs under web/tests/."
+paths = ["semantics", "runner", "contract"]
 
 [measurement]
 clock = "/usr/bin/time -p real seconds"
@@ -38,18 +38,13 @@ rust = [
   "contract/lower/**", "contract/syntax/**", "contract/types/**", "data/**",
   "forma/**", "grants/**", "host/svg-file/**", "js/value/**", "kernel/**",
   "motion/**", "num/**", "plan/**", "route/**", "runner/**", "svg-filter/**",
-  "textflow/**", "fs/**", "secrets/**", "store/raw-sqlite/**",
+  "textflow/**", "fs/**", "secrets/**",
   "js/api/**", "js/prelude/**", "vendor/taffy/**",
   "packages/**", "package.json", "bun.lock", "apps/caltrain/**",
 ]
 extraction = [
   "semantics/vm-extract/**", "plan/**", "num/**",
   "Cargo.toml", "rust-toolchain.toml", "semantics/Contract/**/*.lean",
-]
-js = [
-  "host/web-js/**", "semantics/difftest/js/**", "package.json", "bun.lock",
-  "apps/caltrain/**", "js/bake/**", "filesystem/**", "packages/**",
-  "host/web/**", "host/web-capabilities/**", "host/web-geometry/**", "markdown/**",
 ]
 
 [[check]]
@@ -67,7 +62,7 @@ cold_wall_seconds = 108.58
 warm_wall_seconds = 0.36
 build_jobs = 159
 note = "52 Contract modules plus their root library; copied app proofs are excluded until M4. Six principal theorem axiom closures were checked separately and contain only propext, Classical.choice and Quot.sound."
-paths = ["semantics", "runner", "contract", "host/web-js"]
+paths = ["semantics", "runner", "contract"]
 
 [[check]]
 name = "vm-extract"
@@ -92,7 +87,7 @@ warm_wall_seconds = "unmeasured"
 unavailable_attempt_wall_seconds = 0.01
 regression_check = "sh semantics/vm-extract/test-check.sh"
 note = "Charon and Aeneas are not configured or present at the copied defaults; the extraction nightly is not installed. No extraction or Lean extraction proof ran. The machine matches the pinned oracle byte for byte; its standalone Rust wrapper compiles, which is not a proof result."
-paths = ["semantics", "runner", "contract", "host/web-js"]
+paths = ["semantics", "runner", "contract"]
 
 [[check]]
 name = "difftest"
@@ -110,7 +105,7 @@ measured_command = "cargo run -p contract-difftest -- quick"
 cold_wall_seconds = 43.33
 warm_wall_seconds = 6.23
 note = "635 corpus cases, 40 generated cases and 8 lowering comparisons pass; 15.61 s with built libraries and no observation cache, 6.23 s repeated with the cache. The cold figure uses an explicit base revision."
-paths = ["semantics", "runner", "contract", "host/web-js"]
+paths = ["semantics", "runner", "contract"]
 
 [[check]]
 name = "difftest-corpus"
@@ -135,7 +130,7 @@ agree = 608
 outside = 27
 diverge = 0
 note = "Built Rust and Lean libraries, without an observation cache. Both module cases use the local @fixture/location declaration installed by bun install --frozen-lockfile in semantics. One agrees; the unanswered read has a model-boundary classification. All 635 cases compile, with no divergences or failed expectations."
-paths = ["semantics", "runner", "contract", "host/web-js"]
+paths = ["semantics", "runner", "contract"]
 
 [[check]]
 name = "difftest-tests"
@@ -159,33 +154,7 @@ unit_tests_passed = 87
 integration_tests_passed = 4
 ignored = 5
 note = "87 unit and 4 integration tests pass; five opt-in Lean tests pass when enabled. The three module-observation tests use local interface declarations. Initial full suite: 2.73 s including a 0.67 s incremental harness rebuild; repeated full suite: 1.84 s. Lean opt-in suite: 8.99 s first, 13.20 s repeated under shared load."
-paths = ["semantics", "runner", "contract", "host/web-js"]
-
-[[check]]
-name = "difftest-js"
-check = "cargo run -p contract-difftest -- corpus --js"
-exclusive = ["build-directory"]
-builds = "Preparation compiles shared artifacts or selects generated inputs consumed by this check."
-quiet = true
-prepare = "cd semantics && bun install --frozen-lockfile"
-oracle = "The full scripted corpus on the runner and Lean, plus the web JS target through the Bun driver."
-input_sets = ["lean", "rust", "corpus", "js"]
-tools = ["cargo", "rustc", "lake", "lean", "Bun and its bundler"]
-gate = false
-requires = ["command -v lake"]
-schedule = "hourly"
-gate_reason = "Includes a web compiler build, Lean and Bun; retain hourly scheduling."
-status = "pass"
-cold_wall_seconds = "unmeasured"
-first_wall_seconds = 20.78
-warm_wall_seconds = 17.59
-cases = 635
-agree_js = 622
-outside_js = 13
-diverge_js = 0
-driver_errors = 0
-note = "Built Rust and Lean libraries and declared Bun dependencies installed at the repository root and in semantics. Both runs re-derive Lean observations without a cache; first execution includes the web compiler build. All 635 Lean cases also pass (608 agree, 27 outside). No driver errors or divergences."
-paths = ["semantics", "runner", "contract", "host/web-js"]
+paths = ["semantics", "runner", "contract"]
 
 [[check]]
 name = "difftest-gate"
@@ -228,7 +197,7 @@ status = "pass"
 warm_wall_seconds = 10.33
 cold_wall_seconds = "unmeasured"
 note = "The timings measured 16 cases with built libraries. Uncached verification took 10.33 s. Explicit refresh took 7.45 s."
-paths = ["semantics", "runner", "contract", "host/web-js"]
+paths = ["semantics", "runner", "contract"]
 
 [gate_selection]
 status = "implemented as difftest gate; the selection table is semantics/difftest/src/gate.rs; the unit is the difftest-gate check above"

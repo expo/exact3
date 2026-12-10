@@ -510,7 +510,10 @@ pub(crate) fn plan_element(
     {
         return Err(super::props::RASTER_TINT.into());
     }
-    let kind = if plan.facts.drawings.admits(plan, node) {
+    let kind = if plan.facts.drawings.admits(plan, node)
+        || plan.facts.worlds.admits(plan, node)
+        || plan.facts.modules.admits_view(plan, node)
+    {
         NodeType::View
     } else {
         kind

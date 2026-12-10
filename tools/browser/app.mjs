@@ -1,7 +1,3 @@
-import { webHostFiles } from "../../host/web-js/glue.mjs";
-
-export { webHostFiles } from '../../host/web-js/glue.mjs';
-
 import { spawnSync } from "node:child_process";
 
 import { createHash } from "node:crypto";
@@ -142,17 +138,6 @@ function checkoutOf(dir) {
     }
     if (dirname(at) === at) return null;
   }
-}
-
-/** The web build's output directory: `EXACT_WEB_DIST` when set; for an app
- * selected by path or `EXACT_APP_DIR`, its own `target/web-dist` — a checkout's
- * `host/web/dist` is one slot every in-repo build writes (the checks rebuild
- * Caltrain into it), and an outside app served from it silently became
- * Caltrain; otherwise `host/web/dist`. */
-export function webDist(app) {
-  if (process.env.EXACT_WEB_DIST) return resolve(process.env.EXACT_WEB_DIST);
-  if (app ? app.outside : process.env.EXACT_APP_DIR) return resolve((app ?? resolveApp()).target, 'web-dist');
-  return resolve(ROOT, 'host/web/dist');
 }
 
 /** Refuse a target directory inside another checkout of the same repository:

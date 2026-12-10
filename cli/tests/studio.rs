@@ -278,7 +278,7 @@ fn proxy(app: &Path, seed: Seed) {
     let hosts = exact_session::Hosts::default().carrier(
         "engine",
         Arc::new(move |app, dir| {
-            let inner = exact_session_host_interim::Interim::launch(app, dir)?;
+            let inner = exact_session_host_engine::Interim::launch(app, dir)?;
             Ok(Box::new(EditedOne {
                 inner,
                 skip: seed == Seed::OneCopy && seen.fetch_add(1, Ordering::Relaxed) == 1,
@@ -344,7 +344,7 @@ fn proxy(app: &Path, seed: Seed) {
 }
 
 struct EditedOne {
-    inner: exact_session_host_interim::Interim,
+    inner: exact_session_host_engine::Interim,
     skip: bool,
 }
 impl exact_session_host::Host for EditedOne {

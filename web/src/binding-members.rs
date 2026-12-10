@@ -1,9 +1,9 @@
 //! Covered views observe membership without evaluating their DOM bindings.
 use crate::{
-    expr::{Scope, lower},
+    expr::{lower, Scope},
     plan::Plan,
 };
-use exact_core_eval::{Scope as EvalScope, Step, Trap, lower as lower_eval, run};
+use exact_core_eval::{lower as lower_eval, run, Scope as EvalScope, Step, Trap};
 use exact_plan::{
     ArmsId, BindingKind, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId, SlotsId, Stdlib,
     Value,
@@ -124,24 +124,15 @@ fn visit_name(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Optio
         .collect::<Vec<_>>();
     // The navigation key and the discriminator must read the same visit.
     match ops.as_slice() {
-        [
-            (LoadItem, depth),
-            (Field, 1),
-            (Str, name),
-            (Eq, _),
-            (Return, _),
-        ]
-        | [
-            (Str, name),
-            (LoadItem, depth),
-            (Field, 1),
-            (Eq, _),
-            (Return, _),
-        ] if scope.frame_region(*depth) == Some(visit) => plan
-            .routes
-            .iter()
-            .find(|row| u64::from(row.name.0) == *name)
-            .map(|row| (*depth, crate::resource::quote(plan.str(row.name)))),
+        [(LoadItem, depth), (Field, 1), (Str, name), (Eq, _), (Return, _)]
+        | [(Str, name), (LoadItem, depth), (Field, 1), (Eq, _), (Return, _)]
+            if scope.frame_region(*depth) == Some(visit) =>
+        {
+            plan.routes
+                .iter()
+                .find(|row| u64::from(row.name.0) == *name)
+                .map(|row| (*depth, crate::resource::quote(plan.str(row.name))))
+        }
         _ => None,
     }
 }

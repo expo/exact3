@@ -179,7 +179,7 @@ pub(crate) fn publish_recorded(
         })?;
     // Pre-hash all in-memory artifacts and deduplicate distinct blobs so
     // ExactBrotli runs in parallel across distinct digests while RawOnly
-    // skips Brotli compression altogether (`LLP 1241.001` D1).
+    // skips Brotli compression altogether (`LLP 1243.001` D1).
     let mut revisions: BTreeMap<&str, String> = BTreeMap::new();
     let mut distinct_blobs: BTreeMap<String, &[u8]> = BTreeMap::new();
     for name in &names {

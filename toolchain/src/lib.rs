@@ -3,6 +3,7 @@ pub use exact_toolchain_api::*;
 mod app_exchange;
 mod cache;
 mod cache_update;
+pub mod catalog;
 mod fetch;
 pub mod http;
 pub mod local;
@@ -107,7 +108,10 @@ pub fn pack_component(
     component: Component,
     parts: BTreeMap<String, Part>,
 ) -> Result<Packed> {
-    let strict_host = matches!(component, Component::AndroidHost | Component::IosHost);
+    let strict_host = matches!(
+        component,
+        Component::AndroidHost | Component::IosHost | Component::IosDevHost | Component::IosSimHost
+    );
     pack_component_inner(p, component, parts, strict_host)
 }
 
@@ -127,7 +131,7 @@ fn pack_component_inner(
     parts: BTreeMap<String, Part>,
     strict_host: bool,
 ) -> Result<Packed> {
-    Target::parse(&p.target)?;
+    component.validate_pack_target(&p.target)?;
     if !hex(&p.commit, 40) {
         return Err(refuse("toolchain.manifest-mismatch", "use a full commit"));
     }
@@ -166,7 +170,7 @@ fn pack_component_inner(
             })
             .collect(),
     };
-    validate_manifest(&manifest, &p.target)?;
+    validate_manifest_structure(&manifest)?;
     let mut tar = tar::Builder::new(Vec::new());
     let mut sizes = BTreeMap::new();
     let manifest_bytes = serde_json::to_vec(&manifest).map_err(io)?;
@@ -272,7 +276,7 @@ fn required_file(component: Component) -> &'static str {
         Component::Core => "bin/exact",
         Component::Javascript => "bin/bun",
         Component::Browser => "session/web/helper.mjs",
-        Component::IosHost => "apple/manifest.json",
+        Component::IosHost | Component::IosDevHost | Component::IosSimHost => "apple/manifest.json",
         Component::AndroidHost => "android/manifest.json",
         Component::GameEngine => "game/manifest.json",
         Component::ManagedRust => "rust/bin/rustc",
@@ -283,24 +287,15 @@ pub(crate) const ALLOWED_PARTS: &[&str] = &[
     "javascript",
     "browser",
     "ios-host",
+    "ios-dev-host",
+    "ios-sim-host",
     "android-host",
     "game-engine",
     "managed-rust",
     "debug-symbols",
 ];
-fn validate_manifest(m: &Manifest, target: &str) -> Result<()> {
-    Target::parse(&m.target)?;
-    if m.target != target {
-        let fix = "run the bootstrap built for the pack's target or pin a pack built for this host";
-        return Err(Refusal {
-            code: "toolchain.manifest-mismatch",
-            reason: format!(
-                "archive target {} differs from bootstrap target {target}",
-                m.target
-            ),
-            remedy: Some(fix.into()),
-        });
-    }
+fn validate_manifest_structure(m: &Manifest) -> Result<()> {
+    m.component.validate_pack_target(&m.target)?;
     if m.version != 2
         || !hex(&m.commit, 40)
         || !m.files.contains_key(required_file(m.component))
@@ -319,6 +314,10 @@ fn validate_manifest(m: &Manifest, target: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+fn validate_manifest(m: &Manifest, target: &str) -> Result<()> {
+    m.component.accepts_host_target(&m.target, target)?;
+    validate_manifest_structure(m)
 }
 pub fn manifest(root: &Path) -> Result<Manifest> {
     manifest_for(root, TARGET)

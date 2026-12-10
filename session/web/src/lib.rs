@@ -824,6 +824,7 @@ impl Web {
                 status: exact_session_host::BuildStatus::Reused,
                 inputs: vec![],
                 reason: None,
+                elapsed_ms: Some(0),
             }];
             self.opened = false;
             self.design.reset();

@@ -10,6 +10,8 @@ pub fn parts_for(usage: Use) -> &'static [&'static str] {
         Use::Hostless => &[],
         Use::WebBuild => &[],
         Use::Browser => &["javascript", "browser"],
+        Use::IosDeviceStamp => &["ios-dev-host"],
+        Use::IosSimStamp => &["ios-sim-host"],
     }
 }
 pub fn install_parts(
@@ -76,22 +78,10 @@ pub fn install_parts(
                 error
             }
         })?;
-        let m = manifest(&result.directory)?;
-        let component = match *name {
-            "javascript" => Component::Javascript,
-            "browser" => Component::Browser,
-            "ios-host" => Component::IosHost,
-            "android-host" => Component::AndroidHost,
-            "game-engine" => Component::GameEngine,
-            "managed-rust" => Component::ManagedRust,
-            "debug-symbols" => Component::DebugSymbols,
-            other => {
-                return Err(refuse(
-                    "toolchain.part-mismatch",
-                    format!("unknown part {other:?}"),
-                ));
-            }
-        };
+        let m = manifest_for(&result.directory, &f.target)?;
+        let component = Component::from_part_name(name)
+            .filter(|component| *component != Component::Core)
+            .ok_or_else(|| refuse("toolchain.part-mismatch", format!("unknown part {name:?}")))?;
         if m.component != component
             || m.commit != core.commit
             || cache::archive_bytes(&result.directory)

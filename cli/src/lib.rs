@@ -133,6 +133,11 @@ pub fn panic_record(info: &std::panic::PanicHookInfo) -> Diagnostic {
     internal(&payload, at.as_deref())
 }
 
+/// The record emitted when code signing is requested on a host without Apple codesign.
+pub fn build_signing_unavailable(host: &str) -> Diagnostic {
+    ops::release::signing_unavailable(host)
+}
+
 /// The record of output exact could not print: `stream` is stdout or
 /// stderr, `error` what writing to it returned.
 pub fn output_failed(stream: &str, error: &str) -> Diagnostic {

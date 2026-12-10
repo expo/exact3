@@ -2,12 +2,12 @@
 use crate::{
     active::events::replace_once as hook, census::Census, mode, plan::Plan, resource::quote,
 };
+use exact_core_engine::DevStyleSnapshot;
 use exact_plan::{
     EventKind, HandlersId,
     Opcode::{Command, Return, Str},
     StrId,
 };
-use exact_core_engine::DevStyleSnapshot;
 use exact_plan_kernel_helpers::bridge;
 
 pub(crate) fn enabled(plan: &Plan) -> bool {

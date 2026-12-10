@@ -2,7 +2,7 @@ check = "bun test apps/plant-life/web/world-bridge.test.mjs"
 
 gate = false
 hourly_seconds = 5
-paths = ["apps/plant-life/web", "apps/plant-life/app.contract", "apps/plant-life/app.json", "apps/plant-life/app.forma", "apps/plant-life/assets/icons", "host/web-js/build.mjs"]
+paths = ["apps/plant-life/web", "apps/plant-life/app.contract", "apps/plant-life/app.json", "apps/plant-life/app.forma", "apps/plant-life/assets/icons", "web/src/world.rs", "web/src/world.js"]
 
-reason = "Builds apps/plant-life/app.contract on host/web-js with zero warnings and verifies the world bridge delivers embed.mjs publications into exactSurface and drains postMessage in FIFO order."
-builds = "Builds the apps/plant-life JS bundle in a temporary directory and runs Bun unit tests."
+reason = "Builds apps/plant-life/app.contract on exact-static-web with zero warnings and verifies the world bridge delivers embed.mjs publications into exactSurface and drains postMessage in FIFO order."
+builds = "Builds the apps/plant-life static-web publication in a temporary directory and runs Bun unit tests."

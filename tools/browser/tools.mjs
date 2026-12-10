@@ -24,8 +24,8 @@ export const toolEnv = (env = process.env) => ({ ...env, EXACT_ROOT: ROOT });
 /** A tool to run: its command and leading arguments, the environment to run it in, and `done()`, for when it ends. */
 export const launch = (cmd, pre = [], done = () => {}, env = process.env) => ({ cmd, pre, env: toolEnv(env), done });
 
-/** The packages whose source roots the web build's receipt holds (host/web/build.mjs `webSourceRoots`). */
-export const WEB_CRATES = ['exact-web-js', 'exact-web', 'exact-markdown-editor', 'exact-web-js-motion', 'exact-textflow'];
+/** The packages whose source roots the static web build reads. */
+export const WEB_CRATES = ['exact-static-web', 'exact-web-motion', 'exact-textflow'];
 
 const TRIPLES = { 'darwin-arm64': 'aarch64-apple-darwin', 'darwin-x64': 'x86_64-apple-darwin', 'linux-x64': 'x86_64-unknown-linux-gnu', 'linux-arm64': 'aarch64-unknown-linux-gnu' };
 
@@ -125,7 +125,7 @@ export class RustMissing extends Error {
       if (at && newest.manifest.commit && clean.status === 0 && clean.stdout === '' && git('rev-parse', 'HEAD').stdout.trim() !== newest.manifest.commit)
         commit = `; \`git -C ${ROOT} checkout ${newest.manifest.commit}\` brings this checkout to that set's sources`;
     }
-    super(`error [rust-missing]: ${name} builds with Rust, which this machine does not have (cargo, with the pinned toolchain ${pin()}), and ${why}${commit}. Install Rust with rustup (https://rustup.rs), then run cargo build -p exact-web-js -p exact-filesystem`);
+    super(`error [rust-missing]: ${name} builds with Rust, which this machine does not have (cargo, with the pinned toolchain ${pin()}), and ${why}${commit}. Install Rust with rustup (https://rustup.rs), then run cargo build -p exact-static-web -p exact-filesystem`);
     this.rustMissing = true;
   }
   /** Says it on stderr, or, for `contract build --json`, as that reply's one diagnostic, at `file`. */

@@ -31,11 +31,12 @@ cargo build -p exact-tui-stub "${SIZE_PROFILE[@]}" --no-default-features --featu
 
 echo "Building exact-tui-build (release)..."
 cargo build -p exact-tui-stub --release --features builder --bin exact-tui-build
+OUT_DIR="${CARGO_TARGET_DIR:-target}"
 
 echo ""
 echo "Built exact-tui-stub artifacts:"
-ls -lh target/release-size/exact-tui-stub \
-       target/release-size/exact-tui-stub-net \
-       target/release-size/exact-tui-stub-dev \
-       target/release-size/exact-tui-stub-dev-net \
-       target/release/exact-tui-build
+ls -lh "$OUT_DIR/release-size/exact-tui-stub" \
+       "$OUT_DIR/release-size/exact-tui-stub-net" \
+       "$OUT_DIR/release-size/exact-tui-stub-dev" \
+       "$OUT_DIR/release-size/exact-tui-stub-dev-net" \
+       "$OUT_DIR/release/exact-tui-build"

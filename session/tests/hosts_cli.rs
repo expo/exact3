@@ -10,7 +10,7 @@ use exact_session::api::Op;
 use exact_session::client::Client;
 use exact_session::{Hosts, Launch};
 use exact_session_host::{About, Answer, Answered, Host, Record};
-use exact_session_host_interim::Interim;
+use exact_session_host_engine::Interim;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;

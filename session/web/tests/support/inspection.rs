@@ -1,5 +1,5 @@
 use super::*;
-use exact_session_host_interim::Interim;
+use exact_session_host_engine::Interim;
 
 fn source_app() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes")

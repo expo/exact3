@@ -852,6 +852,10 @@ pub struct PreparedOriginTrust {
 }
 
 impl PreparedOriginTrust {
+    pub fn targets_bytes(&self) -> &[u8] {
+        &self.targets_bytes
+    }
+
     pub fn checkpoint(&self) -> &crate::trust_publish::OriginCheckpoint {
         &self.checkpoint
     }

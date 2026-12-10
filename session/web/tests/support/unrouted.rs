@@ -1,5 +1,5 @@
 use super::*;
-use exact_session_host_interim::Interim;
+use exact_session_host_engine::Interim;
 #[allow(dead_code)]
 #[path = "../../../tests/support/walk-fixtures.rs"]
 mod fixtures;

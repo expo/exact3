@@ -127,7 +127,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             Arc::new(move |app, dir| {
                 launches.fetch_add(1, Ordering::SeqCst);
                 if host == "engine" {
-                    return Ok(Box::new(exact_session_host_interim::Interim::launch(
+                    return Ok(Box::new(exact_session_host_engine::Interim::launch(
                         app, dir,
                     )?));
                 }

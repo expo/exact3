@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {createServer as httpServer} from 'node:http';
 import {createServer as httpsServer} from 'node:https';
 import {resolve} from 'node:path';
-import {serveStatic} from '../../host/web/serve.mjs';
+import {serveStatic} from '../serve/serve.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {documentFor} from './routes-publication.mjs';
 import {webkit} from 'playwright-core';

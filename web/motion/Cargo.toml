@@ -1,0 +1,18 @@
+# The web target's motion capability (LLP 1071 §7, LLP 1241 D4): the same `exact_motion`
+# Engine every host runs — springs, holds, composable gestures, and reorder — behind
+# a small numeric ABI, built to `motion.wasm` and fetched after first paint only by a
+# plan that uses motion (`0 B` on apps/hello).
+[package]
+name = "exact-web-motion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The web target's motion capability: exact_motion's Engine behind a numeric ABI for motion.wasm"
+publish = false
+
+[lib]
+name = "exact_web_motion"
+crate-type = ["rlib"]
+
+[dependencies]
+exact-motion = { path = "../../motion" }

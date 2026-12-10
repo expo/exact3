@@ -171,7 +171,7 @@ impl<D: DataSource> RunnerSelection<D> {
     }
 
     /// Decode a delivered plan with this product's selected components reader.
-    /// `runner/` refuses `FRAMES_FORMAT_DIGEST` plans loudly (`LLP 1241.002` §1).
+    /// `runner/` refuses `FRAMES_FORMAT_DIGEST` plans loudly (`LLP 1243.002` §1).
     pub fn decode_plan(&self, bytes: &[u8]) -> Result<Plan, exact_plan::PlanError> {
         let plan = Plan::decode_linked(bytes, self.links.components.map(|link| link.reader))?;
         if plan.uses_frames_format() {
@@ -586,7 +586,7 @@ fn requirements(p: &Plan, account_sources: bool) -> Required {
 // unchanged; these are generic, so only a crate that calls them compiles them.
 impl RunnerLinks {
     /// Check that `self` carries every link `plan` needs, refusing `FRAMES_FORMAT_DIGEST`
-    /// plans loudly (`LLP 1241.002` §1).
+    /// plans loudly (`LLP 1243.002` §1).
     pub fn check_frames_refusal(plan: &Plan) -> Result<(), String> {
         if plan.uses_frames_format() {
             return Err(

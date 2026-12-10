@@ -52,6 +52,9 @@ pub struct BuildStep {
     #[cfg(not(target_os = "ios"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[cfg(not(target_os = "ios"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,10 +125,29 @@ impl Display for BuildInput {
         write!(f, " changed")
     }
 }
+impl BuildRecord {
+    /// Returns a copy with all per-step elapsed timings cleared so deterministic
+    /// tests can compare build records without wall-clock variance (LLP 1242 D6).
+    pub fn without_timings(&self) -> Self {
+        let mut copy = self.clone();
+        #[cfg(not(target_os = "ios"))]
+        for step in &mut copy.steps {
+            step.elapsed_ms = None;
+        }
+        copy
+    }
+}
 impl BuildStep {
     fn reason(&self) -> Option<&str> {
         #[cfg(not(target_os = "ios"))]
         return self.reason.as_deref();
+        #[cfg(target_os = "ios")]
+        None
+    }
+
+    pub fn elapsed_ms(&self) -> Option<u64> {
+        #[cfg(not(target_os = "ios"))]
+        return self.elapsed_ms;
         #[cfg(target_os = "ios")]
         None
     }
@@ -184,7 +206,41 @@ impl Display for BuildRecord {
             for input in &step.inputs {
                 writeln!(f, "    {input}")?;
             }
+            if let Some(ms) = step.elapsed_ms() {
+                writeln!(f, "    elapsed {ms} ms")?;
+            }
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, not(target_os = "ios")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_ms_serializes_displays_and_strips_cleanly() {
+        let record = BuildRecord {
+            target: "ios/publication".into(),
+            key: "a".repeat(64),
+            previous_key: None,
+            steps: vec![BuildStep {
+                name: "hello.plan".into(),
+                status: BuildStatus::Rebuilt,
+                inputs: vec![],
+                reason: Some("compiled".into()),
+                elapsed_ms: Some(42),
+            }],
+            publication: None,
+        };
+        let json = serde_json::to_value(&record).unwrap();
+        assert_eq!(json["steps"][0]["elapsed_ms"], 42);
+        let rendered = record.to_string();
+        assert!(rendered.contains("  step hello.plan rebuilt\n    compiled\n    elapsed 42 ms\n"));
+
+        let stripped = record.without_timings();
+        let stripped_json = serde_json::to_value(&stripped).unwrap();
+        assert!(stripped_json["steps"][0].get("elapsed_ms").is_none());
+        assert!(!stripped.to_string().contains("elapsed"));
     }
 }

@@ -365,6 +365,12 @@ pub(crate) fn script(
             census.record(format!("resource {i}"), "script");
             continue;
         }
+        if crate::world::resource(plan, row) {
+            js.push_str(&crate::world::resource_row(plan, row)?);
+            js.push(',');
+            census.record(format!("resource {i}"), "script");
+            continue;
+        }
         reply_source = true;
         if crate::resource::sources::keyed(plan) {
             js.push_str(&crate::resource::sources::keyed_row(plan, row)?);
@@ -494,6 +500,9 @@ pub(crate) fn script(
     }
     if focus {
         adopt_site.push_str("rememberFocusRow(node,row);");
+    }
+    if plan.facts.worlds.enabled() {
+        adopt_site.push_str("if(row.world)worldMount(node,row.world);");
     }
     if controls.ordinary && restore_controls {
         adopt_site.push_str(
@@ -632,6 +641,7 @@ pub(crate) fn script(
     } else {
         runtime
     };
+    let runtime = crate::world::wire(plan, runtime, delivery)?;
     let runtime =
         crate::admission::clock::wire(plan, runtime, delivery, census.split_regions && !cold)?;
     let runtime =
@@ -674,6 +684,9 @@ pub(crate) fn script(
     } else {
         runtime
     };
+    js.push_str(&crate::world::runtime(plan));
+    js.push_str(&crate::modules::runtime(plan));
+    js.push_str(&crate::motion::runtime(plan));
     js.push_str(&runtime);
     if plan.facts.cold_region.is_none() || plan.facts.view_each.get() {
         let each = crate::resource::RUNTIME
@@ -715,8 +728,13 @@ pub(crate) fn script(
     };
     let retire_events = if retire { "retireEvents(node);" } else { "" };
     let retire_pins = if window_pins { "dropPins(node);" } else { "" };
+    let retire_worlds = if plan.facts.worlds.enabled() {
+        "worldUnmount(node);"
+    } else {
+        ""
+    };
     let drawing = plan.facts.drawings.enabled();
-    let retire_row = format!("{retire_pins}{retire_events}");
+    let retire_row = format!("{retire_pins}{retire_events}{retire_worlds}");
     let retire_window = if census.list_windows.enabled() {
         "windowDropTree(node);"
     } else {
@@ -779,6 +797,11 @@ pub(crate) fn script(
         row_hooks
             .record
             .push_str("if(row.draw){if(fresh)node.hidden=true;drawBatch.push([node,row.draw]);}");
+    }
+    if plan.facts.worlds.enabled() {
+        row_hooks
+            .record
+            .push_str("if(row.world)worldMount(node,row.world);");
     }
     row_hooks.after_patch = crate::head::patch_end(authored.unwrap_or(plan), census);
     let retained_scroll = routed && crate::route_scroll::enabled(plan);
@@ -1150,6 +1173,7 @@ pub(crate) fn script(
             && !crate::projection::nodes::controlled(plan)
             && !focus
             && !platform
+            && !crate::world::active_surface_runtime(plan)
             && !routed
         {
             js.push_str(if development {
@@ -1159,6 +1183,9 @@ pub(crate) fn script(
             });
         }
         js.push_str("adopt(r,view());");
+        if plan.facts.worlds.enabled() {
+            js.push_str("worldStart();");
+        }
         controls.boot_turn(&mut js, development, platform, page.cold.actions());
         js.push_str("})();</script>");
     }

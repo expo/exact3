@@ -6,7 +6,6 @@ license.workspace = true
 publish = false
 
 [dev-dependencies]
-exact-web = { path = "../../host/web" }
 exact-layout = { path = "../api" }
 exact-layout-block = { path = "../block" }
 exact-layout-columns = { path = "../columns" }

@@ -47,7 +47,7 @@ pub struct PublicationDeclarations {
 
 /// Compile for web publication with source ranges and surface signatures.
 /// Capture omitted style rows only for development provenance.
-/// Retains compiled-once `component_defs`/`component_uses` for web ES factory emission (`LLP 1241.002` D3).
+/// Retains compiled-once `component_defs`/`component_uses` for web ES factory emission (`LLP 1243.002` D3).
 pub fn compile_path_mapped_with_omissions(
     path: &std::path::Path,
     development_provenance: bool,
@@ -66,7 +66,7 @@ pub fn compile_path_mapped_with_omissions(
 }
 
 /// Inline-expanded variant of [`compile_path_mapped_with_omissions`] used by differential
-/// parity tests comparing compiled-once components against full inlining (`LLP 1241.002` D5).
+/// parity tests comparing compiled-once components against full inlining (`LLP 1243.002` D5).
 pub fn compile_path_mapped_inline(
     path: &std::path::Path,
     development_provenance: bool,
@@ -151,7 +151,7 @@ impl SourceMap {
     }
 
     /// Resolve the source graph from this compilation's already-loaded sources and design
-    /// without re-lexing or re-parsing Contract files (`LLP 1241.001` D3).
+    /// without re-lexing or re-parsing Contract files (`LLP 1243.001` D3).
     pub fn source_graph(&self) -> crate::SourceGraph {
         self.graph_base.tail_with_design(self.compiled_design())
     }

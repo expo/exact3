@@ -2,8 +2,8 @@
 use super::{codes, handlers, top};
 use super::{literal, Document};
 use crate::{active, census::Census, plan::Plan, projection, resource};
-use exact_plan::Opcode;
 use exact_core_engine::DevStyleSnapshot;
+use exact_plan::Opcode;
 use std::collections::BTreeSet;
 use std::{cell::OnceCell, collections::BTreeMap};
 

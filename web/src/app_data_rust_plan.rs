@@ -1,8 +1,8 @@
 //! Entry selection and folding used by the optional evaluator.
 use super::{app_source, fixed_lifetime, fold, resource_steps};
 use crate::{active, plan as web_plan};
-use exact_plan::{builder::PlanBuilder, Opcode, Plan, Stdlib, TypeKind, TypesId, Value};
 use exact_data_seam::{request::Answer, DataError, DataSource, Store, Target};
+use exact_plan::{builder::PlanBuilder, Opcode, Plan, Stdlib, TypeKind, TypesId, Value};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},

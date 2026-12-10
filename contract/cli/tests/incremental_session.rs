@@ -1,5 +1,5 @@
 //! Session-owned Layer 1 incremental cache, byte-identity, concurrent overlay isolation,
-//! and W10 1-file edit verification (`LLP 1241.003` D1–D3).
+//! and W10 1-file edit verification (`LLP 1243.003` D1–D3).
 
 use contract::CompileSession;
 use std::fs;
@@ -53,7 +53,7 @@ fn write_multi_screen_app(dir: &Path, screens: usize) {
     fs::write(dir.join("app.contract"), app_src).unwrap();
 }
 
-/// W10 (`1241.003/warm-dev-and-preflight`): editing 1 file of a 128-screen app inside a warm
+/// W10 (`1243.003/warm-dev-and-preflight`): editing 1 file of a 128-screen app inside a warm
 /// `CompileSession` parses **exactly 1** file (`file_misses == 1`, `file_hits == 128`) and
 /// produces a `.plan` byte-for-byte identical to a fresh cold build.
 #[test]
@@ -107,7 +107,7 @@ fn warm_session_parses_exactly_one_file_on_128_screen_edit_and_is_byte_identical
     );
 }
 
-/// W1 (`1241.003/incremental-byte-identity`): content-addressed invalidation holds across
+/// W1 (`1243.003/incremental-byte-identity`): content-addressed invalidation holds across
 /// inline `theme` edits, imported `fn`-body edits, `data` edits (even with unchanged file size),
 /// cross-file `fn` name-collision edits, and failure-to-repair edits.
 #[test]
@@ -187,7 +187,7 @@ fn warm_session_invalidates_honestly_across_theme_fn_collision_data_and_error_re
     assert_eq!(p5.encode(), fresh5.encode());
 }
 
-/// W1 (`1241.003/zero-compiler-thread-locals`): two concurrent `CompileSession` instances
+/// W1 (`1243.003/zero-compiler-thread-locals`): two concurrent `CompileSession` instances
 /// with conflicting overlays on the same path produce independent, race-free results.
 #[test]
 fn concurrent_sessions_with_conflicting_overlays_stay_strictly_isolated() {

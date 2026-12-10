@@ -144,11 +144,7 @@ fn resident_keyboard_return_uses_the_stamped_plan() -> Result<()> {
     let no_handler = fixture.replacen(handler, "", 1);
     let out = build::product_directory("resident-field-return");
     let mut cache_keys = Vec::new();
-    for (session, fixture) in [
-        ("with-submit", &fixture),
-        ("without-submit", &no_handler),
-        ("missing-submit-installer", &fixture),
-    ] {
+    for (session, fixture) in [("with-submit", &fixture), ("without-submit", &no_handler)] {
         let directory = out.join(session).join("source");
         fs::create_dir_all(&directory).unwrap();
         let source = directory.join("app.contract");
@@ -160,6 +156,18 @@ fn resident_keyboard_return_uses_the_stamped_plan() -> Result<()> {
         .unwrap();
         let product =
             build::build_resident_from(session, &out.join(session).join("publication"), &source)?;
+        let plist = fs::read_to_string(product.bundle.join("Info.plist")).unwrap();
+        for forbidden in [
+            "ExactFieldSubmit",
+            "ExactTestIdentifiers",
+            "ExactDialogFeatures",
+            "ExactAuthoredInert",
+        ] {
+            assert!(
+                !plist.contains(forbidden),
+                "resident Info.plist must not contain private key {forbidden}"
+            );
+        }
         cache_keys.push(
             product
                 .build()
@@ -169,28 +177,12 @@ fn resident_keyboard_return_uses_the_stamped_plan() -> Result<()> {
                 .cache_key
                 .clone(),
         );
-        if session == "missing-submit-installer" {
-            use exact_apple_tool::{run, strings};
-            run(
-                "plutil",
-                &strings(&[
-                    "-remove",
-                    "ExactFieldSubmit",
-                    product.bundle.join("Info.plist").to_str().unwrap(),
-                ]),
-            )?;
-            run(
-                "codesign",
-                &strings(&["--force", "--sign", "-", product.bundle.to_str().unwrap()]),
-            )?;
-        }
         device.install(&product)?;
     }
     assert_eq!(
         cache_keys[0], cache_keys[1],
         "one resident executable serves both plans"
     );
-    assert_eq!(cache_keys[0], cache_keys[2]);
     run_field_xctest(&device, "testResidentKeyboardReturn")
 }
 

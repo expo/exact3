@@ -203,6 +203,8 @@ pub struct CoreEngine<
     session: Option<Session<DATA, SELECT>>,
     /// The release queue of a session a launch booted and the routes table refused.
     closed: Option<LayoutRetirement>,
+    /// True once `retire_step` has begun closing this engine.
+    retired: bool,
     url: String,
     queue: VecDeque<QueuedInput>,
     #[cfg(not(exact_core_no_std))]
@@ -236,11 +238,23 @@ impl CoreEngine {
     /// A delivered plan gets its evaluator and launch roots from the dynamic reader.
     #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
     pub fn new(plan: impl IntoPlan, id: u64, host: HostInputs) -> Result<Self, String> {
+        Self::new_with_mask(plan, id, host, !0)
+    }
+
+    /// Like [`CoreEngine::new`], masking dynamic link property flags (e.g. stripping
+    /// `exact_core_plan::IMAGES` when a host builds without image encoding).
+    #[cfg(all(not(exact_core_no_std), not(exact_core_product)))]
+    pub fn new_with_mask(
+        plan: impl IntoPlan,
+        id: u64,
+        host: HostInputs,
+        allow_mask: u32,
+    ) -> Result<Self, String> {
         use exact_core_plan::{tabs, TABS};
         let plan = plan.into_plan();
         let links = exact_core_link::dynamic(host.column);
         // Whether it declares a tab is its routes' to say, once.
-        let property_mask = links.property_mask & !TABS | tabs(&plan);
+        let property_mask = (links.property_mask & allow_mask) & !TABS | tabs(&plan);
         let links = Links {
             property_mask,
             ..links
@@ -350,6 +364,7 @@ where
             admitted,
             session: None,
             closed: None,
+            retired: false,
             url: String::new(),
             queue: VecDeque::new(),
             #[cfg(not(exact_core_no_std))]
@@ -1004,6 +1019,7 @@ where
     }
 
     fn retire_step(&mut self) -> bool {
+        self.retired = true;
         if self.session.is_some() {
             let retired = self.take_layout_retirement();
             self.session = None;
@@ -1025,15 +1041,15 @@ where
     Self: DataPath,
 {
     fn live_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
+        if self.retired {
+            return Verdict::Ended;
+        }
         #[cfg(not(exact_core_no_std))]
         {
             return self.lend_clock(clock);
         }
         #[cfg(exact_core_no_std)]
         {
-            if self.session.is_none() {
-                return Verdict::Ended;
-            }
             self.timing.clock = Some(clock);
             Verdict::Accepted
         }

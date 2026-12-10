@@ -49,9 +49,17 @@ impl DataSource for Device {
                 Ok(Answer::Now(Value::str("signed out")))
             }
             // D5: a Rust source's own helpers, marked as TypeScript's are.
-            "uuid" => exact_data::crypto::random_uuid(store).map(|id| Answer::Now(Value::str(&id))),
+            "uuid" => {
+                self.draws += 1;
+                store.observe_entropy();
+                let mut bytes = [0u8; 16];
+                bytes[..4].copy_from_slice(&self.draws.to_le_bytes());
+                Ok(Answer::Now(Value::str(&exact_data_crypto::format_uuid(
+                    bytes,
+                ))))
+            }
             "digest" => {
-                let bytes = exact_data::crypto::digest(exact_data::crypto::Sha::Sha256, b"abc");
+                let bytes = exact_data_crypto::digest(exact_data_crypto::Sha::Sha256, b"abc");
                 Ok(Answer::Now(Value::Number(bytes[0] as f64)))
             }
             other => Err(DataError::UnknownSource(other.into())),
@@ -71,8 +79,8 @@ fn bake_compiles_no_value_that_drew_randomness() {
     };
     assert!(row("id").reader && row("id").initial.len == 0);
     assert!(row("session").reader && row("session").initial.len > 0);
-    // D5: `exact_data::crypto` marks a Rust source's draw the same way; a
-    // digest is pure and compiled.
+    // D5: `exact_data_crypto` + `store.observe_entropy()` marks a Rust source's draw the same
+    // way; a digest is pure and compiled.
     assert!(row("uuid").reader && row("uuid").initial.len == 0);
     assert!(!row("digest").reader && row("digest").initial.len > 0);
 

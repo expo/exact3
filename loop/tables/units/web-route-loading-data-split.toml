@@ -11,6 +11,6 @@ exclusive = ["browser", "build-directory", "bun-install"]
 gate = false
 platform = "linux"
 
-paths = ["web/src", "web/tests/route-loading", "apps/notes", "apps/web-fixture/routes", "host/web", "tools/browser/launch.mjs", "package.json", "bun.lock"]
+paths = ["web/src", "web/serve", "web/tests/route-loading", "apps/notes", "apps/web-fixture/routes", "tools/browser/launch.mjs", "package.json", "bun.lock"]
 
 reason = "Chromium and Firefox drive the data split of routed data apps under their recorded policies: each route's module fetched when first shown, typed text kept, a tampered module refused, a failed fetch's presses refused, cold query entries, and the loader's manifest work at 8, 64 and 512 units with its seeds. WebKit requires Linux runtime libraries absent on the hourly host."

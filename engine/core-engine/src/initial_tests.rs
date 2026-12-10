@@ -31,7 +31,7 @@ fn a_changed_initial_value_is_refused() {
 
 #[test]
 fn engine_retire_step_releases_open_session_incrementally() {
-    use exact_engine_api::{Engine, Metrics, StyledPlatform, Viewport};
+    use exact_engine_api::{Deadlines, Engine, Metrics, StyledPlatform, Verdict, Viewport};
     struct Fixed;
     impl StyledPlatform for Fixed {
         fn measure(&self, _r: &exact_scene::text::Measurement<'_>) -> Metrics {
@@ -59,6 +59,7 @@ fn engine_retire_step_releases_open_session_incrementally() {
         },
     )
     .unwrap();
+    assert_eq!(engine.live_clock(Box::new(|| 100.)), Verdict::Accepted);
     engine.open("/").unwrap();
     assert!(engine.session.is_some());
     let mut steps = 0usize;
@@ -69,4 +70,5 @@ fn engine_retire_step_releases_open_session_incrementally() {
     assert!(engine.session.is_none());
     assert!(engine.closed.is_none());
     assert!(engine.retire_step());
+    assert_eq!(engine.live_clock(Box::new(|| 200.)), Verdict::Ended);
 }

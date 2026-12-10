@@ -7,7 +7,7 @@ use contract_types::Checked;
 use exact_plan::{collection::CollectionPlan, Plan};
 use std::path::Path;
 
-/// Component compilation tier selected by the caller (`LLP 1241.002` §1).
+/// Component compilation tier selected by the caller (`LLP 1243.002` §1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ComponentTier {
     /// Full syntactic inlining (behavioral oracle).
@@ -33,7 +33,7 @@ impl ComponentTier {
     }
 }
 
-/// Lower a checked file to a plan at an explicit [`ComponentTier`] (`LLP 1241.002` §1).
+/// Lower a checked file to a plan at an explicit [`ComponentTier`] (`LLP 1243.002` §1).
 pub fn lower_at_tier(
     checked: &Checked<'_>,
     _analysis: &Analysis,

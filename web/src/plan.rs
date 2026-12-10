@@ -97,6 +97,9 @@ type ChildrenIndex = BTreeMap<(Option<u32>, Option<u32>), Children>;
 pub(crate) struct Facts {
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
     pub(crate) drawings: crate::drawing::Drawings,
+    pub(crate) worlds: crate::world::Worlds,
+    pub(crate) modules: crate::modules::Modules,
+    pub(crate) motion: crate::motion::Motion,
     pub(crate) development: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) dialog_copies:

@@ -14,7 +14,6 @@ fn designs() -> Vec<std::path::PathBuf> {
         "tests/corpus",
         "tests/fmt",
         "tests/reference/apps/theme-fixture",
-        "../host/web-js/conformance/forma-modes",
     ] {
         for e in std::fs::read_dir(root.join(dir)).unwrap() {
             let p = e.unwrap().path();

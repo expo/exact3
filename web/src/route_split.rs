@@ -1,8 +1,8 @@
 use crate::{census::Census, plan::Plan, projection::props};
-use exact_kernel::{NodeRef, PropId};
-use exact_plan::{Opcode, StrId};
 use exact_core_engine::DevStyleSnapshot;
+use exact_kernel::{NodeRef, PropId};
 use exact_plan::Value;
+use exact_plan::{Opcode, StrId};
 
 const SPLIT_MINIMUM_PX: u16 = 900;
 

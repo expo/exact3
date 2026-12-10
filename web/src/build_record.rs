@@ -9,6 +9,7 @@ use std::{
     io::{self, BufWriter, Write},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 pub struct Recording<'a> {
@@ -36,6 +37,8 @@ pub(crate) struct Receipt {
     /// Sorted concrete URLs enumerated by `pages="@static"` routes (`LLP 1235` D2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     enumerated_urls: Vec<String>,
+    #[serde(skip)]
+    started: Option<Instant>,
 }
 
 type Directory = (u64, u64, i64, i64);
@@ -194,6 +197,8 @@ impl Receipt {
                     inputs: changed,
                     #[cfg(not(target_os = "ios"))]
                     reason: None,
+                    #[cfg(not(target_os = "ios"))]
+                    elapsed_ms: None,
                 }],
                 #[cfg(not(target_os = "ios"))]
                 publication: None,
@@ -201,6 +206,7 @@ impl Receipt {
             inputs,
             app_data_wasm_sha256: app_data_wasm_sha256.map(str::to_owned),
             enumerated_urls,
+            started: Some(Instant::now()),
         })
     }
 
@@ -209,6 +215,10 @@ impl Receipt {
         out: &Path,
         stage: &Path,
     ) -> Result<tempfile::TempPath, Box<Diagnostic>> {
+        #[cfg(not(target_os = "ios"))]
+        if let (Some(started), Some(step)) = (self.started, self.build.steps.first_mut()) {
+            step.elapsed_ms = Some(started.elapsed().as_millis() as u64);
+        }
         let parent = stage
             .parent()
             .unwrap()

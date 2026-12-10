@@ -7,7 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-exact-session-host-interim = { path = "../../session/host/interim" }
+exact-session-host-engine = { path = "../../session/host/engine" }
 exact-session-web = { path = "../../session/web" }
 exact-studio = { path = ".." }
 getrandom = "0.4"

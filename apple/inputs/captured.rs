@@ -456,25 +456,38 @@ macro_rules! host_entries {
             min: *mut f64,
             max: *mut f64,
         ) -> bool {
-            let s = &mut *raw.cast::<Session<$e>>();
-            let Some((lo, hi)) = s
-                .engine()
-                .ok()
-                .and_then(|e| e.engine.scroll_quiet_interval(node))
-            else {
-                return false;
-            };
-            *min = lo;
-            *max = hi;
-            true
+            #[cfg(exact_core_product)]
+            {
+                let _ = (raw, node, min, max);
+                false
+            }
+            #[cfg(not(exact_core_product))]
+            {
+                let s = &mut *raw.cast::<Session<$e>>();
+                let Some((lo, hi)) = s
+                    .engine()
+                    .ok()
+                    .and_then(|e| e.engine.scroll_quiet_interval(node))
+                else {
+                    return false;
+                };
+                *min = lo;
+                *max = hi;
+                true
+            }
         }
         /// # Safety
         /// Session is live and exclusive.
         #[export_name = concat!($prefix, "scroll_interactive")]
         pub unsafe extern "C" fn scroll_interactive(raw: *mut c_void, active: bool) {
-            let s = &mut *raw.cast::<Session<$e>>();
-            if let Ok(e) = s.engine() {
-                e.engine.set_scroll_interactive(active);
+            #[cfg(exact_core_product)]
+            let _ = (raw, active);
+            #[cfg(not(exact_core_product))]
+            {
+                let s = &mut *raw.cast::<Session<$e>>();
+                if let Ok(e) = s.engine() {
+                    e.engine.set_scroll_interactive(active);
+                }
             }
         }
         /// # Safety
@@ -485,10 +498,15 @@ macro_rules! host_entries {
             context: *mut c_void,
             emit: extern "C" fn(*mut c_void, u32),
         ) {
-            let s = &mut *raw.cast::<Session<$e>>();
-            let Ok(e) = s.engine() else { return };
-            for id in e.engine.take_renewed_views() {
-                emit(context, id);
+            #[cfg(exact_core_product)]
+            let _ = (raw, context, emit);
+            #[cfg(not(exact_core_product))]
+            {
+                let s = &mut *raw.cast::<Session<$e>>();
+                let Ok(e) = s.engine() else { return };
+                for id in e.engine.take_renewed_views() {
+                    emit(context, id);
+                }
             }
         }
 

@@ -102,6 +102,38 @@ impl<'a> Origin<'a> {
         }
     }
 
+    /// Reads an immutable hash-addressed catalog history page `catalog/<sha256>.txt`
+    /// (LLP 1242 D5). Returns `Ok(None)` only on confirmed absence.
+    pub(crate) fn optional_catalog_page(
+        &self,
+        sha256: &str,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>> {
+        if !hex(sha256, 64) {
+            return Err(refuse(
+                "toolchain.trust-invalid",
+                "catalog page digest must be 64 lowercase hex digits",
+            ));
+        }
+        let rel = PathBuf::from("catalog").join(format!("{sha256}.txt"));
+        match self {
+            Self::Directory(directory) => {
+                let label = rel.to_string_lossy().into_owned();
+                let root = directory.root.clone();
+                directory.deadline.run(&label, move || {
+                    local::read_confined_optional(&root, &rel, limit, "toolchain.trust-invalid")
+                })
+            }
+            Self::Url(url) => url.get_optional(
+                &rel,
+                limit,
+                "catalog",
+                "toolchain.trust-unavailable",
+                "toolchain.trust-invalid",
+            ),
+        }
+    }
+
     pub(crate) fn record(&self, path: &Path) -> Result<Vec<u8>> {
         match self {
             Self::Directory(directory) => {

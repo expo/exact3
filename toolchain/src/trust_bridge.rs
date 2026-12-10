@@ -205,6 +205,13 @@ pub(crate) fn open_app_dir(path: &Path) -> Result<File> {
         .map_err(|error| refuse("toolchain.app-invalid", error.reason))
 }
 
+/// Reads persisted `.exact/trust-state.json` from an enrolled directory without
+/// acquiring any write lock or mutating `app.json` (LLP 1242 D5 read-only catalog mode).
+pub(crate) fn load_state_readonly(app_path: &Path) -> Result<Option<TrustState>> {
+    let app = open_app_dir(app_path)?;
+    load_state(&app)
+}
+
 fn open_exact(app: &File) -> Result<Option<File>> {
     match openat(
         app,

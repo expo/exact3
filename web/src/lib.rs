@@ -51,6 +51,8 @@ mod list_maximum;
 pub(crate) mod lowering;
 pub(crate) mod markup;
 pub(crate) mod mode;
+pub(crate) mod modules;
+pub(crate) mod motion;
 pub(crate) mod mutation;
 pub(crate) mod native_route;
 pub(crate) mod number_rows;
@@ -87,6 +89,7 @@ mod viewport_pointer;
 mod visit_writes;
 mod window_mode;
 pub mod witness;
+pub(crate) mod world;
 
 use std::{
     collections::BTreeMap,
@@ -403,7 +406,7 @@ fn prepare_inner(
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     // Reuse the SourceMap's already-loaded sources and design directly instead of
-    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1241.001` D3).
+    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1243.001` D3).
     let graph = map.source_graph();
     if !graph.errors.is_empty() {
         return Err(refusal(
@@ -552,6 +555,9 @@ fn prepare_inner(
         )
     })?;
     census.drawings = plan.facts.drawings.clone();
+    world::Worlds::init(manifest, &mut plan, census)?;
+    modules::Modules::init(manifest, &mut plan, map, &app, census, &mut assets)?;
+    motion::Motion::init(&mut plan, census, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(name.to_string_lossy().as_ref()));
     inputs.extend(external_inputs);
     let literal_mode =
@@ -778,7 +784,7 @@ fn prepare_inner(
         && census.embed.is_none()
         && snapshot.is_none()
         && !routes::split::selected(&plan)
-        && !plan.facts.drawings.enabled();
+        && !drawing::Drawings::any_surface(&plan);
     let literal_regions = supports_regions
         && routed
         && matches!(cold_entries, ColdEntries::Automatic)
@@ -864,7 +870,8 @@ fn prepare_inner(
                         }
                     }
                 }
-                let route_draws = plan.facts.drawings.on_route(&plan, &runner);
+                let route_draws = plan.facts.drawings.on_route(&plan, &runner)
+                    || plan.facts.worlds.on_route(&plan, &runner);
                 let proof = (routed
                     && options.fragment.is_none()
                     && census.embed.is_none()

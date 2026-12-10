@@ -6,7 +6,7 @@ LLP 1172.026.005 §6 defines the queue and handover. Supply the module worker to
 `../web-host/file-layer.mjs`. For projected views, publish
 `projected-view.mjs` and `viewport-slab.mjs` beside the frame, plus
 `typed-slab.js` at the adapter's configured import path
-(`../../host/web-js/typed-slab.js` by default).
+(`store/collection-host/typed-slab.js` by default).
 
 `collection.wasm` is one of two builds. A publication with no viewport
 projection serves the library's cdylib, the canonical build, which refuses the

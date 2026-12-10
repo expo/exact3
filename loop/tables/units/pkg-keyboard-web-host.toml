@@ -5,6 +5,6 @@ readings_ms = [134, 108, 114, 275, 135]
 
 gate = true
 
-paths = ["host/web-js/modules.js", "host/web-js/mount.js", "host/web-js/src/facts.rs", "modules/packages/keyboard/web/keyboard.mjs", "modules/packages/keyboard/web/keyboard-host.test.mjs"]
+paths = ["web/src/modules.js", "web/src/modules.rs", "modules/packages/keyboard/web/keyboard.mjs", "modules/packages/keyboard/web/keyboard-host.test.mjs"]
 
-reason = "Two @exact/keyboard sessions in one document, each started as the emitted app starts (modules' mounted hook called by mount with its root), dismiss only their own root's focused input, with the seeds of no root, a document-element root and a mount that never tells the modules: a change to the web host's modules, its mount, the emitter's modules call or the keyboard's Web adapter blocks on it."
+reason = "Two @exact/keyboard sessions in one document, each started as exact-static-web starts them ($mounted(root)), dismiss only their own root's focused input, with the seeds of no root, a document-element root and a mount without a root: a change to web/src/modules.{js,rs} or the keyboard's Web adapter blocks on it."

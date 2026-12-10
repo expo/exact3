@@ -1,0 +1,31 @@
+{
+  "id": "build.release-requires-catalogue-link",
+  "class": "finding",
+  "severity": "error",
+  "message": "release iOS builds cannot stamp prebuilt development hosts; use per-app catalogue linking on macOS with Xcode or configure EXACT_REMOTE_IOS_HOST",
+  "range": null,
+  "lost": "No release iOS bundle was built.",
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Inspect release build requirements with --plan",
+      "applicability": "none",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "build",
+          "ios",
+          "--release",
+          "--plan",
+          "--json"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#build.release-requires-catalogue-link",
+  "consequences": []
+}

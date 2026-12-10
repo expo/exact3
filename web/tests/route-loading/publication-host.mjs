@@ -6,8 +6,8 @@ import {createServer} from 'node:http';
 import {once as eventOnce} from 'node:events';
 import {readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {serveStatic} from '../../../host/web/serve.mjs';
-import {staticPublication} from '../../../host/web/static-publication.mjs';
+import {serveStatic} from '../../serve/serve.mjs';
+import {staticPublication} from '../../serve/static-publication.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 
@@ -33,7 +33,7 @@ export async function checkResponsePolicy(url, recorded, method = 'GET') {
 }
 
 export function publicationHost(out, {cwd = root, mode = ['--publication'], settings = {}} = {}) {
-  const script = 'host/web/serve.mjs';
+  const script = 'web/serve/serve.mjs';
   const args = [...mode, out, '--loopback'];
   return Bun.spawn([process.execPath, join(root, script), ...args, '--port', '0'], {
     cwd, env: {...process.env, ...settings}, stdout: 'pipe', stderr: 'pipe',

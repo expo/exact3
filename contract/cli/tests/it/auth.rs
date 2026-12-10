@@ -8,8 +8,30 @@
 
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_runner::auth::{self, Arm, Browser};
-use exact_runner::{agent, Answer, DataError, DataSource, Event, Outcome, Runner, Store};
+use exact_runner::auth::{self, Arm, Browser, Session};
+use exact_runner::{agent, Answer, DataError, DataSource, Event, Outcome, Request, Runner, Store};
+
+fn open_auth_session(url: &str, callback: &str, state: &str, ephemeral: bool) -> Request {
+    let session = Session {
+        url: url.into(),
+        callback: callback.into(),
+        state: state.into(),
+        ephemeral,
+        message: None,
+    };
+    Request::auth(session.to_json().into_bytes())
+}
+
+fn auth_reply(outcome: &Outcome) -> Result<String, (u16, String)> {
+    match outcome {
+        Outcome::Response(r) if r.status == 200 => {
+            Ok(String::from_utf8_lossy(&r.body).into_owned())
+        }
+        Outcome::Response(r) => Err((r.status, String::from_utf8_lossy(&r.body).into_owned())),
+        Outcome::Failed { message, .. } => Err((502, message.clone())),
+        _ => Err((502, "not an auth session's reply".into())),
+    }
+}
 
 const GRANTS: &str =
     "auth.session https://as.test\nauth.callback app.test:/cb\nauth.callback app.test://host/cb\nauth.callback http://127.0.0.1/cb\nauth.callback http://[::1]/cb";
@@ -30,7 +52,7 @@ impl DataSource for Signer {
         } else {
             "https://as.test/a?client_id=c&request_uri=r&login_hint=h"
         };
-        Ok(Answer::Later(exact_data::auth::open_auth_session(
+        Ok(Answer::Later(open_auth_session(
             url,
             callback,
             args.get(1).and_then(|v| v.as_str()).unwrap_or("s1"),
@@ -44,7 +66,7 @@ impl DataSource for Signer {
         _: &[Value],
         outcome: Outcome,
     ) -> Result<Answer, DataError> {
-        let text = match exact_data::auth::reply(&outcome) {
+        let text = match auth_reply(&outcome) {
             Ok(url) => format!("200 {}", url.len()),
             Err((status, message)) => format!("{status} {message}"),
         };
@@ -177,7 +199,7 @@ fn one_sheet_per_window_and_supersession_forgets_the_old_one() {
     );
     let (ticket, outcome) = r.take_request_refusal(true).unwrap();
     assert_eq!(
-        (ticket, exact_data::auth::reply(&outcome).unwrap_err().0),
+        (ticket, auth_reply(&outcome).unwrap_err().0),
         (other.ticket, 409)
     );
     // A second press of the same target supersedes: the host cancels the first.
@@ -196,7 +218,7 @@ fn one_sheet_per_window_and_supersession_forgets_the_old_one() {
 /// The settled answer's ticket and status, taken without the view.
 fn settled(r: &mut Runner<Signer>) -> (u64, u16) {
     let (ticket, outcome) = r.take_request_refusal(true).expect("a settled answer");
-    let status = exact_data::auth::reply(&outcome).map_or_else(|(s, _)| s, |_| 200);
+    let status = auth_reply(&outcome).map_or_else(|(s, _)| s, |_| 200);
     r.fulfill(ticket, outcome).unwrap();
     (ticket, status)
 }
@@ -427,8 +449,7 @@ fn android_settles_a_rejected_callback_with_502() {
 fn android_rejects_userinfo_on_the_live_callback_endpoint() {
     let mut r = boot();
     let mut out = press(&mut r, "go");
-    out.request =
-        exact_data::auth::open_auth_session("https://as.test/a", "app.test://host/cb", "s1", false);
+    out.request = open_auth_session("https://as.test/a", "app.test://host/cb", "s1", false);
     assert!(matches!(
         auth::arm(&mut r, &out, false, Browser::Android, None),
         Arm::Present(_)
@@ -449,8 +470,7 @@ fn android_a_stale_callback_keeps_the_retry_until_its_own_callback() {
     auth::complete(&mut r, first.ticket, Err((499, "cancelled")));
     assert_eq!(deliver(&mut r), "499 cancelled");
     let mut next = press(&mut r, "go");
-    next.request =
-        exact_data::auth::open_auth_session("https://as.test/a", "app.test:/cb", "s2", false);
+    next.request = open_auth_session("https://as.test/a", "app.test:/cb", "s2", false);
     auth::arm(&mut r, &next, false, Browser::Android, None);
     assert!(auth::receive_callback(
         &mut r,

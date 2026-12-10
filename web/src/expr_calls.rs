@@ -1,8 +1,8 @@
 //! Refusal effects of the runner's standard calls, over admitted arguments
 //! and linked capabilities. The plan roster supplies the exhaustive domain.
 
-use exact_plan::Stdlib;
 use exact_plan::bytecode::{stdlib_checks_string_extent, stdlib_list_stepped};
+use exact_plan::Stdlib;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallCheck {
@@ -48,8 +48,8 @@ pub(crate) fn can_refuse(function: Stdlib) -> bool {
 #[cfg(test)]
 #[test]
 fn runner_refusals_are_ordered_standard_calls() {
-    use exact_core_eval::{Scope, Step, Trap, lower, run};
-    use exact_plan::{SlotsId, Value, asm::Asm, builder::PlanBuilder};
+    use exact_core_eval::{lower, run, Scope, Step, Trap};
+    use exact_plan::{asm::Asm, builder::PlanBuilder, SlotsId, Value};
 
     struct CallScope<'a> {
         params: &'a [Value],

@@ -6,7 +6,7 @@ exclusive = ["build-directory"]
 
 gate = false
 
-paths = ["loop", "tools/browser/paths.mjs", "host/web-js/module.mjs", "tools/browser/tools.mjs"]
+paths = ["loop", "tools/browser/paths.mjs", "tools/browser/tools.mjs"]
 
 requires = ["command -v bun"]
 

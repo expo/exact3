@@ -31,6 +31,8 @@ struct Archive {
 pub struct CommitRecord {
     pub commit: String,
     tree: Option<String>,
+    #[serde(default)]
+    version: Option<String>,
     target: String,
     #[serde(flatten)]
     core: Archive,
@@ -264,6 +266,10 @@ impl CommitRecord {
             || Target::parse(&row.target).is_err()
             || target.is_some_and(|target| row.target != target)
             || row
+                .version
+                .as_deref()
+                .is_some_and(|v| !is_valid_semver_label(v))
+            || row
                 .archives()
                 .any(|(_, a)| !hex(&a.hash, 64) || !(1..=LIMIT).contains(&a.archive_bytes))
             || row
@@ -280,12 +286,27 @@ impl CommitRecord {
         &self.core.hash
     }
 
+    pub fn core_bytes(&self) -> u64 {
+        self.core.archive_bytes
+    }
+
     pub fn target(&self) -> &str {
         &self.target
     }
 
     pub fn tree(&self) -> Option<&str> {
         self.tree.as_deref()
+    }
+
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
+
+    pub fn parts_map(&self) -> BTreeMap<String, (String, u64)> {
+        self.parts
+            .iter()
+            .map(|(k, v)| (k.clone(), (v.hash.clone(), v.archive_bytes)))
+            .collect()
     }
 
     fn archives(&self) -> impl Iterator<Item = (&str, &Archive)> {
@@ -330,17 +351,8 @@ impl CommitRecord {
     }
 
     fn check_manifest(&self, name: &str, manifest: &Manifest) -> Result<()> {
-        let component = match name {
-            "core" => Component::Core,
-            "javascript" => Component::Javascript,
-            "browser" => Component::Browser,
-            "ios-host" => Component::IosHost,
-            "android-host" => Component::AndroidHost,
-            "game-engine" => Component::GameEngine,
-            "managed-rust" => Component::ManagedRust,
-            "debug-symbols" => Component::DebugSymbols,
-            _ => unreachable!("commit record validates part names"),
-        };
+        let component =
+            Component::from_part_name(name).expect("commit record validates part names");
         if manifest.commit != self.commit
             || manifest.component != component
             || (component == Component::Core
@@ -359,6 +371,40 @@ impl CommitRecord {
         }
         Ok(())
     }
+}
+
+/// Strict ASCII SemVer validation (`major.minor.patch[-pre][+build]`, <= 64 bytes)
+/// for optional release version labels recorded in `commits/<commit>.json` (LLP 1242 D5).
+pub fn is_valid_semver_label(v: &str) -> bool {
+    if v.is_empty() || v.len() > 64 || !v.is_ascii() {
+        return false;
+    }
+    let (without_build, build) = match v.split_once('+') {
+        Some((a, b)) => (a, Some(b)),
+        None => (v, None),
+    };
+    let (core, pre) = match without_build.split_once('-') {
+        Some((a, b)) => (a, Some(b)),
+        None => (without_build, None),
+    };
+    let nums: Vec<&str> = core.split('.').collect();
+    if nums.len() != 3 {
+        return false;
+    }
+    if !nums.iter().all(|n| {
+        !n.is_empty()
+            && n.bytes().all(|b| b.is_ascii_digit())
+            && (n.len() == 1 || !n.starts_with('0'))
+    }) {
+        return false;
+    }
+    let valid_idents = |s: &str| {
+        !s.is_empty()
+            && s.split('.').all(|part| {
+                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+    };
+    pre.is_none_or(valid_idents) && build.is_none_or(valid_idents)
 }
 
 pub fn staged_file(

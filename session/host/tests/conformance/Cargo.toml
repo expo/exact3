@@ -16,4 +16,4 @@ serde = { version = "1", features = ["derive"] }
 toml = "1"
 
 [dev-dependencies]
-exact-session-host-interim = { path = "../../interim" }
+exact-session-host-engine = { path = "../../engine" }

@@ -119,7 +119,7 @@ paths = [
     "contract/corpus/origin-collection-set.contract",
     "contract/tests/fixtures/account/dependent.contract",
     "grants/tests/fixtures/grants.json",
-    "host/web-js/conformance/heads-tabs.contract",
+    "runner/tests/fixtures/heads-tabs.contract",
     "semantics/corpus/edge/body-reads-clock-derive.contract",
     "semantics/corpus/numbers/refuse-boot.contract",
     "semantics/corpus/numbers/refuse-derive.contract",

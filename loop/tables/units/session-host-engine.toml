@@ -1,0 +1,11 @@
+check = "cargo test -p exact-session-host-engine"
+measured_ms = 95
+budget_ms = 200
+
+gate = true
+
+package = "exact-session-host-engine"
+
+paths = ["session/tests/refused-reply.contract"]
+
+reason = "The engine session host's package suite blocks changes to its declared inputs; the conformance check exercises it."

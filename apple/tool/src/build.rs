@@ -66,8 +66,9 @@ mod catalogue;
 mod core_product;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
-    build_observed_pair, build_tier2,
+    build_dev_device, build_observed_pair, build_tier2,
 };
+pub mod dev_host;
 mod images;
 mod origin;
 mod origin_product;
@@ -109,7 +110,6 @@ const SWIFT_VECTORS: &[&str] = &["-Xcc", "-DVECTORS"];
 const SWIFT_NATIVE_HINTS: &[&str] = &["-Xcc", "-DNATIVE_HINTS"];
 const SWIFT_SCENE_ADMISSION: &[&str] = &["-Xcc", "-DSCENE_ADMISSION"];
 const SWIFT_OBSERVATION: &[&str] = &["-D", "OBSERVATION"];
-const FIELD_SUBMIT_KEY: &str = "ExactFieldSubmit";
 enum BuildAction<'a> {
     Compile,
     Link,
@@ -211,7 +211,7 @@ fn build_at(
         let fix = ["cargo", "run", "-p", tool, "--", "build", platform];
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
-            BuildAction::LinkOwn(core_product::Own::Core)
+            BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
@@ -396,7 +396,8 @@ fn build_at(
     let mut field_change = false;
     let mut image_reports = false;
     let (mut box_paint, mut routed_paint) = (false, false);
-    let mut typography = resident.is_some();
+    let dynamic_core = own.is_dynamic_core();
+    let mut typography = resident.is_some() || dynamic_core;
     let mut input_catalogue = false;
     let mut request_catalogue = false;
     let mut selected_inputs = None;
@@ -478,8 +479,10 @@ fn build_at(
             || !canvas && (resident.is_some() || crate::selection::native(&plan, "Image"));
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));
-        accessibility = resident.is_some() || crate::selection::accessibility(&plan);
-        test_identifiers = resident.is_some() || crate::selection::test_identifiers(&plan);
+        accessibility =
+            resident.is_some() || dynamic_core || crate::selection::accessibility(&plan);
+        test_identifiers =
+            resident.is_some() || dynamic_core || crate::selection::test_identifiers(&plan);
         visual_effects |= crate::selection::visual_effects(&plan);
         snap |= crate::selection::snap(&plan);
         if visual_effects {
@@ -527,7 +530,7 @@ fn build_at(
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         alerts |= dialog_commands || crate::selection::alerts(&plan);
         accessibility |= alerts;
-        field = resident.is_some() || crate::selection::native(&plan, "Field");
+        field = resident.is_some() || dynamic_core || crate::selection::native(&plan, "Field");
         field_policy = resident.is_some() || crate::selection::field_policy(&plan);
         let resident_submit = resident.is_some() && !canvas;
         let field_submit = resident_submit
@@ -544,7 +547,7 @@ fn build_at(
             field_keys = canvas.field_keys;
             hover = canvas.hover;
         } else {
-            accessibility_hidden = crate::selection::accessibility_hidden(&plan);
+            accessibility_hidden = dynamic_core || crate::selection::accessibility_hidden(&plan);
             status_announcements = crate::selection::status_announcements(&plan);
             authored_inert = prebuilt::authored_inert(&plan);
             prompt_fields = alerts && field && crate::selection::prompt_fields(&plan);
@@ -559,6 +562,7 @@ fn build_at(
                     .any(|handler| handler.event == exact_plan::EventKind::Hover);
         }
         field_input = resident.is_some()
+            || dynamic_core
             || field_change
             || crate::selection::field_handles(&plan, exact_plan::EventKind::Input);
         gestures = swift_hooks::plan_uses_gestures(&plan) || swift_hooks::plan_uses_reorder(&plan);
@@ -593,15 +597,19 @@ fn build_at(
             let lists = resident.is_some() || crate::selection::reports(&plan);
             prebuilt::registry(every_row, lists, &bytes)?
         };
-        own.register(&plan, router, images, &mut header, &mut registry)?;
-        navigation = router;
+        navigation = router || dynamic_core;
+        own.register(&plan, navigation, images, &mut header, &mut registry)?;
         multiple_scenes = publication::supports_multiple_scenes(&plan);
-        appearance = canvas || colour_scopes || hover || crate::selection::appearance(&plan);
+        appearance =
+            canvas || dynamic_core || colour_scopes || hover || crate::selection::appearance(&plan);
         let plan_paints = crate::selection::emits_paint(&plan);
-        box_paint = plan_paints || resident.is_some() || notes_checks;
-        routed_paint = navigation && (resident.is_some() || plan_paints);
-        text_styles =
-            canvas || resident.is_some() || crate::selection::text_styles(&plan) || typography;
+        box_paint = plan_paints || resident.is_some() || dynamic_core || notes_checks;
+        routed_paint = navigation && (resident.is_some() || dynamic_core || plan_paints);
+        text_styles = canvas
+            || resident.is_some()
+            || dynamic_core
+            || crate::selection::text_styles(&plan)
+            || typography;
         typography |= canvas;
         if text_styles {
             sources.extend(
@@ -622,18 +630,18 @@ fn build_at(
             let links = crate::selection::required_links(&bytes)?;
             links.requests.is_some() || links.transport.is_some()
         };
-        reports = resident.is_some() || crate::selection::reports(&plan);
-        scroll = resident.is_some() || crate::selection::native(&plan, "Scroll");
+        reports = resident.is_some() || dynamic_core || crate::selection::reports(&plan);
+        scroll = resident.is_some() || dynamic_core || crate::selection::native(&plan, "Scroll");
         if origin.is_some() && !(text_styles && (scroll || reports)) {
             return Err(
                 "origin qualification requires the captured styled scrolling constructor".into(),
             );
         }
-        clock = resident.is_some() || crate::selection::clock(&plan);
+        clock = resident.is_some() || dynamic_core || crate::selection::clock(&plan);
         image_reports = companion && resident.is_none() && reports;
         selected_inputs = if canvas {
             None
-        } else if resident.is_some() {
+        } else if resident.is_some() || dynamic_core {
             Some(captured_inputs::CapturedInputs {
                 clock: true,
                 shown: true,
@@ -756,7 +764,7 @@ fn build_at(
             }
         }
         heading = navigation || crate::selection::heading(&plan);
-        button = resident.is_some() || crate::selection::native(&plan, "Button");
+        button = resident.is_some() || dynamic_core || crate::selection::native(&plan, "Button");
         let scroll_touch =
             scroll && (button || hrefs || crate::selection::native(&plan, "Pressable"));
         if reports {
@@ -950,7 +958,8 @@ fn build_at(
         has_acceptance = hooks.has_acceptance();
         hooks.emit(&mut registry);
         let transport = account_origin::transport(transport, origin.as_ref());
-        let launch_transport = transport && resident.is_none() && !plan.fetches.is_empty();
+        let launch_transport =
+            transport && resident.is_none() && (dynamic_core || !plan.fetches.is_empty());
         launch_marks = development && launch_transport;
         registry += &swift_hooks::launch_hooks(
             launch_marks,
@@ -1018,6 +1027,7 @@ fn build_at(
                 triple,
                 development,
                 selected_inputs.map(captured_inputs::CapturedInputs::prefix),
+                dynamic_core,
                 &mut sources,
             )?;
         }

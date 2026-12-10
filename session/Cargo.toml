@@ -47,7 +47,7 @@ caltrain-data = { path = "../apps/caltrain/data" }
 exact-data-seam = { path = "../data/seam" }
 exact-kernel = { path = "../kernel" }
 exact-engine-slice = { path = "../engine/slice" }
-exact-session-host-interim = { path = "host/interim" }
+exact-session-host-engine = { path = "host/engine" }
 exact-session-web = { path = "web" }
 exact-store-sqlite = { path = "../store/sqlite" }
 

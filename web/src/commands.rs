@@ -34,8 +34,9 @@ pub(crate) struct Selection {
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
     /// transient user activation (e.g. `openWindow` / `focus`), which a held,
-    /// asynchronously replayed click under `data_split` cannot satisfy (`LLP 1241.001` D4).
+    /// asynchronously replayed click under `data_split` cannot satisfy (`LLP 1243.001` D4).
     activation_gated_handler: bool,
+    pub(crate) post_message: bool,
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -113,6 +114,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
                 "openWindow" => seen.open_window = true,
+                "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
+                _ if plan.facts.modules.has_operation(name) => {}
                 _ => {
                     seen.browser = true;
                     seen.dialog |= name == "showModal";
@@ -236,6 +239,20 @@ pub(crate) fn lower(
             [url, reuse] => Ok(format!("routeOpenWindow({url},{reuse});")),
             _ => Err("openWindow needs a url and optional reuse flag".into()),
         };
+    }
+    if name == "postMessage" && plan.facts.worlds.enabled() {
+        let [text, target] = args else {
+            return Err("postMessage needs a command string and a surface target".into());
+        };
+        return Ok(format!("worldPost({text},{target});"));
+    }
+    if let Some((ext, op)) = plan.facts.modules.operation(name) {
+        return Ok(format!(
+            "moduleCommand({},{},[{}]);",
+            crate::resource::quote(ext),
+            crate::resource::quote(op),
+            args.join(",")
+        ));
     }
     match (name, args) {
         ("focus", [id]) => {

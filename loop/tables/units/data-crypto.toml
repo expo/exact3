@@ -9,4 +9,4 @@ package = "exact-data-crypto"
 
 paths = ["data/crypto"]
 
-reason = "Pure ChaCha20 agent stream, SHA-2 digest, and UUID v4 leaf crate shared by exact-data and exact-js-ibex."
+reason = "Pure ChaCha20 agent stream, SHA-2 digest, and UUID v4 leaf crate used by js/ibex and compiler crypto checks."

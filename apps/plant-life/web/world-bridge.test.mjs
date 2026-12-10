@@ -17,6 +17,7 @@ import {
   createHostMount,
   createLazyMount,
   parseBuildArgs,
+  resolveExactCommand,
   verifyWorldDist,
 } from './build.mjs';
 
@@ -62,83 +63,170 @@ function writeFakeWorldDist(dir, { development = false, corruptBridge = false } 
   }
 }
 
-describe('Plant Life Web single-source world bridge (LLP 1225.003)', () => {
-  test('builds apps/plant-life/app.contract with --production and wires exactSurface + postMessage', async () => {
-    const out = mkdtempSync(join(tmpdir(), 'plant-life-web-js-'));
+describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1241 D2)', () => {
+  test('builds apps/plant-life/app.contract on exact-static-web and wires exactSurface + postMessage', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'plant-life-static-web-'));
+    const out = join(tmp, 'dist');
     const prevExact = globalThis.exact;
     const prevDoc = globalThis.document;
+    const prevAddEventListener = globalThis.addEventListener;
     globalThis.exact = {};
-    globalThis.document = { querySelectorAll: () => [], querySelector: () => null };
 
     try {
-      // 1. Build apps/plant-life/app.contract via host/web-js in production mode.
-      const res = Bun.spawnSync(
-        [process.execPath, 'host/web-js/build.mjs', 'apps/plant-life', '--out', out, '--production'],
-        { cwd: ROOT, encoding: 'utf8' },
-      );
+      // 1. Build apps/plant-life via `exact --static-web build` (release mode, zero warnings).
+      const cmd = [...resolveExactCommand(ROOT), '--static-web', 'build', 'apps/plant-life', '--out', out, '--json'];
+      const res = Bun.spawnSync(cmd, { cwd: ROOT, encoding: 'utf8' });
       expect(res.exitCode).toBe(0);
-      expect(res.stderr.toString()).toBe('');
-      expect(res.stdout.toString()).toContain('0 warnings');
-      expect(existsSync(join(out, 'app.js'))).toBe(true);
-      expect(existsSync(join(out, 'index.html'))).toBe(true);
+      const envelope = JSON.parse(res.stdout.toString());
+      expect(envelope.verdict).toBe('pass');
+      expect(envelope.findings ?? []).toEqual([]);
+      const indexPath = join(out, 'index.html');
+      expect(existsSync(indexPath)).toBe(true);
+      const html = readFileSync(indexPath, 'utf8');
+      expect(html).toContain('data-exact-world="world"');
+      expect(html).toContain('worldExact.surfaceRecord=worldApplyRecord');
 
-      // 2. Stage real host/web-js facts.js & commands.js with a minimal rt.js seam.
-      const harnessDir = join(out, 'harness');
-      mkdirSync(harnessDir, { recursive: true });
-      copyFileSync(resolve(ROOT, 'host/web-js/facts.js'), join(harnessDir, 'facts.js'));
-      copyFileSync(resolve(ROOT, 'host/web-js/commands.js'), join(harnessDir, 'commands.js'));
-      const { bundleHostModule } = await import(resolve(ROOT, 'host/web-js/glue.mjs'));
-      writeFileSync(
-        join(harnessDir, 'navigation.js'),
-        await bundleHostModule(ROOT, 'navigation.js'),
-      );
-      writeFileSync(
-        join(harnessDir, 'rt.js'),
-        `export const data = {}, Sounds = {}, Resources = [], commits = [];
-         export const commit = (f, why) => { commits.push(why); f(); return true; };
-         export function R() {}
-         export const Refusal = Error;
-         export const Kept = kind => 'exact.' + kind + '.';
-         export const say = () => {};`,
-      );
+      // 2. Execute the emitted static-web activation script inside a minimal DOM seam
+      //    and verify live exactSurface("world") decoding + postMessage(..., "world") delivery.
+      const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+      expect(scripts.length).toBeGreaterThanOrEqual(1);
+      const activation = scripts[scripts.length - 1];
 
-      const { surfaces } = await import(join(harnessDir, 'facts.js'));
-      const { postMessage } = await import(join(harnessDir, 'commands.js'));
-      const { data } = await import(join(harnessDir, 'rt.js'));
-
-      surfaces({
-        hud: [
-          'world',
-          {
-            coins: 'n',
-            heldName: 's',
-            look: 'n',
-            lookName: 's',
-            timeLabel: 's',
-            note: 's',
-            shop: ['[]', { kind: 'n', name: 's', rarity: 's', price: 'n', owned: 'n' }],
+      const makeEl = (tag) => {
+        const el = {
+          tagName: String(tag).toUpperCase(),
+          localName: String(tag).toLowerCase(),
+          dataset: {},
+          attrs: new Map(),
+          children: [],
+          parentElement: null,
+          _text: '',
+          firstChild: null,
+          isConnected: true,
+          get textContent() {
+            return this.children.length
+              ? this.children.map((c) => c.textContent).join('')
+              : this.firstChild
+                ? this.firstChild.data
+                : this._text;
           },
-        ],
-      });
+          set textContent(v) {
+            this.children.length = 0;
+            this._text = String(v);
+            this.firstChild = { data: this._text };
+          },
+          get firstElementChild() {
+            return this.children[0] ?? null;
+          },
+          get nextElementSibling() {
+            if (!this.parentElement) return null;
+            const i = this.parentElement.children.indexOf(this);
+            return i >= 0 ? (this.parentElement.children[i + 1] ?? null) : null;
+          },
+          setAttribute(k, v) {
+            const val = String(v);
+            this.attrs.set(k, val);
+            if (k.startsWith('data-')) {
+              const camel = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+              this.dataset[camel] = val;
+            }
+          },
+          getAttribute(k) {
+            return this.attrs.has(k) ? this.attrs.get(k) : null;
+          },
+          removeAttribute(k) {
+            this.attrs.delete(k);
+          },
+          insertBefore(child, ref) {
+            if (child.parentElement) child.remove();
+            child.parentElement = this;
+            const i = ref ? this.children.indexOf(ref) : -1;
+            if (i >= 0) this.children.splice(i, 0, child);
+            else this.children.push(child);
+            return child;
+          },
+          appendChild(child) {
+            return this.insertBefore(child, null);
+          },
+          remove() {
+            if (!this.parentElement) return;
+            const i = this.parentElement.children.indexOf(this);
+            if (i >= 0) this.parentElement.children.splice(i, 1);
+            this.parentElement = null;
+          },
+          contains(other) {
+            for (let cur = other; cur; cur = cur.parentElement) if (cur === this) return true;
+            return false;
+          },
+          matches() {
+            return false;
+          },
+          closest() {
+            return null;
+          },
+          addEventListener() {},
+          setSelectionRange() {},
+          querySelector(sel) {
+            const testId = /\[data-testid="([^"]+)"\]/.exec(sel)?.[1];
+            const visit = (node) => {
+              if (testId && node.getAttribute('data-testid') === testId) return node;
+              for (const child of node.children) {
+                const hit = visit(child);
+                if (hit) return hit;
+              }
+              return null;
+            };
+            return visit(this);
+          },
+          querySelectorAll() {
+            return [];
+          },
+        };
+        return el;
+      };
 
-      const readHud = () => data.reserved.exactSurface(null, null, 'hud');
-      expect(readHud()).toEqual([0, '', 0, '', '', '', []]);
+      const body = makeEl('body');
+      const scriptEl = makeEl('script');
+      body.appendChild(scriptEl);
+      globalThis.document = {
+        body,
+        currentScript: scriptEl,
+        activeElement: null,
+        createElement: (tag) => makeEl(tag),
+        createElementNS: (_ns, tag) => makeEl(tag),
+        querySelector: (sel) => body.querySelector(sel),
+        querySelectorAll: () => [],
+        addEventListener() {},
+      };
+      globalThis.addEventListener = () => {};
+
+      // Evaluate emitted activation script to register `exact.views`, `exact.surfaceRecord`, and pending world mount.
+      new Function(activation)();
+
+      expect(globalThis.exact.pendingSurfaces?.length).toBe(1);
+      expect(globalThis.exact.pendingSurfaces[0].name).toBe('world');
+      const mountedCanvas = globalThis.exact.views.get(globalThis.exact.pendingSurfaces[0].id);
+      expect(mountedCanvas?.tagName).toBe('CANVAS');
+      expect(mountedCanvas?.getAttribute('data-exact-world')).toBe('world');
+
+      const coinsEl = () => body.querySelector('[data-testid="coins"]');
+      const heldEl = () => body.querySelector('[data-testid="held"]');
+      const lookBtn = () => body.querySelector('[data-testid="btn-look"]');
+      expect(coinsEl()?.textContent).toBe('0c');
 
       const posted = [];
-      const sayLog = [];
       let emitRecord = null;
       let resolveReady = null;
       let closeCount = 0;
 
-      const sendPost = postMessage((m) => sayLog.push(m));
-      sendPost('hold 0', 'world');
+      // Press Look button BEFORE bridge attaches -> queued in exact.pendingPosts.
+      lookBtn().onclick({ stopPropagation() {} });
+      expect(globalThis.exact.pendingPosts?.map((p) => p.text)).toEqual(['look next']);
 
-      const fakeCanvas = { tagName: 'CANVAS' };
       const bridge = attachWorldBridge({
         exact: globalThis.exact,
-        options: { canvas: fakeCanvas },
         mount(canvas, opts) {
-          expect(canvas).toBe(fakeCanvas);
+          expect(canvas).toBe(mountedCanvas);
           emitRecord = opts.onRecord;
           const ready = new Promise((r) => {
             resolveReady = r;
@@ -156,19 +244,21 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003)', () => {
         },
       });
 
-      globalThis.exact.gpu.surface(42, 'world', []);
-      sendPost('buy 0', 'world');
+      // Press Overview button while mount is still opening -> queued behind 'look next'.
+      body.querySelector('[data-testid="btn-overview"]').onclick({ stopPropagation() {} });
       expect(posted).toEqual([]);
 
-      // Emit single-source Rust `hud_json` publication directly (including minutes & Legendary rarity).
+      // Emit single-source Rust `hud_json` publication directly -> updates live DOM!
       emitRecord(
         {
           hud_json: JSON.stringify({
             coins: 20,
             heldName: 'Carrot',
+            heldCount: 4,
             look: 1,
             lookName: 'Golden hour',
             timeLabel: '06:24',
+            sky: 'Dawn',
             note: 'Bought Carrot seed (-10c)',
             shop: [{ kind: 3, name: 'Sunburst', rarity: 'Legendary', price: 120, owned: 1 }],
           }),
@@ -176,38 +266,33 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003)', () => {
         1,
       );
 
-      expect(readHud()).toEqual([
-        20,
-        'Carrot',
-        1,
-        'Golden hour',
-        '06:24',
+      expect(coinsEl()?.textContent).toBe('20c');
+      expect(heldEl()?.textContent).toBe('Held: Carrot (4)');
+      expect(body.querySelector('[data-testid="toast"]')?.textContent).toBe(
         'Bought Carrot seed (-10c)',
-        [[3, 'Sunburst', 'Legendary', 120, 1]],
-      ]);
+      );
 
       // Queued posts drain in exact FIFO order once ready.
       resolveReady(true);
       await bridge.ready;
-      expect(posted).toEqual(['hold 0', 'buy 0']);
+      expect(posted).toEqual(['look next', 'overview']);
 
       // Live postMessage forwards raw plain text directly.
-      sendPost('away 3600', 'world');
-      expect(posted).toEqual(['hold 0', 'buy 0', 'away 3600']);
+      body.querySelector('[data-testid="btn-closeup"]').onclick({ stopPropagation() {} });
+      expect(posted).toEqual(['look next', 'overview', 'closeup']);
 
-      // Destroy closes handle exactly once and resets exactSurface("world") to zero.
-      globalThis.exact.gpu.destroy(42);
-      globalThis.exact.gpu.destroy(42);
+      // Close resets exactSurface("world") back to zero and closes handle once.
+      bridge.close();
       bridge.close();
       expect(closeCount).toBe(1);
-      expect(readHud()).toEqual([0, '', 0, '', '', '', []]);
-      expect(sayLog).toEqual([]);
+      expect(coinsEl()?.textContent).toBe('0c');
     } finally {
       globalThis.exact = prevExact;
       globalThis.document = prevDoc;
-      rmSync(out, { recursive: true, force: true });
+      globalThis.addEventListener = prevAddEventListener;
+      rmSync(tmp, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 
   test('extractHudJson passes Rust hud_json strings through and has no duplicated formatter', () => {
     expect(extractHudJson({ hud_json: '{"coins":42}' })).toBe('{"coins":42}');
@@ -365,7 +450,8 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003)', () => {
         stageDir: join(tmp, 'stage/app'),
         worldStageDir: join(tmp, 'stage/world-src'),
       });
-      expect(relPlan.uiCommand).toContain('--production');
+      expect(relPlan.uiCommand).toContain('--static-web');
+      expect(relPlan.uiCommand).not.toContain('--dev');
       expect(relPlan.wasmCommand).toContain('--game');
       expect(relPlan.wasmCommand).toContain('plant-life-contract-web');
       expect(relPlan.wasmCommand).not.toContain('--development');
@@ -374,7 +460,7 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003)', () => {
       // --development is explicit opt-in.
       const devCfg = parseBuildArgs(['--out', out, '--development'], { root: ROOT });
       const devPlan = buildPlan(devCfg, { root: ROOT, stageDir: join(tmp, 'stage/app') });
-      expect(devPlan.uiCommand).not.toContain('--production');
+      expect(devPlan.uiCommand).toContain('--dev');
       expect(devPlan.wasmCommand).toContain('--development');
 
       // Bare --skip-wasm is refused (must pass --world-dir or --test-skip-wasm).
@@ -406,9 +492,8 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003)', () => {
         mkdirSync(stageOut, { recursive: true });
         writeFileSync(
           join(stageOut, 'index.html'),
-          '<!doctype html><script type="module" src="./app.js"></script>\n',
+          '<!doctype html><body><canvas data-exact-world="world"></canvas><!-- release-v1 --></body></html>\n',
         );
-        writeFileSync(join(stageOut, 'app.js'), 'export const version = "release-v1";\n');
         return { exitCode: 0 };
       };
 
@@ -417,7 +502,8 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003)', () => {
       });
       buildWebApp(cfg1, { root: ROOT, run: fakeUiRun });
       expect(existsSync(join(out, 'world/embed.mjs'))).toBe(true);
-      expect(readFileSync(join(out, 'app.js'), 'utf8')).toContain('release-v1');
+      expect(readFileSync(join(out, 'index.html'), 'utf8')).toContain('release-v1');
+      expect(readFileSync(join(out, 'index.html'), 'utf8')).toContain('./world-boot.mjs');
       const bootText = readFileSync(join(out, 'world-boot.mjs'), 'utf8');
       expect(bootText).toContain('./world/embed.mjs');
       expect(bootText).not.toContain('parseContractCommand');
@@ -427,7 +513,7 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003)', () => {
         root: ROOT,
       });
       expect(() => buildWebApp(failingCfg, { root: ROOT, run: fakeUiRun })).toThrow(/non-release/);
-      expect(readFileSync(join(out, 'app.js'), 'utf8')).toContain('release-v1');
+      expect(readFileSync(join(out, 'index.html'), 'utf8')).toContain('release-v1');
       expect(existsSync(join(out, 'world/embed.mjs'))).toBe(true);
       expect(existsSync(join(out, 'world/protocol.mjs'))).toBe(false);
     } finally {

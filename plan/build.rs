@@ -536,7 +536,7 @@ fn main() {
     );
     let _ = writeln!(
         w,
-        "/// Compatibility digest including the closed-interface component-frames extension (`LLP 1241.002` D1)."
+        "/// Compatibility digest including the closed-interface component-frames extension (`LLP 1243.002` D1)."
     );
     let _ = writeln!(
         w,

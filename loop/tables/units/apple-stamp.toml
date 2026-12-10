@@ -1,0 +1,18 @@
+check = "cargo test -p exact-apple-stamp"
+measured_ms = 600
+budget_ms = 1800
+readings_ms = [600, 600, 600, 600, 600]
+
+gate = true
+
+package = "exact-apple-stamp"
+
+paths = [
+    "apple/stamp",
+    "tools/browser/app.schema.json",
+    "apple/app.schema.json",
+    "engine/core-plan/tables/admission.in",
+    "apps",
+]
+
+reason = "Verifies schema-generated P15 iOS manifest impact classification, fail-closed host ABI/digest checks, XML-escaped shared plist generation, checkout-free unsigned stamping, and the empirical LLP 1172.010 Q1 corpus count."

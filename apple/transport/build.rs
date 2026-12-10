@@ -6,9 +6,10 @@ pub fn select(
     triple: &str,
     development: bool,
     selected: Option<&str>,
+    force: bool,
     sources: &mut Vec<PathBuf>,
 ) -> Result<()> {
-    if plan.fetches.is_empty() {
+    if !force && plan.fetches.is_empty() {
         return Ok(());
     }
     sources.extend([

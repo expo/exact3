@@ -30,7 +30,9 @@
 [budget]
 # 48: Undo names an exhausted history and a changed source file.
 # 51: verify.incomplete separates open obligations from a zero-defect pass (LLP 1194 D2.1).
-ids = 54 # check.finding, check.warning, fmt.unformatted (LLP 1223.003 D2).
+# 54: check.finding, check.warning, fmt.unformatted (LLP 1223.003 D2).
+# 57: `exact build ios` adds release-requires-catalogue-link, signing-unavailable, and stamp-refused (LLP 1242 D3).
+ids = 57
 
 [[diagnostic]]
 id = "cli.missing-verb"
@@ -709,4 +711,42 @@ rule = """
 `exact fmt --check` found that the source differs from the formatter's output
 (LLP 1223.003 D2). Run `exact fmt` or apply the machine-applicable edit fix with
 `exact fix -`.
+"""
+
+[[diagnostic]]
+id = "build.release-requires-catalogue-link"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "Release iOS builds require per-app catalogue linking"
+rule = """
+Prebuilt iOS development hosts (`ios-dev-host`, `ios-sim-host`) serve
+development-flavor builds only (`LLP 1242` §1, D3). Every `--release` build
+across all five E7 distribution profiles uses per-app dead-stripped catalogue
+linking on macOS with Xcode or a configured remote iOS host.
+"""
+
+[[diagnostic]]
+id = "build.signing-unavailable"
+layer = "cli"
+class = "environment"
+severity = "error"
+title = "Code signing is unavailable on this host"
+rule = """
+Apple `/usr/bin/codesign` is available on macOS only (`LLP 1242` D3). Pass
+`--unsigned` on Linux or non-Mac hosts to emit a deterministic unsigned `.app`
+bundle and `entitlements.plist` for external signing.
+"""
+
+[[diagnostic]]
+id = "build.stamp-refused"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "The app cannot be stamped onto the prebuilt iOS development host"
+rule = """
+Prebuilt development-host stamping refused the app because it requires a
+per-app native iOS binary, failed Contract/ABI admission, or lacked a valid
+host pack (`LLP 1242` D3/D4). Run `exact build ios --plan --json` to inspect
+each blocker.
 """

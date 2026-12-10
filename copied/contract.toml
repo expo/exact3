@@ -15,7 +15,7 @@ measured_ms = 497
 linux_measured_ms = 2110
 linux_processor_readings_ms = [2030, 2020, 2110, 2050, 2040]
 package = "contract"
-paths = ["host/web-js/conformance/list-items.contract", "kernel/tests/fixtures/icon-forms.json", "apps", "apple/tool/tests/origin/default-order", "contract/corpus", "contract/lib", "contract/tests", "contract/reference", "diag/fixtures/lower-termination-bound", "forma/tests/fmt/bluesky-clone.forma", "forma/tests/import/shadcn-neutral.css", "kernel/tables/schema.json", "canvas/types.d.ts", "apps/caltrain/watch.contract", "semantics/corpus", "route/tests/corpus.json", "data/storage.d.ts", "session/tests/fixtures/served-products/app.contract", "session/tests/fixtures/served-products/app.json", "tools/browser/app.schema.json"]
+paths = ["kernel/tests/fixtures/icon-forms.json", "apps", "apple/tool/tests/origin/default-order", "contract/corpus", "contract/lib", "contract/tests", "contract/reference", "diag/fixtures/lower-termination-bound", "forma/tests/fmt/bluesky-clone.forma", "forma/tests/import/shadcn-neutral.css", "kernel/tables/schema.json", "canvas/types.d.ts", "apps/caltrain/watch.contract", "semantics/corpus", "route/tests/corpus.json", "data/storage.d.ts", "session/tests/fixtures/served-products/app.contract", "session/tests/fixtures/served-products/app.json", "tools/browser/app.schema.json"]
 warm_wall_seconds = 0.207
 passed = 35
 linux_result = "73 passed, 1 ignored"
@@ -84,20 +84,6 @@ ignored = 1
 reason = "SVG parsing and resolved kernel scenes provide the retained SVG oracle."
 
 [[copy]]
-path = "data"
-from = "exact2 9d95ed765:data"
-oracle = "Data seam, persistence, crypto, image and embedded runtime tests"
-check = "cargo test --locked -p exact-data"
-gate = false
-budget_ms = 6400
-measured_ms = 3174
-# Processor readings_ms = [3174, 2224, 2244, 2251, 3051]
-package = "exact-data"
-warm_wall_seconds = 1.48
-passed = 188
-reason = "Without the command-local profile setting this check passes in 1.412 s; with it, 20.417 s. Single command wall samples include compilation and lock waits. The workspace profile already supplies the Forma optimization; blocking commands share it."
-
-[[copy]]
 path = "apps"
 from = "exact2 9d95ed765:apps/{hello,caltrain}"
 oracle = "Authored Caltrain compile, bake, codec round-trip and runner observations, with app data tests"
@@ -163,7 +149,7 @@ oracle = "Asset sniffing, module-view admission and snapshot envelope compiler t
 check = "cargo test --locked --config profile.dev.package.exact-forma.opt-level=3 -p contract --no-fail-fast"
 gate = false
 package = "contract"
-paths = ["llp/1172.024-verifiability-at-full-speed.rfc.md", "web/src/list_maximum.rs", "web/src/output_tests.rs", "web/tests", "host/web-js", "runner/src/runner/activities.rs", "session/src/observed_tests.rs", "modules/registry/declarations"]
+paths = ["llp/1172.024-verifiability-at-full-speed.rfc.md", "web/src/list_maximum.rs", "web/src/output_tests.rs", "web/tests", "runner/src/runner/activities.rs", "session/src/observed_tests.rs", "modules/registry/declarations"]
 warm_wall_seconds = 35.07
 passed = 2957
 ignored = 2
@@ -178,20 +164,6 @@ package = "exact-forma"
 warm_wall_seconds = 11.784
 passed = 268
 reason = "Whole suite: 13.048, 15.498 and 17.558 s warm beside an unrelated build; functional design checks block and limit/scale sweeps run hourly."
-
-[[copy]]
-path = "data/tests/reference"
-from = "exact2 9d95ed765:scripts/fixtures/picker/{compress-trials.json,oriented-gps.jpg,photo.heic,photo.png,every-tag.jpg}"
-oracle = "Image search trials, orientation, metadata removal and transform tests"
-check = "cargo test --locked -p exact-data"
-gate = false
-budget_ms = 6400
-measured_ms = 3174
-# Processor readings_ms = [3174, 2224, 2244, 2251, 3051]
-package = "exact-data"
-warm_wall_seconds = 1.48
-passed = 188
-reason = "Without the command-local profile setting this check passes in 1.412 s; with it, 20.417 s. Single command wall samples include compilation and lock waits. The workspace profile already supplies the Forma optimization; blocking commands share it."
 
 [[copy]]
 path = "contract/analyze"
@@ -226,7 +198,7 @@ measured_ms = 606
 linux_measured_ms = 9707
 linux_processor_readings_ms = [9584, 9707, 9674, 9697, 9623]
 package = "contract-lower"
-paths = ["contract/lower", "contract/tests/account_work.rs", "apps/notebook/app.contract", "contract/syntax/src/migrate", "contract/cli/tests/fixtures/termination", "contract/corpus/origin-collection.contract", "contract/corpus/origin-collection-set.contract", "contract/corpus/motion-feel.contract", "host/web-js/conformance/press.contract", "host/web-js/conformance/press-paint.contract", "host/web-js/conformance/rowsmore.contract", "diag/fixtures/lower-termination-bound", "kernel/tables/schema.json", "plan/tables/format.json", "plan/tables/collection.json", "plan/build/digest.rs"]
+paths = ["contract/lower", "contract/tests/account_work.rs", "apps/notebook/app.contract", "contract/syntax/src/migrate", "contract/cli/tests/fixtures/termination", "contract/corpus/origin-collection.contract", "contract/corpus/origin-collection-set.contract", "contract/corpus/motion-feel.contract", "contract/lower/tests/fixtures/press.contract", "contract/lower/tests/fixtures/press-paint.contract", "contract/lower/tests/fixtures/rowsmore.contract", "diag/fixtures/lower-termination-bound", "kernel/tables/schema.json", "plan/tables/format.json", "plan/tables/collection.json", "plan/build/digest.rs"]
 warm_wall_seconds = 0.457
 passed = 58
 linux_warm_wall_seconds = 37.43

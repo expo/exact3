@@ -15,7 +15,9 @@ exact-core-engine = { path = "../engine/core-engine", features = ["development"]
 exact-core-route = { path = "../engine/core-route" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-kernel = { path = "../kernel" }
+exact-op = { path = "../cli/op" }
 exact-plan = { path = "../plan" }
+exact-static-web = { path = "../web" }
 png = "0.18"
 serde_json = "1"
 tempfile = "3"

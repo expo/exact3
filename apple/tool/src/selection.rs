@@ -351,6 +351,9 @@ fn canvas_selection(
         });
     }
     let roster = (|| -> Result<Vec<(String, usize)>> {
+        if !app.join("data/Cargo.toml").is_file() {
+            return Err("no data/Cargo.toml crate in app directory".into());
+        }
         let worker = drawing_worker(app)?;
         let output = tool_command(worker)
             .current_dir(app)

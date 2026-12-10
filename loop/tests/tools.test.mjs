@@ -66,26 +66,5 @@ test('tool paths name real Cargo artifacts and refuse stale declared tools', () 
     const wrong = spawnSync(process.execPath, ['-e', script], { env: { ...env, EXACT_TEST_TOOLS: JSON.stringify({ 'CARGO_BIN_EXE_fixture-tool': old }) }, encoding: 'utf8' });
     expect(toolOutput(wrong)).toBe('older compiler\n');
     expect(accepts(wrong)).toBe(false);
-    const compiler = `
-      import { spawnSync } from 'node:child_process';
-      import { compilerSet, freshCompiler, webCompiler } from ${JSON.stringify(import.meta.dir + '/../../host/web-js/module.mjs')};
-      if (process.env.EXACT_WEB_COMPILER && !freshCompiler(process.env.EXACT_WEB_COMPILER)) throw Error('old compiler fixture must be eligible');
-      const { cmd, pre, env } = webCompiler();
-      if (!process.env.EXACT_WEB_COMPILER) throw Error('missing map entry did not refuse');
-      const result = spawnSync(cmd, pre, { env, encoding: 'utf8' });
-      if (result.status !== 0) throw Error(result.stderr);
-      console.log(result.stdout.trim());
-      if (compilerSet() !== null) throw Error('declared compiler has no cache set');
-    `;
-    const runCompiler = (map, override) => {
-      const env = { ...process.env, CARGO_TARGET_DIR: join(root, 'compiler-cache'), EXACT_TOOLS_ORIGIN: 'none' };
-      delete env.EXACT_WEB_COMPILER;
-      if (override) env.EXACT_WEB_COMPILER = override;
-      env.EXACT_TEST_TOOLS = JSON.stringify(map);
-      return spawnSync(process.execPath, ['-e', compiler], { env, encoding: 'utf8' });
-    };
-    const direct = runCompiler({ 'CARGO_BIN_EXE_exact-web-js': path }, old);
-    const absent = runCompiler({});
-    expect([direct.status, direct.stdout.trim(), absent.stderr.includes('tool exact-web-js is not declared')]).toEqual([0, 'tool works', true]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

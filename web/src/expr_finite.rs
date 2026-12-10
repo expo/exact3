@@ -1,4 +1,4 @@
-//! Lazy derive unfolding for `expr::finite()` (`LLP 1241.001` D2).
+//! Lazy derive unfolding for `expr::finite()` (`LLP 1243.001` D2).
 //!
 //! When `derive_cache` is enabled, branch-condition derives inside `expr::finite()`
 //! emit `dN(...)` calls without recursively unfolding the derive's entire DAG,
