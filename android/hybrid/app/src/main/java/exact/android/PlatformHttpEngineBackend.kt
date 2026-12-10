@@ -3,6 +3,7 @@ package exact.android
 import android.content.Context
 import android.net.http.HttpEngine
 import android.net.http.HttpException
+import android.net.http.NetworkException
 import android.net.http.UploadDataProvider
 import android.net.http.UploadDataSink
 import android.net.http.UrlRequest
@@ -11,6 +12,31 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal fun classifyNetworkExceptionErrorCode(errorCode: Int): Pair<Int, String> = when (errorCode) {
+    NetworkException.ERROR_TIMED_OUT,
+    NetworkException.ERROR_CONNECTION_TIMED_OUT,
+    -> HTTP_FAIL_TIMEOUT to HTTP_FAIL_CATEGORY_TIMEOUT
+    NetworkException.ERROR_QUIC_PROTOCOL_FAILED -> HTTP_FAIL_NETWORK to HTTP_FAIL_CATEGORY_PROTOCOL
+    NetworkException.ERROR_HOSTNAME_NOT_RESOLVED,
+    NetworkException.ERROR_INTERNET_DISCONNECTED,
+    NetworkException.ERROR_NETWORK_CHANGED,
+    NetworkException.ERROR_CONNECTION_CLOSED,
+    NetworkException.ERROR_CONNECTION_REFUSED,
+    NetworkException.ERROR_CONNECTION_RESET,
+    NetworkException.ERROR_ADDRESS_UNREACHABLE,
+    -> HTTP_FAIL_NETWORK to HTTP_FAIL_CATEGORY_NETWORK
+    else -> HTTP_FAIL_NETWORK to HTTP_FAIL_CATEGORY_UNKNOWN
+}
+
+internal fun classifyHttpEngineError(error: HttpException): Pair<Int, String> {
+    if (error is NetworkException) {
+        return classifyNetworkExceptionErrorCode(error.errorCode)
+    }
+    val category = classifyHttpFailureCategory(error.cause)
+    val kind = if (category == HTTP_FAIL_CATEGORY_TIMEOUT) HTTP_FAIL_TIMEOUT else HTTP_FAIL_NETWORK
+    return kind to category
+}
 
 /**
  * Isolated platform `android.net.http.HttpEngine` backend (HTTP/3 QUIC + HTTP/2 multiplexing +
@@ -106,15 +132,26 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
             ) {
                 val msg = refusal.get()
                 if (msg != null) {
-                    deliverOnce(HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, msg))
-                } else {
                     deliverOnce(
                         HttpReply(
                             0,
                             emptyList(),
                             null,
-                            HTTP_FAIL_NETWORK,
-                            error.message ?: "http engine error",
+                            HTTP_FAIL_REFUSED,
+                            msg,
+                            HTTP_FAIL_CATEGORY_REFUSED,
+                        ),
+                    )
+                } else {
+                    val (kind, category) = classifyHttpEngineError(error)
+                    deliverOnce(
+                        HttpReply(
+                            0,
+                            emptyList(),
+                            null,
+                            kind,
+                            category,
+                            category,
                         ),
                     )
                 }
@@ -123,7 +160,16 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
             override fun onCanceled(request: UrlRequest, info: UrlResponseInfo?) {
                 val msg = refusal.get()
                 if (msg != null) {
-                    deliverOnce(HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, msg))
+                    deliverOnce(
+                        HttpReply(
+                            0,
+                            emptyList(),
+                            null,
+                            HTTP_FAIL_REFUSED,
+                            msg,
+                            HTTP_FAIL_CATEGORY_REFUSED,
+                        ),
+                    )
                 }
             }
         }

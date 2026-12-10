@@ -56,8 +56,8 @@ class ExactActivity : Activity() {
     private var consecutiveDecodeFailures: Int = 0
     @Volatile private var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
+    private lateinit var httpCoordinator: OwnerHttpCoordinator
     private val preloads = ConcurrentHashMap<PreloadKey, CompletableFuture<HttpReply>>()
-    private val pendingHttp = AtomicInteger(0)
     private val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
 
@@ -83,7 +83,6 @@ class ExactActivity : Activity() {
     private var bootStartMs: Long = 0L
     private var windowBgCleared: Boolean = false
     private var reportedFullyDrawn: Boolean = false
-    private var sawInitialHttp: Boolean = false
     private var insetTopDp: Float = 0f
     private var insetRightDp: Float = 0f
     private var insetBottomDp: Float = 0f
@@ -190,6 +189,25 @@ class ExactActivity : Activity() {
         } else {
             HttpTransport({ HttpTransport.createBackend(this) }, ownsBackend = true)
         }
+        httpCoordinator = OwnerHttpCoordinator(
+            transport = httpTransport,
+            logWarn = { msg -> android.util.Log.w("Exact", msg) },
+            onComplete = { id, reply ->
+                val h = sessionHandle
+                val body = reply.body
+                if (h == 0L || body == null) {
+                    false
+                } else {
+                    Native.completeHttp(h, id, reply.status, HttpTransport.encodeHeadersFrame(reply.headers), body, nowMs())
+                }
+            },
+            onFail = { id, kind, msg ->
+                val h = sessionHandle
+                if (h != 0L) {
+                    Native.failHttp(h, id, kind, msg, nowMs())
+                }
+            },
+        )
 
         // Fire route-independent, guard-safe launch requests from baked `assets/launch.exls`
         // BEFORE `Native.ensureLoaded()` runs `System.loadLibrary` (`LLP 1240.002` D3).
@@ -529,6 +547,7 @@ class ExactActivity : Activity() {
         scene.videoClearHook = { videoHost.clear() }
         if (videoHost.enabled) {
             canvasView.videoAncestorCheck = { id -> videoHost.isVideoAncestor(id) }
+            canvasView.videoPreLayerPunch = videoHost::punchVideoDescendants
         }
         setContentView(rootLayout)
         canvasView.requestFocus()
@@ -967,13 +986,13 @@ class ExactActivity : Activity() {
             if (abuf.remaining() >= 4) {
                 val n = abuf.int
                 repeat(n.coerceAtMost(abuf.remaining() / 8)) {
-                    httpTransport.cancel(abuf.long)
+                    httpCoordinator.abortOnOwner(abuf.long)
                 }
             }
         }
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
-            sawInitialHttp = true
+            httpCoordinator.tracker.noteInitialHttp()
             for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r.id, r.method, r.url, r.headers, r.body)
         }
         val intents = try {
@@ -1057,7 +1076,7 @@ class ExactActivity : Activity() {
         }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
         deadlineWake.syncOnOwner(h)
-        val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
+        val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
         if (delta != null) {
             val headerBuf = ByteBuffer.wrap(delta).order(ByteOrder.LITTLE_ENDIAN)
             val rev = if (delta.size >= 13) headerBuf.long else 0L
@@ -1183,15 +1202,15 @@ class ExactActivity : Activity() {
             if (url.isEmpty() || url.startsWith("exact-vec:")) continue
             for (id in ids) {
                 val n = scene.nodes[id] ?: continue
-                if (n.inert || n.width <= 0f || n.height <= 0f) continue
+                if (n.isCovered || n.width <= 0f || n.height <= 0f) continue
                 var absX = n.x + (scene.columnOf(id)?.colX ?: 0f)
                 var absY = n.y
                 var hidden = false
                 var pid = n.parentId
                 var depth = 0
-                while (pid != 0 && depth < 64) {
+                while (pid != 0 && depth < MAX_SCENE_DEPTH) {
                     val p = scene.nodes[pid]
-                    if (p == null || p.inert || p.opacity <= 0f) {
+                    if (p == null || p.isCovered || p.opacity <= 0f) {
                         hidden = true
                         break
                     }
@@ -1247,40 +1266,23 @@ class ExactActivity : Activity() {
         headers: List<Pair<String, String>>,
         body: ByteArray,
     ) {
-        pendingHttp.incrementAndGet()
         val key = preloadKey(method, url, headers, body)
         val preloaded = preloads.remove(key)
-        val deliverReply: (HttpReply) -> Unit = { reply ->
-            owner.execute {
-                try {
-                    val h = sessionHandle
-                    if (h == 0L) return@execute
-                    if (!reply.ok || reply.body == null) {
-                        val msg = reply.failureMessage ?: "network error"
-                        android.util.Log.w("Exact", "http fail id=$id url=$url kind=${reply.failureKind} msg=$msg")
-                        Native.failHttp(h, id, reply.failureKind, msg, nowMs())
-                    } else {
-                        val hdrFrame = HttpTransport.encodeHeadersFrame(reply.headers)
-                        val ok = Native.completeHttp(h, id, reply.status, hdrFrame, reply.body, nowMs())
-                        if (!ok) {
-                            android.util.Log.w("Exact", "completeHttp rejected id=$id status=${reply.status} bytes=${reply.body.size}")
+        if (preloaded != null) {
+            httpCoordinator.dispatchPreloaded(
+                id = id,
+                future = preloaded,
+                scheduleOwner = { task ->
+                    owner.execute {
+                        if (sessionHandle == 0L) {
+                            httpCoordinator.tracker.clear()
+                        } else {
+                            task()
                         }
                     }
-                } finally {
-                    pendingHttp.decrementAndGet()
-                }
-                drainOwner()
-            }
-        }
-        if (preloaded != null) {
-            preloaded.whenComplete { answer, err ->
-                val reply = if (err != null || answer == null) {
-                    HttpReply(0, emptyList(), null, HTTP_FAIL_NETWORK, err?.message ?: "preload failed")
-                } else {
-                    answer
-                }
-                deliverReply(reply)
-            }
+                },
+                onAfterReply = { drainOwner() },
+            )
             return
         }
         val priority = if (method.equals("GET", true) || method.equals("HEAD", true)) {
@@ -1288,7 +1290,7 @@ class ExactActivity : Activity() {
         } else {
             HTTP_PRIORITY_HIGH
         }
-        httpTransport.execute(
+        httpCoordinator.dispatch(
             id = id,
             method = method,
             url = rewriteOrigin(url),
@@ -1296,7 +1298,16 @@ class ExactActivity : Activity() {
             body = body,
             maxBytes = API_BODY_CEILING_BYTES,
             priority = priority,
-            onDone = deliverReply,
+            scheduleOwner = { task ->
+                owner.execute {
+                    if (sessionHandle == 0L) {
+                        httpCoordinator.tracker.clear()
+                    } else {
+                        task()
+                    }
+                }
+            },
+            onAfterReply = { drainOwner() },
         )
     }
 
@@ -1353,6 +1364,7 @@ class ExactActivity : Activity() {
         activityDestroyed = true
         canvasView.destroyGestures()
         owner.close {
+            if (::httpCoordinator.isInitialized) httpCoordinator.tracker.clear()
             val h = sessionHandle
             sessionHandle = 0L
             if (h != 0L) Native.destroy(h)

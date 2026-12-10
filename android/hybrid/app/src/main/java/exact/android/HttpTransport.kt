@@ -4,25 +4,231 @@ import android.content.Context
 import android.os.Build
 import android.os.ext.SdkExtensions
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLException
 
 /** Failure kind integers matching Apple `exact_carrier_failure` and Rust `failure_kind_from_wire`. */
 const val HTTP_FAIL_NETWORK = 0
 const val HTTP_FAIL_REFUSED = 1
 const val HTTP_FAIL_TIMEOUT = 2
+
+const val HTTP_FAIL_CATEGORY_TIMEOUT = "timeout"
+const val HTTP_FAIL_CATEGORY_NETWORK = "network"
+const val HTTP_FAIL_CATEGORY_TLS = "tls"
+const val HTTP_FAIL_CATEGORY_PROTOCOL = "protocol"
+const val HTTP_FAIL_CATEGORY_CANCELLED = "cancelled"
+const val HTTP_FAIL_CATEGORY_REFUSED = "refused"
+const val HTTP_FAIL_CATEGORY_IO = "io"
+const val HTTP_FAIL_CATEGORY_UNKNOWN = "unknown"
+
+/** Map an arbitrary failure throwable to a bounded, privacy-safe log category. */
+internal fun classifyHttpFailureCategory(t: Throwable?): String {
+    var cur: Throwable? = t
+    var depth = 0
+    while (cur != null && depth < 8) {
+        when (cur) {
+            is SocketTimeoutException, is TimeoutException -> return HTTP_FAIL_CATEGORY_TIMEOUT
+            is CancellationException -> return HTTP_FAIL_CATEGORY_CANCELLED
+            is SSLException -> return HTTP_FAIL_CATEGORY_TLS
+            is ProtocolException -> return HTTP_FAIL_CATEGORY_PROTOCOL
+            is java.net.ConnectException,
+            is java.net.UnknownHostException,
+            is java.net.NoRouteToHostException,
+            is java.net.SocketException,
+            -> return HTTP_FAIL_CATEGORY_NETWORK
+        }
+        cur = cur.cause
+        depth++
+    }
+    return if (t is IOException) HTTP_FAIL_CATEGORY_IO else HTTP_FAIL_CATEGORY_UNKNOWN
+}
+
+/** Bound a failure category value so routine logs never carry raw exception text or URLs. */
+internal fun boundedHttpFailureCategory(failureKind: Int, category: String?): String = when (category) {
+    HTTP_FAIL_CATEGORY_TIMEOUT,
+    HTTP_FAIL_CATEGORY_NETWORK,
+    HTTP_FAIL_CATEGORY_TLS,
+    HTTP_FAIL_CATEGORY_PROTOCOL,
+    HTTP_FAIL_CATEGORY_CANCELLED,
+    HTTP_FAIL_CATEGORY_REFUSED,
+    HTTP_FAIL_CATEGORY_IO,
+    HTTP_FAIL_CATEGORY_UNKNOWN,
+    -> category
+    else -> when (failureKind) {
+        HTTP_FAIL_TIMEOUT -> HTTP_FAIL_CATEGORY_TIMEOUT
+        HTTP_FAIL_REFUSED -> HTTP_FAIL_CATEGORY_REFUSED
+        HTTP_FAIL_NETWORK -> HTTP_FAIL_CATEGORY_NETWORK
+        else -> HTTP_FAIL_CATEGORY_UNKNOWN
+    }
+}
+
+/** Format the warning log line for a failed HTTP request without URLs or raw messages. */
+internal fun formatHttpFailureLog(id: Long, reply: HttpReply): String {
+    val category = boundedHttpFailureCategory(reply.failureKind, reply.failureCategory)
+    return "http fail id=$id kind=${reply.failureKind} category=$category"
+}
+
+/**
+ * Owner-thread tracker for outstanding session HTTP requests.
+ *
+ * Each dispatched request ID is retired at most once across cancellation and reply delivery so
+ * aborting a request before or after its reply is queued never leaks the pending count and keeps
+ * stale replies discarded.
+ */
+internal class PendingHttpTracker {
+    private val inFlight = HashSet<Long>()
+    private var sawInitialHttp = false
+
+    fun hasSeenInitialHttp(): Boolean = sawInitialHttp
+
+    fun pendingCount(): Int = inFlight.size
+
+    fun isSettled(hasNewRequests: Boolean): Boolean = inFlight.isEmpty() && (!sawInitialHttp || !hasNewRequests)
+
+    fun noteInitialHttp() {
+        sawInitialHttp = true
+    }
+
+    fun register(id: Long) {
+        if (id != 0L) {
+            inFlight.add(id)
+        }
+    }
+
+    /** Retire [id] on abort; returns true iff [id] was outstanding. */
+    fun cancel(id: Long): Boolean = inFlight.remove(id)
+
+    /** Claim delivery of a reply for [id]; returns false when [id] was already cancelled/retired. */
+    fun complete(id: Long): Boolean = inFlight.remove(id)
+
+    fun clear() {
+        inFlight.clear()
+    }
+}
+
+/**
+ * Coordinates one owner-thread HTTP reply delivery or failure log + settlement check without
+ * requiring an `Activity` instance in JVM unit tests.
+ */
+internal class OwnerHttpCoordinator(
+    private val transport: HttpTransport,
+    private val logWarn: (String) -> Unit,
+    private val onComplete: (id: Long, reply: HttpReply) -> Boolean,
+    private val onFail: (id: Long, kind: Int, message: String) -> Unit,
+) {
+    val tracker = PendingHttpTracker()
+    var reportedFullyDrawn: Boolean = false
+        private set
+
+    fun dispatch(
+        id: Long,
+        method: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        body: ByteArray,
+        maxBytes: Int = API_BODY_CEILING_BYTES,
+        priority: Int = HTTP_PRIORITY_NORMAL,
+        scheduleOwner: (() -> Unit) -> Unit,
+        onAfterReply: () -> Unit,
+    ) {
+        tracker.noteInitialHttp()
+        tracker.register(id)
+        transport.execute(
+            id = id,
+            method = method,
+            url = url,
+            headers = headers,
+            body = body,
+            maxBytes = maxBytes,
+            priority = priority,
+        ) { reply ->
+            scheduleOwner {
+                if (deliverOnOwner(id, reply)) {
+                    onAfterReply()
+                }
+            }
+        }
+    }
+
+    fun dispatchPreloaded(
+        id: Long,
+        future: CompletableFuture<HttpReply>,
+        scheduleOwner: (() -> Unit) -> Unit,
+        onAfterReply: () -> Unit,
+    ) {
+        tracker.noteInitialHttp()
+        tracker.register(id)
+        future.whenComplete { answer, err ->
+            val reply = if (err != null || answer == null) {
+                val category = classifyHttpFailureCategory(err)
+                val kind = if (category == HTTP_FAIL_CATEGORY_TIMEOUT) HTTP_FAIL_TIMEOUT else HTTP_FAIL_NETWORK
+                HttpReply(0, emptyList(), null, kind, category, category)
+            } else {
+                answer
+            }
+            scheduleOwner {
+                if (deliverOnOwner(id, reply)) {
+                    onAfterReply()
+                }
+            }
+        }
+    }
+
+    fun abortOnOwner(id: Long): Boolean {
+        transport.cancel(id)
+        return tracker.cancel(id)
+    }
+
+    fun deliverOnOwner(id: Long, reply: HttpReply): Boolean {
+        if (!tracker.complete(id)) {
+            return false
+        }
+        if (!reply.ok || reply.body == null) {
+            val category = boundedHttpFailureCategory(reply.failureKind, reply.failureCategory)
+            val msg = reply.failureMessage ?: category
+            logWarn(formatHttpFailureLog(id, reply))
+            onFail(id, reply.failureKind, msg)
+        } else {
+            val ok = onComplete(id, reply)
+            if (!ok) {
+                logWarn("completeHttp rejected id=$id status=${reply.status} bytes=${reply.body.size}")
+            }
+        }
+        return true
+    }
+
+    fun tryReportFullyDrawn(
+        hasNewRequests: Boolean,
+        withheld: Boolean,
+        hasRoots: Boolean,
+        report: () -> Unit,
+    ): Boolean {
+        if (reportedFullyDrawn || withheld || !hasRoots || !tracker.isSettled(hasNewRequests)) {
+            return false
+        }
+        reportedFullyDrawn = true
+        report()
+        return true
+    }
+}
 
 const val HTTP_PRIORITY_HIGH = 3
 const val HTTP_PRIORITY_NORMAL = 2
@@ -45,6 +251,7 @@ class HttpReply(
     val body: ByteArray?,
     val failureKind: Int = HTTP_FAIL_NETWORK,
     val failureMessage: String? = null,
+    val failureCategory: String? = null,
 ) {
     val ok: Boolean get() = body != null && failureMessage == null
 }
@@ -148,7 +355,14 @@ class PooledUrlConnectionBackend : HttpBackend {
             val parsed = URL(url)
             val scheme = parsed.protocol.lowercase()
             if (scheme != "https" && scheme != "http") {
-                return HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "request-url: supply an absolute HTTP URL")
+                return HttpReply(
+                    0,
+                    emptyList(),
+                    null,
+                    HTTP_FAIL_REFUSED,
+                    "request-url: supply an absolute HTTP URL",
+                    HTTP_FAIL_CATEGORY_REFUSED,
+                )
             }
             conn = parsed.openConnection() as HttpURLConnection
             connRef.set(conn)
@@ -166,7 +380,7 @@ class PooledUrlConnectionBackend : HttpBackend {
                 conn.outputStream.use { it.write(body) }
             }
             if (cancelled.get()) {
-                return HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "cancelled")
+                return HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "cancelled", HTTP_FAIL_CATEGORY_CANCELLED)
             }
             val code = conn.responseCode
             if (code in 300..399 && code != 304) {
@@ -177,6 +391,7 @@ class PooledUrlConnectionBackend : HttpBackend {
                     null,
                     HTTP_FAIL_REFUSED,
                     "redirect-admission: the engine must admit the next hop before a redirect; request the destination explicitly",
+                    HTTP_FAIL_CATEGORY_REFUSED,
                 )
             }
             val respHeaders = ArrayList<Pair<String, String>>()
@@ -203,7 +418,14 @@ class PooledUrlConnectionBackend : HttpBackend {
             stream.use { input ->
                 while (true) {
                     if (cancelled.get()) {
-                        return HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "cancelled")
+                        return HttpReply(
+                            0,
+                            emptyList(),
+                            null,
+                            HTTP_FAIL_REFUSED,
+                            "cancelled",
+                            HTTP_FAIL_CATEGORY_CANCELLED,
+                        )
                     }
                     val n = input.read(tmp)
                     if (n <= 0) break
@@ -215,6 +437,7 @@ class PooledUrlConnectionBackend : HttpBackend {
                             null,
                             HTTP_FAIL_REFUSED,
                             "body-ceiling: $total bytes exceeds bound $maxBytes",
+                            HTTP_FAIL_CATEGORY_REFUSED,
                         )
                     }
                     out.write(tmp, 0, n)
@@ -222,9 +445,11 @@ class PooledUrlConnectionBackend : HttpBackend {
             }
             HttpReply(code, respHeaders, out.toByteArray())
         } catch (t: SocketTimeoutException) {
-            HttpReply(0, emptyList(), null, HTTP_FAIL_TIMEOUT, t.message ?: "timeout")
+            HttpReply(0, emptyList(), null, HTTP_FAIL_TIMEOUT, HTTP_FAIL_CATEGORY_TIMEOUT, HTTP_FAIL_CATEGORY_TIMEOUT)
         } catch (t: Throwable) {
-            HttpReply(0, emptyList(), null, HTTP_FAIL_NETWORK, t.message ?: t.javaClass.simpleName)
+            val category = classifyHttpFailureCategory(t)
+            val kind = if (category == HTTP_FAIL_CATEGORY_TIMEOUT) HTTP_FAIL_TIMEOUT else HTTP_FAIL_NETWORK
+            HttpReply(0, emptyList(), null, kind, category, category)
         } finally {
             connRef.set(null)
             try {
@@ -260,14 +485,54 @@ class HttpTransport(
     private val backendFactory: () -> HttpBackend,
     private val ownsBackend: Boolean,
 ) {
+    private class ActiveEntry {
+        private var handle: HttpCallHandle? = null
+        private var cancelled = false
+        private var completed = false
+
+        fun install(newHandle: HttpCallHandle): Boolean {
+            val cancelNow = synchronized(this) {
+                if (completed) return false
+                if (cancelled) {
+                    true
+                } else {
+                    handle = newHandle
+                    false
+                }
+            }
+            if (cancelNow) {
+                newHandle.cancel()
+                return false
+            }
+            return true
+        }
+
+        fun complete(): Boolean = synchronized(this) {
+            if (completed || cancelled) return false
+            completed = true
+            handle = null
+            true
+        }
+
+        fun cancel(): HttpCallHandle? = synchronized(this) {
+            if (cancelled || completed) return null
+            cancelled = true
+            val current = handle
+            handle = null
+            current
+        }
+    }
+
     private val backendLock = Any()
     @Volatile
     private var backendInstance: HttpBackend? = null
-    private val active = ConcurrentHashMap<Long, HttpCallHandle>()
+    private val active = ConcurrentHashMap<Long, ActiveEntry>()
 
     constructor(backend: HttpBackend, ownsBackend: Boolean) : this({ backend }, ownsBackend) {
         backendInstance = backend
     }
+
+    internal fun activeCount(): Int = active.size
 
     private fun backend(): HttpBackend {
         val existing = backendInstance
@@ -291,23 +556,45 @@ class HttpTransport(
         priority: Int = HTTP_PRIORITY_NORMAL,
         onDone: (HttpReply) -> Unit,
     ): HttpCallHandle {
-        val handle = backend().execute(method, url, headers, body, maxBytes, priority) { reply ->
-            if (id != 0L) active.remove(id)
-            onDone(reply)
+        val entry = if (id != 0L) {
+            val slot = ActiveEntry()
+            active.put(id, slot)?.cancel()?.cancel()
+            slot
+        } else {
+            null
         }
-        if (id != 0L) {
-            active[id] = handle
+        val handle = try {
+            backend().execute(method, url, headers, body, maxBytes, priority) { reply ->
+                if (entry != null) {
+                    val deliver = entry.complete()
+                    active.remove(id, entry)
+                    if (!deliver) return@execute
+                }
+                onDone(reply)
+            }
+        } catch (t: Throwable) {
+            if (entry != null) {
+                entry.complete()
+                active.remove(id, entry)
+            }
+            throw t
+        }
+        if (entry != null && !entry.install(handle)) {
+            active.remove(id, entry)
         }
         return handle
     }
 
     fun cancel(id: Long) {
-        active.remove(id)?.cancel()
+        active.remove(id)?.cancel()?.cancel()
     }
 
     fun shutdown() {
-        for (h in active.values) h.cancel()
-        active.clear()
+        val entries = active.entries.toList()
+        for ((id, entry) in entries) {
+            active.remove(id, entry)
+            entry.cancel()?.cancel()
+        }
         if (ownsBackend) {
             backendInstance?.shutdown()
         }

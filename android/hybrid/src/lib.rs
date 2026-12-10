@@ -194,6 +194,14 @@ const MASK_TEXT_STR: u8 = 1 << 6;
 const MASK_META_STR: u8 = 1 << 7;
 const MASK_ALL: u8 = 0xFF;
 
+/// Maximum scene depth traversed when tracking ancestors on the Android wire encoder,
+/// matching the Contract parser's 256-level nesting bound (`contract/syntax/src/parser.rs`).
+const MAX_SCENE_DEPTH: usize = 256;
+
+/// Wire flag bit (`1 << 25`) carrying `Snapshot::navigation_covered(id)` so the Android
+/// renderer hides covered route entries without hiding visible authored `inert=true` subtrees.
+pub const FLAG_COVERED: u32 = 1 << 25;
+
 type ActiveEngine = core_engine::CoreEngine;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
@@ -794,10 +802,13 @@ impl Session {
             }
         }
 
-        // Track inert entry roots whose covered state flipped so hidden routes never paint through.
+        // Track entry roots whose covered or inert state flipped so hidden routes and authored
+        // inert changes update cleanly.
         let mut now_inert = BTreeSet::new();
         for (entry, _) in self.snapshot.entries() {
-            if entry.node != 0 && self.snapshot.inert(entry.node) {
+            if entry.node != 0
+                && (self.snapshot.inert(entry.node) || self.snapshot.navigation_covered(entry.node))
+            {
                 now_inert.insert(entry.node);
             }
         }
@@ -828,7 +839,7 @@ impl Session {
             if removed.is_empty() {
                 for n in &rev.nodes {
                     let mut cur = n.node;
-                    for _ in 0..64 {
+                    for _ in 0..MAX_SCENE_DEPTH {
                         if let Some(item) = snapshot.item(cur) {
                             if item.node.flags & flag::SCROLLS != 0 {
                                 touched_scrolls.insert(cur);
@@ -1106,7 +1117,12 @@ impl Session {
                     | (u32::from(ax & state::CHECKED != 0) << 21)
                     | (u32::from(ax & state::PRESSED != 0) << 22)
                     | (u32::from(ax & state::EXPANDED != 0) << 23)
-                    | (u32::from(ax & state::HIDDEN != 0) << 24);
+                    | (u32::from(ax & state::HIDDEN != 0) << 24)
+                    | if self.snapshot.navigation_covered(id) {
+                        FLAG_COVERED
+                    } else {
+                        0
+                    };
                 let wire_kind = if n.kind == Kind::Video as u32 {
                     KIND_VIDEO
                 } else {

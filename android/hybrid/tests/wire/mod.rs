@@ -20,6 +20,7 @@ pub const PRESSABLE: u32 = 1 << 0;
 pub const EDITABLE: u32 = 1 << 1;
 pub const SCROLLS: u32 = 1 << 3;
 pub const DISABLED: u32 = 1 << 4;
+pub const COVERED: u32 = exact_android::FLAG_COVERED;
 
 /// One node as the Android view holds it.
 #[derive(Clone, Debug, Default)]
@@ -256,6 +257,23 @@ impl Mirror {
     /// accessibility, never reaches `id`: it is behind an inert node or detached.
     pub fn occluded(&self, id: u32) -> bool {
         !self.reachable().contains(&id)
+    }
+
+    /// Every node the view paints from its roots without crossing a covered route entry.
+    pub fn painted(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(&id) else {
+                continue;
+            };
+            if node.flags & COVERED != 0 {
+                continue;
+            }
+            out.push(id);
+            stack.extend(node.children.iter().rev().copied());
+        }
+        out
     }
 
     /// Every node the view reaches from its roots without crossing an inert node.

@@ -2,6 +2,8 @@
 //! `EXVD` delta wire tail, conditional branch arms, dynamic `src`/`paused`/`muted`/`loop`/`object-fit`,
 //! and P9 opt-in build isolation).
 
+mod wire;
+
 #[cfg(all(exact_native, exact_video))]
 mod video_tests {
     use exact_android::video::{decode_video_tail, VIDEO_TAIL_MAGIC};
@@ -298,12 +300,253 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     assert!(canvas_kt.contains("KIND_VIDEO"));
     assert!(canvas_kt.contains("PorterDuff.Mode.CLEAR"));
     assert!(canvas_kt.contains("videoAncestorCheck"));
+    assert!(canvas_kt.contains("videoPreLayerPunch"));
+    assert!(canvas_kt.contains("node.isCovered"));
+    assert!(real.contains("punchVideoDescendants"));
+    assert!(real.contains("MAX_SCENE_DEPTH"));
+    assert!(real.contains("projectVideoGeometry"));
+    assert!(real.contains("planPreparedPlayback"));
+    assert!(real.contains("collectVideoPaintOrder"));
+    assert!(real.contains("VideoPositionStore"));
     assert!(build_sh.contains("--has-video"));
     assert!(build_sh.contains("--cfg exact_video"));
     assert!(build_sh.contains("-0 .mp4"));
     assert!(build_sh.contains("-0 .m4v"));
     assert!(build_sh.contains("ExactVideoHostStub.kt"));
     assert!(build_sh.contains("video/ExactVideoHost.kt"));
+
+    // Line-count guard on edited Kotlin & Rust sources.
+    let scene_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt")).unwrap();
+    let activity_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactActivity.kt"))
+            .unwrap();
+    let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+    for (name, text) in [
+        ("ExactCanvasView.kt", &canvas_kt),
+        ("ExactVideoHost.kt", &real),
+        ("Scene.kt", &scene_kt),
+        ("ExactActivity.kt", &activity_kt),
+        ("lib.rs", &lib_rs),
+    ] {
+        assert!(
+            text.lines().count() <= 1500,
+            "{name} exceeds 1500 lines ({})",
+            text.lines().count()
+        );
+    }
+
+    // JVM regression suite for video & canvas behaviors exists outside app/src/main.
+    assert!(
+        root.join("tests/jvm/VideoCanvasTest.kt").is_file(),
+        "expected JVM regression suite at android/hybrid/tests/jvm/VideoCanvasTest.kt"
+    );
+}
+
+#[test]
+fn authored_inert_stays_painted_while_covered_route_sets_flag_covered() {
+    use exact_android::{FixedMeasure, Session, FLAG_COVERED};
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+    use wire::Mirror;
+
+    const APP: &str = r##"
+routes nav
+  home "/" Home
+    detail "/detail" Detail
+  notfound NotFound
+
+component App
+  view
+    main width="100%" height="100%"
+      outlet
+
+component Home
+  state dummy = 0
+  action noop
+    dummy = dummy + 1
+  view
+    column width="100%" height="100%"
+      column inert=true width=200 testId="inert-col"
+        text "Visible Inert Text" testId="inert-text"
+        button press=noop testId="inert-btn"
+          text "Inert Button"
+      link href="/detail" testId="go-detail"
+        text "Open Detail"
+
+component Detail
+  view
+    column width="100%" height="100%"
+      text "Detail View" testId="detail-text"
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"##;
+
+    let plan = contract::compile(APP)
+        .expect("compile authored-inert + covered-route app")
+        .encode();
+    let viewport = Viewport {
+        width: 390.0,
+        height: 844.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+
+    let mut mirror = Mirror::default();
+    let d1 = session
+        .take_and_acknowledge_delta()
+        .expect("initial delta")
+        .to_vec();
+    mirror.apply(&d1);
+
+    let inert_col = mirror.any_by_test_id("inert-col")[0];
+    let inert_text = mirror.any_by_test_id("inert-text")[0];
+    let inert_btn = mirror.any_by_test_id("inert-btn")[0];
+    let go_detail = mirror.by_test_id("go-detail").expect("go-detail link");
+
+    // 1. Authored inert=true: `inert == true` (interaction/accessibility skipped),
+    //    `FLAG_COVERED == 0` (painted on canvas!), and presses are refused.
+    assert!(
+        mirror.nodes[&inert_col].inert,
+        "authored inert column must be inert"
+    );
+    assert!(
+        mirror.nodes[&inert_text].inert,
+        "authored inert child text must inherit inert"
+    );
+    assert!(
+        mirror.nodes[&inert_btn].inert,
+        "authored inert child button must inherit inert"
+    );
+    assert_eq!(
+        mirror.nodes[&inert_col].flags & FLAG_COVERED,
+        0,
+        "authored inert column must NOT set FLAG_COVERED"
+    );
+    assert_eq!(
+        mirror.nodes[&inert_text].flags & FLAG_COVERED,
+        0,
+        "authored inert child text must NOT set FLAG_COVERED"
+    );
+    let painted = mirror.painted();
+    assert!(
+        painted.contains(&inert_text),
+        "authored inert text must remain in painted set"
+    );
+    assert!(
+        !mirror.reachable().contains(&inert_btn),
+        "authored inert button must stay excluded from interactive/a11y reachable set"
+    );
+    assert!(
+        !session.press(
+            mirror.revision,
+            inert_btn,
+            mirror.nodes[&inert_btn].generation,
+            10,
+        ),
+        "press on authored inert button must be refused"
+    );
+
+    // 2. Push `/detail`: Home route becomes covered (`FLAG_COVERED` set AND `inert == true`),
+    //    so Home is neither painted nor interactive, while Detail is both.
+    assert!(session.open_url_at("/detail", 20));
+    let d2 = session
+        .take_and_acknowledge_delta()
+        .expect("delta after pushing detail")
+        .to_vec();
+    mirror.apply(&d2);
+
+    let detail_text = mirror
+        .by_test_id("detail-text")
+        .expect("detail text reachable");
+    assert_eq!(
+        mirror.nodes[&detail_text].flags & FLAG_COVERED,
+        0,
+        "active detail route must not be covered"
+    );
+    assert!(
+        mirror.painted().contains(&detail_text),
+        "active detail route must be painted"
+    );
+    assert!(
+        !mirror.painted().contains(&inert_text),
+        "covered Home route (and its authored-inert descendants) must NOT be painted"
+    );
+    assert!(
+        !mirror.painted().contains(&go_detail),
+        "covered Home link must NOT be painted"
+    );
+
+    // 3. Pop back to Home: FLAG_COVERED clears and authored inert text is painted again.
+    assert!(session.back(30));
+    let d3 = session
+        .take_and_acknowledge_delta()
+        .expect("delta after popping detail")
+        .to_vec();
+    mirror.apply(&d3);
+    assert!(
+        mirror.painted().contains(&inert_text),
+        "after popping detail, authored inert text must paint again"
+    );
+    assert!(
+        mirror.nodes[&inert_text].inert,
+        "after popping detail, authored inert text remains non-interactive"
+    );
+}
+
+#[cfg(all(exact_native, exact_video))]
+#[test]
+fn video_nested_below_depth_64_mounts_and_emits_exvd() {
+    use exact_android::video::{decode_video_tail, VIDEO_TAIL_MAGIC};
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+
+    // Nest a video 68 columns deep (exceeding the legacy 64-level cap, within core's 128-level layout depth).
+    let mut src = String::from("component App\n  view\n");
+    for d in 0..68 {
+        let indent = "  ".repeat(d + 2);
+        src.push_str(&format!("{indent}column width=250 height=150\n"));
+    }
+    let leaf_indent = "  ".repeat(70);
+    src.push_str(&format!(
+        "{leaf_indent}video \"assets/videos/deep.mp4\" muted=true loop=true width=120 height=60 testId=\"deep-video\"\n"
+    ));
+
+    let plan = contract::compile(&src)
+        .expect("compile deep video")
+        .encode();
+    let mut session = Session::boot(
+        &plan,
+        1,
+        Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let delta = session.take_and_acknowledge_delta().expect("initial delta");
+    let magic = VIDEO_TAIL_MAGIC.to_le_bytes();
+    let pos = delta
+        .windows(4)
+        .rposition(|w| w == magic)
+        .expect("EXVD tail");
+    let tail = decode_video_tail(&delta[pos..]).expect("decoded EXVD tail");
+    assert_eq!(tail.upserts.len(), 1);
+    let vid = tail.upserts[0].node;
+    let mut depth = 0usize;
+    let mut cur = session.snapshot().parent(vid);
+    while let Some(p) = cur {
+        depth += 1;
+        cur = session.snapshot().parent(p);
+    }
+    assert!(depth >= 68, "expected video depth >= 68, got {depth}");
 }
 
 #[cfg(all(not(exact_core_product), not(exact_video)))]

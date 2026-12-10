@@ -310,6 +310,7 @@ class ExactCanvasView(
     var isDarkMode: Boolean = false
     var passThroughUnclaimedTouches: Boolean = false
     var videoAncestorCheck: ((Int) -> Boolean)? = null
+    var videoPreLayerPunch: ((Canvas, SceneNode, Float, Float, Float, Float, Int, (Int) -> GestureController.TransformState?, (Canvas, SceneNode, Float, Float) -> Unit) -> Unit)? = null
     private var clearVideoPaint: Paint? = null
     private fun videoClearPaint(): Paint = clearVideoPaint ?: Paint(Paint.ANTI_ALIAS_FLAG).apply {
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
@@ -384,7 +385,7 @@ class ExactCanvasView(
         if (parentHasRadius || node.isScrollable || node.children.isEmpty()) return false
         for (cid in node.children) {
             val child = scene.nodes[cid] ?: continue
-            if (child.inert || child.opacity < 0.999f) continue
+            if (child.isCovered || child.opacity < 0.999f) continue
             if ((child.bgColor ushr 24) != 0xFF) continue
             if (child.radiusTL > 0f || child.radiusTR > 0f || child.radiusBR > 0f || child.radiusBL > 0f) {
                 continue
@@ -410,7 +411,7 @@ class ExactCanvasView(
         clipTopDp: Float = Float.NEGATIVE_INFINITY,
         clipBottomDp: Float = Float.POSITIVE_INFINITY,
     ) {
-        if (node.inert || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || isInvisibleLeaf(node)) return
+        if (node.isCovered || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || isInvisibleLeaf(node)) return
         val gt = gestures.transformFor(node.id)
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
@@ -421,6 +422,7 @@ class ExactCanvasView(
         val hPx = effHeightDp * density
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty()) return
         val colClipWPx = if (colEntry != null) colEntry.colW * density else 0f
+        val hasVideoDescendant = videoAncestorCheck?.invoke(node.id) == true
 
         val shouldCache = canCache &&
             canvas.isHardwareAccelerated &&
@@ -428,7 +430,7 @@ class ExactCanvasView(
             !scene.scrollAncestors.contains(node.id) &&
             !scene.gestureAncestors.contains(node.id) &&
             node.kind != KIND_VIDEO &&
-            videoAncestorCheck?.invoke(node.id) != true &&
+            !hasVideoDescendant &&
             node.children.isNotEmpty() &&
             wPx >= 1f &&
             hPx >= 1f &&
@@ -480,14 +482,30 @@ class ExactCanvasView(
             canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
             if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, wPx * 0.5f, hPx * 0.5f)
             if (gt.scale != 1f) canvas.scale(gt.scale, gt.scale, wPx * 0.5f, hPx * 0.5f)
-            if (gt.opacity < 0.999f) {
+            if (colClipWPx > 0f) {
+                canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
+            }
+            if (gt.opacity < 0.999f && node.kind != KIND_VIDEO) {
+                if (hasVideoDescendant) {
+                    videoPreLayerPunch?.invoke(
+                        canvas,
+                        node,
+                        wPx,
+                        hPx,
+                        density,
+                        height.toFloat(),
+                        gestures.hiddenReorderRowId,
+                        gestures::transformFor,
+                        ::punchVideoShape,
+                    )
+                }
                 canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (gt.opacity * 255f).roundToInt().coerceIn(0, 255))
             }
         } else {
             canvas.translate(xPx, yPx)
-        }
-        if (colClipWPx > 0f) {
-            canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
+            if (colClipWPx > 0f) {
+                canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
+            }
         }
         drawNodeBody(
             canvas,
@@ -500,8 +518,26 @@ class ExactCanvasView(
             clipRightDp = clipRightDp,
             clipTopDp = clipTopDp,
             clipBottomDp = clipBottomDp,
+            hasVideoDescendant = hasVideoDescendant,
         )
         canvas.restoreToCount(save)
+    }
+
+    private fun punchVideoShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
+        if (wPx <= 0f || hPx <= 0f) return
+        val clear = videoClearPaint()
+        val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
+        if (hasRadius) {
+            if (uniformRadius(node)) {
+                val r = node.radiusTL * density
+                canvas.drawRoundRect(0f, 0f, wPx, hPx, r, r, clear)
+            } else {
+                fillRoundPath(node, wPx, hPx)
+                canvas.drawPath(tmpPath, clear)
+            }
+        } else {
+            canvas.drawRect(0f, 0f, wPx, hPx, clear)
+        }
     }
 
     private fun drawNodeBody(
@@ -515,10 +551,26 @@ class ExactCanvasView(
         clipRightDp: Float = Float.POSITIVE_INFINITY,
         clipTopDp: Float = Float.NEGATIVE_INFINITY,
         clipBottomDp: Float = Float.POSITIVE_INFINITY,
+        hasVideoDescendant: Boolean = videoAncestorCheck?.invoke(node.id) == true,
     ) {
         // Avoid isolating KIND_VIDEO inside saveLayerAlpha; TextureView applies effective opacity
-        // directly so PorterDuff.Mode.CLEAR always punches through to ExactCanvasView's root layer.
+        // directly. When an ancestor opens saveLayerAlpha around a video descendant, punch the
+        // video hole on the enclosing canvas first so restoring the alpha layer does not leave
+        // opaque root pixels hiding the TextureView underneath.
         val alphaSave = if (node.opacity < 0.999f && node.kind != KIND_VIDEO) {
+            if (hasVideoDescendant) {
+                videoPreLayerPunch?.invoke(
+                    canvas,
+                    node,
+                    wPx,
+                    hPx,
+                    density,
+                    height.toFloat(),
+                    gestures.hiddenReorderRowId,
+                    gestures::transformFor,
+                    ::punchVideoShape,
+                )
+            }
             canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (node.opacity * 255f).roundToInt().coerceIn(0, 255))
         } else {
             -1
@@ -526,18 +578,7 @@ class ExactCanvasView(
 
         val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
         if (node.kind == KIND_VIDEO && wPx > 0f && hPx > 0f) {
-            val clear = videoClearPaint()
-            if (hasRadius) {
-                if (uniformRadius(node)) {
-                    val r = node.radiusTL * density
-                    canvas.drawRoundRect(0f, 0f, wPx, hPx, r, r, clear)
-                } else {
-                    fillRoundPath(node, wPx, hPx)
-                    canvas.drawPath(tmpPath, clear)
-                }
-            } else {
-                canvas.drawRect(0f, 0f, wPx, hPx, clear)
-            }
+            punchVideoShape(canvas, node, wPx, hPx)
         } else if (node.bgColor != 0 && wPx > 0f && hPx > 0f && !isOccludedByOpaqueChild(node, hasRadius)) {
             if (hasRadius) {
                 fillPaint.color = node.bgColor
@@ -591,7 +632,7 @@ class ExactCanvasView(
             val visBottom = scrollY + node.height + 64f
             for (cid in node.children) {
                 val child = scene.nodes[cid] ?: continue
-                if (child.inert) continue
+                if (child.isCovered) continue
                 val cgt = gestures.transformFor(child.id)
                 val cdx = cgt?.tx ?: 0f
                 val cdy = cgt?.ty ?: 0f

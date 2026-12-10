@@ -1412,6 +1412,7 @@ grow = [
   [286, "Pump Deadlines::live_clock / armed_deadline / post_deadline in android/hybrid with P9-gated DeadlineWake/DeadlineWakeStub, pause/resume generation fencing, and non-starving live-clock wake tests."],
   [189, "Add opt-in android/hybrid <video> EXVD delta tail, fail-closed unlinked guard, KIND_VIDEO punch-hole, TextureView + MediaPlayer ExactVideoHost/ExactVideoHostStub, and hostless tests (LLP 1042)."],
   [113, "Add Android translucent fill and subtle hairline border fallback for Table::Material rows (android/hybrid/src/material.rs) and dynamic Liquid Glass integration tests (LLP 1053.000, LLP 1069.011)."],
+  [9, "Emit FLAG_COVERED separately from authored inertness and raise scene traversal depth to 256 in android/hybrid/src/lib.rs."],
 ]
 
 [[piece]]

@@ -36,6 +36,11 @@ const val FLAG_AX_CHECKED = 1 shl 21
 const val FLAG_AX_PRESSED = 1 shl 22
 const val FLAG_AX_EXPANDED = 1 shl 23
 const val FLAG_AX_HIDDEN = 1 shl 24
+const val FLAG_COVERED = 1 shl 25
+
+// Maximum scene depth supported across Android traversals and ancestor walks,
+// matching the Contract parser's 256-level nesting ceiling.
+const val MAX_SCENE_DEPTH = 256
 
 // Canonical `exact_scene::Role` wire ordinals (`scene/tables/scene.json`).
 const val ROLE_NONE = 0
@@ -198,6 +203,7 @@ class SceneNode(var id: Int) {
     val isAxPressed: Boolean get() = (flags and FLAG_AX_PRESSED) != 0
     val isAxExpanded: Boolean get() = (flags and FLAG_AX_EXPANDED) != 0
     val isAxHidden: Boolean get() = (flags and FLAG_AX_HIDDEN) != 0
+    val isCovered: Boolean get() = (flags and FLAG_COVERED) != 0
     val maxScrollX: Float get() = (contentWidth - width).coerceAtLeast(0f)
     val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
     val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
@@ -623,7 +629,7 @@ class SceneState {
             for (sid in scrollableIds) {
                 var cur = nodes[sid]?.parentId ?: 0
                 var steps = 0
-                while (cur != 0 && steps < 64) {
+                while (cur != 0 && steps < MAX_SCENE_DEPTH) {
                     if (!scrollAncestors.add(cur)) break
                     cur = nodes[cur]?.parentId ?: 0
                     steps++
@@ -807,7 +813,7 @@ class SceneState {
         fun markAncestors(startId: Int) {
             var cur = nodes[startId]?.parentId ?: 0
             var steps = 0
-            while (cur != 0 && steps < 64) {
+            while (cur != 0 && steps < MAX_SCENE_DEPTH) {
                 if (!gestureAncestors.add(cur)) break
                 cur = nodes[cur]?.parentId ?: 0
                 steps++
@@ -841,7 +847,7 @@ class SceneState {
     fun markEnclosingRowDirty(startId: Int) {
         var cur = nodes[startId] ?: return
         var steps = 0
-        while (steps < 64) {
+        while (steps < MAX_SCENE_DEPTH) {
             cur.renderDirty = true
             val pid = cur.parentId
             if (pid == 0) break
@@ -882,10 +888,10 @@ class SceneState {
         transformFor: (Int) -> GestureController.TransformState? = { null },
         viewHeightDp: Float = 0f,
     ): Boolean {
-        val chain = IntArray(64)
+        val chain = IntArray(MAX_SCENE_DEPTH)
         var depth = 0
         var at = id
-        while (at != 0 && depth < 64) {
+        while (at != 0 && depth < MAX_SCENE_DEPTH) {
             chain[depth++] = at
             at = nodes[at]?.parentId ?: return false
         }
@@ -969,7 +975,7 @@ class SceneState {
         val gt = transformFor(id)
         val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
         val effH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else n.height
-        if (n.inert || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
+        if (n.isCovered || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
         val column = columnOf(id)
         val nodeMatrix = Matrix(parentMatrix)
         nodeMatrix.preTranslate(n.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f), n.y + (gt?.ty ?: 0f))
