@@ -345,6 +345,7 @@ fn delivery_handle_serves_background_threads_and_reports_closed_after_destroy() 
             linked_capabilities: Default::default(),
             min_schema_version: 1,
             embedded_bundle_id: "android-v1".into(),
+            plan_format_contract: None,
         },
         embedded_schema: schema,
         embedded_assets: [(

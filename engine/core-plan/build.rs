@@ -109,7 +109,7 @@ fn main() {
     let schema = "../../plan/tables/format.json";
     println!("cargo:rerun-if-changed={schema}");
     let format: Value = serde_json::from_slice(&fs::read(schema).unwrap()).unwrap();
-    assert_eq!(format["formatVersion"], 6);
+    assert_eq!(format["formatVersion"], 7);
     let mut out = format!("pub const KERNEL_DIGEST: u64 = {SCHEMA_DIGEST};\n");
     let nodes = NodeType::ALL.map(|v| (v as u16, v.name()));
     names(&mut out, "NODES", nodes);

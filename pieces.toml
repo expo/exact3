@@ -186,6 +186,9 @@ check = "cargo test -p exact-apple-stamp"
 seeded = "cargo test -p exact-apple-stamp seeded_"
 interface = "apple/stamp/src/lib.rs"
 ceiling = 2550
+grow = [
+  [65, "Replace PlanFormatDigests with Format-7 PlanFormatContract (core digest, admitted_tables_mask, optional_table_digests) and per-plan table admission in apple/stamp (LLP 1247 Wave 4)."],
+]
 
 [[piece]]
 path = "apple"
@@ -313,6 +316,7 @@ grow = [
   [38, "Replace exact-textflow dependency in apple/canvas/min_content.rs with exact-text UAX #14 and grapheme boundaries so kernel/ is the sole remaining consumer of exact-textflow."],
   [46, "Add opt-in Apple UITextView multiline textarea host (TextArea.swift, shared TextInputView protocol in Field.swift, and Links.swift selection hooks) per LLP 1245.000 S2."],
   [35, "Thread native_hints and scene_admission into Selected::register in apple/tool/src/build{,/core_product}.rs so core-links.rs emits cfg-independent NativeTables selection for device builds."],
+  [1, "Switch apple/src/links.rs from decode_linked to Format-7 decode_admitted::<BASE_MASK> (LLP 1247 Wave 4)."],
 ]
 
 [[piece]]
@@ -1401,6 +1405,7 @@ grow = [
   [38, "Parse the embedded bootstrap at launch without the wall clock, share the crash marker through a slot the session does not own, and sample the activation clock after verification, per LLP 1172.014."],
   [25, "Take the store's file locks through flock(2) on every Unix host, because std's file locks report Unsupported on Android, per LLP 1172.014."],
   [19, "Bound quarantine-*.json reads with read_bounded and reuse unchanged embedded assets during OTA blob staging (LLP 1245 Wave 1)."],
+  [76, "Add Format-7 PlanFormatContract / PlanTableRequirements fail-closed OTA table-set and optional-table-digest admission in delivery/src/{evolution,lib}.rs (LLP 1247 Wave 4)."],
 ]
 
 [[piece]]

@@ -438,16 +438,10 @@ fn loading_is_a_validation_pass() {
         assert!(Plan::decode(&good[..cut]).is_err(), "cut at {cut}");
     }
 
-    // A partial trailing table is refused.
+    // Trailing bytes after the sparse table rows are refused.
     let mut long = good.clone();
     long.push(0);
-    assert_eq!(
-        Plan::decode(&long),
-        Err(PlanError::Truncated {
-            needed: 4,
-            available: 1
-        })
-    );
+    assert_eq!(Plan::decode(&long), Err(PlanError::TrailingBytes(1)));
 
     // A dangling row reference is named by table, row, and field.
     let mut dangling = plan.clone();
@@ -762,8 +756,9 @@ fn a_huge_announced_count_reserves_little_before_it_is_refused() {
     // (count > remaining), and never reserved 16M entries first.
     let plan = sample();
     let mut bytes = plan.encode();
-    // The strings count sits right after the 60-byte header.
-    bytes[60..64].copy_from_slice(&(1u32 << 24).to_le_bytes());
+    // Format-7 layout for `sample()` (empty app_id, non-zero compiler_identity, no optional headers):
+    // 24 B prefix + 4 B app_id len + 1 B header_mask + 8 B compiler_identity + 1 B pool_mask = 38 B.
+    bytes[38..42].copy_from_slice(&(1u32 << 24).to_le_bytes());
     assert!(matches!(Plan::decode(&bytes), Err(PlanError::BadCount(_))));
 }
 
@@ -1073,34 +1068,17 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// Version 6 adds the header's `surface` (LLP 1101.003 D9), which every host
-/// checks before it boots a plan; declared sources add the `fetches` and
-/// `fetch_parts` tables (LLP 1162.001); the format slot, each strings table's
-/// format data and the format locale a localized roster entry takes last come
-/// with formatting by locale (LLP 1054.000.003 D6). `formatDate` also admits
-/// day keys alongside epoch milliseconds. Every plan-reading host
-/// needs a new binary, including Apple, web, Linux, Windows, Android and
-/// terminal (LLP 1030 D3a). Executable instance expressions add `owner` and
-/// `unsettled` to derives; those hosts must also rebuild for the new rows.
-/// `formatDay` takes `"section"`, which a runner before it
-/// does not print: every host rebuilds for it. `formatTime` takes
-/// `"2-digit"`, `formatDate` `"month-day"` and `formatNumber` a `decimal`
-/// digit count, and a table's format data gains their
-/// fields: every host rebuilds for them.
-/// The app query table requires matching compiler, runner and host readers.
-/// LLP 1212 D2 adds `routes.presentation` (`RoutePresentation`), `routes.detents`,
-/// `Stdlib::Reset`, and optional trailing `route_params`, `redirects`, and
-/// `route_guards` extension tables (omitted when empty; 0 B on unrouted plans);
-/// every plan-reading host rebuilds for the updated format.
-/// LLP 1215.003 D1 adds `EventKind::Detentrelease` (`detentrelease(target, velocity)`)
-/// and `EventKind::Longpress` (`longpress`) for declarative gesture commit actions;
-/// every plan-reading host rebuilds for the updated format.
-/// Compatibility excludes `_` prose keys recursively. All plan-reading hosts
-/// use this digest and accept plans compiled by the matching compiler.
+/// Format-7 (`LLP 1247` D4) replaces Format-6's dense all-tables encoding and
+/// 4-tier digest matrix with a single core ABI digest (`FORMAT_DIGEST`),
+/// `header_mask`-first conditional header + optional `EXT_FEATURES` per-table
+/// negotiation, `pool_mask`, sparse ascending `(table_id:8, row_count:24)`
+/// directory, and fail-closed `Plan::decode_admitted::<ADMITTED>`. Every
+/// plan-reading host (Apple, Android, web, Linux, Windows, terminal) moves
+/// together on the Format-7 cutover.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0xfbb721f953ff9d87,
+        FORMAT_DIGEST, 0x2932ab6ad178ca74,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }
@@ -1197,4 +1175,136 @@ fn each_decoder_takes_only_its_own_surface() {
             }
         );
     }
+}
+
+/// W1 seeded Format-7 admission tests (`LLP 1247` D4):
+/// - An unadmitted optional table (such as `component_def_frames` or `component_defs`)
+///   decoded with `BASE_MASK` fails closed with `PlanError::UnadmittedTable`, never silently skipped.
+/// - Malformed sparse directory entries (unknown table_id, zero rows, out-of-order/duplicate IDs)
+///   and corrupted `EXT_FEATURES` table digests fail closed.
+#[test]
+fn seeded_format7_unadmitted_tables_and_malformed_directory_fail_closed() {
+    use exact_plan::{
+        table_id, ActionsRange, ArmsRange, ComponentDefFramesRow, ComponentDefsId,
+        ComponentDefsRow, DerivesRange, RegionsRow, SlotsRange,
+    };
+
+    let mut framed = sample();
+    let unit = framed.regions[0].subject;
+    let arm_id = exact_plan::ArmsId(framed.arms.len() as u32);
+    let region_id = exact_plan::RegionsId(framed.regions.len() as u32);
+    framed.arms.push(exact_plan::ArmsRow { region: region_id });
+    framed.regions.push(RegionsRow {
+        kind: RegionKind::Each,
+        parent: None,
+        arm: None,
+        order: 0,
+        subject: unit,
+        key: unit,
+        arms: ArmsRange {
+            start: arm_id.0,
+            len: 1,
+        },
+    });
+    let name = exact_plan::StrId(0);
+    framed.component_defs.push(ComponentDefsRow {
+        name,
+        arm: arm_id,
+        props: DerivesRange { start: 0, len: 0 },
+    });
+    framed.component_def_frames.push(ComponentDefFramesRow {
+        def: ComponentDefsId(0),
+        slots: SlotsRange { start: 0, len: 0 },
+        action_props: ActionsRange { start: 0, len: 0 },
+    });
+    framed.validate().unwrap();
+
+    let bytes = framed.encode();
+    // Full mask decodes and round-trips identically.
+    assert_eq!(Plan::decode(&bytes).unwrap(), framed);
+    assert_eq!(
+        Plan::decode_admitted::<
+            { table_id::BASE_MASK | table_id::COMPONENT_MASK | table_id::FRAMES_MASK },
+        >(&bytes)
+        .unwrap(),
+        framed
+    );
+
+    // Seed 1: BASE_MASK refuses component_defs fail-closed.
+    assert_eq!(
+        Plan::decode_admitted::<{ table_id::BASE_MASK }>(&bytes),
+        Err(PlanError::UnadmittedTable {
+            id: table_id::COMPONENT_DEFS,
+            table: "component_defs",
+        })
+    );
+
+    // Seed 2: BASE_MASK | COMPONENT_MASK refuses component_def_frames fail-closed.
+    assert_eq!(
+        Plan::decode_admitted::<{ table_id::BASE_MASK | table_id::COMPONENT_MASK }>(&bytes),
+        Err(PlanError::UnadmittedTable {
+            id: table_id::COMPONENT_DEF_FRAMES,
+            table: "component_def_frames",
+        })
+    );
+
+    // Seed 3: corrupted directory entries (unknown table id, duplicate id, zero row count) fail closed.
+    let base = sample();
+    let base_bytes = base.encode();
+    // Locate `table_count` by walking prefix + header + pools.
+    let mut r = Reader::new(&base_bytes);
+    r.bytes(24).unwrap();
+    let _ = r.str().unwrap();
+    let hm = r.u8().unwrap();
+    assert_eq!(hm, exact_plan::HEADER_COMPILER_IDENTITY);
+    let _ = r.u64().unwrap();
+    let pm = r.u8().unwrap();
+    if pm & 1 != 0 {
+        for _ in 0..r.count().unwrap() {
+            let _ = r.str().unwrap();
+        }
+    }
+    if pm & 2 != 0 {
+        let n = r.count().unwrap();
+        r.bytes(n).unwrap();
+    }
+    if pm & 4 != 0 {
+        let n = r.count().unwrap();
+        r.bytes(n).unwrap();
+    }
+    let dir_at = r.position();
+    let tc = base_bytes[dir_at] as usize;
+    assert!(tc >= 2);
+    let first_entry_at = dir_at + 1;
+    let second_entry_at = first_entry_at + 4;
+
+    // Unknown table_id >= COUNT.
+    let mut bad_tid = base_bytes.clone();
+    bad_tid[first_entry_at + 3] = table_id::COUNT as u8;
+    assert_eq!(
+        Plan::decode(&bad_tid),
+        Err(PlanError::UnadmittedTable {
+            id: table_id::COUNT as u8,
+            table: "unknown",
+        })
+    );
+
+    // Out-of-order / duplicate table_id.
+    let mut dup_tid = base_bytes.clone();
+    dup_tid[second_entry_at + 3] = dup_tid[first_entry_at + 3];
+    assert_eq!(
+        Plan::decode(&dup_tid),
+        Err(PlanError::BadReference {
+            table: "directory",
+            row: dup_tid[first_entry_at + 3] as u32,
+            field: "table_id",
+        })
+    );
+
+    // Zero row_count in sparse directory.
+    let mut zero_rows = base_bytes.clone();
+    zero_rows[first_entry_at] = 0;
+    zero_rows[first_entry_at + 1] = 0;
+    zero_rows[first_entry_at + 2] = 0;
+    assert_eq!(Plan::decode(&zero_rows), Err(PlanError::BadCount(0)));
 }

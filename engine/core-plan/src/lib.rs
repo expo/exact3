@@ -1,4 +1,4 @@
-//! Static admission and hostless boot of a validated format-6 plan.
+//! Static admission and hostless boot of a validated format-7 plan.
 //! A use is one row, one instruction per referring row, or one active feature.
 //! Pools count strings or bytes. A positive mapping can have a separate value
 //! or ownership restriction, so a partially supported binding is never lost.
@@ -132,14 +132,17 @@ pub fn needs_property_words(p: &Plan) -> bool {
 }
 
 impl Links {
-    /// The Format-6 component-extension wire decoder for this product (`LLP 1243.002` D2).
-    /// Linked whenever `DECODE_COMPONENTS` is set on `property_mask` (typed routes OR
+    /// The Format-7 admitted-table mask for this product (`LLP 1247` D4).
+    /// Admits `BASE_MASK` on plain products and adds `COMPONENT_MASK | FRAMES_MASK`
+    /// whenever `DECODE_COMPONENTS` is set on `property_mask` (typed routes OR
     /// compiled components), independently of `COMPONENTS` execution linking.
-    pub const fn component_decoder(&self) -> Option<exact_plan::ComponentPlanLink> {
+    pub const fn admitted_tables_mask(&self) -> u128 {
         if self.property_mask & DECODE_COMPONENTS != 0 {
-            Some(exact_plan::ComponentPlanLink::LINKED)
+            exact_plan::table_id::BASE_MASK
+                | exact_plan::table_id::COMPONENT_MASK
+                | exact_plan::table_id::FRAMES_MASK
         } else {
-            None
+            exact_plan::table_id::BASE_MASK
         }
     }
 
@@ -333,7 +336,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         links.clips,
     );
     p.validate()
-        .map_err(|e| format!("invalid format-6 plan: {e}"))?;
+        .map_err(|e| format!("invalid format-7 plan: {e}"))?;
     if p.kernel_schema_digest != catalog::KERNEL_DIGEST {
         return Err("kernel schema digest differs; recompile the plan".into());
     }

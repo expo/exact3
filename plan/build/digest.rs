@@ -1,4 +1,4 @@
-//! Compatibility depends on declarations, excluding prose at every depth.
+//! Compatibility depends on declarations, excluding prose at every depth (`LLP 1247` D4).
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -16,6 +16,8 @@ fn strip_prose(value: &mut Value) {
     }
 }
 
+/// Full schema digest over all declared entries (excluding `_`-prefixed prose).
+#[allow(dead_code)]
 pub fn digest(mut value: Value) -> u64 {
     strip_prose(&mut value);
     let canonical = serde_json::to_vec(&value).expect("format declarations serialize");
@@ -26,32 +28,31 @@ pub fn digest(mut value: Value) -> u64 {
     u64::from_le_bytes(out[..8].try_into().unwrap())
 }
 
-pub fn base_digest(mut value: Value) -> u64 {
-    value["tables"]
-        .as_array_mut()
-        .expect("format declares tables")
-        .retain(|table| table["format_extension"] != true);
-    digest(value)
+/// Single Format-7 core ABI digest (`LLP 1247` D4): hashes format version, header,
+/// enums, opcodes, stdlib, and strictly core tables (`format_extension != true`) so
+/// additive optional tables negotiate independently via `EXT_FEATURES`.
+#[allow(dead_code)]
+pub fn core_abi_digest(mut value: Value) -> u64 {
+    strip_prose(&mut value);
+    if let Some(tables) = value["tables"].as_array_mut() {
+        tables.retain(|table| table["format_extension"] != true);
+    }
+    let canonical = serde_json::to_vec(&value).expect("core ABI declarations serialize");
+    let mut h = Sha256::new();
+    h.update(b"EXACT.PLAN.FORMAT.CORE_ABI.SHA256.V1\0");
+    h.update(canonical);
+    let out = h.finalize();
+    u64::from_le_bytes(out[..8].try_into().unwrap())
 }
 
-pub fn extended_digest(mut value: Value) -> u64 {
-    value["tables"]
-        .as_array_mut()
-        .expect("format declares tables")
-        .retain(|table| {
-            table["component_extension"] != true && table["component_frames_extension"] != true
-        });
-    digest(value)
-}
-
-pub fn components_digest(mut value: Value) -> u64 {
-    value["tables"]
-        .as_array_mut()
-        .expect("format declares tables")
-        .retain(|table| table["component_frames_extension"] != true);
-    digest(value)
-}
-
-pub fn frames_digest(value: Value) -> u64 {
-    digest(value)
+/// Per-table schema digest for optional-table negotiation in `EXT_FEATURES` (`LLP 1247` D4).
+#[allow(dead_code)]
+pub fn table_digest(mut table_value: Value) -> u64 {
+    strip_prose(&mut table_value);
+    let canonical = serde_json::to_vec(&table_value).expect("table schema serializes");
+    let mut h = Sha256::new();
+    h.update(b"EXACT.PLAN.TABLE.SHA256.V1\0");
+    h.update(canonical);
+    let out = h.finalize();
+    u64::from_le_bytes(out[..8].try_into().unwrap())
 }

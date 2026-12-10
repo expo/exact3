@@ -65,7 +65,7 @@ pub(super) fn engine(
     column: Column,
 ) -> Result<Interim, String> {
     #[cfg(not(exact_core_dynamic))]
-    let plan = exact_plan::Plan::decode_linked(bytes, LINKS.component_decoder())
+    let plan = exact_plan::Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(bytes)
         .map_err(|e| e.to_string())?;
     #[cfg(exact_core_dynamic)]
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;

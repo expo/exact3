@@ -4,9 +4,9 @@
 /// The E18 Rows plan with its rows in a 96 px scroll container, for the offset change;
 /// nothing else in the plan changes. The row loop must occur exactly once.
 pub fn scroll(rows: &str) -> String {
-    let loop_ = "      for item in list key=item.id\n        Counter(item=item)\n";
+    let loop_ = "      for item in list key=item.id:\n        Counter(item=item)\n";
     assert_eq!(rows.matches(loop_).count(), 1, "the row loop is the anchor");
-    let scrolled = "      scroll height=96 testId=\"window\"\n        for item in list key=item.id\n          Counter(item=item)\n";
+    let scrolled = "      scroll height=96 testId=\"window\":\n        for item in list key=item.id:\n          Counter(item=item)\n";
     rows.replace(loop_, scrolled)
 }
 
@@ -20,12 +20,12 @@ pub fn list(rows: &str, windowed: bool) -> String {
     };
     let edits = [
         (
-            "      for item in list key=item.id\n        Counter(item=item)\n".to_string(),
-            format!("      list listStyle=\"none\"{window} height=96 testId=\"window\"\n        for item in list key=item.id\n          Counter(item=item)\n"),
+            "      for item in list key=item.id:\n        Counter(item=item)\n".to_string(),
+            format!("      list listStyle=\"none\"{window} height=96 testId=\"window\":\n        for item in list key=item.id:\n          Counter(item=item)\n"),
         ),
         (
-            "    button press=increment testId=`row-${item.id}`\n".to_string(),
-            "    button press=increment height=24 testId=`row-${item.id}`\n".to_string(),
+            "    button press=increment testId=`row-${item.id}`:\n".to_string(),
+            "    button press=increment height=24 testId=`row-${item.id}`:\n".to_string(),
         ),
     ];
     let mut src = rows.to_string();
@@ -41,9 +41,9 @@ pub fn list(rows: &str, windowed: bool) -> String {
 /// The key must occur exactly once.
 #[allow(dead_code)] // The build script shares this file and compiles no such plan.
 pub fn repeated(list: &str) -> String {
-    let key = "for item in list key=item.id\n";
+    let key = "for item in list key=item.id:\n";
     assert_eq!(list.matches(key).count(), 1, "the key is the anchor");
-    list.replace(key, "for item in list key=max(item.id, 2)\n")
+    list.replace(key, "for item in list key=max(item.id, 2):\n")
 }
 
 /// A list plan of [`list`] whose rows carry an optional number the replies leave out, and
@@ -54,14 +54,14 @@ pub fn repeated(list: &str) -> String {
 pub fn signed_nan(list: &str) -> String {
     let edits = [
         (
-            "  title: string\nsource rows()",
-            "  title: string\n  n: option<number>\nsource rows()",
+            "  title: string,\n}\nsource rows()",
+            "  title: string,\n  n: option<number>,\n}\nsource rows()",
         ),
         (
-            "for item in list key=item.id\n",
-            "for item in list.concat([Row(id=-1, title=\"last\", n=some(-max(z % z, 0)))]) key=item.id\n",
+            "for item in list key=item.id:\n",
+            "for item in list.concat([Row(id=-1, title=\"last\", n=some(-max(z % z, 0)))]) key=item.id:\n",
         ),
-        ("  action refresh\n", "  state z = 0\n  action refresh\n"),
+        ("  action refresh:\n", "  state z = 0\n  action refresh:\n"),
     ];
     let mut src = list.to_string();
     for (from, to) in edits {
@@ -76,13 +76,13 @@ pub fn signed_nan(list: &str) -> String {
 /// view must be its one text.
 #[allow(dead_code)] // The library shares this file and reads only the plan the build compiles.
 pub fn press(hello: &str) -> String {
-    let (component, text) = ("component Hello\n", "    text \"Hello world\"\n");
+    let (component, text) = ("component Hello:\n", "    text \"Hello world\"\n");
     assert!(
         hello.contains(component) && hello.contains(text),
         "Hello's anchors"
     );
-    let state = "  state presses = 0\n  action count\n    presses = presses + 1\n";
-    let button = "    button press=count testId=\"press\"\n      text \"Hello world\"\n";
+    let state = "  state presses = 0\n  action count:\n    presses = presses + 1\n";
+    let button = "    button press=count testId=\"press\":\n      text \"Hello world\"\n";
     hello
         .replacen(component, &format!("{component}{state}"), 1)
         .replacen(text, button, 1)
@@ -93,11 +93,11 @@ pub fn press(hello: &str) -> String {
 /// occur exactly once.
 pub fn parent(rows: &str) -> String {
     let edits = [
-        ("  action refresh\n", "  state title = \"rows\"\n  action relabel\n    title = `${title}!`\n  action refresh\n"),
-        ("    column\n", "    column aria-label=title\n"),
+        ("  action refresh:\n", "  state title = \"rows\"\n  action relabel:\n    title = `${title}!`\n  action refresh:\n"),
+        ("    column:\n", "    column aria-label=title:\n"),
         (
-            "      button press=refresh testId=\"refresh\"\n",
-            "      button press=relabel testId=\"relabel\"\n        text \"Relabel\"\n      button press=refresh testId=\"refresh\"\n",
+            "      button press=refresh testId=\"refresh\":\n",
+            "      button press=relabel testId=\"relabel\":\n        text \"Relabel\"\n      button press=refresh testId=\"refresh\":\n",
         ),
     ];
     let mut src = rows.to_string();
@@ -115,12 +115,12 @@ pub fn parent(rows: &str) -> String {
 pub fn keyed(rows: &str) -> String {
     let edits = [
         (
-            "shape Row\n  id",
-            "routes nav\n  home \"/\"\nshape Row\n  id",
+            "type Row = {\n  id",
+            "routes nav:\n  home \"/\"\ntype Row = {\n  id",
         ),
         (
-            "    button press=increment testId=`row-${item.id}`\n",
-            "    button press=increment navigationKey=`${item.id}` testId=`row-${item.id}`\n",
+            "    button press=increment testId=`row-${item.id}`:\n",
+            "    button press=increment navigationKey=`${item.id}` testId=`row-${item.id}`:\n",
         ),
     ];
     let mut src = rows.to_string();

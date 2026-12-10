@@ -398,9 +398,10 @@ pub const WINDOWS: u32 = 1 << 16;
 pub const IMAGES: u32 = 1 << 17;
 /// A product whose plan declares interval timers.
 pub const TIMERS: u32 = 1 << 18;
-/// A product whose plan decodes `COMPONENTS_FORMAT_DIGEST` (typed route tables or
-/// `component_defs`). Decoupled from [`COMPONENTS`] so typed-route plans with zero
-/// component defs decode cleanly without linking component execution (`LLP 1243.002` D2).
+/// A product whose plan decodes Format-7 optional component/typed-route tables
+/// (`COMPONENT_MASK | FRAMES_MASK`). Decoupled from [`COMPONENTS`] so typed-route
+/// plans with zero component defs decode cleanly without linking component execution
+/// (`LLP 1243.002` D2, `LLP 1247` D4).
 pub const DECODE_COMPONENTS: u32 = 1 << 19;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;

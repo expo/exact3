@@ -1,6 +1,6 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -320,7 +320,7 @@
+@@ -325,7 +325,7 @@
      /// or for a device clock behind its `issued_at`: the embedded release runs offline, and
      /// an online read rotates past an expired root (LLP 1172.014 E5; LLP 1193 D1).
      pub fn parse_for_launch(bytes: &[u8]) -> Result<(Self, exact_trust::RootMetadata)> {

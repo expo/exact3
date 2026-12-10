@@ -14,8 +14,8 @@
 //!   validation pass, never trusted indexing** (0485 §3.4): every index, range,
 //!   and code reference is checked before a decoded plan is returned;
 //! - the expression VM's [`Opcode`] set and the [`Stdlib`] roster;
-//! - [`FORMAT_DIGEST`] or [`EXTENDED_FORMAT_DIGEST`], which each encoded plan carries and each reader
-//!   compares.
+//! - [`FORMAT_DIGEST`], which each encoded Format-7 plan carries and each reader
+//!   compares alongside optional per-table digests in `EXT_FEATURES`.
 //!
 //! The digest hashes compact, key-sorted JSON after removing every key that
 //! begins with `_`, at every depth. Prose does not define compatibility;
@@ -236,6 +236,17 @@ pub enum PlanError {
     },
     UnsupportedVersion(u32),
     FormatDigestMismatch {
+        expected: u64,
+        actual: u64,
+    },
+    /// A Format-7 plan carries a table outside the decoder's `ADMITTED` mask (`LLP 1247` D4).
+    UnadmittedTable {
+        id: u8,
+        table: &'static str,
+    },
+    /// A Format-7 `EXT_FEATURES` optional table digest differs from this decoder's schema (`LLP 1247` D4).
+    TableDigestMismatch {
+        table: &'static str,
         expected: u64,
         actual: u64,
     },

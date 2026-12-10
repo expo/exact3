@@ -1,6 +1,6 @@
 {
-  "formatVersion": 6,
-  "_header": "Extra header fields after the four fixed integers (magic, version, format digest, kernel schema, compiler identity), in declaration order. `string` is length-prefixed UTF-8. `app_id` is the app identity, reverse-DNS (LLP 1023 D5): bake writes it from DataSource::app_id(); empty is unnamed (a fixture or a stand-in) and unnamed matches anything at boot. LLP 1038 D2: router names the root slot filled before initializers.",
+  "formatVersion": 7,
+  "_header": "Extra header fields after the fixed 24-byte Format-7 prefix (magic, version, format digest, kernel schema) and unconditional `app_id`, encoded conditionally by `header_mask` in declaration order (with `compiler_identity` as bit 7). `string` is length-prefixed UTF-8. `app_id` is the app identity, reverse-DNS (LLP 1023 D5): bake writes it from DataSource::app_id(); empty is unnamed (a fixture or a stand-in) and unnamed matches anything at boot. LLP 1038 D2: router names the root slot filled before initializers.",
   "header": [
     {
       "name": "app_id",

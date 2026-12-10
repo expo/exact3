@@ -260,7 +260,7 @@ fn an_outgoing_window_is_spent_before_its_replacement_charges() {
   action fill(id: string)
     name = id
   action swap
-    other = not other
+    other = !other
   view
     column position="relative"
       for group in [1] key=group
@@ -305,7 +305,7 @@ fn an_outgoing_window_is_spent_before_its_replacement_charges() {
             {PORT} testId="one"
               for i in range(2) key=i
                 view height=24 testId=`${{big}}${{i}}`
-          if group == 2 and open
+          if group == 2 && open
             {PORT} testId="two"
               for i in range(2) key=i
                 view height=24 testId=`${{name}}${{i}}`
@@ -351,7 +351,7 @@ fn a_window_a_nested_update_closes_is_spent_before_another_grows() {
           column position="relative"
             for inner in [1] key=inner
               column position="relative"
-                if group == 2 and open
+                if group == 2 && open
                   {PORT} testId="two"
                     for i in range(2) key=i
                       view height=24 testId=`${{name}}${{i}}`
@@ -387,10 +387,10 @@ fn a_changed_group_order_refuses_at_the_first_window_in_the_new_order() {
       for group in groups key=group
         column position="relative"
           {PORT} testId=`port-${{group}}`
-            for i in range(32) key=(i / ((group == 1 and broken) ? 0 : 1))
+            for i in range(32) key=(i / ((group == 1 && broken) ? 0 : 1))
               view height=24
           column position="relative"
-            for j in [1] key=(j / ((group == 2 and broken) ? 0 : 1))
+            for j in [1] key=(j / ((group == 2 && broken) ? 0 : 1))
               view height=24
 "#
         ),
@@ -417,10 +417,10 @@ fn a_changed_group_order_refuses_at_the_first_window_in_the_new_order() {
       for group in groups key=group
         column position="relative"
           {PORT} testId=`a-${{group}}`
-            for i in range(32) key=(i / ((group == 2 and broken) ? 0 : 1))
+            for i in range(32) key=(i / ((group == 2 && broken) ? 0 : 1))
               view height=24
           {PORT} testId=`b-${{group}}`
-            for i in range(32) key=(i / ((group == 1 and broken) ? 0 : 1))
+            for i in range(32) key=(i / ((group == 1 && broken) ? 0 : 1))
               view height=24
 "#
         ),

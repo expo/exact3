@@ -301,7 +301,7 @@ fn an_action_removing_a_window_panel_opens_its_siblings_waiting_panel() {
             "  action pick",
             "  action hide\n    shown = false\n  action pick",
         )
-        .replacen("if i == 0", "if i == 0 and shown", 1);
+        .replacen("if i == 0", "if i == 0 && shown", 1);
     let p = contract::compile(&source).unwrap();
     let mut s = panel_windows(&p);
     let second = s.target("second").unwrap();
@@ -352,7 +352,7 @@ fn an_action_opens_an_ordinary_sibling_panel() {
             "  action pick",
             "  action hide\n    shown = false\n  action pick",
         )
-        .replacen("if i == 0", "if i == 0 and shown", 1);
+        .replacen("if i == 0", "if i == 0 && shown", 1);
     let p = contract::compile(&source).unwrap();
     let mut s = panel_windows(&p);
     let port = s.target("first").unwrap();
@@ -537,7 +537,7 @@ fn an_enclosing_panel_opens_its_selected_nested_panel_in_the_same_turn() {
     let source = ordinary_sibling_panel()
         .replace("  state selected", "  state shown = true\n  state selected")
         .replace("  action pick", "  action hide\n    shown = false\n  action pick")
-        .replacen("if i == 0", "if i == 0 and shown", 1)
+        .replacen("if i == 0", "if i == 0 && shown", 1)
         .replace(r#"        view navigationKey="none" height=12 testId="body-b""#, r#"
         column height=96 testId="inner-root"
           row role="tablist"
@@ -611,7 +611,7 @@ fn opening_a_panel_by_scroll_publishes_the_same_journal_as_an_action() {
         + &ordinary_sibling_panel()
             .replace("  state selected", "  state shown = true\n  state selected")
             .replace("  action pick", "  action hide\n    shown = false\n  action pick")
-            .replacen("if i == 0", "if i == 0 and shown", 1)
+            .replacen("if i == 0", "if i == 0 && shown", 1)
             .replace(r#"view navigationKey="none" height=12 testId="body-b""#,
                   r#"text top(select(nav, "missing")).url navigationKey="none" height=12 testId="body-b""#);
     let p = contract::compile(&source).unwrap();

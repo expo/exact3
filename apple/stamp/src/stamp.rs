@@ -172,6 +172,10 @@ pub fn stamp_with_signer(
             format!("app requires a per-app native build: {summary}"),
         ));
     }
+    verified
+        .manifest
+        .plan_format_contract
+        .admits_plan(&compiled.plan)?;
     record_step(
         &mut steps,
         &mut on_step,

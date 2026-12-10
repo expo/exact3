@@ -39,7 +39,7 @@ pub(crate) fn boot(
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
     #[cfg(exact_core_product)]
-    let plan = exact_plan::Plan::decode_linked(bytes, LINKS.component_decoder())
+    let plan = exact_plan::Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(bytes)
         .map_err(|e| e.to_string())?;
     #[cfg(not(exact_core_product))]
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;

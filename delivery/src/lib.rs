@@ -14,8 +14,9 @@ use std::io::{self, Read, Write};
 mod evolution;
 mod faults;
 pub use evolution::{
-    check_beta_ota_evolution, check_ga_ota_evolution, CollectionEvolutionEntry, EvolutionManifest,
-    EvolutionRefusal, OtaEvolutionVerdict, RollbackEvent, RollbackReason, SafeModeRefusal,
+    check_beta_ota_evolution, check_ga_ota_evolution, check_plan_format_contract,
+    CollectionEvolutionEntry, EvolutionManifest, EvolutionRefusal, OtaEvolutionVerdict,
+    PlanFormatContract, PlanTableRequirements, RollbackEvent, RollbackReason, SafeModeRefusal,
     VersionRange,
 };
 pub use faults::{
@@ -56,6 +57,8 @@ pub struct BinaryEnvelope {
     pub linked_capabilities: BTreeSet<String>,
     pub min_schema_version: u32,
     pub embedded_bundle_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_format_contract: Option<PlanFormatContract>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -112,6 +115,8 @@ pub struct BundleManifest {
     pub linked_capabilities: BTreeSet<String>,
     pub schema: Schema,
     pub assets: BTreeMap<String, Blob>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_requirements: Option<PlanTableRequirements>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -399,6 +404,7 @@ impl DeliveryBootstrap {
                     .embedded_bundle_id
                     .clone()
                     .unwrap_or_else(|| format!("{}:{}", self.domain, self.channel)),
+                plan_format_contract: None,
             },
             embedded_schema,
             embedded_assets,
@@ -492,6 +498,17 @@ fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Resul
         return Err(Error::Schema(
             "manifest must read its written version within the binary schema floor",
         ));
+    }
+    match (&envelope.plan_format_contract, &manifest.plan_requirements) {
+        (Some(host), Some(req)) => {
+            check_plan_format_contract(host, req).map_err(Error::Envelope)?
+        }
+        (Some(_), None) => {
+            return Err(Error::Envelope(
+                "missing Format-7 plan_requirements for contract-checked binary".into(),
+            ))
+        }
+        (None, _) => {}
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! The generator's compatibility digest ignores prose and tracks declarations.
+//! The Format-7 compatibility digest ignores prose and tracks core ABI and per-table declarations (`LLP 1247` D4).
 
 #[path = "../build/digest.rs"]
 mod format_digest;
@@ -11,7 +11,7 @@ fn table() -> serde_json::Value {
 fn prose_edits_at_every_depth_preserve_the_generated_digest() {
     let mut value = table();
     assert_eq!(
-        format_digest::base_digest(value.clone()),
+        format_digest::core_abi_digest(value.clone()),
         exact_plan::FORMAT_DIGEST
     );
     value["_about"] = serde_json::json!({"rewritten": ["prose"]});
@@ -22,39 +22,46 @@ fn prose_edits_at_every_depth_preserve_the_generated_digest() {
         .unwrap()
         .remove("_comment");
     assert_eq!(
-        format_digest::base_digest(value.clone()),
+        format_digest::core_abi_digest(value.clone()),
         exact_plan::FORMAT_DIGEST
     );
-    assert_eq!(
-        format_digest::extended_digest(value.clone()),
-        exact_plan::EXTENDED_FORMAT_DIGEST
-    );
-    assert_eq!(
-        format_digest::components_digest(value.clone()),
-        exact_plan::COMPONENTS_FORMAT_DIGEST
-    );
-    assert_eq!(
-        format_digest::frames_digest(value),
-        exact_plan::FRAMES_FORMAT_DIGEST
-    );
+    for (i, t) in value["tables"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(
+            format_digest::table_digest(t.clone()),
+            exact_plan::table_id::table_digest(i as u8),
+            "table {i} digest must ignore prose"
+        );
+    }
 }
 
-/// Pin all three legacy Format 6 digests alongside the 4th `FRAMES_FORMAT_DIGEST` tier
-/// (`LLP 1243.002` D1) so adding `component_frames_extension` never breaks existing plans.
 #[test]
-fn all_four_format_6_digest_tiers_are_distinct_and_legacy_digests_stay_pinned() {
-    assert_eq!(exact_plan::FORMAT_DIGEST, 0xfbb721f953ff9d87);
-    assert_ne!(
-        exact_plan::FORMAT_DIGEST,
-        exact_plan::EXTENDED_FORMAT_DIGEST
+fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest() {
+    use exact_plan::table_id;
+    assert_eq!(exact_plan::FORMAT_VERSION, 7);
+    assert_eq!(table_id::BASE_MASK & table_id::COMPONENT_MASK, 0);
+    assert_eq!(table_id::BASE_MASK & table_id::FRAMES_MASK, 0);
+    assert_eq!(table_id::COMPONENT_MASK & table_id::FRAMES_MASK, 0);
+    assert_eq!(
+        table_id::BASE_MASK | table_id::COMPONENT_MASK | table_id::FRAMES_MASK,
+        table_id::ALL_MASK
+    );
+    assert_eq!(table_id::CORE_MASK & table_id::OPTIONAL_MASK, 0);
+    assert_eq!(
+        table_id::CORE_MASK | table_id::OPTIONAL_MASK,
+        table_id::ALL_MASK
+    );
+    // An edit to an optional table's field moves that table's per-table digest
+    // while leaving the Format-7 core ABI digest untouched.
+    let mut value = table();
+    let idx = exact_plan::table_id::LIST_MAXIMA as usize;
+    value["tables"][idx]["fields"][0]["codec"] = serde_json::json!("u16");
+    assert_eq!(
+        format_digest::core_abi_digest(value.clone()),
+        exact_plan::FORMAT_DIGEST
     );
     assert_ne!(
-        exact_plan::EXTENDED_FORMAT_DIGEST,
-        exact_plan::COMPONENTS_FORMAT_DIGEST
-    );
-    assert_ne!(
-        exact_plan::COMPONENTS_FORMAT_DIGEST,
-        exact_plan::FRAMES_FORMAT_DIGEST
+        format_digest::table_digest(value["tables"][idx].clone()),
+        table_id::table_digest(table_id::LIST_MAXIMA)
     );
 }
 
@@ -62,5 +69,8 @@ fn all_four_format_6_digest_tiers_are_distinct_and_legacy_digests_stay_pinned() 
 fn a_row_edit_changes_the_digest() {
     let mut value = table();
     value["tables"][0]["fields"][0]["codec"] = serde_json::json!("u16");
-    assert_ne!(format_digest::base_digest(value), exact_plan::FORMAT_DIGEST);
+    assert_ne!(
+        format_digest::core_abi_digest(value),
+        exact_plan::FORMAT_DIGEST
+    );
 }

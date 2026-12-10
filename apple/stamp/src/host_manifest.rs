@@ -14,20 +14,83 @@ use std::path::{Path, PathBuf};
 pub const HOST_MANIFEST_SCHEMA_VERSION: u32 = 1;
 pub const HOST_MANIFEST_REL_PATH: &str = "apple/manifest.json";
 
+/// Format-7 plan ABI contract declared by a prebuilt host pack (`LLP 1242` D2, `LLP 1247` D4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlanFormatDigests {
-    pub standard: String,
-    pub extended: String,
-    pub components: String,
+pub struct PlanFormatContract {
+    pub format_version: u32,
+    pub core_digest: String,
+    pub admitted_tables_mask: String,
+    pub optional_table_digests: BTreeMap<String, String>,
 }
 
-impl PlanFormatDigests {
+impl PlanFormatContract {
     pub fn current() -> Self {
-        Self {
-            standard: format!("{:016x}", exact_plan::FORMAT_DIGEST),
-            extended: format!("{:016x}", exact_plan::EXTENDED_FORMAT_DIGEST),
-            components: format!("{:016x}", exact_plan::COMPONENTS_FORMAT_DIGEST),
+        Self::for_admitted_mask(exact_plan::table_id::ALL_MASK)
+    }
+
+    pub fn for_admitted_mask(admitted: u128) -> Self {
+        let mut optional_table_digests = BTreeMap::new();
+        let opt = admitted & exact_plan::table_id::OPTIONAL_MASK;
+        for tid in 0..exact_plan::table_id::COUNT {
+            if (opt & (1u128 << tid)) != 0 {
+                optional_table_digests.insert(
+                    exact_plan::table_id::name(tid as u8).to_string(),
+                    format!("{:016x}", exact_plan::table_id::table_digest(tid as u8)),
+                );
+            }
         }
+        Self {
+            format_version: exact_plan::FORMAT_VERSION,
+            core_digest: format!("{:016x}", exact_plan::FORMAT_DIGEST),
+            admitted_tables_mask: format!("{admitted:032x}"),
+            optional_table_digests,
+        }
+    }
+
+    /// Check that this host contract admits every table required by `plan`.
+    pub fn admits_plan(&self, plan: &exact_plan::Plan) -> Result<(), StampError> {
+        let expected_core = format!("{:016x}", exact_plan::FORMAT_DIGEST);
+        check(
+            self.format_version == exact_plan::FORMAT_VERSION && self.core_digest == expected_core,
+            "stamp.abi-mismatch",
+            || {
+                format!(
+                    "plan_format_contract v{} core {} != v{} core {expected_core}",
+                    self.format_version,
+                    self.core_digest,
+                    exact_plan::FORMAT_VERSION
+                )
+            },
+        )?;
+        let admitted = u128::from_str_radix(&self.admitted_tables_mask, 16).map_err(|_| {
+            StampError::new(
+                "stamp.abi-mismatch",
+                format!(
+                    "invalid admitted_tables_mask {:?}",
+                    self.admitted_tables_mask
+                ),
+            )
+        })?;
+        let missing = plan.populated_tables_mask() & !admitted;
+        if missing != 0 {
+            let tid = missing.trailing_zeros() as u8;
+            return Err(StampError::new(
+                "stamp.abi-mismatch",
+                format!(
+                    "host does not admit required Format-7 table `{}` (id {tid})",
+                    exact_plan::table_id::name(tid)
+                ),
+            ));
+        }
+        for (name, digest) in plan.optional_table_digests() {
+            let want = format!("{digest:016x}");
+            check(
+                self.optional_table_digests.get(name).map(String::as_str) == Some(want.as_str()),
+                "stamp.abi-mismatch",
+                || format!("host optional table `{name}` digest disagrees with plan ({want})"),
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -145,7 +208,7 @@ pub struct HostPackManifest {
     pub commit: String,
     pub target: String,
     pub plan_format_version: u32,
-    pub plan_format_digests: PlanFormatDigests,
+    pub plan_format_contract: PlanFormatContract,
     pub kernel_schema_digest: String,
     pub sdk: SdkMetadata,
     pub hosts: Vec<HostTemplate>,
@@ -211,14 +274,14 @@ impl HostPackManifest {
                 )
             },
         )?;
-        let expected_digests = PlanFormatDigests::current();
+        let expected_contract = PlanFormatContract::current();
         check(
-            self.plan_format_digests == expected_digests,
+            self.plan_format_contract == expected_contract,
             "stamp.abi-mismatch",
             || {
                 format!(
-                    "plan_format_digests {:?} != {:?}",
-                    self.plan_format_digests, expected_digests
+                    "plan_format_contract {:?} != {:?}",
+                    self.plan_format_contract, expected_contract
                 )
             },
         )?;
@@ -345,7 +408,7 @@ impl HostPackManifest {
             commit: "0".repeat(40),
             target: sdk.artifact_target().into(),
             plan_format_version: exact_plan::FORMAT_VERSION,
-            plan_format_digests: PlanFormatDigests::current(),
+            plan_format_contract: PlanFormatContract::current(),
             kernel_schema_digest: current_kernel_schema_digest(),
             sdk: SdkMetadata::default_for(sdk),
             hosts: vec![HostTemplate {

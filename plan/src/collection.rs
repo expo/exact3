@@ -65,9 +65,8 @@
 
 use crate::bytes::{Reader, Writer, MAX_COUNT};
 use crate::{
-    ActionsId, BindingKind, Code, FetchesId, FieldsId, Opcode, Operand, Plan, PlanError,
-    RegionKind, RegionsId, SlotsId, Stdlib, StrId, TypeKind, TypesId, EXTENDED_FORMAT_DIGEST,
-    FORMAT_DIGEST, FORMAT_VERSION,
+    table_id, ActionsId, BindingKind, Code, FetchesId, FieldsId, Opcode, Operand, Plan, PlanError,
+    RegionKind, RegionsId, SlotsId, Stdlib, StrId, TypeKind, TypesId,
 };
 use alloc::{
     borrow::ToOwned,
@@ -562,8 +561,8 @@ impl CollectionPlan {
         let at = Body::read(body)?.check::<EXTENDED, PROJECTED>(&declaration, COLLECTION_EACH)?;
         let mut ordinary = body.to_vec();
         ordinary[at] = RegionKind::Each as u8;
-        // A collection body is lowered with components inline: no component reader.
-        let plan = Plan::decode_linked(&ordinary, None)?;
+        // A collection body is lowered with components inline: admit BASE_MASK only (`LLP 1247` D4).
+        let plan = Plan::decode_admitted::<{ table_id::BASE_MASK }>(&ordinary)?;
         declaration.check_decoded::<EXTENDED>(&plan, sets)?;
         let projected = if PROJECTED {
             declaration.projected_order()
@@ -1218,217 +1217,20 @@ fn read_sites(reader: &mut Reader<'_>) -> Result<WriteSites, PlanError> {
     Ok(sites.into())
 }
 
-// Inspect only the v6 rows needed to resolve declaration references. The
-// ordinary decoder still reads and validates the entire normalized body.
-struct Body<'a> {
-    tables: [&'a [u8]; ROW_WIDTHS.len()],
-    header_slots: [u32; HEADER_SLOT_FIELDS.len()],
-    code_len: usize,
-    regions_at: usize,
-}
-
-impl<'a> Body<'a> {
-    fn read(bytes: &'a [u8]) -> Result<Self, PlanError> {
-        let mut reader = Reader::new(bytes);
-        if reader.bytes(4)? != crate::MAGIC {
-            return Err(PlanError::BadMagic);
-        }
-        let version = reader.u32()?;
-        if version != FORMAT_VERSION {
-            return Err(PlanError::UnsupportedVersion(version));
-        }
-        let digest = reader.u64()?;
-        if digest != FORMAT_DIGEST && digest != EXTENDED_FORMAT_DIGEST {
-            return Err(PlanError::FormatDigestMismatch {
-                expected: FORMAT_DIGEST,
-                actual: digest,
-            });
-        }
-        reader.bytes(16)?; // Kernel schema and compiler identity.
-        let mut header_slots = [u32::MAX; HEADER_SLOT_FIELDS.len()];
-        for (index, &string) in HEADER_STRINGS.iter().enumerate() {
-            let len = if string { reader.count()? } else { 4 };
-            let field = reader.bytes(len)?;
-            if let Ok(slot) = HEADER_SLOT_FIELDS.binary_search(&index) {
-                header_slots[slot] = word(field, 0);
-            }
-        }
-        for _ in 0..reader.count()? {
-            let len = reader.count()?;
-            reader.bytes(len)?;
-        }
-        let code_len = reader.count()?;
-        reader.bytes(code_len)?;
-        let data_len = reader.count()?;
-        reader.bytes(data_len)?;
-
-        let mut tables = [&[][..]; ROW_WIDTHS.len()];
-        let mut regions_at = 0;
-        for (index, (rows, width)) in tables.iter_mut().zip(ROW_WIDTHS).enumerate() {
-            let count = reader.count()?;
-            if index == REGIONS {
-                regions_at = reader.position();
-            }
-            let len = count
-                .checked_mul(width)
-                .ok_or(PlanError::BadCount(count as u32))?;
-            *rows = reader.bytes(len)?;
-        }
-        Ok(Self {
-            tables,
-            header_slots,
-            code_len,
-            regions_at,
-        })
-    }
-
-    fn row(&self, table: usize, id: u32) -> Option<&[u8]> {
-        let width = ROW_WIDTHS[table];
-        let index = id as usize;
-        (index < self.tables[table].len() / width)
-            .then(|| &self.tables[table][index * width..][..width])
-    }
-
-    fn check<const EXTENDED: bool, const PROJECTED: bool>(
-        &self,
-        decl: &Declaration,
-        expected_kind: u8,
-    ) -> Result<usize, Error> {
-        let bad = |reason| named(&decl.name, reason);
-        let shape = self
-            .row(TYPES, decl.shape.0)
-            .ok_or_else(|| bad(Refusal::Shape))?;
-        if shape[TYPES_KIND] != TypeKind::Record as u8 {
-            return Err(bad(Refusal::Shape));
-        }
-        let first_field = word(shape, TYPES_FIELDS);
-        let field_count = word(shape, TYPES_FIELDS + 4);
-        let key_ok = |id: FieldsId| {
-            id.0.checked_sub(first_field)
-                .is_some_and(|i| i < field_count)
-                && self
-                    .row(FIELDS, id.0)
-                    .and_then(|k| self.row(TYPES, word(k, FIELDS_TY)))
-                    .is_some_and(|ty| {
-                        let num = decl.served.is_some() && ty[TYPES_KIND] == TypeKind::Number as u8;
-                        (ty[TYPES_KIND] == TypeKind::String as u8 || num)
-                            && word(ty, TYPES_FIELDS + 4) == 0
-                    })
-        };
-        if !key_ok(decl.key)
-            || EXTENDED
-                && decl
-                    .served
-                    .as_ref()
-                    .and_then(|s| s.second_key)
-                    .is_some_and(|s| s == decl.key || !key_ok(s))
-        {
-            return Err(bad(Refusal::Key));
-        }
-        let projected = if PROJECTED {
-            decl.projected_order()
-        } else {
-            None
-        };
-        if let Some((field, _)) = projected {
-            let ty = self
-                .row(FIELDS, field.0)
-                .and_then(|row| self.row(TYPES, word(row, FIELDS_TY)));
-            if !field.0.checked_sub(first_field).is_some_and(|i| {
-                i < field_count && decl.entities.get(i as usize).is_some_and(String::is_empty)
-            }) || !ty.is_some_and(|ty| {
-                [TypeKind::String as u8, TypeKind::Number as u8].contains(&ty[TYPES_KIND])
-                    && word(ty, TYPES_FIELDS + 4) == 0
-            }) {
-                return Err(bad(Refusal::Order));
-            }
-        }
-        let region = self
-            .row(REGIONS, decl.region.0)
-            .ok_or_else(|| bad(Refusal::Region))?;
-        let parent = word(region, REGIONS_PARENT);
-        let kind = region[REGIONS_KIND];
-        if (kind != RegionKind::Each as u8 && kind != COLLECTION_EACH)
-            || !self
-                .row(NODES, parent)
-                .is_some_and(|node| node[NODES_NODE_TYPE] == LIST_NODE)
-        {
-            return Err(bad(Refusal::Region));
-        }
-        if kind != expected_kind {
-            return Err(bad(Refusal::BodyGuard));
-        }
-        let root_slot = |id: SlotsId| {
-            self.row(SLOTS, id.0)
-                .is_some_and(|row| word(row, SLOTS_OWNER) == u32::MAX)
-        };
-        let mut statuses = HashMap::new();
-        for id in [decl.pending, decl.current, decl.failure] {
-            if !root_slot(id) || statuses.insert(id, None).is_some() {
-                return Err(bad(Refusal::StatusSlot));
-            }
-        }
-        for site in &decl.sites {
-            let action = self
-                .row(ACTIONS, site.action.0)
-                .ok_or_else(|| bad(Refusal::Action))?;
-            if site.statement_offset >= word(action, ACTIONS_BODY + 4) {
-                return Err(bad(Refusal::Statement));
-            }
-            if site.argument.len == 0
-                || u64::from(site.argument.offset) + u64::from(site.argument.len)
-                    > self.code_len as u64
-            {
-                return Err(bad(Refusal::Argument));
-            }
-            match (site.result, site.pending) {
-                (None, None) => {}
-                (Some(result), Some(pending)) if result != pending => {
-                    let pair = Some((result, pending, site.operation));
-                    for id in [result, pending] {
-                        if !root_slot(id)
-                            || statuses.insert(id, pair).is_some_and(|old| old != pair)
-                        {
-                            return Err(bad(Refusal::ResultSlot));
-                        }
-                    }
-                }
-                _ => return Err(bad(Refusal::ResultSlot)),
-            }
-        }
-        if statuses.len() > 3 {
-            let slot_rows = [(MUTATIONS, MUTATIONS_SLOT), (WRITES, WRITES_SLOT)]
-                .into_iter()
-                .flat_map(|(table, field)| {
-                    self.tables[table]
-                        .chunks_exact(ROW_WIDTHS[table])
-                        .map(move |row| word(row, field))
-                });
-            if self
-                .header_slots
-                .into_iter()
-                .chain(slot_rows)
-                .any(|id| statuses.get(&SlotsId(id)).is_some_and(Option::is_some))
-            {
-                return Err(bad(Refusal::ResultSlot));
-            }
-        }
-        Ok(self.regions_at + decl.region.0 as usize * ROW_WIDTHS[REGIONS] + REGIONS_KIND)
-    }
-}
-
-fn word(row: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(row[offset..offset + 4].try_into().unwrap())
-}
-
 mod account;
+mod body;
 mod paging;
 #[cfg(feature = "account-work")]
 mod write_sites;
 pub use account::*;
+use body::Body;
 pub use paging::*;
 #[cfg(feature = "account-work")]
 pub use write_sites::WriteSites;
+
+fn word(row: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(row[offset..offset + 4].try_into().unwrap())
+}
 
 /// Whether an admitted plan selects Notebook's increasing write stamps.
 pub fn notebook_write_stamps(opened: &CollectionPlan) -> bool {

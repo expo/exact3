@@ -172,3 +172,143 @@ fn only_a_named_add_site_may_bind_its_made_key_at_the_marker() {
         );
     }
 }
+
+#[test]
+fn seeded_collection_body_refuses_component_and_frame_tables() {
+    use exact_plan::{
+        asm::Asm,
+        builder::PlanBuilder,
+        bytes::Writer,
+        collection::{
+            Admission, CollectionPlan, Declaration, Error, DIGEST, KEY_ASCENDING, MAGIC, ORIGIN,
+        },
+        table_id, ActionsRange, ArmsId, ArmsRange, BindingKind, BindingsRow, ComponentDefFramesRow,
+        ComponentDefsId, ComponentDefsRow, DerivesRange, FieldsId, PlanError, RegionKind,
+        RegionsId, RegionsRow, SlotsRange, StrId, TypeKind, Value,
+    };
+    let mut b = PlanBuilder::new(1, 1);
+    let string = b.primitive(TypeKind::String);
+    let shape = b.record("Note", &[("id", string)]);
+    let key = FieldsId(b.plan().types[shape.0 as usize].fields.start);
+    let unit = b.constant(&Value::Unit);
+    let failure = b.record(
+        "Failure",
+        &[("code", string), ("message", string), ("reason", string)],
+    );
+    let outcome = b.option(failure);
+    let none = b.constant(&Value::Option(None));
+    let bool_ty = b.primitive(TypeKind::Bool);
+    let disabled = b.constant(&Value::Bool(false));
+    let enabled = b.constant(&Value::Bool(true));
+    let pending = b.slot("notes.pending", bool_ty, enabled);
+    let current = b.slot("notes.current", bool_ty, disabled);
+    let collection_failure = b.slot("notes.failure", outcome, none);
+    let pitch = b.constant(&Value::Number(48.0));
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let list = b.node(
+        4,
+        Some(root),
+        None,
+        0,
+        &[
+            BindingsRow {
+                kind: BindingKind::Prop,
+                id: 37,
+                expr: enabled,
+                written: true,
+            },
+            BindingsRow {
+                kind: BindingKind::Prop,
+                id: 79,
+                expr: pitch,
+                written: true,
+            },
+        ],
+        &[],
+        None,
+    );
+    let mut empty = Asm::new();
+    empty.list(0);
+    let empty = b.code(empty);
+    let mut item_key = Asm::new();
+    item_key.load_item(0).field(0);
+    let item_key = b.code(item_key);
+    let (region, _) = b.region(RegionKind::Each, Some(list), None, 0, empty, item_key, 1);
+    let mut plan = b.finish().unwrap();
+
+    let arm_id = ArmsId(plan.arms.len() as u32);
+    let region_id = RegionsId(plan.regions.len() as u32);
+    plan.arms.push(exact_plan::ArmsRow { region: region_id });
+    plan.regions.push(RegionsRow {
+        kind: RegionKind::Each,
+        parent: None,
+        arm: None,
+        order: 0,
+        subject: unit,
+        key: unit,
+        arms: ArmsRange {
+            start: arm_id.0,
+            len: 1,
+        },
+    });
+    plan.component_defs.push(ComponentDefsRow {
+        name: StrId(0),
+        arm: arm_id,
+        props: DerivesRange { start: 0, len: 0 },
+    });
+    plan.component_def_frames.push(ComponentDefFramesRow {
+        def: ComponentDefsId(0),
+        slots: SlotsRange { start: 0, len: 0 },
+        action_props: ActionsRange { start: 0, len: 0 },
+    });
+    plan.validate().unwrap();
+
+    let decl = Declaration {
+        name: "notes".into(),
+        shape,
+        key,
+        authority: ORIGIN,
+        order: vec![KEY_ASCENDING],
+        region,
+        pitch: 48.0,
+        pending,
+        current,
+        failure: collection_failure,
+        sites: Default::default(),
+        entities: vec![String::new()],
+        served: None,
+    };
+    let mut block = Writer::default();
+    block.u8(1);
+    block.string(&decl.name);
+    block.u32(decl.shape.0);
+    block.u32(decl.key.0);
+    block.u8(decl.authority);
+    block.u8(decl.order.len() as u8);
+    block.bytes(&decl.order);
+    block.u32(decl.region.0);
+    block.f64(decl.pitch);
+    block.u32(decl.pending.0);
+    block.u32(decl.current.0);
+    block.u32(decl.failure.0);
+    block.u32(0);
+    block.u32(1);
+    block.string("");
+    let block = block.into_vec();
+    let body = plan.encode();
+    let mut env = Writer::default();
+    env.bytes(MAGIC);
+    env.u64(DIGEST);
+    env.u32(block.len() as u32);
+    env.bytes(&block);
+    env.u32(body.len() as u32);
+    env.bytes(&body);
+    let env = env.into_vec();
+    assert_eq!(
+        CollectionPlan::decode(&env, Admission::Open),
+        Err(Error::Format(PlanError::UnadmittedTable {
+            id: table_id::COMPONENT_DEFS,
+            table: "component_defs",
+        }))
+    );
+}

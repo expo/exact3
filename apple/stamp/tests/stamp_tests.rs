@@ -3,7 +3,7 @@
 
 use exact_apple_stamp::classify::{classify, ClassifyRequest};
 use exact_apple_stamp::host_manifest::{
-    current_kernel_schema_digest, HostPackManifest, HostTemplate, PlanFormatDigests,
+    current_kernel_schema_digest, HostPackManifest, HostTemplate, PlanFormatContract,
     RequiredPrivacyApi, SdkMetadata, HOST_MANIFEST_REL_PATH, HOST_MANIFEST_SCHEMA_VERSION,
 };
 use exact_apple_stamp::plist::{
@@ -26,7 +26,7 @@ fn write_hello_app(dir: &Path, app_json: serde_json::Value) {
     fs::create_dir_all(dir).unwrap();
     fs::write(
         dir.join("app.contract"),
-        "component Hello\n  view\n    text \"Hello world\"\n",
+        "component Hello:\n  view:\n    text \"Hello world\"\n",
     )
     .unwrap();
     fs::write(
@@ -67,7 +67,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
         commit: commit.into(),
         target: sdk.artifact_target().into(),
         plan_format_version: exact_plan::FORMAT_VERSION,
-        plan_format_digests: PlanFormatDigests::current(),
+        plan_format_contract: PlanFormatContract::current(),
         kernel_schema_digest: current_kernel_schema_digest(),
         sdk: SdkMetadata::default_for(sdk),
         hosts: vec![HostTemplate {
@@ -455,6 +455,19 @@ fn seeded_host_abi_digest_and_commit_mismatches_are_refused() {
     )
     .unwrap_err();
     assert_eq!(err.code, "stamp.signed-template-refused");
+
+    // 5. Format-7 PlanFormatContract rejects plans needing an unadmitted optional table.
+    let base_only_contract = PlanFormatContract::for_admitted_mask(exact_plan::table_id::BASE_MASK);
+    let routed_plan = contract::compile(
+        "routes nav:\n  home \"/\" Home\n  item \"/item/:id: uint\" Item\ncomponent App:\n  view:\n    column:\n      outlet\ncomponent Home:\n  view:\n    text \"home\"\ncomponent Item(id: number):\n  view:\n    text `${id}`\n",
+    )
+    .unwrap();
+    let err = base_only_contract.admits_plan(&routed_plan).unwrap_err();
+    assert_eq!(err.code, "stamp.abi-mismatch");
+    assert!(err.message.contains("route_params"), "{err}");
+    assert!(PlanFormatContract::current()
+        .admits_plan(&routed_plan)
+        .is_ok());
 }
 
 #[test]

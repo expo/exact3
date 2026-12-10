@@ -74,6 +74,7 @@ impl Fixture {
                 linked_capabilities: BTreeSet::from(["scanner".into()]),
                 min_schema_version: SCHEMA,
                 embedded_bundle_id: "entry-zero".into(),
+                plan_format_contract: None,
             },
             embedded: EmbeddedBundle {
                 directory: bundle,
@@ -149,6 +150,7 @@ impl Fixture {
                 .iter()
                 .map(|(name, data)| ((*name).into(), blob(data)))
                 .collect(),
+            plan_requirements: None,
         }
     }
 

@@ -9,17 +9,18 @@ use exact_core_eval::{Scope, Trap};
 use exact_core_regions::template::{within, Enclosing, Kept, Occurrences};
 use exact_plan::{FetchesRow, TypesId};
 
-const ROWS: &str = r#"shape Row
-  id: number
-  title: string
-source rows() as shape Row[]
+const ROWS: &str = r#"type Row = {
+  id: number,
+  title: string,
+}
+source rows() as shape Row[]:
   url "https://rows.example/rows"
-component App
+component App:
   resource list = rows() as shape Row[] else empty()
-  action again
+  action again:
     refresh list
-  view
-    column testId="rows"
+  view:
+    column testId="rows":
       FOR
 "#;
 const PLAIN: &str = "for item in list key=item.id\n        text item.title";
@@ -429,7 +430,7 @@ fn a_key_that_reads_or_may_read_more_is_matched_whole() {
 #[test]
 fn a_key_of_two_fields_is_matched_at_its_places() {
     let n = 100;
-    let source = ROWS.replace("  title: string\n", "  title: string\n  org: string\n");
+    let source = ROWS.replace("  title: string,\n", "  title: string,\n  org: string,\n");
     let view = "for item in list key=`${item.org}:${item.id}`\n        text item.title";
     let plan = compiled(&source.replace("FOR", view));
     assert_eq!(crate::delivered_regions(&plan), [(0, 0)]);
@@ -723,13 +724,13 @@ const UNASKED: FetchLink = FetchLink {
 #[test]
 fn the_places_are_asked_for_by_the_resource_that_uses_them() {
     let n = 10;
-    let family = "  resource parts = part(id) for id in ids as shape Row[]\n  action again\n    refresh list\n    refresh parts\n";
+    let family = "  resource parts = part(id) for id in ids as shape Row[]\n  action again:\n    refresh list\n    refresh parts\n";
     let source = ROWS
         .replace(
-            "component App\n",
-            "source part(id: number) as shape Row[]\n  url \"https://rows.example/{id}\"\ncomponent App\n  state ids = [1]\n",
+            "component App:\n",
+            "source part(id: number) as shape Row[]:\n  url \"https://rows.example/{id}\"\ncomponent App:\n  state ids = [1]\n",
         )
-        .replace("  action again\n    refresh list\n", family)
+        .replace("  action again:\n    refresh list\n", family)
         .replace("FOR", "for item in list key=item.id\n        text item.title");
     for (view, feeds) in [
         (ROWS.replace("FOR", PLAIN), true),
@@ -917,7 +918,10 @@ const EVERY_PLACE: FetchLink = FetchLink {
 #[test]
 fn the_places_are_of_the_outer_list_alone() {
     let source = ROWS
-        .replace("  title: string\n", "  title: string\n  tags: number[]\n")
+        .replace(
+            "  title: string,\n",
+            "  title: string,\n  tags: number[],\n",
+        )
         .replace(
             "FOR",
             "for item in list key=item.id\n        text `${item.tags.length}`",
@@ -1186,7 +1190,7 @@ fn mount_and_realization_stop_charging_rows_at_the_byte_limit() {
         list virtualized=true estimated-item-height=24 height=96 width=120 testId="window"
           for i in range(128) key=i
             column height=24 testId=name
-              if i == 3 and name != ""
+              if i == 3 && name != ""
                 for j in [1] key=(j / (i - 3))
                   view height=12
 "#,

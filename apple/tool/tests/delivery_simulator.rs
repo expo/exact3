@@ -139,6 +139,7 @@ impl Keys {
                 writes: 1,
             },
             assets: BTreeMap::from([("hello.plan".to_string(), blob)]),
+            plan_requirements: None,
         })
         .unwrap();
         let manifest_sha = encode_hex(sha256(manifest.as_bytes()));

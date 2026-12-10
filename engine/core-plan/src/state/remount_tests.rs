@@ -178,7 +178,7 @@ component App:
   state open = true
   resource got = read("a") when open as shape number
   action toggle:
-    open = not open
+    open = !open
   view:
     column:
       text `${got}`

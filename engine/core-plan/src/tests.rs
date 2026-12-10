@@ -206,9 +206,8 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     }
     // Exercise declarative typed routing metadata rows and commands (`LLP 1212`, `LLP 1212.000`).
     let route_src = r#"
-enum Sort
-  Top
-routes nav
+enum Sort = Top
+routes nav:
   home "/" split Home width=300 minWidth=600
     sheet "/s" modal Sheet detents="medium"
     full "/f" fullscreen Full
@@ -474,7 +473,7 @@ component App:
         "read\"\n  method \"POST\"\n  header \"X-Client\" \"page\"\n  body json\n  pointer \"/value\"\n",
     );
     let active =
-        inspect(&request.replace("task beat mount\n", "task beat when tick < 2 key=tick\n"));
+        inspect(&request.replace("task beat mount:\n", "task beat when tick < 2 key=tick:\n"));
     for feature in [
         "fetches.method",
         "fetches.headers",

@@ -355,7 +355,7 @@ fn seeded_unsupported_head_fields_refuse_publication_in_mounted_and_unmounted_ar
             dir.path().join("app.json"),
         )
         .unwrap();
-        std::fs::write(dir.path().join("app.contract"), format!("component App\n  state visible = {guard}\n  action flip\n    visible = not visible\n  view\n    column\n      head title=\"Valid\" description=\"Metadata\" status=503\n      button press=flip\n        text \"Flip\"\n      if visible\n        head interactive-widget=\"resizes-content\"\n")).unwrap();
+        std::fs::write(dir.path().join("app.contract"), format!("component App:\n  state visible = {guard}\n  action flip:\n    visible = !visible\n  view:\n    column:\n      head title=\"Valid\" description=\"Metadata\" status=503\n      button press=flip:\n        text \"Flip\"\n      if visible:\n        head interactive-widget=\"resizes-content\"\n")).unwrap();
         let out = dir.path().join("site");
         let options = exact_static_web::Build {
             app: dir.path().into(),

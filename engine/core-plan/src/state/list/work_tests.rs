@@ -251,7 +251,7 @@ fn drawn_turn_work_counts_index_entries_and_allocated_bytes() {
     for n in [100, 10_000, 1_000_000] {
         let source = DOC
             .replace("  action replace", "  state single = \"a\"\n  state edges = 0\n  action replace")
-            .replace("  view\n", "  action changeOne\n    single = single == \"a\" ? \"b\" : \"a\"\n  action reached\n    edges = edges + 1\n  action append(value: number)\n    values = values.concat([value])\n  action prepend(value: number)\n    values = [value].concat(values)\n  view\n")
+            .replace("  view:\n", "  action changeOne:\n    single = single == \"a\" ? \"b\" : \"a\"\n  action reached:\n    edges = edges + 1\n  action append(value: number):\n    values = values.concat([value])\n  action prepend(value: number):\n    values = [value].concat(values)\n  view:\n")
             .replace("testId=\"list\"", "reach-margin=\"0px\" reachend=reached testId=\"list\"")
             .replace("view height=(taller", &format!("text (i == {} ? single : \"row\") height=(taller", n/2));
         let plan = contract::compile(&source).unwrap();
@@ -631,14 +631,14 @@ fn arm_windows(n: usize) -> Plan {
   state shown = true
   state divisor = 1
   action toggle
-    shown = not shown
+    shown = !shown
   action fail
     shown = false
     divisor = 0
   view
     column
       for group in [1, 2] key=group
-        if shown or group == 2
+        if shown || group == 2
           list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`window-${{group}}`
             for i in range({n}) key=(group == 2 ? i / divisor : i)
               Row(group=group, i=i)
@@ -649,7 +649,7 @@ component Row
     i: number
   state tall = false
   action grow
-    tall = not tall
+    tall = !tall
   view
     column testId=`row-${{group}}-${{i}}`
       button aria-label="Grow" height=12 press=grow testId=`grow-${{group}}-${{i}}`
@@ -1287,7 +1287,7 @@ fn subscriber_and_registry_changes_touch_only_changed_ports() {
       column position="relative"
         for group in range({total}) key=group
           column position="relative"
-            if group < {ports} or opened
+            if group < {ports} || opened
               list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId=`port-${{group}}`
                 for i in range(32) key=i
                   Row(group=group, i=i, label=label)
@@ -1303,7 +1303,7 @@ component Row
   view
     column height=24
       button press=reveal aria-label="Reveal" testId=`reveal-${{group}}-${{i}}` height=12
-      if group != {last} or revealed
+      if group != {last} || revealed
         text label testId=`label-${{group}}-${{i}}` height=12
 "#,
             total = ports + 1,

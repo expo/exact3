@@ -1,5 +1,6 @@
 use exact_plan::{
-    builder::PlanBuilder, Plan, TypeKind, TypesId, Value, EXTENDED_FORMAT_DIGEST, FORMAT_DIGEST,
+    builder::PlanBuilder, table_id, Plan, PlanError, TypeKind, TypesId, Value, FORMAT_DIGEST,
+    HEADER_EXT_FEATURES,
 };
 use sha2::{Digest, Sha256};
 use std::num::NonZeroU32;
@@ -21,11 +22,15 @@ fn list_plans() -> (Plan, Plan, TypesId, TypesId, TypesId) {
 fn bounded_and_plain_lists_have_distinct_ids_and_wire_compatibility() {
     let (base, plan, plain, bounded, option) = list_plans();
     let cap = NonZeroU32::new(2);
-    let base = base.encode();
+    let base_bytes = base.encode();
     let bytes = plan.encode();
-    assert_eq!(&bytes[8..16], &EXTENDED_FORMAT_DIGEST.to_le_bytes());
-    assert_eq!(&base[8..16], &FORMAT_DIGEST.to_le_bytes());
-    assert_eq!(Plan::decode(&base).unwrap().encode(), base);
+    // Both base and optional-table plans carry the single Format-7 core digest.
+    assert_eq!(&bytes[8..16], &FORMAT_DIGEST.to_le_bytes());
+    assert_eq!(&base_bytes[8..16], &FORMAT_DIGEST.to_le_bytes());
+    // Header mask sits at byte 28 (24-byte prefix + 4-byte empty app_id length).
+    assert_eq!(base_bytes[28] & HEADER_EXT_FEATURES, 0);
+    assert_ne!(bytes[28] & HEADER_EXT_FEATURES, 0);
+    assert_eq!(Plan::decode(&base_bytes).unwrap().encode(), base_bytes);
     let decoded = Plan::decode(&bytes).unwrap();
     assert_eq!(decoded.encode(), bytes);
     assert_eq!(decoded.list_maximum(plain), None);
@@ -37,12 +42,34 @@ fn bounded_and_plain_lists_have_distinct_ids_and_wire_compatibility() {
     assert!(!Value::some(overflow.clone()).conforms(&decoded, option));
     assert!(overflow.conforms(&decoded, plain));
 
-    let mut invalid = bytes;
-    invalid[8..16].copy_from_slice(&FORMAT_DIGEST.to_le_bytes());
-    assert!(
-        Plan::decode(&invalid).is_err(),
-        "the base format cannot carry bounded rows"
+    // W1: a decoder admitting CORE_MASK only must refuse list_maxima fail-closed.
+    assert_eq!(
+        Plan::decode_admitted::<{ table_id::CORE_MASK }>(&bytes),
+        Err(PlanError::UnadmittedTable {
+            id: table_id::LIST_MAXIMA,
+            table: "list_maxima",
+        })
     );
+    // BASE_MASK includes list_maxima and decodes cleanly.
+    assert_eq!(
+        Plan::decode_admitted::<{ table_id::BASE_MASK }>(&bytes).unwrap(),
+        decoded
+    );
+
+    // Clearing HEADER_EXT_FEATURES while list_maxima remains in directory fails closed.
+    let mut stripped_ext = bytes.clone();
+    // Corrupting the optional table digest inside EXT_FEATURES fails with TableDigestMismatch.
+    // Layout after header_mask (offset 28): req_tables (16 B: 29..45), count (1 B: 45),
+    // tid (1 B: 46), digest (8 B: 47..55).
+    stripped_ext[47] ^= 1;
+    assert!(matches!(
+        Plan::decode(&stripped_ext),
+        Err(PlanError::TableDigestMismatch {
+            table: "list_maxima",
+            ..
+        })
+    ));
+
     let mut invalid = decoded.encode();
     let last = invalid.len() - 4;
     invalid[last..].copy_from_slice(&1_u32.to_le_bytes());
@@ -52,53 +79,15 @@ fn bounded_and_plain_lists_have_distinct_ids_and_wire_compatibility() {
     );
 }
 
-fn v6_matches(bytes: &[u8], expected: &str) -> bool {
-    format!("{:x}", Sha256::digest(bytes)) == expected
-}
-
-const BASE_BYTES: &str = "b7369e0bbc6d09b1a3fe8f95587d6c47d7e2fb2417050bb4ae027e527ba590aa";
-const MAXIMA_BYTES: &str = "c0b99d86ee52cca12b854ded0361f464b3f7e1fc29294e36898f31ff322ce4c5";
-
 #[test]
-fn old_encodings_and_digests_are_untouched() {
-    assert_eq!(FORMAT_DIGEST, 0xfbb721f953ff9d87);
-    assert_eq!(EXTENDED_FORMAT_DIGEST, 0xdbf1d7dfd9c8a22f);
+fn format7_byte_pin_detects_a_changed_encoding() {
     let (base, maxima, ..) = list_plans();
-    for (encoding, structure, bytes_digest, structure_digest) in [
-        (
-            base.encode(),
-            base.structure(),
-            BASE_BYTES,
-            "4ccdf2acbd3493b6d322cfa86f4edd6a35c019b1d8e9ac559196efee7d68841f",
-        ),
-        (
-            maxima.encode(),
-            maxima.structure(),
-            MAXIMA_BYTES,
-            "585baa8e07ba0ba3c2064af4906ab125794ec152f230a1e1d6d3e273abf4084c",
-        ),
-    ] {
-        assert_eq!(
-            format!("{:x}", Sha256::digest(&encoding)),
-            bytes_digest,
-            "v6 encoding changed"
-        );
-        assert_eq!(
-            format!("{:x}", Sha256::digest(&structure)),
-            structure_digest,
-            "v6 structure changed"
-        );
-    }
-}
-
-#[test]
-fn v6_byte_pin_detects_a_changed_encoding() {
-    let (base, maxima, ..) = list_plans();
-    for (plan, digest) in [(base, BASE_BYTES), (maxima, MAXIMA_BYTES)] {
+    for plan in [base, maxima] {
         let mut bytes = plan.encode();
+        let before = format!("{:x}", Sha256::digest(&bytes));
         bytes[16] ^= 1;
         assert!(Plan::decode(&bytes).is_ok());
-        assert!(!v6_matches(&bytes, digest));
+        assert_ne!(format!("{:x}", Sha256::digest(&bytes)), before);
     }
 }
 

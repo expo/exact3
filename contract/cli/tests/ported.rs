@@ -307,8 +307,8 @@ fn the_implicit_collection_order_has_the_primary_order_plan_bytes() {
 fn collection_order_refusals_name_the_fix_at_the_order_line() {
     let path = root().join("contract/corpus/origin-collection-order.contract.in");
     let source = std::fs::read_to_string(&path).unwrap().replace(
-        "collection notes: Note\n  key id\n",
-        "collection notes: Note key id origin\n",
+        "collection notes: Note:\n  key id\n",
+        "collection notes: Note key id origin:\n",
     );
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("refused-collection-orders");
     std::fs::create_dir_all(&scratch).unwrap();
@@ -318,34 +318,37 @@ fn collection_order_refusals_name_the_fix_at_the_order_line() {
             source.replace("updatedAt desc", "id, updatedAt desc"),
             "syntax-collection-order-field-count",
             "one field",
-            6,
+            7,
         ),
         (
             "missing",
             source.replace("updatedAt desc", "unspecified desc"),
             "type-collection-order-field",
             "declared string or number",
-            6,
+            7,
         ),
         (
             "optional",
             source.replace("updatedAt: number", "updatedAt: option<number>"),
             "type-collection-order-field",
             "declared string or number",
-            6,
+            7,
         ),
         (
             "list",
             source.replace("updatedAt: number", "updatedAt: number[]"),
             "type-collection-order-field",
             "declared string or number",
-            6,
+            7,
         ),
         (
             "record",
             source
                 .replace("updatedAt: number", "updatedAt: Stamp")
-                .replace("shape Note", "shape Stamp\n  tick: number\nshape Note"),
+                .replace(
+                    "type Note = {",
+                    "type Stamp = { tick: number }\ntype Note = {",
+                ),
             "type-collection-order-field",
             "declared string or number",
             8,
@@ -357,7 +360,7 @@ fn collection_order_refusals_name_the_fix_at_the_order_line() {
                 .replace("updatedAt desc", "id desc"),
             "syntax-collection-order-key",
             "order (id)",
-            6,
+            7,
         ),
         (
             "served-field",
@@ -366,7 +369,7 @@ fn collection_order_refusals_name_the_fix_at_the_order_line() {
                 .replace("updatedAt desc", "updatedAt asc"),
             "syntax-collection-order-key",
             "order (id)",
-            6,
+            7,
         ),
     ] {
         let path = scratch.join(format!("{name}.contract"));

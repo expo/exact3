@@ -67,7 +67,8 @@ impl Registry {
         if self.list_seek {
             return Ok(());
         }
-        let plan = exact_plan::Plan::decode_linked(bytes, None).map_err(|e| e.to_string())?;
+        let plan = exact_plan::Plan::decode_admitted::<{ exact_plan::table_id::BASE_MASK }>(bytes)
+            .map_err(|e| e.to_string())?;
         if exact_core_plan::list_seek_required(&plan) {
             return Err("missing links: seek; supply these capability links".into());
         }

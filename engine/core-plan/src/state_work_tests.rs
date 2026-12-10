@@ -1119,7 +1119,7 @@ fn deeply_nested_kept_rows_render_only_changed_leaves_and_equal_a_cold_boot() {
             s += &format!("  action setL{i}\n    leaves = {}\n", quoted(l));
         }
         s += "  action bumpTag\n    tag = \"t2\"\n";
-        s + "  view\n    view\n      for g in groups key=g\n        view\n          for s in sections key=s\n            view\n              for item in leaves key=item\n                text (g == \"g1\" and s == \"s1\" and item == \"a\" ? `${g}:${s}:${item}:${tag}` : `${g}:${s}:${item}`)\n"
+        s + "  view\n    view\n      for g in groups key=g\n        view\n          for s in sections key=s\n            view\n              for item in leaves key=item\n                text (g == \"g1\" && s == \"s1\" && item == \"a\" ? `${g}:${s}:${item}:${tag}` : `${g}:${s}:${item}`)\n"
     };
     let shown = |s: &Session| {
         let scene = s.reader();

@@ -138,7 +138,7 @@ fn resource_clock_advice_grows_with_functions() {
     clock_advice_growth(50, |count| {
         let mut source = String::new();
         for i in 0..count {
-            source.push_str(&format!("fn f{i}(x: number): number = x + {i}\n"));
+            source.push_str(&format!("fn f{i}(x: number) -> number = x + {i}\n"));
         }
         source.push_str("component App\n  state s = 0\n  view\n    text `${s}`\n");
         source
@@ -164,7 +164,7 @@ fn imported_names_grow_with_the_scope() {
     let mut paths = Vec::new();
     for count in [500, 2000] {
         let shapes = (0..count)
-            .map(|i| format!("shape S{i}\n  id: string\n"))
+            .map(|i| format!("type S{i} = {{ id: string }}\n"))
             .collect::<String>();
         let names = (0..count).map(|i| format!("S{i}")).collect::<Vec<_>>();
         std::fs::write(dir.join(format!("shapes{count}.contract")), shapes).unwrap();
@@ -204,7 +204,7 @@ fn file_scopes_share_the_programs_names() {
         for i in 0..count {
             source.push_str(&format!("use S{i}_0 from \"./s{i}.contract\"\n"));
             let shapes = (0..50)
-                .map(|j| format!("shape S{i}_{j}\n  id: string\n"))
+                .map(|j| format!("type S{i}_{j} = {{ id: string }}\n"))
                 .collect::<String>();
             std::fs::write(dir.join(format!("s{i}.contract")), shapes).unwrap();
         }
@@ -376,7 +376,7 @@ fn unexpanded_closed_interface_checking_defeats_exponential_slot_blowup_curve_d(
     assert_eq!(plan.component_defs.len(), 16);
     assert!(
         plan.uses_frames_format(),
-        "Curve D depth-16 must use FRAMES_FORMAT_DIGEST"
+        "Curve D depth-16 must populate Format-7 FRAMES_MASK"
     );
     assert!(
         bytes < 10 * 1024,
@@ -389,24 +389,24 @@ fn unexpanded_closed_interface_checking_defeats_exponential_slot_blowup_curve_d(
 
     // W1 negative/soundness checks on unexpanded closed components:
     // 1. A bad prop type at a use site is still caught and reported.
-    let bad_prop = "component App\n  view\n    column\n      W0(n=\"oops\")\n        text \"x\"\ncomponent W0\n  props\n    n: number\n  slot\n  view\n    column\n      row\n        children\n      row\n        children\n";
+    let bad_prop = "component App:\n  view:\n    column:\n      W0(n=\"oops\"):\n        text \"x\"\ncomponent W0(n: number):\n  slot\n  view:\n    column:\n      row:\n        children\n      row:\n        children\n";
     let err = contract::compile(bad_prop).expect_err("mistyped prop on unexpanded use must refuse");
     assert_eq!(err.id, "type-prop", "{err}");
 
     // 2. A read-after-write inside an unexpanded closed component's local action is still refused.
-    let mut bad_raw = String::from("component App\n  view\n    column\n");
+    let mut bad_raw = String::from("component App:\n  view:\n    column:\n");
     for i in 0..16 {
         bad_raw.push_str(&format!("      BadCard(id=\"c{i}\")\n"));
     }
     bad_raw.push_str(
-        "component BadCard\n  props\n    id: string\n  state x = 0\n  action bump\n    x = 1\n    x = x + 1\n  view\n    button \"go\" press=bump appearance=\"none\" testId=id\n      text `${x}`\n",
+        "component BadCard(id: string):\n  state x = 0\n  action bump:\n    x = 1\n    x = x + 1\n  view:\n    button(\"go\", press=bump, appearance=\"none\", testId=id):\n      text `${x}`\n",
     );
     let err = contract::compile(&bad_raw)
         .expect_err("read-after-write inside unexpanded closed component must still refuse");
     assert_eq!(err.id, "analyze-read-after-assign", "{err}");
 
     // 3. A bad `provide` inside a slot fill of an unexpanded closed wrapper is still refused.
-    let bad_provide = "component App\n  provide\n    tok = 42\n  view\n    column\n      W0()\n        Need()\ncomponent W0\n  slot\n  view\n    column\n      row\n        children\n      row\n        children\ncomponent Need\n  inject\n    tok: string\n  view\n    text tok\n";
+    let bad_provide = "component App:\n  provide:\n    tok = 42\n  view:\n    column:\n      W0():\n        Need()\ncomponent W0:\n  slot\n  view:\n    column:\n      row:\n        children\n      row:\n        children\ncomponent Need:\n  inject:\n    tok: string\n  view:\n    text tok\n";
     let err = contract::compile(bad_provide)
         .expect_err("bad provide reaching an inject inside an unexpanded slot fill must refuse");
     assert_eq!(err.id, "type-provide", "{err}");

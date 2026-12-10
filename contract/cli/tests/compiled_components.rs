@@ -733,8 +733,8 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
             .expect("compile_path hello")
             .encode()
             .len(),
-        442,
-        "hello compile_path baseline bytes"
+        257,
+        "hello compile_path Format-7 baseline bytes"
     );
     assert_eq!(&c_bytes[8..16], &FORMAT_DIGEST.to_le_bytes());
     assert!(compiled.component_defs.is_empty());
@@ -747,9 +747,9 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
     assert!(!comp_plan.component_defs.is_empty());
     assert!(!no_comp.admit(&comp_plan).unwrap().missing.is_empty());
 
-    // W1 Slice-B seed (`LLP 1243.002` §1 & D1): a plan carrying `component_frames_extension`
-    // (`FRAMES_FORMAT_DIGEST`) round-trips through `Plan::decode` and is validated for DAG
-    // acyclicity and slot/action ownership.
+    // W1 Slice-B seed (`LLP 1243.002` §1 & D1, `LLP 1247` D4): a plan carrying
+    // `component_def_frames` round-trips through Format-7 `Plan::decode`, fails closed
+    // under `BASE_MASK`, and is validated for DAG acyclicity and slot/action ownership.
     let mut framed = comp_plan.clone();
     framed
         .component_def_frames
@@ -760,11 +760,12 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
         });
     assert!(framed.uses_frames_format());
     let framed_bytes = framed.encode();
-    assert_eq!(
-        &framed_bytes[8..16],
-        &exact_plan::FRAMES_FORMAT_DIGEST.to_le_bytes()
+    assert_eq!(&framed_bytes[8..16], &FORMAT_DIGEST.to_le_bytes());
+    assert!(
+        Plan::decode_admitted::<{ exact_plan::table_id::BASE_MASK }>(&framed_bytes).is_err(),
+        "BASE_MASK decoder must refuse component_def_frames fail-closed"
     );
-    let framed_decoded = Plan::decode(&framed_bytes).expect("FRAMES_FORMAT_DIGEST decodes");
+    let framed_decoded = Plan::decode(&framed_bytes).expect("Format-7 framed plan decodes");
     assert_eq!(framed_decoded.encode(), framed_bytes);
     // Cyclic component_uses wire data must be refused by Plan::validate (`LLP 1243.002` D1/D5).
     let mut cyclic = framed_decoded.clone();
@@ -773,7 +774,7 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
     cyclic.component_uses[0].arm = Some(def0_arm);
     assert!(
         cyclic.validate().is_err(),
-        "cyclic component_uses under FRAMES_FORMAT_DIGEST must be refused by Plan::validate"
+        "cyclic component_uses under Format-7 must be refused by Plan::validate"
     );
 }
 

@@ -15,7 +15,10 @@ impl StyledPlatform for Fixed {
 
 pub fn main() {
     let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/hello.plan"));
-    let plan = Plan::decode(std::hint::black_box(bytes)).unwrap();
+    const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
+    let plan =
+        Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(std::hint::black_box(bytes))
+            .unwrap();
     let viewport = Viewport {
         width: 320.,
         height: 640.,
@@ -26,7 +29,6 @@ pub fn main() {
         platform: Box::new(Fixed),
         column: exact_kernel_style::style::metrics::Column::Web,
     };
-    const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     let mut engine = CoreEngine::<
         { LINKS.data.is_some() },
         { exact_core_engine::edits(&LINKS) },
@@ -47,7 +49,10 @@ pub fn main() {
 #[allow(dead_code)]
 pub fn open() -> impl Sized {
     let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/hello.plan"));
-    let plan = Plan::decode(std::hint::black_box(bytes)).unwrap();
+    const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
+    let plan =
+        Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(std::hint::black_box(bytes))
+            .unwrap();
     let host = HostInputs {
         viewport: Viewport {
             width: 320.,
@@ -57,7 +62,6 @@ pub fn open() -> impl Sized {
         platform: Box::new(Fixed),
         column: exact_kernel_style::style::metrics::Column::Web,
     };
-    const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     let mut engine = CoreEngine::<
         { LINKS.data.is_some() },
         { exact_core_engine::edits(&LINKS) },

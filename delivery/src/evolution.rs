@@ -2,6 +2,73 @@ use crate::{ActiveRelease, ReleaseId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Format-7 plan ABI admission contract carried by an OTA host binary envelope and
+/// verified against each signed update's required optional tables and digests (`LLP 1247` D4).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanFormatContract {
+    pub format_version: u32,
+    pub core_digest: String,
+    pub admitted_tables_mask: String,
+    #[serde(default)]
+    pub optional_table_digests: BTreeMap<String, String>,
+}
+
+/// Format-7 plan table requirements declared by a signed OTA bundle manifest (`LLP 1247` D4).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanTableRequirements {
+    pub format_version: u32,
+    pub core_digest: String,
+    pub required_tables_mask: String,
+    #[serde(default)]
+    pub optional_table_digests: BTreeMap<String, String>,
+}
+
+/// Fail-closed Format-7 OTA admission check (`LLP 1247` D4): verifies that the host's
+/// `PlanFormatContract` matches the update's `format_version` and `core_digest`, admits
+/// every bit in `required_tables_mask`, and matches every required optional table's digest.
+pub fn check_plan_format_contract(
+    host: &PlanFormatContract,
+    bundle: &PlanTableRequirements,
+) -> std::result::Result<(), String> {
+    if bundle.format_version != host.format_version {
+        return Err(format!(
+            "plan format version {} != host {}",
+            bundle.format_version, host.format_version
+        ));
+    }
+    if bundle.core_digest != host.core_digest {
+        return Err(format!(
+            "plan core digest {} != host {}",
+            bundle.core_digest, host.core_digest
+        ));
+    }
+    let admitted = u128::from_str_radix(&host.admitted_tables_mask, 16).map_err(|_| {
+        format!(
+            "invalid host admitted_tables_mask {:?}",
+            host.admitted_tables_mask
+        )
+    })?;
+    let required = u128::from_str_radix(&bundle.required_tables_mask, 16).map_err(|_| {
+        format!(
+            "invalid bundle required_tables_mask {:?}",
+            bundle.required_tables_mask
+        )
+    })?;
+    let missing = required & !admitted;
+    if missing != 0 {
+        let tid = missing.trailing_zeros();
+        return Err(format!("unadmitted Format-7 table id {tid}"));
+    }
+    for (table, digest) in &bundle.optional_table_digests {
+        if host.optional_table_digests.get(table) != Some(digest) {
+            return Err(format!("optional table {table} digest mismatch ({digest})"));
+        }
+    }
+    Ok(())
+}
+
 /// Directional `(min_reader_version, written_version)` persisted-state version range
 /// (LLP 1209.000 D3, LLP 1172.014 E2/E4).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

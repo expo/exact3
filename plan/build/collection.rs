@@ -247,35 +247,18 @@ pub(super) fn write_codec(out: &mut String, row: &str, fields: &[Field], tail: &
 }
 
 fn write_body_layout(out: &mut String, schema: &Schema) {
-    let header: Vec<_> = schema
-        .header
+    let opt_headers: Vec<_> = schema.header[1..]
         .iter()
         .map(|field| field.codec == "string")
         .collect();
-    writeln!(out, "const HEADER_STRINGS: &[bool] = &{header:?};").unwrap();
-    let header_slots: Vec<_> = schema
-        .header
+    writeln!(out, "const OPT_HEADER_STRINGS: &[bool] = &{opt_headers:?};").unwrap();
+    let header_slots: Vec<_> = schema.header[1..]
         .iter()
         .enumerate()
-        .filter_map(|(index, field)| (field.codec == "opt:slots").then_some(index))
+        .filter_map(|(bit, field)| (field.codec == "opt:slots").then_some(bit))
         .collect();
-    writeln!(
-        out,
-        "const HEADER_SLOT_FIELDS: &[usize] = &{header_slots:?};"
-    )
-    .unwrap();
-    let nodes = schema
-        .tables
-        .iter()
-        .position(|table| table.name == "nodes")
-        .unwrap();
-    let widths: Vec<_> = schema.tables[..=nodes]
-        .iter()
-        .map(|table| {
-            assert!(!table.omit_empty_tail && !table.format_extension);
-            row_width(table)
-        })
-        .collect();
+    writeln!(out, "const HEADER_SLOT_BITS: &[usize] = &{header_slots:?};").unwrap();
+    let widths: Vec<_> = schema.tables.iter().map(row_width).collect();
     writeln!(
         out,
         "const ROW_WIDTHS: [usize; {}] = {widths:?};",
@@ -298,7 +281,8 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
         ),
         ("nodes", &[("node_type", "u8")][..]),
     ] {
-        let (index, table) = schema.tables[..=nodes]
+        let (index, table) = schema
+            .tables
             .iter()
             .enumerate()
             .find(|(_, table)| table.name == name)

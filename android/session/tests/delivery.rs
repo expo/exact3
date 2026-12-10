@@ -164,6 +164,7 @@ fn build_signed_bundle(
             writes: 1,
         },
         assets,
+        plan_requirements: None,
     };
     let manifest_text = serde_json::to_string(&manifest).unwrap();
     let manifest_sha = encode_hex(sha256(manifest_text.as_bytes()));
@@ -217,6 +218,7 @@ fn make_config(embedded_dir: &Path, keys: &Keys, base_now: u64, embedded_plan: &
             linked_capabilities: BTreeSet::new(),
             min_schema_version: 1,
             embedded_bundle_id: "android-v1".to_string(),
+            plan_format_contract: None,
         },
         embedded_schema: Schema {
             min_read: 1,

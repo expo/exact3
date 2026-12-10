@@ -1,14 +1,14 @@
-//! Native `#![no_std]` Core execution tests for Format-6 `component_defs`/`component_uses`
-//! (`LLP 1243.002` D2).
+//! Native `#![no_std]` Core execution tests for Format-7 `component_defs`/`component_uses`
+//! (`LLP 1243.002` D2, `LLP 1247` D4).
 
 use exact_core::layout_seam::Constraints;
 use exact_core_plan::{StyleColumn, COMPONENTS, DECODE_COMPONENTS};
-use exact_plan::{ActionsId, Plan};
+use exact_plan::{table_id, ActionsId, Plan, PlanError};
 
 #[test]
 fn native_core_components_match_inline_and_decouple_decoder_from_execution() {
     // 1. apps/hello: zero component decoder, zero component execution.
-    let hello = contract::compile("component App\n  view\n    text \"hello\"\n").unwrap();
+    let hello = contract::compile("component App:\n  view:\n    text \"hello\"\n").unwrap();
     let hello_links = exact_core_link::emit(&hello).unwrap();
     assert!(!hello.uses_components_format());
     assert!(hello.component_defs.is_empty());
@@ -16,16 +16,20 @@ fn native_core_components_match_inline_and_decouple_decoder_from_execution() {
 
     // 2. Typed-route plan with 0 component defs: DECODE_COMPONENTS set, COMPONENTS unset.
     let routed = contract::compile(
-        "routes nav\n  home \"/\" Home\n  item \"/item/:id: uint\" Item\ncomponent App\n  view\n    column\n      outlet\ncomponent Home\n  view\n    text \"home\"\ncomponent Item\n  props\n    id: number\n  view\n    text `${id}`\n",
+        "routes nav:\n  home \"/\" Home\n  item \"/item/:id: uint\" Item\ncomponent App:\n  view:\n    column:\n      outlet\ncomponent Home:\n  view:\n    text \"home\"\ncomponent Item(id: number):\n  view:\n    text `${id}`\n",
     )
     .unwrap();
     assert!(routed.uses_components_format());
     assert!(routed.component_defs.is_empty());
     let routed_bytes = routed.encode();
-    assert!(Plan::decode_linked(&routed_bytes, None).is_err());
-    assert!(
-        Plan::decode_linked(&routed_bytes, Some(exact_plan::ComponentPlanLink::LINKED)).is_ok()
-    );
+    assert!(matches!(
+        Plan::decode_admitted::<{ table_id::BASE_MASK }>(&routed_bytes),
+        Err(PlanError::UnadmittedTable { .. })
+    ));
+    assert!(Plan::decode_admitted::<
+        { table_id::BASE_MASK | table_id::COMPONENT_MASK | table_id::FRAMES_MASK },
+    >(&routed_bytes)
+    .is_ok());
     let routed_links = exact_core_link::emit(&routed).unwrap();
     let mask_line = routed_links
         .lines()
@@ -49,14 +53,14 @@ fn native_core_components_match_inline_and_decouple_decoder_from_execution() {
     // 3. Compiled-once component plan: native Core execution matches inline expansion.
     let make_src = |uses: usize| {
         let mut s = String::from(
-            "component App\n  state flipped = false\n  action toggle\n    flipped = !flipped\n  view\n    column\n",
+            "component App:\n  state flipped = false\n  action toggle:\n    flipped = !flipped\n  view:\n    column:\n",
         );
         for i in 0..uses {
             let label = if i % 2 == 0 { "even" } else { "odd" };
             s.push_str(&format!("      Badge(label=\"{label}\", active=flipped)\n"));
         }
         s.push_str(
-            "component Badge\n  props\n    label: string\n    active: bool\n  derive caption = active ? `${label}!` : label\n  view\n    row\n      text caption\n      if active\n        text \"on\"\n",
+            "component Badge(label: string, active: bool):\n  derive caption = active ? `${label}!` : label\n  view:\n    row:\n      text caption\n      if active:\n        text \"on\"\n",
         );
         s
     };
@@ -171,7 +175,7 @@ fn native_core_components_match_inline_and_decouple_decoder_from_execution() {
     );
 
     // W1 seed: swapping prop arguments on use 0 breaks parity with inline.
-    let pair_src = "component App\n  view\n    column\n      Pair(a=\"alpha\", b=\"beta\")\n      Pair(a=\"gamma\", b=\"delta\")\ncomponent Pair\n  props\n    a: string\n    b: string\n  view\n    row\n      text a\n      text b\n";
+    let pair_src = "component App:\n  view:\n    column:\n      Pair(a=\"alpha\", b=\"beta\")\n      Pair(a=\"gamma\", b=\"delta\")\ncomponent Pair(a: string, b: string):\n  view:\n    row:\n      text a\n      text b\n";
     let mut pair_c = contract::compile(pair_src).unwrap();
     let r = pair_c.component_uses[0].args;
     pair_c.args.swap(r.start as usize, r.start as usize + 1);
@@ -253,43 +257,37 @@ fn slice_b_framed_components_execute_natively_and_match_inline_parity() {
 
     // 1 + 2 + 3: stateful sibling cards + curried action(string) prop + nested pure child.
     let app_src = r#"
-component App
+component App:
   state picked = "none"
-  action choose(id: string)
+  action choose(id: string):
     picked = id
-  view
-    column
+  view:
+    column:
       text `picked:${picked}`
       ItemCard(id="alpha", title="Alpha", onPick=choose)
       ItemCard(id="beta", title="Beta", onPick=choose)
 
-component Tag
-  props
-    label: string
-  view
+component Tag(label: string):
+  view:
     text `[${label}]`
 
-component ItemCard
-  props
-    id: string
-    title: string
-    onPick: action(string)
+component ItemCard(id: string, title: string, onPick: action(string)):
   state open = false
-  action toggle
+  action toggle:
     open = !open
   derive header = open ? `${title}:open` : `${title}:closed`
-  view
-    column
-      button press=toggle testId=`toggle-${id}` appearance="none"
+  view:
+    column:
+      button(press=toggle, testId=`toggle-${id}`, appearance="none"):
         text header
-      if open
+      if open:
         Tag(label=id)
-      button press=onPick(id) testId=`pick-${id}` appearance="none"
+      button(press=onPick(id), testId=`pick-${id}`, appearance="none"):
         text `pick:${id}`
 "#;
     let framed = compile_at(app_src, ComponentTier::Frames);
     let inline = compile_at(app_src, ComponentTier::Inline);
-    assert!(framed.uses_frames_format(), "must use FRAMES_FORMAT_DIGEST");
+    assert!(framed.uses_frames_format(), "must populate FRAMES_MASK");
     assert!(
         !framed.component_def_frames.is_empty(),
         "ItemCard must emit component_def_frames"
@@ -298,10 +296,16 @@ component ItemCard
         !framed.component_use_frames.is_empty(),
         "ItemCard uses must emit component_use_frames"
     );
-    // Roundtrip encode/decode via FRAMES_FORMAT_DIGEST.
+    // Roundtrip encode/decode via Format-7 admitted mask.
     let framed_bytes = framed.encode();
-    let decoded = Plan::decode_linked(&framed_bytes, Some(exact_plan::ComponentPlanLink::LINKED))
-        .expect("framed plan decodes cleanly");
+    assert!(matches!(
+        Plan::decode_admitted::<{ table_id::BASE_MASK }>(&framed_bytes),
+        Err(PlanError::UnadmittedTable { .. })
+    ));
+    let decoded = Plan::decode_admitted::<
+        { table_id::BASE_MASK | table_id::COMPONENT_MASK | table_id::FRAMES_MASK },
+    >(&framed_bytes)
+    .expect("framed plan decodes cleanly");
     assert_eq!(decoded.encode(), framed_bytes);
 
     let mut s_framed = exact_core_link::boot(
@@ -344,12 +348,12 @@ component ItemCard
 
     // 4. Curve D: binary-branch `slot` wrappers at depth 12 — must stay < 15 KB!
     let mut curve_d = String::from(
-        "component App\n  view\n    column\n      L0()\n        text \"leaf\"\n      L0()\n        text \"leaf2\"\n",
+        "component App:\n  view:\n    column:\n      L0():\n        text \"leaf\"\n      L0():\n        text \"leaf2\"\n",
     );
     for d in 0..12 {
         let next = if d + 1 < 12 {
             format!(
-                "      L{}()\n        children\n      L{}()\n        children\n",
+                "      L{}():\n        children\n      L{}():\n        children\n",
                 d + 1,
                 d + 1
             )
@@ -357,7 +361,7 @@ component ItemCard
             "      children\n      children\n".to_string()
         };
         curve_d.push_str(&format!(
-            "component L{d}\n  slot\n  view\n    column\n{next}"
+            "component L{d}:\n  slot\n  view:\n    column:\n{next}"
         ));
     }
     let curve_d_framed = compile_at(&curve_d, ComponentTier::Frames);
@@ -371,7 +375,7 @@ component ItemCard
     );
     assert!(
         curve_d_framed.uses_frames_format(),
-        "Curve D must use FRAMES_FORMAT_DIGEST"
+        "Curve D must populate FRAMES_MASK"
     );
     assert!(
         !curve_d_framed.component_slots.is_empty(),
@@ -383,7 +387,7 @@ component ItemCard
         curve_d_bytes.len()
     );
     // Depth-3 binary-branch slot parity against inline oracle!
-    let slot3 = "component App\n  view\n    column\n      W0()\n        text \"A\"\n      W0()\n        text \"B\"\ncomponent W0\n  slot\n  view\n    column\n      W1()\n        children\n      W1()\n        children\ncomponent W1\n  slot\n  view\n    row\n      children\n      children\n";
+    let slot3 = "component App:\n  view:\n    column:\n      W0():\n        text \"A\"\n      W0():\n        text \"B\"\ncomponent W0:\n  slot\n  view:\n    column:\n      W1():\n        children\n      W1():\n        children\ncomponent W1:\n  slot\n  view:\n    row:\n      children\n      children\n";
     let slot3_f = compile_at(slot3, ComponentTier::Frames);
     let slot3_i = compile_at(slot3, ComponentTier::Inline);
     let sf = exact_core_link::boot(

@@ -3,7 +3,7 @@ use super::*;
 use exact_apple_stamp::{
     host_manifest::{
         current_kernel_schema_digest, empty_surface_set, sha256_hex, HostPackManifest,
-        HostTemplate, PlanFormatDigests, SdkMetadata, HOST_MANIFEST_REL_PATH,
+        HostTemplate, PlanFormatContract, SdkMetadata, HOST_MANIFEST_REL_PATH,
         HOST_MANIFEST_SCHEMA_VERSION,
     },
     manifest_impact::CORE_ADMISSION_DIGEST,
@@ -115,7 +115,7 @@ fn emit_pack(out: &Path, commit: &str, spec: PackSpec<'_>) -> Result<PathBuf> {
         commit: commit.clone(),
         target: spec.target.into(),
         plan_format_version: exact_plan::FORMAT_VERSION,
-        plan_format_digests: PlanFormatDigests::current(),
+        plan_format_contract: PlanFormatContract::current(),
         kernel_schema_digest: current_kernel_schema_digest(),
         sdk: detect_sdk_metadata(spec.simulator)?,
         hosts: vec![HostTemplate {
