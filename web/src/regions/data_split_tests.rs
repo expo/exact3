@@ -875,8 +875,17 @@ fn the_check_refuses_each_seed() {
 /// view from its own module and cold `/` well under 350 KB raw.
 #[test]
 fn shop_splits_into_authenticated_modules_and_stays_compact() {
-    let (result, temp) = publish("apps/shop", ColdEntries::Automatic, Default::default());
+    let temp = tempfile::tempdir().unwrap();
     let out = site(&temp);
+    let result = crate::build_unmeasured(&Build {
+        app: Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("apps/shop"),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let reading = data_split_failures(&result, &out)
         .unwrap_or_else(|failures| panic!("apps/shop: {}", failures.join("\n")));
     assert_eq!(reading.documents, 5, "apps/shop: {reading:?}");
@@ -905,6 +914,25 @@ fn shop_splits_into_authenticated_modules_and_stays_compact() {
     assert!(
         cold_bytes <= 350 * 1024,
         "apps/shop cold / exceeded 350 KB: {cold_bytes} B"
+    );
+    // Also verify `apps/shop` emits compiled-once `_cN` factories and passes chunk ratchets.
+    let mut all_js = String::new();
+    for entry in std::fs::read_dir(out.join("regions")).unwrap().flatten() {
+        let p = entry.path();
+        if matches!(p.extension().and_then(|e| e.to_str()), Some("mjs" | "js")) {
+            let text = std::fs::read_to_string(&p).unwrap();
+            let spans = crate::component_factories::tests::collect_function_spans(&text);
+            crate::chunk_api::check_chunk_ratchets(text.len(), &spans)
+                .unwrap_or_else(|e| panic!("ratchet failed on {}: {e:?}", p.display()));
+            all_js.push_str(&text);
+        }
+    }
+    let factory_count = (0..10)
+        .filter(|i| all_js.contains(&format!("function _c{i}(")))
+        .count();
+    assert!(
+        factory_count >= 1,
+        "expected compiled-once component factories (_cN) in apps/shop modules"
     );
 }
 

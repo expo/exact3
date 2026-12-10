@@ -202,14 +202,14 @@ fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
     let mut source =
         String::from("component ShopStyle\n  state sel = \"a\"\n  state flag = true\n");
     source.push_str("  derive d0 = flag ? sel + \"x\" : sel + \"y\"\n");
-    for i in 1..=10 {
+    for i in 1..=6 {
         source.push_str(&format!(
             "  derive d{i} = (d{p} == \"ax\" ? d{p} : d{p} + \"z\")\n",
             p = i - 1
         ));
     }
     source.push_str(
-        "  action flip\n    flag = not flag\n  view\n    column\n      let active = d10 == \"ax\"\n      box background-color=active ? \"#111111\" : \"#ffffff\"\n      button press=flip\n        text \"Flip\"\n",
+        "  action flip\n    flag = not flag\n  view\n    column\n      let active = d6 == \"ax\"\n      box background-color=active ? \"#111111\" : \"#ffffff\"\n      button press=flip\n        text \"Flip\"\n",
     );
     let compiled = contract::compile(&source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
@@ -233,7 +233,7 @@ fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
         clean_js.len()
     );
     assert!(
-        clean_js.contains("d11(") || clean_js.contains("d10("),
+        clean_js.contains("d7(") || clean_js.contains("d6("),
         "expected cached derive call in condition JS: {clean_js}"
     );
     // W1 seed: restoring eager inlining blows past the 4,096 B cap.

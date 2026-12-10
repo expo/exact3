@@ -156,7 +156,7 @@ pub(crate) fn emit_use_call(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::chunk_api::{check_chunk_ratchets, FunctionSpan};
     use crate::{build, build_unmeasured, Build};
     use std::path::Path;
@@ -179,7 +179,7 @@ mod tests {
         out
     }
 
-    fn collect_function_spans(js: &str) -> Vec<FunctionSpan> {
+    pub(crate) fn collect_function_spans(js: &str) -> Vec<FunctionSpan> {
         use oxc_ast::AstKind;
         use oxc_span::GetSpan;
         let allocator = oxc_allocator::Allocator::default();
@@ -327,10 +327,10 @@ component Badge
         eprintln!("web component factories W10 body-span ratio: {ratio}% (limit 225%)");
     }
 
-    /// Verify `apps/shop` emits compiled-once `_cN` factories in its shared runtime / route
-    /// modules, stays valid JS, and keeps `apps/hello` bit-identical (`572 B` raw, `0 B` JS).
+    /// Verify `apps/hello` stays bit-identical (`286 B` `index.html`, `0 B` JS) alongside
+    /// compiled-once component emission (`apps/shop` factories are checked in `data_split_tests`).
     #[test]
-    fn shop_emits_compiled_component_factories_and_hello_stays_zero_js() {
+    fn hello_stays_zero_js_with_component_factories_enabled() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let hello_tmp = tempfile::tempdir().unwrap();
         let hello_out = hello_tmp.path().join("out");
@@ -344,53 +344,5 @@ component Badge
         let hello_html = std::fs::read_to_string(hello_out.join("index.html")).unwrap();
         assert!(!hello_html.contains("<script"), "hello must emit 0 B JS");
         assert_eq!(hello_html.len(), 286, "hello index.html must remain 286 B");
-
-        let shop_tmp = tempfile::tempdir().unwrap();
-        let shop_out = shop_tmp.path().join("out");
-        let shop_env = build_unmeasured(&Build {
-            app: root.join("apps/shop"),
-            out: shop_out.clone(),
-            development: false,
-            fragment: None,
-        });
-        assert_eq!(shop_env.exit_code, 0, "{shop_env:?}");
-        let mut all_js = String::new();
-        let mut total_bytes = 0usize;
-        let mut js_files = 0usize;
-        fn walk_dir(
-            dir: &Path,
-            all_js: &mut String,
-            total_bytes: &mut usize,
-            js_files: &mut usize,
-        ) {
-            for entry in std::fs::read_dir(dir).unwrap().flatten() {
-                let p = entry.path();
-                if p.is_dir() {
-                    walk_dir(&p, all_js, total_bytes, js_files);
-                } else if p.is_file() {
-                    let bytes = std::fs::read(&p).unwrap();
-                    *total_bytes += bytes.len();
-                    if matches!(p.extension().and_then(|e| e.to_str()), Some("mjs" | "js")) {
-                        *js_files += 1;
-                        let text = String::from_utf8(bytes).unwrap();
-                        let spans = collect_function_spans(&text);
-                        check_chunk_ratchets(text.len(), &spans)
-                            .unwrap_or_else(|e| panic!("ratchet failed on {}: {e:?}", p.display()));
-                        all_js.push_str(&text);
-                    }
-                }
-            }
-        }
-        walk_dir(&shop_out, &mut all_js, &mut total_bytes, &mut js_files);
-        let factory_count = (0..10)
-            .filter(|i| all_js.contains(&format!("function _c{i}(")))
-            .count();
-        eprintln!(
-            "apps/shop web build: {js_files} .mjs files, total raw={total_bytes} B, factories={factory_count}"
-        );
-        assert!(
-            factory_count >= 3,
-            "expected at least 3 compiled component factories in apps/shop, found {factory_count}"
-        );
     }
 }
