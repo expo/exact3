@@ -17,20 +17,24 @@ macro_rules! calls {
 #[macro_export]
 macro_rules! export {
     ($game:ty) => {
-        $crate::export!(@ $game, make, load, adopt_staged);
+        $crate::export!(@ $game, make, load, adopt_staged, frame_default);
     };
     ($game:ty, supplied) => {
-        $crate::export!(@ $game, make_supplied, load_supplied, adopt_staged_supplied);
+        $crate::export!(@ $game, make_supplied, load_supplied, adopt_staged_supplied, frame_default);
         $crate::calls! {
             content(s) -> u32 = s.supply();
         }
     };
-    (@ $game:ty, $make:ident, $load:ident, $adopt:ident) => {
+    ($game:ty, custom_hooks) => {
+        $crate::export!(@ $game, make, load, adopt_staged, frame_custom);
+    };
+    (@ $game:ty, $make:ident, $load:ident, $adopt:ident, $hooks:ident) => {
         use $crate::Session as WebSession;
         $crate::calls! {
             make(s) -> u32 = s.$make::<$game>();
             load(s) -> u32 = s.$load();
         }
+        $crate::export!(@hooks $hooks);
         $crate::calls! {
             allocate(s, len: u32) -> *mut u8 = s.allocate(len);
             set_capabilities(s, bits: u32) -> () = s.set_capabilities(bits);
@@ -40,14 +44,11 @@ macro_rules! export {
             stamp(s, at: f64) -> () = s.stamp(at);
             input(s) -> u32 = s.input();
             advance(s, n: u64) -> u32 = s.advance(n);
-            live(s, now: f64) -> u32 = s.live(now);
             clock(s, how: u32) -> u32 = s.clock(how);
-            frame(s, id: u32, phase: f32) -> u32 = s.frame(id, phase);
             report(s, id: u32, phase: f32) -> u32 = s.report(id, phase);
             hash(s) -> u32 = s.hash();
             save(s) -> u32 = s.save();
             state(s) -> u32 = s.state();
-            rebuild(s, generation: u32) -> u32 = s.rebuild(generation);
             next_tick(s) -> u64 = s.next_tick();
             panicked(s) -> bool = s.panicked();
             message(s) -> *const u8 = s.message_bytes().as_ptr();
@@ -56,6 +57,24 @@ macro_rules! export {
             output_len(s) -> u32 = if s.panicked() { 0 } else { s.output.len() as u32 };
             output_arena_len(s) -> u32 = if s.panicked() { 0 } else { s.arena_len() };
             output_staged(s) -> u32 = if s.panicked() { 0 } else { s.staged() };
+        }
+        #[cfg(all(target_arch = "wasm32", debug_assertions))]
+        $crate::calls! {
+            adopt_staged(s, allow_restart: u32) -> u32 = s.$adopt::<$game>(allow_restart);
+            probe_fork(s) -> u32 = s.probe_fork();
+            forked_save(s) -> u32 = s.forked_save();
+            commit_staged(s) -> u32 = s.commit_staged();
+            save_with_content(s) -> u32 = s.save_with_content();
+            reconcile_actions(s) -> u32 = s.reconcile_actions();
+            holding_actions(s) -> u32 = s.holding_actions();
+        }
+        $crate::proof_exports!($game);
+    };
+    (@hooks frame_default) => {
+        $crate::calls! {
+            live(s, now: f64) -> u32 = s.live(now);
+            frame(s, id: u32, phase: f32) -> u32 = s.frame(id, phase);
+            rebuild(s, generation: u32) -> u32 = s.rebuild(generation);
         }
         /// Allocates an empty session; a second session in a wasm instance returns null.
         #[cfg_attr(target_arch = "wasm32", no_mangle)]
@@ -72,18 +91,8 @@ macro_rules! export {
             // The host owns this live Box exclusively; a poisoned world must never drop.
             if !unsafe { &*s }.panicked() { drop(unsafe { Box::from_raw(s) }); }
         }
-        #[cfg(all(target_arch = "wasm32", debug_assertions))]
-        $crate::calls! {
-            adopt_staged(s, allow_restart: u32) -> u32 = s.$adopt::<$game>(allow_restart);
-            probe_fork(s) -> u32 = s.probe_fork();
-            forked_save(s) -> u32 = s.forked_save();
-            commit_staged(s) -> u32 = s.commit_staged();
-            save_with_content(s) -> u32 = s.save_with_content();
-            reconcile_actions(s) -> u32 = s.reconcile_actions();
-            holding_actions(s) -> u32 = s.holding_actions();
-        }
-        $crate::proof_exports!($game);
     };
+    (@hooks frame_custom) => {};
 }
 
 /// Exports look-part installation for the page build's description digest.

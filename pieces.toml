@@ -931,6 +931,7 @@ grow = [
     [13, "LLP 1244 D1: add zero-dep OsTextBridge trait in game/host/src/text.rs."],
     [-471, "Extract game/fixtures/chronobounce into its own pieces.toml row."],
     [624, "Add AssetBakeSpec::compute_shaders in game/bake and native-only compute-culled DrawIndexedIndirect ambient firefly/pollen FrameOverlay in game/fixtures/plant-life."],
+    [349, "Add vector-swarm-contract-web sibling WASM entry (SwarmSession compute+painter+WebCanvas2D overlay, ContractTold hud_json bridge, and schema/page/HTML)."],
 ]
 
 [[piece]]
@@ -1007,6 +1008,7 @@ interface = "game/web/src/lib.rs"
 ceiling = 5097
 grow = [
     [7, "Allow development web pages to opt out of GPU timestamps via page.timestamps = false or --no-timestamps."],
+    [291, "Add opt-in OffscreenCanvas 2D OS text bridge (game/web/os-text.mjs), compute staged detection and custom_hooks export arm, and OS_TEXT deletion-equivalence gate (0 B when unused)."],
 ]
 
 [[piece]]

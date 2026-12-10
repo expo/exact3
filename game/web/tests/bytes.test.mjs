@@ -491,6 +491,8 @@ const ALLOWANCES = {
   "plant-life-contract-web-nightly": [72704, "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
   "plant-life-contract-web-stable": [131072, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003), and procedural PBR patterns, sky clouds, ShadowQuality::High, bilateral GTAO, denoised ContactShadows, and LLP 1232 runtime updates"],
   "starter-3d-stable": [36864, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates"],
+  "vector-swarm-contract-web-nightly": [53248, "Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
+  "vector-swarm-contract-web-stable": [80896, "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
 };
 const recordOf = row => row.total + row.grow.reduce((n, g) => n + g.bytes, 0);
 async function recordedPages() {
@@ -857,6 +859,7 @@ describe('delivery JavaScript bundling and minification', () => {
       'game/post/tests/linked.mjs',
       'game/web/host.mjs',
       'game/web/worker.mjs',
+      'game/web/os-text.mjs',
       'game/web/refusal.mjs',
       'game/web/wire.mjs',
       'game/web/record.mjs',
@@ -1005,7 +1008,7 @@ describe('delivery JavaScript bundling and minification', () => {
       pageSeams(sources, await selectGame(['--game', 'drift']));
       sources['./host.mjs'] = sources['./host.mjs'].replace('    firstFrame:', "    development: (topic, bytes) => request('development', { topic, bytes: [...bytes] }),\n    firstFrame:");
       assert.equal(await readFile(join(dev.dir, 'host.mjs'), 'utf8'), marked(soundGate(sources['./host.mjs'].replace('/* BRIDGE_IMPORTS */', ''), false)));
-      assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), await readFile('gpu/ring/ring.mjs', 'utf8'));
+      assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), (await readFile('gpu/ring/ring.mjs', 'utf8')).replaceAll('EXACT_GPU_TIMESTAMPS', 'true'));
     } finally {
       await rm(dev.dir, { recursive: true, force: true });
     }

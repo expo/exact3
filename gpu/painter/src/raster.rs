@@ -1,5 +1,4 @@
 use crate::*;
-use std::collections::BTreeMap;
 pub const STRIP_HEIGHT: u32 = 4;
 #[derive(Clone, Default, Debug)]
 pub struct RasterStats {
@@ -211,7 +210,8 @@ fn row(
     cuts.sort_by(f32::total_cmp);
     cuts.dedup();
     // Each boundary contributes its partial pixels and one constant suffix.
-    let mut sums = BTreeMap::<u32, (f32, f32)>::new();
+    // Stored in a Vec sorted by column x and coalesced before sweeping (avoids BTreeMap in wasm32).
+    let mut events = Vec::<(u32, f32, f32)>::new();
     for slab in cuts.windows(2) {
         let (a, b) = (slab[0], slab[1]);
         let mid = (a + b) * 0.5;
@@ -237,7 +237,7 @@ fn row(
             let start = (u.min(v).floor() as u32).min(width);
             let end = (u.max(v).ceil() as u32).min(width);
             for x in start..end {
-                sums.entry(x).or_default().1 += sign * (1. - ramp(u, v, x));
+                events.push((x, 0.0, sign * (1. - ramp(u, v, x))));
                 if cfg!(debug_assertions) {
                     mask.stats.edge_tiles_visited += 1;
                 }
@@ -245,13 +245,23 @@ fn row(
             if cfg!(debug_assertions) {
                 mask.stats.edge_tiles_visited += 1;
             }
-            sums.entry(end).or_default().0 += sign;
+            events.push((end, sign, 0.0));
         }
     }
+    events.sort_by_key(|&(x, _, _)| x);
     let quant = |a: f32| (a.clamp(0., 1.) * 255.).round() as u8;
     let mut base = 0.;
     let mut prev = 0;
-    for (x, (delta, partial)) in sums {
+    let mut i = 0;
+    while i < events.len() {
+        let x = events[i].0;
+        let mut delta = 0.0f32;
+        let mut partial = 0.0f32;
+        while i < events.len() && events[i].0 == x {
+            delta += events[i].1;
+            partial += events[i].2;
+            i += 1;
+        }
         if x > prev {
             mask.run(columns.start + prev, y, x - prev, quant(base))
         }

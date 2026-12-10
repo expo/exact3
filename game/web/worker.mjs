@@ -37,7 +37,7 @@ const ask = async (allowFallback, foundAdapter) => {
   if (!navigator.gpu) throw Error('WebGPU unavailable; fix: enable WebGPU in a secure browser');
   const adapter = foundAdapter ?? await navigator.gpu.requestAdapter(); current();
   if (!adapter || (adapter.info.isFallbackAdapter && !allowFallback)) throw Object.assign(Error('hardware adapter required; fix: enable hardware WebGPU or explicitly allow fallback'), { adapter });
-  const desc = webGpuDeviceDescriptor(adapter, gpuTimestamps ? ['texture-compression-astc', 'texture-compression-bc', 'timestamp-query'] : ['texture-compression-astc', 'texture-compression-bc']);
+  const desc = webGpuDeviceDescriptor(adapter, gpuTimestamps ? ['texture-compression-astc', 'texture-compression-bc', 'timestamp-query', 'indirect-first-instance'] : ['texture-compression-astc', 'texture-compression-bc', 'indirect-first-instance']);
   const found = await adapter.requestDevice(desc); if (stopped) found.destroy(); current(); raw = found; return found;
 };
 let asked = ask(false), compiled = WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal }));
@@ -109,7 +109,8 @@ const enqueue = fn => { chain = chain.then(fn).catch(fail); };
 let fullDrain = true, watching = false;
 const pollReplies = () => {
   current();
-  const replies = decodeReplies(device.poll());
+  const rawReplies = device.poll(), replies = decodeReplies(rawReplies);
+  OS_TEXT && rawReplies instanceof Uint8Array && wasm?.replies && (put(rawReplies), invoke('replies'));
   if (replies.some(r => r.body.name === 'DeviceLost')) { recovering = true; return null; }
   for (const r of replies) if (['Refused', 'Fault'].includes(r.body.name)) throw Error(r.body.reason ?? r.body.refusal.reason);
   return replies;
@@ -236,7 +237,9 @@ async function dispatch(data) {
           .catch(error => { throw Error(`the game's module did not compile (${error.message}); fix: serve the game's wasm beside its worker, as application/wasm`); });
         MARKS && performance.mark('start.compiled');
         answered = await wait(first ?? ask(options.allowFallback));
-        binding = bindEncoder(answered, module, { request, refused });
+        const osText = OS_TEXT && await wait(import('./os-text.mjs'));
+        const osImports = OS_TEXT && osText.createOsTextImports(() => wasm?.memory);
+        binding = bindEncoder(answered, module, { request, refused, ...(OS_TEXT ? { imports: osImports } : {}) });
       } catch (error) { first?.then(d => d.destroy(), () => {}); answered?.destroy(); throw error; }
       MARKS && performance.mark('start.device');
       ({ wasm, pointer, device, draw: submitFrame } = binding);

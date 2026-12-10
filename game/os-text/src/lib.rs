@@ -2,12 +2,13 @@
 //!
 //! Backends:
 //! - Apple (`target_vendor = "apple"`): CoreText + CoreGraphics (`"CoreText"`), zero external deps.
-//! - Android (when `set_android_bridge` is installed by `exact-game-android`): Android API 31+
-//!   `TextRunShaper` + `Canvas.drawGlyphs` over JNI (`"AndroidCanvas"`).
+//! - Host bridge (via `set_host_bridge` / `set_android_bridge`): Android API 31+
+//!   `TextRunShaper` + `Canvas.drawGlyphs` over JNI (`"AndroidCanvas"`), or Browser Worker
+//!   `OffscreenCanvas` 2D over raw `wasm32` FFI (`"WebCanvas2D"`).
 //! - Linux / headless / fallback: deterministic 5×7 ASCII + procedural RGBA8 color-emoji badges
 //!   (`"Fallback"`), exercising both `Alpha8` and `Rgba8` atlases with zero OS font dependencies.
 //!
-//! Strictly `P12`-clean: zero process-wide mutable state; every font table, JNI bridge handle,
+//! Strictly `P12`-clean: zero process-wide mutable state; every font table, host bridge handle,
 //! and bounded glyph bitmap memo cache lives inside [`OsGlyphEngine`].
 #![deny(unsafe_code)]
 
@@ -16,6 +17,9 @@
 mod apple_ffi;
 pub mod decode;
 pub mod fallback;
+#[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)]
+pub mod wasm_ffi;
 
 use decode::{decode_rasterized_glyph, decode_shaped_line, GLYPH_FLAG_COLOR};
 use exact_game_host::OsTextBridge;
@@ -32,7 +36,10 @@ pub const MAX_MEMO_GLYPHS: usize = 512;
 enum Backend {
     #[cfg(target_vendor = "apple")]
     AppleCoreText(apple_ffi::AppleCoreText),
-    AndroidBridge(Arc<dyn OsTextBridge>),
+    HostBridge {
+        name: &'static str,
+        bridge: Arc<dyn OsTextBridge>,
+    },
     Fallback5x7,
 }
 
@@ -74,20 +81,27 @@ impl OsGlyphEngine {
         }
     }
 
-    /// Installs an OS text bridge (e.g. Android `ExactWorldSurface` JNI bridge), activating
-    /// the `"AndroidCanvas"` backend and clearing any previously memoized glyphs.
-    pub fn set_android_bridge(&mut self, bridge: Arc<dyn OsTextBridge>) {
-        self.backend = Backend::AndroidBridge(bridge);
+    /// Installs a named host OS text bridge (e.g. `"AndroidCanvas"` over JNI or `"WebCanvas2D"`
+    /// over `wasm32` FFI), clearing any previously memoized glyphs.
+    pub fn set_host_bridge(&mut self, name: &'static str, bridge: Arc<dyn OsTextBridge>) {
+        self.backend = Backend::HostBridge { name, bridge };
         self.memo.clear();
         self.rasterize_calls = 0;
     }
 
-    /// Canonical name of the active OS text backend (`"CoreText"`, `"AndroidCanvas"`, or `"Fallback"`).
+    /// Installs an Android OS text bridge (`ExactWorldSurface` JNI bridge), activating
+    /// the `"AndroidCanvas"` backend and clearing any previously memoized glyphs.
+    pub fn set_android_bridge(&mut self, bridge: Arc<dyn OsTextBridge>) {
+        self.set_host_bridge("AndroidCanvas", bridge);
+    }
+
+    /// Canonical name of the active OS text backend (`"CoreText"`, `"AndroidCanvas"`,
+    /// `"WebCanvas2D"`, or `"Fallback"`).
     pub fn backend_name(&self) -> &'static str {
         match self.backend {
             #[cfg(target_vendor = "apple")]
             Backend::AppleCoreText(_) => "CoreText",
-            Backend::AndroidBridge(_) => "AndroidCanvas",
+            Backend::HostBridge { name, .. } => name,
             Backend::Fallback5x7 => "Fallback",
         }
     }
@@ -137,7 +151,7 @@ impl OsGlyphEngine {
         match &mut self.backend {
             #[cfg(target_vendor = "apple")]
             Backend::AppleCoreText(ct) => ct.shape_line(text, size, bold, color_rgba, decorations),
-            Backend::AndroidBridge(bridge) => {
+            Backend::HostBridge { bridge, .. } => {
                 if let Some(raw) = bridge.shape_line(text, size, bold) {
                     if let Some(decoded) = decode_shaped_line(&raw) {
                         return exgl_line_from_decoded(
@@ -217,7 +231,7 @@ impl OsGlyphEngine {
         match &mut self.backend {
             #[cfg(target_vendor = "apple")]
             Backend::AppleCoreText(ct) => ct.rasterize(face_index, gid, size_bits),
-            Backend::AndroidBridge(bridge) => {
+            Backend::HostBridge { bridge, .. } => {
                 let raw = bridge.rasterize_glyph(face_index, gid, size_px)?;
                 decode_rasterized_glyph(&raw)
             }

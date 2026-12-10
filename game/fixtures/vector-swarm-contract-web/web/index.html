@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vector Swarm (WebGPU)</title>
+</head>
+<body>
+<main id="game-keys">
+<canvas tabindex="0" aria-label="Vector Swarm neon arena" style="width:100vw;height:100vh;display:block"></canvas>
+<p id="error" role="alert"></p>
+</main>
+<script type="module">
+import { open } from './host.mjs';
+window.game = open(document.querySelector('canvas'), {
+  keyTarget: document.querySelector('#game-keys'),
+  onPublish() {},
+  onError(error) { document.querySelector('#error').textContent = String(error); },
+});
+</script>
+</body>
+</html>

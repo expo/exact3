@@ -1,0 +1,18 @@
+[package]
+name = "exact-game-vector-swarm-contract-web"
+description = "Embedded Contract HUD WebGPU WASM entry for Vector Swarm (compute-culled DrawIndexedIndirect + exact-gpu-painter Slice 2 EXGL glyph atlas + WebCanvas2D OffscreenCanvas bridge + GPU Gaussian blur)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+exact-game-core = { workspace = true }
+exact-game-os-text = { workspace = true }
+exact-game-session = { workspace = true }
+exact-game-vector-swarm = { path = "../vector-swarm" }
+exact-game-web = { workspace = true }
+exact-gpu-device = { workspace = true }

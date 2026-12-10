@@ -1643,6 +1643,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-vector-swarm-contract-web"
+version = "0.1.0"
+dependencies = [
+ "exact-game-core",
+ "exact-game-os-text",
+ "exact-game-session",
+ "exact-game-vector-swarm",
+ "exact-game-web",
+ "exact-gpu-device",
+]
+
+[[package]]
 name = "exact-game-web"
 version = "0.1.0"
 dependencies = [
