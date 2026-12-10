@@ -189,7 +189,7 @@ fn notes_slice() {
                     font: 17.,
                 },
                 platform: Box::new(Mono),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             },
         )
         .unwrap()
@@ -1006,7 +1006,7 @@ fn typed_failures(seed: bool) {
                     font: 17.,
                 },
                 platform: Box::new(Fixed),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             },
         )
         .unwrap();
@@ -1055,27 +1055,21 @@ impl exact_engine_api::StyledPlatform for Fixed {
 struct Mono;
 impl exact_engine_api::StyledPlatform for Mono {
     fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
-        use exact_kernel::{
-            AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun, TextStyle,
-        };
-        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
         let size = r.runs[0].style.font_size;
-        let runs = [TextRun::new(
-            &text,
-            TextStyle {
-                font_size: size,
-                ..TextStyle::from_style(&Default::default())
-            },
-        )];
-        let m = exact_kernel::MonospaceMeasurer::default().measure(&TextMeasureRequest {
-            runs: &runs,
-            paragraph: exact_kernel::text::Paragraph::from_style(&Default::default()),
-            width: r.width,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        });
-        exact_engine_api::Metrics::new(m.width, m.height, m.first_baseline.unwrap_or(0.))
+        let advance = size * 0.6;
+        let max_w = chars as f32 * advance;
+        let (width, lines) = match r.width {
+            exact_schema::AxisOffer::Definite(w) if w > 0. && max_w > w => {
+                let per_line = (w / advance).floor().max(1.0);
+                let lines = (chars as f32 / per_line).ceil().max(1.0);
+                (w.min(max_w), lines)
+            }
+            exact_schema::AxisOffer::MinContent => (advance.min(max_w), chars.max(1) as f32),
+            _ => (max_w, 1.0),
+        };
+        let line_h = size * 1.2;
+        exact_engine_api::Metrics::new(width, line_h * lines, size * 0.8)
     }
 }
 #[test]
@@ -1122,7 +1116,7 @@ fn seeded_interrupted_notes_edit_preserves_the_repository() {
                     font: 17.,
                 },
                 platform: Box::new(Mono),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             },
         )
         .unwrap();

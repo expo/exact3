@@ -105,7 +105,7 @@ fn callback_post(rows: usize, advance_inside_callback: bool, timed_worker: bool)
             HostInputs {
                 viewport: DEFAULT_VIEWPORT,
                 platform: Box::new(CallbackPlatform { post: post.clone() }),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             },
         )
         .unwrap();

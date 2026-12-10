@@ -423,7 +423,7 @@ component App
                     font: 16.,
                 },
                 platform: Box::new(Mono),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             },
         )
         .expect("boot shop");

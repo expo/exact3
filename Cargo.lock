@@ -1874,7 +1874,7 @@ dependencies = [
  "exact-core-engine",
  "exact-engine-api",
  "exact-engine-slice",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-scene",
 ]
 
@@ -2331,12 +2331,13 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-engine-slice",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-location",
  "exact-model",
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-schema",
  "toml",
 ]
 

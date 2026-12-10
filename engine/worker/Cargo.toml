@@ -11,6 +11,6 @@ exact-engine-api = { path = "../api" }
 [dev-dependencies]
 exact-core-engine = { path = "../core-engine" }
 exact-engine-slice = { path = "../slice" }
-exact-kernel = { path = "../../kernel" }
+exact-kernel-style = { path = "../../kernel/style" }
 contract = { path = "../../contract/cli" }
 exact-scene = { path = "../../scene" }
