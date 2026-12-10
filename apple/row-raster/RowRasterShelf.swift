@@ -139,7 +139,7 @@ public final class RowRasterShelf {
   private var resident: [RowRasterKey: ResidentEntry] = [:]
   private var inFlight: [UInt64: InFlightEntry] = [:]
   private var activeInFlightKeys: [RowRasterKey: UInt64] = [:]
-  private var pinnedKeys: Set<RowRasterKey> = []
+  private var pinnedKeys: [RowRasterKey: Int] = [:]
 
   public init(sessionId: UInt64, maxBytes: Int = 16 * 1024 * 1024) {
     self.sessionId = sessionId
@@ -158,8 +158,16 @@ public final class RowRasterShelf {
     return entry.image
   }
 
-  public func pin(_ key: RowRasterKey) { pinnedKeys.insert(key) }
-  public func unpin(_ key: RowRasterKey) { pinnedKeys.remove(key) }
+  public func pin(_ key: RowRasterKey) { pinnedKeys[key, default: 0] += 1 }
+  public func unpin(_ key: RowRasterKey) {
+    guard let count = pinnedKeys[key] else { return }
+    if count <= 1 {
+      pinnedKeys.removeValue(forKey: key)
+    } else {
+      pinnedKeys[key] = count - 1
+    }
+  }
+  private func isPinned(_ key: RowRasterKey) -> Bool { (pinnedKeys[key] ?? 0) > 0 }
 
   public func advanceEnvironmentEpoch() {
     envEpoch &+= 1
@@ -253,11 +261,29 @@ public final class RowRasterShelf {
   /// Purges off-screen (unpinned) cached tiles on OS memory warning.
   public func handleMemoryWarning() {
     var removedBytes = 0
-    for (key, entry) in resident where !pinnedKeys.contains(key) {
+    for (key, entry) in resident where !isPinned(key) {
       resident.removeValue(forKey: key)
       removedBytes += entry.bytes
     }
     residentBytes -= removedBytes
+  }
+
+  /// Explicitly reclaims unpinned LRU tiles so sustained high-velocity scrolling never stalls
+  /// back to main-thread `UILabel` creation after filling the shelf budget (`LLP 1250.002`).
+  public func trimUnpinnedForRefill(neededBytes: Int) {
+    _ = evictUnpinnedToFit(neededBytes: max(0, neededBytes))
+  }
+
+  /// Stores a synchronously rendered tile into the resident shelf under the byte budget so
+  /// direction reversals (`+96k -> -96k`) hit cache instead of re-rasterizing on main.
+  public func storeRendered(key: RowRasterKey, image: CGImage) {
+    guard resident[key] == nil, let bytes = key.alignedByteCount, bytes <= maxBytes else { return }
+    if reservedBytes + residentBytes + bytes > maxBytes {
+      guard evictUnpinnedToFit(neededBytes: bytes) else { return }
+    }
+    lruClock &+= 1
+    resident[key] = ResidentEntry(image: image, bytes: bytes, lruTick: lruClock)
+    residentBytes += bytes
   }
 
   /// Reclaims unpinned LRU tiles while resting (no-op while scrolling, LLP 1172.002 E10).
@@ -267,7 +293,7 @@ public final class RowRasterShelf {
     guard residentBytes > goal else { return }
     let candidates =
       resident
-      .filter { !pinnedKeys.contains($0.key) }
+      .filter { !isPinned($0.key) }
       .sorted { $0.value.lruTick < $1.value.lruTick }
     for (key, entry) in candidates {
       if residentBytes <= goal { break }
@@ -292,7 +318,7 @@ public final class RowRasterShelf {
   private func evictUnpinnedToFit(neededBytes: Int) -> Bool {
     let candidates =
       resident
-      .filter { !pinnedKeys.contains($0.key) }
+      .filter { !isPinned($0.key) }
       .sorted { $0.value.lruTick < $1.value.lruTick }
     for (key, entry) in candidates {
       if reservedBytes + residentBytes + neededBytes <= maxBytes { return true }

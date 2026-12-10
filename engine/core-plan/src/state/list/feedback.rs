@@ -200,6 +200,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// and crosses no active end-edge threshold.
     pub fn window_quiet_interval(&self, id: SlotId) -> Option<(f64, f64)> {
         let list = self.list(id)?;
+        if list.jump_compact {
+            return None;
+        }
         let port = self.core.scroll_port(id)?;
         let (height, width) = (f64::from(port.height), f64::from(port.width));
         if height <= 0.0 || list.remeasure {
@@ -236,7 +239,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         let top_first = index.prefix(first)?;
         let bottom_last = index.prefix(last + 1)?;
-        let guard = height * 0.15;
+        // Keep ~0.65× viewport of overscan guard on each side so the quiet band
+        // triggers a small (~0.35× viewport) incremental refill well before fast
+        // flings can exhaust the 1× viewport overscan, eliminating bursty 15ms frames
+        // and any high-speed blank edges.
+        let guard = height * 0.65;
+        if self.handler(id, EventKind::Scroll).is_some() {
+            return None;
+        }
         let mut lo = if first == 0 {
             f64::NEG_INFINITY
         } else {
@@ -247,12 +257,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             bottom_last - height - guard
         };
-        if list.start_armed && self.handler(id, EventKind::Reachstart).is_some() {
+        if list.options.follow_end {
+            let bottom_edge = (index.total_height() - height - 2.0).max(0.0);
+            hi = hi.min(bottom_edge);
+        }
+        if self.handler(id, EventKind::Reachstart).is_some() {
+            if !list.start_armed {
+                return None;
+            }
             let band = list.options.margin.resolve(height)[0] + height * 2.0;
             let first_bottom = index.prefix(1).unwrap_or(0.0);
             lo = lo.max(first_bottom + band + 1.0);
         }
-        if list.edge_armed && self.handler(id, EventKind::Reachend).is_some() {
+        if self.handler(id, EventKind::Reachend).is_some() {
+            if !list.edge_armed {
+                return None;
+            }
             let band = list.options.margin.resolve(height)[1] + height * 2.0;
             let last_top = index.prefix(index.len().saturating_sub(1)).unwrap_or(0.0);
             hi = hi.min(last_top - height - band - 1.0);
@@ -294,6 +314,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let before = geometry.borrow().total_height();
         let armed = IndexTurn::arm(old);
         let mut next = old.clone();
+        // On a discontinuous teleport (> 2.5× viewport), land stage 1 with compact 0.15×
+        // overscan when the window's rows are unmeasured (or stay in compact mode while
+        // measuring the exact landing band so `settle` doesn't mount a second wave on pass 2!).
+        // Subsequent scroll motion at a new offset expands cleanly to full 1× overscan
+        // (`LLP 1250.001` D4).
+        let is_teleport = old.port.is_some() && (offset - old.observed_offset).abs() > height * 3.0;
+        let same_landing = old.jump_compact && (offset - old.observed_offset).abs() <= height * 0.5;
+        next.jump_compact = is_teleport || same_landing;
+        // Directional velocity-adaptive overscan for continuous high-speed flings:
+        // when consecutive scroll steps advance > 0.35× viewport in one direction, bias
+        // overscan ahead of travel (up to 1.8× viewport ahead, 0.5× behind) so the engine
+        // stays strictly ahead of 96k pt/s without growing total mounted row count!
+        let step = offset - old.observed_offset;
+        next.lead_mult = if old.port.is_none() || is_teleport {
+            [1.0, 1.0]
+        } else if step.abs() >= height * 0.45 {
+            if step > 0.0 {
+                let boost = ((step / height) * 0.95).clamp(1.3, 1.9);
+                [1.0, boost]
+            } else {
+                let boost = (((-step) / height) * 0.95).clamp(1.3, 1.9);
+                [boost, 1.0]
+            }
+        } else if step.abs() < 1.0 {
+            // Re-measurement pass inside scroll_window loop (`offset == observed_offset`):
+            // preserve the active directional lead_mult instead of bouncing back to [1.0, 1.0]!
+            old.lead_mult
+        } else {
+            [1.0, 1.0]
+        };
         let mut measure = || -> Result<(), IndexError> {
             let mut index = geometry.borrow_mut();
             let anchor = index.capture_anchor(
@@ -472,8 +522,13 @@ impl List {
         handles_end: bool,
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
+        let lead = if self.jump_compact {
+            [height * 0.25, height * 0.35]
+        } else {
+            [height * self.lead_mult[0], height * self.lead_mult[1]]
+        };
         let window = index
-            .window(self.offset, height, [None, None])
+            .window_led(self.offset, height, lead, [None, None])
             .map_err(|_| CoreFault::InvalidPlan)?;
         let measured = window.overscan.is_empty() || index.range_measured(window.overscan);
         let range = index

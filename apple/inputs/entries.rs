@@ -56,25 +56,17 @@ pub unsafe extern "C" fn exact_session_scroll_quiet(
     min: *mut f64,
     max: *mut f64,
 ) -> bool {
-    #[cfg(exact_core_product)]
-    {
-        let _ = (raw, node, min, max);
-        false
-    }
-    #[cfg(not(exact_core_product))]
-    {
-        let s = &mut *raw.cast::<Session>();
-        let Some((lo, hi)) = s
-            .engine()
-            .ok()
-            .and_then(|e| e.engine.scroll_quiet_interval(node))
-        else {
-            return false;
-        };
-        *min = lo;
-        *max = hi;
-        true
-    }
+    let s = &mut *raw.cast::<Session>();
+    let Some((lo, hi)) = s
+        .engine()
+        .ok()
+        .and_then(|e| e.engine.scroll_quiet_interval(node))
+    else {
+        return false;
+    };
+    *min = lo;
+    *max = hi;
+    true
 }
 
 /// # Safety
@@ -82,14 +74,9 @@ pub unsafe extern "C" fn exact_session_scroll_quiet(
 #[cfg(any(not(target_os = "ios"), exact_apple_canvas))]
 #[cfg_attr(exact_apple_canvas, no_mangle)]
 pub unsafe extern "C" fn exact_session_scroll_interactive(raw: *mut c_void, active: bool) {
-    #[cfg(exact_core_product)]
-    let _ = (raw, active);
-    #[cfg(not(exact_core_product))]
-    {
-        let s = &mut *raw.cast::<Session>();
-        if let Ok(e) = s.engine() {
-            e.engine.set_scroll_interactive(active);
-        }
+    let s = &mut *raw.cast::<Session>();
+    if let Ok(e) = s.engine() {
+        e.engine.set_scroll_interactive(active);
     }
 }
 
@@ -102,15 +89,10 @@ pub unsafe extern "C" fn exact_session_take_renewed(
     context: *mut c_void,
     emit: extern "C" fn(*mut c_void, u32),
 ) {
-    #[cfg(exact_core_product)]
-    let _ = (raw, context, emit);
-    #[cfg(not(exact_core_product))]
-    {
-        let s = &mut *raw.cast::<Session>();
-        let Ok(e) = s.engine() else { return };
-        for id in e.engine.take_renewed_views() {
-            emit(context, id);
-        }
+    let s = &mut *raw.cast::<Session>();
+    let Ok(e) = s.engine() else { return };
+    for id in e.engine.take_renewed_views() {
+        emit(context, id);
     }
 }
 

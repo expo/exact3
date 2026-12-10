@@ -112,6 +112,7 @@ extension SessionView {
     for (old, new) in pairs {
       var keptView: UIView?
       if let view = views.removeValue(forKey: old) {
+        containerAccess.remove(ObjectIdentifier(view))
         resetRecycledCommon(old, view)
         resetRecycledImage(old, view)
         resetRecycledScroll(old, view)
@@ -135,6 +136,17 @@ extension SessionView {
       }
       if let layer { adoptRecycledLayer(new, layer) }
     }
+  }
+
+  func recycledPairedChildren(_ plan: RowRecyclePlan, _ snapshot: Snapshot) -> Set<UInt32> {
+    guard !plan.isEmpty else { return [] }
+    let pairedNew = Set(plan.map(\.new))
+    return Set(
+      plan.map(\.new).filter { id in
+        let p = snapshot.parent(id)
+        return p >= 0 && pairedNew.contains(UInt32(p)) && views[id]?.superview != nil
+          && views[id]?.superview === views[UInt32(p)]
+      })
   }
 
   private static let archetypePoolCap = 8

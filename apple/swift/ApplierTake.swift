@@ -169,7 +169,7 @@ extension SessionView {
     // The acknowledgement is after this turn's layout and before another input turn.
     // It also waits for UIKit's bar chrome, which can still move after a pop's didShow.
     acknowledgement = CFRunLoopObserverCreateWithHandler(
-      nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max - 2
+      nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000
     ) { [weak self] observer, _ in
       guard let self = self, let session = self.session, let snapshot = self.snapshot else {
         CFRunLoopObserverInvalidate(observer)

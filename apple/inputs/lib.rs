@@ -8,3 +8,5 @@ pub mod entries;
 mod tests;
 #[path = "../transport/carrier.rs"]
 pub mod transport;
+#[cfg(not(exact_apple_canvas))]
+pub mod worker;

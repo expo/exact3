@@ -1,37 +1,101 @@
 use std::path::{Path, PathBuf};
 
+/// Off-main `CoreEngine` worker C header declarations (`LLP 1250.001`, `P2`, `P9`).
+pub(crate) const WORKER_ENGINE_C_HEADER: &str = "\
+typedef void *(*ExactWorkerCtxCreate)(void);\n\
+typedef void (*ExactWorkerCtxDrop)(void *);\n\
+typedef void (*ExactWorkerStyledMeasure)(void *, const ExactSceneMeasureRun *, size_t, const ExactSceneMeasureParagraph *, const uint8_t *, size_t, float, ExactSceneMetrics *);\n\
+void *exact_worker_create_styled_ctx_inputs(const uint8_t *, size_t, uint64_t, float, float, float, ExactWorkerCtxCreate, ExactWorkerCtxDrop, ExactWorkerStyledMeasure, void *);\n\
+void exact_worker_set_wake(void *, void *, void (*)(void *), void (*)(void *));\n";
+
+/// Off-main `CoreEngine` worker Swift lifecycle hooks (`LLP 1250.001`, `P9`).
+pub(super) const WORKER_ENGINE_HOOKS: &str = "\
+func attachWorkerHost(_ view: SessionView, _ session: UnsafeMutableRawPointer) { WorkerSessionHost.attach(to: view, session: session) }
+func closeWorkerHost(_ view: SessionView) { WorkerSessionHost.detach(from: view) }
+";
+
+/// Returns whether a list app should run the off-main `CoreEngine` worker (`LLP 1250.001`).
+///
+/// Automatically enabled on release core-product virtualized list apps (`reports == true`,
+/// keeping `apps/hello` at 0 B delta, `P9`), unless explicitly disabled via
+/// `EXACT_APPLE_WORKER=0` or `/apple/workerEngine: false` in `app.json`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn worker_engine_enabled(
+    reports: bool,
+    own_core: bool,
+    text_styles: bool,
+    navigation: bool,
+    native_hints: bool,
+    development: bool,
+    simulator: bool,
+    app_dir: &Path,
+) -> bool {
+    if !reports || !own_core || !text_styles || navigation || native_hints {
+        return false;
+    }
+    if let Some(v) = std::env::var_os("EXACT_APPLE_WORKER") {
+        return v == "1";
+    }
+    if let Some(flag) = std::fs::read_to_string(app_dir.join("app.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.pointer("/apple/workerEngine")?.as_bool())
+    {
+        return flag;
+    }
+    // Auto-enable on release device list builds; keep simulator/development acceptance harnesses
+    // on synchronous main-thread drive unless explicitly opted in.
+    !development && !simulator
+}
+
 /// Off-main list-row raster hooks for an opted-in list app (`LLP 1238.000` D4, P9).
 /// They outrank `SessionView`'s private generic fallbacks without adding stored properties.
 pub(super) const ROW_RASTER_HOOKS: &str = "\
-func prepareRowRasterApply(_ view: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ removed: [UInt32]) -> (Set<UInt32>, [UInt32]) { RowRasterHost.prepareApply(view, snapshot: snapshot, touched: touched, removed: removed) }
+func prepareRowRasterApply(_ view: SessionView, _ snapshot: Snapshot, _ touched: inout Set<UInt32>, _ gates: inout Set<UInt32>, _ geometry: inout [UInt32], _ replaced: inout [UInt32], _ reordered: inout [UInt32], _ moved: inout [UInt32], _ removed: [UInt32]) { RowRasterHost.prepareApply(view, snapshot: snapshot, touched: &touched, gates: &gates, geometry: &geometry, replaced: &replaced, reordered: &reordered, moved: &moved, removed: removed) }
 func finishRowRasterApply(_ view: SessionView, _ snapshot: Snapshot) { RowRasterHost.finishApply(view, snapshot: snapshot) }
 func setRowRasterScrolling(_ view: SessionView, _ scrolling: Bool) { RowRasterHost.setScrolling(view, scrolling: scrolling) }
+func setRowRasterScrollerActive(_ view: SessionView, _ scrollId: UInt32, _ active: Bool) { RowRasterHost.setScrollerActive(view, scrollId: scrollId, active: active) }
+func checkRowRasterPendingScroll(_ view: SessionView, _ scroll: UIScrollView) { RowRasterHost.materializeApproachingRows(view, scroll: scroll) }
 func closeRowRasterHost(_ view: SessionView) { RowRasterHost.detach(from: view) }
 ";
 
-/// Returns whether a list app opted into the Slice 1 off-main row raster shelf (`LLP 1238.000`).
-pub(super) fn row_raster_enabled(reports: bool, app_dir: &Path) -> bool {
+/// Returns whether a list app should enable the off-main row raster shelf (`LLP 1238.000`, `LLP 1250.002`).
+///
+/// Automatically enabled for release device virtualized list builds (`reports == true`), keeping
+/// `apps/hello` (`reports == false`) at 0 B (`P9`), unless explicitly disabled via
+/// `EXACT_APPLE_ROW_RASTER=0` or `/apple/rowRaster: false` in `app.json`.
+pub(super) fn row_raster_enabled(
+    reports: bool,
+    development: bool,
+    simulator: bool,
+    app_dir: &Path,
+) -> bool {
     if !reports {
         return false;
     }
-    if std::env::var_os("EXACT_APPLE_ROW_RASTER").is_some_and(|v| v == "1") {
-        return true;
+    if let Some(v) = std::env::var_os("EXACT_APPLE_ROW_RASTER") {
+        return v == "1";
     }
-    std::fs::read_to_string(app_dir.join("app.json"))
+    if let Some(flag) = std::fs::read_to_string(app_dir.join("app.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.pointer("/apple/rowRaster")?.as_bool())
-        == Some(true)
+    {
+        return flag;
+    }
+    !development && !simulator
 }
 
 /// Appends the opt-in `apple/row-raster/*.swift` sources when enabled (`P9`).
 pub(super) fn attach_row_raster_sources(
     reports: bool,
+    development: bool,
+    simulator: bool,
     app_dir: &Path,
     root: &Path,
     sources: &mut Vec<PathBuf>,
 ) -> bool {
-    let enabled = row_raster_enabled(reports, app_dir);
+    let enabled = row_raster_enabled(reports, development, simulator, app_dir);
     if enabled {
         sources.extend([
             root.join("apple/row-raster/RowRasterShelf.swift"),
@@ -45,12 +109,12 @@ pub(super) fn attach_row_raster_sources(
 /// Appends optional Swift bridge headers and sources for selected capabilities (`P9`).
 pub(crate) fn attach_optional_bridges(
     app_dir: &Path,
-    flags: (bool, bool),
+    flags: (bool, bool, bool, bool),
     root: &Path,
     header: &mut String,
     sources: &mut Vec<PathBuf>,
 ) -> (bool, bool) {
-    let (gestures, reports) = flags;
+    let (gestures, reports, development, simulator) = flags;
     let ibex_carrier = app_dir.join("app.ibc").is_file();
     if ibex_carrier {
         header.push_str(super::IBEX_CARRIER_C_HEADER);
@@ -60,7 +124,8 @@ pub(crate) fn attach_optional_bridges(
         header.push_str(super::GESTURE_BRIDGE_C_HEADER);
         sources.push(root.join("apple/swift/GestureBridge.swift"));
     }
-    let row_raster = attach_row_raster_sources(reports, app_dir, root, sources);
+    let row_raster =
+        attach_row_raster_sources(reports, development, simulator, app_dir, root, sources);
     (ibex_carrier, row_raster)
 }
 

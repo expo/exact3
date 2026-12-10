@@ -147,6 +147,7 @@ impl Behind {
             items,
             rows,
             removals,
+            replaces: Vec::new(),
         };
         snapshot.apply(&encode(header, &folded.roots, change)?)?;
         #[cfg(debug_assertions)]
@@ -187,6 +188,7 @@ pub(super) struct Change<'a> {
     pub items: Vec<&'a Item>,
     pub rows: Sides,
     pub removals: Vec<Removal>,
+    pub replaces: Vec<exact_scene::Replace>,
 }
 
 impl Publisher {
@@ -257,6 +259,7 @@ impl Publisher {
                 items: tables.items.iter().collect(),
                 rows: tables.sides.clone(),
                 removals: Vec::new(),
+                replaces: Vec::new(),
             };
             return self.publish(&tables.roots, change, true).map(Some);
         };
@@ -315,6 +318,7 @@ impl Publisher {
                 items: Vec::new(),
                 rows: Sides::default(),
                 removals: Vec::new(),
+                replaces: Vec::new(),
             },
             false,
         )
@@ -481,6 +485,7 @@ fn compare<'a>(held: &Tables, tables: &'a Tables) -> Change<'a> {
         items,
         rows: diff.rows,
         removals,
+        replaces: Vec::new(),
     }
 }
 
@@ -573,6 +578,7 @@ fn encode(header: Header, roots: &[u32], change: Change<'_>) -> Result<Revision,
         .iter()
         .fold(0u64, |m, x| m | (1u64 << x.table));
     r.removals = change.removals;
+    r.replaces = change.replaces;
     Ok(r)
 }
 
@@ -630,6 +636,7 @@ mod tests {
                     .iter()
                     .map(|&(k, t)| Removal::new(k, t as u32))
                     .collect(),
+                replaces: Vec::new(),
             };
             self.0.change(&[1], change).unwrap().expect("a revision");
             self.acknowledge();

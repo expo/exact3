@@ -19,6 +19,7 @@ shown-archive = []
 [dependencies]
 exact-apple-session = { path = "..", features = ["captured-archive"] }
 exact-engine-api = { path = "../../engine/api" }
+exact-engine-worker = { path = "../../engine/worker" }
 exact-loader = { path = "../../loader" }
 exact-scene = { path = "../../scene" }
 serde_json = "1"

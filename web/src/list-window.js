@@ -10,11 +10,23 @@ function windowRows(node,row){
     const abort=new AbortController(),signal=abort.signal;
     const port=/*control.port*/;
     const scrollTarget=/*control.scroll-target*/;
-    const queue=()=>{if(!state.frame)state.frame=requestAnimationFrame(()=>{
+    const run=()=>{
       state.frame=0;
       /*control.retry-before*/windowBand(node,state);/*control.retry-after*/
       /*control.queue-edge*//*control.report-scroll*/
-    });};
+    };
+    const queue=()=>{
+      // Synchronously materialize on large single-frame wheel displacements so fast wheel
+      // bursts never paint a blank frame waiting for requestAnimationFrame (`LLP 1250.003` D3).
+      const y=port===node?port.scrollTop:scrollY;
+      const h=port.clientHeight||innerHeight;
+      if(h&&state.rows&&Math.abs(y-state.offset)>h*0.35){
+        if(state.frame){cancelAnimationFrame(state.frame);state.frame=0;}
+        run();
+        return;
+      }
+      if(!state.frame)state.frame=requestAnimationFrame(run);
+    };
     state={rail,node,port,pitch,slots:new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*control.item-selection*//*control.recycle-selection*/
       /*control.make-extent*//*control.scroll-record*//*control.edge-margin*/
       close(){/*control.keep-leading*//*control.close-scopes*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*control.fragment-close*/}
@@ -87,10 +99,19 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
     if(!state.keys.has(key))offset=actual=/*control.read-clamped*/;
   }
   /*control.fragment-offset*/const start=rowAt(offset),bottom=offset+height,last=rowAt(bottom);
+  const delta=offset-state.offset;
   if(!start)state.lead=1;
-  else if(start!==state.start&&offset!==state.offset)state.lead=Math.sign(offset-state.offset);
-  const first=Math.min(rows.length,Math.max(0,start-1-(state.lead<0)));
-  const end=Math.min(rows.length,Math.max(first,last+(offsetAt(last)<bottom)+1+(state.lead>0)));
+  else if(start!==state.start&&delta)state.lead=Math.sign(delta);
+  // Pitch-scaled velocity-adaptive leading overscan (`LLP 1250.003` D3): small dense rows
+  // (e.g. 64 px crypto) expand up to 1.25x viewport during fast wheel bursts while tall rich
+  // rows (200+ px) cap at <= 4 extra rows so rAF CPU stays tight.
+  const pitch=Math.max(1,state.pitch);
+  const absDelta=Math.abs(delta);
+  const fast=absDelta>height*0.18&&absDelta<height*2.5;
+  const maxExtra=pitch<100?Math.ceil((height*1.25)/pitch):Math.min(4,Math.ceil(height/pitch));
+  const extra=fast?Math.min(maxExtra,Math.max(2,Math.ceil(absDelta*1.5/pitch))):1;
+  const first=Math.min(rows.length,Math.max(0,start-1-(state.lead<0?extra:0)));
+  const end=Math.min(rows.length,Math.max(first,last+(offsetAt(last)<bottom)+1+(state.lead>0?extra:0)));
   state.offset=offset;
   state.start=start;
   /*control.leading*//*control.read-pins*/

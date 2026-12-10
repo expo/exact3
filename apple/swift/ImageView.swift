@@ -14,6 +14,7 @@ final class SceneImageView: UIImageView {
   #endif
   private weak var loader: ImageLoader?
   private var interest: (URL, UUID)?
+  private var assetInterest: (NSString, UUID)?
   var hasActiveImageInterest: Bool { interest != nil }
   private var identity = UUID()
   private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
@@ -41,7 +42,10 @@ final class SceneImageView: UIImageView {
         (kind == 2 || image?.renderingMode == .alwaysTemplate ? authoredTint : nil) ?? scopeTint
     }
   #endif
-  deinit { if let (url, ticket) = interest { loader?.cancel(url, ticket) } }
+  deinit {
+    if let (url, ticket) = interest { loader?.cancel(url, ticket) }
+    if let (key, ticket) = assetInterest { loader?.cancelAsset(key, ticket) }
+  }
   var recycledImage = false
   /// The view goes to another item: it returns to what a newly made view holds, whatever its
   /// previous source, so the entering item asks as a new view asks. The leaving item's request
@@ -101,6 +105,8 @@ final class SceneImageView: UIImageView {
     identity = UUID()
     if let (url, ticket) = interest { loader?.cancel(url, ticket) }
     interest = nil
+    if let (key, ticket) = assetInterest { loader?.cancelAsset(key, ticket) }
+    assetInterest = nil
   }
   func setImagePriority(_ priority: ImagePriority) {
     loadPriority = priority
@@ -197,6 +203,7 @@ final class SceneImageView: UIImageView {
         return
       }
       self.interest = nil
+      self.assetInterest = nil
       switch result {
       case .success(let loaded):
         self.image = loaded.image
@@ -225,7 +232,8 @@ final class SceneImageView: UIImageView {
         loader.load(url, pixels: size, fit: fit, scale: scale, priority: loadPriority, done: finish)
       )
     } else if kind == 1 {
-      loader.loadAsset(source, pixels: size, done: finish)
+      if let (key, ticket) = assetInterest { loader.cancelAsset(key, ticket) }
+      assetInterest = loader.loadAsset(source, pixels: size, priority: loadPriority, done: finish)
     }
   }
   #if DEVELOPMENT

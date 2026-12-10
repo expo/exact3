@@ -254,10 +254,18 @@ const uint32_t *exact_snapshot_children(const void *s, uint32_t id, size_t *n) {
 const void *exact_snapshot_row(const void *s, uint32_t table, uint64_t key) {
     (void)s;
     if (key >= MAX_NODES || !g_scene.nodes[key].present) return NULL;
-    // SceneTable.href == 17, SceneTable.gesture == 33 (check dynamically in harness via SceneTable rawValue).
-    if (g_scene.nodes[key].has_href && table == 17) return &g_scene.dummy_side_row;
-    if (g_scene.nodes[key].has_gesture && table == 33) return &g_scene.dummy_side_row;
+    // SceneTable.href == 23, SceneTable.gesture == 24 in scene/tables/scene.json.
+    if (g_scene.nodes[key].has_href && (table == 17 || table == 23)) return &g_scene.dummy_side_row;
+    if (g_scene.nodes[key].has_gesture && (table == 24 || table == 33)) return &g_scene.dummy_side_row;
     return NULL;
+}
+uint64_t exact_snapshot_node_table_mask(const void *s, uint32_t node) {
+    (void)s;
+    if (node >= MAX_NODES || !g_scene.nodes[node].present) return 0;
+    uint64_t mask = 0;
+    if (g_scene.nodes[node].has_href) mask |= (1ULL << 23);
+    if (g_scene.nodes[node].has_gesture) mask |= (1ULL << 24);
+    return mask;
 }
 "#;
 
@@ -315,7 +323,7 @@ func setNode(
 func collectRasterHostViews(in root: UIView) -> [RasterRowHostView] {
   var result: [RasterRowHostView] = []
   func walk(_ v: UIView) {
-    if let r = v as? RasterRowHostView { result.append(r) }
+    if let r = v as? RasterRowHostView, !r.isHidden { result.append(r) }
     for child in v.subviews { walk(child) }
   }
   walk(root)
@@ -364,7 +372,7 @@ struct RowRasterHostSimTests {
     )
 
     setNode(
-      20, kind: .box, flags: SceneFlag.pressable,
+      20, kind: .pressable, flags: SceneFlag.pressable | SceneFlag.focusable,
       frame: CGRect(x: 0, y: 72, width: 390, height: 72), parent: 2
     )
     setNode(

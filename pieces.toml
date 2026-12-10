@@ -124,6 +124,7 @@ grow = [
   [245, "Reconcile web ceiling after LLP 1240 Wave 2 (9a17e7483) added web_keep.rs/props/assets lines past its recorded growth."],
   [23, "Retire completed, cancelled, startup-cancelled, and pagehide/platformRetire request entries out of book in release web builds so book.size and release() scans stay O(live) while shrinking Brotli bytes (LLP 1247.002)."],
   [1, "Allocate resizable route-split panes from a single spare width budget preserving the 240 px detail minimum."],
+  [21, "Add pitch-scaled velocity-adaptive overscan and synchronous large-wheel materialization in web/src/list-window.js to eliminate fast-wheel blanking (LLP 1250.003 D3)."],
 ]
 
 [[piece]]
@@ -334,6 +335,7 @@ grow = [
   [287, "Wire opt-in Revision::replaces row-pair dispatch across Apple session, inputs, origin, account-origin, core_product, and CoreImageScene, fix direct-adoption accessibility/order/field resets in Swift, and add unit tests (LLP 1251.000)."],
   [37, "Parse and validate normalized URL hosts for Apple EXLS launch-sidecar cleartext admission instead of textual prefixes (LLP 1240.002 D3)."],
   [117, "Merge 304 response policy headers, enforce disk budget across short sessions, saturate cache duration arithmetic, and compute SWR deadlines independently from Age in Apple ImageDiskCache."],
+  [3040, "Add Apple off-main CoreEngine worker (apple/inputs/worker.rs, apple/worker/CoreTextMeasure.swift), styled RowRaster with 100% pressable/PaintOrder/RTL admission, velocity-adaptive 1x motion rasterization, bucketed ImageIO thumbnail caching, SceneScroll focus pruning, and quiet-band/row-pairing fast paths (LLP 1250.000-1250.002)."],
 ]
 
 [[piece]]
@@ -519,6 +521,7 @@ grow = [
   [317, "Emit cfg-independent NativeTables selection, closed explicit border-color admission, open scalar/corner style bindings for compiled-once components, and account-keyed EXKP v2 KeptAnswers (open_kept_for_account, gated-resource seeding, and origin delegation) across engine/{core-data,core-plan,core-link,core-engine,origin} (LLP 1172.009 step 3, LLP 1240.002 D4)."],
   [280, "Add native root role=\"tablist\" and navigationTabAccessory projection (engine/core-engine/src/tab_bar.rs, exact_core_link::plan_uses_native_tab_bar) per LLP 1059 and LLP 1212."],
   [230, "Expose mounted virtualized list slot IDs in core-plan, opt-in RowPairConfig function-pointer hook and single-walk companion snapshot in core-engine/origin, list-wrapper hover declaration guard in submit.rs, and reconcile engine slack absorbed by main (LLP 1251.000)."],
+  [284, "Add revision.replaces virtual-list row pairing, walk_native direct structural delta publishing, directional velocity-adaptive overscan + compact jump landing, and tail-coalesced scroll worker submission across engine/{api,worker,core-plan,core-engine} (LLP 1250.000-1250.003)."],
 ]
 
 [[piece]]

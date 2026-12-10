@@ -354,6 +354,57 @@ where
     pub fn post_reserving_slot(&self, event: Event) -> Result<Sequence, Verdict> {
         self.enqueue(Call::Post(event, None), false, true)
     }
+    /// Admit a scroll observation while reserving queue capacity for settlement and coalescing
+    /// ONLY against a contiguous tail scroll observation for the same `(session, node, node_generation)`
+    /// (`LLP 1250.001` D2). Never reorders across an intervening non-scroll call.
+    pub fn post_scroll_coalesced(&self, event: Event) -> Result<Sequence, Verdict> {
+        if let Event::Observed { record, .. } = &event {
+            if record.kind == Observed::Scroll as u32 && record.phase == Phase::Changed as u32 {
+                let mut s = self.mailbox.shared.state.lock().unwrap();
+                if s.stopping {
+                    return Err(Verdict::Ended);
+                }
+                if let Some((
+                    seq,
+                    Call::Post(
+                        Event::Observed {
+                            record: tail,
+                            value: tail_val,
+                        },
+                        arrival,
+                    ),
+                )) = s.queue.back_mut()
+                {
+                    if tail.session == record.session
+                        && tail.node == record.node
+                        && tail.node_generation == record.node_generation
+                        && tail.kind == record.kind
+                        && tail.phase == record.phase
+                    {
+                        if let Event::Observed {
+                            record: new_rec,
+                            value: new_val,
+                        } = event
+                        {
+                            *tail = new_rec;
+                            *tail_val = new_val;
+                            if let Some(sample) = &self.sample {
+                                *arrival = Some(
+                                    Arrival::try_from(sample()).map_err(|_| Verdict::AppRefused)?,
+                                );
+                            }
+                            let seq = *seq;
+                            self.mailbox.shared.ready.notify_one();
+                            return Ok(seq);
+                        }
+                    }
+                }
+                drop(s);
+                return self.enqueue(Call::Post(event, None), false, true);
+            }
+        }
+        self.enqueue(Call::Post(event, None), false, true)
+    }
     pub fn deliver(&self, capability: E::Capability, reply: Reply) -> Result<Sequence, Verdict> {
         self.enqueue(Call::Deliver(capability, reply), false, false)
     }

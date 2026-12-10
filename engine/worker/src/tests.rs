@@ -754,3 +754,65 @@ fn worker_shutdown_polls_engine_retire_step_to_completion() {
     }
     assert_eq!(observed.load(Ordering::SeqCst), 4);
 }
+
+#[test]
+fn scroll_coalesce_merges_only_contiguous_tail_and_reserves_settlement() {
+    let h = harness(5, true, Seed::None);
+    let scroll_ev = |node: u32, offset: &str| {
+        let value = offset.as_bytes().to_vec();
+        Event::Observed {
+            record: Observation {
+                session: 1,
+                revision: 1,
+                generation: 1,
+                node,
+                node_generation: 1,
+                interaction: 0,
+                kind: Observed::Scroll as u32,
+                phase: Phase::Changed as u32,
+                value_offset: 0,
+                value_count: value.len() as u32,
+            },
+            value,
+        }
+    };
+    // Block the worker thread on a slow event so queued events accumulate deterministically.
+    h.worker.post(Event::Press { node: 99 }).unwrap();
+    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // Two contiguous scrolls for node 7 coalesce into the latest offset (200), keeping one slot.
+    let s1 = h.worker.post_scroll_coalesced(scroll_ev(7, "100")).unwrap();
+    let s2 = h.worker.post_scroll_coalesced(scroll_ev(7, "200")).unwrap();
+    assert_eq!(s1, s2, "contiguous tail scrolls must coalesce in place");
+
+    // An intervening Press breaks contiguity: the next scroll for node 7 must NOT merge across it.
+    h.worker
+        .post_reserving_slot(Event::Press { node: 5 })
+        .unwrap();
+    let s3 = h.worker.post_scroll_coalesced(scroll_ev(7, "300")).unwrap();
+    assert_ne!(s3, s2, "must never coalesce across an intervening Press");
+
+    // Settlement slot stays available even at the reserved capacity limit.
+    h.worker.acknowledge(ack(1)).unwrap();
+
+    h.release.send(()).unwrap();
+    barrier(&h.worker);
+    let got: Vec<String> = h.log.try_iter().collect();
+    assert_eq!(got.len(), 5);
+    assert!(
+        got[1].contains("[50, 48, 48]"),
+        "expected coalesced 200: {}",
+        got[1]
+    );
+    assert!(
+        got[2].contains("Press { node: 5 }"),
+        "expected Press in order: {}",
+        got[2]
+    );
+    assert!(
+        got[3].contains("[51, 48, 48]"),
+        "expected post-Press 300: {}",
+        got[3]
+    );
+    assert_eq!(got[4], "ack 1");
+}

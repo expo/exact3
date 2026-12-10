@@ -1,8 +1,21 @@
 import UIKit
 
+private let disabledLayerActions: [String: CAAction] = Dictionary(
+  uniqueKeysWithValues: [
+    "position", "bounds", "frame", "contents", "contentsScale", "backgroundColor", "borderColor",
+    "borderWidth", "cornerRadius", "cornerCurve", "maskedCorners", "opacity", "hidden", "zPosition",
+    "sublayers", "mask", "transform", "path", "fillColor", "strokeColor", "lineWidth", "onOrderIn",
+    "onOrderOut",
+  ].map { ($0, NSNull()) })
+
+func suppressLayerActions(_ layer: CALayer) {
+  if layer.actions == nil { layer.actions = disabledLayerActions }
+}
+
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
+  var hasFocusableChildren = false
   override var bounds: CGRect {
     didSet { if hasClipMask || bounds.size != oldValue.size { host?.clip(UInt32(tag), self) } }
   }
@@ -12,6 +25,15 @@ final class SceneScroll: SceneScrollBase {
   }
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     sceneHit(self, point, event)
+  }
+  override var preferredFocusEnvironments: [any UIFocusEnvironment] {
+    if #available(iOS 15.0, *), window?.windowScene?.focusSystem?.focusedItem == nil { return [] }
+    return hasFocusableChildren ? super.preferredFocusEnvironments : []
+  }
+  override func focusItems(in rect: CGRect) -> [any UIFocusItem] {
+    guard hasFocusableChildren else { return [] }
+    if #available(iOS 15.0, *), window?.windowScene?.focusSystem?.focusedItem == nil { return [] }
+    return super.focusItems(in: rect)
   }
 }
 final class SceneControl: UIControl {
@@ -176,6 +198,7 @@ extension SessionView {
       }
     #endif
     let mask = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+    suppressLayerActions(mask)
     (mask.frame, mask.path) = (
       view.bounds,
       CGPath(
@@ -245,7 +268,7 @@ extension SessionView {
     #endif
     if let view = views[id] {
       if view.layer.zPosition != z { view.layer.zPosition = z }
-      clip(id, view)
+      if !(view is UILabel) { clip(id, view) }
       if let control = view as? SceneControl {
         control.slop =
           (snapshot.row(id, .slop) as ExactSceneSlop?).map {
@@ -301,9 +324,10 @@ extension SessionView {
     if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
       view.layer.mask == nil,
       p.top == 0 && p.right == 0 && p.bottom == 0 && p.left == 0
-        && p.top_left_x == 0 && p.top_left_y == 0 && p.top_right_x == 0 && p.top_right_y == 0
-        && p.bottom_right_x == 0 && p.bottom_right_y == 0 && p.bottom_left_x == 0
-        && p.bottom_left_y == 0
+        && p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
+        && p.top_left_x == p.top_right_y && p.top_left_x == p.bottom_right_x
+        && p.top_left_x == p.bottom_right_y && p.top_left_x == p.bottom_left_x
+        && p.top_left_x == p.bottom_left_y
     {
       if let layer = layers.removeValue(forKey: id) {
         paintCache.removeValue(forKey: ObjectIdentifier(layer))
@@ -311,6 +335,12 @@ extension SessionView {
       }
       let bg = packedColour(p.background_light, p.background_dark).cgColor
       if view.layer.backgroundColor != bg { view.layer.backgroundColor = bg }
+      let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
+      if view.layer.cornerRadius != r { view.layer.cornerRadius = r }
+      if r > 0 {
+        if view.layer.cornerCurve != .circular { view.layer.cornerCurve = .circular }
+        if view is UILabel && !view.layer.masksToBounds { view.layer.masksToBounds = true }
+      }
       clipMaterialCornersHook(self, id, nil)
       clipBoxCorners(id, nil)
       return
@@ -324,6 +354,7 @@ extension SessionView {
     #else
       let layer = layers[id] ?? takePooledLayer() ?? CALayer()
     #endif
+    suppressLayerActions(layer)
     layers[id] = layer
     let (frame, scale) = (
       placement(id)?.1 ?? n.frame, window?.screen.scale ?? UIScreen.main.scale
@@ -454,6 +485,7 @@ extension SessionView {
         place(
           sides.enumerated().map { index, side in
             let edge = index < old.count && !(old[index] is CAShapeLayer) ? old[index] : CALayer()
+            suppressLayerActions(edge)
             (edge.frame, edge.backgroundColor) = (rects[side], ink)
             return edge
           })
@@ -476,6 +508,7 @@ extension SessionView {
     #endif
     if useMask {
       let mask = CAShapeLayer()
+      suppressLayerActions(mask)
       (mask.frame, mask.contentsScale, mask.path) = (
         layer.bounds, layer.contentsScale, path(0, 0, w, h, radii)
       )
@@ -500,6 +533,7 @@ extension SessionView {
     #if BOX_PAINT
       if native {
         let edge = (old.first?.mask == nil ? old.first as? CAShapeLayer : nil) ?? CAShapeLayer()
+        suppressLayerActions(edge)
         (edge.frame, edge.contentsScale, edge.path, edge.fillRule, edge.fillColor) = (
           layer.bounds, layer.contentsScale, ring, .evenOdd, ink
         )
@@ -524,6 +558,8 @@ extension SessionView {
     ]
     for i in 0..<4 where widths[i] > 0 {
       let (e, c, g) = (CAShapeLayer(), CAShapeLayer(), CGMutablePath())
+      suppressLayerActions(e)
+      suppressLayerActions(c)
       g.addLines(between: quads[i])
       g.closeSubpath()
       for x in [e, c] {

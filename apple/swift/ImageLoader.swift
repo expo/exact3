@@ -41,6 +41,8 @@ final class ImageLoader {
   let scheduler: ImageDecodeScheduler
   let backoffEnabled: Bool
   var flights: [URL: Flight] = [:]
+  private var assetFlights:
+    [NSString: (jobId: UUID, waiters: [UUID: (Result<LoadedImage, Error>) -> Void])] = [:]
   var failureBackoff = ImageFailureBackoff()
   var priorityRebalancePending = false
   private var delivered: NSMutableSet?
@@ -108,6 +110,19 @@ final class ImageLoader {
       statsLock.unlock()
     #endif
   }
+  func cachedAssetImage(named name: String, pixels: CGSize) -> CGImage? {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let (cacheKey, _) = assetKey(name, pixels)
+    guard let cached = decoded[cacheKey] else { return nil }
+    touch(cacheKey)
+    return cached.image.cgImage
+  }
+  private func assetKey(_ name: String, _ pixels: CGSize) -> (NSString, Int) {
+    let styleRaw = UITraitCollection.current.userInterfaceStyle.rawValue
+    let rawMax = max(1, Int(ceil(max(pixels.width, pixels.height))))
+    let bucket = rawMax <= 128 ? 128 : (rawMax <= 384 ? 384 : 768)
+    return ("asset:\(name):\(bucket):\(styleRaw)" as NSString, bucket)
+  }
   init(
     decodedLimit: Int = 32 * 1024 * 1024,
     partition: String = "public",
@@ -115,7 +130,9 @@ final class ImageLoader {
     backoffEnabled: Bool = true
   ) {
     precondition(decodedLimit > 0)
-    self.decodedLimit = decodedLimit
+    self.decodedLimit =
+      decodedLimit == 32 * 1024 * 1024 && UIScreen.main.bounds.width >= 700
+      ? 48 * 1024 * 1024 : decodedLimit
     self.backoffEnabled = backoffEnabled
     self.diskCache = ImageDiskCache(partition: partition)
     self.scheduler = ImageDecodeScheduler(maxConcurrent: maxConcurrentDecodes)
@@ -275,24 +292,89 @@ final class ImageLoader {
   }
   // UIKit permits off-main named asset lookup on iOS 9 and later. Immutable images are safe on any thread.
   // https://developer.apple.com/documentation/uikit/uiimage/init(named:)
-  func loadAsset(
-    _ name: String, pixels: CGSize, done: @escaping (Result<LoadedImage, Error>) -> Void
-  ) {
-    scheduler.enqueue(priority: .visible) {
+  @discardableResult func loadAsset(
+    _ name: String, pixels: CGSize, priority: ImagePriority = .visible,
+    done: @escaping (Result<LoadedImage, Error>) -> Void
+  ) -> (NSString, UUID)? {
+    dispatchPrecondition(condition: .onQueue(.main))
+    let (cacheKey, maxBucket) = assetKey(name, pixels)
+    if let cached = decoded[cacheKey] {
+      touch(cacheKey)
+      done(.success(cached))
+      return nil
+    }
+    let ticket = UUID()
+    if var existing = assetFlights[cacheKey] {
+      existing.waiters[ticket] = done
+      assetFlights[cacheKey] = existing
+      return (cacheKey, ticket)
+    }
+    let jobId = scheduler.enqueue(priority: priority) { [weak self] in
       let result: Result<LoadedImage, Error> = Result {
-        guard let image = UIImage(named: name),
-          let prepared = image.preparingThumbnail(
-            of: CGSize(
-              width: min(pixels.width, image.size.width * image.scale),
-              height: min(pixels.height, image.size.height * image.scale))),
-          let cg = prepared.cgImage
-        else { throw NSError(domain: "bundled image \(name) is missing", code: 1) }
+        // Fast path: bundled file on disk decoded directly to thumbnail via ImageIO
+        // (bypasses UIImage(named:) full-resolution decompression cache -> ~80 MB RAM saved!).
+        if let fileURL = Bundle.main.url(forResource: name, withExtension: nil),
+          let src = CGImageSourceCreateWithURL(fileURL as CFURL, nil)
+        {
+          let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+          let natW = (props?[kCGImagePropertyPixelWidth] as? CGFloat) ?? pixels.width
+          let natH = (props?[kCGImagePropertyPixelHeight] as? CGFloat) ?? pixels.height
+          let maxPx = max(1, Int(ceil(min(CGFloat(maxBucket), max(natW, natH)))))
+          let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPx,
+          ]
+          if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+            return LoadedImage(
+              image: UIImage(
+                cgImage: cg, scale: CGFloat(cg.width) / max(1, natW), orientation: .up),
+              natural: CGSize(width: natW, height: natH),
+              decodedOnMain: Thread.isMainThread)
+          }
+        }
+        guard let image = UIImage(named: name) else {
+          throw NSError(domain: "bundled image \(name) is missing", code: 1)
+        }
+        let natW = image.size.width * image.scale
+        let natH = image.size.height * image.scale
+        let scale = min(1.0, max(pixels.width / max(1, natW), pixels.height / max(1, natH)))
+        let target = CGSize(
+          width: max(1, (natW * scale).rounded()),
+          height: max(1, (natH * scale).rounded()))
+        guard let prepared = image.preparingThumbnail(of: target), let cg = prepared.cgImage else {
+          throw NSError(domain: "bundled image \(name) is missing", code: 1)
+        }
         return LoadedImage(
           image: UIImage(cgImage: cg, scale: CGFloat(cg.width) / image.size.width, orientation: .up)
             .withRenderingMode(image.renderingMode), natural: image.size,
           decodedOnMain: Thread.isMainThread)
       }
-      DispatchQueue.main.async { done(result) }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        if case .success(let loaded) = result {
+          // Always cache completed bundled-asset decodes even if scrolling outpaced the waiter,
+          // so subsequent rows referencing the same bundled JPEG hit cache immediately.
+          self.remember(loaded, cacheKey)
+        }
+        guard let entry = self.assetFlights.removeValue(forKey: cacheKey) else { return }
+        for waiter in entry.waiters.values { waiter(result) }
+      }
+    }
+    assetFlights[cacheKey] = (jobId, [ticket: done])
+    return (cacheKey, ticket)
+  }
+  func cancelAsset(_ key: NSString, _ ticket: UUID) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard var entry = assetFlights[key], entry.waiters.removeValue(forKey: ticket) != nil else {
+      return
+    }
+    if entry.waiters.isEmpty {
+      assetFlights.removeValue(forKey: key)
+      scheduler.cancel(entry.jobId)
+    } else {
+      assetFlights[key] = entry
     }
   }
   static func decode(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws

@@ -379,6 +379,33 @@ pub unsafe extern "C" fn exact_snapshot_row(
 }
 
 /// # Safety
+/// Consumer is live. Returns a bitmask where bit `t` (`t < 64`) is set iff `node` has a row
+/// in `Table(t)` (LLP 1250.002 D3). Replaces per-table FFI scans with a single O(tables) check.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node: u32) -> u64 {
+    struct Mask<'a> {
+        scene: &'a Snapshot,
+        node: u32,
+        mask: u64,
+    }
+    impl exact_scene::Visit for Mask<'_> {
+        fn side<R: exact_scene::Side>(&mut self) {
+            let bit = R::TABLE as u32;
+            if R::BY_NODE && bit < 64 && self.scene.row::<R>(self.node).is_some() {
+                self.mask |= 1u64 << bit;
+            }
+        }
+    }
+    let mut m = Mask {
+        scene: &(*raw.cast::<Held>()).scene,
+        node,
+        mask: 0,
+    };
+    exact_scene::each_side(&mut m);
+    m.mask
+}
+
+/// # Safety
 /// Consumer and count are live. The string is borrowed until the next apply.
 #[cfg(any(exact_native, exact_canvas_images, exact_tier2_text))]
 #[no_mangle]

@@ -990,6 +990,9 @@ where
         ) {
             return None;
         }
+        if session.handler(id, exact_plan::EventKind::Scroll).is_some() {
+            return None;
+        }
         if const { SELECT & exact_core_plan::WINDOWS != 0 } {
             if session.window_position(id).is_some() {
                 return session.window_quiet_interval(id);
@@ -1335,9 +1338,18 @@ where
 
     fn observed(&mut self, record: Observation, value: &[u8], writes: &mut Vec<Write>) -> Verdict {
         use exact_scene::{Observed, Phase};
+        let is_scroll = Observed::of(record.kind) == Some(Observed::Scroll);
         let shown = {
             let scene = self.view.scene.snapshot();
-            record.revision == scene.header.revision
+            // Async worker scroll observations may arrive stamped against an earlier
+            // revision while a newer revision sits in flight; admit them when the
+            // target scroll node and generation are still live (LLP 1250.001 D3).
+            let rev_ok = if is_scroll {
+                record.revision <= scene.header.revision
+            } else {
+                record.revision == scene.header.revision
+            };
+            rev_ok
                 && scene
                     .item(record.node)
                     .is_some_and(|item| item.node.generation == record.node_generation)

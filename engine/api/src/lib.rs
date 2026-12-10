@@ -22,7 +22,7 @@ pub use exact_model::{
     Ticket, Verdict,
 };
 pub use exact_scene::text::{Measurement, StyledPlatform};
-pub use exact_scene::{Acknowledgement, Metrics, Observation, Revision};
+pub use exact_scene::{Acknowledgement, Metrics, Observation, Observed, Phase, Revision};
 use serde::{Deserialize, Serialize};
 
 /// Slice and validate the UTF-8 text payload addressed by a scene [`Observation`].

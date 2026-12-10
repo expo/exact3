@@ -86,7 +86,13 @@ where
         };
         let header = built.map_or_else(Default::default, |r| r.header);
         let compared = publisher::Publisher::compared(header, held, &projection.tables);
-        let bytes = |r: Option<&Revision>| r.map(|r| serde_json::to_vec(r).unwrap());
+        let bytes = |r: Option<&Revision>| {
+            r.map(|r| {
+                let mut normalized = r.clone();
+                normalized.replaces.clear();
+                serde_json::to_vec(&normalized).unwrap()
+            })
+        };
         let (checked, found) = self.tests.check.as_mut().unwrap();
         *checked += 1;
         match compared {

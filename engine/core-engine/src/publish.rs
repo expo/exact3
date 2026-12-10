@@ -118,6 +118,82 @@ where
         let based = allowed && self.view.last.is_some();
         let (change, structural, stacking) =
             self.view.pending_projection::<EDITS>(core, &numbers, based);
+        // Fast direct structural delta path for `exact_native` (`LLP 1250.003` D1):
+        // when no native navigation bar/dialog overlays or live IME composition text modify
+        // side tables, publish `built.native_change()` directly against the acknowledged base
+        // and install in place — avoiding BOTH `last.clone()` AND `projection.tables.clone()`
+        // AND O(N_scene) `Producer::make` `placed()` BTreeMap rebuilds!
+        let direct_native_fast = based
+            && structural
+            && self.view.scene.based()
+            && !self.view.sites.navigation
+            && !self.view.sites.dialogs
+            && !self.receiver.has_composing()
+            && self.view.last.as_ref().is_some_and(|l| l.nav.is_none());
+        if direct_native_fast {
+            if let (Some(change), Some(last), Some(fresh_stacking)) =
+                (change, self.view.last.as_ref(), stacking)
+            {
+                let removed_slots = change.removed.clone();
+                if let Some(mut built) = self.view.sites.structure(
+                    core,
+                    &numbers,
+                    last,
+                    change,
+                    &self.view.entries.rows,
+                )? {
+                    let (items, rows, removals, replaces) = built.native_change();
+                    let roots = last.tables.roots.clone();
+                    // Clone the delta items/rows before dropping the borrow of `built` so
+                    // `built.install` can mutate `self.view.last` in place with zero full-scene clone.
+                    let owned_items: Vec<exact_scene::Item> = items.into_iter().cloned().collect();
+                    let next_tables = {
+                        let last_mut = self.view.last.as_mut().expect("the last projection");
+                        built.install(core, &mut numbers, last_mut, &self.view.entries.pushed)?;
+                        self.view.sites.update_stacking_inputs(
+                            last_mut,
+                            &removed_slots,
+                            fresh_stacking,
+                        );
+                        last_mut.tables.clone()
+                    };
+                    let item_refs: Vec<&exact_scene::Item> = owned_items.iter().collect();
+                    #[cfg(not(exact_core_no_std))]
+                    self.resolve_dialog_commands(&numbers);
+                    let next = self.view.scene.publish_delta(
+                        &roots,
+                        &item_refs,
+                        &rows,
+                        removals,
+                        replaces,
+                        next_tables,
+                    )?;
+                    #[cfg(not(exact_core_no_std))]
+                    let next = match next {
+                        Some(rev) => Some(rev),
+                        None if self.has_resolved_dialog_commands() => {
+                            self.view.scene.effect_revision().ok()
+                        }
+                        None => None,
+                    };
+                    #[cfg(not(exact_core_no_std))]
+                    self.bind_dialog_revision(next.as_ref());
+                    self.view.numbers = numbers;
+                    let revision = next.as_ref().map(|r| r.header.revision);
+                    let session = self.session.as_mut().expect("a booted session");
+                    session
+                        .taken(&mut self.view.status, revision)
+                        .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+                    if ROUTES {
+                        self.view.covered.forget();
+                    }
+                    return Ok(next);
+                }
+            }
+            // Fall through to full re-classification if `structure()` returned `None`.
+            return self.walk_native(false);
+        }
+        let mut structural_replaces = Vec::new();
         let projection = match (change, &self.view.last, stacking) {
             (Some(change), Some(last), Some(fresh_stacking)) if structural => {
                 let removed_slots = change.removed.clone();
@@ -128,7 +204,8 @@ where
                     change,
                     &self.view.entries.rows,
                 )? {
-                    Some(built) => {
+                    Some(mut built) => {
+                        structural_replaces = core::mem::take(&mut built.replaces);
                         let mut next = last.clone();
                         core.table_work()
                             .count(|c| c.bytes_copied += publication::extent(&last.tables).1);
@@ -225,11 +302,17 @@ where
         self.resolve_dialog_commands(&numbers);
         #[allow(unused_mut)]
         let mut next = self.view.scene.walked(tables)?;
+        if let Some(rev) = next.as_mut() {
+            if rev.header.whole == 0 && !structural_replaces.is_empty() {
+                rev.replaces = structural_replaces;
+            }
+        }
         #[cfg(not(target_os = "android"))]
         if const { SELECT & exact_core_plan::WINDOWS != 0 } {
             if self.view.row_pairs.is_some() {
                 if let Some(rev) = next.as_mut() {
-                    if rev.header.whole == 0 && !rev.removals.is_empty() {
+                    if rev.header.whole == 0 && rev.replaces.is_empty() && !rev.removals.is_empty()
+                    {
                         if let Some(held) = self.view.scene.acknowledged_tables() {
                             let list_parents = self.virtualized_list_node_ids_with(&numbers);
                             self.attach_row_pairs(
@@ -362,6 +445,7 @@ where
                     items: staged.items.iter().map(|(_, item)| item).collect(),
                     rows: core::mem::take(&mut staged.rows),
                     removals: core::mem::take(&mut staged.removals),
+                    replaces: Vec::new(),
                 };
                 let next = self.view.scene.change(&last.tables.roots, change)?;
                 #[cfg(test)]

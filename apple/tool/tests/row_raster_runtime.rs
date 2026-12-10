@@ -85,9 +85,11 @@ struct RowRasterRuntimeTests {
       fatalError("failed to render image tile")
     }
     let bpr = out.bytesPerRow
+    // RowRasterPainter renders in native Apple GPU BGRA8 (byteOrder32Little + premultipliedFirst):
+    // bytes in memory are [B, G, R, A].
     func pixel(_ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8) {
       let o = y * bpr + x * 4
-      return (ptr[o], ptr[o + 1], ptr[o + 2], ptr[o + 3])
+      return (ptr[o + 2], ptr[o + 1], ptr[o], ptr[o + 3])
     }
     precondition(pixel(0, 0).3 == 0, "corner (0,0) must be transparent due to cornerRadius=12")
     let topCenter = pixel(50, 20)
@@ -142,7 +144,7 @@ struct RowRasterRuntimeTests {
     let fitBpr = fitImg.bytesPerRow
     func fitPixel(_ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8) {
       let o = y * fitBpr + x * 4
-      return (fitPtr[o], fitPtr[o + 1], fitPtr[o + 2], fitPtr[o + 3])
+      return (fitPtr[o + 2], fitPtr[o + 1], fitPtr[o], fitPtr[o + 3])
     }
     precondition(fitPixel(50, 5).3 == 0, "expected aspectFit top letterbox transparent")
     let fitMid = fitPixel(50, 50)

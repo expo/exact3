@@ -11,13 +11,16 @@ struct ScrollReport {
 final class ScrollReports {
   var pending: [UInt32: ScrollReport] = [:], observer: CFRunLoopObserver?
   var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
+  var lastOffset: [UInt32: Double] = [:]
   var skipped = Set<UInt32>(), scrollingToTop = Set<UInt32>(), settle = Set<UInt32>()
+  var settleWork: [UInt32: DispatchWorkItem] = [:]
   #if OBSERVATION || ACCEPTANCE
     var posted = 0
   #endif
   func cancel() {
     observer.map(CFRunLoopObserverInvalidate)
-    (observer, pending) = (nil, [:])
+    for work in settleWork.values { work.cancel() }
+    (observer, pending, settleWork) = (nil, [:], [:])
   }
 }
 /// A scroll view's offset and largest offset along its main axis, insets included.
@@ -45,42 +48,71 @@ extension SessionView: UIScrollViewDelegate {
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     let active = scroll.isTracking || scroll.isDragging || scroll.isDecelerating
-    if active { setRowRasterScrolling(self, true) }
+    if active { setRowRasterScrollerActive(self, id, true) }
+    checkRowRasterPendingScroll(self, scroll)
     rebalanceImagePriorities(self)
-    enqueueScroll(scroll, allowQuiet: active || reports.scrollingToTop.contains(id))
+    enqueueScroll(
+      scroll, allowQuiet: true, interactive: active || reports.scrollingToTop.contains(id))
+  }
+  func scrollViewDidEndScrollingAnimation(_ scroll: UIScrollView) {
+    setRowRasterScrollerActive(self, UInt32(clamping: scroll.tag), false)
+    flushSkipped(scroll)
   }
   func scrollViewShouldScrollToTop(_ scroll: UIScrollView) -> Bool {
     reports.scrollingToTop.insert(UInt32(clamping: scroll.tag))
     return true
   }
   func scrollViewDidScrollToTop(_ scroll: UIScrollView) {
-    reports.scrollingToTop.remove(UInt32(clamping: scroll.tag))
-    setRowRasterScrolling(self, false)
+    let id = UInt32(clamping: scroll.tag)
+    reports.scrollingToTop.remove(id)
+    setRowRasterScrollerActive(self, id, false)
     flushSkipped(scroll)
   }
   func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate decelerate: Bool) {
     if !decelerate {
-      setRowRasterScrolling(self, false)
+      setRowRasterScrollerActive(self, UInt32(clamping: scroll.tag), false)
       flushSkipped(scroll)
     }
   }
   func scrollViewDidEndDecelerating(_ scroll: UIScrollView) {
-    setRowRasterScrolling(self, false)
+    setRowRasterScrollerActive(self, UInt32(clamping: scroll.tag), false)
     flushSkipped(scroll)
   }
   private func flushSkipped(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
+    reports.settleWork.removeValue(forKey: id)?.cancel()
+    setRowRasterScrollerActive(self, id, false)
     if (reports.skipped.remove(id) != nil) || (reports.settle.remove(id) != nil) {
-      enqueueScroll(scroll, allowQuiet: false)
+      enqueueScroll(scroll, allowQuiet: false, interactive: false)
     }
   }
   func enqueueReorderAutoScroll(_ scroll: UIScrollView, interactive: Bool) {
-    enqueueScroll(scroll, allowQuiet: interactive)
+    enqueueScroll(scroll, allowQuiet: interactive, interactive: interactive)
   }
-  private func enqueueScroll(_ scroll: UIScrollView, allowQuiet: Bool) {
+  private func scheduleProgrammaticSettle(_ id: UInt32, _ scroll: UIScrollView) {
+    // Only schedule one settle timer per idle period; resetting on every 120 Hz scroll
+    // tick allocates a DispatchWorkItem + GCD timer 120×/s (~2.7% main CPU).
+    guard reports.settleWork[id] == nil else { return }
+    let target = mainAxis(scroll).offset
+    let item = DispatchWorkItem { [weak self, weak scroll] in
+      guard let self, let scroll else { return }
+      self.reports.settleWork.removeValue(forKey: id)
+      if abs(mainAxis(scroll).offset - target) > 0.5 {
+        self.scheduleProgrammaticSettle(id, scroll)
+      } else {
+        self.flushSkipped(scroll)
+      }
+    }
+    reports.settleWork[id] = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: item)
+  }
+  private func enqueueScroll(_ scroll: UIScrollView, allowQuiet: Bool, interactive: Bool) {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll, let snapshot, let node = snapshot.node(id) else { return }
-    let (header, offset) = (snapshot.header, mainAxis(scroll).offset)
+    let (header, axis) = (snapshot.header, mainAxis(scroll))
+    let offset = axis.offset
+    let port = Double(axis.across ? scroll.bounds.width : scroll.bounds.height)
+    let delta = reports.lastOffset[id].map { offset - $0 } ?? 0
     if allowQuiet, let session {
       var q = reports.quiet[id]
       if q?.revision != header.revision || q?.bounds != scroll.bounds.size {
@@ -89,17 +121,38 @@ extension SessionView: UIScrollViewDelegate {
         q = (header.revision, scroll.bounds.size, ok ? lo : 1, ok ? hi : -1)
         reports.quiet[id] = q
       }
-      if let q, offset >= q.lo && offset <= q.hi {
+      let lead = abs(delta) > 40 ? delta * (abs(delta) > port * 0.25 ? 4.5 : 2.0) : 0
+      let projected = offset + lead
+      if let q, offset >= q.lo && offset <= q.hi && projected >= q.lo && projected <= q.hi {
+        reports.lastOffset[id] = offset
+        reports.pending.removeValue(forKey: id)
         reports.skipped.insert(id)
+        if !interactive { scheduleProgrammaticSettle(id, scroll) }
         return
       }
     }
+    reports.lastOffset[id] = offset
+    let rawLead = abs(delta) > 120 && abs(delta) < port * 2.8 ? delta * 1.15 : 0
+    let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
+    let reportOffset = allowQuiet ? max(0, min(axis.maximum, offset + clampedLead)) : offset
+    reports.settleWork.removeValue(forKey: id)?.cancel()
     reports.skipped.remove(id)
-    if allowQuiet { reports.settle.insert(id) } else { reports.settle.remove(id) }
+    if interactive || abs(clampedLead) > 0.5 {
+      reports.settle.insert(id)
+      if !interactive { scheduleProgrammaticSettle(id, scroll) }
+    } else {
+      reports.settle.remove(id)
+    }
     reports.pending[id] = ScrollReport(
       view: scroll, session: header.session, publicationGeneration: header.generation,
       target: ExactSceneTarget(revision: header.revision, node: id, generation: node.generation),
-      offset: offset, interactive: allowQuiet)
+      offset: reportOffset, interactive: interactive)
+    // Immediate worker dispatch on teleports OR active scrolling (> 60 pt/frame):
+    // wakes the worker immediately instead of waiting for CFRunLoop beforeWaiting.
+    if abs(delta) > 60 {
+      flushReports()
+      return
+    }
     guard reports.observer == nil else { return }
     let observer = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 1_000_000
@@ -165,5 +218,9 @@ extension SessionView: UIScrollViewDelegate {
 }
 @inline(__always)
 private func setRowRasterScrolling<T: UIView>(_: T, _: Bool) {}
+@inline(__always)
+private func setRowRasterScrollerActive<T: UIView>(_: T, _: UInt32, _: Bool) {}
+@inline(__always)
+private func checkRowRasterPendingScroll<T: UIView>(_: T, _: UIScrollView) {}
 @inline(__always)
 private func rebalanceImagePriorities<T: UIView>(_: T) {}

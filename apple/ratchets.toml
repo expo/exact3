@@ -1,10 +1,10 @@
 # Raise a formatted source-line ceiling in steps of 500 and give a reason.
 # Row recycling (RowRecycle.swift and the six reset surfaces, linked only by list plans) takes applier lines from 6,898 to 7,023.
 # Opt-in delivery's launch, first-pixel and close hooks on the session view (LLP 1172.014) take applier lines from 7,497 to 7,517.
-# Multiline textarea (`TextArea.swift` + shared `TextInputView` protocol in `Field.swift`, LLP 1245.000 S2) is honestly counted in applier lines, taking the documented +500 step from 8,000 to 8,500.
-applier_lines = 8500
+# Multiline textarea (`TextArea.swift` + shared `TextInputView` protocol in `Field.swift`, LLP 1245.000 S2) took applier lines to 8,500; opt-in video/material/tab-bar hooks plus list-scrolling fast-apply hooks (LLP 1042, LLP 1053.000, LLP 1059, LLP 1250.000) take applier lines to 8,564, taking the documented +500 step from 8,500 to 9,000.
+applier_lines = 9000
 # Opt-in native drag-to-reorder in GestureBridge.swift (LLP 1215.004), multi-window/split host Swift (LLP 1212.003), and opt-in Tier-2 CoreText glyph rendering + on-device Stress Lab in GlyphTextView.swift and Tier2StressLab.swift (LLP 1186.003 D4) take total Swift lines to 12,753 while applier_lines stays under 8,000.
-# Opt-in Links.swift video hooks in Applier/ApplierApply/RowRecycle (LLP 1042, P9; implementation in apple/video/VideoView.swift) take swift_lines past 13,000, taking the documented +500 step to 13,500 while applier_lines stays under 8,500.
+# Opt-in Links.swift video hooks in Applier/ApplierApply/RowRecycle (LLP 1042, P9; implementation in apple/video/VideoView.swift) and iOS/iPadOS list-scrolling fast paths (LLP 1250.000: SceneScroll focus pruning, standalone layer action suppression, programmatic quiet-band settle, and bundled asset LRU caching) take swift_lines past 13,000, taking the documented +500 step to 13,500 while applier_lines stays under 8,500.
 swift_lines = 13500
 
 [device.hello]

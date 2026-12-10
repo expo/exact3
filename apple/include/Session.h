@@ -81,6 +81,7 @@ const uint32_t *exact_snapshot_children(const void *, uint32_t, size_t *);
 size_t exact_snapshot_observe(const void *, const uint8_t *, size_t, uint8_t *, size_t);
 
 const void *exact_snapshot_row(const void *, uint32_t, uint64_t);
+uint64_t exact_snapshot_node_table_mask(const void *, uint32_t);
 
 typedef void (*ExactStyledMeasure)(const ExactSceneMeasureRun *, size_t, const ExactSceneMeasureParagraph *, const uint8_t *, size_t, float, ExactSceneMetrics *);
 void *exact_session_create_styled(const uint8_t *, size_t, uint64_t, float, float, float, ExactStyledMeasure, void *);

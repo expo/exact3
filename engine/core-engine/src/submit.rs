@@ -30,6 +30,10 @@ impl Receiver {
             composing: Default::default(),
         }
     }
+    #[cfg(exact_native)]
+    pub fn has_composing(&self) -> bool {
+        !self.composing.is_empty()
+    }
     /// Prepare the displayed strings and identify retired mounts. Retire them only
     /// after the publisher accepts these tables.
     #[cfg(exact_native)]

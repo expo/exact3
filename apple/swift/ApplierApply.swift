@@ -16,11 +16,9 @@ extension SessionView {
         ]
       }
     #endif
-    #if APPEARANCE
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      defer { CATransaction.commit() }
-    #endif
+    let prevAnim = UIView.areAnimationsEnabled
+    UIView.setAnimationsEnabled(false)
+    defer { UIView.setAnimationsEnabled(prevAnim) }
     #if NOTES && DEVELOPMENT && !RESIDENT
       let previous = try beginWork()
       defer {
@@ -261,6 +259,7 @@ extension SessionView {
     if whole { for id in objectIDs where snapshot.node(id) == nil { remove(id) } }
     removed.forEach { remove($0) }
     adoptRecycledViews(recycled)
+    let pairedChildSet = recycledPairedChildren(recycle, snapshot)
     #if NAVIGATION
       if navChanged { try presentEntries() }
       #if BACK_GUARDS && RESIDENT
@@ -315,13 +314,8 @@ extension SessionView {
     #if REPORTS
       resetRenewedViews(touched)
     #endif
-    let (rasterSkipped, rasterRestored) = prepareRowRasterApply(self, snapshot, touched, removed)
-    if !rasterSkipped.isEmpty { touched.subtract(rasterSkipped) }
-    if !rasterRestored.isEmpty {
-      touched.formUnion(rasterRestored)
-      geometry.append(contentsOf: rasterRestored)
-      replaced.append(contentsOf: rasterRestored)
-    }
+    prepareRowRasterApply(
+      self, snapshot, &touched, &gates, &geometry, &replaced, &reordered, &movedChildren, removed)
     #if COLOUR_SCOPES
       var created: [UInt32] = []
       for id in touched {
@@ -351,8 +345,12 @@ extension SessionView {
     let replacedSet = Set(replaced)
     let frames = whole ? snapshot.all : geometryFrames(geometry, replaced: replacedSet, snapshot)
     if !whole {
+      let orderChanged =
+        pairedChildSet.isEmpty
+        ? replaced + reordered + entryScope
+        : replaced.filter { !pairedChildSet.contains($0) } + reordered + entryScope
       containers.formUnion(
-        (replaced + reordered + entryScope).compactMap { placement($0)?.0 }.map {
+        orderChanged.compactMap { placement($0)?.0 }.map {
           $0 === self ? -1 : Int64($0.tag)
         })
     }
@@ -450,7 +448,16 @@ extension SessionView {
     orderIndex = nil
     orderKeeps.removeAll(keepingCapacity: true)
     #if SCROLL || NOTES
-      for id in scrolls { (views[id] as? UIScrollView).map(refresh) }
+      for id in scrolls {
+        if let scroll = views[id] as? UIScrollView {
+          refresh(scroll)
+          #if APPEARANCE
+            if let sceneScroll = scroll as? SceneScroll {
+              sceneScroll.hasFocusableChildren = scrollContainsFocusable(id, snapshot)
+            }
+          #endif
+        }
+      }
     #endif
     var gateSubtrees = snapshot.subtree(movedChildren)
     #if NAVIGATION
@@ -602,6 +609,20 @@ extension SessionView {
     let size = snapshot.scrollExtent(UInt32(scroll.tag))
     if scroll.contentSize != size { scroll.contentSize = size }
   }
+  #if APPEARANCE
+    private func scrollContainsFocusable(_ scrollId: UInt32, _ snapshot: Snapshot) -> Bool {
+      var stack = snapshot.children(scrollId)
+      while let id = stack.popLast() {
+        if let v = views[id],
+          v is UITextField || v is UITextView || v is UIButton || v.canBecomeFocused
+        {
+          return true
+        }
+        stack.append(contentsOf: snapshot.children(id))
+      }
+      return false
+    }
+  #endif
   private func geometryFrames(
     _ roots: [UInt32], replaced: Set<UInt32>, _ snapshot: Snapshot
   ) -> [UInt32] {
@@ -716,6 +737,7 @@ extension SessionView {
       #if APPEARANCE
         if views[id] != nil { remove(id) }
         let item = layers[id] ?? takePooledLayer() ?? CALayer()
+        suppressLayerActions(item)
         (layers[id], item.frame) = (item, n.frame)
       #else
         preconditionFailure("UIKit layer tier needs its generated platform projection")
@@ -799,7 +821,11 @@ extension SessionView {
           (view as? SceneScroll)?.host = self
           (view as? SceneBox)?.host = self
           view.isOpaque = false
-          if !(view is UILabel) && !(view is UIImageView) { view.contentMode = .redraw }
+          if !(view is UILabel) && !(view is UIImageView) && !(view is SceneBox)
+            && !(view is SceneScroll)
+          {
+            view.contentMode = .redraw
+          }
         #endif
         #if REPORTS || SNAP
           if !(view is UITextView) { (view as? UIScrollView)?.delegate = self }
@@ -1038,8 +1064,9 @@ extension SessionView {
 }
 @inline(__always)
 private func prepareRowRasterApply<T: UIView>(
-  _: T, _: Snapshot, _: Set<UInt32>, _: [UInt32]
-) -> (Set<UInt32>, [UInt32]) { ([], []) }
+  _: T, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],
+  _: inout [UInt32], _: inout [UInt32], _: inout [UInt32], _: [UInt32]
+) {}
 @inline(__always)
 private func finishRowRasterApply<T: UIView>(_: T, _: Snapshot) {}
 // Opt-in multiline textarea hooks (`LLP 1245.000` S2, `P9`); concrete `Links.swift`

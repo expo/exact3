@@ -16,6 +16,7 @@ pub(super) struct LinkSelection {
     pub navigation: bool,
     pub core_in_app: bool,
     pub styled: bool,
+    pub worker: bool,
 }
 
 impl CapturedInputs {
@@ -71,8 +72,15 @@ impl CapturedInputs {
         );
     }
 
-    pub fn emit_identifiers(self, header: &mut String, swift: &mut String) {
-        let symbol = format!("{}identifiers", self.prefix());
+    pub fn emit_identifiers(self, header: &mut String, swift: &mut String, worker: bool) {
+        let symbol = format!(
+            "{}identifiers",
+            if worker {
+                "exact_worker_"
+            } else {
+                self.prefix()
+            }
+        );
         *header += &format!(
             "ExactIdentifierCursor *{symbol}(void *, ExactIdentifierCursor *, void *, ExactIdentifierReceive);\n"
         );
@@ -93,6 +101,7 @@ impl CapturedInputs {
             navigation,
             core_in_app,
             styled,
+            worker,
         }: LinkSelection,
     ) {
         let mut emit = |selected, name: &str, result: &str, args: &str| {
@@ -113,13 +122,15 @@ impl CapturedInputs {
                 );
                 let mut symbol = format!(
                     "{}{name}",
-                    if companion && override_ {
+                    if worker {
+                        "exact_worker_"
+                    } else if companion && override_ {
                         self.image_prefix()
                     } else {
                         self.prefix()
                     }
                 );
-                if companion && name == "take" {
+                if companion && !worker && name == "take" {
                     if accessible {
                         symbol += "_accessible";
                     }
@@ -399,6 +410,7 @@ fn image_take_selects_paired_only_when_reports_selected() {
                 navigation: false,
                 core_in_app: false,
                 styled: false,
+                worker: false,
             },
         );
         assert!(
@@ -998,6 +1010,7 @@ mod field_observation_selection {
                             navigation: false,
                             core_in_app: false,
                             styled: false,
+                            worker: false,
                         },
                     );
                     if companion {
@@ -1078,6 +1091,7 @@ mod turn_record_selection {
                 navigation: false,
                 core_in_app: false,
                 styled: false,
+                worker: false,
             },
         );
         (header, swift)
@@ -1170,6 +1184,7 @@ mod turn_record_selection {
                 navigation: false,
                 core_in_app: false,
                 styled: false,
+                worker: false,
             },
         );
         assert!(!plain_h.contains("take_window_intent"));
@@ -1189,6 +1204,7 @@ mod turn_record_selection {
                 navigation: true,
                 core_in_app: true,
                 styled: false,
+                worker: false,
             },
         );
         for sym in [
@@ -1218,6 +1234,7 @@ mod turn_record_selection {
                 navigation: true,
                 core_in_app: true,
                 styled: true,
+                worker: false,
             },
         );
         assert!(styled_s.contains("exact_session_create_styled_in_app"));

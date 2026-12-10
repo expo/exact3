@@ -1213,9 +1213,7 @@ impl exact_scene::Visit for Merge<'_> {
     }
 }
 /// The side tables in the order every revision builder visits them.
-#[cfg(not(exact_native))]
 struct Order(Vec<u32>);
-#[cfg(not(exact_native))]
 impl exact_scene::Visit for Order {
     fn side<R: exact_scene::Side>(&mut self) {
         self.0.push(R::TABLE as u32);

@@ -764,6 +764,25 @@ fn build_at(
                 dialogs.is_some(),
             )
         };
+        let worker_engine = swift_hooks::worker_engine_enabled(
+            reports,
+            own.is_core(),
+            text_styles,
+            navigation,
+            native_hints,
+            development,
+            simulator,
+            app_dir,
+        ) && resident.is_none()
+            && origin.is_none()
+            && !canvas
+            && !companion
+            && dialogs.is_none()
+            && selected_inputs.is_some();
+        if worker_engine {
+            header += swift_hooks::WORKER_ENGINE_C_HEADER;
+            sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
+        }
         input_catalogue = selected_inputs.is_some();
         if let Some(selected) = selected_inputs.filter(|_| origin.is_none()) {
             if !app_worlds.is_empty() {
@@ -782,6 +801,7 @@ fn build_at(
                     navigation,
                     core_in_app: navigation && own.is_core(),
                     styled: text_styles,
+                    worker: worker_engine,
                 },
             );
         }
@@ -792,7 +812,7 @@ fn build_at(
             if origin.is_some() {
                 origin_product::identifiers(&mut header, &mut registry);
             } else if let Some(selected) = selected_inputs {
-                selected.emit_identifiers(&mut header, &mut registry);
+                selected.emit_identifiers(&mut header, &mut registry, worker_engine);
             }
         }
         let mut create = match (resident.is_some(), selected_inputs, text_styles) {
@@ -840,7 +860,7 @@ fn build_at(
                     .map(|n| root().join(format!("apple/image-pipeline/{n}.swift"))),
             );
         }
-        if resident.is_none() && selected_inputs.is_some() && origin.is_none() {
+        if resident.is_none() && selected_inputs.is_some() && origin.is_none() && !worker_engine {
             let measure_type = if text_styles {
                 "ExactStyledMeasure"
             } else {
@@ -867,6 +887,9 @@ fn build_at(
                     probe,
                     origin.as_ref().and_then(|origin| origin.account.as_deref()),
                 );
+            }
+            None if worker_engine => {
+                registry += "func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { exact_worker_create_styled_ctx_inputs(b, n, id, w, h, font, createWorkerCoreTextContext, dropWorkerCoreTextContext, measureWorkerCoreText, appLinks(openAtCreation)) }\n";
             }
             None => {
                 registry += &swift_hooks::create_app_session(&create, measure, resident.is_some())
@@ -974,7 +997,7 @@ fn build_at(
         }
         let (ibex_carrier, row_raster) = swift_hooks::attach_optional_bridges(
             app_dir,
-            (gestures, reports),
+            (gestures, reports, development, simulator),
             &root(),
             &mut header,
             &mut sources,
@@ -1015,6 +1038,7 @@ fn build_at(
             colour_scopes,
             row_recycle: reports,
             row_raster,
+            worker_engine,
             scroll,
             scroll_touch,
             viewport,
@@ -1139,13 +1163,18 @@ fn build_at(
             root().join("apple/swift/Snapshot.swift"),
         ]);
         if transport {
+            let carrier_prefix = if worker_engine {
+                Some("exact_worker_")
+            } else {
+                selected_inputs.map(captured_inputs::CapturedInputs::prefix)
+            };
             transport::select(
                 &plan,
                 &out,
                 &sdk,
                 triple,
                 development,
-                selected_inputs.map(captured_inputs::CapturedInputs::prefix),
+                carrier_prefix,
                 dynamic_core,
                 &mut sources,
             )?;

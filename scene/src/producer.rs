@@ -67,6 +67,74 @@ impl Producer {
         self.out.as_mut().and_then(|o| o.2.take())
     }
 
+    /// Whether a delta can be published directly against an acknowledged base with nothing in flight.
+    pub fn based(&self) -> bool {
+        self.acknowledged.is_some() && self.out.is_none()
+    }
+
+    /// Publish an already-constructed incremental delta directly against the acknowledged base
+    /// without cloning `Tables` or rebuilding full-scene `placed()` maps (`LLP 1250.003` D1).
+    /// Callers must only invoke this when `self.based()` is true and `apply_next` mutates the
+    /// acknowledged `Tables` in place to produce the new revision's exact post-state.
+    pub fn publish_delta(
+        &mut self,
+        roots: &[u32],
+        items: &[&Item],
+        rows: &Sides,
+        removals: Vec<Removal>,
+        replaces: Vec<Replace>,
+        next_tables: Tables,
+    ) -> Refused<Option<Revision>> {
+        if !self.based() {
+            return Err("publish_delta needs an acknowledged base with nothing in flight".into());
+        }
+        let mut row_count = 0usize;
+        struct Count<'a>(&'a Sides, &'a mut usize);
+        impl Visit for Count<'_> {
+            fn side<S: Side>(&mut self) {
+                *self.1 += S::of(self.0).len();
+            }
+        }
+        each_side(&mut Count(rows, &mut row_count));
+        if items.is_empty() && row_count == 0 && removals.is_empty() {
+            return Ok(None);
+        }
+        let base = self.acknowledged.as_ref().map_or(0, |(r, _)| *r);
+        let revision = (self.revision.checked_add(1))
+            .ok_or("revision sequence exhausted; restart the session")?;
+        let header = Header {
+            session: self.session,
+            revision,
+            base,
+            schema: SCHEMA,
+            generation: self.generation,
+            whole: 0,
+            ..<_>::default()
+        };
+        let mut made = encode(header, roots, items, rows, removals)?;
+        made.replaces = replaces;
+        self.walked.apply(&made)?;
+        self.revision = revision;
+        self.out = Some((revision, next_tables, None));
+        Ok(Some(made))
+    }
+
+    /// Mutable access to the acknowledged `Tables` when `self.based()` is true so `walk_native`
+    /// can take ownership without cloning the entire table set (`LLP 1250.003` D1).
+    pub fn take_acknowledged_tables(&mut self) -> Option<Tables> {
+        if !self.based() {
+            return None;
+        }
+        self.acknowledged.as_mut().map(|(_, t)| core::mem::take(t))
+    }
+
+    /// Restore `Tables` back to `self.acknowledged` if a direct delta attempt falls back or refuses.
+    pub fn restore_acknowledged_tables(&mut self, tables: Tables) {
+        if let Some((_, slot)) = self.acknowledged.as_mut() {
+            *slot = tables;
+        }
+    }
+
     /// A fresh walk. With a revision in flight it waits for the acknowledgement; otherwise it
     /// is published, replacing a revision not taken. Nothing changed publishes nothing.
     pub fn offer(&mut self, tables: Tables) -> Refusal {

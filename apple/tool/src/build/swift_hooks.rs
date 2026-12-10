@@ -1,8 +1,10 @@
 use std::fmt::Write;
 #[path = "row_raster.rs"]
 mod row_raster;
-pub(super) use row_raster::attach_optional_bridges;
 pub use row_raster::emit_row_raster_list_links;
+pub(super) use row_raster::{
+    attach_optional_bridges, worker_engine_enabled, WORKER_ENGINE_C_HEADER,
+};
 #[path = "window_hooks.rs"]
 mod window_hooks;
 pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts};
@@ -250,6 +252,7 @@ pub(super) struct SwiftHooks {
     pub colour_scopes: bool,
     pub row_recycle: bool,
     pub row_raster: bool,
+    pub worker_engine: bool,
     pub scroll: bool,
     pub scroll_touch: bool,
     pub viewport: bool,
@@ -1010,12 +1013,65 @@ impl SwiftHooks {
                 "func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
             );
         }
+        if self.worker_engine {
+            out.push_str(row_raster::WORKER_ENGINE_HOOKS);
+        }
         if self.row_raster {
             out.push_str(row_raster::ROW_RASTER_HOOKS);
+            if self.typography {
+                out.push_str(
+                    "func rowRasterTextStyle(_ snapshot: Snapshot, _ id: UInt32) -> RowRasterTextStyle? {\n\
+                     \x20 guard let row: ExactSceneTextStyle = snapshot.row(id, .textstyle) else { return RowRasterTextStyle() }\n\
+                     \x20 guard row.spacing == 0 && row.decoration == 0 && row.direction <= 2 && (row.whitespace == 0 || row.whitespace == 2) else { return nil }\n\
+                     \x20 let align: UInt8 = row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0))\n\
+                     \x20 let lines = row.whitespace == 2 ? 1 : row.clamp\n\
+                     \x20 let ellipsis = lines > 0 && row.overflow == 1\n\
+                     \x20 let lh = row.line_height_set != 0 ? CGFloat(row.line_height) : nil\n\
+                     \x20 let rtl = row.direction == 2 || ((snapshot.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0)\n\
+                     \x20 return RowRasterTextStyle(weight: row.weight, italic: row.slant == 1, alignment: align, clamp: lines, ellipsis: ellipsis, tabularNums: row.numeric == 1, lineHeight: lh, rtl: rtl)\n\
+                     }\n",
+                );
+            } else if self.text_styles {
+                out.push_str(
+                    "func rowRasterTextStyle(_ snapshot: Snapshot, _ id: UInt32) -> RowRasterTextStyle? {\n\
+                     \x20 guard let row: ExactSceneTextStyle = snapshot.row(id, .textstyle) else { return RowRasterTextStyle() }\n\
+                     \x20 let align: UInt8 = row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0))\n\
+                     \x20 return RowRasterTextStyle(weight: row.weight, alignment: align)\n\
+                     }\n",
+                );
+            }
             if self.images {
                 out.push_str(
                     "func coordinateImageDecodedBudget(_ view: SessionView, limitBytes: Int) { view.imageLoader.setDecodedLimit(limitBytes) }\n\
-                     func trimImageDecodedCache(_ view: SessionView, to targetBytes: Int) { view.imageLoader.trimDecodedCache(to: targetBytes) }\n",
+                     func trimImageDecodedCache(_ view: SessionView, to targetBytes: Int) { view.imageLoader.trimDecodedCache(to: targetBytes) }\n\
+                     func rowRasterCachedAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ rect: CGRect, _ scale: CGFloat) -> (CGImage, RowRasterImageContentMode, CGFloat)? {\n\
+                     \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 1 else { return nil }\n\
+                     \x20 let name = stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }\n\
+                     \x20 guard !name.isEmpty else { return nil }\n\
+                     \x20 let pixels = CGSize(width: max(1, ceil(rect.width * scale)), height: max(1, ceil(rect.height * scale)))\n\
+                     \x20 guard let cg = view.imageLoader.cachedAssetImage(named: name, pixels: pixels) else { return nil }\n\
+                     \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
+                     \x20 guard (style?.tint ?? 0) == 0 else { return nil }\n\
+                     \x20 let fit = style?.fit ?? 0\n\
+                     \x20 let mode: RowRasterImageContentMode = fit == 2 ? .aspectFit : (fit == 3 ? .aspectFill : .fill)\n\
+                     \x20 let paint: ExactScenePaint? = snapshot.row(id, .paint)\n\
+                     \x20 let r = paint.map { CGFloat(max(0, $0.top_left_x)) } ?? 0\n\
+                     \x20 return (cg, mode, r)\n\
+                     }\n\
+                     func rowRasterPendingAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ rect: CGRect, _ scale: CGFloat) -> (String, CGSize)? {\n\
+                     \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 1 else { return nil }\n\
+                     \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
+                     \x20 guard (style?.tint ?? 0) == 0 else { return nil }\n\
+                     \x20 let name = stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }\n\
+                     \x20 guard !name.isEmpty else { return nil }\n\
+                     \x20 return (name, CGSize(width: max(1, ceil(rect.width * scale)), height: max(1, ceil(rect.height * scale))))\n\
+                     }\n\
+                     func rowRasterWarmAsset(_ view: SessionView, _ name: String, _ pixels: CGSize, _ done: @escaping () -> Void) -> (NSString, UUID)? {\n\
+                     \x20 view.imageLoader.loadAsset(name, pixels: pixels, priority: .visible) { _ in done() }\n\
+                     }\n\
+                     func rowRasterCancelAsset(_ view: SessionView, _ key: NSString, _ ticket: UUID) {\n\
+                     \x20 view.imageLoader.cancelAsset(key, ticket)\n\
+                     }\n",
                 );
             }
         }
@@ -1261,6 +1317,9 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func detachRecycledViews(_ plan: RowRecyclePlan) -> RecycledViews {}\n");
             out.push_str(
                 "  @inline(__always) func adoptRecycledViews(_ recycled: RecycledViews) {}\n",
+            );
+            out.push_str(
+                "  @inline(__always) func recycledPairedChildren(_ plan: RowRecyclePlan, _ snapshot: Snapshot) -> Set<UInt32> { [] }\n",
             );
             out.push_str("  @inline(__always) func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool { false }\n");
             out.push_str(

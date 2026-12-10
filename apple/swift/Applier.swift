@@ -300,6 +300,7 @@ final class SessionView: UIView {
           }
         #endif
         (session, committed) = (raw, true)
+        attachWorkerHost(self, raw)
         runTier2BenchIfNeeded(raw)
         #if !VIEWPORT
           if openAtCreation { take() }
@@ -566,6 +567,7 @@ final class SessionView: UIView {
     session = nil
     closeDeliveryHost(self)
     closeRowRasterHost(self)
+    closeWorkerHost(self)
     closeFoldHost(self)
     disposeVideoViews(self)
     closeMaterialHost(self)
@@ -637,21 +639,12 @@ private func closeDeliveryHost<T: UIView>(_: T) {}
 @inline(__always)
 private func closeAuthHost<T: UIView>(_: T) {}
 
-// Off-main list-row raster teardown for an app that does not opt in (LLP 1238.000 D4).
-@inline(__always)
-private func closeRowRasterHost<T: UIView>(_: T) {}
-
-// Fold/layout-region observer teardown for an app that does not opt in (LLP 1245.000 S1).
-@inline(__always)
-private func closeFoldHost<T: UIView>(_: T) {}
-
-// Accessibility cache teardown for an app that does not link `Accessibility.swift`.
-@inline(__always)
-private func disposeAccess<T: UIView>(_: T) {}
-
-// Multiline textarea teardown for an app that does not link `TextArea.swift` (LLP 1245.000 S2).
-@inline(__always)
-private func disposeTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
+@inline(__always) private func closeRowRasterHost<T: UIView>(_: T) {}
+@inline(__always) private func attachWorkerHost<T: UIView>(_: T, _: UnsafeMutableRawPointer) {}
+@inline(__always) private func closeWorkerHost<T: UIView>(_: T) {}
+@inline(__always) private func closeFoldHost<T: UIView>(_: T) {}
+@inline(__always) private func disposeAccess<T: UIView>(_: T) {}
+@inline(__always) private func disposeTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always) private func disposeVideoViews<T: UIView>(_: T) {}
 @inline(__always) private func closeMaterialHost<T: UIView>(_: T) {}
 @inline(__always) private func closeTabBarHost<T: UIView>(_: T) {}
