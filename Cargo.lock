@@ -1177,7 +1177,6 @@ dependencies = [
  "exact-engine-origin",
  "exact-engine-slice",
  "exact-image-api",
- "exact-kernel",
  "exact-kernel-style",
  "exact-loader",
  "exact-op",
@@ -3285,9 +3284,7 @@ name = "exact-svg-file"
 version = "0.1.0"
 dependencies = [
  "cssparser 0.37.0",
- "exact-kernel",
  "exact-kernel-style",
- "exact-motion",
  "exact-num",
 ]
 
@@ -3458,7 +3455,7 @@ dependencies = [
  "contract",
  "exact-core-engine",
  "exact-engine-api",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-plan",
  "exact-svg-parse",
  "serde",

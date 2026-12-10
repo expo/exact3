@@ -1,25 +1,15 @@
-//! An SVG file as an image (LLP 1011.001): the document parsed into the
-//! kernel's own SVG nodes in a scratch kernel, resolved by the kernel's
-//! scene resolver (`exact_kernel::svg::scene`), for a native host to
-//! rasterize as it rasterizes an island and hand to its raster loader as a
-//! decoded picture. A browser's `<img>` of an SVG is the model: a picture
-//! drawn at the size it is shown, no scripts, no external references, no
-//! interaction; animation is ignored (§3's declared deviation).
+//! An SVG file as an image (LLP 1011.001): parsed from XML/CSS into typed
+//! SVG operations (`SvgOp`) and natural size metadata. A browser's `<img>` of
+//! an SVG is the model: no scripts, no external references, no interaction;
+//! animation is ignored (§3's declared deviation).
 
 mod css;
 mod lower;
 mod values;
 pub mod xml;
 
-#[cfg(test)]
-mod text_tests;
-
 pub use lower::{MAX_DEPTH, MAX_ELEMENTS};
 
-#[cfg(any(test, feature = "kernel-scene"))]
-use exact_kernel::svg::scene::{self, Scene};
-#[cfg(any(test, feature = "kernel-scene"))]
-use exact_kernel::Kernel;
 use exact_kernel_style::{NodeType, PropId, PropValue, StyleProps};
 use std::fmt;
 
@@ -244,100 +234,27 @@ pub fn parse(text: &str) -> Result<Document, Error> {
     lower::lower(xml::tokenize(text)?.events)
 }
 
-/// A document built in a scratch kernel, ready to resolve at any size.
-#[cfg(any(test, feature = "kernel-scene"))]
-pub struct Loaded {
-    kernel: Kernel,
-    pub document: Document,
-}
-
-/// Nothing presented: an image has no running animation (§3).
-#[cfg(any(test, feature = "kernel-scene"))]
-fn still(_: exact_kernel::NodeKey, _: exact_motion::Property) -> Option<exact_motion::Value> {
-    None
-}
-
-#[cfg(any(test, feature = "kernel-scene"))]
-fn to_kernel_op(op: &SvgOp) -> exact_kernel::Op {
-    match op {
-        SvgOp::CreateView { id, node_type } => exact_kernel::Op::CreateView {
-            id: *id,
-            node_type: *node_type,
-        },
-        SvgOp::SetProp { id, prop, value } => exact_kernel::Op::SetProp {
-            id: *id,
-            prop: *prop,
-            value: value.clone(),
-        },
-        SvgOp::SetStyle { id, patch } => exact_kernel::Op::SetStyle {
-            id: *id,
-            patch: patch.clone(),
-        },
-        SvgOp::SetChildren { id, children } => exact_kernel::Op::SetChildren {
-            id: *id,
-            children: children.clone(),
-        },
-        SvgOp::AttachRoot { id } => exact_kernel::Op::AttachRoot { id: *id },
-    }
-}
-
-/// Parse and build `text` in a scratch kernel, with the same conditional
-/// processing as [`parse`].
-#[cfg(any(test, feature = "kernel-scene"))]
-pub fn load(text: &str) -> Result<Loaded, Error> {
-    let document = parse(text)?;
-    let mut kernel = Kernel::with_monospace_on_demand();
-    let ops: Vec<exact_kernel::Op> = document.ops.iter().map(to_kernel_op).collect();
-    kernel
-        .apply(document.root, 0, &ops)
-        .map_err(|e| Error::at(0, format!("the kernel refused the document: {e:?}")))?;
-    Ok(Loaded { kernel, document })
-}
-
-#[cfg(any(test, feature = "kernel-scene"))]
-impl Loaded {
-    /// The scene at a concrete object size of `width` × `height` CSS pixels
-    /// (D3): user units to that box, `preserveAspectRatio` honoured.
-    /// Runs use the image-local stack ids in [`Document::fonts`]; the host
-    /// installs those stacks before drawing.
-    pub fn scene(&self, width: f32, height: f32) -> Scene {
-        let node = self
-            .kernel
-            .node(self.document.svg)
-            .expect("the svg node is in the kernel");
-        scene::resolve(
-            &self.kernel,
-            &node,
-            (0.0, 0.0, width, height),
-            &still,
-            false,
-        )
-    }
-
-    /// The kernel the document lives in, for a host's own serializer.
-    pub fn kernel(&self) -> &Kernel {
-        &self.kernel
-    }
-
-    /// The `svg` node's id in that kernel.
-    pub fn svg(&self) -> u32 {
-        self.document.svg
-    }
-
-    /// Whether the picture can show an SVG island (LLP 1055.000 D10, D14): a
-    /// `mask` or `filter` element, or `filter` set on an SVG element.
+impl Document {
+    /// Whether the picture contains an SVG island (`<mask>`, `<filter>`, or a
+    /// non-`none` `filter` style on an SVG element).
     pub fn islands(&self) -> bool {
-        self.document.ops.iter().any(|op| {
-            let SvgOp::CreateView { id, .. } = op else {
-                return false;
-            };
-            self.kernel
-                .node(*id)
-                .is_some_and(|node| match node.node_type {
-                    NodeType::SvgMask | NodeType::SvgFilter => true,
-                    t if t == NodeType::Svg || t.is_svg_element() => !node.style.filter.is_none(),
-                    _ => false,
-                })
+        let mut svg_ids = std::collections::HashSet::new();
+        for op in &self.ops {
+            if let SvgOp::CreateView { id, node_type } = op {
+                if matches!(node_type, NodeType::SvgMask | NodeType::SvgFilter) {
+                    return true;
+                }
+                if *node_type == NodeType::Svg || node_type.is_svg_element() {
+                    svg_ids.insert(*id);
+                }
+            }
+        }
+        self.ops.iter().any(|op| {
+            matches!(
+                op,
+                SvgOp::SetStyle { id, patch }
+                    if svg_ids.contains(id) && !patch.filter.is_none()
+            )
         })
     }
 }
@@ -346,11 +263,33 @@ impl Loaded {
 mod tests {
     use super::*;
 
+    fn node_style(doc: &Document, id: u32) -> StyleProps {
+        let mut style = StyleProps::default();
+        for op in &doc.ops {
+            if let SvgOp::SetStyle { id: target, patch } = op {
+                if *target == id {
+                    style.apply_patch(patch);
+                }
+            }
+        }
+        style
+    }
+
+    fn created_types(doc: &Document) -> Vec<(u32, NodeType)> {
+        doc.ops
+            .iter()
+            .filter_map(|op| match op {
+                SvgOp::CreateView { id, node_type } => Some((*id, *node_type)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Warning truncation must not split a multibyte character.
     #[test]
     fn a_long_refused_value_with_wide_characters_loads() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text x="0" y="15" font-style="'游ゴシック体', YuGothic, '游ゴシック Medium', 'Yu Gothic Medium', sans-serif">こんにちは</text></svg>"#;
-        assert!(load(svg).is_ok());
+        assert!(parse(svg).is_ok());
     }
 
     #[test]
@@ -429,34 +368,21 @@ mod tests {
     }
 
     #[test]
-    fn a_wordmark_loads_and_resolves_to_its_shapes_at_the_drawn_size() {
-        let loaded = load("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\">\n  <rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#f00\"/>\n  <circle cx=\"15\" cy=\"5\" r=\"4\" fill=\"#00f\" stroke=\"#000\" stroke-width=\"0.5\"/>\n</svg>").unwrap();
-        assert!(
-            loaded.document.warnings.is_empty(),
-            "{:?}",
-            loaded.document.warnings
-        );
-        assert_eq!(loaded.document.natural.size(), (20.0, 10.0));
-        let scene = loaded.scene(200.0, 100.0);
-        assert_eq!(scene.items.len(), 2, "{scene:?}");
-        let view = scene.view.expect("a view box with area");
-        assert!(
-            (view[0] - 10.0).abs() < 1e-3 && (view[3] - 10.0).abs() < 1e-3,
-            "user units scale 10× into the box: {view:?}"
-        );
-        // A box of another ratio letterboxes (`xMidYMid meet`): 2× and centred.
-        let tall = loaded.scene(40.0, 100.0).view.unwrap();
-        assert!(
-            (tall[0] - 2.0).abs() < 1e-3 && (tall[5] - 40.0).abs() < 1e-3,
-            "{tall:?}"
-        );
+    fn a_wordmark_parses_to_its_svg_nodes_and_natural_size() {
+        let doc = parse("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\">\n  <rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#f00\"/>\n  <circle cx=\"15\" cy=\"5\" r=\"4\" fill=\"#00f\" stroke=\"#000\" stroke-width=\"0.5\"/>\n</svg>").unwrap();
+        assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+        assert_eq!(doc.natural.size(), (20.0, 10.0));
+        let types: Vec<NodeType> = created_types(&doc).into_iter().map(|(_, t)| t).collect();
+        assert!(types.contains(&NodeType::Svg));
+        assert!(types.contains(&NodeType::SvgRect));
+        assert!(types.contains(&NodeType::SvgCircle));
     }
 
     #[test]
     fn what_a_browser_drops_from_a_picture_is_dropped_with_a_warning() {
         let text = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"10\" height=\"10\" inkscape:version=\"1.0\">\n<title>Mark</title>\n<style>.a{fill:#0f0}</style>\n<script>alert(1)</script>\n<defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient></defs>\n<a href=\"https://example.com\"><rect class=\"a\" width=\"5\" height=\"5\"><animate attributeName=\"width\" to=\"10\" dur=\"1s\"/></rect></a>\n<image xlink:href=\"https://example.com/x.png\" width=\"1\" height=\"1\"/>\n<use xlink:href=\"#g\"/>\n<switch><g requiredExtensions=\"x\"><circle r=\"1\"/></g><g><rect width=\"1\" height=\"1\"/></g><g><rect width=\"9\" height=\"9\"/></g></switch>\n<inkscape:grid/>\n</svg>";
-        let loaded = load(text).unwrap();
-        let w = loaded.document.warnings.join("\n");
+        let doc = parse(text).unwrap();
+        let w = doc.warnings.join("\n");
         assert!(w.contains("`<script>` does not run"), "{w}");
         assert!(w.contains("animation inside an image is ignored"), "{w}");
         assert!(w.contains("`<image>` is dropped from an SVG image"), "{w}");
@@ -464,20 +390,17 @@ mod tests {
             !w.contains("inkscape"),
             "a foreign element is ignored without a word: {w}"
         );
-        let scene = loaded.scene(10.0, 10.0);
-        // The link's rect (filled by the class), the use, the switch's one taken child.
-        assert_eq!(scene.items.len(), 3, "{scene:#?}");
     }
 
     #[test]
     fn foreign_elements_with_combining_marks_are_ignored() {
-        let loaded = load("<svg xmlns:m='urn:m'><m:cafe\u{301}></m:cafe\u{301}><rect width='5' height='5'/></svg>").unwrap();
-        assert!(
-            loaded.document.warnings.is_empty(),
-            "{:?}",
-            loaded.document.warnings
-        );
-        assert_eq!(loaded.scene(10.0, 10.0).items.len(), 1);
+        let doc = parse("<svg xmlns:m='urn:m'><m:cafe\u{301}></m:cafe\u{301}><rect width='5' height='5'/></svg>").unwrap();
+        assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+        let rects = created_types(&doc)
+            .into_iter()
+            .filter(|(_, t)| *t == NodeType::SvgRect)
+            .count();
+        assert_eq!(rects, 1);
     }
 
     #[test]
@@ -486,230 +409,21 @@ mod tests {
             let text = format!(
                 "<svg xmlns:xlink='http://www.w3.org/1999/xlink'><defs><rect id='r' width='5' height='5'/></defs><use {attr}='#r'/><use {attr}='https://example.com/x.svg#r'/><a {attr}='https://example.com'><rect width='2' height='2'/></a></svg>"
             );
-            let loaded = load(&text).unwrap();
-            let warnings = &loaded.document.warnings;
+            let doc = parse(&text).unwrap();
+            let warnings = &doc.warnings;
             assert_eq!(warnings.len(), 2, "{warnings:?}");
             for (warning, tag) in warnings.iter().zip(["use", "a"]) {
                 assert!(warning.contains(&format!("on `<{tag}>`")), "{warning}");
                 assert!(warning.contains("external reference"), "{warning}");
-            }
-            assert_eq!(loaded.scene(10.0, 10.0).items.len(), 2);
-        }
-    }
-
-    #[test]
-    fn gradients_ignore_conditional_attributes() {
-        for gradient in ["linearGradient", "radialGradient"] {
-            for condition in [
-                r#"systemLanguage="fr""#,
-                r#"requiredExtensions="unsupported""#,
-            ] {
-                for (gradient_attrs, stop_attrs) in [(condition, ""), ("", condition)] {
-                    let text = format!(
-                        r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
-                        <{gradient} id="g" {gradient_attrs}>
-                            <stop offset="0" stop-color="red" {stop_attrs}/>
-                        </{gradient}>
-                        <rect width="10" height="10" fill="url(#g) blue"/>
-                        </svg>"##
-                    );
-                    let loaded = load(&text).unwrap();
-                    assert!(loaded.document.warnings.is_empty(), "{text}");
-                    let scene = loaded.scene(10.0, 10.0);
-                    let [item] = scene.items.as_slice() else {
-                        panic!("expected one rectangle: {scene:?}");
-                    };
-                    let scene::Kind::Shape(shape) = &item.kind else {
-                        panic!("expected a rectangle: {item:?}");
-                    };
-                    assert_eq!(
-                        shape.fill.as_ref().unwrap().color.resolve(false),
-                        exact_kernel::Color(0xff0000ff),
-                        "{text}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn failed_conditions_leave_an_empty_picture_when_no_fallback_passes() {
-        for condition in [
-            r#"systemLanguage="fr""#,
-            r#"systemLanguage="""#,
-            r#"systemLanguage="de, fr""#,
-            r#"requiredExtensions="unsupported""#,
-        ] {
-            for body in [
-                format!(r#"<svg width="20" height="10" {condition}><text>Hello</text></svg>"#),
-                format!(
-                    r#"<svg width="20" height="10"><switch>
-                        <g {condition}><text>Hello</text></g>
-                        <text {condition}>Bonjour</text>
-                    </switch></svg>"#,
-                ),
-                format!(
-                    r#"<svg width="20" height="10"><switch {condition}>
-                        <text>Hello</text>
-                    </switch></svg>"#,
-                ),
-            ] {
-                let loaded = load(&body).unwrap();
-                assert_eq!(loaded.document.natural.size(), (20.0, 10.0));
-                assert!(loaded.document.warnings.is_empty(), "{body}");
-                let scene = loaded.scene(20.0, 10.0);
-                assert!(
-                    scene.items.iter().all(|item| matches!(
-                        &item.kind,
-                        scene::Kind::Group(children) if children.is_empty()
-                    )),
-                    "{body}: {scene:?}"
-                );
-            }
-        }
-    }
-
-    fn shape_widths(text: &str) -> Vec<f32> {
-        fn collect(items: &[scene::Item], widths: &mut Vec<f32>) {
-            for item in items {
-                match &item.kind {
-                    scene::Kind::Shape(shape) => widths.push(shape.path.bounds().unwrap().2),
-                    scene::Kind::Group(children) | scene::Kind::Viewport { children, .. } => {
-                        collect(children, widths)
-                    }
-                    _ => panic!("expected shapes: {item:?}"),
-                }
-            }
-        }
-        let loaded = load(text).unwrap();
-        assert!(
-            loaded.document.warnings.is_empty(),
-            "{text}: {:?}",
-            loaded.document.warnings
-        );
-        let mut widths = Vec::new();
-        collect(&loaded.scene(20.0, 10.0).items, &mut widths);
-        widths
-    }
-
-    #[test]
-    fn required_features_only_excludes_switch_children() {
-        let condition = r#"requiredFeatures="http://www.w3.org/TR/SVG11/feature#Shape""#;
-        for text in [
-            format!(r#"<svg {condition}><rect width="10" height="10"/></svg>"#),
-            format!(r#"<svg><rect {condition} width="10" height="10"/></svg>"#),
-            format!(r#"<svg><g {condition}><rect width="10" height="10"/></g></svg>"#),
-            format!(r#"<svg><switch {condition}><rect width="10" height="10"/></switch></svg>"#),
-            format!(
-                r#"<svg><switch><rect {condition} width="5" height="10"/>
-                <rect width="10" height="10"/></switch></svg>"#
-            ),
-        ] {
-            assert_eq!(shape_widths(&text), [10.0], "{text}");
-        }
-        assert!(shape_widths(
-            r#"<svg><switch><rect requiredFeatures="unsupported"
-            width="10" height="10"/></switch></svg>"#
-        )
-        .is_empty());
-    }
-
-    #[test]
-    fn failed_conditions_preserve_descendant_reference_targets() {
-        for condition in [
-            r#"systemLanguage="fr""#,
-            r#"requiredExtensions="unsupported""#,
-        ] {
-            for display in ["", r#"display="none""#] {
-                let text = format!(
-                    r##"<svg><g id="hidden" {display} {condition}>
-                    <rect id="r" width="10" height="10"/></g>
-                    <use href="#hidden"/><use href="#r"/></svg>"##
-                );
-                assert_eq!(shape_widths(&text), [10.0], "{text}");
-            }
-            let text = format!(
-                r##"<svg><switch><g {condition}>
-                <rect id="r" width="10" height="10"/></g><rect width="5" height="10"/>
-                </switch><use href="#r"/></svg>"##
-            );
-            assert_eq!(shape_widths(&text), [5.0, 10.0], "{text}");
-        }
-    }
-
-    #[test]
-    fn failed_conditions_hide_reference_roots_but_not_their_descendants() {
-        for condition in [
-            r#"systemLanguage="fr""#,
-            r#"requiredExtensions="unsupported""#,
-        ] {
-            let text = format!(
-                r##"<svg><rect id="r" {condition} width="10" height="10"/>
-                <use href="#r" x="10"/></svg>"##
-            );
-            assert!(shape_widths(&text).is_empty(), "{text}");
-            for attrs in ["", condition] {
-                let text = format!(
-                    r##"<svg><symbol id="s" {attrs} viewBox="0 0 10 10">
-                    <rect id="r" width="10" height="10"/></symbol>
-                    <use href="#s" width="10" height="10"/>
-                    <use href="#r" x="10"/></svg>"##
-                );
-                let expected = if attrs.is_empty() {
-                    vec![10.0, 10.0]
-                } else {
-                    vec![10.0]
-                };
-                assert_eq!(shape_widths(&text), expected, "{text}");
-            }
-        }
-    }
-
-    #[test]
-    fn failed_resource_conditions_use_fallback_paint_and_no_mask() {
-        for condition in [
-            r#"systemLanguage="fr""#,
-            r#"requiredExtensions="unsupported""#,
-        ] {
-            for attrs in ["", condition] {
-                let text = format!(
-                    r##"<svg width="10" height="10">
-                    <pattern id="p" {attrs} width="10" height="10"
-                        patternUnits="userSpaceOnUse">
-                        <rect width="10" height="10" fill="red"/>
-                    </pattern>
-                    <mask id="m" {attrs}><rect width="5" height="10" fill="white"/></mask>
-                    <rect width="10" height="10" fill="url(#p) blue" mask="url(#m)"/>
-                    </svg>"##
-                );
-                let loaded = load(&text).unwrap();
-                assert!(loaded.document.warnings.is_empty(), "{text}");
-                let scene = loaded.scene(10.0, 10.0);
-                let [item] = scene.items.as_slice() else {
-                    panic!("expected one rectangle: {scene:?}");
-                };
-                let scene::Kind::Shape(shape) = &item.kind else {
-                    panic!("expected a rectangle: {item:?}");
-                };
-                let fill = shape.fill.as_ref().unwrap();
-                assert_eq!(fill.pattern.is_some(), attrs.is_empty(), "{text}");
-                assert_eq!(item.mask.is_some(), attrs.is_empty(), "{text}");
-                if !attrs.is_empty() {
-                    assert_eq!(
-                        fill.color.resolve(false),
-                        exact_kernel::Color(0x0000ffff),
-                        "{text}"
-                    );
-                }
             }
         }
     }
 
     #[test]
     fn a_stylesheet_and_a_style_attribute_cascade_over_presentation_attributes() {
-        let loaded = load("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><style>rect{fill:#0f0} .x{fill:#00f}</style><rect id=\"r\" class=\"x\" width=\"1\" height=\"1\" fill=\"#f00\" style=\"stroke:#123456\"/></svg>").unwrap();
-        let node = loaded.kernel().node(loaded.svg() + 1).unwrap();
-        let fill = format!("{:?}", node.style.fill);
+        let doc = parse("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><style>rect{fill:#0f0} .x{fill:#00f}</style><rect id=\"r\" class=\"x\" width=\"1\" height=\"1\" fill=\"#f00\" style=\"stroke:#123456\"/></svg>").unwrap();
+        let style = node_style(&doc, doc.svg + 1);
+        let fill = format!("{:?}", style.fill);
         // 0x0000ffff: blue, the class's, over the attribute's red and the type rule's green.
         assert!(
             fill.contains("65535"),
@@ -738,171 +452,15 @@ mod tests {
         assert!(parse(&deep).unwrap_err().message.contains("nested deeper"));
     }
 
-    /// Files a few kilobytes long that name billions of items, dashes or
-    /// surface pixels (LLP 1011.001 D2): each is refused by the limit it
-    /// passes, before a host allocates for it.
-    #[test]
-    fn a_file_that_expands_past_a_limit_draws_nothing_and_names_it() {
-        check_expansion_limits(None);
-    }
-
-    // Wall time includes scheduler contention, so qualify it separately.
-    #[test]
-    #[ignore = "async lane: measures SVG expansion limits on the wall clock"]
-    fn expansion_limits_finish_within_five_seconds() {
-        check_expansion_limits(Some(std::time::Duration::from_secs(5)));
-    }
-
-    fn check_expansion_limits(deadline: Option<std::time::Duration>) {
-        use exact_kernel::svg::scene::Limit;
-        const NS: &str = "xmlns=\"http://www.w3.org/2000/svg\"";
-        let zigzag =
-            |n: usize| -> String { (0..n).map(|i| format!("l1 {}", i % 2)).collect::<String>() };
-        let check = |name: &str, file: String, expected: Option<Limit>| {
-            let started = std::time::Instant::now();
-            let scene = load(&file).unwrap().scene(64.0, 64.0);
-            let elapsed = started.elapsed();
-            assert_eq!(scene.over, expected, "{name}");
-            if expected.is_some() {
-                assert!(
-                    scene.items.is_empty(),
-                    "{name}: a refused scene draws nothing"
-                );
-            } else {
-                assert!(!scene.items.is_empty(), "{name}: an ordinary scene draws");
-            }
-            if let Some(deadline) = deadline {
-                eprintln!("{name}: {elapsed:?}");
-                assert!(
-                    elapsed < deadline,
-                    "{name}: {elapsed:?} exceeds {deadline:?}"
-                );
-            }
-        };
-        // 16 levels of `symbol`, each using the one below twice.
-        let mut defs = format!(
-            "<symbol id=\"s0\" viewBox=\"0 0 9 9\"><path d=\"M0 0{}\" stroke=\"#000\"/></symbol>",
-            zigzag(100)
-        );
-        for k in 1..=16 {
-            defs += &format!("<symbol id=\"s{k}\" viewBox=\"0 0 9 9\"><use href=\"#s{}\"/><use href=\"#s{}\" x=\"1\"/></symbol>", k - 1, k - 1);
-        }
-        check(
-            "symbol copies",
-            format!("<svg {NS} viewBox=\"0 0 9 9\"><defs>{defs}</defs><use href=\"#s16\"/></svg>"),
-            Some(Limit::Expansion),
-        );
-        // Markers whose content is a marked path, four deep: 100^4 copies.
-        let mut defs = String::from("<marker id=\"m0\"><circle r=\"1\"/></marker>");
-        for k in 1..=4 {
-            defs += &format!("<marker id=\"m{k}\"><path d=\"M0 0{}\" marker-mid=\"url(#m{})\" stroke=\"#000\"/></marker>", zigzag(100), k - 1);
-        }
-        check(
-            "marker copies",
-            format!("<svg {NS} viewBox=\"0 0 9 9\"><defs>{defs}</defs><path d=\"M0 0{}\" marker-mid=\"url(#m4)\"/></svg>", zigzag(100)),
-            Some(Limit::Expansion),
-        );
-        // 300 paths of a million dashes each.
-        let paths: String = (0..300)
-            .map(|i| {
-                format!("<path d=\"M0 {i}H99000\" stroke=\"#000\" stroke-dasharray=\"0.05\"/>")
-            })
-            .collect();
-        check(
-            "dashes",
-            format!("<svg {NS} viewBox=\"0 0 99000 300\">{paths}</svg>"),
-            Some(Limit::Dashes),
-        );
-        // Filters whose region is far past the drawing, each an island of
-        // the largest size with its working images, on 400 shapes.
-        let shapes = "<rect width=\"5\" height=\"5\" filter=\"url(#f)\"/>".repeat(400);
-        check(
-            "surface pixels",
-            format!("<svg {NS} viewBox=\"0 0 10 10\"><filter id=\"f\" filterUnits=\"userSpaceOnUse\" x=\"-1e6\" y=\"-1e6\" width=\"2e6\" height=\"2e6\"><feGaussianBlur stdDeviation=\"20\"/></filter>{shapes}</svg>"),
-            Some(Limit::Surfaces),
-        );
-        // A primitive whose work per pixel is a parameter of the file.
-        let filtered = |primitive: &str| {
-            format!("<svg {NS} viewBox=\"0 0 10 10\"><filter id=\"f\" filterUnits=\"userSpaceOnUse\" x=\"-100\" y=\"-100\" width=\"200\" height=\"200\">{primitive}</filter><rect width=\"5\" height=\"5\" filter=\"url(#f)\"/></svg>")
-        };
-        for primitive in [
-            "<feTurbulence baseFrequency=\"0.1\" numOctaves=\"1000000000\"/>",
-            "<feMorphology radius=\"1000000\"/>",
-        ] {
-            check(primitive, filtered(primitive), Some(Limit::FilterWork));
-        }
-        check(
-            "ordinary morphology",
-            filtered("<feMorphology radius=\"0.2\"/>"),
-            None,
-        );
-        // One filter named a thousand times in one list: each a copy.
-        let offsets = "<feOffset dx=\"1\"/>".repeat(2000);
-        let list = "url(#f) ".repeat(1000);
-        check(
-            "filter list",
-            format!("<svg {NS} viewBox=\"0 0 10 10\"><filter id=\"f\">{offsets}</filter><rect width=\"5\" height=\"5\" style=\"filter: {list}\"/></svg>"),
-            Some(Limit::Expansion),
-        );
-        // A transfer table each filtered shape carries a copy of.
-        let table = "1 ".repeat(10_000);
-        let shapes = "<rect width=\"1\" height=\"1\" filter=\"url(#t)\"/>".repeat(200);
-        check(
-            "transfer tables",
-            format!("<svg {NS} viewBox=\"0 0 10 10\"><filter id=\"t\"><feComponentTransfer><feFuncR type=\"table\" tableValues=\"{table}\"/></feComponentTransfer></filter>{shapes}</svg>"),
-            Some(Limit::Expansion),
-        );
-        // Copies that carry a gradient's stops, or empty spans of text.
-        let doubling = |name: &str, base: &str, defs: &str| {
-            let mut defs = format!("{defs}<g id=\"l0\">{base}</g>");
-            for k in 1..=14 {
-                defs += &format!(
-                    "<g id=\"l{k}\"><use href=\"#l{0}\"/><use href=\"#l{0}\"/></g>",
-                    k - 1
-                );
-            }
-            check(
-                name,
-                format!(
-                    "<svg {NS} viewBox=\"0 0 9 9\"><defs>{defs}</defs><use href=\"#l14\"/></svg>"
-                ),
-                Some(Limit::Expansion),
-            );
-        };
-        let stops: String = (0..200)
-            .map(|i| {
-                format!(
-                    "<stop offset=\"{}\" stop-color=\"#{:06x}\"/>",
-                    i as f32 / 200.0,
-                    i * 997
-                )
-            })
-            .collect();
-        doubling(
-            "gradient stops",
-            "<rect width=\"1\" height=\"1\" fill=\"url(#g)\"/>",
-            &format!("<linearGradient id=\"g\">{stops}</linearGradient>"),
-        );
-        let spans = "<tspan dx=\"1\"/>".repeat(100);
-        doubling("empty text spans", &format!("<text>{spans}</text>"), "");
-        // An icon with a drop shadow, a pattern and a few uses is none of these.
-        check(
-            "ordinary icon",
-            format!("<svg {NS} viewBox=\"0 0 24 24\"><defs><filter id=\"f\"><feGaussianBlur stdDeviation=\"1\"/></filter><pattern id=\"p\" width=\"4\" height=\"4\" patternUnits=\"userSpaceOnUse\"><circle cx=\"2\" cy=\"2\" r=\"1\"/></pattern><path id=\"a\" d=\"M2 2h8v8z\"/></defs><g filter=\"url(#f)\"><use href=\"#a\"/><use href=\"#a\" x=\"10\"/></g><rect width=\"24\" height=\"6\" fill=\"url(#p)\" stroke=\"#000\" stroke-dasharray=\"1 1\"/></svg>"),
-            None,
-        );
-    }
-
     #[test]
     fn a_picture_shows_an_island_for_a_mask_or_a_filter() {
         let islands = |body: &str| {
-            load(&format!(
+            parse(&format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\">{body}</svg>"
             ))
             .unwrap()
             .islands()
         };
-        // Conf's sponsor logos: the art wrapped in a luminance mask.
         assert!(islands(
             "<mask id=\"m\" style=\"mask-type:luminance\"><path d=\"M0 0H10V10H0Z\" fill=\"white\"/></mask>\
              <g mask=\"url(#m)\"><path d=\"M0 0H5V5H0Z\" fill=\"red\"/></g>"
@@ -927,10 +485,10 @@ mod tests {
         let selectors = vec!["a"; 25_000].join(",");
         let decls = "f:1;".repeat(12_500);
         let fanout = format!("<svg><style>{selectors}{{{decls}}}</style><rect/></svg>");
-        assert!(load(&fanout).err().unwrap().message.contains("rules"));
+        assert!(parse(&fanout).err().unwrap().message.contains("rules"));
 
         let many_rules = format!("<svg><style>{}</style></svg>", "a{}".repeat(349_000));
-        assert!(load(&many_rules).err().unwrap().message.contains("rules"));
+        assert!(parse(&many_rules).err().unwrap().message.contains("rules"));
 
         let many_matching = format!(
             "<svg><style>{}{{{}}}</style>{}</svg>",
@@ -938,7 +496,7 @@ mod tests {
             "fill:red;".repeat(600),
             "<rect width=\"1\" height=\"1\"/>".repeat(2),
         );
-        assert!(load(&many_matching)
+        assert!(parse(&many_matching)
             .err()
             .unwrap()
             .message
@@ -948,15 +506,15 @@ mod tests {
             "<svg><rect width=\"1\" height=\"1\" style=\"{}fill:#0f0\"/></svg>",
             "fill:#f00;".repeat(5_000)
         );
-        assert!(load(&inline_many).is_ok());
+        assert!(parse(&inline_many).is_ok());
 
         // A second `<style>` element overrides an equal-specificity rule from the first.
-        let cascade = load(
+        let cascade = parse(
             "<svg viewBox=\"0 0 1 1\"><style>rect{fill:#f00}</style><style>rect{fill:#00f}</style><rect width=\"1\" height=\"1\"/></svg>",
         )
         .unwrap();
-        let node = cascade.kernel().node(cascade.svg() + 1).unwrap();
-        assert!(format!("{:?}", node.style.fill).contains("65535"));
+        let style = node_style(&cascade, cascade.svg + 1);
+        assert!(format!("{:?}", style.fill).contains("65535"));
     }
 
     /// A rule repeating a long value matched by many elements copies each
@@ -971,14 +529,14 @@ mod tests {
             format!("fill:{value};").repeat(400),
             "<rect width=\"1\" height=\"1\"/>".repeat(400),
         );
-        assert!(load(&repeated).is_ok());
+        assert!(parse(&repeated).is_ok());
         // A property this host does not draw: it is copied, then warned about.
         let huge = format!(
             "<svg viewBox=\"0 0 1 1\"><style>rect{{x-unknown:{}}}</style>{}</svg>",
             "a".repeat(900 * 1024),
             "<rect width=\"1\" height=\"1\"/>".repeat(80),
         );
-        assert!(load(&huge)
+        assert!(parse(&huge)
             .err()
             .unwrap()
             .message
@@ -991,6 +549,6 @@ mod tests {
             )
             .repeat(20_000),
         );
-        assert!(load(&inline).is_ok());
+        assert!(parse(&inline).is_ok());
     }
 }
