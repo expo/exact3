@@ -677,7 +677,8 @@ fn lower_body<'a>(
         let code = l.expr_code(&d.expr, &scope, 0)?;
         l.b.set_derive_body(l.derives[i], code);
     }
-    l.resource_args(root, &scope, &ex.owned)?;
+    let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());
+    l.resource_args(root, &scope, &ex.owned, has_account_partition)?;
     // @ref LLP 1048.003 D6 — a declared placeholder is a row of its own,
     // after every authored row; its arguments read no state.
     for (i, r) in root.resources.iter().enumerate() {

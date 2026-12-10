@@ -189,6 +189,18 @@ pub fn block_factory_with_measured_leaves_and_alignment(
     Ok(Box::new(frame))
 }
 
+/// Block flow for measured leaves that always exports out-of-flow children to the caller
+/// (used by multi-column wrappers that widen the container box before positioning children).
+pub fn block_factory_with_measured_leaves_and_alignment_exporting_oof(
+    _: NodeKey,
+    kind: &QuestionKind,
+) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+    let mut frame = MeasuredBlockFrame::new(kind);
+    frame.justify = Some(&flow::ALIGNMENT);
+    frame.export_all_oof = true;
+    Ok(Box::new(frame))
+}
+
 /// The inline formatting phase of one run of inline content, linked only by
 /// a frame built with it.
 pub(crate) trait InlinePhase {
@@ -337,6 +349,7 @@ pub(crate) struct MeasuredBlockFrame {
     unused_overflow_folds: u32,
     pub(crate) measured: bool,
     pub(crate) independent: bool,
+    export_all_oof: bool,
     /// Records translated by content alignment, counted where each moves.
     #[cfg(debug_assertions)]
     aligned_records: u32,
@@ -490,6 +503,7 @@ impl MeasuredBlockFrame {
             unused_overflow_folds: 0,
             measured: true,
             independent: false,
+            export_all_oof: false,
             #[cfg(debug_assertions)]
             aligned_records: 0,
             #[cfg(debug_assertions)]

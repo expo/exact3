@@ -39,4 +39,4 @@ paths = [
     "kernel/tests/it/support/reader.rs",
 ]
 
-reason = "Each full reading starts 106,126 solver layouts over 115,969 generated turns. It admits 75,977 turns and projects 1,045,523 boxes from 70,415 recording layouts. It checks every recorded world, encodes the agreeing fields of each box and turn, and compares them by document name."
+reason = "Checks all 4,628 recorded browser fixtures and Rust-port cases in layout/parity/ledger.tsv, verifies source fingerprints, encodes agreeing fields per node, and compares them by case name."

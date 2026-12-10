@@ -245,10 +245,10 @@ fn account_declarations_refuse_unavailable_forms_before_output() {
             "write `else empty(field=…)`",
         ),
         (
-            "secret-keep",
-            "else empty(subject=\"\")",
-            "else empty(subject=\"\") keep",
-            "Remove `keep`",
+            "secret-keep-unauthenticated-arg",
+            "source whoAmI() as shape Profile\n  url \"http://127.0.0.1:8787/api/me\"",
+            "source whoAmI(sub: string) as shape Profile\n  url \"http://127.0.0.1:8787/api/me/{sub}\"",
+            "whoAmI",
         ),
         (
             "bare-call",
@@ -307,6 +307,23 @@ fn account_declarations_refuse_unavailable_forms_before_output() {
         "{refused:?}"
     );
     assert!(refused.span.line > 0);
+
+    // Account-partitioned apps (`partition account keep-sealed`) admit `keep` on secret-bearing
+    // declared resources gated on `exactAccount()` (LLP 1172.009 step 3).
+    let kept_secret = mutate(
+        SOURCE,
+        "else empty(subject=\"\")",
+        "else empty(subject=\"\") keep",
+    );
+    let app = App::new("account-secret-keep", &kept_secret, Some(MANIFEST));
+    let compiled = compile_path_collection_mapped(&app.source())
+        .expect("account-partitioned app admits keep on secret-bearing resource");
+    assert!(compiled
+        .plan
+        .plan()
+        .resources
+        .iter()
+        .any(|r| compiled.plan.plan().str(r.name) == "profile" && r.keep));
 }
 
 #[test]

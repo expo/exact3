@@ -300,7 +300,16 @@ fn a_protected_height_after_the_first_recorded_difference() {
 fn the_farther_grid_neighbour_after_a_first_difference_is_refused() {
     use super::super::{agreements::Turns, attribution};
     let id = "layout_equality/size_cache.rs/multicol/00000055/baseline";
-    let drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
+    let mut drawn = attribution::draw(id, ("multicol", 0x55, 30, true), 11, None);
+    // Synthesize an off-grid binary32 recording value (101.33333587646484 = 304/3)
+    // to exercise the recording-unit nearest-grid-neighbour guard after retirement
+    // of the binary32 Taffy solver.
+    drawn
+        .expected
+        .iter_mut()
+        .find(|(id, _)| *id == 22)
+        .unwrap()
+        .1[4] = Some(101.33333587646484);
     let mut frames = frames(&drawn.case).unwrap();
     let read = |frames: &Frames| {
         let mut fields = Fields::default();

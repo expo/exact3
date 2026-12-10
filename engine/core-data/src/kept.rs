@@ -13,6 +13,8 @@ use exact_plan::{Plan, Value};
 /// Magic header for `CoreEngine` kept-answer images (`LLP 1240.002` D4).
 const MAGIC: &[u8; 4] = b"EXKP";
 const VERSION: u16 = 1;
+/// Account-scoped `EXKP` image carrying a length-prefixed UTF-8 `account_key` (`LLP 1172.009` step 3).
+const VERSION_SCOPED: u16 = 2;
 /// Maximum encoded bytes for a single kept resource value (`LLP 1162.000` D2).
 pub const KEPT_ENTRY_BYTES: usize = 256 * 1024;
 /// Maximum encoded bytes for an entire kept image (`LLP 1162.000` D2).
@@ -35,9 +37,37 @@ pub fn has_kept_declared(plan: &Plan) -> bool {
     (0..plan.resources.len()).any(|i| kept_declared(plan, i))
 }
 
-/// Canonical SHA-256 identity key for a kept declared resource's request: covers every field
-/// of its `fetches` row, its parameter types, its answer type, and its evaluated arguments.
+/// Whether resource `i`'s declared HTTP source interpolates a `{secret:...}` token in any header.
+pub fn fetch_uses_secret(plan: &Plan, i: usize) -> bool {
+    let Some(row) = plan.resources.get(i) else {
+        return false;
+    };
+    let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
+        return false;
+    };
+    plan.fetch_parts(fetch.headers)
+        .any(|(_, value)| value.contains("{secret:"))
+}
+
+/// Canonical SHA-256 identity key for an unauthenticated kept declared resource's request.
+/// Refuses secret-bearing resources (returns `None`); those require [`request_key_scoped`]
+/// with a non-empty `account_key` (`LLP 1172.009` step 3).
 pub fn request_key(plan: &Plan, i: usize, args: &[Value]) -> Option<[u8; 32]> {
+    request_key_scoped(plan, i, args, None)
+}
+
+/// Canonical SHA-256 identity key for a kept declared resource's request, optionally scoped to
+/// `account_key` (`LLP 1172.009` step 3). Secret-bearing resources strictly require a non-empty
+/// `account_key`; otherwise this fails closed with `None`.
+pub fn request_key_scoped(
+    plan: &Plan,
+    i: usize,
+    args: &[Value],
+    account_key: Option<&str>,
+) -> Option<[u8; 32]> {
+    if fetch_uses_secret(plan, i) && account_key.is_none_or(str::is_empty) {
+        return None;
+    }
     let row = plan.resources.get(i)?;
     let fetch = plan.fetch_named(plan.str(row.source))?;
     let text = |s| Value::str(plan.str(s));
@@ -60,7 +90,7 @@ pub fn request_key(plan: &Plan, i: usize, args: &[Value]) -> Option<[u8; 32]> {
                 .collect(),
         )
     };
-    let declaration = Value::list(vec![
+    let mut items = vec![
         text(row.source),
         text(fetch.method),
         text(fetch.url),
@@ -72,7 +102,11 @@ pub fn request_key(plan: &Plan, i: usize, args: &[Value]) -> Option<[u8; 32]> {
         text(fetch.pointer),
         Value::list(types),
         Value::list(args.to_vec()),
-    ]);
+    ];
+    if let Some(account) = account_key.filter(|k| !k.is_empty()) {
+        items.push(Value::str(account));
+    }
+    let declaration = Value::list(items);
     let mut w = exact_plan::bytes::Writer::default();
     declaration.encode(&mut w);
     Some(sha256_bytes(&w.into_vec()))
@@ -109,20 +143,32 @@ fn type_print(
 }
 
 /// Decoded kept entries keyed by resource name: `(request_key_sha256, value)`.
+/// `account_key` is `None` for public (`EXKP` v1) images and `Some(key)` for account-partitioned
+/// (`EXKP` v2) images (`LLP 1172.009` step 3).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeptImage {
+    pub account_key: Option<String>,
     pub entries: BTreeMap<String, ([u8; 32], Value)>,
 }
 
 impl KeptImage {
-    /// Look up a kept value for resource `i` whose evaluated launch arguments match `args`.
+    /// Construct an empty kept image scoped to `account_key`.
+    pub fn for_account(account_key: String) -> Self {
+        Self {
+            account_key: (!account_key.is_empty()).then_some(account_key),
+            entries: BTreeMap::new(),
+        }
+    }
+
+    /// Look up a kept value for resource `i` whose evaluated launch arguments match `args`
+    /// under this image's `account_key` scope.
     pub fn match_resource(&self, plan: &Plan, i: usize, args: &[Value]) -> Option<Value> {
         if !kept_declared(plan, i) {
             return None;
         }
         let name = plan.str(plan.resources[i].name);
         let (stored_key, val) = self.entries.get(name)?;
-        let expected_key = request_key(plan, i, args)?;
+        let expected_key = request_key_scoped(plan, i, args, self.account_key.as_deref())?;
         if stored_key == &expected_key && val.conforms(plan, plan.resources[i].ty) {
             Some(val.clone())
         } else {
@@ -134,6 +180,9 @@ impl KeptImage {
     /// Returns `true` iff the stored image changed (enabling zero-work `take_kept()` on unchanged turns).
     pub fn record(&mut self, plan: &Plan, i: usize, key: [u8; 32], value: Value) -> bool {
         if !kept_declared(plan, i) {
+            return false;
+        }
+        if fetch_uses_secret(plan, i) && self.account_key.as_deref().is_none_or(str::is_empty) {
             return false;
         }
         let encoded_len = value.to_bytes().len();
@@ -150,13 +199,22 @@ impl KeptImage {
         true
     }
 
-    /// Encode this image in the opaque length-prefixed `EXKP` v1 format, bounded by
+    /// Encode this image in `EXKP` v1 (unscoped) or `EXKP` v2 (account-scoped) format, bounded by
     /// `KEPT_IMAGE_BYTES`. Entries whose encoded value exceeds `KEPT_ENTRY_BYTES` or
     /// would overflow `KEPT_IMAGE_BYTES` are skipped cleanly.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&VERSION.to_le_bytes());
+        if let Some(account) = self.account_key.as_deref().filter(|k| !k.is_empty()) {
+            let Ok(alen) = u16::try_from(account.len()) else {
+                return Vec::new();
+            };
+            out.extend_from_slice(&VERSION_SCOPED.to_le_bytes());
+            out.extend_from_slice(&alen.to_le_bytes());
+            out.extend_from_slice(account.as_bytes());
+        } else {
+            out.extend_from_slice(&VERSION.to_le_bytes());
+        }
         let count_pos = out.len();
         out.extend_from_slice(&0u16.to_le_bytes());
         let mut written = 0u16;
@@ -186,18 +244,39 @@ impl KeptImage {
         out
     }
 
-    /// Fail-closed decode of an `EXKP` v1 image against `plan`.
-    /// Returns `None` on any corruption, size violation, unknown resource name, or non-conforming value.
+    /// Fail-closed decode of an unauthenticated `EXKP` v1 image against `plan`.
+    /// Refuses v2 account-scoped images and refuses any secret-bearing resource entry.
     pub fn decode(plan: &Plan, bytes: &[u8]) -> Option<Self> {
+        Self::decode_for_account(plan, bytes, None)
+    }
+
+    /// Fail-closed decode of an `EXKP` image against `plan` and `expected_account`.
+    /// - `expected_account == None`: accepts only v1 images containing zero secret-bearing entries.
+    /// - `expected_account == Some(key)`: requires non-empty `key`, accepts only v2 images whose
+    ///   embedded `account_key` exactly equals `key`.
+    pub fn decode_for_account(
+        plan: &Plan,
+        bytes: &[u8],
+        expected_account: Option<&str>,
+    ) -> Option<Self> {
         if bytes.len() < 8 || bytes.len() > KEPT_IMAGE_BYTES || &bytes[0..4] != MAGIC {
             return None;
         }
         let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-        if version != VERSION {
-            return None;
-        }
-        let count = u16::from_le_bytes([bytes[6], bytes[7]]) as usize;
-        let mut pos = 8usize;
+        let (account_key, mut pos) = match (version, expected_account) {
+            (VERSION, None) => (None, 6usize),
+            (VERSION_SCOPED, Some(expected)) if !expected.is_empty() => {
+                let alen = u16::from_le_bytes(bytes.get(6..8)?.try_into().ok()?) as usize;
+                let encoded_account = core::str::from_utf8(bytes.get(8..8 + alen)?).ok()?;
+                if encoded_account != expected {
+                    return None;
+                }
+                (Some(expected.to_owned()), 8 + alen)
+            }
+            _ => return None,
+        };
+        let count = u16::from_le_bytes(bytes.get(pos..pos + 2)?.try_into().ok()?) as usize;
+        pos += 2;
         let mut entries = BTreeMap::new();
         for _ in 0..count {
             let nlen = u16::from_le_bytes(bytes.get(pos..pos + 2)?.try_into().ok()?) as usize;
@@ -215,6 +294,9 @@ impl KeptImage {
             pos += vlen;
             let res_idx = (0..plan.resources.len())
                 .find(|&i| kept_declared(plan, i) && plan.str(plan.resources[i].name) == name)?;
+            if account_key.is_none() && fetch_uses_secret(plan, res_idx) {
+                return None;
+            }
             let value = Value::from_bytes(vbytes).ok()?;
             if !value.conforms(plan, plan.resources[res_idx].ty) {
                 return None;
@@ -226,7 +308,10 @@ impl KeptImage {
         if pos != bytes.len() {
             return None;
         }
-        Some(Self { entries })
+        Some(Self {
+            account_key,
+            entries,
+        })
     }
 }
 

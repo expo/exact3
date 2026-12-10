@@ -5,8 +5,9 @@ use super::lower::{from_unit, unit};
 use super::style::{BoxSizing, Multicol, Overflow, Position, Style};
 use super::tree::NodeId;
 use exact_layout::{self as el, LayoutTree as _};
+use exact_layout_block::positioned::{PositionedBox, PositionedStep};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 /// Wraps a multi-column block container so its children lay out at the column
@@ -24,6 +25,9 @@ pub(super) struct MulticolFlowFrame {
     pub(super) outer_h_override: Option<f32>,
     pub(super) bounds_sink: Rc<RefCell<HashMap<NodeId, (Option<f32>, Option<f32>)>>>,
     pub(super) node_id: NodeId,
+    pub(super) deferred_frag: Option<el::Fragment>,
+    pub(super) pending_oof: VecDeque<el::OutOfFlow>,
+    pub(super) active_pos: Option<PositionedBox>,
 }
 
 impl el::SolverFrame for MulticolFlowFrame {
@@ -122,6 +126,7 @@ impl el::SolverFrame for MulticolFlowFrame {
 
                     let mut flow_space = space.clone();
                     flow_space.new_formatting_context = true;
+                    let mut export_oof = false;
                     if let Some(ow) = outer_w {
                         let content_w = (ow - inset_w).max(0.0);
                         let (_, col_w) = self.multicol.columns(content_w);
@@ -129,6 +134,9 @@ impl el::SolverFrame for MulticolFlowFrame {
                         self.outer_w = Some(ow);
                         flow_space.fixed[0] = Some((unit(flow_outer_w), el::Definite(true)));
                         flow_space.available[0] = el::Available::Definite(unit(flow_outer_w));
+                        if (flow_outer_w - ow).abs() > f32::EPSILON {
+                            export_oof = true;
+                        }
                     }
                     if let Some(used_h) = self.multicol.used_height {
                         let fixed_h = space.fixed[1].and_then(|(u, d)| d.0.then(|| from_unit(u)));
@@ -143,7 +151,12 @@ impl el::SolverFrame for MulticolFlowFrame {
                         el::QuestionKind::Measure(_) => el::QuestionKind::Measure(flow_space),
                         _ => unreachable!(),
                     };
-                    match (self.block)(ctx.node, &flow_kind) {
+                    let factory = if export_oof {
+                        exact_layout_block::block_factory_with_measured_leaves_and_alignment_exporting_oof
+                    } else {
+                        self.block
+                    };
+                    match factory(ctx.node, &flow_kind) {
                         Ok(frame) => self.inner = Some(frame),
                         Err(refusal) => return el::FrameStep::Refuse(refusal),
                     }
@@ -154,9 +167,14 @@ impl el::SolverFrame for MulticolFlowFrame {
                 },
             }
         }
+        if self.deferred_frag.is_some() {
+            return self.step_positioned(ctx);
+        }
         let step = self.inner.as_mut().unwrap().step(ctx, budget);
         if let el::FrameStep::Finish(el::FrameAnswer::Layout(frag_id)) = step {
-            let need_patch = self.outer_w.is_some()
+            let need_oof = !ctx.arena.get(frag_id).out_of_flow.is_empty();
+            let need_patch = need_oof
+                || self.outer_w.is_some()
                 || self.outer_h_override.is_some()
                 || self.multicol.overflow.is_some()
                 || ctx.arena.get(frag_id).end_margin_strut != el::MarginStrut::default()
@@ -180,12 +198,100 @@ impl el::SolverFrame for MulticolFlowFrame {
                 }
                 frag.end_margin_strut = el::MarginStrut::default();
                 frag.self_collapsing = false;
-                let new_id = ctx.arena.insert(frag);
+                if need_oof {
+                    let existing: Vec<el::PlacedChild> = frag.children.iter().copied().collect();
+                    let mut writable =
+                        el::ChildList::with_hint(existing.len() + frag.out_of_flow.len());
+                    for c in existing {
+                        writable.push(ctx.arena, c);
+                    }
+                    frag.children = writable;
+                    let oofs = std::mem::take(&mut frag.out_of_flow);
+                    self.pending_oof = oofs.into_vec().into();
+                    self.deferred_frag = Some(frag);
+                    ctx.arena.release(frag_id);
+                    return self.step_positioned(ctx);
+                }
                 ctx.arena.release(frag_id);
+                let new_id = ctx.arena.insert(frag);
                 return el::FrameStep::Finish(el::FrameAnswer::Layout(new_id));
             }
         }
         step
+    }
+}
+
+impl MulticolFlowFrame {
+    fn step_positioned(&mut self, ctx: &mut el::StepContext<'_>) -> el::FrameStep {
+        let space = match &self.kind {
+            el::QuestionKind::Layout(s) | el::QuestionKind::Measure(s) => s,
+            _ => unreachable!(),
+        };
+        if self.active_pos.is_none() {
+            let Some(e) = self.pending_oof.pop_front() else {
+                let frag = self.deferred_frag.take().unwrap();
+                let new_id = ctx.arena.insert(frag);
+                return el::FrameStep::Finish(el::FrameAnswer::Layout(new_id));
+            };
+            let style = ctx.tree.style(ctx.node);
+            let child = ctx.tree.style(e.node);
+            let contains = e.containing_block.is_some()
+                || space.layout_root
+                || ctx.tree.parent(ctx.node).is_none()
+                || (style.position != el::Position::Static
+                    && child.position != el::Position::Fixed);
+            if !contains {
+                let frag = self.deferred_frag.as_mut().unwrap();
+                let mut exported = std::mem::take(&mut frag.out_of_flow).into_vec();
+                exported.push(e);
+                frag.out_of_flow = exported.into();
+                return el::FrameStep::Continue;
+            }
+            let b = style.padding_edge_inset();
+            let cl = style.absolute_clearance;
+            let size = self.deferred_frag.as_ref().unwrap().size;
+            let z = el::LayoutUnit::ZERO;
+            let cb = el::PositioningContainer {
+                padding_box: el::LayoutRect {
+                    x: b.left + cl.left,
+                    y: b.top + cl.top,
+                    width: (size.width - b.left - b.right - cl.left - cl.right).max(z),
+                    height: (size.height - b.top - b.bottom - cl.top - cl.bottom).max(z),
+                },
+                writing: style.writing,
+            };
+            let eff_cl = if e.containing_block.is_some() {
+                el::LayoutSides::default()
+            } else {
+                cl
+            };
+            let solver = exact_layout_block::solver(child);
+            match PositionedBox::new_with_clearance(e, solver, cb, eff_cl, space.env, ctx.tree) {
+                Ok(pos) => self.active_pos = Some(pos),
+                Err(err) => return err.into(),
+            }
+        }
+        match self.active_pos.as_mut().unwrap().step(ctx) {
+            PositionedStep::Ask(q) => el::FrameStep::Ask(q),
+            PositionedStep::Place(id, offset) => {
+                self.active_pos = None;
+                let placed = el::PlacedChild {
+                    fragment: id,
+                    offset,
+                };
+                let frag = self.deferred_frag.as_mut().unwrap();
+                frag.children.extend([(ctx.arena, placed)]);
+                let has_oof = ctx.arena.with(id, |f| !f.out_of_flow.is_empty());
+                if has_oof {
+                    let f = ctx.arena.get(id);
+                    for oof in f.out_of_flow.iter() {
+                        self.pending_oof
+                            .push_back(oof.forwarded(offset, &f, ctx.tree));
+                    }
+                }
+                el::FrameStep::Continue
+            }
+        }
     }
 }
 

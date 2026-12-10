@@ -189,6 +189,82 @@ pub(super) fn launch_identity(root: &Component, fns: &[FnDecl], out: &mut Vec<Lo
     }
 }
 
+/// `lower-keep-gated-by-pending` (LLP 1240.002 D4): a `keep` resource seeds commit 0 on relaunch
+/// while its background refresh is still `pending(r)` (`current(r) == false`). Checking
+/// `!pending(r)` (or `r is Ok`, which lowers to `!pending(r) && !failed(r)`) hides the kept answer
+/// until the network reply arrives.
+pub(super) fn keep_gated_by_pending(root: &Component, out: &mut Vec<LowerError>) {
+    let kept: BTreeSet<&str> = root
+        .resources
+        .iter()
+        .filter(|r| r.keep && !r.transient)
+        .map(|r| r.name.as_str())
+        .collect();
+    if kept.is_empty() {
+        return;
+    }
+    let mut warned = BTreeSet::new();
+    let mut scan = |expr: &Expr| {
+        scan_not_pending_on_kept(expr, &kept, &mut warned, out);
+    };
+    for d in &root.derives {
+        scan(&d.expr);
+    }
+    for p in &root.provides {
+        scan(&p.expr);
+    }
+    for node in contract_syntax::Node::walk(&root.view) {
+        if let contract_syntax::Node::When { cond, .. } = node {
+            scan(cond);
+        }
+    }
+}
+
+fn is_pending_of<'a>(expr: &'a Expr, kept: &BTreeSet<&str>) -> Option<&'a str> {
+    match expr {
+        Expr::Typed(inner, ..) => is_pending_of(inner, kept),
+        Expr::Call(name, args, _) if name == "pending" && args.len() == 1 => {
+            if let Expr::Ident(res, _) = &args[0] {
+                kept.contains(res.as_str()).then_some(res.as_str())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn scan_not_pending_on_kept(
+    expr: &Expr,
+    kept: &BTreeSet<&str>,
+    warned: &mut BTreeSet<(String, u32)>,
+    out: &mut Vec<LowerError>,
+) {
+    match expr {
+        Expr::Unary(UnOp::Not, inner, span) => {
+            if let Some(res) = is_pending_of(inner, kept) {
+                let name = authored(res);
+                if warned.insert((name.to_owned(), span.line)) {
+                    out.push(LowerError {
+                        id: "lower-keep-gated-by-pending",
+                        message: format!(
+                            "`{name}` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending({name})` or `{name} is Ok` hides the kept first frame until the network replies. Render from `{name}`'s value directly (or check `current({name})` only for a refreshing indicator)"
+                        ),
+                        span: *span,
+                    });
+                }
+                return;
+            }
+            scan_not_pending_on_kept(inner, kept, warned, out);
+        }
+        _ => {
+            for child in expr.operands() {
+                scan_not_pending_on_kept(child, kept, warned, out);
+            }
+        }
+    }
+}
+
 /// The warning for `r`'s identifying argument `k`, with the declaration it
 /// would be. The source receives the call's arguments and then the ones
 /// after `with`, in order: an argument moved from the end of the call keeps

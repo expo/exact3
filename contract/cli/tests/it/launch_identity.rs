@@ -97,3 +97,60 @@ fn an_identifying_argument_of_the_launch_is_named_with_with() {
         assert_eq!(warned(&library(call)), [], "{call}");
     }
 }
+
+#[test]
+fn keep_resource_gated_by_is_ok_or_not_pending_warns_1240_002() {
+    let with_is_ok = "shape Item {
+  title: string
+}
+api a {
+  url \"https://api.example/items\"
+  source list() -> Item[] {}
+}
+component App {
+  resource items = a.list() else empty() keep
+  view {
+    column {
+      if items is Ok {
+        text(\"ready\")
+      }
+    }
+  }
+}
+";
+    let (res, warnings) = contract::compile_warned(with_is_ok);
+    res.unwrap();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.id == "lower-keep-gated-by-pending"),
+        "expected lower-keep-gated-by-pending warning for `items is Ok`, got {warnings:?}"
+    );
+
+    let with_data_check = "shape Item {
+  title: string
+}
+api a {
+  url \"https://api.example/items\"
+  source list() -> Item[] {}
+}
+component App {
+  resource items = a.list() else empty() keep
+  view {
+    column {
+      if items.length > 0 {
+        text(\"ready\")
+      }
+    }
+  }
+}
+";
+    let (res, warnings) = contract::compile_warned(with_data_check);
+    res.unwrap();
+    assert!(
+        !warnings
+            .iter()
+            .any(|w| w.id == "lower-keep-gated-by-pending"),
+        "unexpected warning when rendering from kept data directly: {warnings:?}"
+    );
+}

@@ -13,6 +13,7 @@ impl Lowerer<'_> {
         root: &Component,
         scope: &Scope,
         owned: &[OwnedRow],
+        has_account_partition: bool,
     ) -> Result<(), LowerError> {
         for (i, r) in root.resources.iter().enumerate() {
             if r.keep {
@@ -21,7 +22,7 @@ impl Lowerer<'_> {
                     return Err(LowerError { id: "lower-resource-keep", message: "`keep` is only for an exactSurface reader or a resource of a source declared in Contract, and cannot combine with `transient`".into(), span: r.span });
                 }
                 if declared {
-                    self.keep_identity(root, scope, r)?;
+                    self.keep_identity(root, scope, r, has_account_partition)?;
                 }
                 self.b.set_resource_keep(self.resources[i]);
             }
@@ -87,16 +88,19 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// A declared source's `keep` (LLP 1162.000 D2). Its request names no secret, since an
-    /// answer fetched with one needs account keying; it is not over a list; and everything the
-    /// launch feeds the request (its arguments, each `with` parameter, its gate) is a literal,
-    /// the router, or a derive or pure function of those, so the next launch computes the same
-    /// request before any answer lands.
+    /// A declared source's `keep` (LLP 1162.000 D2, LLP 1172.009 step 3). A request that names a
+    /// secret is admitted only when the app declares an account partition (`partition account
+    /// keep-sealed`), which keys kept answers per signed-in account; it is not over a list; and
+    /// everything the launch feeds the request (its arguments, each `with` parameter, its gate) is
+    /// a literal, the router, or a derive or pure function of those (plus `exactAccount()` in the
+    /// gate of an account-partitioned app), so the next launch computes the same request before any
+    /// network answer lands.
     fn keep_identity(
         &self,
         root: &Component,
         scope: &Scope,
         r: &contract_syntax::ResourceDecl,
+        has_account_partition: bool,
     ) -> Result<(), LowerError> {
         let refuse = |id, why: String| LowerError {
             id,
@@ -104,7 +108,9 @@ impl Lowerer<'_> {
             span: r.span,
         };
         if let Some(secret) = self.source_secrets.get(&r.source) {
-            return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying (LLP 1172.009 step 3). Remove `keep`")));
+            if !has_account_partition {
+                return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying (LLP 1172.009 step 3). Remove `keep`")));
+            }
         }
         if let Some(fetch) = self.b.plan().fetch_named(&r.source) {
             let plan = self.b.plan();
@@ -147,9 +153,14 @@ impl Lowerer<'_> {
             seen: vec![false; root.derives.len()],
             bound: Vec::new(),
             fn_depth: 0,
+            allow_account_resource: false,
         };
-        for expr in r.args.iter().chain(&r.gate) {
+        for expr in &r.args {
             walk.expr(expr).map_err(identity)?;
+        }
+        if let Some(gate) = &r.gate {
+            walk.allow_account_resource = has_account_partition;
+            walk.expr(gate).map_err(identity)?;
         }
         Ok(())
     }
@@ -241,6 +252,9 @@ struct LaunchWalk<'a> {
     /// Names an arrow, a `let` or a `match` arm binds, innermost last.
     bound: Vec<String>,
     fn_depth: usize,
+    /// Whether an `exactAccount()` resource may be read (in the `when` gate of an
+    /// account-partitioned `keep` resource, `LLP 1172.009` step 3).
+    allow_account_resource: bool,
 }
 
 impl LaunchWalk<'_> {
@@ -328,6 +342,16 @@ impl LaunchWalk<'_> {
                 }
                 Some(Ref::Slot(s)) if self.router == Some(self.slots[s as usize]) => Ok(()),
                 Some(Ref::Slot(_)) => Err(format!("its request reads the state `{name}`, which is not the router")),
+                Some(Ref::Resource(r))
+                    if self.allow_account_resource
+                        && self
+                            .root
+                            .resources
+                            .get(r as usize)
+                            .is_some_and(|res| res.source == "exactAccount") =>
+                {
+                    Ok(())
+                }
                 Some(Ref::Resource(_) | Ref::Mutation(_)) => Err(format!("its request reads `{name}`, another answer")),
                 _ => Err(format!("its request reads `{name}`, which is not a literal, the router or a derive of them")),
             },

@@ -56,7 +56,7 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
 
 /// What a document's recorder and drain carry. The default cuts nothing: the three facts
 /// `cut` takes are each false where the part is shipped.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct ColdControls {
     pub routed: bool,
     pub press: bool,

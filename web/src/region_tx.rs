@@ -48,27 +48,30 @@ impl TxDoc {
         plan: &Plan,
         runner: &DevStyleSnapshot,
         url: &str,
-        projection_plan: &mut Plan,
+        arms: &BTreeMap<u32, usize>,
+        proj: &mut Plan,
+        tx_cache: &mut crate::activation_cache::TxRouteCache,
     ) -> Option<(String, bool, bool)> {
-        projection_plan.facts.route_arms = Some(regions::selection(plan, runner));
-        projection_plan
-            .facts
-            .name_guards
-            .clone_from(&plan.facts.name_guards);
-        projection_plan.facts.tx_split = true;
-        projection_plan.facts.release_single_session = true;
-        projection_plan.facts.tx_constant_derives = constant_derives(projection_plan, runner);
-        let has_reactive_each = crate::tx_opt::has_reactive_each(projection_plan);
-        let has_cold_handlers = crate::tx_opt::has_cold_interactive_handlers(projection_plan);
-        plan.route_pattern(url)
-            .or_else(|| plan.route_index().fallback())
-            .map(|i| {
-                (
-                    plan.str(plan.routes[i].name).to_owned(),
-                    has_reactive_each,
-                    has_cold_handlers,
-                )
-            })
+        crate::control::admission::hand(plan, proj);
+        proj.facts.route_arms = Some(arms.clone());
+        proj.facts.name_guards.clone_from(&plan.facts.name_guards);
+        proj.facts.tx_split = true;
+        proj.facts.release_single_session = true;
+        let f =
+            tx_cache.get_or_compute(true, Some(arms), || crate::activation_cache::TxRouteFacts {
+                constant_derives: constant_derives(proj, runner),
+                has_reactive_each: crate::tx_opt::has_reactive_each(proj),
+                has_cold_handlers: crate::tx_opt::has_cold_interactive_handlers(proj),
+            });
+        proj.facts.tx_constant_derives = f.constant_derives;
+        let i = plan
+            .route_pattern(url)
+            .or_else(|| plan.route_index().fallback())?;
+        Some((
+            plan.str(plan.routes[i].name).to_owned(),
+            f.has_reactive_each,
+            f.has_cold_handlers,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -84,16 +87,25 @@ impl TxDoc {
         development: bool,
         census: &Census,
         has_region_scripts: bool,
+        route_arms: &mut Option<BTreeMap<u32, usize>>,
+        tx_cache: &mut crate::activation_cache::TxRouteCache,
         projection_plan: &mut Plan<'a>,
         own_selection: &mut bool,
     ) -> Option<(String, bool, bool)> {
         projection_plan.facts.release_single_session = release_single_session;
         if tx_split && !census.native && activates && base_live {
             *own_selection = true;
-            return Self::init_plan_route(plan, runner, url, projection_plan);
+            let arms = route_arms.get_or_insert_with(|| regions::selection(plan, runner));
+            return Self::init_plan_route(plan, runner, url, arms, projection_plan, tx_cache);
         }
         if release_single_session && !census.native && activates && base_live {
-            projection_plan.facts.tx_constant_derives = constant_derives(plan, runner);
+            projection_plan.facts.tx_constant_derives = tx_cache
+                .get_or_compute(false, None, || crate::activation_cache::TxRouteFacts {
+                    constant_derives: constant_derives(plan, runner),
+                    has_reactive_each: false,
+                    has_cold_handlers: false,
+                })
+                .constant_derives;
         }
         let arms = (census.shared_region_url && has_region_scripts)
             .then(|| regions::own_selection(plan, runner))
@@ -385,7 +397,10 @@ fn worth_splitting(plan: &Plan) -> bool {
 /// Evaluate pure computed root derives at build time and return those whose serialized
 /// constant JS value is strictly smaller than their transitive pure derive dependencies
 /// (e.g., `featuredMenu = menuItems.filter(...)` pruning the full catalog from `/`).
-pub(crate) fn constant_derives(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, String> {
+pub(crate) fn constant_derives(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+) -> crate::plan::ConstantDerives {
     let mut pure = BTreeSet::new();
     for (i, d) in plan.derives.iter().enumerate() {
         if d.owner.is_some() || d.unsettled || crate::derive::validation_candidate(plan, d.body) {
@@ -465,7 +480,7 @@ pub(crate) fn constant_derives(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeM
         }
     }
     crate::tx_opt::prune_constant_record_fields(plan, runner, &mut folded, js_value);
-    folded
+    crate::plan::ConstantDerives::new(folded)
 }
 
 fn js_value(v: &Value) -> Option<String> {

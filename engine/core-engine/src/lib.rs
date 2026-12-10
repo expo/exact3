@@ -458,6 +458,56 @@ where
         }
     }
 
+    /// Open a session scoped to a signed-in account partition (`LLP 1172.009` step 3),
+    /// hydrating from `kept` only if it decodes as an `EXKP` v2 image owned by `account_key`
+    /// and recording subsequent live answers under `account_key`.
+    /// Passing an empty `account_key` fails closed to an unscoped `open`.
+    pub fn open_kept_for_account(
+        &mut self,
+        url: &str,
+        account_key: &str,
+        kept: &[u8],
+    ) -> Result<String, Refusal> {
+        if self.session.is_some() {
+            return Err(Refusal {
+                reason: Reason::Table,
+                detail: "session is already open".into(),
+                fix: "call open",
+            });
+        }
+        if !DATA || account_key.is_empty() || !exact_core_plan::kept::has_kept_declared(&self.plan)
+        {
+            return self.open_with_seed(url, None);
+        }
+        let decoded = (!kept.is_empty())
+            .then(|| {
+                exact_core_plan::kept::KeptImage::decode_for_account(
+                    &self.plan,
+                    kept,
+                    Some(account_key),
+                )
+            })
+            .flatten();
+        let (canonical, image) = match decoded {
+            Some(img) => match self.open_with_seed(url, Some(&img)) {
+                Ok(canonical) => (canonical, img),
+                Err(_) => (
+                    self.open_with_seed(url, None)?,
+                    exact_core_plan::kept::KeptImage::for_account(account_key.to_owned()),
+                ),
+            },
+            None => (
+                self.open_with_seed(url, None)?,
+                exact_core_plan::kept::KeptImage::for_account(account_key.to_owned()),
+            ),
+        };
+        self.kept = Some(Box::new(KeptStore {
+            image,
+            dirty: false,
+        }));
+        Ok(canonical)
+    }
+
     /// The refusal of the last resize, by the solver's name and with its fix, if it was
     /// refused so: as `open` refuses the same layout at boot.
     pub fn resize_refusal(&self) -> Option<Refusal> {

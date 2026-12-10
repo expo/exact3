@@ -658,7 +658,15 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         navigation = router || dynamic_core;
-        own.register(&plan, navigation, images, &mut header, &mut registry)?;
+        own.register(
+            &plan,
+            navigation,
+            images,
+            native_hints,
+            scene_admission,
+            &mut header,
+            &mut registry,
+        )?;
         multiple_scenes = publication::supports_multiple_scenes(&plan);
         appearance =
             canvas || dynamic_core || colour_scopes || hover || crate::selection::appearance(&plan);

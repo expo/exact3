@@ -1,5 +1,4 @@
 //! Optional native scene readers selected from property and style declarations.
-#[cfg(exact_native)]
 use exact_plan::BindingKind;
 use exact_plan::Plan;
 
@@ -9,13 +8,11 @@ const FIELD: u8 = 1;
 const VIEWPORT: u8 = 2;
 #[cfg(all(exact_native, exact_scene_admission))]
 const TITLE: u8 = 4;
-#[cfg(exact_native)]
 const EFFECT: u8 = 8;
 #[cfg(exact_native)]
 const DIALOG: u8 = 16;
 #[cfg(exact_native)]
 const DIALOG_PART: u8 = 32;
-#[cfg(exact_native)]
 const SNAP: u8 = 64;
 
 pub fn selection(plan: &Plan) -> u8 {
@@ -25,6 +22,34 @@ pub fn selection(plan: &Plan) -> u8 {
     {
         let _ = plan;
         0
+    }
+}
+
+/// Computes the `NativeTables` bitmask required when compiling `plan` for a target archive
+/// with `exact_native` (and optionally `exact_scene_admission` when `scene_admission == true`),
+/// independent of whether the build tool itself was compiled with `--cfg exact_native`.
+pub fn selection_for_native(plan: &Plan, scene_admission: bool) -> u8 {
+    plan.bindings
+        .iter()
+        .fold(0, |mask, b| mask | binding_for(&b, scene_admission))
+}
+
+fn binding_for(b: &exact_plan::BindingsRow, scene_admission: bool) -> u8 {
+    use exact_schema::StyleId;
+    match b.kind {
+        BindingKind::Prop => crate::support::native_reader_for(b.id, scene_admission),
+        BindingKind::Style
+            if b.id == StyleId::Opacity as u16 || b.id == StyleId::PointerEvents as u16 =>
+        {
+            EFFECT
+        }
+        BindingKind::Style
+            if b.id == StyleId::ScrollSnapType as u16
+                || b.id == StyleId::ScrollSnapAlign as u16 =>
+        {
+            SNAP
+        }
+        _ => 0,
     }
 }
 
