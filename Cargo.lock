@@ -1638,9 +1638,16 @@ dependencies = [
 name = "exact-core-route"
 version = "0.1.0"
 dependencies = [
+ "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-diag",
+ "exact-engine-api",
+ "exact-kernel-style",
  "exact-location",
  "exact-plan",
  "exact-route",
+ "serde_json",
 ]
 
 [[package]]
@@ -1754,25 +1761,6 @@ dependencies = [
  "libc",
  "serde_json",
  "toml",
-]
-
-[[package]]
-name = "exact-engine-host"
-version = "0.1.0"
-dependencies = [
- "contract",
- "exact-core-engine",
- "exact-core-link",
- "exact-core-route",
- "exact-diag",
- "exact-engine-api",
- "exact-kernel",
- "exact-location",
- "exact-plan",
- "exact-route",
- "exact-scene",
- "libc",
- "serde_json",
 ]
 
 [[package]]
@@ -2818,7 +2806,6 @@ dependencies = [
  "contract",
  "exact-core-engine",
  "exact-engine-api",
- "exact-engine-host",
  "exact-kernel",
  "exact-scene",
  "serde",

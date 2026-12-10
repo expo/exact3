@@ -7,6 +7,6 @@ gate = false
 
 package = "exact-scene"
 
-paths = ["scene/tables", "apps", "engine/host/tests/support/receipt_reference.rs", "apple/tool/tests/navigation/tabbed.contract"]
+paths = ["scene/tables", "apps", "scene/tests/support/receipt_reference.rs", "apple/tool/tests/navigation/tabbed.contract"]
 
 reason = "Every test of the suite but the whole shape product: every retained seed, every named shape, and a sample of the generated words (seed 7086, the first 30 of each named shape's 450 words, 270 in all). The build script reads only tables/scene.json and writes OUT_DIR. The tests read app sources and receipt_reference.rs; these inputs select both tiers. No assertion moves hourly."

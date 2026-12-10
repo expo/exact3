@@ -7,6 +7,6 @@ platform = "macos"
 
 package = "exact-apple-inputs"
 
-paths = ["apple/src", "apple/inputs", "apple/link_table.rs", "apple/Cargo.toml", "contract", "engine/cost", "engine/api", "engine/host", "kernel", "scene"]
+paths = ["apple/src", "apple/inputs", "apple/link_table.rs", "apple/Cargo.toml", "contract", "engine/cost", "engine/api", "kernel", "scene"]
 
 reason = "A captured one-row move at either end of a list hands Swift the same payload counts at 100 and 10,000 rows. At 10,000 rows each move costs no more than 1.10 times the instructions at 100 rows."

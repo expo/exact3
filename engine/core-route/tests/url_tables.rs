@@ -2,7 +2,7 @@ mod support;
 
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_host::canonical_url;
+use exact_core_route::canonical_url;
 use exact_location::*;
 use exact_plan::{builder::PlanBuilder, Plan, SourcesId};
 use std::path::Path;
@@ -249,7 +249,7 @@ fn engine(plan: &Plan) -> CoreEngine {
                 font: 17.,
             },
             platform: Box::new(Fixed),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap()
@@ -277,7 +277,7 @@ fn construction(plan: &Plan) -> Result<(), String> {
                 font: 17.,
             },
             platform: Box::new(Fixed),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .map(|_| ())

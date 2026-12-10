@@ -72,7 +72,6 @@ members = [
     "engine/carrier",
     "engine/js-carrier",
     "engine/cost",
-    "engine/host",
     "engine/style",
     "engine/style/api",
     "engine/slice",

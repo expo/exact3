@@ -2,7 +2,7 @@ mod support;
 
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_host::canonical_url;
+use exact_core_route::canonical_url;
 use exact_location::Reason;
 use exact_plan::Plan;
 use std::path::Path;
@@ -33,7 +33,7 @@ fn engine(plan: &Plan) -> CoreEngine {
                 font: 17.,
             },
             platform: Box::new(Fixed),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap()
@@ -157,7 +157,10 @@ component Home
     assert!(turn.writes.is_empty());
     assert!(turn.released.is_empty());
     let message = core.action_refusal(turn.index).unwrap().message(&plan);
-    assert!(message.contains("router"), "{message}");
+    assert!(
+        message.contains("UnknownParameter") && message.contains("colour"),
+        "{message}"
+    );
     let refusal = canonical_url(&plan, Some("/?colour=red")).unwrap_err();
     assert_eq!(refusal.reason, Reason::UnknownParameter);
     assert!(refusal.detail.contains("colour"), "{refusal}");

@@ -347,8 +347,8 @@ grow = [
 
 [[piece]]
 path = "engine"
-check = "cargo test -p exact-core-engine -p exact-engine-slice -p exact-engine-host"
-seeded = "cargo test -p exact-engine-host seeded_"
+check = "cargo test -p exact-core-engine -p exact-engine-slice -p exact-core-route"
+seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [

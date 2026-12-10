@@ -18,5 +18,4 @@ serde_json = "1"
 contract = { path = "../../contract/cli" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["development"] }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-host = { path = "../../engine/host" }
 serde_json = "1"

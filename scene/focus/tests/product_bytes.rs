@@ -60,7 +60,6 @@ impl Scratch {
         ));
         let mut deps = vec![
             ("exact-engine-api", "engine/api"),
-            ("exact-engine-host", "engine/host"),
             ("exact-kernel", "kernel"),
             ("exact-plan", "plan"),
             ("exact-scene", "scene"),

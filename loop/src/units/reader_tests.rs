@@ -14,7 +14,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "contract",
             "engine/api",
             "engine/cost",
-            "engine/host",
             "kernel",
             "scene",
         ],
@@ -29,7 +28,7 @@ const RETAINED: &[(&str, &[&str])] = &[
     ("collection-reading", &["store/api", "store/collection-api", "store/memory", "store/sqlite"]),
     (
         "contract-difftest-generation",
-        &["engine/host", "location", "plan", "semantics/corpus", "tools/browser/cargo.rs"],
+        &["location", "plan", "semantics/corpus", "tools/browser/cargo.rs"],
     ),
     (
         "contract-it",

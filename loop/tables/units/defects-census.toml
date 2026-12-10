@@ -94,7 +94,6 @@ paths = [
     "engine/core-products/tests",
     "engine/core/src/lib.rs",
     "engine/core/tests",
-    "engine/host/tests",
     "engine/js-carrier/tests",
     "engine/origin-start/tests",
     "engine/origin/development/tests",
