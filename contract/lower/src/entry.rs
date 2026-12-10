@@ -362,11 +362,12 @@ fn lower_for_port_tier(
         .unwrap_or_default();
     let mut text_styles = warnings::TextStyles::new();
     let mut selective = if compile_components && origin.is_none() {
-        crate::components::prepare_with_expanded(
+        crate::components::prepare_with_expanded_tier(
             checked.file,
             &checked.types,
             full_ex,
             capture != CaptureSites::Verification,
+            tier.compiles_frames(),
             #[cfg(test)]
             &mut crate::components::AdmissionWork::default(),
         )

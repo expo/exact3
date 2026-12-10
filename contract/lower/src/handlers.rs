@@ -76,19 +76,48 @@ impl Lowerer<'_> {
                 a.span,
             );
         };
+        let active_ci = self.components.active_component;
+        let action_param_tys: &[Ty] = if ai < self.types.components[active_ci].actions.len() {
+            &self.types.components[active_ci].actions[ai]
+        } else if let Some(prop_idx) = self.components.active_action_prop_types.get(&ai).copied() {
+            match &self.types.components[active_ci].props[prop_idx] {
+                Ty::Action(Some(params)) => params.as_slice(),
+                _ => {
+                    return err(
+                        "lower-unknown-action",
+                        format!("`{name}` is not a typed action prop"),
+                        a.span,
+                    );
+                }
+            }
+        } else {
+            return err(
+                "lower-unknown-action",
+                format!("`{name}` is not an action of the component"),
+                a.span,
+            );
+        };
         // The view is inlined, so a handler behind a child's `action`
         // prop names the real action here: its arity is checked now,
         // not at dispatch (LLP 1006 §8's circle-back; LLP 1017 P1b).
         let valid = contract_analyze::handler_accepts(
             contract_syntax::typed_event(event, control),
             args.len(),
-            &self.types.components[0].actions[ai],
+            action_param_tys,
         );
         if !valid {
-            let params: Vec<(String, Ty)> = (self.root.actions[ai].params.iter())
-                .map(|p| p.name.clone())
-                .zip(self.types.components[0].actions[ai].iter().cloned())
-                .collect();
+            let params: Vec<(String, Ty)> = if ai < self.root.actions.len() {
+                (self.root.actions[ai].params.iter())
+                    .map(|p| p.name.clone())
+                    .zip(action_param_tys.iter().cloned())
+                    .collect()
+            } else {
+                action_param_tys
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| (format!("arg{i}"), ty.clone()))
+                    .collect()
+            };
             let arg_types: Vec<Option<Ty>> = args
                 .iter()
                 .map(|a| contract_types::infer(a, scope, &self.types.shapes).ok())
@@ -104,7 +133,7 @@ impl Lowerer<'_> {
         // Then optionally its `ReorderEvent` (LLP 1094 D2), which the
         // arity rule holds to its type.
         if event == "reorderdrop"
-            && self.types.components[0].actions[ai][args.len()..]
+            && action_param_tys[args.len()..]
                 .get(..2)
                 .is_none_or(|p| p != [Ty::String, Ty::Option(Box::new(Ty::String))])
         {
@@ -122,7 +151,7 @@ impl Lowerer<'_> {
                 | "heightrelease"
                 | "transformgeometry"
                 | "transformrelease"
-        ) && self.types.components[0].actions[ai][args.len()..]
+        ) && action_param_tys[args.len()..]
             .iter()
             .any(|ty| *ty != Ty::Number)
         {

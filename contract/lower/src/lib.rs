@@ -34,6 +34,7 @@ mod chrome;
 mod class;
 mod collection;
 mod components;
+mod components_frames;
 pub use collection::check_collection_port;
 mod color_profile;
 mod contain;
@@ -999,13 +1000,14 @@ impl<'a> Lowerer<'a> {
                 lowered
             }
             Node::Use {
-                name, args, span, ..
-            } => self.lower_component_use(name, args, *span, parent, arm, order, scope, locals),
-            Node::Children { span } => err(
-                "lower-uninlined-use",
-                "`children` is inlined away before lowering",
-                *span,
+                name,
+                args,
+                children,
+                span,
+            } => self.lower_component_use(
+                name, args, children, *span, parent, arm, order, scope, locals, parent_tag,
             ),
+            Node::Children { span } => self.lower_component_slot(*span, parent, arm, order),
             Node::When {
                 tag,
                 cond,

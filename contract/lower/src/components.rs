@@ -8,8 +8,11 @@ use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 #[cfg(test)]
 use contract_types::Checked;
-use exact_plan::{ArgsRange, ArmsId, ComponentDefsId, ComponentUsesRow, DerivesId, DerivesRange};
-use exact_plan::{NodesId, RegionKind, Value};
+use exact_plan::{
+    ActionsId, ActionsRange, ArgsRange, ArmsId, ComponentDefsId, ComponentSlotsRow,
+    ComponentUsesRow, DerivesId, DerivesRange, NodesId, RegionKind, SlotsId, SlotsRange, TypesId,
+    Value,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Ancestors under which a use stays inline: each sets a flag a body's lowering reads
@@ -85,16 +88,27 @@ pub(crate) struct CompiledDef<'a> {
     pub(crate) instance: u32,
     pub(crate) context: ContextKey,
     props: Vec<Option<DerivesId>>,
+    /// Action-prop placeholder actions, aligned with `component.props` (`Some` only for `Ty::Action`).
+    action_props: Vec<Option<ActionsId>>,
+    /// Local state slots owned by `arm`.
+    slots: Vec<SlotsId>,
+    /// Local actions declared by this component (followed by `action_props` in `action_names`).
+    local_actions: Vec<ActionsId>,
+    /// Whether this def emitted a `component_def_frames` row or uses Slice-B features.
+    framed: bool,
     derives: Vec<usize>,
     component: &'a Component,
 }
 
-/// The name tables an expression of one declaration compiles against. A body's scope
-/// names only its props and derives (it has no state, action, resource or mutation), so
-/// the root's other tables stay in place and are never read there.
+/// The name tables an expression of one declaration compiles against.
 pub(crate) struct Mappings<'a> {
     root: &'a Component,
+    slots: Vec<SlotsId>,
     derives: Vec<DerivesId>,
+    actions: Vec<ActionsId>,
+    slot_names: std::collections::HashMap<&'a str, Result<usize, usize>>,
+    action_names: std::collections::HashMap<&'a str, usize>,
+    action_prop_types: BTreeMap<usize, usize>,
     active: (usize, Vec<Option<DerivesId>>, Option<u32>),
 }
 
@@ -103,7 +117,12 @@ impl<'a> Mappings<'a> {
         let active = (0, Vec::new(), None);
         Self {
             root,
+            slots: Vec::new(),
             derives: Vec::new(),
+            actions: Vec::new(),
+            slot_names: std::collections::HashMap::new(),
+            action_names: std::collections::HashMap::new(),
+            action_prop_types: BTreeMap::new(),
             active,
         }
     }
@@ -115,6 +134,7 @@ pub(crate) struct Compiled<'a> {
     pub(crate) site_contexts: BTreeMap<(String, Span), ContextKey>,
     pub(crate) active_component: usize,
     pub(crate) active_props: Vec<Option<DerivesId>>,
+    pub(crate) active_action_prop_types: BTreeMap<usize, usize>,
     pub(crate) active_instance: Option<u32>,
     /// The declaration being lowered, `None` for the root: a queued choice compiles in it.
     pub(crate) active_def: Option<ComponentDefsId>,
@@ -223,6 +243,7 @@ fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usize>) {
     }
     let (mut names, mut bound) = (BTreeSet::new(), Vec::new());
     view(&component.view, &mut names, &mut bound);
+    crate::components_frames::extra_framed_reads(component, &mut names);
     let order = derive_order(component, &mut names);
     (names, order)
 }
@@ -580,6 +601,7 @@ fn attr_is_literal(
 fn use_contexts<'a>(
     view: &'a [Node],
     styles: &BTreeMap<&str, &[Attr]>,
+    allow_with_style: bool,
 ) -> BTreeMap<&'a str, Vec<(Span, Option<ContextKey>)>> {
     let scoped = |v: &Expr| matches!(v, Expr::Str(r, _) if r == "alertdialog");
     let mut out = BTreeMap::<&'a str, Vec<(Span, Option<ContextKey>)>>::new();
@@ -589,15 +611,24 @@ fn use_contexts<'a>(
         .collect();
     while let Some((n, plain, pop, merged, bad)) = stack.pop() {
         let (plain, pop, merged, bad) = match n {
-            Node::Use { name, span, .. } => {
+            Node::Use {
+                name,
+                children,
+                span,
+                ..
+            } => {
                 let context = (plain && !bad).then_some(ContextKey {
                     popover_child: pop,
                     a11y_merged: merged,
                 });
                 out.entry(name.as_str()).or_default().push((*span, context));
+                // Also inspect uses inside slot fill children!
+                if !children.is_empty() {
+                    stack.extend(children.iter().rev().map(|c| (c, plain, pop, merged, bad)));
+                }
                 continue;
             }
-            Node::WithStyle { .. } => (plain, pop, merged, true),
+            Node::WithStyle { .. } => (plain, pop, merged, bad || !allow_with_style),
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
@@ -647,20 +678,22 @@ pub(crate) fn prepare(
     capture_callers: bool,
     work: &mut AdmissionWork,
 ) -> Option<Prepared> {
-    prepare_with_expanded(
+    prepare_with_expanded_tier(
         checked.file,
         &checked.types,
         &checked.expanded,
         capture_callers,
+        false,
         work,
     )
 }
 
-pub(crate) fn prepare_with_expanded(
+pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
     expanded: &contract_syntax::Expanded,
     capture_callers: bool,
+    allow_frames: bool,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     let anchored = |c: &Component| {
@@ -674,6 +707,12 @@ pub(crate) fn prepare_with_expanded(
     let mut use_counts = BTreeMap::<&str, usize>::new();
     for instance in expanded.instances.iter().skip(1) {
         *use_counts.entry(&instance.component).or_default() += 1;
+    }
+    if allow_frames {
+        for (name, count) in crate::components_frames::reachable_component_use_counts(file) {
+            let entry = use_counts.entry(name).or_default();
+            *entry = (*entry).max(count);
+        }
     }
     let classes = !file.styles.iter().any(|s| s.attrs.iter().any(placed));
     let style_map: BTreeMap<&str, &[Attr]> = file
@@ -709,6 +748,7 @@ pub(crate) fn prepare_with_expanded(
         })
     };
     let mut keep = BTreeSet::new();
+    let mut framed_set = BTreeSet::new();
     let mut candidates = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
         if use_counts.get(c.name.as_str()).copied().unwrap_or(0) < 2 {
@@ -740,6 +780,20 @@ pub(crate) fn prepare_with_expanded(
         {
             keep.insert(c.name.clone());
             candidates.append(&mut rows);
+            continue;
+        }
+        if allow_frames {
+            let mut is_framed = false;
+            if crate::components_frames::framed_candidate(c, ct, classes, &mut is_framed)
+                && derive_depth(c) <= DERIVE_DEPTH
+                && !literal_inputs(c, ct, file, &family_tokens, &mut rows)
+            {
+                keep.insert(c.name.clone());
+                if is_framed {
+                    framed_set.insert(c.name.clone());
+                }
+                candidates.append(&mut rows);
+            }
         }
     }
     for refused in expanded_style_refusals(
@@ -753,6 +807,9 @@ pub(crate) fn prepare_with_expanded(
     ) {
         keep.remove(refused);
     }
+    if allow_frames {
+        crate::components_frames::prune_nested_dag(file, &mut keep);
+    }
     #[cfg(test)]
     {
         work.foldings += foldings.get();
@@ -764,7 +821,7 @@ pub(crate) fn prepare_with_expanded(
     // `a11y-merge=true` can compile once when extraction succeeds cleanly.
     let mut a11y_templates: BTreeMap<String, Option<Expr>> = BTreeMap::new();
     for c in file.components.iter().skip(1) {
-        if keep.contains(&c.name) {
+        if keep.contains(&c.name) && !framed_set.contains(&c.name) {
             if let Ok(tmpl) = crate::a11y_merge::component_template(c) {
                 a11y_templates.insert(c.name.clone(), tmpl);
             }
@@ -785,7 +842,21 @@ pub(crate) fn prepare_with_expanded(
             allowed_sites.as_ref(),
             capture_callers,
         );
-        let contexts = use_contexts(&ex.root.view, &style_map);
+        // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
+        let mut contexts = use_contexts(&ex.root.view, &style_map, allow_frames);
+        let mut body_called: BTreeSet<&str> = BTreeSet::new();
+        if allow_frames {
+            for c in called.iter().skip(1) {
+                if keep.contains(&c.name) {
+                    let body_ctxs = use_contexts(&c.view, &style_map, true);
+                    for (name, list) in body_ctxs {
+                        body_called.insert(name);
+                        let own = contexts.entry(name).or_default();
+                        own.extend(list);
+                    }
+                }
+            }
+        }
         let mut next_keep = BTreeSet::new();
         let mut next_sites = BTreeSet::new();
         let mut defs = BTreeMap::new();
@@ -805,10 +876,17 @@ pub(crate) fn prepare_with_expanded(
                 }
                 by_ctx.entry(ctx).or_default().push(span);
             }
-            // Keep contexts with >= 2 uses, preferring the largest groups (capped at 2 variants).
+            // Keep contexts with >= 2 uses, OR >= 1 static use when referenced inside another
+            // kept component body (whose own multiple uses multiply its dynamic occurrences,
+            // e.g. `Price` inside `ProductCard` or `Tag` inside `ItemCard`).
+            let min_uses = if allow_frames && body_called.contains(name.as_str()) {
+                1
+            } else {
+                2
+            };
             let mut groups: Vec<(ContextKey, Vec<Span>)> = by_ctx
                 .into_iter()
-                .filter(|(_, spans)| spans.len() >= 2)
+                .filter(|(_, spans)| spans.len() >= min_uses)
                 .collect();
             groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
             groups.truncate(2);
@@ -835,7 +913,7 @@ pub(crate) fn prepare_with_expanded(
                     .into_iter()
                     .filter(|sp| span_ctx.get(sp).copied().flatten() == Some(ctx))
                     .collect();
-                if clean.len() < 2 {
+                if clean.len() < min_uses {
                     continue;
                 }
                 kept_any = true;
@@ -849,6 +927,12 @@ pub(crate) fn prepare_with_expanded(
                 next_keep.insert(name.clone());
             }
         }
+        if allow_frames {
+            crate::components_frames::prune_nested_dag(file, &mut next_keep);
+            defs.retain(|(name, _), _| next_keep.contains(name));
+            next_sites.retain(|(name, _)| next_keep.contains(name));
+            site_contexts.retain(|(name, _), _| next_keep.contains(name));
+        }
         let all_retained = contexts.iter().all(|(name, list)| {
             list.iter()
                 .all(|(sp, _)| next_sites.contains(&((*name).to_owned(), *sp)))
@@ -856,8 +940,9 @@ pub(crate) fn prepare_with_expanded(
         if next_keep == keep && all_retained {
             let full = &expanded.root;
             let same = errors.is_empty()
-                && ex.root.states.len() == full.states.len()
-                && ex.root.actions.len() == full.actions.len();
+                && (allow_frames
+                    || (ex.root.states.len() == full.states.len()
+                        && ex.root.actions.len() == full.actions.len()));
             if !same || defs.is_empty() {
                 return None;
             }
@@ -935,6 +1020,7 @@ impl<'a> Lowerer<'a> {
             let Some(&(ci, c)) = comp_by_name.get(name.as_str()) else {
                 continue;
             };
+            let ct = &self.types.components[ci];
             let arm = self
                 .b
                 .region(RegionKind::When, None, None, 0, unit, unit, 2)
@@ -951,8 +1037,11 @@ impl<'a> Lowerer<'a> {
             let mut props = Vec::with_capacity(c.props.len());
             let def_name = context.def_name(&c.name);
             for (pi, p) in c.props.iter().enumerate() {
-                let id = if read.contains(p.name.as_str()) {
-                    let ty = self.ty_id(&self.types.components[ci].props[pi])?;
+                let pty = &ct.props[pi];
+                let id = if !matches!(pty, contract_types::Ty::Action(_))
+                    && read.contains(p.name.as_str())
+                {
+                    let ty = self.ty_id(pty)?;
                     let id = self.b.derive(&format!("{def_name}::{}", p.name), ty, unit);
                     self.b.set_derive_unsettled(id, Some(arm));
                     Some(id)
@@ -966,6 +1055,95 @@ impl<'a> Lowerer<'a> {
                 len: self.b.plan().derives.len() as u32 - start,
             };
             let id = self.b.component_def(&def_name, arm, range);
+
+            // Slice-B framed declarations: local slots (owned by `arm`), local actions, and
+            // action-prop placeholders. Emits a `component_def_frames` row only when needed
+            // so Slice-A pure-display plans remain on `COMPONENTS_FORMAT_DIGEST`.
+            let has_action_props = ct
+                .props
+                .iter()
+                .any(|t| matches!(t, contract_types::Ty::Action(_)));
+            let has_slot = crate::components_frames::has_children_slot(c);
+            let has_nested = !crate::components_frames::direct_use_targets(c).is_empty();
+            let framed = !c.states.is_empty()
+                || !c.actions.is_empty()
+                || has_action_props
+                || has_slot
+                || has_nested;
+
+            let slots_start = self.b.plan().slots.len() as u32;
+            let mut slots = Vec::with_capacity(c.states.len());
+            for (si, s) in c.states.iter().enumerate() {
+                let ty = self.ty_id(&ct.slots[si])?;
+                let sid = self.b.slot(&format!("{def_name}::{}", s.name), ty, unit);
+                self.b.set_slot_owner(sid, arm);
+                slots.push(sid);
+            }
+            let slots_range = SlotsRange {
+                start: slots_start,
+                len: self.b.plan().slots.len() as u32 - slots_start,
+            };
+
+            let mut local_actions = Vec::with_capacity(c.actions.len());
+            for (ai, a) in c.actions.iter().enumerate() {
+                let mut params: Vec<(String, TypesId)> = Vec::with_capacity(a.params.len());
+                for (pi, p) in a.params.iter().enumerate() {
+                    params.push((p.name.clone(), self.ty_id(&ct.actions[ai][pi])?));
+                }
+                let params_ref: Vec<(&str, TypesId)> =
+                    params.iter().map(|(n, t)| (n.as_str(), *t)).collect();
+                let mut writes: Vec<SlotsId> = a
+                    .effects()
+                    .iter()
+                    .filter_map(|e| {
+                        c.states
+                            .iter()
+                            .position(|s| s.name == e.target)
+                            .map(|idx| slots[idx])
+                    })
+                    .collect();
+                writes.sort_unstable_by_key(|s| s.0);
+                writes.dedup();
+                let aid = self.b.action(
+                    &format!("{def_name}::{}", a.name),
+                    &params_ref,
+                    &writes,
+                    unit,
+                );
+                local_actions.push(aid);
+            }
+
+            let action_props_start = self.b.plan().actions.len() as u32;
+            let mut action_props = Vec::with_capacity(c.props.len());
+            for (pi, p) in c.props.iter().enumerate() {
+                let aid = if let contract_types::Ty::Action(Some(param_tys)) = &ct.props[pi] {
+                    let mut params: Vec<(String, TypesId)> = Vec::with_capacity(param_tys.len());
+                    for (idx, ty) in param_tys.iter().enumerate() {
+                        params.push((format!("arg{idx}"), self.ty_id(ty)?));
+                    }
+                    let params_ref: Vec<(&str, TypesId)> =
+                        params.iter().map(|(n, t)| (n.as_str(), *t)).collect();
+                    Some(self.b.action(
+                        &format!("{def_name}::action::{}", p.name),
+                        &params_ref,
+                        &[],
+                        unit,
+                    ))
+                } else {
+                    None
+                };
+                action_props.push(aid);
+            }
+            let action_props_range = ActionsRange {
+                start: action_props_start,
+                len: self.b.plan().actions.len() as u32 - action_props_start,
+            };
+
+            if framed {
+                self.b
+                    .component_def_frame(id, slots_range, action_props_range);
+            }
+
             self.components.defs.insert(
                 (c.name.clone(), *context),
                 CompiledDef {
@@ -975,6 +1153,10 @@ impl<'a> Lowerer<'a> {
                     instance,
                     context: *context,
                     props,
+                    action_props,
+                    slots,
+                    local_actions,
+                    framed,
                     derives,
                     component: c,
                 },
@@ -1002,6 +1184,24 @@ impl<'a> Lowerer<'a> {
             let (c, ct) = (def.component, &self.types.components[def.ci]);
             let scope = self.types.component_scope(c, ct);
             let mut tables = Mappings::new(c);
+            tables.slots = def.slots.clone();
+            tables.slot_names = crate::root_names::slots(c);
+            // Local actions first (matching `c.actions` indices), followed by action-prop placeholders.
+            let mut actions = def.local_actions.clone();
+            let mut action_names =
+                crate::root_names::first(c.actions.iter().map(|a| a.name.as_str()));
+            let mut action_prop_types = BTreeMap::new();
+            for (pi, (p, aid)) in c.props.iter().zip(&def.action_props).enumerate() {
+                if let Some(aid) = aid {
+                    let idx = actions.len();
+                    actions.push(*aid);
+                    action_names.insert(p.name.as_str(), idx);
+                    action_prop_types.insert(idx, pi);
+                }
+            }
+            tables.actions = actions;
+            tables.action_names = action_names;
+            tables.action_prop_types = action_prop_types;
             tables.active = (def.ci, def.props, Some(def.instance));
             self.swap_mappings(&mut tables);
             self.derives = vec![DerivesId(0); c.derives.len()];
@@ -1013,17 +1213,65 @@ impl<'a> Lowerer<'a> {
             }
             self.components.active_def = Some(def.id);
             (self.popover_child, self.button_context) = (def.context.popover_child, None);
+            // Compile local state initializers (evaluated in the def's frame upon instance creation).
+            for (si, s) in c.states.iter().enumerate() {
+                let code = self.expr_code(&s.expr, &scope, 0)?;
+                self.b.set_slot_init(def.slots[si], code);
+            }
+            // Compile def-local derives.
             for &di in &def.derives {
                 let code = self.expr_code(&c.derives[di].expr, &scope, 0)?;
                 self.b.set_derive_body(self.derives[di], code);
             }
-            if def.context.a11y_merged {
+            // Compile def-local actions.
+            for (ai, a) in c.actions.iter().enumerate() {
+                let mut inner = scope.clone();
+                let mut params = Vec::with_capacity(a.params.len());
+                for (pi, p) in a.params.iter().enumerate() {
+                    let at: u16 = crate::operand(pi, p.span, |most| {
+                        format!(
+                            "parameter `{}` is number {pi} of action `{}`, past {most}",
+                            p.name, a.name
+                        )
+                    })?;
+                    let ty = ct.actions[ai][pi].clone();
+                    params.push((
+                        p.name.clone(),
+                        contract_types::Ref::Param(u32::from(at)),
+                        ty,
+                    ));
+                }
+                inner.push(params);
+                let mut asm = exact_plan::asm::Asm::new();
+                let mut locals = 0u16;
+                self.block(&mut asm, &a.body, &inner, &mut locals)?;
+                let code = self.b.code(asm);
+                self.b.set_action_body(def.local_actions[ai], code);
+            }
+            // Lower view body (handling `a11y-merge` inside framed components too).
+            let mut body_view = if def.context.a11y_merged {
                 let mut merged_view = c.view.clone();
                 crate::a11y_merge::mark_merged_view(&mut merged_view, c.span)?;
-                self.nodes(&merged_view, None, Some(def.arm), &scope, 0, None)?;
+                Some(merged_view)
+            } else if crate::a11y_merge::needs_pass(&c.view) {
+                let mut view = c.view.clone();
+                // Precompute templates for pure-display children referenced inside this body.
+                let mut child_tmpls: BTreeMap<String, Option<Expr>> = BTreeMap::new();
+                for ((cname, _), cdef) in &self.components.defs {
+                    if !cdef.framed && !child_tmpls.contains_key(cname) {
+                        if let Ok(tmpl) = crate::a11y_merge::component_template(cdef.component) {
+                            child_tmpls.insert(cname.clone(), tmpl);
+                        }
+                    }
+                }
+                crate::a11y_merge::lower_a11y_merge_with_templates(&mut view, Some(&child_tmpls))
+                    .map_err(|mut errs| errs.remove(0))?;
+                Some(view)
             } else {
-                self.nodes(&c.view, None, Some(def.arm), &scope, 0, None)?;
-            }
+                None
+            };
+            let view_ref = body_view.as_deref_mut().map_or(c.view.as_slice(), |v| v);
+            self.nodes(view_ref, None, Some(def.arm), &scope, 0, None)?;
             self.swap_mappings(&mut tables);
             self.components.mappings.insert(def.id.0, tables);
         }
@@ -1033,10 +1281,15 @@ impl<'a> Lowerer<'a> {
     fn swap_mappings(&mut self, m: &mut Mappings<'a>) {
         use std::mem::swap;
         swap(&mut self.root, &mut m.root);
+        swap(&mut self.slots, &mut m.slots);
         swap(&mut self.derives, &mut m.derives);
+        swap(&mut self.actions, &mut m.actions);
+        swap(&mut self.slot_names, &mut m.slot_names);
+        swap(&mut self.action_names, &mut m.action_names);
         let c = &mut self.components;
         swap(&mut c.active_component, &mut m.active.0);
         swap(&mut c.active_props, &mut m.active.1);
+        swap(&mut c.active_action_prop_types, &mut m.action_prop_types);
         swap(&mut c.active_instance, &mut m.active.2);
     }
 
@@ -1063,12 +1316,14 @@ impl<'a> Lowerer<'a> {
         &mut self,
         name: &str,
         args: &[Attr],
+        children: &[Node],
         span: Span,
         parent: Option<NodesId>,
         arm: Option<ArmsId>,
         order: u32,
         scope: &contract_types::Scope,
         locals: u16,
+        parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
         let context = self
             .components
@@ -1083,7 +1338,12 @@ impl<'a> Lowerer<'a> {
                 span,
             );
         };
-        let (id, component, props) = (def.id, def.component, def.props.clone());
+        let (id, component, props, action_props) = (
+            def.id,
+            def.component,
+            def.props.clone(),
+            def.action_props.clone(),
+        );
         let mut codes = Vec::new();
         for (prop, _) in component
             .props
@@ -1100,7 +1360,7 @@ impl<'a> Lowerer<'a> {
             };
             codes.push(self.expr_code(&arg.value, scope, locals)?);
         }
-        self.b.component_use(
+        let use_id = self.b.component_use(
             ComponentUsesRow {
                 def: id,
                 parent,
@@ -1110,153 +1370,107 @@ impl<'a> Lowerer<'a> {
             },
             &codes,
         );
+        // Slice-B: emit `component_use_frames` when this def takes action props OR this use
+        // supplies `children` for a `slot` / `Node::Children`.
+        let mut action_bindings: Vec<(ActionsId, Vec<exact_plan::Code>)> = Vec::new();
+        for (prop, aid) in component.props.iter().zip(&action_props) {
+            if aid.is_none() {
+                continue;
+            }
+            let Some(arg) = args.iter().find(|a| a.name == prop.name) else {
+                return err(
+                    "lower-missing-prop",
+                    format!("missing action prop `{}` on `{name}`", prop.name),
+                    span,
+                );
+            };
+            let Some((aname, curried_exprs)) =
+                crate::components_frames::split_action_arg(&arg.value)
+            else {
+                return err(
+                    "lower-action-prop",
+                    format!(
+                        "action prop `{}` on `{name}` must name an action or `action(args)`",
+                        prop.name
+                    ),
+                    arg.span,
+                );
+            };
+            let Some(&ai) = self.action_names.get(aname) else {
+                return err(
+                    "lower-unknown-action",
+                    format!("`{aname}` is not an action in scope"),
+                    arg.span,
+                );
+            };
+            let target = self.actions[ai];
+            let mut curried_codes = Vec::with_capacity(curried_exprs.len());
+            for ce in curried_exprs {
+                curried_codes.push(self.expr_code(ce, scope, locals)?);
+            }
+            action_bindings.push((target, curried_codes));
+        }
+        let slot_arm = if !children.is_empty() {
+            let unit = self.b.constant(&Value::Unit);
+            let fill_arm = self
+                .b
+                .region(RegionKind::When, None, None, 0, unit, unit, 2)
+                .1[0];
+            if let Some(sites) = &mut self.sites {
+                sites.region(0, span, self.components.active_instance);
+            }
+            self.nodes_ordered(
+                children,
+                None,
+                Some(fill_arm),
+                &mut 0,
+                scope,
+                locals,
+                parent_tag,
+            )?;
+            Some(fill_arm)
+        } else {
+            None
+        };
+        if !action_bindings.is_empty() || slot_arm.is_some() {
+            let action_refs: Vec<(ActionsId, &[exact_plan::Code])> = action_bindings
+                .iter()
+                .map(|(t, c)| (*t, c.as_slice()))
+                .collect();
+            self.b.component_use_frame(use_id, &action_refs, slot_arm);
+        }
         if let Some(sites) = self.sites.as_mut().filter(|sites| sites.capture_uses) {
             let end = sites.extents.get(&span).copied().unwrap_or(span);
             sites.component_uses.push((span, end));
         }
         Ok(())
     }
+
+    /// Lower one `Node::Children` (`slot`) yield site inside a Slice-B compiled component def.
+    pub(crate) fn lower_component_slot(
+        &mut self,
+        span: Span,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+    ) -> Result<(), LowerError> {
+        let Some(def) = self.components.active_def else {
+            return err(
+                "lower-uninlined-use",
+                "`children` is inlined away before lowering",
+                span,
+            );
+        };
+        self.b.component_slot(ComponentSlotsRow {
+            def,
+            parent,
+            arm,
+            order,
+        });
+        Ok(())
+    }
 }
 
 #[cfg(test)]
-mod admission_tests {
-    use super::*;
-    use std::time::Instant;
-
-    fn admission_work(components: usize, calls: usize, repetitions: usize) -> AdmissionWork {
-        let mut source = String::from("component App\n  view\n    column\n");
-        for i in 0..components {
-            for gap in 1..=calls {
-                source += &format!("      Badge{i}(gap={gap})\n");
-            }
-        }
-        for i in 0..components {
-            source += &format!(
-                "component Badge{i}\n  props\n    gap: number\n  view\n    text \"Badge\" margin-top=gap\n"
-            );
-        }
-        let file = contract_syntax::parse(&source).unwrap();
-        let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
-        assert_eq!(checked.expanded.instances.len(), 1 + components * calls);
-        let mut work = AdmissionWork::default();
-        let start = Instant::now();
-        for _ in 0..repetitions {
-            let prepared = prepare(&checked, false, &mut work);
-            assert_eq!(
-                prepared.as_ref().map(|p| p.defs.len()),
-                (calls >= 2).then_some(components)
-            );
-        }
-        println!(
-            "{components} components with {calls} calls each: {work:?} in {:?}",
-            start.elapsed()
-        );
-        work
-    }
-
-    fn bounded(work: &AdmissionWork, expanded_nodes: usize, has_candidates: bool) -> bool {
-        work.walks == usize::from(has_candidates)
-            && work.nodes == if has_candidates { expanded_nodes } else { 0 }
-    }
-
-    #[test]
-    fn expanded_style_admission_walks_at_most_once() {
-        for components in [8, 64] {
-            for calls in [1, 2] {
-                let expanded_nodes = 1 + components * calls;
-                assert!(bounded(
-                    &admission_work(components, calls, 1),
-                    expanded_nodes,
-                    calls == 2
-                ));
-            }
-        }
-    }
-
-    fn designed(source: &str, design: Option<&str>) -> contract_syntax::File {
-        let mut file = contract_syntax::parse(source).unwrap();
-        file.design = design.map(|text| contract_syntax::DesignSource {
-            path: "app.forma".into(),
-            home: "app.forma".into(),
-            text: text.into(),
-            source_id: 1,
-            bindable: false,
-            package: None,
-            root: None,
-        });
-        file
-    }
-
-    /// The components admission keeps compiled once, and its work.
-    fn kept(file: &contract_syntax::File) -> (Vec<String>, AdmissionWork) {
-        let checked = contract_types::check(file, crate::is_module_tag).unwrap();
-        let mut work = AdmissionWork::default();
-        let prepared = prepare(&checked, false, &mut work);
-        let kept = prepared.map_or_else(Vec::new, |p| {
-            p.defs
-                .into_keys()
-                .map(|(name, ctx)| ctx.def_name(&name))
-                .collect()
-        });
-        (kept, work)
-    }
-
-    const CHOOSING: &str = "component App\n  view\n    column\n      Badge(on=true)\n      Badge(on=false)\ncomponent Badge\n  props\n    on: bool\n  view\n    text \"Badge\" color=(on ? \"ink\" : \"accent\") margin-top=(on ? \"pad\" : \"4px\") -exact-mode=(on ? \"density=compact\" : \"density=roomy\")\n";
-    const CHOOSING_DESIGN: &str = "forma app\n\naxes\n  density = compact | roomy\n\ntheme\n  ink = #112233\n  accent = #445566\n  pad = 8px\n";
-    const OTHER_DESIGN: &str =
-        "forma other\n\naxes\n  size = small | large\n\ntheme\n  gap.big = 24px\n";
-
-    #[test]
-    fn a_component_choosing_its_designs_tokens_and_modes_stays_compiled_once() {
-        let file = designed(CHOOSING, Some(CHOOSING_DESIGN));
-        assert_eq!(kept(&file).0, ["Badge"]);
-        // Another design bound in its own context changes nothing for `file`.
-        let other = designed(
-            "component App\n  view\n    text \"x\"\n",
-            Some(OTHER_DESIGN),
-        );
-        let mut other_cx = crate::cx::LowerCx::default();
-        crate::theme::bind_axes(&mut other_cx, &other);
-        let _scope = crate::theme::lint_scope(&mut other_cx, &other);
-        assert_eq!(kept(&file).0, ["Badge"]);
-    }
-
-    #[test]
-    fn admission_reads_no_measures_an_earlier_design_left() {
-        let source = "component App\n  view\n    column\n      Badge(on=true)\n      Badge(on=false)\ncomponent Badge\n  props\n    on: bool\n  view\n    text \"Badge\" margin-top=(on ? \"gap.big\" : \"4px\")\n";
-        let file = designed(source, None);
-        assert!(kept(&file).0.is_empty());
-        let other = designed(
-            "component App\n  view\n    text \"x\"\n",
-            Some(OTHER_DESIGN),
-        );
-        let mut other_cx = crate::cx::LowerCx::default();
-        let _scope = crate::theme::lint_scope(&mut other_cx, &other);
-        assert!(crate::theme::measure_named(&other_cx, "gap.big").is_some());
-        assert!(kept(&file).0.is_empty());
-        let mut file_cx = crate::cx::LowerCx::default();
-        let _none = crate::theme::lint_scope(&mut file_cx, &file);
-        assert!(crate::theme::measure_named(&file_cx, "gap.big").is_none());
-    }
-
-    #[test]
-    fn admission_folds_the_design_only_for_a_shared_component() {
-        let fonts = "font \"Bundled\"\n  400 = \"assets/fixture.ttf\"\n";
-        let once = format!("{fonts}component App\n  view\n    column\n      Badge(weight=400)\n      Other()\ncomponent Badge\n  props\n    weight: number\n  view\n    text \"Badge\" font-weight=weight\ncomponent Other\n  view\n    text \"Other\"\n");
-        let (kept_once, work) = kept(&designed(&once, Some(CHOOSING_DESIGN)));
-        assert!(kept_once.is_empty());
-        assert_eq!(work.foldings, 0);
-        let shared = once.replace("      Other()\n", "      Badge(weight=700)\n");
-        let (_, work) = kept(&designed(&shared, Some(CHOOSING_DESIGN)));
-        assert_eq!(work.foldings, 1);
-    }
-
-    #[test]
-    fn a_repeated_expanded_style_admission_walk_exceeds_its_bound() {
-        for components in [8, 64] {
-            let work = admission_work(components, 2, 2);
-            assert_eq!(work.walks, 2);
-            assert!(!bounded(&work, 1 + components * 2, true));
-        }
-    }
-}
+#[path = "components_tests.rs"]
+mod admission_tests;

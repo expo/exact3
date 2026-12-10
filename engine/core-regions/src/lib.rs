@@ -158,14 +158,16 @@ impl Scope for Item<'_> {
     }
 }
 /// Lexical frame of one mounted `component_uses` occurrence (`LLP 1243.002` D2):
-/// anchors `cut(Some(carrier_region))` to depth 0 and resolves `def.props` placeholders
-/// by evaluating the caller's compiled argument expressions in `outer` (the caller's
-/// lexical scope, with per-turn memoization so repeated prop reads evaluate once).
+/// anchors `cut(Some(carrier_region))` to depth 0, resolves `def.props` placeholders
+/// from the captured prop values (or by lazily evaluating caller argument expressions in `outer`),
+/// and resolves def-local slots from `context` (or `initializing` during first-render slot init).
 pub(crate) struct ComponentFrame<'a> {
     pub(crate) carrier_region: u32,
     pub(crate) props_start: u32,
     pub(crate) args: &'a [Vec<Step>],
     pub(crate) cache: Vec<Option<Value>>,
+    pub(crate) context: exact_core::keyed::instances::Context<Value>,
+    pub(crate) initializing: BTreeMap<u32, Value>,
     pub(crate) outer: &'a mut dyn Scope,
 }
 
@@ -195,6 +197,12 @@ impl Scope for ComponentFrame<'_> {
         self.outer.component_prop(plan, derive, pc, depth)
     }
     fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
+        if let Some(v) = self.initializing.get(&id.0) {
+            return Ok(v.clone());
+        }
+        if let Some((_, v)) = self.context.owner_slot(id.0) {
+            return Ok(v.clone());
+        }
         self.outer.slot(id, pc)
     }
     fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {

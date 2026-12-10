@@ -562,7 +562,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             snapshot.context = f.clone();
             exact_plan::NodesId(*id)
         });
-        let (action, args) = self
+        let (mut action, mut args) = self
             .mounted
             .invocation(
                 &self.plan,
@@ -574,6 +574,47 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state.run,
             )
             .map_err(ActionError::Event)?;
+        // Resolve framed component action-prop placeholders (`LLP 1243.002` D1/D2):
+        // walk outward through enclosing `component_use_frames`, evaluating any curried
+        // arguments in the caller's lexical context and prepending them to `args`.
+        let mut depth = 0usize;
+        while let Some((def_id, prop_idx)) = self.plan.component_action_prop(action) {
+            if depth >= 16 {
+                return Err(ActionError::Event(EventError::Argument(Trap::CallDepth {
+                    pc: 0,
+                })));
+            }
+            depth += 1;
+            let Some((use_id, caller_context)) = snapshot.context.enclosing_component_use() else {
+                return Err(ActionError::UnknownAction(action));
+            };
+            let u = self.plan.component_use(exact_plan::ComponentUsesId(use_id));
+            if u.def != def_id {
+                snapshot.context = caller_context;
+                continue;
+            }
+            let Some(uf) = self.plan.use_frame(exact_plan::ComponentUsesId(use_id)) else {
+                return Err(ActionError::UnknownAction(action));
+            };
+            let Some(ua_id) = uf.action_args.iter().nth(prop_idx as usize) else {
+                return Err(ActionError::UnknownAction(action));
+            };
+            let ua = self.plan.component_use_action(ua_id);
+            snapshot.context = caller_context;
+            let mut combined = Vec::with_capacity(ua.curried.len as usize + args.len());
+            for arg_id in ua.curried.iter() {
+                let code = self.plan.code(self.plan.arg(arg_id).expr);
+                let steps = exact_core_eval::lower(code).map_err(|_| {
+                    ActionError::Event(EventError::Argument(Trap::Malformed { pc: 0 }))
+                })?;
+                let val = eval(state.run, &steps, &self.plan, &mut snapshot)
+                    .map_err(|t| ActionError::Event(EventError::Argument(t)))?;
+                combined.push(val);
+            }
+            combined.extend(args);
+            args = combined;
+            action = ua.target;
+        }
         Ok((action, args, snapshot.context))
     }
 
@@ -988,6 +1029,15 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
     }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)
+    }
+    fn component_prop(
+        &mut self,
+        _plan: &Plan,
+        derive: u32,
+        _pc: usize,
+        _depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        Ok(self.context.component_prop(derive).cloned())
     }
     fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
         if !DATA {

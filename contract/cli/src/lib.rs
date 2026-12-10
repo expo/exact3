@@ -114,6 +114,7 @@ mod vnext;
 pub mod watch;
 pub use contract_lower::vocab::collection_edge_refusal;
 use contract_lower::CaptureSites;
+pub use contract_lower::ComponentTier;
 pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
@@ -403,6 +404,19 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
         });
     }
     compile_file(file, None)
+}
+
+/// [`compile`] at an explicit [`ComponentTier`] (`LLP 1243.002` D1).
+pub fn compile_at_tier(src: &str, tier: ComponentTier) -> Result<Plan, CompileError> {
+    let mut file = contract_syntax::parse(src)?;
+    contract_syntax::resolve_clock_timelines(&mut file)?;
+    params(&mut file)?;
+    vars(&mut file)?;
+    sources::check_text_data_decls(&file)?;
+    check_text_profile(&file)?;
+    let checked = contract_types::check(&file, contract_lower::tags::style)?;
+    let analysis = contract_analyze::check(&checked)?;
+    contract_lower::lower_at_tier(&checked, &analysis, None, tier).map_err(CompileError::from)
 }
 
 /// [`compile`] with full inline component expansion for targets not yet reading `component_defs`.

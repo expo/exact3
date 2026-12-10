@@ -5,8 +5,12 @@ use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 
 pub type LocalWrites<V> = BTreeMap<String, BTreeMap<u32, V>>;
 
-#[derive(Clone)]
 pub struct Context<V>(Option<Rc<Frame<V>>>);
+impl<V> Clone for Context<V> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
 struct Frame<V> {
     region: Option<u32>,
     outer: Context<V>,
@@ -14,6 +18,9 @@ struct Frame<V> {
     value: Option<V>,
     index: Option<usize>,
     locals: BTreeMap<u32, V>,
+    /// Optional mounted `component_uses` id and captured value-prop arguments for framed
+    /// component action/handler dispatch (`LLP 1243.002` D1/D2).
+    component_use: Option<(u32, u32, Rc<[V]>)>,
 }
 impl<V> Default for Context<V> {
     fn default() -> Self {
@@ -74,6 +81,34 @@ impl<V> Context<V> {
     pub fn bound(&self, depth: u16) -> Option<&V> {
         let frame = self.frame(depth)?;
         frame.value.as_ref().filter(|_| frame.index.is_none())
+    }
+    /// Look up a captured component value-prop argument (`props_start + k`) from the nearest
+    /// enclosing framed component use in this lexical context (`LLP 1243.002` D2).
+    pub fn component_prop(&self, derive: u32) -> Option<&V> {
+        let mut frame = self.0.as_deref();
+        while let Some(f) = frame {
+            if let Some((_, props_start, ref args)) = f.component_use {
+                if let Some(k) = derive.checked_sub(props_start) {
+                    if let Some(val) = args.get(k as usize) {
+                        return Some(val);
+                    }
+                }
+            }
+            frame = f.outer.0.as_deref();
+        }
+        None
+    }
+    /// Find the nearest enclosing framed component use in this context, returning
+    /// `(use_id, caller_context)` for action-prop resolution (`LLP 1243.002` D1/D2).
+    pub fn enclosing_component_use(&self) -> Option<(u32, Context<V>)> {
+        let mut frame = self.0.as_deref();
+        while let Some(f) = frame {
+            if let Some((use_id, _, _)) = f.component_use {
+                return Some((use_id, f.outer.clone()));
+            }
+            frame = f.outer.0.as_deref();
+        }
+        None
     }
 }
 
@@ -170,6 +205,46 @@ impl<V: Clone> Instances<V> {
             value,
             index: index.into(),
             locals,
+            component_use: None,
+        });
+        if has_locals {
+            self.frames
+                .insert(Rc::from(frame.address.as_str()), frame.clone());
+        }
+        Ok(Context(Some(frame)))
+    }
+    /// Enter a mounted `component_uses` frame: persists local slots (if any) under `address`,
+    /// records `(use_id, props_start, prop_values)` for event/action dispatch, and chains `outer`
+    /// as the caller's context (`LLP 1243.002` D2).
+    #[allow(clippy::too_many_arguments)]
+    pub fn enter_component<E>(
+        &mut self,
+        previous: &Self,
+        writes: &LocalWrites<V>,
+        outer: &Context<V>,
+        address: String,
+        region: u32,
+        use_id: u32,
+        props_start: u32,
+        prop_values: Rc<[V]>,
+        init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
+    ) -> Result<Context<V>, E> {
+        let mut locals = match previous.frames.get(address.as_str()) {
+            Some(frame) => frame.locals.clone(),
+            None => init()?,
+        };
+        if let Some(changes) = writes.get(&address) {
+            locals.extend(changes.clone());
+        }
+        let has_locals = !locals.is_empty();
+        let frame = Rc::new(Frame {
+            region: Some(region),
+            outer: outer.clone(),
+            address,
+            value: None,
+            index: None,
+            locals,
+            component_use: Some((use_id, props_start, prop_values)),
         });
         if has_locals {
             self.frames
@@ -262,6 +337,7 @@ impl<V: Clone> Instances<V> {
             value: None,
             index: None,
             locals: BTreeMap::new(),
+            component_use: None,
         });
         self.frames.insert(Rc::from(address), frame);
     }

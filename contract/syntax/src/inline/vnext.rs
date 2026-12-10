@@ -14,11 +14,12 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn inline_compiled_use(
     name: &str,
     args: &[Attr],
+    children: &[Node],
     span: Span,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) {
+) -> Result<(), SyntaxError> {
     ctx.instances.push(Instance {
         component: name.to_owned(),
         parent: Some(ctx.instance),
@@ -33,12 +34,18 @@ pub(super) fn inline_compiled_use(
             written: a.written,
         })
         .collect();
+    let children = if children.is_empty() {
+        Vec::new()
+    } else {
+        inline_nodes(children, subst, ctx)?
+    };
     out.push(Node::Use {
         name: name.to_owned(),
         args,
-        children: Vec::new(),
+        children,
         span,
     });
+    Ok(())
 }
 
 #[inline(never)]

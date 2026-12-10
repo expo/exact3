@@ -318,7 +318,8 @@ fn ascribe_use_args(
                     if let Some(Some(ty)) =
                         props.iter().find(|(p, _)| p == &arg.name).map(|(_, t)| t)
                     {
-                        if !matches!(arg.value, Expr::Typed(..))
+                        if !is_action(ty)
+                            && !matches!(arg.value, Expr::Typed(..))
                             && (untyped_leaf(&arg.value) || ty.contains_enum())
                         {
                             let span = arg.value.span();
@@ -853,13 +854,12 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if children.is_empty()
-                && ctx.compiled.is_some_and(|set| set.contains(name))
+            } if ctx.compiled.is_some_and(|set| set.contains(name))
                 && ctx
                     .compiled_sites
                     .is_none_or(|sites| sites.contains(&(name.clone(), *span))) =>
             {
-                vnext::inline_compiled_use(name, args, *span, subst, ctx, &mut out);
+                vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)?;
             }
             Node::Use { .. } => out.extend(use_node::inline_use(n, subst, ctx)?),
             Node::Children { span } => inline_fill(None, *span, ctx, &mut out)?,

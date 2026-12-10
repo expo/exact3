@@ -6,7 +6,10 @@
 //! panel's occurrence. Only the panel link renders through it. Every item here is generic over the gate and
 //! reaches the forest through its fields and its public entries alone, so a product without
 //! the link holds none of it and the forest's own traversal is compiled as without it.
-use super::{within_tracking, Enclosing, Forest, Fresh, Hook, Keyed, Rendered, Sole, SoleSite};
+use super::{
+    within_tracking, CallerScope, Enclosing, Forest, Fresh, Hook, Keyed, Rendered, SlotLink, Sole,
+    SoleSite,
+};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -84,7 +87,7 @@ pub fn render<G: Gate>(
     };
     let (mut live, mut rows) = (Instances::default(), Vec::new());
     let at = (forest.tree.root, "");
-    walk.append(at, scope, &Context::default(), &mut live, &mut rows)?;
+    walk.append(at, scope, &Context::default(), &mut live, &mut rows, None)?;
     Ok((rows, live))
 }
 
@@ -129,7 +132,7 @@ pub fn occurrence<G: Gate>(
         if let Some(keep) = walk.keep.as_deref_mut() {
             keep.charge_outer(p, keyed.bytes)?;
         }
-        walk.arm(at, frame, scope, context, live, &mut rows)
+        walk.arm(at, frame, scope, context, live, &mut rows, None)
     })();
     let reads = match (scope.reads(), earlier) {
         (Some(now), Some(mut earlier)) => {
@@ -185,6 +188,7 @@ impl<G: Gate> Walk<'_, '_, G> {
 
     /// One branch of a region: `(region, branch, path, key)`, in the frame `frame` encloses,
     /// its state entered and its nodes appended to `rows`.
+    #[allow(clippy::too_many_arguments)]
     fn arm(
         &mut self,
         (region, branch, path, key): (u32, usize, &str, &str),
@@ -193,6 +197,7 @@ impl<G: Gate> Walk<'_, '_, G> {
         context: &Context<Value>,
         live: &mut Instances<Value>,
         rows: &mut Vec<Node<Value>>,
+        slot_chain: Option<&SlotLink<'_>>,
     ) -> Result<(), Trap> {
         let i = region as usize;
         let Some(arm) = self.p.regions[i].arms.iter().nth(branch) else {
@@ -258,7 +263,7 @@ impl<G: Gate> Walk<'_, '_, G> {
             self.track_owned,
             |scope| {
                 let at = (Group::Arm(arm.0), prefix.as_str());
-                self.append(at, scope, &inner, live, rows)
+                self.append(at, scope, &inner, live, rows, slot_chain)
             },
         );
         if kept {
@@ -275,6 +280,7 @@ impl<G: Gate> Walk<'_, '_, G> {
         context: &Context<Value>,
         live: &mut Instances<Value>,
         rows: &mut Vec<Node<Value>>,
+        slot_chain: Option<&SlotLink<'_>>,
     ) -> Result<(), Trap> {
         let forest = self.forest;
         for (position, (_, site)) in forest.tree.children(group).iter().enumerate() {
@@ -329,7 +335,14 @@ impl<G: Gate> Walk<'_, '_, G> {
                             let open = usize::from(stand == Stand::Open);
                             self.inside += open;
                             let at = (Group::Node(*id), path.as_str());
-                            let below = self.append(at, scope, context, live, &mut node.children);
+                            let below = self.append(
+                                at,
+                                scope,
+                                context,
+                                live,
+                                &mut node.children,
+                                slot_chain,
+                            );
                             self.inside -= open;
                             below?;
                         }
@@ -337,24 +350,112 @@ impl<G: Gate> Walk<'_, '_, G> {
                     rows.push(node);
                 }
                 Site::Branch(i) => self
-                    .branch(*i, &path, scope, context, live, rows)
+                    .branch(*i, &path, scope, context, live, rows, slot_chain)
                     .map_err(|e| e.at(ReadSite::Region(*i)))?,
                 Site::Use(use_idx) => {
                     let u = &self.p.component_uses[*use_idx as usize];
                     let def = self.p.component_def(u.def);
                     let carrier_region = self.p.arm(def.arm).region.0;
                     let args = &forest.use_args[*use_idx as usize];
+                    let use_tag = format!("u{use_idx}");
+                    let use_path = format!("{path}:{}:{use_tag}", use_tag.len());
+                    let use_frame = self.p.use_frame(exact_plan::ComponentUsesId(*use_idx));
+                    let def_frame = self.p.def_frame(u.def);
+                    let framed = def_frame.is_some() || use_frame.is_some();
+                    let (cache, prop_vals) = if framed {
+                        let mut vals = Vec::with_capacity(args.len());
+                        let mut cached = Vec::with_capacity(args.len());
+                        for body in args {
+                            let v = run(body, self.p, scope)?;
+                            vals.push(v.clone());
+                            cached.push(Some(v));
+                        }
+                        (cached, alloc::rc::Rc::<[Value]>::from(vals))
+                    } else {
+                        (
+                            vec![None; args.len()],
+                            alloc::rc::Rc::<[Value]>::from(&[][..]),
+                        )
+                    };
                     let mut frame = crate::ComponentFrame {
                         carrier_region,
                         props_start: def.props.start,
                         args,
-                        cache: vec![None; args.len()],
+                        cache,
+                        context: context.clone(),
+                        initializing: BTreeMap::new(),
                         outer: scope,
                     };
-                    let use_tag = format!("u{use_idx}");
-                    let use_path = format!("{path}:{}:{use_tag}", use_tag.len());
+                    let next_context = if framed {
+                        let p = self.p;
+                        let initializers = &forest.initializers[def.arm.0 as usize];
+                        let entered = live.enter_component(
+                            self.previous,
+                            self.writes,
+                            context,
+                            use_path.clone(),
+                            carrier_region,
+                            *use_idx,
+                            def.props.start,
+                            prop_vals,
+                            || {
+                                for (slot, body) in initializers {
+                                    let value = run(body, p, &mut frame)?;
+                                    let ty = p.slot(*slot).ty;
+                                    if !value.conforms(p, ty) {
+                                        return Err(Trap::SlotValue {
+                                            slot: slot.0 as usize,
+                                            typed: value.typed(p, ty),
+                                        });
+                                    }
+                                    frame.initializing.insert(slot.0, value);
+                                }
+                                Ok(core::mem::take(&mut frame.initializing))
+                            },
+                        )?;
+                        frame.context = entered.clone();
+                        entered
+                    } else {
+                        context.clone()
+                    };
+                    let next_slot = SlotLink {
+                        def: u.def.0,
+                        slot_arm: use_frame.and_then(|uf| uf.slot_arm.map(|a| a.0)),
+                        caller_context: context.clone(),
+                        up: slot_chain,
+                    };
                     let at = (Group::Arm(def.arm.0), use_path.as_str());
-                    self.append(at, &mut frame, context, live, rows)?;
+                    self.append(at, &mut frame, &next_context, live, rows, Some(&next_slot))?;
+                }
+                Site::Slot(slot_idx) => {
+                    let sl = &self.p.component_slots[*slot_idx as usize];
+                    let mut cur = slot_chain;
+                    let found = loop {
+                        match cur {
+                            Some(link) if link.def == sl.def.0 => break Some(link),
+                            Some(link) => cur = link.up,
+                            None => break None,
+                        }
+                    };
+                    if let Some(link) = found {
+                        if let Some(fill_arm) = link.slot_arm {
+                            let slot_tag = format!("s{slot_idx}");
+                            let slot_path = format!("{path}:{}:{slot_tag}", slot_tag.len());
+                            let mut caller = CallerScope {
+                                context: &link.caller_context,
+                                base: scope,
+                            };
+                            let at = (Group::Arm(fill_arm), slot_path.as_str());
+                            self.append(
+                                at,
+                                &mut caller,
+                                &link.caller_context,
+                                live,
+                                rows,
+                                link.up,
+                            )?;
+                        }
+                    }
                 }
             }
         }
@@ -363,6 +464,7 @@ impl<G: Gate> Walk<'_, '_, G> {
 
     /// The region `region` at `path`: the branch its subject takes, or each item of a keyed
     /// one, as the region's visit renders them.
+    #[allow(clippy::too_many_arguments)]
     fn branch(
         &mut self,
         region: u32,
@@ -371,6 +473,7 @@ impl<G: Gate> Walk<'_, '_, G> {
         context: &Context<Value>,
         live: &mut Instances<Value>,
         rows: &mut Vec<Node<Value>>,
+        slot_chain: Option<&SlotLink<'_>>,
     ) -> Result<(), Trap> {
         let row = &self.forest.regions[region as usize];
         if let Some(key) = &row.key {
@@ -387,7 +490,7 @@ impl<G: Gate> Walk<'_, '_, G> {
                     context: Default::default(),
                 };
                 let at = (region, 0, path, keyed.identity.as_str());
-                self.arm(at, frame, scope, context, live, rows)?;
+                self.arm(at, frame, scope, context, live, rows, slot_chain)?;
             }
             return Ok(());
         }
@@ -417,6 +520,7 @@ impl<G: Gate> Walk<'_, '_, G> {
             context,
             live,
             rows,
+            slot_chain,
         )
     }
 }

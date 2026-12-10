@@ -122,9 +122,16 @@ fn native_core_components_match_inline_and_decouple_decoder_from_execution() {
                 for child in col.iter() {
                     walk(s, child, children, by_id, out);
                 }
-            } else if let Some(kids) = children.get(&Some(id)) {
+            }
+            if let Some(kids) = children.get(&Some(id)) {
                 for &child in kids {
-                    walk(s, child, children, by_id, out);
+                    if !s
+                        .core()
+                        .collection(id)
+                        .is_some_and(|col| col.iter().any(|c| c == child))
+                    {
+                        walk(s, child, children, by_id, out);
+                    }
                 }
             }
         }
@@ -176,4 +183,226 @@ fn native_core_components_match_inline_and_decouple_decoder_from_execution() {
     )
     .unwrap();
     assert_eq!(texts(&s_seeded), vec!["beta", "alpha", "gamma", "delta"]);
+}
+
+/// Slice B (`LLP 1243.002` D1/D2): native `#![no_std]` Core execution of framed components
+/// covering:
+/// 1. Local `state` + local `action` + `button(press=...)` (isolated per sibling use).
+/// 2. Typed curried `action(string)` props (`open(card.handle)` / `pick(label)`).
+/// 3. Nested DAG `component_uses` (`Outer` -> `Inner`).
+/// 4. Dual-branch `slot` / `Node::Children` wrappers at depth 12 (defeating $O(2^D)$ blowup).
+#[test]
+fn slice_b_framed_components_execute_natively_and_match_inline_parity() {
+    use contract::ComponentTier;
+    use exact_plan::EventKind;
+
+    let compile_at =
+        |src: &str, tier: ComponentTier| -> Plan { contract::compile_at_tier(src, tier).unwrap() };
+
+    let collect_texts = |s: &exact_core_plan::Session| {
+        let reader = s.reader();
+        let mut children: std::collections::BTreeMap<
+            Option<exact_core::SlotId>,
+            Vec<exact_core::SlotId>,
+        > = std::collections::BTreeMap::new();
+        let mut by_id = std::collections::BTreeMap::new();
+        for at in 0.. {
+            let Some(n) = reader.node_at(at) else { break };
+            let parent = s.core().layout_output(n.id).and_then(|o| o.parent);
+            children.entry(parent).or_default().push(n.id);
+            by_id.insert(n.id, n.text.with_str(str::to_owned));
+        }
+        fn walk(
+            s: &exact_core_plan::Session,
+            id: exact_core::SlotId,
+            children: &std::collections::BTreeMap<
+                Option<exact_core::SlotId>,
+                Vec<exact_core::SlotId>,
+            >,
+            by_id: &std::collections::BTreeMap<exact_core::SlotId, String>,
+            out: &mut Vec<String>,
+        ) {
+            if let Some(t) = by_id.get(&id) {
+                if !t.is_empty() {
+                    out.push(t.clone());
+                }
+            }
+            if let Some(col) = s.core().collection(id) {
+                for child in col.iter() {
+                    walk(s, child, children, by_id, out);
+                }
+            }
+            if let Some(kids) = children.get(&Some(id)) {
+                for &child in kids {
+                    if !s
+                        .core()
+                        .collection(id)
+                        .is_some_and(|col| col.iter().any(|c| c == child))
+                    {
+                        walk(s, child, children, by_id, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for &root in children.get(&None).map_or(&[][..], Vec::as_slice) {
+            walk(s, root, &children, &by_id, &mut out);
+        }
+        out
+    };
+
+    // 1 + 2 + 3: stateful sibling cards + curried action(string) prop + nested pure child.
+    let app_src = r#"
+component App
+  state picked = "none"
+  action choose(id: string)
+    picked = id
+  view
+    column
+      text `picked:${picked}`
+      ItemCard(id="alpha", title="Alpha", onPick=choose)
+      ItemCard(id="beta", title="Beta", onPick=choose)
+
+component Tag
+  props
+    label: string
+  view
+    text `[${label}]`
+
+component ItemCard
+  props
+    id: string
+    title: string
+    onPick: action(string)
+  state open = false
+  action toggle
+    open = !open
+  derive header = open ? `${title}:open` : `${title}:closed`
+  view
+    column
+      button press=toggle testId=`toggle-${id}` appearance="none"
+        text header
+      if open
+        Tag(label=id)
+      button press=onPick(id) testId=`pick-${id}` appearance="none"
+        text `pick:${id}`
+"#;
+    let framed = compile_at(app_src, ComponentTier::Frames);
+    let inline = compile_at(app_src, ComponentTier::Inline);
+    assert!(framed.uses_frames_format(), "must use FRAMES_FORMAT_DIGEST");
+    assert!(
+        !framed.component_def_frames.is_empty(),
+        "ItemCard must emit component_def_frames"
+    );
+    assert!(
+        !framed.component_use_frames.is_empty(),
+        "ItemCard uses must emit component_use_frames"
+    );
+    // Roundtrip encode/decode via FRAMES_FORMAT_DIGEST.
+    let framed_bytes = framed.encode();
+    let decoded = Plan::decode_linked(&framed_bytes, Some(exact_plan::ComponentPlanLink::LINKED))
+        .expect("framed plan decodes cleanly");
+    assert_eq!(decoded.encode(), framed_bytes);
+
+    let mut s_framed = exact_core_link::boot(
+        decoded,
+        10,
+        Constraints::new(400 * 64, 600 * 64),
+        StyleColumn::Web,
+    )
+    .unwrap();
+    let mut s_inline = exact_core_link::boot(
+        inline,
+        11,
+        Constraints::new(400 * 64, 600 * 64),
+        StyleColumn::Web,
+    )
+    .unwrap();
+    assert_eq!(collect_texts(&s_framed), collect_texts(&s_inline));
+
+    // Toggle only alpha: beta must remain closed!
+    let t_f = s_framed.target("toggle-alpha").unwrap();
+    let t_i = s_inline.target("toggle-alpha").unwrap();
+    s_framed.dispatch(t_f, EventKind::Press, None).unwrap();
+    s_inline.dispatch(t_i, EventKind::Press, None).unwrap();
+    assert_eq!(collect_texts(&s_framed), collect_texts(&s_inline));
+    assert!(collect_texts(&s_framed).contains(&"Alpha:open".to_string()));
+    assert!(collect_texts(&s_framed).contains(&"[alpha]".to_string()));
+    assert!(collect_texts(&s_framed).contains(&"Beta:closed".to_string()));
+
+    // Trigger curried action prop `onPick("beta")` -> updates root `picked` to `"beta"`.
+    let p_f = s_framed.target("pick-beta").unwrap();
+    let p_i = s_inline.target("pick-beta").unwrap();
+    s_framed.dispatch(p_f, EventKind::Press, None).unwrap();
+    s_inline.dispatch(p_i, EventKind::Press, None).unwrap();
+    assert_eq!(collect_texts(&s_framed), collect_texts(&s_inline));
+    assert!(
+        collect_texts(&s_framed).contains(&"picked:beta".to_string()),
+        "got {:?}",
+        collect_texts(&s_framed)
+    );
+
+    // 4. Curve D: binary-branch `slot` wrappers at depth 12 — must stay < 15 KB!
+    let mut curve_d = String::from(
+        "component App\n  view\n    column\n      L0()\n        text \"leaf\"\n      L0()\n        text \"leaf2\"\n",
+    );
+    for d in 0..12 {
+        let next = if d + 1 < 12 {
+            format!(
+                "      L{}()\n        children\n      L{}()\n        children\n",
+                d + 1,
+                d + 1
+            )
+        } else {
+            "      children\n      children\n".to_string()
+        };
+        curve_d.push_str(&format!(
+            "component L{d}\n  slot\n  view\n    column\n{next}"
+        ));
+    }
+    let curve_d_framed = compile_at(&curve_d, ComponentTier::Frames);
+    let curve_d_bytes = curve_d_framed.encode();
+    eprintln!(
+        "Curve D depth-12 framed .plan = {} B ({} defs, {} uses, {} slots)",
+        curve_d_bytes.len(),
+        curve_d_framed.component_defs.len(),
+        curve_d_framed.component_uses.len(),
+        curve_d_framed.component_slots.len()
+    );
+    assert!(
+        curve_d_framed.uses_frames_format(),
+        "Curve D must use FRAMES_FORMAT_DIGEST"
+    );
+    assert!(
+        !curve_d_framed.component_slots.is_empty(),
+        "Curve D must emit component_slots"
+    );
+    assert!(
+        curve_d_bytes.len() < 15_000,
+        "Curve D depth-12 framed .plan must be < 15 KB (got {} B)",
+        curve_d_bytes.len()
+    );
+    // Depth-3 binary-branch slot parity against inline oracle!
+    let slot3 = "component App\n  view\n    column\n      W0()\n        text \"A\"\n      W0()\n        text \"B\"\ncomponent W0\n  slot\n  view\n    column\n      W1()\n        children\n      W1()\n        children\ncomponent W1\n  slot\n  view\n    row\n      children\n      children\n";
+    let slot3_f = compile_at(slot3, ComponentTier::Frames);
+    let slot3_i = compile_at(slot3, ComponentTier::Inline);
+    let sf = exact_core_link::boot(
+        slot3_f,
+        12,
+        Constraints::new(400 * 64, 600 * 64),
+        StyleColumn::Web,
+    )
+    .unwrap();
+    let si = exact_core_link::boot(
+        slot3_i,
+        13,
+        Constraints::new(400 * 64, 600 * 64),
+        StyleColumn::Web,
+    )
+    .unwrap();
+    assert_eq!(collect_texts(&sf), collect_texts(&si));
+    assert_eq!(
+        collect_texts(&sf),
+        vec!["A", "A", "A", "A", "B", "B", "B", "B"]
+    );
 }

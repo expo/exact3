@@ -113,6 +113,7 @@ pub enum Site {
     Node(u32),
     Branch(u32),
     Use(u32),
+    Slot(u32),
 }
 #[derive(Clone, Copy)]
 pub struct Place {
@@ -137,13 +138,14 @@ impl Topology {
         nodes: &[Place],
         regions: &[Place],
     ) -> Result<Self, &'static str> {
-        Self::with_uses(span, nodes, regions, &[], &[])
+        Self::with_uses(span, nodes, regions, &[], &[], &[])
     }
     pub fn with_uses(
         span: Interval<u32>,
         nodes: &[Place],
         regions: &[Place],
         uses: &[Place],
+        slots: &[Place],
         skip_regions: &[bool],
     ) -> Result<Self, &'static str> {
         let root = Group::Node(span.parent);
@@ -173,6 +175,15 @@ impl Topology {
                 .or_default()
                 .push((u.order, Site::Use(index as u32)));
         }
+        for (index, sl) in slots.iter().enumerate() {
+            if sl.parent.is_some_and(|n| nodes[n as usize].arm != sl.arm) {
+                return Err("regions.container");
+            }
+            groups
+                .entry(sl.group().ok_or("regions.container")?)
+                .or_default()
+                .push((sl.order, Site::Slot(index as u32)));
+        }
         for (index, n) in nodes.iter().enumerate() {
             if n.arm.is_none() && n.parent == Some(span.parent) && !span.contains(n.parent, n.order)
             {
@@ -200,16 +211,16 @@ impl Topology {
         &self,
         arms: impl Fn(u32) -> core::ops::Range<u32>,
     ) -> Result<Vec<u32>, &'static str> {
-        self.descendants_with_uses(arms, |_| None)
+        self.descendants_with_uses(arms, |_| (None, None))
     }
     pub fn descendants_with_uses(
         &self,
         arms: impl Fn(u32) -> core::ops::Range<u32>,
-        use_arm: impl Fn(u32) -> Option<u32>,
+        use_arms: impl Fn(u32) -> (Option<u32>, Option<u32>),
     ) -> Result<Vec<u32>, &'static str> {
         let mut stack = vec![(self.root, 0)];
         let mut nodes = Vec::new();
-        let mut visited_use_arms = BTreeMap::<u32, ()>::new();
+        let mut visited_arms = BTreeMap::<u32, ()>::new();
         while let Some((group, depth)) = stack.pop() {
             if depth > 128 {
                 return Err("regions.depth");
@@ -224,12 +235,19 @@ impl Topology {
                         stack.extend(arms(id).map(|id| (Group::Arm(id), depth + 1)))
                     }
                     Site::Use(id) => {
-                        if let Some(def_arm) = use_arm(id) {
-                            if visited_use_arms.insert(def_arm, ()).is_none() {
-                                stack.push((Group::Arm(def_arm), depth + 1));
+                        let (def_arm, slot_arm) = use_arms(id);
+                        if let Some(arm) = def_arm {
+                            if visited_arms.insert(arm, ()).is_none() {
+                                stack.push((Group::Arm(arm), depth + 1));
+                            }
+                        }
+                        if let Some(arm) = slot_arm {
+                            if visited_arms.insert(arm, ()).is_none() {
+                                stack.push((Group::Arm(arm), depth + 1));
                             }
                         }
                     }
+                    Site::Slot(_) => {}
                 }
             }
         }
