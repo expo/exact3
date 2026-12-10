@@ -27,7 +27,6 @@ No `exact-web`, `exact-web-js` or scene crate occurs in the closure.
 | `exact-route` | Runner URL matching. |
 | `exact-core-engine` (`ssr`) | Build-time settlement and instantiated node identity. |
 | `exact-svg-file` | Compiler SVG asset parsing. |
-| `exact-svg-filter` | Kernel filter vocabulary. |
 | `exact-textflow` | Kernel text-flow vocabulary. |
 
 Direct dependencies are `contract`, `exact-diag`, `exact-op`, `exact-kernel`,

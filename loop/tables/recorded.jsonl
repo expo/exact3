@@ -199,7 +199,6 @@
 {"command":"cargo run --locked -p contract -- build apps/duo-lab/app.contract -o target/duo-lab.plan","seconds":1.634442792,"build_seconds":1.923434667}
 {"command":"cargo test -p exact-num","seconds":0.685361583,"build_seconds":0.277053833}
 {"command":"cargo test -p exact-color","seconds":0.652400208,"build_seconds":0.278473042}
-{"command":"cargo test -p exact-svg-filter && cargo test -p exact-kernel --test it svg","seconds":0.276516041,"build_seconds":0.081331917}
 {"command":"cargo test -p exact-motion","seconds":0.888152875,"build_seconds":0.307771584}
 {"command":"cargo test -p exact-textflow","seconds":1.18582975,"build_seconds":0.313680708}
 {"command":"cargo test -p exact-kernel","seconds":15.771151208,"build_seconds":5.626632625}
@@ -1364,7 +1363,6 @@
 {"command":"cargo test -p contract-difftest --test recorded_gate","seconds":0.489,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"bun test web/tests/viewport-copies-browser.test.mjs","seconds":27.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib --test files --no-fail-fast -- native::fill_tests:: fill_checks fill_cells_keep_the_acknowledged_prefix --include-ignored --nocapture","seconds":120.0,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-svg-filter","seconds":0.345,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: rustup component add llvm-tools && bun install --frozen-lockfile && cargo build --locked -p exact-web-bake\ncheck: export EXACT_CALTRAIN_SITE=\"${EXACT_HOURLY_PRODUCTS:?the hourly supplies the publication directory}\"\nexport EXACT_WEB_BAKE=\"${CARGO_TARGET_DIR:-$PWD/target}/debug/exact-web-bake\"\nexport CHROME_NO_SANDBOX=1\nstatus=0\ncargo test --locked -p exact-static-web --test caltrain-home -- --include-ignored || status=$?\nbun test --concurrent web/tests/caltrain-home/*.test.mjs || status=$?\nexit \"$status\"\n","seconds":150.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: cargo test -q -p exact-static-web --test grouped_list --no-run\ncheck: bun test web/tests/grouped-list-browser.test.mjs","seconds":30.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-static-web --test grouped_list","seconds":74.439,"build_seconds":0.0,"evidence":"measured"}

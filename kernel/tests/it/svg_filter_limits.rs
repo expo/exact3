@@ -2,7 +2,7 @@
 //! read, and a convolution's shape. Past each, the wire form is refused
 //! rather than wrapped, misaligned or left to panic in a reader.
 
-use exact_svg_filter::*;
+use exact_kernel::svg::filter::*;
 
 fn primitive(op: Op, inputs: [Input; 2]) -> Primitive {
     Primitive {

@@ -11,7 +11,6 @@ browser_limit = 4
 "sh semantics/vm-extract/check.sh" = "The shell command and its preparation retain Cargo build ownership."
 "(cd semantics && lake build) && sh semantics/vm-extract/check.sh && cargo test -p contract-difftest && cargo run -p contract-difftest -- quick && cargo run -p contract-difftest -- corpus" = "The shell command and its preparation retain Cargo build ownership."
 "cd semantics && lake build" = "The shell command and its preparation retain Cargo build ownership."
-"cargo test -p exact-svg-filter && cargo test -p exact-kernel --test it svg" = "The shell command and its preparation retain Cargo build ownership."
 
 [settings.hourly_tools]
 
@@ -27,7 +26,6 @@ browser_limit = 4
 "sh semantics/vm-extract/check.sh" = ["build-directory"]
 "(cd semantics && lake build) && sh semantics/vm-extract/check.sh && cargo test -p contract-difftest && cargo run -p contract-difftest -- quick && cargo run -p contract-difftest -- corpus" = ["build-directory"]
 "cd semantics && lake build" = ["build-directory"]
-"cargo test -p exact-svg-filter && cargo test -p exact-kernel --test it svg" = ["build-directory"]
 "bun canvas/tests/cases.mjs --chrome" = ["build-directory","browser","bun-install"]
 "cargo run -p contract-difftest -- corpus" = ["build-directory"]
 "cargo test -p contract-difftest --no-fail-fast" = ["build-directory"]

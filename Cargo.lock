@@ -2161,7 +2161,6 @@ dependencies = [
  "exact-num",
  "exact-schema",
  "exact-stdlib",
- "exact-svg-filter",
  "exact-svg-parse",
  "exact-textflow",
  "icu_properties",
@@ -3304,10 +3303,6 @@ dependencies = [
  "exact-motion",
  "exact-num",
 ]
-
-[[package]]
-name = "exact-svg-filter"
-version = "0.1.0"
 
 [[package]]
 name = "exact-svg-parse"

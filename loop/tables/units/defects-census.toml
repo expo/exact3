@@ -271,7 +271,6 @@ paths = [
     "store/web/tests",
     "studio/src/lib.rs",
     "studio/tests",
-    "svg-filter/tests",
     "text/android/tests",
     "text/coretext/tests",
     "text/engine/tests",

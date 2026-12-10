@@ -699,11 +699,6 @@ exception = "copied"
 reason = "Changed in place against its oracle (copied/semantics.toml)."
 
 [[piece]]
-path = "svg-filter"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/kernel.toml)."
-
-[[piece]]
 path = "svg-parse"
 check = "cargo test -p exact-svg-parse"
 seeded = "cargo test -p exact-svg-parse seeded_"

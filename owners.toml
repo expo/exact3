@@ -48,10 +48,6 @@ path = "color"
 owner = "kernel"
 
 [[owner]]
-path = "svg-filter"
-owner = "kernel"
-
-[[owner]]
 path = "svg-parse"
 owner = "kernel"
 

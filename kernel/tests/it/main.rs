@@ -63,6 +63,7 @@ mod support {
 mod regressions;
 mod style_dynamic;
 mod svg;
+mod svg_filter_limits;
 mod svg_scene;
 mod text_measurement_cache;
 mod text_style_move;

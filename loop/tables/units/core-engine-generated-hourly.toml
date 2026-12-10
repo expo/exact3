@@ -47,7 +47,6 @@ paths = [
     "route",
     "scene",
     "semantics/difftest",
-    "svg-filter",
     "text/engine",
     "text/tables",
     "textflow",

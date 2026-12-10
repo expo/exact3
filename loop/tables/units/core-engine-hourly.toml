@@ -42,7 +42,6 @@ paths = [
     "route",
     "scene",
     "semantics",
-    "svg-filter",
     "text/engine",
     "text/tables",
     "textflow",

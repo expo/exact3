@@ -37,7 +37,7 @@ rust = [
   "canvas/**", "color/**", "contract/analyze/**", "contract/cli/**",
   "contract/lower/**", "contract/syntax/**", "contract/types/**", "data/**",
   "forma/**", "grants/**", "host/svg-file/**", "js/value/**", "kernel/**",
-  "motion/**", "num/**", "plan/**", "route/**", "svg-filter/**",
+  "motion/**", "num/**", "plan/**", "route/**",
   "textflow/**", "fs/**", "secrets/**",
   "js/api/**", "js/prelude/**",
   "packages/**", "package.json", "bun.lock", "apps/caltrain/**",

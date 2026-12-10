@@ -287,6 +287,11 @@ fn llp1230_shipping_product_graphs_are_runner_free() {
         !ws.join("engine/host").exists(),
         "engine/host/ directory must stay deleted"
     );
+    // Verify `svg-filter/` is completely deleted (absorbed into exact-kernel).
+    assert!(
+        !ws.join("svg-filter").exists(),
+        "svg-filter/ directory must stay deleted"
+    );
     let root_lock = fs::read_to_string(ws.join("Cargo.lock")).unwrap();
     assert!(
         !root_lock.contains("name = \"taffy\""),

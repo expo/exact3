@@ -92,7 +92,6 @@ paths = [
   "store/web/Cargo.toml",
   "studio/Cargo.toml",
   "studio/api/Cargo.toml",
-  "svg-filter/Cargo.toml",
   "text/engine/Cargo.toml",
   "text/tables/Cargo.toml",
   "textflow/Cargo.toml",

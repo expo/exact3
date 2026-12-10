@@ -23,7 +23,6 @@ exact-motion = { path = "../motion" }
 exact-num = { path = "../num" }
 exact-schema = { path = "schema" }
 exact-stdlib = { path = "../engine/stdlib" }
-exact-svg-filter = { path = "../svg-filter" }
 exact-svg-parse = { path = "../svg-parse" }
 exact-textflow = { path = "../textflow" }
 icu_properties = "2.3.0"

@@ -175,7 +175,6 @@ members = [
     "studio/api",
     "studio/server",
     "semantics/difftest",
-    "svg-filter",
   "svg-parse",
     "layout/api",
     "layout/block",
