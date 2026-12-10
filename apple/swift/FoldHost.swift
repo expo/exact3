@@ -210,11 +210,10 @@ final class FoldHost {
   }
 
   static func sampleKeyboardHeight(of view: UIView) -> Float {
-    if #available(iOS 15.0, *), let host = view.superview {
-      let kb = host.keyboardLayoutGuide.layoutFrame
-      if kb.height.isFinite && kb.height > 0 && kb.minY < host.bounds.maxY {
-        return Float(max(0, host.bounds.maxY - kb.minY))
-      }
+    if let host = view.superview, let kbMinY = openKeyboardMinY(in: host),
+      host.bounds.maxY.isFinite, kbMinY < host.bounds.maxY
+    {
+      return Float(max(0, host.bounds.maxY - kbMinY))
     }
     return 0
   }

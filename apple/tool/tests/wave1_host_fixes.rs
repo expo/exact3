@@ -342,8 +342,20 @@ final class FakeKeyboardGuide: UIKeyboardLayoutGuide {
   override var layoutFrame: CGRect { overrideFrame }
 }
 
+final class FakeSafeAreaGuide: UILayoutGuide {
+  var overrideFrame: CGRect = .zero
+  override var layoutFrame: CGRect { overrideFrame }
+}
+
 final class FakeRootView: UIView {
   let fakeKeyboard = FakeKeyboardGuide()
+  let fakeSafeArea = FakeSafeAreaGuide()
+  var overrideSafeAreaInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+  override var safeAreaInsets: UIEdgeInsets { overrideSafeAreaInsets }
+  override var safeAreaLayoutGuide: UILayoutGuide {
+    fakeSafeArea.overrideFrame = bounds.inset(by: overrideSafeAreaInsets)
+    return fakeSafeArea
+  }
   override var keyboardLayoutGuide: UIKeyboardLayoutGuide { fakeKeyboard }
 }
 
@@ -395,12 +407,13 @@ struct ViewportKeyboardMain {
     controller.sessions = [session]
     root.addSubview(session)
 
-    // 1. Keyboard closed: cover=true uses full-bleed view.bounds (0,0,390,844).
-    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 844, width: 390, height: 0)
+    // 1. Keyboard closed with realistic iOS 15+ home-indicator safe area (kb rests at bottom 34pt):
+    //    cover=true MUST remain full-bleed (0,0,390,844) and NOT clip the bottom 34pt.
+    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 810, width: 390, height: 34)
     controller.fitViewport(session, cover: true)
     check(
       session.lastResize == CGRect(x: 0, y: 0, width: 390, height: 844),
-      "cover=true with keyboard closed must stay full-bleed; got \(session.lastResize)"
+      "cover=true with keyboard closed (resting on 34pt bottom safe area) must stay full-bleed; got \(session.lastResize)"
     )
 
     // 2. Keyboard open (height=336, minY=508): cover=true MUST shrink bottom edge to kb.minY
@@ -412,21 +425,58 @@ struct ViewportKeyboardMain {
       "cover=true with keyboard open must adjust height to kb.minY (508); got \(session.lastResize)"
     )
 
-    // 3. Keyboard closes again: cover=true restores full-bleed 844.
-    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 844, width: 390, height: 0)
+    // 3. Keyboard closes again back onto the 34pt bottom safe area: cover=true restores full-bleed 844.
+    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 810, width: 390, height: 34)
     controller.fitViewport(session, cover: true)
     check(
       session.lastResize == CGRect(x: 0, y: 0, width: 390, height: 844),
       "cover=true after keyboard dismiss must restore full-bleed (844); got \(session.lastResize)"
     )
 
-    // 4. cover=false with keyboard open adjusts safe-area layoutFrame bottom to kb.minY.
-    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 508, width: 390, height: 336)
+    // 4. cover=false with keyboard closed keeps safe-area layoutFrame (59..810, height 751).
     controller.fitViewport(session, cover: false)
     let safe = root.safeAreaLayoutGuide.layoutFrame
     check(
+      session.lastResize == safe,
+      "cover=false with keyboard closed must match safe area \(safe); got \(session.lastResize)"
+    )
+
+    // 5. cover=false with keyboard open adjusts safe-area layoutFrame bottom to kb.minY.
+    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 508, width: 390, height: 336)
+    controller.fitViewport(session, cover: false)
+    check(
       session.lastResize == CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: 508 - safe.minY),
       "cover=false with keyboard open must adjust safe area height; got \(session.lastResize)"
+    )
+
+    // 6. Hardware keyboard shortcut bar (height=78 > 34pt safe area) shrinks cover=true cleanly.
+    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 766, width: 390, height: 78)
+    controller.fitViewport(session, cover: true)
+    check(
+      session.lastResize == CGRect(x: 0, y: 0, width: 390, height: 766),
+      "cover=true with shortcut bar above safe area must adjust height to 766; got \(session.lastResize)"
+    )
+
+    // 7. Non-notched device (safeAreaInsets.bottom == 0): closed height=0 stays full-bleed,
+    //    open height=260 adjusts height to 584, non-finite frame stays full-bleed.
+    root.overrideSafeAreaInsets = UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
+    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 844, width: 390, height: 0)
+    controller.fitViewport(session, cover: true)
+    check(
+      session.lastResize == CGRect(x: 0, y: 0, width: 390, height: 844),
+      "safeBottom==0 closed keyboard must stay full-bleed; got \(session.lastResize)"
+    )
+    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 584, width: 390, height: 260)
+    controller.fitViewport(session, cover: true)
+    check(
+      session.lastResize == CGRect(x: 0, y: 0, width: 390, height: 584),
+      "safeBottom==0 open keyboard must adjust height to 584; got \(session.lastResize)"
+    )
+    root.fakeKeyboard.overrideFrame = CGRect(x: 0, y: CGFloat.nan, width: 390, height: CGFloat.nan)
+    controller.fitViewport(session, cover: true)
+    check(
+      session.lastResize == CGRect(x: 0, y: 0, width: 390, height: 844),
+      "non-finite keyboard frame must leave cover=true full-bleed; got \(session.lastResize)"
     )
 
     _ = window
@@ -495,6 +545,16 @@ fn viewport_cover_applies_keyboard_avoidance_and_refuses_bypass_seed() {
         "W1 seed anchor must exist in App.swift"
     );
     let seeded_bin = compile(tmp.path(), &seeded_src, "viewport_kb_seeded");
+    let safe_area_seed_src = app_src.replacen(
+        "kb.height > safeBottom + 0.5, kb.minY < safeMaxY - 0.5",
+        "kb.height > 0",
+        1,
+    );
+    assert_ne!(
+        safe_area_seed_src, app_src,
+        "W1 safe-area threshold seed anchor must exist in App.swift"
+    );
+    let safe_area_seed_bin = compile(tmp.path(), &safe_area_seed_src, "viewport_kb_safe_seed");
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -516,6 +576,16 @@ fn viewport_cover_applies_keyboard_avoidance_and_refuses_bypass_seed() {
             .contains("cover=true with keyboard open must adjust height"),
         "unexpected seeded stderr: {}",
         String::from_utf8_lossy(&seeded_res.stderr)
+    );
+    let safe_seed_res = run_on_sim(&sim, &safe_area_seed_bin);
+    assert!(
+        !safe_seed_res.status.success(),
+        "W1 seeded App.swift clipping closed safe-area keyboardLayoutGuide MUST fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&safe_seed_res.stderr).contains("resting on 34pt bottom safe area"),
+        "unexpected safe-area seeded stderr: {}",
+        String::from_utf8_lossy(&safe_seed_res.stderr)
     );
 }
 

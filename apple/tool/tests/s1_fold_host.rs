@@ -351,11 +351,35 @@ const FOLD_HOST_HARNESS: &str = r#"
 import Foundation
 import UIKit
 
-final class ScreenController: UIViewController {
-  func fitViewport(_ session: SessionView, cover: Bool) {}
+typealias LaunchAppDelegate = UIResponder
+typealias LaunchScreen = UIViewController
+func prepareAppTransport(_ screen: ScreenController) {}
+func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
+
+final class FakeFoldKeyboardGuide: UIKeyboardLayoutGuide {
+  var overrideFrame: CGRect = .zero
+  override var layoutFrame: CGRect { overrideFrame }
+}
+
+final class FakeFoldSafeAreaGuide: UILayoutGuide {
+  var overrideFrame: CGRect = .zero
+  override var layoutFrame: CGRect { overrideFrame }
+}
+
+final class FakeFoldHostView: UIView {
+  let fakeKeyboard = FakeFoldKeyboardGuide()
+  let fakeSafeArea = FakeFoldSafeAreaGuide()
+  var overrideSafeAreaInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+  override var safeAreaInsets: UIEdgeInsets { overrideSafeAreaInsets }
+  override var safeAreaLayoutGuide: UILayoutGuide {
+    fakeSafeArea.overrideFrame = bounds.inset(by: overrideSafeAreaInsets)
+    return fakeSafeArea
+  }
+  override var keyboardLayoutGuide: UIKeyboardLayoutGuide { fakeKeyboard }
 }
 
 final class SessionView: UIView {
+  let identity: UInt64 = 1
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
   var viewport = CGSize.zero
   var font: Float = 16
@@ -365,7 +389,21 @@ final class SessionView: UIView {
   var takes = 0
   var refusals: [String] = []
 
+  init(
+    frame: CGRect, identity: UInt64 = 1, openAtCreation: Bool = true,
+    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false
+  ) {
+    super.init(frame: frame)
+  }
+  required init?(coder: NSCoder) { fatalError("unused") }
   deinit { session?.deallocate() }
+  func resize(_ frame: CGRect) -> Bool { true }
+  func open(_ location: String, launching: Bool = false) {}
+  func dispose() {}
+  func exportWindowRestorationActivity() -> NSUserActivity? { nil }
+  func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { false }
+  func syncWindowAuthFence() {}
+  func isWindowAtURL(_ url: String) -> Bool { false }
   func take() { takes += 1 }
   func sessionError() -> String { "session-error" }
   func refuse(_ msg: String) { refusals.append(msg) }
@@ -535,6 +573,28 @@ struct FoldHostProbeMain {
     check(frames[0] == CGRect(x: 0, y: 0, width: 456, height: 669), "col 0 frame mismatch: \(frames[0])")
     check(frames[1] == CGRect(x: 496, y: 0, width: 455, height: 669), "col 1 frame mismatch: \(frames[1])")
 
+    // 9. FoldHost.sampleKeyboardHeight shares openKeyboardMinY with ScreenController (P11):
+    //    closed guide resting at bottom 34pt safe area MUST report 0; open guide reports height.
+    let kbHost = FakeFoldHostView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let kbChild = UIView(frame: kbHost.bounds)
+    kbHost.addSubview(kbChild)
+    kbHost.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 810, width: 390, height: 34)
+    check(
+      FoldHost.sampleKeyboardHeight(of: kbChild) == 0,
+      "closed keyboard resting on 34pt safe area must report 0; got \(FoldHost.sampleKeyboardHeight(of: kbChild))"
+    )
+    kbHost.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 508, width: 390, height: 336)
+    check(
+      FoldHost.sampleKeyboardHeight(of: kbChild) == 336,
+      "open keyboard must report 336; got \(FoldHost.sampleKeyboardHeight(of: kbChild))"
+    )
+    kbHost.overrideSafeAreaInsets = .zero
+    kbHost.fakeKeyboard.overrideFrame = CGRect(x: 0, y: 844, width: 390, height: 0)
+    check(
+      FoldHost.sampleKeyboardHeight(of: kbChild) == 0,
+      "safeBottom==0 closed keyboard must report 0"
+    )
+
     FoldHost.detach(from: view)
     print("S1_FOLD_HOST_SIM_PASSED")
     exit(0)
@@ -545,23 +605,32 @@ struct FoldHostProbeMain {
 #[test]
 fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245() {
     let root = repo_root();
+    let app_src = fs::read_to_string(root.join("apple/swift/App.swift"))
+        .unwrap()
+        .replacen(
+            "@main\nfinal class AppDelegate",
+            "final class AppDelegate",
+            1,
+        );
     let fold_src = fs::read_to_string(root.join("apple/swift/FoldHost.swift")).unwrap();
     let vp_src = fs::read_to_string(root.join("apple/swift/Viewport.swift")).unwrap();
 
     let tmp = tempfile::tempdir().unwrap();
+    let app_path = tmp.path().join("App.swift");
     let fold_path = tmp.path().join("FoldHost.swift");
     let vp_path = tmp.path().join("Viewport.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("s1_fold_host_bin");
 
+    fs::write(&app_path, &app_src).unwrap();
     fs::write(&fold_path, &fold_src).unwrap();
     fs::write(&vp_path, &vp_src).unwrap();
     fs::write(&harness_path, FOLD_HOST_HARNESS).unwrap();
 
     compile_with_bridge(
         tmp.path(),
-        &[&fold_path, &vp_path, &harness_path],
-        &["VIEWPORT"],
+        &[&app_path, &fold_path, &vp_path, &harness_path],
+        &["VIEWPORT", "REFERENCE"],
         &bin,
     );
 
@@ -576,8 +645,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     fs::write(&seed_reg_path, &seeded_regions).unwrap();
     compile_with_bridge(
         tmp.path(),
-        &[&seed_reg_path, &vp_path, &harness_path],
-        &["VIEWPORT"],
+        &[&app_path, &seed_reg_path, &vp_path, &harness_path],
+        &["VIEWPORT", "REFERENCE"],
         &seed_reg_bin,
     );
 
@@ -596,8 +665,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     fs::write(&seed_horiz_path, &seeded_horiz).unwrap();
     compile_with_bridge(
         tmp.path(),
-        &[&seed_horiz_path, &vp_path, &harness_path],
-        &["VIEWPORT"],
+        &[&app_path, &seed_horiz_path, &vp_path, &harness_path],
+        &["VIEWPORT", "REFERENCE"],
         &seed_horiz_bin,
     );
 

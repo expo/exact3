@@ -342,6 +342,7 @@ grow = [
   [1, "Enable both Cargo 1.100+ cargo::context and legacy cargo::util::context debug targets in apple/tool resident Cargo config log filter."],
   [711, "Add opt-in Apple CustomFontsHost (apple/fonts/FontsHost.swift) with CTFontManager registration, UIAppFonts and font-stacks.json bundling, Tier-1 UIKit/CoreText and Tier-2 CoreText custom stack resolution, zero-#if Links.swift hooks, and P9 symbol checks (LLP 1019)."],
   [84, "Expose shared single-archive Core-product builder helpers (CoreArchivePlan, core_archive_recipe, build_target_core_archive) in apple/tool and unmask Core scroll_quiet in apple/inputs (LLP 1252)."],
+  [12, "Share openKeyboardMinY across ScreenController.keyboardAdjustedArea and FoldHost.sampleKeyboardHeight so closed keyboardLayoutGuide frames resting on the bottom safe area never clip cover viewports or report nonzero keyboard height (P11)."],
 ]
 
 [[piece]]

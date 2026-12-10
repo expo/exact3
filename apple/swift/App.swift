@@ -150,6 +150,22 @@ func argument(_ name: String) -> String? {
   else { return nil }
   return CommandLine.arguments[index + 1]
 }
+/// Return the keyboard guide's `minY` in `host`'s coordinates only when the software
+/// keyboard (or input bar) is actually open above the bottom safe-area inset (`P11`).
+/// When dismissed on iOS 15+, `keyboardLayoutGuide.layoutFrame` sits flush with
+/// `safeAreaInsets.bottom` (34pt on home-indicator devices) rather than height 0.
+@MainActor
+func openKeyboardMinY(in host: UIView) -> CGFloat? {
+  guard #available(iOS 15.0, *) else { return nil }
+  let kb = host.keyboardLayoutGuide.layoutFrame
+  let safeBottom = max(0, host.safeAreaInsets.bottom)
+  let safeMaxY = host.safeAreaLayoutGuide.layoutFrame.maxY
+  guard kb.height.isFinite, kb.minY.isFinite, safeMaxY.isFinite,
+    kb.height > safeBottom + 0.5, kb.minY < safeMaxY - 0.5
+  else { return nil }
+  return kb.minY
+}
+
 final class ScreenController: LaunchScreen {
   var location = "exact3:///"
   var isPrimaryScene = true
@@ -178,11 +194,8 @@ final class ScreenController: LaunchScreen {
     view.backgroundColor = .systemBackground
   }
   private func keyboardAdjustedArea(_ base: CGRect) -> CGRect {
-    if #available(iOS 15.0, *) {
-      let kb = view.keyboardLayoutGuide.layoutFrame
-      if kb.height > 0 && kb.minY < base.maxY && kb.minY > base.minY {
-        return CGRect(x: base.minX, y: base.minY, width: base.width, height: kb.minY - base.minY)
-      }
+    if let kbMinY = openKeyboardMinY(in: view), kbMinY < base.maxY, kbMinY > base.minY {
+      return CGRect(x: base.minX, y: base.minY, width: base.width, height: kbMinY - base.minY)
     }
     return base
   }
