@@ -66,15 +66,15 @@ fn check_root_isolation(meta: &serde_json::Value) -> Result<(), String> {
 /// - No workspace member may depend on the deleted legacy crates
 ///   (`exact-textflow`, `exact-svg-filter`, `exact-engine-host`,
 ///   `exact-scene-focus`, `exact-runner`, `taffy`).
-/// - Only `contract` may have an unconditional direct normal dependency on
-///   `exact-kernel` (only `exact-core-engine` keeps `exact-kernel` strictly
-///   optional behind opt-in `ssr` features).
+/// - Only `exact-core-engine` may have a direct normal dependency on
+///   `exact-kernel`, and strictly as an optional feature (`kernel-snapshot`)
+///   for legacy test helpers.
 fn check_root_painter_allowlist(meta: &serde_json::Value) -> Result<(), String> {
     const PAINTER_TARGETS: &[&str] = &["exact-canvas-painter", "exact-gpu-painter"];
     const PAINTER_ALLOWLIST: &[&str] = &["exact-canvas-painter", "exact-canvas-painter-dash"];
     const RETIRED_CRATES: &[&str] =
         &["exact-textflow", "exact-svg-filter", "exact-engine-host", "exact-scene-focus", "exact-runner", "taffy"];
-    const DIRECT_KERNEL_ALLOWLIST: &[&str] = &["contract", "exact-core-engine"];
+    const DIRECT_KERNEL_ALLOWLIST: &[&str] = &["exact-core-engine"];
 
     let mut id_to_name: BTreeMap<&str, &str> = BTreeMap::new();
     for pkg in meta["packages"].as_array().expect("packages") {
@@ -237,24 +237,9 @@ fn seeded_boundary_violations_are_refused() {
     }
 
     // Seed (d): adding a direct normal exact-kernel edge back to a decoupled crate
-    // (e.g. exact-static-web or exact-plan-kernel-helpers) is refused, while allowlisted
-    // remaining edges (e.g. contract) are admitted.
+    // (e.g. exact-static-web or contract) is refused, while allowlisted
+    // remaining edges (exact-core-engine's optional kernel-snapshot) are admitted.
     let readded_kernel = serde_json::json!({
-        "packages": [
-            {"id": "web#0.1.0", "name": "exact-static-web"},
-            {"id": "k#0.1.0", "name": "exact-kernel"}
-        ],
-        "workspace_members": ["web#0.1.0", "k#0.1.0"],
-        "resolve": {
-            "nodes": [
-                {"id": "web#0.1.0", "deps": [{"pkg": "k#0.1.0", "dep_kinds": [{"kind": null}]}]},
-                {"id": "k#0.1.0", "deps": []}
-            ]
-        }
-    });
-    assert!(check_root_painter_allowlist(&readded_kernel).is_err());
-
-    let allowlisted_kernel = serde_json::json!({
         "packages": [
             {"id": "c#0.1.0", "name": "contract"},
             {"id": "k#0.1.0", "name": "exact-kernel"}
@@ -263,6 +248,21 @@ fn seeded_boundary_violations_are_refused() {
         "resolve": {
             "nodes": [
                 {"id": "c#0.1.0", "deps": [{"pkg": "k#0.1.0", "dep_kinds": [{"kind": null}]}]},
+                {"id": "k#0.1.0", "deps": []}
+            ]
+        }
+    });
+    assert!(check_root_painter_allowlist(&readded_kernel).is_err());
+
+    let allowlisted_kernel = serde_json::json!({
+        "packages": [
+            {"id": "ce#0.1.0", "name": "exact-core-engine"},
+            {"id": "k#0.1.0", "name": "exact-kernel"}
+        ],
+        "workspace_members": ["ce#0.1.0", "k#0.1.0"],
+        "resolve": {
+            "nodes": [
+                {"id": "ce#0.1.0", "deps": [{"pkg": "k#0.1.0", "dep_kinds": [{"kind": null}]}]},
                 {"id": "k#0.1.0", "deps": []}
             ]
         }

@@ -34,11 +34,11 @@ pub(super) fn check(plan: &Plan, families: &[String], span: Span) -> Result<(), 
             },
         )
         .map_err(|e| fail(format!("preview evaluation failed: {e:?}")))?;
-        let kernel = runner.kernel();
-        let mut stack = kernel.roots();
+        let tree = runner.tree();
+        let mut stack = tree.roots();
         let (mut text, mut images, mut other) = (0, 0, 0);
         while let Some(id) = stack.pop() {
-            let Some(node) = kernel.node(id) else {
+            let Some(node) = tree.node(id) else {
                 continue;
             };
             if node.style.display == Display::None {

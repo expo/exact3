@@ -1,13 +1,16 @@
-//! Static kernel tree projection for build-time baking (`LLP 1230` Wave 6A).
+//! Static style-tree projection for build-time baking (`LLP 1230` Wave 6A).
 use super::{BakeEval, BakeFrame};
-use exact_kernel::{NodeType, Op, StyleId, StyleProps, ViewId};
+use exact_kernel_style::style_tree::StyleOp as Op;
+use exact_kernel_style::{NodeType, StyleId, StyleProps};
 use exact_plan::{
     ArmsId, BindingKind, ComponentUsesId, NodesId, Plan, RegionKind, RegionsId, SlotsId, Value,
 };
 use exact_plan_kernel_helpers::bridge;
 use std::collections::HashMap;
 
-/// Tree builder that evaluates bindings and constructs `exact_kernel::Op` batches.
+type ViewId = u32;
+
+/// Tree builder that evaluates bindings and constructs `StyleOp` batches.
 pub(super) struct TreeBuilder<'a> {
     plan: &'a Plan,
     eval: &'a BakeEval,
@@ -301,7 +304,9 @@ impl<'a> TreeBuilder<'a> {
         let prev_tuple = bridge::set_tuple(tuple);
         let theme_table =
             (!self.plan.theme.is_empty()).then(|| bridge::theme_table_at(self.plan, tuple));
-        let _theme_scope = theme_table.as_ref().map(exact_kernel::style::theme::bind);
+        let _theme_scope = theme_table
+            .as_ref()
+            .map(exact_kernel_style::style::theme::bind);
 
         let mut style_patch = StyleProps::default();
         let mut has_style = false;
@@ -313,7 +318,7 @@ impl<'a> TreeBuilder<'a> {
                 Err(trap) => {
                     let target = match b.kind {
                         BindingKind::Prop => {
-                            exact_kernel::PropId::from_wire(b.id).map_or("prop", |p| p.name())
+                            exact_kernel_style::PropId::from_wire(b.id).map_or("prop", |p| p.name())
                         }
                         BindingKind::Style => {
                             StyleId::from_bit(u32::from(b.id)).map_or("style", |s| s.name())

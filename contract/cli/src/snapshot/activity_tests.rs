@@ -125,8 +125,8 @@ fn one_activity_plan_has_all_placements_and_no_refresh() {
 
 #[test]
 fn a_single_session_relayouts_slots_at_their_own_proposed_width() {
-    use crate::bake::{BakedSession, BootOptions};
-    use exact_kernel::{Offer, PropId};
+    use crate::bake::{layout::fit_content_height, BakedSession, BootOptions};
+    use exact_kernel_style::PropId;
     use exact_plan_analysis::viewport::Viewport;
     let src = source("text title").replace(
         "text snapshot_viewport.width.toString()",
@@ -145,49 +145,27 @@ fn a_single_session_relayouts_slots_at_their_own_proposed_width() {
     let root = session.roots()[0];
     for width in [22., 109., 165., 338.] {
         session.set_viewport(width, 200.).unwrap();
-        session
-            .kernel_mut()
-            .compute_layout(root, Offer::definite(width as f32, 200.))
-            .unwrap();
-        let key = session.kernel().find_by_test_id("region-width")[0];
+        session.compute_layout(root, width as f32, 200.).unwrap();
+        let id = session.tree().find_by_test_id("region-width")[0];
         assert_eq!(
-            session
-                .kernel()
-                .node_by_key(key)
-                .unwrap()
-                .props
-                .str(PropId::Text),
+            session.tree().node(id).unwrap().props.str(PropId::Text),
             Some(width.to_string().as_str())
         );
-        let children = session.kernel().node(root).unwrap().children();
+        let children = session.tree().node(root).unwrap().children();
         assert_eq!(children.len(), 8);
-        // Each placement root is an absolutely positioned box at the region's
-        // top left (LLP 1126.001 WP10): the Lock Screen and the expanded
-        // bottom (the first and the last) take the region through `right:
-        // 0`, the others CSS 2.1 §10.3.7's shrink-to-fit width.
         for (i, child) in children.into_iter().enumerate() {
             let fills = i == 0 || i == 7;
             session.set_viewport(width, 200.).unwrap();
-            session
-                .kernel_mut()
-                .compute_layout(root, Offer::definite(width as f32, 200.))
-                .unwrap();
-            let key = session.kernel().node(child).unwrap().key;
-            let fit = session.kernel_mut().fit_content_height(key).unwrap();
+            session.compute_layout(root, width as f32, 200.).unwrap();
+            let fit = fit_content_height(session.tree(), child, width as f32).unwrap();
             assert!(fit.is_finite() && fit > 0.);
             session.set_viewport(width, fit as f64).unwrap();
-            session
-                .kernel_mut()
-                .compute_layout(root, Offer::definite(width as f32, fit))
-                .unwrap();
-            let frame = session.kernel().laid_out_frame(key).unwrap().0;
+            session.compute_layout(root, width as f32, fit).unwrap();
+            let frame = session.frame(child);
             assert_eq!((frame.x, frame.y), (0., 0.), "at the region's top left");
             if fills {
                 assert_eq!(frame.width, width as f32);
             } else {
-                // A region narrower than the content's minimum (the number
-                // in the monospace measurer, 48 pt) cannot hold it: the
-                // shrink-to-fit width keeps the minimum (CSS 2.1 §10.3.7).
                 assert!(
                     frame.width > 0. && (frame.width <= width as f32 || width < 48.),
                     "placement {i} shrinks to its content at width {width}: {}",

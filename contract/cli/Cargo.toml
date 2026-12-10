@@ -34,8 +34,11 @@ contract-analyze = { path = "../analyze" }
 contract-lower = { path = "../lower" }
 contract-syntax = { path = "../syntax" }
 contract-types = { path = "../types" }
-exact-kernel = { path = "../../kernel" }
 exact-kernel-style = { path = "../../kernel/style" }
+exact-layout = { path = "../../layout/api" }
+exact-layout-block = { path = "../../layout/block" }
+exact-layout-flex = { path = "../../layout/flex" }
+exact-layout-grid = { path = "../../layout/grid" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-filesystem = { path = "../../filesystem" }
 # `contract forma`: the design's own check, eval and IR (LLP 1121 D2).
@@ -71,6 +74,7 @@ sha2 = "0.10"
 libc = "0.2"
 
 [dev-dependencies]
+exact-kernel = { path = "../../kernel" }
 # The account framing check counts the encoder's write-site work.
 exact-plan = { path = "../../plan", features = ["account-work"] }
 serde = { version = "1.0", features = ["derive"] }
