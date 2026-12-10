@@ -234,9 +234,9 @@ pub fn sites(
     // `-exact-secondary-label`, any case), as the compiler takes them.
     let role = |name: &str| {
         let name = name.trim();
-        exact_kernel::style::roles::role(name).or_else(|| {
+        exact_kernel_style::style::roles::role(name).or_else(|| {
             (!name.starts_with('-'))
-                .then(|| exact_kernel::style::roles::role(&format!("-exact-{name}")))
+                .then(|| exact_kernel_style::style::roles::role(&format!("-exact-{name}")))
                 .flatten()
         })
     };
@@ -354,12 +354,12 @@ pub fn sites(
             // A row of the token's kind reads it (LLP 1121 D3): a colour
             // only a row that takes one (`text-align: center` names none),
             // another kind the rows the kernel admits it in (a shadow its own).
-            let Some(row) = exact_kernel::StyleId::from_bit(b.id as u32).filter(|r| {
+            let Some(row) = exact_kernel_style::StyleId::from_bit(b.id as u32).filter(|r| {
                 kinds
                     .iter()
-                    .any(|kind| match exact_kernel::style::theme::Kind::of(*kind) {
-                        Some(exact_kernel::style::theme::Kind::Color) | None => colours(*r),
-                        Some(k) => exact_kernel::style::theme::admits(k, *r),
+                    .any(|kind| match exact_kernel_style::style::theme::Kind::of(*kind) {
+                        Some(exact_kernel_style::style::theme::Kind::Color) | None => colours(*r),
+                        Some(k) => exact_kernel_style::style::theme::admits(k, *r),
                     })
             }) else {
                 continue;
@@ -419,8 +419,8 @@ pub fn sites(
 
 /// Whether a row's value takes a colour: a colour, a paint, or a shadow,
 /// filter, gradient, mask or palette that holds one.
-fn colours(row: exact_kernel::StyleId) -> bool {
-    use exact_kernel::StyleCodec as C;
+fn colours(row: exact_kernel_style::StyleId) -> bool {
+    use exact_kernel_style::StyleCodec as C;
     matches!(
         row.codec(),
         C::ColorValue

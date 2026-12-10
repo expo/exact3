@@ -680,7 +680,7 @@ impl BodyFont {
     pub fn from_points(points: f32) -> Option<Self> {
         Self::at(points).ok().flatten()
     }
-    fn points(self) -> f32 {
+    pub fn points(self) -> f32 {
         range::points(self.0.units, self.0.precise)
     }
 }

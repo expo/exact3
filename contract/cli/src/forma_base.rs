@@ -4,7 +4,7 @@
 //! base name is its `override`.
 
 use super::*;
-use exact_kernel::style::scale::{self, ScaleSource, ScaleValue};
+use exact_kernel_style::style::scale::{self, ScaleSource, ScaleValue};
 use serde_json::{json, Value};
 
 /// The most names one `resolve` answers (`tokens`, *1.17*): the clone's
@@ -50,7 +50,7 @@ fn columns_of(text: &str) -> Option<Value> {
             // column-width cell here, as `Env::cell_spaces` then rounds on
             // the axis it spaces)
             let v = match *key {
-                "terminal" => match zero(n / exact_kernel::style::cells::COLUMN) {
+                "terminal" => match zero(n / exact_kernel_style::style::cells::COLUMN) {
                     0.0 => "0".to_string(),
                     c => format!("{c}cell"),
                 },
@@ -64,7 +64,7 @@ fn columns_of(text: &str) -> Option<Value> {
 
 /// The scale columns a shadow is answered in: every one but the terminal's, which draws no
 /// shadow.
-fn shadow_columns() -> impl Iterator<Item = (&'static str, exact_kernel::style::metrics::Column)> {
+fn shadow_columns() -> impl Iterator<Item = (&'static str, exact_kernel_style::style::metrics::Column)> {
     scale::COLUMNS
         .into_iter()
         .filter(|(key, _)| *key != "terminal")
@@ -74,7 +74,7 @@ fn shadow_columns() -> impl Iterator<Item = (&'static str, exact_kernel::style::
 /// kernel's own fold (`scale::fold_lengths`), each base name read from its
 /// table. (No zero it writes is negative: the kernel's `calc()` folds a
 /// zero to +0, and a px length's text, `0px`, carries no sign.)
-fn shadow_text(text: &str, column: exact_kernel::style::metrics::Column) -> Option<String> {
+fn shadow_text(text: &str, column: exact_kernel_style::style::metrics::Column) -> Option<String> {
     scale::fold_lengths(text, |b| scale::of(b, column).map(scale::css))
 }
 

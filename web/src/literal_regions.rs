@@ -1,7 +1,7 @@
 //! Admission for a literal document and its deferred route templates.
 use super::{codes_for, projection, selection, Files};
 use crate::{active, census::Census, expr, plan::Plan};
-use exact_kernel::{NodeType, PropId, StyleId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{
     ActivatePolicy, BindingKind, Code, EventKind, Opcode as Op, PaintPolicy, RegionKind,

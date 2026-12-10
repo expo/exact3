@@ -47,6 +47,8 @@ impl CoreLayoutDriver {
             viewport_space_before,
             safe_area: _,
             safe_area_before: _,
+            env: _,
+            env_before: _,
             covered: _,
             covered_before: _,
             math: _,

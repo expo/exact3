@@ -396,7 +396,7 @@ fn stack(parts: &[(bool, &str)], popovers: bool) -> String {
 pub(crate) fn popovers(authored: &Plan, fragment: bool) -> bool {
     fragment
         || (0..authored.nodes.len())
-            .any(|site| props::has_prop(authored, site, exact_kernel::PropId::Popover))
+            .any(|site| props::has_prop(authored, site, exact_kernel_style::PropId::Popover))
 }
 
 const TURN_MARKERS: [&str; 7] = [

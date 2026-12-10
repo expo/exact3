@@ -16,7 +16,7 @@ use super::expr::{function, opcode, Disposition};
 use exact_engine_api::{
     Answered, Engine, Measurement, Metrics, Question, Reply, StyledPlatform, Viewport,
 };
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, Opcode, Stdlib};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
@@ -102,7 +102,7 @@ fn interpolated_lengths_check_each_reachable_string_once() {
         let code = plan
             .bindings
             .iter()
-            .find(|b| b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::Width as u16)
+            .find(|b| b.kind == BindingKind::Style && b.id == exact_kernel_style::StyleId::Width as u16)
             .unwrap()
             .expr;
         let mut scope = super::expr::Scope::default();
@@ -174,7 +174,7 @@ component Lengths
     let code = plan
         .bindings
         .iter()
-        .find(|b| b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::Width as u16)
+        .find(|b| b.kind == BindingKind::Style && b.id == exact_kernel_style::StyleId::Width as u16)
         .unwrap()
         .expr;
     let mut scope = super::expr::Scope::default();
@@ -218,7 +218,7 @@ fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
         .bindings
         .iter()
         .find(|b| {
-            b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::BackgroundColor as u16
+            b.kind == BindingKind::Style && b.id == exact_kernel_style::StyleId::BackgroundColor as u16
         })
         .unwrap()
         .expr;
@@ -266,7 +266,7 @@ component App
     let code = plan
         .bindings
         .iter()
-        .find(|b| b.kind == BindingKind::Prop && b.id == exact_kernel::PropId::Id as u16)
+        .find(|b| b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::Id as u16)
         .unwrap()
         .expr;
     let scope = super::expr::Scope::default();
@@ -601,7 +601,7 @@ pub(crate) fn engine(source: &str, ids: &[String]) -> BTreeMap<String, String> {
                 font: 17.,
             },
             platform: Box::new(Mono),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();

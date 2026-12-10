@@ -268,3 +268,147 @@ component App
         "seeded horizontal scroll collapse must fail horizontal scroll check"
     );
 }
+
+#[test]
+fn viewport_fold_separating_vertical_crease_and_horizontal_tabletop_seam_1245() {
+    let src = r##"
+routes nav
+  inbox "/" split Inbox width=240 minWidth=600 empty=Empty
+    item "/item/:id: uint" Item
+  notfound NotFound
+
+shape Viewport
+  devicePosture: string
+  horizontalViewportSegments: number
+  verticalViewportSegments: number
+
+component App
+  resource vp = exactViewport() as shape Viewport
+  view
+    main width="100%" height="100%"
+      text `${vp.devicePosture}:${vp.horizontalViewportSegments}x${vp.verticalViewportSegments}` testId="vp-grid"
+      outlet
+
+component Inbox
+  view
+    column position="absolute" inset=0
+      text "Inbox"
+
+component Empty
+  view
+    column position="absolute" inset=0
+      text "Empty"
+
+component Item
+  props
+    id: number
+  view
+    column position="absolute" inset=0
+      text `${id}`
+
+component NotFound
+  props
+    url: string
+  view
+    text url
+"##;
+    let plan = contract::compile(src)
+        .expect("compile fold split app")
+        .encode();
+    let viewport = Viewport {
+        width: 800.0,
+        height: 824.0,
+        font: 16.0,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    let extract_tail = |delta: &[u8]| {
+        let magic = exact_android::entries_delta::ENTRIES_TAIL_MAGIC.to_le_bytes();
+        let pos = delta
+            .windows(4)
+            .rposition(|w| w == magic)
+            .expect("routed delta carries entries tail");
+        decode_entries_tail(&delta[pos..]).expect("valid entries tail")
+    };
+    let grid_text = |m: &Mirror| {
+        let id = m.by_test_id("vp-grid").expect("vp-grid node");
+        m.nodes[&id].text.clone()
+    };
+
+    let init_delta = session.take_delta().expect("initial delta").to_vec();
+    mirror.apply(&init_delta);
+    assert_eq!(grid_text(&mirror), "continuous:1x1");
+
+    // 1. Vertical separating crease with `hinge_w == 0`: builds a 2x1 ViewportFold, updates
+    //    `exactViewport()`, and splits columns cleanly at x=400 instead of falling back to 240dp.
+    session.set_viewport_fold(true, false, 400, 0, 0, 0);
+    let crease_delta = session
+        .take_delta()
+        .expect("vertical crease delta")
+        .to_vec();
+    mirror.apply(&crease_delta);
+    assert_eq!(grid_text(&mirror), "folded:2x1");
+    let crease_entries = extract_tail(&crease_delta);
+    let col0 = crease_entries
+        .iter()
+        .find(|e| e.selected && !e.is_placeholder())
+        .expect("col 0 inbox");
+    let col1 = crease_entries
+        .iter()
+        .find(|e| e.selected && e.is_placeholder())
+        .expect("col 1 placeholder");
+    assert_eq!((col0.col_x, col0.col_w), (0.0, 400.0));
+    assert_eq!((col1.col_x, col1.col_w), (400.0, 400.0));
+
+    // 2. Horizontal tabletop fold (`horizontal = true, hinge_y = 400, hinge_h = 24`) on a
+    //    520dp viewport (< minWidth=600): builds a 1x2 ViewportFold (`verticalViewportSegments == 2`,
+    //    `horizontalViewportSegments == 1`) and must NOT split vertical columns.
+    assert!(session.resize(
+        Viewport {
+            width: 520.0,
+            height: 824.0,
+            font: 16.0,
+        },
+        SafeAreaInsets::default(),
+        10,
+    ));
+    let _ = session.take_delta();
+    session.set_viewport_fold(true, true, 0, 0, 400, 24);
+    let tabletop_delta = session
+        .take_delta()
+        .expect("horizontal tabletop delta")
+        .to_vec();
+    mirror.apply(&tabletop_delta);
+    assert_eq!(grid_text(&mirror), "folded:1x2");
+    let tabletop_entries = extract_tail(&tabletop_delta);
+    assert!(
+        tabletop_entries.iter().all(|e| !e.is_placeholder()),
+        "horizontal tabletop fold must not open vertical split columns below minWidth"
+    );
+    assert!(
+        tabletop_entries.iter().all(|e| e.col_w == 0.0),
+        "single-column tabletop entries must not carry multi-column split rects"
+    );
+
+    // W1 negative control: dropping `horizontal` (sending `(true, 0, 0)` through the legacy
+    // vertical-only `set_fold_geometry`) erroneously opens a 2x1 vertical split below minWidth.
+    session.set_fold_geometry(true, 0, 0);
+    let seeded_delta = session
+        .take_delta()
+        .expect("seeded vertical fallback delta")
+        .to_vec();
+    mirror.apply(&seeded_delta);
+    assert_eq!(grid_text(&mirror), "folded:2x1");
+    let seeded_entries = extract_tail(&seeded_delta);
+    assert!(
+        seeded_entries.iter().any(|e| e.is_placeholder()),
+        "legacy vertical-only fold opens split columns, proving horizontal seam is needed"
+    );
+
+    // Returning to flat continuous restores 1x1 continuous posture.
+    session.set_viewport_fold(false, false, 0, 0, 0, 0);
+    let flat_delta = session.take_delta().expect("flat delta").to_vec();
+    mirror.apply(&flat_delta);
+    assert_eq!(grid_text(&mirror), "continuous:1x1");
+}

@@ -1,7 +1,7 @@
 //! Embedded game world surfaces (`"worlds"`, `exactSurface`, `postMessage`) on `web/` (LLP 1241 D2).
 //! Emits zero bytes on pages whose manifest declares no `"worlds"` surfaces.
 use crate::{plan::Plan, resource::quote};
-use exact_kernel::NodeType;
+use exact_kernel_style::NodeType;
 use exact_plan::{NodesRow, ResourcesRow, TypeKind, TypesId};
 use serde_json::Value;
 use std::collections::BTreeSet;

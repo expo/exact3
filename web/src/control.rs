@@ -16,7 +16,7 @@ use crate::projection::{
     nodes::{bound_value, managed_text, needs_control, reads_control, textarea},
     props,
 };
-use exact_kernel::{NodeType, PropId};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Input, Press, Submit};
 use std::{collections::BTreeSet, path::Path};
 

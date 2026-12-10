@@ -22,6 +22,7 @@ pub trait Book: Any {
     fn resources(&self) -> usize;
     fn sampled_rows(&self) -> &[usize];
     fn replace_viewport(&mut self, points: [f32; 2]) -> Option<[f32; 2]>;
+    fn replace_viewport_sample(&mut self, sample: viewport::Sample) -> Option<viewport::Sample>;
     fn surface_rows(&self) -> &[usize];
     fn replace_terminal_surface(
         &mut self,
@@ -210,7 +211,11 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
     }
     fn replace_viewport(&mut self, points: [f32; 2]) -> Option<[f32; 2]> {
         let view = self.viewport.as_mut()?;
-        (view.points != points).then(|| core::mem::replace(&mut view.points, points))
+        (view.sample.points != points).then(|| core::mem::replace(&mut view.sample.points, points))
+    }
+    fn replace_viewport_sample(&mut self, sample: viewport::Sample) -> Option<viewport::Sample> {
+        let view = self.viewport.as_mut()?;
+        (view.sample != sample).then(|| core::mem::replace(&mut view.sample, sample))
     }
     fn surface_rows(&self) -> &[usize] {
         self.terminal_surface
@@ -322,7 +327,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
             .viewport
             .as_ref()
             .filter(|v| v.rows.binary_search(&index).is_ok())
-            .and_then(|v| (v.project)(plan, self.resources[index].ty, v.points))
+            .and_then(|v| (v.project)(plan, self.resources[index].ty, &v.sample))
             .or_else(|| {
                 self.terminal_surface
                     .as_ref()

@@ -57,15 +57,16 @@ pub struct ColumnRect {
 }
 
 /// Continuous viewport geometry governing responsive modal and adaptive split projection
-/// (`LLP 1212.000` D2, `LLP 1212.003` D1).
+/// (`LLP 1212.000` D2, `LLP 1212.003` D1, `LLP 1245.000` S1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewportGeometry {
     /// Logical viewport width in px/pt.
     pub width_px: u32,
-    /// True on dual-screen foldables (`horizontal-viewport-segments: 2`).
+    /// True on dual-screen vertical-split foldables (`horizontal-viewport-segments: 2`).
     pub dual_screen: bool,
     /// Optional physical vertical hinge rectangle in window coordinates (`None` when single-screen
-    /// or normalized away from degenerate bounds).
+    /// or normalized away from degenerate bounds). Note: `width_px == 0` with `x_px > 0`
+    /// represents a zero-width separating crease (`LLP 1245.000` S1).
     pub hinge: Option<HingeRect>,
 }
 
@@ -94,6 +95,35 @@ impl ViewportGeometry {
     pub const fn with_hinge(width_px: u32, dual_screen: bool, hinge_x: u32, hinge_w: u32) -> Self {
         let hinge = if dual_screen
             && hinge_w > 0
+            && hinge_x > 0
+            && hinge_x.saturating_add(hinge_w) < width_px
+        {
+            Some(HingeRect {
+                x_px: hinge_x,
+                width_px: hinge_w,
+            })
+        } else {
+            None
+        };
+        Self {
+            width_px,
+            dual_screen,
+            hinge,
+        }
+    }
+
+    /// Construct viewport geometry from canonical vertical segment/crease bounds (`LLP 1245.000` S1).
+    /// Supports both finite-width hinges (`hinge_w > 0`) and zero-width separating creases
+    /// (`separating == true && hinge_w == 0 && 0 < hinge_x < width_px`).
+    pub const fn with_separating_hinge(
+        width_px: u32,
+        dual_screen: bool,
+        separating: bool,
+        hinge_x: u32,
+        hinge_w: u32,
+    ) -> Self {
+        let hinge = if dual_screen
+            && (hinge_w > 0 || separating)
             && hinge_x > 0
             && hinge_x.saturating_add(hinge_w) < width_px
         {
@@ -169,11 +199,11 @@ pub fn compute_column_rects(
             visible: true,
         }];
     }
-    // Intersect physical hinge into outlet-local coordinates.
+    // Intersect physical hinge (or zero-width separating crease) into outlet-local coordinates.
     let local_hinge = geom.hinge.and_then(|h| {
         let outlet_end = outlet_x.saturating_add(outlet_width);
         let hinge_end = h.x_px.saturating_add(h.width_px);
-        if h.width_px > 0 && h.x_px > outlet_x && hinge_end < outlet_end {
+        if h.x_px > outlet_x && hinge_end < outlet_end {
             let left_w = h.x_px - outlet_x;
             let right_x = hinge_end - outlet_x;
             let right_w = outlet_width - right_x;
@@ -1127,6 +1157,58 @@ mod tests {
                     column: 1,
                     x_px: 372,
                     width_px: 428,
+                    visible: true
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn zero_width_separating_crease_splits_without_overlap_while_non_separating_falls_back() {
+        // Zero-width separating crease at x=450 on 900px viewport splits into [0,450) and [450,900).
+        let crease = ViewportGeometry::with_separating_hinge(900, true, true, 450, 0);
+        assert_eq!(
+            crease.hinge,
+            Some(HingeRect {
+                x_px: 450,
+                width_px: 0
+            })
+        );
+        let ltr = compute_column_rects(0, 900, &[Some(240), None], crease, false);
+        assert_eq!(
+            ltr,
+            alloc::vec![
+                ColumnRect {
+                    column: 0,
+                    x_px: 0,
+                    width_px: 450,
+                    visible: true
+                },
+                ColumnRect {
+                    column: 1,
+                    x_px: 450,
+                    width_px: 450,
+                    visible: true
+                },
+            ]
+        );
+        // Non-separating zero-width hinge normalizes to hinge=None (authored 240px split).
+        let flat_crease = ViewportGeometry::with_separating_hinge(900, true, false, 450, 0);
+        assert_eq!(flat_crease.hinge, None);
+        let fallback = compute_column_rects(0, 900, &[Some(240), None], flat_crease, false);
+        assert_eq!(
+            fallback,
+            alloc::vec![
+                ColumnRect {
+                    column: 0,
+                    x_px: 0,
+                    width_px: 240,
+                    visible: true
+                },
+                ColumnRect {
+                    column: 1,
+                    x_px: 240,
+                    width_px: 660,
                     visible: true
                 },
             ]

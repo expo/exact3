@@ -14,7 +14,7 @@ pub(crate) mod styles;
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
     use crate::projection::styles::{disposition, Disposition, Printer};
     binding.kind == exact_plan::BindingKind::Style
-        && exact_kernel::StyleId::from_bit(binding.id.into())
+        && exact_kernel_style::StyleId::from_bit(binding.id.into())
             .is_some_and(|id| disposition(id) == Disposition::Print(Printer::Length))
 }
 
@@ -146,7 +146,7 @@ pub(crate) fn containing_node(
 }
 
 pub(crate) fn reachable_length(plan: &Plan) -> bool {
-    use exact_kernel::NodeType;
+    use exact_kernel_style::NodeType;
     plan.nodes.iter().any(|node| {
         node.bindings
             .iter()
@@ -330,10 +330,10 @@ fn skipped_runtime_binding(plan: &Plan, binding: &exact_plan::BindingsRow) -> bo
     crate::projection::props::hatch(binding)
         || (binding.kind == exact_plan::BindingKind::Style
             && matches!(
-                exact_kernel::StyleId::from_bit(u32::from(binding.id)),
+                exact_kernel_style::StyleId::from_bit(u32::from(binding.id)),
                 Some(
-                    exact_kernel::StyleId::ContentVisibility
-                        | exact_kernel::StyleId::ContainIntrinsicHeight
+                    exact_kernel_style::StyleId::ContentVisibility
+                        | exact_kernel_style::StyleId::ContainIntrinsicHeight
                 )
             )
             && !is_dynamic(plan, binding.expr))
@@ -590,7 +590,7 @@ fn codes_where(
         navigation |= node.bindings.iter().any(|b| {
             let b = plan.binding(b);
             b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel::PropId::NavigationKey as u16
+                && b.id == exact_kernel_style::PropId::NavigationKey as u16
         });
         let (child, nav) = codes_where(plan, Some(NodesId(id as u32)), arm, selected, visited_defs);
         all.extend(child);
@@ -679,7 +679,7 @@ pub(crate) fn row_plan(
             || node.bindings.iter().any(|b| {
                 let b = plan.binding(b);
                 b.kind == exact_plan::BindingKind::Prop
-                    && b.id == exact_kernel::PropId::NavigationKey as u16
+                    && b.id == exact_kernel_style::PropId::NavigationKey as u16
             }))
     {
         let visibility = (!navigation)

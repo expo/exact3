@@ -1,5 +1,104 @@
 use super::*;
-use exact_engine_api::{InsetViewport, SafeAreaInsets};
+use exact_engine_api::{EnvViewport, InsetViewport, SafeAreaInsets, ViewportSample};
+
+fn to_core_segment(s: exact_engine_api::SegmentRect) -> exact_core::layout_seam::SegmentRect {
+    exact_core::layout_seam::SegmentRect {
+        x: s.x,
+        y: s.y,
+        width: s.width,
+        height: s.height,
+    }
+}
+
+fn to_core_fold(f: exact_engine_api::ViewportFold) -> exact_core::layout_seam::ViewportFold {
+    exact_core::layout_seam::ViewportFold {
+        posture: f.posture,
+        cols: f.cols,
+        rows: f.rows,
+        separating: f.separating,
+        hinge_x: f.hinge_x,
+        hinge_w: f.hinge_w,
+        hinge_y: f.hinge_y,
+        hinge_h: f.hinge_h,
+        segment_count: f.segment_count,
+        segments: [
+            to_core_segment(f.segments[0]),
+            to_core_segment(f.segments[1]),
+            to_core_segment(f.segments[2]),
+            to_core_segment(f.segments[3]),
+        ],
+    }
+}
+
+fn to_core_regions(r: exact_engine_api::LayoutRegions) -> exact_core::layout_seam::LayoutRegions {
+    exact_core::layout_seam::LayoutRegions {
+        present: r.present,
+        edges: r.edges,
+    }
+}
+
+pub(super) fn to_core_env(sample: &ViewportSample) -> exact_core::layout_seam::LayoutEnv {
+    exact_core::layout_seam::LayoutEnv {
+        safe_area: [
+            sample.safe_area.top,
+            sample.safe_area.right,
+            sample.safe_area.bottom,
+            sample.safe_area.left,
+        ],
+        viewport: [sample.width, sample.height],
+        regions: to_core_regions(sample.regions),
+        fold: to_core_fold(sample.fold),
+        keyboard_height: sample.keyboard_height,
+    }
+}
+
+pub(super) fn from_core_fold(
+    f: exact_core::layout_seam::ViewportFold,
+) -> exact_engine_api::ViewportFold {
+    let seg = |s: exact_core::layout_seam::SegmentRect| exact_engine_api::SegmentRect {
+        x: s.x,
+        y: s.y,
+        width: s.width,
+        height: s.height,
+    };
+    exact_engine_api::ViewportFold {
+        posture: f.posture,
+        cols: f.cols,
+        rows: f.rows,
+        separating: f.separating,
+        hinge_x: f.hinge_x,
+        hinge_w: f.hinge_w,
+        hinge_y: f.hinge_y,
+        hinge_h: f.hinge_h,
+        segment_count: f.segment_count,
+        segments: [
+            seg(f.segments[0]),
+            seg(f.segments[1]),
+            seg(f.segments[2]),
+            seg(f.segments[3]),
+        ],
+    }
+}
+
+pub(super) fn from_core_env(env: &exact_core::layout_seam::LayoutEnv, font: f32) -> ViewportSample {
+    ViewportSample {
+        width: env.viewport[0],
+        height: env.viewport[1],
+        font,
+        safe_area: SafeAreaInsets {
+            top: env.safe_area[0],
+            right: env.safe_area[1],
+            bottom: env.safe_area[2],
+            left: env.safe_area[3],
+        },
+        regions: exact_engine_api::LayoutRegions {
+            present: env.regions.present,
+            edges: env.regions.edges,
+        },
+        keyboard_height: env.keyboard_height,
+        fold: from_core_fold(env.fold),
+    }
+}
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -118,6 +217,12 @@ where
                 session.resize_sample_using(&self.view.sites.roots, next, body, points, |turn| {
                     turn.set_safe_area(values)
                 })
+            } else if viewport_changed && linked && self.window.env.is_some() {
+                let mut core_env = self.window.layout_env();
+                core_env.viewport = points;
+                session.resize_sample_using(&self.view.sites.roots, next, body, points, |turn| {
+                    turn.set_layout_env(core_env)
+                })
             } else if viewport_changed {
                 session.resize_sample(&self.view.sites.roots, next, body, points)
             } else {
@@ -164,6 +269,18 @@ where
         if let Some(values) = insets {
             self.window.insets = values;
         }
+        if let Some(boxed) = self.window.env.as_deref_mut() {
+            boxed.env.viewport = points;
+            boxed.font = viewport.font;
+            if let Some(values) = insets {
+                boxed.env.safe_area = [
+                    values[0] as f32 / 64.0,
+                    values[1] as f32 / 64.0,
+                    values[2] as f32 / 64.0,
+                    values[3] as f32 / 64.0,
+                ];
+            }
+        }
         #[cfg(not(exact_core_no_std))]
         let arrival = recorded.or_else(|| live_now.and_then(|t| Arrival::try_from(t).ok()));
         #[cfg(exact_core_no_std)]
@@ -176,6 +293,157 @@ where
         } else {
             (Verdict::Idle, None)
         }
+    }
+
+    /// Atomically apply a complete [`ViewportSample`] (size, font, safe area, regions,
+    /// keyboard height, and canonical [`exact_engine_api::ViewportFold`]) in one staged turn,
+    /// rolling back all copies (`LayoutEnv`, `exactViewport()`, and split geometry) on refusal
+    /// (`LLP 1245.000` S1).
+    pub fn resize_with_sample(&mut self, sample_in: ViewportSample) -> Verdict {
+        self.log.resize_refused = None;
+        if sample_in.validate().is_err() {
+            return Verdict::AppRefused;
+        }
+        let viewport = sample_in.viewport();
+        let (next, body) = match sample(viewport) {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return Verdict::AppRefused,
+            Err(key) => {
+                self.log.resize_refused = Some(key);
+                return Verdict::AppRefused;
+            }
+        };
+        let core_env = to_core_env(&sample_in);
+        let Some(next_insets) = core_env.safe_area_units() else {
+            return Verdict::AppRefused;
+        };
+        let prev_env = self.window.layout_env();
+        let points = [sample_in.width, sample_in.height];
+        let viewport_changed = next != self.window.viewport
+            || body != self.window.body
+            || self.window.points.is_some_and(|old| points != old);
+        let env_changed = core_env != prev_env || next_insets != self.window.insets;
+        let next_split_geom = routing::viewport_geometry_from_fold(next, &core_env.fold);
+        let prev_split_geom = self.window.split_geometry();
+        let split_changed = ROUTES
+            && (next_split_geom != prev_split_geom
+                || routing::width_class(next) != routing::width_class(self.window.viewport)
+                || routing::split_thresholds_crossed(&self.plan, self.window.viewport, next));
+        if !viewport_changed && !env_changed && !split_changed {
+            return Verdict::Idle;
+        }
+        self.drain();
+        let linked_env = self
+            .links
+            .styles
+            .is_some_and(|style| style.insets.is_some());
+        let mut published = false;
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let prev_dev_viewport = self.inspect.dev.as_ref().map(|d| d.viewport);
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        if let Some(dev) = &mut self.inspect.dev {
+            dev.viewport = viewport;
+        }
+        #[cfg(not(exact_core_no_std))]
+        let live_now = self.read_live_now();
+        if let Some(session) = &mut self.session {
+            #[cfg(not(exact_core_no_std))]
+            if let Some(now) = live_now {
+                let by = (now - session.now()).max(0.);
+                if by > 0. {
+                    let _ = session.advance(by);
+                }
+                session.set_change_key(Some(now));
+            }
+            let epoch = session.reader().epoch();
+            let vp_sample = exact_core_plan::viewport_data::Sample::from_env(&core_env);
+            let resized = session.resize_env_sample(
+                &self.view.sites.roots,
+                next,
+                body,
+                vp_sample,
+                linked_env.then_some(core_env),
+                ROUTES.then_some(next_split_geom),
+            );
+            #[cfg(not(exact_core_no_std))]
+            session.set_change_key(None);
+            if let Err(error) = resized {
+                #[cfg(all(
+                    feature = "development",
+                    not(exact_core_no_std),
+                    not(exact_core_product)
+                ))]
+                if let (Some(dev), Some(prev)) = (&mut self.inspect.dev, prev_dev_viewport) {
+                    dev.viewport = prev;
+                }
+                let exact_core_plan::ActionError::Core(e) = error else {
+                    return Verdict::AppRefused;
+                };
+                if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e
+                {
+                    self.log.resize_refused = Some(key);
+                }
+                return Verdict::CommitRefused;
+            }
+            published = epoch != session.reader().epoch();
+            if split_changed {
+                routing::reproject::<DATA, ROUTES, SELECT>(
+                    &self.plan,
+                    session,
+                    next_split_geom,
+                    &mut self.url,
+                    &mut self.view.entries,
+                    &self.view.covered,
+                );
+            }
+            if viewport_changed || published || split_changed {
+                if DATA && self.window.points.is_some() {
+                    self.work_events();
+                    #[cfg(not(exact_core_no_std))]
+                    self.retire_clock_arm();
+                }
+                self.view.status.changed(split_changed);
+            }
+        }
+        self.window.points = self.window.points.map(|_| points);
+        self.window.viewport = next;
+        self.window.body = body;
+        self.window.insets = next_insets;
+        let default_fold = exact_core::layout_seam::ViewportFold::continuous();
+        if core_env.regions.present
+            || core_env.fold != default_fold
+            || core_env.keyboard_height != 0.0
+            || self.window.env.is_some()
+        {
+            self.window.env = Some(Box::new(state::BoxedEnv {
+                env: core_env,
+                font: sample_in.font,
+            }));
+        }
+        if viewport_changed || published || split_changed || self.session.is_none() {
+            Verdict::Accepted
+        } else {
+            Verdict::Idle
+        }
+    }
+
+    /// Return the current committed [`ViewportSample`] held by this engine (`LLP 1245.000` S1).
+    pub fn viewport_sample(&self) -> ViewportSample {
+        let env = self.window.layout_env();
+        from_core_env(&env, self.window.font_points())
+    }
+
+    /// Return the current committed canonical [`exact_engine_api::ViewportFold`].
+    pub fn viewport_fold(&self) -> exact_engine_api::ViewportFold {
+        from_core_fold(self.window.fold())
     }
 
     /// Whether the plan declares `viewport-fit="cover"`.
@@ -207,12 +475,30 @@ where
     }
 }
 
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> EnvViewport
+    for CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    fn resize_with_sample(&mut self, sample: ViewportSample) -> Verdict {
+        CoreEngine::resize_with_sample(self, sample)
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> InsetViewport
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
     Self: DataPath,
 {
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict {
+        if self.window.env.is_some() {
+            let mut next = self.viewport_sample();
+            next.width = viewport.width;
+            next.height = viewport.height;
+            next.font = viewport.font;
+            next.safe_area = insets;
+            return self.resize_with_sample(next);
+        }
         self.log.resize_refused = None;
         let mut values = [0; 4];
         for (out, points) in

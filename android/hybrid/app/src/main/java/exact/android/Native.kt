@@ -164,7 +164,15 @@ object Native {
     @JvmStatic external fun restoreNav(handle: Long, bytes: ByteArray): Boolean
     @JvmStatic external fun syncAuthFence(handle: Long): Boolean
     @JvmStatic external fun takeWindowIntents(handle: Long): Array<String>?
-    @JvmStatic external fun setFoldGeometry(handle: Long, dualScreen: Boolean, hingeXDp: Int, hingeWDp: Int)
+    @JvmStatic external fun setFoldGeometry(
+        handle: Long,
+        dualScreen: Boolean,
+        horizontal: Boolean,
+        hingeXDp: Int,
+        hingeWDp: Int,
+        hingeYDp: Int,
+        hingeHDp: Int,
+    )
 }
 
 /**

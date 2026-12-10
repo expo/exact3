@@ -592,7 +592,7 @@ pub(crate) fn shared_hrefs(plan: &Plan) -> BTreeSet<exact_plan::NodesId> {
     use crate::projection::props;
     plan.view_nodes()
         .filter_map(|(site, _)| {
-            let href = props::binding(plan, site, exact_kernel::PropId::Href)?;
+            let href = props::binding(plan, site, exact_kernel_style::PropId::Href)?;
             let site = NodesId(site as u32);
             shared_href(
                 plan,

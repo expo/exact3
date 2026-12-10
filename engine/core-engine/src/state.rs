@@ -6,11 +6,18 @@
 
 use super::*;
 
+/// Boxed layout environment and fold state owned by `WindowState` (`LLP 1245.000` S1).
+/// Allocated lazily on non-default regions/fold/keyboard so `apps/hello` pays `+0 B`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct BoxedEnv {
+    pub(super) env: exact_core::layout_seam::LayoutEnv,
+    pub(super) font: f32,
+}
+
 /// Viewport constraints, split geometry, window identity, and outbound window/surface queues.
 pub(super) struct WindowState {
     pub(super) viewport: Constraints,
-    pub(super) dual_screen: bool,
-    pub(super) hinge: Option<exact_route::HingeRect>,
+    pub(super) env: Option<Box<BoxedEnv>>,
     pub(super) rooted: bool,
     pub(super) webpage_origin: Option<String>,
     pub(super) intents: Vec<WindowIntent>,
@@ -31,8 +38,7 @@ impl WindowState {
     pub(super) fn new(viewport: Constraints, body: BodyFont, points: Option<[f32; 2]>) -> Self {
         Self {
             viewport,
-            dual_screen: false,
-            hinge: None,
+            env: None,
             rooted: false,
             webpage_origin: None,
             intents: Vec::new(),
@@ -53,8 +59,7 @@ impl WindowState {
     pub(super) fn sibling(&self) -> Self {
         Self {
             viewport: self.viewport,
-            dual_screen: self.dual_screen,
-            hinge: self.hinge,
+            env: self.env.as_deref().copied().map(Box::new),
             rooted: self.rooted,
             webpage_origin: self.webpage_origin.clone(),
             intents: Vec::new(),
@@ -68,12 +73,47 @@ impl WindowState {
         }
     }
 
+    pub(super) fn layout_env(&self) -> exact_core::layout_seam::LayoutEnv {
+        if let Some(boxed) = self.env.as_deref() {
+            boxed.env
+        } else {
+            let vp = self.points.unwrap_or([
+                self.viewport.width as f32 / 64.0,
+                self.viewport.height as f32 / 64.0,
+            ]);
+            exact_core::layout_seam::LayoutEnv {
+                safe_area: [
+                    self.insets[0] as f32 / 64.0,
+                    self.insets[1] as f32 / 64.0,
+                    self.insets[2] as f32 / 64.0,
+                    self.insets[3] as f32 / 64.0,
+                ],
+                viewport: vp,
+                ..exact_core::layout_seam::LayoutEnv::default()
+            }
+        }
+    }
+
+    pub(super) fn font_points(&self) -> f32 {
+        self.env
+            .as_deref()
+            .map_or_else(|| self.body.points(), |b| b.font)
+    }
+
+    pub(super) fn fold(&self) -> exact_core::layout_seam::ViewportFold {
+        self.env
+            .as_deref()
+            .map_or_else(exact_core::layout_seam::ViewportFold::continuous, |b| {
+                b.env.fold
+            })
+    }
+
     pub(super) fn split_geometry(&self) -> exact_route::ViewportGeometry {
-        routing::viewport_geometry(self.viewport, self.dual_screen, self.hinge)
+        routing::viewport_geometry_from_fold(self.viewport, &self.fold())
     }
 
     pub(super) fn split_geometry_at(&self, viewport: Constraints) -> exact_route::ViewportGeometry {
-        routing::viewport_geometry(viewport, self.dual_screen, self.hinge)
+        routing::viewport_geometry_from_fold(viewport, &self.fold())
     }
 }
 
@@ -144,6 +184,7 @@ impl HostConfig {
         inputs.body = window.body;
         inputs.viewport_points = window.points;
         inputs.insets = window.insets;
+        inputs.layout_env = window.env.as_deref().map(|b| b.env);
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
             hook.apply(&mut inputs);

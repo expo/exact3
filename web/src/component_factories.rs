@@ -17,7 +17,7 @@ use crate::{
     plan::Plan,
     projection::styles::{css_name, disposition, Disposition, Printer},
 };
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::{BindingsRow, Code, ComponentDefsId, ComponentUsesId, Opcode, TypeKind};
 
 /// Runtime helper formatting a dynamic numeric style binding inside a compiled-once component.

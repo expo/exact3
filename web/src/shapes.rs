@@ -1,6 +1,6 @@
 //! Explicit sibling sites share their three node functions (LLP 1172.011 §1a).
 use crate::{census::Census, plan::Plan};
-use exact_kernel::{NodeType, PropId, StyleId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, EventKind, NodesId, Opcode, Stdlib};
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeMap};

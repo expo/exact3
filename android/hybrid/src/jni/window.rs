@@ -6,15 +6,13 @@
 
 use super::raw::{new_byte_array, read_byte_array, throw_refusal};
 use super::{
-    call_void_method_a, delete_global_ref, delete_local_ref, env_fn, get_method_id,
+    call_void_method_a, current_env, delete_global_ref, delete_local_ref, env_fn, get_method_id,
     get_object_class, new_global_ref, new_string_array, read_jstring, try_read_jstring, vm_fn,
     JBoolean, JByteArray, JClass, JFloat, JInt, JLong, JMethodId, JNIEnv, JObject, JObjectArray,
-    JString, JavaVM, JniMeasure, FN_GET_JAVA_VM, JNI_OK, JNI_VERSION_1_6, VM_ATTACH_CURRENT_THREAD,
-    VM_GET_ENV,
+    JString, JavaVM, JniMeasure, FN_GET_JAVA_VM, JNI_OK, JNI_VERSION_1_6, VM_GET_ENV,
 };
 use crate::Session;
 use exact_engine_api::{SafeAreaInsets, Viewport};
-use std::ffi::c_void;
 use std::ptr;
 
 struct JniWakeBox {
@@ -56,17 +54,9 @@ impl JniWakeBox {
 
     fn wake(&self) {
         unsafe {
-            let mut env: JNIEnv = ptr::null();
-            let get_env: extern "C" fn(JavaVM, *mut JNIEnv, JInt) -> JInt =
-                std::mem::transmute(vm_fn(self.vm, VM_GET_ENV));
-            if get_env(self.vm, &mut env, JNI_VERSION_1_6) != JNI_OK || env.is_null() {
-                let attach: extern "C" fn(JavaVM, *mut JNIEnv, *mut c_void) -> JInt =
-                    std::mem::transmute(vm_fn(self.vm, VM_ATTACH_CURRENT_THREAD));
-                if attach(self.vm, &mut env, ptr::null_mut()) != JNI_OK || env.is_null() {
-                    return;
-                }
+            if let Some(env) = current_env(self.vm) {
+                call_void_method_a(env, self.global_ref, self.method, ptr::null());
             }
-            call_void_method_a(env, self.global_ref, self.method, ptr::null());
         }
     }
 }
@@ -338,21 +328,28 @@ pub unsafe extern "C" fn Java_exact_android_Native_takeWindowIntents(
 }
 
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn Java_exact_android_Native_setFoldGeometry(
     _env: JNIEnv,
     _class: JClass,
     handle: JLong,
     dual_screen: JBoolean,
+    horizontal: JBoolean,
     hinge_x_dp: JInt,
     hinge_w_dp: JInt,
+    hinge_y_dp: JInt,
+    hinge_h_dp: JInt,
 ) {
     if handle == 0 {
         return;
     }
     let session = &mut *(handle as *mut Session);
-    session.set_fold_geometry(
+    session.set_viewport_fold(
         dual_screen != 0,
+        horizontal != 0,
         hinge_x_dp.max(0) as u32,
         hinge_w_dp.max(0) as u32,
+        hinge_y_dp.max(0) as u32,
+        hinge_h_dp.max(0) as u32,
     );
 }

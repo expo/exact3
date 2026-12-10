@@ -394,7 +394,7 @@ fn styled(
     seen: &mut Vec<(String, String)>,
 ) -> (bool, bool) {
     use contract_lower::tags::AttrTarget;
-    use exact_kernel::generated::StyleCodec;
+    use exact_kernel_style::generated::StyleCodec;
     let key = (c.name.clone(), prop.to_string());
     if seen.contains(&key) {
         return (false, false);
@@ -466,7 +466,7 @@ fn yields(e: &Expr, prop: &str) -> bool {
 /// A role to show for such a prop: its own name if that names one, else
 /// the schema's first.
 pub(super) fn role(prop: &str) -> &'static str {
-    exact_kernel::generated::symbol_role(prop).unwrap_or(exact_kernel::generated::SYMBOL_ROLES[0])
+    exact_kernel_style::generated::symbol_role(prop).unwrap_or(exact_kernel_style::generated::SYMBOL_ROLES[0])
 }
 
 /// Every node of `nodes`, at any depth, with the names a `for` or a

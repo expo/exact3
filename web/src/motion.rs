@@ -1,7 +1,7 @@
 //! Pay-for-use composable gesture, `motion.wasm`, and drag-to-reorder admission (`LLP 1241` D4, `LLP 1215.001`–`1215.004`).
 //! Emits zero bytes and zero files on plans that declare no gestures, gesture events, or reorder props.
 use crate::plan::Plan;
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, EventKind};
 use std::collections::BTreeMap;
 
@@ -120,7 +120,7 @@ pub(crate) fn dynamic_style(
     census: &mut crate::census::Census,
     site: &str,
 ) -> Result<Option<String>, String> {
-    use exact_kernel::StyleId;
+    use exact_kernel_style::StyleId;
     let (prop, unit) = match StyleId::from_bit(b.id.into()) {
         Some(StyleId::Translate) => ("translate", ""),
         Some(StyleId::TranslatePercent | StyleId::TranslateZ | StyleId::RotateAxis) => {

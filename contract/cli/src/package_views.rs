@@ -44,7 +44,7 @@ pub(crate) fn placed(plan: &exact_plan::Plan) -> BTreeSet<String> {
         .filter_map(|id| {
             let binding = plan.binding(id);
             if binding.kind != BindingKind::Prop
-                || binding.id != exact_kernel::PropId::NativeViewModuleName as u16
+                || binding.id != exact_kernel_style::PropId::NativeViewModuleName as u16
             {
                 return None;
             }

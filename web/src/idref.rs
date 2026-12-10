@@ -1,7 +1,7 @@
 //! IDs and native references are proved from the expanded plan.
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{Code, NodesId, RegionKind};
 use std::collections::BTreeMap;
 

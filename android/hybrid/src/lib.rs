@@ -293,9 +293,15 @@ impl Session {
                 .open("/")
                 .map_err(|error| format!("open /: {error:?}"))?,
         };
+        let mut out = Self::from_engine(engine);
+        out.pump_loader(0);
+        Ok(out)
+    }
+
+    pub(crate) fn from_engine(#[allow(unused_mut)] mut engine: core_engine::CoreEngine) -> Self {
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
-        let mut out = Self {
+        Self {
             engine,
             #[cfg(exact_native)]
             shown_identity,
@@ -324,9 +330,7 @@ impl Session {
             seed_ignore_dark: false,
             #[cfg(test)]
             seed_force_full_delta: false,
-        };
-        out.pump_loader(0);
-        Ok(out)
+        }
     }
 
     pub fn last_error(&self) -> &str {

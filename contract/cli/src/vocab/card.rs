@@ -231,7 +231,7 @@ pub fn card() -> String {
             .join(" ")
     );
     // A filled state is named once, by its outline's role, which keeps the card under its size.
-    let roles = exact_kernel::generated::SYMBOL_ROLES;
+    let roles = exact_kernel_style::generated::SYMBOL_ROLES;
     let (filled, outlines): (Vec<&str>, Vec<&str>) =
         roles.iter().partition(|role| role.ends_with("-fill"));
     out += &format!(

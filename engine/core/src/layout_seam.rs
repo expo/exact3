@@ -1,8 +1,10 @@
 //! Style cascade, DOM links and delegated layout seam in slot pages.
 //! `exact-core` owns no layout solver: geometry is delegated through [`LayoutDriver`].
 pub mod driver;
+pub mod env;
+pub use env::{LayoutEnv, LayoutRegions, SegmentRect, ViewportFold};
 mod insets;
-pub use insets::enable as enable_insets;
+pub use insets::{enable as enable_insets, enable_with_env as enable_layout_env};
 pub mod eligibility;
 mod points;
 use points::{points, GridLines};

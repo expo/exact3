@@ -5,7 +5,7 @@
 //! without requiring the Android NDK or `EXACT_CORE_LINKS`.
 
 use crate::{AndroidMeasure, Session};
-use exact_engine_api::{Engine, SafeAreaInsets, Viewport, WindowIntent};
+use exact_engine_api::{Engine, SafeAreaInsets, SegmentRect, Viewport, ViewportFold, WindowIntent};
 use std::sync::Arc;
 
 pub struct AndroidApp {
@@ -249,38 +249,7 @@ impl Session {
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
             let _ = engine.restore_nav_snapshot(bytes);
         }
-        #[cfg(exact_native)]
-        let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
-        let mut session = Self {
-            engine,
-            #[cfg(exact_native)]
-            shown_identity,
-            loader: exact_loader::Loader::new(crate::BODY_CEILING),
-            transport: crate::QueueTransport::new(),
-            snapshot: exact_scene::Snapshot::default(),
-            roots: Vec::new(),
-            prev_inert: std::collections::BTreeSet::new(),
-            prev_quiet: std::collections::HashMap::new(),
-            sent_nodes: std::collections::HashMap::with_capacity(512),
-            sent_children: std::collections::HashMap::with_capacity(256),
-            gesture_nodes: std::collections::BTreeSet::new(),
-            prev_gesture_styles: std::collections::HashMap::new(),
-            test_id_cursor: None,
-            test_ids: std::collections::HashMap::with_capacity(256),
-            scrollables: std::collections::BTreeSet::new(),
-            delta_buf: Vec::with_capacity(16 * 1024),
-            dark: false,
-            pending_theme_refresh: false,
-            error: String::new(),
-            #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-            tier2_delta: crate::tier2_text::Tier2DeltaState::default(),
-            #[cfg(test)]
-            seed_drop_quiet_interval: false,
-            #[cfg(test)]
-            seed_ignore_dark: false,
-            #[cfg(test)]
-            seed_force_full_delta: false,
-        };
+        let mut session = Self::from_engine(engine);
         session.pump_loader(0);
         Ok(session)
     }
@@ -343,6 +312,72 @@ impl Session {
     /// Update foldable dual-screen posture and physical vertical hinge rectangle in dp.
     pub fn set_fold_geometry(&mut self, dual_screen: bool, hinge_x: u32, hinge_w: u32) {
         self.engine.set_fold_geometry(dual_screen, hinge_x, hinge_w);
+    }
+
+    /// Apply horizontal (tabletop `1×2`) or vertical (book/separating `2×1`) foldable geometry
+    /// atomically through [`exact_engine_api::ViewportSample`] (`LLP 1245.000` S1).
+    pub fn set_viewport_fold(
+        &mut self,
+        dual_screen: bool,
+        horizontal: bool,
+        hinge_x: u32,
+        hinge_w: u32,
+        hinge_y: u32,
+        hinge_h: u32,
+    ) {
+        let mut sample = self.engine.viewport_sample();
+        let (w, h) = (sample.width, sample.height);
+        sample.fold = if !dual_screen {
+            ViewportFold::continuous()
+        } else {
+            let (axis, lead, span) = if horizontal {
+                (h, hinge_y as f32, hinge_h as f32)
+            } else {
+                (w, hinge_x as f32, hinge_w as f32)
+            };
+            let separating = lead > 0.0 && lead + span < axis;
+            let (first, second_start) = if separating {
+                (lead, lead + span)
+            } else {
+                ((axis * 0.5).max(0.0), (axis * 0.5).max(0.0))
+            };
+            let second = (axis - second_start).max(0.0);
+            let (cols, rows, s0, s1) = if horizontal {
+                (
+                    1,
+                    2,
+                    SegmentRect::new(0.0, 0.0, w, first),
+                    SegmentRect::new(0.0, second_start, w, second),
+                )
+            } else {
+                (
+                    2,
+                    1,
+                    SegmentRect::new(0.0, 0.0, first, h),
+                    SegmentRect::new(second_start, 0.0, second, h),
+                )
+            };
+            let (hx, hw, hy, hh) = if !separating {
+                (0.0, 0.0, 0.0, 0.0)
+            } else if horizontal {
+                (0.0, 0.0, lead, span)
+            } else {
+                (lead, span, 0.0, 0.0)
+            };
+            ViewportFold {
+                posture: 1,
+                cols,
+                rows,
+                separating,
+                hinge_x: hx,
+                hinge_w: hw,
+                hinge_y: hy,
+                hinge_h: hh,
+                segment_count: 2,
+                segments: [s0, s1, SegmentRect::default(), SegmentRect::default()],
+            }
+        };
+        let _ = self.engine.resize_with_sample(sample);
     }
 
     /// Active outlet-local split column rectangles for `entries_delta` publication.

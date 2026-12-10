@@ -559,13 +559,17 @@ fn build_at(
             sources.push(root().join("apple/swift/Head.swift"));
         }
         hrefs |= crate::selection::hrefs(&plan);
-        viewport |= crate::selection::viewport(&plan);
+        let fold_env = resident.is_some() || crate::selection::fold_env(&plan);
+        viewport |= crate::selection::viewport(&plan) || fold_env;
         nav_chrome |= crate::selection::navigation_chrome(&plan);
         if hrefs {
             sources.push(root().join("apple/swift/Href.swift"));
         }
         if viewport {
             sources.push(root().join("apple/swift/Viewport.swift"));
+        }
+        if fold_env {
+            sources.push(root().join("apple/swift/FoldHost.swift"));
         }
         if nav_chrome {
             sources.push(root().join("apple/swift/Chrome.swift"));
@@ -954,6 +958,7 @@ fn build_at(
             scroll,
             scroll_touch,
             viewport,
+            fold_env,
             clock,
             alerts,
             captured_shown: ordinary_resident

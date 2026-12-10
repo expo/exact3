@@ -1,6 +1,6 @@
 //! Referenced local asset bytes are published under their authored names.
 use crate::plan::Plan;
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::BindingKind;
 use sha2::{Digest, Sha256};
 use std::{

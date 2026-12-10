@@ -1,7 +1,7 @@
 //! Lazy virtualized row materialization and same-frame slot recycling helpers.
 use crate::list_window::{Selection, Window};
 use crate::plan::Plan;
-use exact_kernel::{NodeType, PropId};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode};
 
 pub(super) struct LazyParts {

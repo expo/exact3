@@ -1,6 +1,6 @@
 //! Build-time selection of the optional browser tab focus helper (LLP 1172.011 E6).
 use crate::{expr, plan::Plan, projection::props};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 

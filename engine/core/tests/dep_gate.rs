@@ -279,6 +279,16 @@ fn llp1230_shipping_product_graphs_are_runner_free() {
         !ws.join("runner").exists(),
         "runner/ directory must stay deleted after LLP 1230 retirement"
     );
+    // Verify `vendor/taffy/` is completely deleted and absent from root manifests/lockfiles.
+    assert!(
+        !ws.join("vendor/taffy").exists(),
+        "vendor/taffy/ directory must stay deleted"
+    );
+    let root_lock = fs::read_to_string(ws.join("Cargo.lock")).unwrap();
+    assert!(
+        !root_lock.contains("name = \"taffy\""),
+        "Cargo.lock must not resolve a `taffy` package"
+    );
 
     // Verify no raw `#[path]` / `include!` bridge into `runner/src/` remains in core crates.
     for rel in [

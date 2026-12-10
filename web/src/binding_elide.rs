@@ -391,7 +391,7 @@ mod tests {
         let mut derive_refused = 0usize;
         let mut list_eq_refused = 0usize;
         for b in plan.bindings.iter() {
-            if b.kind != exact_plan::BindingKind::Prop || b.id != exact_kernel::PropId::Text as u16
+            if b.kind != exact_plan::BindingKind::Prop || b.id != exact_kernel_style::PropId::Text as u16
             {
                 continue;
             }

@@ -152,6 +152,9 @@ impl Stage {
         let width = viewport(400 + turn as i32);
         self.driver.constrain_root(page, width).unwrap();
         self.driver.set_insets([0, 0, 0, 0]).unwrap();
+        self.driver
+            .set_env(&exact_core::layout_seam::LayoutEnv::default())
+            .unwrap();
         self.driver.set_covered(self.texts[5], false).unwrap();
     }
 

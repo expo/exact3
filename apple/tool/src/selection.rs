@@ -1353,6 +1353,86 @@ pub fn hrefs(plan: &exact_plan::Plan) -> bool {
 pub fn viewport(plan: &exact_plan::Plan) -> bool {
     native_property(plan, &["viewportFit"])
 }
+
+/// Opt-in foldable posture & layout-region sampling selection (`LLP 1245.000` S1, `P9`).
+///
+/// Selects `FoldHost.swift` and the `exact_session_resize_with_sample` C ABI only when the plan:
+/// 1. declares `route_splits`, OR
+/// 2. reads `exactViewport()` fold/segment/region/safe-area/keyboard fields, OR
+/// 3. binds any style expression containing `env(viewport-segment-*)` or `env(-exact-*)`.
+///
+/// Returns `false` for `apps/hello` and ordinary non-fold apps (`0 B` delta).
+pub fn fold_env(plan: &exact_plan::Plan) -> bool {
+    if !plan.route_splits.is_empty() {
+        return true;
+    }
+    let reads_viewport_fold = plan.resources.iter().any(|res| {
+        if plan.str(res.source) != "exactViewport" {
+            return false;
+        }
+        let ty = plan.type_(res.ty);
+        if ty.kind != exact_plan::TypeKind::Record {
+            return false;
+        }
+        ty.fields.iter().any(|field_id| {
+            matches!(
+                plan.str(plan.field(field_id).name),
+                "devicePosture"
+                    | "horizontalViewportSegments"
+                    | "verticalViewportSegments"
+                    | "segments"
+                    | "safeAreaTop"
+                    | "safeAreaRight"
+                    | "safeAreaBottom"
+                    | "safeAreaLeft"
+                    | "keyboardHeight"
+            )
+        })
+    });
+    if reads_viewport_fold {
+        return true;
+    }
+    plan.bindings.iter().any(|b| {
+        b.kind == exact_plan::BindingKind::Style && code_pushes_env_or_fold_token(plan, b.expr)
+    })
+}
+
+fn code_pushes_env_or_fold_token(plan: &exact_plan::Plan, code: exact_plan::Code) -> bool {
+    use exact_plan::{Opcode, Operand};
+    let bytes = &plan.code[code.offset as usize..(code.offset + code.len) as usize];
+    let mut at = 0;
+    while at < bytes.len() {
+        let Some(op) = Opcode::from_wire(bytes[at]) else {
+            return false;
+        };
+        at += 1;
+        for operand in op.operands() {
+            let width = match operand {
+                Operand::U8 | Operand::Enum(_) => 1,
+                Operand::U16 => 2,
+                Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
+                Operand::F64 => 8,
+            };
+            if let (Operand::Str, Some(word)) = (operand, bytes.get(at..at + 4)) {
+                let text = plan.str(exact_plan::StrId(u32::from_le_bytes(
+                    word.try_into().unwrap(),
+                )));
+                if text.contains("viewport-segment-")
+                    || text.contains("env(-exact-")
+                    || text.contains("-exact-safe-area-corners-inset-")
+                    || text.contains("-exact-layout-margins-inset-")
+                    || text.contains("-exact-layout-margins-corners-inset-")
+                    || text.contains("-exact-readable-content-inset-")
+                    || text.contains("-exact-readable-content-corners-inset-")
+                {
+                    return true;
+                }
+            }
+            at = at.saturating_add(width);
+        }
+    }
+    false
+}
 /// SVG admission belongs to the build-time lowering, including every descendant's bindings.
 pub fn vector_sites(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u32> {
     let (records, _) = exact_vector::lower::lower_plan(plan, None);

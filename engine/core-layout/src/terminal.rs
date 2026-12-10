@@ -227,6 +227,9 @@ impl LayoutDriver for TerminalLayoutDriver {
     fn set_insets(&mut self, insets: [i32; 4]) -> Result<(), CoreFault> {
         self.0.set_insets(insets)
     }
+    fn set_env(&mut self, env: &exact_core::layout_seam::LayoutEnv) -> Result<(), CoreFault> {
+        self.0.set_env(env)
+    }
     fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
         self.0.set_covered(id, covered)
     }

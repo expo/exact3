@@ -700,8 +700,8 @@ fn range_shift(before: &str, after: &str, token: bool) -> Option<crate::paint_ra
 fn literal_token(design: &str, name: &exact_forma::At<String>, next: &str) -> Option<()> {
     let parsed = exact_forma::parse(design).ok()?;
     let token = parsed.tokens.iter().find(|token| token.name == *name)?;
-    let color = |text| exact_kernel::Color::parse(text).is_some();
-    let shadow = |text| exact_kernel::style::BoxShadows::check(text).is_ok();
+    let color = |text| exact_kernel_style::Color::parse(text).is_some();
+    let shadow = |text| exact_kernel_style::style::BoxShadows::check(text).is_ok();
     let before = token.value.value.as_str();
     (color(before) && color(next) || shadow(before) && shadow(next)).then_some(())
 }

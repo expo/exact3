@@ -3,7 +3,7 @@ use crate::{
     plan::Plan,
     projection::styles,
 };
-use exact_kernel::{style::theme, StyleId, StyleProps};
+use exact_kernel_style::{style::theme, StyleId, StyleProps};
 use exact_plan::{BindingKind, Opcode, StrId, Value};
 use exact_plan_kernel_helpers::bridge;
 use std::{

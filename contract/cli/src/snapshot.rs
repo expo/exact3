@@ -39,7 +39,7 @@ pub use entry::{
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};
 use contract_syntax::{Attr, Expr, File, Node, Span, TemplatePart};
-use exact_kernel::{PropId, StyleId};
+use exact_kernel_style::{PropId, StyleId};
 use std::{collections::HashSet, sync::OnceLock};
 
 fn column(table: &str, name: &str) -> HashSet<String> {

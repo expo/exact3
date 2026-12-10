@@ -111,7 +111,7 @@ fn inline(
             ..
         } => {
             if nested_run && super::values::variants(file, attrs).iter().flatten().any(|a|
-                matches!(contract_lower::tags::attr_valued(&a.name, &a.value), Some(contract_lower::tags::AttrTarget::Styles(rows)) if rows.contains(&exact_kernel::StyleId::BackgroundColor) || rows.contains(&exact_kernel::StyleId::BackgroundImage))) {
+                matches!(contract_lower::tags::attr_valued(&a.name, &a.value), Some(contract_lower::tags::AttrTarget::Styles(rows)) if rows.contains(&exact_kernel_style::StyleId::BackgroundColor) || rows.contains(&exact_kernel_style::StyleId::BackgroundImage))) {
                 errors.push(refusal("snapshot-inline-background", "give the highlight its own box", *span));
             }
             let mixed = outside || count(nested) > 0;

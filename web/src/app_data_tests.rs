@@ -37,7 +37,7 @@ impl Count {
 }
 
 fn open(plan: exact_plan::Plan, mut data: Count, url: &str) -> exact_core_engine::CoreEngine {
-    let column = exact_kernel::style::metrics::column();
+    let column = exact_kernel_style::style::metrics::column();
     let mut links = exact_core_link::dynamic(column);
     links.property_mask = (links.property_mask & !exact_core_plan::TABS)
         | exact_core_plan::tabs(&plan)
@@ -319,7 +319,7 @@ component App
             .node_by_key(node)
             .unwrap()
             .props
-            .str(exact_kernel::PropId::Text),
+            .str(exact_kernel_style::PropId::Text),
         Some("Limited 202")
     );
 }

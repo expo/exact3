@@ -39,49 +39,20 @@ pub fn extract_entries(
     snapshot: &exact_scene::Snapshot,
     col_rects: &[ColumnRect],
 ) -> Vec<EntryDeltaRow> {
-    let raw = snapshot.entries();
-    if raw.is_empty() {
-        return Vec::new();
-    }
-    #[cfg(exact_native)]
-    let tabbed = raw.iter().any(|(e, _)| e.stack().is_some());
-    let multi_col = col_rects.len() > 1;
-    let mut out = Vec::with_capacity(raw.len());
-    for (entry, _) in raw {
-        #[cfg(exact_native)]
-        let selected = !tabbed || entry.stack().is_some();
-        #[cfg(not(exact_native))]
-        let selected = entry.node != 0;
-        let col = u8::try_from(entry.column).unwrap_or(0);
-        let (col_x, col_w) = if multi_col && entry.modal_group == 0 {
-            col_rects
-                .iter()
-                .find(|r| r.column == col && r.visible)
-                .map_or((0.0, 0.0), |r| (r.x_px as f32, r.width_px as f32))
-        } else {
-            (0.0, 0.0)
-        };
-        out.push(EntryDeltaRow {
-            visit: entry.visit,
-            node_id: entry.node,
-            outlet: entry.outlet,
-            col_x,
-            col_w,
-            order: entry.order,
-            modal_group: entry.modal_group,
-            column: col,
-            presentation: u8::try_from(entry.presentation).unwrap_or(0),
-            selected,
-            back_guarded: entry.back_guarded(),
-        });
-    }
-    out
+    extract_entries_with(snapshot, col_rects, None)
 }
 
-/// Hostless `exact_scene::Snapshot` extractor used by macOS/Linux `CoreEngine` unit tests.
 #[cfg(test)]
 pub fn extract_core_entries(
     snapshot: &::exact_scene::Snapshot,
+    col_rects: &[ColumnRect],
+    selected_orders: Option<core::ops::Range<u32>>,
+) -> Vec<EntryDeltaRow> {
+    extract_entries_with(snapshot, col_rects, selected_orders)
+}
+
+fn extract_entries_with(
+    snapshot: &exact_scene::Snapshot,
     col_rects: &[ColumnRect],
     selected_orders: Option<core::ops::Range<u32>>,
 ) -> Vec<EntryDeltaRow> {
@@ -102,7 +73,7 @@ pub fn extract_core_entries(
         #[cfg(not(exact_native))]
         let selected = selected_orders
             .as_ref()
-            .is_none_or(|range| range.contains(&entry.order));
+            .map_or(entry.node != 0, |range| range.contains(&entry.order));
         let col = u8::try_from(entry.column).unwrap_or(0);
         let (col_x, col_w) = if multi_col && entry.modal_group == 0 {
             col_rects

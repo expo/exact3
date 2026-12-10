@@ -11,13 +11,13 @@ import kotlin.math.roundToInt
  * (`LLP 1212.003` D3).
  *
  * Evaluates separating folds (physical hinge, half-opened book/tabletop posture, or flat
- * separating fold) and emits `(dualScreen, hingeXDp, hingeWDp)` relative to the Activity window
- * for vertical splits while reporting tabletop/horizontal folds without dropping them; clean
- * no-op on phones and devices without Window Extensions (0 B external Jetpack AARs).
+ * separating fold) and emits [FoldGeometry] (vertical `(hingeXDp, hingeWDp)` and horizontal
+ * `(hingeYDp, hingeHDp)`) relative to the Activity window; clean no-op on phones and devices
+ * without Window Extensions (0 B external Jetpack AARs).
  */
 class ExactFoldBridge(
     private val activity: Activity,
-    private val onFoldChanged: (dualScreen: Boolean, hingeXDp: Int, hingeWDp: Int) -> Unit,
+    private val onFoldChanged: (FoldGeometry) -> Unit,
 ) {
     /** Decoded foldable posture geometry emitted from a WindowLayoutInfo update. */
     data class FoldGeometry(
@@ -107,7 +107,7 @@ class ExactFoldBridge(
             val density = activity.resources.displayMetrics.density.coerceAtLeast(1f)
             val geom = resolveFeatures(features, density)
             latestGeometry = geom
-            onFoldChanged(geom.dualScreen, geom.hingeXDp, geom.hingeWDp)
+            onFoldChanged(geom)
         } catch (_: Throwable) {
         }
     }

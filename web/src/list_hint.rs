@@ -6,7 +6,7 @@ use crate::{
     projection::{props, styles},
 };
 use exact_core_engine::DevStyleSnapshot;
-use exact_kernel::{Dimension, NodeType, RowValue, StyleId, StyleProps, StyleValue};
+use exact_kernel_style::{Dimension, NodeType, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::bytecode::{instructions, MAX_LIST_STEPS};
 use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId,
@@ -397,7 +397,7 @@ fn literal_length(plan: &Plan, code: Code, id: StyleId) -> Option<String> {
         }
         _ => return None,
     };
-    exact_kernel::style::link_segments();
+    exact_kernel_style::style::link_segments();
     let mut props = StyleProps::default();
     props.set_dynamic(id, &sv).ok()?;
     if props.relative.get(id).is_some()

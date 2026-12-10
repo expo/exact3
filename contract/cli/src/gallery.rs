@@ -1046,7 +1046,7 @@ fn args(
     inert: &Inert,
     values: &[(String, String)],
 ) -> Result<Vec<String>, String> {
-    use exact_kernel::style::roles::role;
+    use exact_kernel_style::style::roles::role;
     // The colour roles the cell already shows (its values', and a placeholder's, an enum's first literal), by the
     // role each names however it is spelled: a colour sample is none of them. Colour props are sampled after the rest.
     let mut taken: Vec<u8> = Vec::new();

@@ -396,7 +396,15 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             report: CarryReport::default(),
         };
         let session = mount::stateful_with_carry(
-            session, used, &order, marker, &layout, location, points, links, &mut seed,
+            session,
+            used,
+            &order,
+            marker,
+            &layout,
+            location,
+            exact_core_data::viewport::Sample::from_points(points),
+            links,
+            &mut seed,
         )?;
         Ok((session, seed.boot_inits, seed.report))
     }

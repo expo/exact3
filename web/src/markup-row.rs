@@ -420,7 +420,7 @@ impl Bake {
 pub(crate) fn source_binding(reader: bool, binding: &BindingsRow) -> bool {
     reader
         && binding.kind == exact_plan::BindingKind::Prop
-        && binding.id == exact_kernel::PropId::Text as u16
+        && binding.id == exact_kernel_style::PropId::Text as u16
 }
 
 pub(crate) fn children(plan: &Plan, census: &Census, site: usize, scope: &Scope) -> Option<String> {

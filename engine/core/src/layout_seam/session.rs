@@ -106,6 +106,8 @@ pub struct SessionInputs {
     /// Host dimensions before rounding the layout constraints.
     pub viewport_points: Option<[f32; 2]>,
     pub insets: [i32; 4],
+    /// Optional full document layout environment for boot (`LLP 1245.000` S1).
+    pub layout_env: Option<LayoutEnv>,
     pub id: u64,
     pub measure: Option<MeasurePoints>,
     pub column: named::FontColumn,
@@ -122,6 +124,7 @@ impl From<u64> for SessionInputs {
             id,
             viewport_points: None,
             insets: [0; 4],
+            layout_env: None,
             measure: None,
             column: Default::default(),
             body: Default::default(),
@@ -139,6 +142,7 @@ impl SessionInputs {
             id,
             viewport_points: None,
             insets: [0; 4],
+            layout_env: None,
             measure: None,
             column: named::FontColumn::from_index(index)?,
             body: Default::default(),
@@ -191,7 +195,7 @@ impl CoreSession {
         if let Some(driver) = &mut driver {
             driver.set_text_source(&self.layout_links.text);
             if let Some(insets) = self.layout.insets.as_deref() {
-                let _ = driver.set_insets(insets.values);
+                let _ = driver.set_env(&insets.env);
             }
         }
         if let Some(previous) = core::mem::replace(&mut self.layout_links.driver, driver) {
@@ -237,6 +241,10 @@ impl CoreSession {
     /// The body font the session's styles are computed at.
     pub fn body_font(&self) -> BodyFont {
         self.layout.body
+    }
+    /// Current session-owned document layout environment, when enabled.
+    pub fn layout_env(&self) -> Option<&LayoutEnv> {
+        self.layout.layout_env()
     }
     pub fn layout_counters(&self) -> LayoutCounters {
         self.layout.counters()

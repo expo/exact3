@@ -2,7 +2,7 @@
 //! plain (LLP 1172.011.000 §9). The verdict is a function of the authored plan alone.
 use crate::{active, plan::Plan, projection::props};
 use exact_core_eval::{lower as lower_eval, run as eval_run, Scope, Step, Trap};
-use exact_kernel::{NodeType, PropId};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{
     ArmsId, BindingKind, Code, EventKind, HandlersRow, NodesId, NodesRow, Opcode, RegionKind,
     SlotsId, Stdlib, Value,

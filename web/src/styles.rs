@@ -9,8 +9,8 @@
 
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
-use exact_kernel::style::env::{Edge, LOCAL_PREFIX};
-use exact_kernel::{Dimension, RowValue, StyleId, StyleMask, StyleProps};
+use exact_kernel_style::style::env::{Edge, LOCAL_PREFIX};
+use exact_kernel_style::{Dimension, RowValue, StyleId, StyleMask, StyleProps};
 use std::borrow::Cow;
 
 pub(crate) enum HtmlCss {
@@ -233,7 +233,7 @@ pub(crate) fn paired_shadow(style: &StyleProps) -> bool {
 }
 
 pub(crate) fn paired_value(value: RowValue<'_>) -> bool {
-    use exact_kernel::{
+    use exact_kernel_style::{
         svg::{Paint, PaintFallback},
         ColorValue::LightDark,
     };
@@ -508,7 +508,7 @@ pub(crate) fn value(
     }
     if let Some((relative, value)) = style.relative.get(id) {
         let mut out = String::new();
-        return if exact_kernel::style::css::relative_into(&mut out, relative, value, None) {
+        return if exact_kernel_style::style::css::relative_into(&mut out, relative, value, None) {
             Ok(out)
         } else {
             Err(format!("relative style {} projection", id.name()))
@@ -517,14 +517,14 @@ pub(crate) fn value(
     let refused = || format!("style {} value projection", id.name());
     Ok(match (printer, style.get(id)) {
         (Printer::Keyword, RowValue::Enum(keyword)) if id == StyleId::TextBoxEdge => {
-            exact_kernel::style::css::text_box_edge(keyword).into()
+            exact_kernel_style::style::css::text_box_edge(keyword).into()
         }
         (Printer::Keyword | Printer::Color | Printer::Number, RowValue::Enum(keyword)) => {
             keyword.into()
         }
         (Printer::Color, RowValue::ColorValue(color)) => {
             let mut css = String::new();
-            exact_kernel::gradient::color_css(&mut css, color);
+            exact_kernel_style::gradient::color_css(&mut css, color);
             css
         }
         (Printer::Number, RowValue::Number(n)) if id == StyleId::StrokeMiterlimit => {
@@ -539,7 +539,7 @@ pub(crate) fn value(
         (Printer::Clamp, RowValue::Number(n)) => crate::css_sheet::fmt_css_num(n),
         (Printer::Length, RowValue::Dimension(dimension)) => {
             let mut css = String::new();
-            exact_kernel::style::css::dimension_into(&mut css, &dimension);
+            exact_kernel_style::style::css::dimension_into(&mut css, &dimension);
             if matches!(dimension, Dimension::Compare(_)) {
                 comparison_css(plan, id, css)?
             } else {
@@ -567,7 +567,7 @@ pub(crate) fn value(
                 }
                 if !matches!(
                     shadow.color,
-                    exact_kernel::ColorValue::Fixed(_) | exact_kernel::ColorValue::LightDark(..)
+                    exact_kernel_style::ColorValue::Fixed(_) | exact_kernel_style::ColorValue::LightDark(..)
                 ) {
                     return Err("box-shadow: use a plain or light-dark colour".into());
                 }
