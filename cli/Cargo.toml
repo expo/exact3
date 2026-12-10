@@ -31,6 +31,8 @@ exact-apple-stamp = { path = "../apple/stamp" }
 exact-apple-tool = { path = "../apple/tool" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+getrandom = "0.3"
+sha2 = "0.10"
 
 # toml and serde_json: the operation table is TOML, with each output schema
 # as JSON, read once at build.

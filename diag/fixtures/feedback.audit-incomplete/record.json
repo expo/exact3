@@ -1,0 +1,28 @@
+{
+  "id": "feedback.audit-incomplete",
+  "class": "finding",
+  "severity": "error",
+  "message": "1 blocking feedback receipt(s) still unexplained",
+  "range": null,
+  "lost": null,
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Record a workaround note or acknowledge each receipt",
+      "applicability": "none",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "feedback",
+          "audit"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#feedback.audit-incomplete",
+  "consequences": []
+}

@@ -1,0 +1,346 @@
+{
+  "schemaVersion": 2,
+  "description": "Cross-product Authoring Diaries v2 wire payload conformance vectors (LLP 5000.033 r3) shared by snapback6, exact3, ibex3, and the Cloudflare Worker collector.",
+  "validSubmissions": [
+    {
+      "name": "tier1-snapback6-with-embedded-ibex-and-workaround",
+      "description": "Tier 1 submission with session-scoped structured notes, rich detail, separate explained/acked audit counts, embedded ibex3 component, and sanitized https reproUrl.",
+      "payload": {
+        "schemaVersion": 2,
+        "product": "snapback6",
+        "version": "0.2.12",
+        "commit": "964a9a2",
+        "runId": "run-eval-01",
+        "sessionId": "8f3c1b20-1111-4000-8000-000000000001",
+        "startedAt": "2026-12-10T01:00:00Z",
+        "endedAt": "2026-12-10T01:18:45Z",
+        "cohortProjectId": "eval-invoiceflow",
+        "workspaceId": "a1b2c3d4e5f6",
+        "ephemeral": false,
+        "agent": "agent-a",
+        "platform": "darwin arm64",
+        "tier": 1,
+        "reproUrl": "https://github.com/expo/example-repro/tree/main",
+        "components": [
+          {
+            "product": "snapback6",
+            "version": "0.2.12",
+            "commit": "964a9a2",
+            "mode": "cli",
+            "features": ["ibex"]
+          },
+          {
+            "product": "snapback6",
+            "version": "0.2.12",
+            "commit": "964a9a2",
+            "mode": "dev-server",
+            "features": ["ibex"]
+          },
+          {
+            "product": "ibex3",
+            "version": "0.1.0",
+            "commit": "f6c0ac2d",
+            "mode": "embedded",
+            "features": []
+          }
+        ],
+        "coexisting": [
+          { "product": "exact3", "version": "0.3.0" }
+        ],
+        "auditSummary": {
+          "totalReceipts": 3,
+          "explainedReceipts": 2,
+          "ackedReceipts": 1,
+          "unexplainedReceipts": 0,
+          "noteCount": 3,
+          "workaroundCount": 1,
+          "needCount": 1,
+          "winCount": 1,
+          "uncodedCliFailures": 0
+        },
+        "items": [
+          {
+            "id": "n-001",
+            "ts": "2026-12-10T01:08:12Z",
+            "component": "snapback6",
+            "kind": "workaround",
+            "area": "offline",
+            "errorCode": "CLOSED_BY_OPERATION",
+            "seam": "exact3",
+            "receiptRef": "dev-001",
+            "costMin": 12,
+            "summary": "Shimmed batch status update using two sequential ops because single op lacked array iteration",
+            "detail": {
+              "expected": "Declarative op accepting a bounded list of row keys",
+              "observed": "CLOSED_BY_OPERATION when falling back to raw rowOp; had to split writes",
+              "workaround": "Issued one op per item with client-side idempotency keys"
+            }
+          },
+          {
+            "id": "n-002",
+            "ts": "2026-12-10T01:12:00Z",
+            "component": "ibex3",
+            "kind": "need",
+            "area": "stdlib",
+            "capability": "Intl.DateTimeFormat",
+            "status": "by-hand",
+            "costMin": 8,
+            "summary": "Hand-rolled ISO date formatter inside embedded ibex3 query"
+          },
+          {
+            "id": "n-003",
+            "ts": "2026-12-10T01:17:30Z",
+            "component": "snapback6",
+            "kind": "win",
+            "area": "codegen",
+            "summary": "Generated TypeScript React hooks worked on first try with zero type errors"
+          }
+        ],
+        "acks": [
+          {
+            "ts": "2026-12-10T01:18:10Z",
+            "receiptId": "r-002",
+            "reason": "Intentional negative check test against broken fixture schema"
+          }
+        ],
+        "telemetry": {
+          "cliCommands": 11,
+          "cliFailures": 2,
+          "uncodedCliFailures": 0,
+          "events": [
+            {
+              "component": "snapback6",
+              "source": "cli",
+              "eventType": "retry_streak",
+              "verb": "check",
+              "target": "ts",
+              "codeOrTopic": "SB6-A024",
+              "count": 2,
+              "spanMs": 94000,
+              "recovered": true
+            },
+            {
+              "component": "snapback6",
+              "source": "dev-server",
+              "eventType": "dev_refusal_bucket",
+              "codeOrTopic": "CLOSED_BY_OPERATION",
+              "count": 4
+            },
+            {
+              "component": "snapback6",
+              "source": "dev-server",
+              "eventType": "dev_refusal_bucket",
+              "codeOrTopic": "INVALID_FIELD",
+              "count": 3
+            },
+            {
+              "component": "ibex3",
+              "source": "embedded",
+              "eventType": "error_code",
+              "codeOrTopic": "SB6-IBX-ADMIT-DENIED",
+              "count": 1,
+              "recovered": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "tier2-identifier-free-structural-surface",
+      "description": "Tier 2 submission carrying compiler-emitted identifier-free structural summary (zero table/field/op names).",
+      "payload": {
+        "schemaVersion": 2,
+        "product": "snapback6",
+        "version": "0.2.12",
+        "commit": "964a9a2",
+        "sessionId": "8f3c1b20-1111-4000-8000-000000000002",
+        "startedAt": "2026-12-10T02:00:00Z",
+        "endedAt": "2026-12-10T02:05:00Z",
+        "workspaceId": "f6e5d4c3b2a1",
+        "ephemeral": true,
+        "agent": "agent-b",
+        "platform": "linux x86_64",
+        "tier": 2,
+        "components": [
+          {
+            "product": "snapback6",
+            "version": "0.2.12",
+            "commit": "964a9a2",
+            "mode": "cli",
+            "features": ["ibex"]
+          }
+        ],
+        "coexisting": [],
+        "auditSummary": {
+          "totalReceipts": 1,
+          "explainedReceipts": 1,
+          "ackedReceipts": 0,
+          "unexplainedReceipts": 0,
+          "noteCount": 1,
+          "workaroundCount": 0,
+          "needCount": 0,
+          "winCount": 1,
+          "uncodedCliFailures": 0
+        },
+        "items": [
+          {
+            "id": "n-001",
+            "ts": "2026-12-10T02:04:00Z",
+            "component": "snapback6",
+            "kind": "win",
+            "area": "verify",
+            "summary": "snapback6 verify passed all invariants on first run"
+          }
+        ],
+        "acks": [],
+        "telemetry": {
+          "cliCommands": 4,
+          "cliFailures": 0,
+          "uncodedCliFailures": 0,
+          "events": []
+        },
+        "surfaceSummary": {
+          "kind": "snapback6-structural-v1",
+          "groupCount": 2,
+          "audienceCounts": { "Account": 1, "Members": 1 },
+          "collectionCount": 4,
+          "fieldTypeCounts": { "Text": 8, "Int": 5, "Bool": 2, "Ref": 1 },
+          "opCount": 5,
+          "effectCount": 1,
+          "readFunctionCount": 2,
+          "ibexFunctionCount": 1,
+          "cronCount": 1,
+          "uniqueKeyCount": 2,
+          "serverIndexCount": 3,
+          "ruleEngine": "ClosedForm",
+          "auditCodes": ["SB6-A002"]
+        }
+      }
+    }
+  ],
+  "invalidSubmissions": [
+    {
+      "name": "wrong-schema-version",
+      "expectedError": "schemaVersion",
+      "payload": {
+        "schemaVersion": 99,
+        "product": "snapback6",
+        "sessionId": "s1",
+        "components": [{ "product": "snapback6", "mode": "cli" }],
+        "items": []
+      }
+    },
+    {
+      "name": "unknown-product",
+      "expectedError": "product",
+      "payload": {
+        "schemaVersion": 2,
+        "product": "unknown-tool",
+        "sessionId": "s1",
+        "components": [{ "product": "snapback6", "mode": "cli" }],
+        "items": []
+      }
+    },
+    {
+      "name": "invalid-tier-3-rejected",
+      "expectedError": "tier",
+      "payload": {
+        "schemaVersion": 2,
+        "product": "snapback6",
+        "sessionId": "s1",
+        "tier": 3,
+        "components": [{ "product": "snapback6", "mode": "cli" }],
+        "items": []
+      }
+    },
+    {
+      "name": "non-https-repro-url-rejected",
+      "expectedError": "reproUrl",
+      "payload": {
+        "schemaVersion": 2,
+        "product": "snapback6",
+        "sessionId": "s1",
+        "tier": 1,
+        "reproUrl": "http://insecure.example.com/repo",
+        "components": [{ "product": "snapback6", "mode": "cli" }],
+        "items": []
+      }
+    },
+    {
+      "name": "repro-url-with-userinfo-or-query-rejected",
+      "expectedError": "reproUrl",
+      "payload": {
+        "schemaVersion": 2,
+        "product": "snapback6",
+        "sessionId": "s1",
+        "tier": 1,
+        "reproUrl": "https://user:secret@github.com/expo/foo?token=abc",
+        "components": [{ "product": "snapback6", "mode": "cli" }],
+        "items": []
+      }
+    },
+    {
+      "name": "surface-summary-with-free-form-identifier-key-rejected",
+      "expectedError": "surfaceSummary",
+      "payload": {
+        "schemaVersion": 2,
+        "product": "snapback6",
+        "sessionId": "s1",
+        "tier": 2,
+        "components": [{ "product": "snapback6", "mode": "cli" }],
+        "items": [],
+        "surfaceSummary": {
+          "kind": "snapback6-structural-v1",
+          "rawSchemaSource": "export const secretTable = ..."
+        }
+      }
+    },
+    {
+      "name": "invalid-item-kind",
+      "expectedError": "items",
+      "payload": {
+        "schemaVersion": 2,
+        "product": "snapback6",
+        "sessionId": "s1",
+        "tier": 1,
+        "components": [{ "product": "snapback6", "mode": "cli" }],
+        "items": [
+          {
+            "id": "n-1",
+            "ts": "2026-12-10T01:00:00Z",
+            "component": "snapback6",
+            "kind": "essay",
+            "summary": "bad kind"
+          }
+        ]
+      }
+    }
+  ],
+  "cohortDerivationCases": [
+    {
+      "name": "anonymous-cannot-spoof-internal-cohort",
+      "claimedCohort": "internal",
+      "claimedCohortProjectId": "spoofed-study",
+      "token": null,
+      "expectedStoredCohort": "external",
+      "expectedStoredCohortProjectId": null,
+      "expectedStatus": 201
+    },
+    {
+      "name": "valid-bench-token-overwrites-claimed-cohort",
+      "claimedCohort": "external",
+      "claimedCohortProjectId": "eval-chat-01",
+      "tokenRole": "bench",
+      "expectedStoredCohort": "bench",
+      "expectedStoredCohortProjectId": "eval-chat-01",
+      "expectedStatus": 201
+    },
+    {
+      "name": "invalid-token-header-rejected-401",
+      "claimedCohort": "internal",
+      "claimedCohortProjectId": "eval-01",
+      "token": "invalid-token-value",
+      "expectedStatus": 401
+    }
+  ]
+}

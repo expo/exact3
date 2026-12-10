@@ -43,7 +43,7 @@ Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
     `verison` is not a verb
     at        command:1:7 (bytes 6..13)
-    expected  one of: help, version, ops, explain, fix, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, build, push, symbolicate, migrate
+    expected  one of: help, version, ops, explain, fix, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, check, setup, build, push, symbolicate, migrate, feedback
     actual    `verison`
     lost      Nothing ran.
     fix       Did you mean `version`?: exact version [possibly wrong: read it first]
@@ -2092,6 +2092,35 @@ Its record:
     lost      No iOS development bundle was stamped.
     fix       Inspect structured blockers with --plan --json: exact build ios --plan --json [a step to complete]
     doc       diag/REFERENCE.md#build.stamp-refused
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="feedback.audit-incomplete"></a>
+## `feedback.audit-incomplete`
+
+Feedback session has unexplained blocking receipts. finding, error; emitted by cli.
+
+```text
+`exact feedback audit` found one or more blocking CLI receipts or an unexamined
+local code diff without a linked note or explicit acknowledgement. Record a note
+with `exact feedback note --for <id> --kind workaround --summary "..."` or clear
+with `exact feedback ack --receipt <id> --reason "..."`.
+
+Failing input:
+  --- .exact3/feedback/active-session
+  fix-1
+  --- .exact3/feedback/sessions/fix-1/meta.json
+  {"sessionId":"fix-1","startedAt":"2026-12-10T00:00:00Z","startedEpoch":0,"lastActivityEpoch":0,"sealed":false}
+  --- .exact3/feedback/sessions/fix-1/telemetry.jsonl
+  {"id":"r-001","ts":"2026-12-10T00:00:01Z","epoch":1,"source":"cli","component":"exact3","verb":"check","target":null,"exit":1,"ms":42,"errorCodes":["CHECK_FINDING"]}
+  $ exact feedback audit
+
+Its record:
+  error[feedback.audit-incomplete] finding: Feedback session has unexplained blocking receipts
+    1 blocking feedback receipt(s) still unexplained
+    fix       Record a workaround note or acknowledge each receipt: exact feedback audit [a step to complete]
+    doc       diag/REFERENCE.md#feedback.audit-incomplete
 
 It has no machine-applicable fix: its fixes are steps to complete.
 ```

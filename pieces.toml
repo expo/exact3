@@ -146,6 +146,7 @@ grow = [
   [400, "Wire flavor-gated exact build ios --plan / --unsigned, lazy post-plan install_parts, and live stderr NDJSON step events (LLP 1242 D3/D4/D6)."],
   [59, "Wire read-only app-less exact update --check --releases [--all-pages] [--trust-root] CLI flags and tests (LLP 1242 D5)."],
   [12, "Wire Measure::RawOnly into human --static-web build --dev and own a contract::CompileSession in exact dev DevServer (LLP 1243.001 D1, 1243.003 D3)."],
+  [2353, "Add exact feedback verb (start, note, audit, diff-check, stage, status, send, clear) with secret redaction, identifier-free Contract surface summaries, CLI exit telemetry hook, and conformance tests."],
 ]
 
 [[piece]]
