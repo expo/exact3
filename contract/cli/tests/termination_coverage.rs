@@ -1,4 +1,6 @@
 //! Paired source programs for the compiler facts used by verification (LLP 1172.024 V4).
+#[path = "support/core_runner.rs"]
+pub(crate) mod exact_runner;
 use exact_plan::{Plan, Value};
 use exact_runner::{DataError, DataSource};
 

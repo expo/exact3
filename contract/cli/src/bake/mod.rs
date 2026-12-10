@@ -648,11 +648,10 @@ impl BakedSession {
                     continue;
                 }
 
-                // Declared HTTP fetches, native modules, or account-scoped sources defer at bake.
-                if plan.fetch_named(&source).is_some()
-                    || plan.module_named(&source).is_some()
-                    || resource_sources.get(i).is_some_and(|s| s.account_scoped())
-                {
+                // Declared HTTP fetches or native modules defer at bake.
+                // Account-scoped app sources are asked synchronously during bake so shapes
+                // and lint are validated, then stripped from the plan by `clear_account_initials`.
+                if plan.fetch_named(&source).is_some() || plan.module_named(&source).is_some() {
                     if let Some(ph) = exact_plan_analysis::resource_placeholder(
                         &plan,
                         row,

@@ -2,8 +2,8 @@
 //! props, and a tip with no `id`, a part with no `tip` and an image that is
 //! no symbol are refused where they are written.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use exact_kernel::{Kernel, PropId};
-use exact_runner::{DataError, DataSource, Event, Runner, Value};
 
 struct NoData;
 

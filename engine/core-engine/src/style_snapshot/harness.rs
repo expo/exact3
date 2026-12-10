@@ -40,6 +40,34 @@ where
         }
     }
 
+    /// Dispatch an authored event directly to a mounted node resolved by `testId`.
+    pub fn dispatch_test_id_event(
+        &mut self,
+        test_id: &str,
+        kind: exact_plan::EventKind,
+        payload: Option<Value>,
+    ) -> Result<(), String> {
+        let slot = {
+            let session = self.session.as_ref().ok_or("session ended")?;
+            session
+                .target(test_id)
+                .ok_or_else(|| format!("unknown testId `{test_id}`"))?
+        };
+        let mut writes = Vec::new();
+        let verdict = self.deliver_action(slot, kind, payload, &mut writes);
+        if verdict == Verdict::Accepted {
+            Ok(())
+        } else {
+            let detail = self
+                .log
+                .refused
+                .last()
+                .map(|(_, r)| format!("{r:?}"))
+                .unwrap_or_else(|| format!("{verdict:?}"));
+            Err(detail)
+        }
+    }
+
     /// Dispatch a multi-argument event directly to a mounted `CoreEngine` node ID.
     pub fn dispatch_node_event_args(
         &mut self,
@@ -226,5 +254,10 @@ where
     /// continuations (used by explicit-landing `saves` differential tests).
     pub fn deliver_unlanded(&mut self, capability: &Capability, reply: Reply) -> Verdict {
         self.deliver_reply_unlanded(capability, reply)
+    }
+
+    /// Return the canonical asked arguments held for root resource `name`, if any.
+    pub fn resource_args_by_name(&self, name: &str) -> Option<&[Value]> {
+        self.session.as_ref()?.resource_asked_by_name(name)
     }
 }

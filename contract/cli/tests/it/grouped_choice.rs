@@ -2,8 +2,8 @@
 //! standard cell counts its texts (`grouped/cell.rs`), and in a stack of
 //! lines its text takes the subtitle's line (`grouped/lines.rs`).
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, Offer, StyleMask};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {

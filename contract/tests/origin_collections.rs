@@ -672,7 +672,6 @@ fn origin_result_is_in_scope_above_its_action_in_a_members_file() {
 #[test]
 fn selected_write_arguments_and_statuses_evaluate_in_the_ordinary_vm() {
     use exact_plan::{Code, Value};
-    use exact_runner::vm::{self, Env};
 
     let source = SOURCE
         .replace("write notes.put(", "write saved = notes.put(")
@@ -704,36 +703,12 @@ fn selected_write_arguments_and_statuses_evaluate_in_the_ordinary_vm() {
     assert_eq!(opened, plan);
     let plan = opened.plan();
     let decl = opened.declaration();
-    let strings = vm::intern(plan);
     let target = Value::record(vec![Value::str("target"), Value::str("old title")]);
     let params = [target];
-    let env = Env {
-        demand: None,
-        plan,
-        strings: &strings,
-        router: None,
-        lists: None,
-        format: None,
-        geometry: None,
-        slots: &[],
-        derives: &[],
-        resources: (&[]).into(),
-        params: &params,
-        frames: &[],
-        now_ms: 0.0,
-        pending_resources: (&[]).into(),
-        current_resources: (&[]).into(),
-        failed_resources: (&[]).into(),
-        failed_why: (&[]).into(),
-        pending_mutations: &[],
-        failed_mutations: &[],
-        store_dependent_derives: &[],
-        store_dependent_resources: (&[]).into(),
-    };
     let mut slots: Vec<_> = plan
         .slots
         .iter()
-        .map(|slot| vm::eval(plan.code(slot.init), &env, &[]).unwrap().value)
+        .map(|slot| eval_bare(plan, slot.init, &[], &params).unwrap())
         .collect();
     let draft = plan
         .slots
@@ -741,11 +716,7 @@ fn selected_write_arguments_and_statuses_evaluate_in_the_ordinary_vm() {
         .position(|slot| plan.str(slot.name) == "draft")
         .unwrap();
     slots[draft] = Value::str("captured draft");
-    let eval = |code: Code, slots: &[Value]| {
-        vm::eval(plan.code(code), &Env { slots, ..env }, &[])
-            .unwrap()
-            .value
-    };
+    let eval = |code: Code, slots: &[Value]| eval_bare(plan, code, slots, &params).unwrap();
     let site = |action: &str| {
         decl.sites
             .iter()
@@ -758,15 +729,14 @@ fn selected_write_arguments_and_statuses_evaluate_in_the_ordinary_vm() {
         eval(site("add").argument, &slots),
         Value::record(vec![Value::str("captured draft")])
     );
-    let remove_env = Env {
-        slots: &slots,
-        params: &[Value::str("target")],
-        ..env
-    };
     assert_eq!(
-        vm::eval(plan.code(site("remove").argument), &remove_env, &[])
-            .unwrap()
-            .value,
+        eval_bare(
+            plan,
+            site("remove").argument,
+            &slots,
+            &[Value::str("target")]
+        )
+        .unwrap(),
         Value::str("target")
     );
     let inline = site("saveWithLocal");
@@ -777,27 +747,10 @@ fn selected_write_arguments_and_statuses_evaluate_in_the_ordinary_vm() {
     let mut capture = prefix.to_vec();
     capture.extend_from_slice(plan.code(inline.argument));
     assert_eq!(
-        vm::eval(
-            &capture,
-            &Env {
-                slots: &slots,
-                ..env
-            },
-            &[]
-        )
-        .unwrap()
-        .value,
+        eval_bytes(plan, &capture, &slots, &params).unwrap(),
         expected
     );
-    assert!(vm::eval(
-        action,
-        &Env {
-            slots: &slots,
-            ..env
-        },
-        &[]
-    )
-    .is_ok());
+    assert!(eval_bytes(plan, action, &slots, &params).is_ok());
 
     let result = inline.result.unwrap().0 as usize;
     let pending = inline.pending.unwrap().0 as usize;
@@ -893,33 +846,56 @@ fn eval_bare(
     code: exact_plan::Code,
     slots: &[exact_plan::Value],
     params: &[exact_plan::Value],
-) -> Result<exact_plan::Value, exact_runner::Trap> {
-    use exact_runner::vm::{self, Env};
-    let strings = vm::intern(plan);
-    let env = Env {
-        demand: None,
-        plan,
-        strings: &strings,
-        router: None,
-        lists: None,
-        format: None,
-        geometry: None,
-        slots,
-        derives: &[],
-        resources: (&[]).into(),
-        params,
-        frames: &[],
-        now_ms: 0.0,
-        pending_resources: (&[]).into(),
-        current_resources: (&[]).into(),
-        failed_resources: (&[]).into(),
-        failed_why: (&[]).into(),
-        pending_mutations: &[],
-        failed_mutations: &[],
-        store_dependent_derives: &[],
-        store_dependent_resources: (&[]).into(),
-    };
-    vm::eval(plan.code(code), &env, &[]).map(|outcome| outcome.value)
+) -> Result<exact_plan::Value, exact_core_eval::Trap> {
+    eval_bytes(plan, plan.code(code), slots, params)
+}
+
+fn eval_bytes(
+    plan: &exact_plan::Plan,
+    bytes: &[u8],
+    slots: &[exact_plan::Value],
+    params: &[exact_plan::Value],
+) -> Result<exact_plan::Value, exact_core_eval::Trap> {
+    use exact_core_eval::{lower, run, Scope, Step, Trap};
+    struct Bare<'a> {
+        slots: &'a [exact_plan::Value],
+        params: &'a [exact_plan::Value],
+    }
+    impl Scope for Bare<'_> {
+        fn slot(
+            &mut self,
+            slot: exact_plan::SlotsId,
+            pc: usize,
+        ) -> Result<exact_plan::Value, Trap> {
+            self.slots
+                .get(slot.0 as usize)
+                .cloned()
+                .ok_or(Trap::Malformed { pc })
+        }
+        fn executable(&self, _id: u32) -> Option<std::rc::Rc<[Step]>> {
+            None
+        }
+        fn cut(&self, region: Option<u32>) -> Option<u16> {
+            region.is_none().then_some(0)
+        }
+        fn param(&self, index: u16, pc: usize) -> Result<exact_plan::Value, Trap> {
+            self.params
+                .get(index as usize)
+                .cloned()
+                .ok_or(Trap::BadParam { pc, index })
+        }
+        fn store(
+            &mut self,
+            _slot: exact_plan::SlotsId,
+            _val: exact_plan::Value,
+            _pc: usize,
+        ) -> Result<(), Trap> {
+            Ok(())
+        }
+    }
+    let steps = lower(bytes).map_err(|_| Trap::Malformed { pc: 0 })?;
+    let mut scope = Bare { slots, params };
+    run(&steps, plan, &mut scope)
 }
 
 fn set_site(

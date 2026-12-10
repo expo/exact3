@@ -889,8 +889,8 @@ fn a_short_name_writes_a_library_params_line_in_full() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A kept icon's path, read through `exact_runner::icon_of` (stage 14 C2:
+/// A kept icon's path, read through `exact_plan_kernel_helpers::bridge::icon_of` (stage 14 C2:
 /// the one reader of an `icons` row, which strips an even-odd icon's marker).
 fn icon_path<'a>(plan: &'a exact_plan::Plan, row: &exact_plan::IconsRow) -> &'a str {
-    exact_runner::icon_of(plan, row).map_or("", |icon| icon.path)
+    exact_plan_kernel_helpers::bridge::icon_of(plan, row).map_or("", |icon| icon.path)
 }

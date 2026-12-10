@@ -472,6 +472,7 @@ grow = [
   [110, "Add opt-in ssr test-harness hooks (style_snapshot/harness.rs, CONTROLS bit, deliver_answer_unlanded, queue stall helpers) to cut exact-static-web off exact-runner (LLP 1230 Wave 5C-3)."],
   [200, "Account for tracked style_snapshot/harness.rs source lines after Wave 5C-3 merge (LLP 1230 Wave 5C-3)."],
   [60, "Add site_of, armed_timers, is_live_slot, boot_at_with_facts, wait=idle timer tiebreak, and opt-in hostless admission in core-plan/core-link to cut semantics/difftest off exact-runner (LLP 1230 Wave 7B-3)."],
+  [95, "Widen opt-in CONTROLS hostless admission/region lowering, add CoreEngine resource_args_by_name/dispatch_test_id_event and accessibilityTextSize Bool projection to cut contract/cli/tests off exact-runner (LLP 1230 Wave 6B)."],
 ]
 
 [[piece]]

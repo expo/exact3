@@ -443,7 +443,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn handler(&self, target: SlotId, kind: EventKind) -> Option<ActionsId> {
         let site = self
             .occurrence(target)
-            .map(|(id, _)| exact_plan::NodesId(*id));
+            .map(|(id, _)| exact_plan::NodesId(*id))
+            .or_else(|| self.core.declaration(target).map(exact_plan::NodesId));
         self.mounted
             .handler(&self.plan, target, site, kind)
             .ok()
@@ -558,10 +559,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .ok_or(ActionError::Event(EventError::UnknownTarget(target)))?;
         let changes = BTreeMap::new();
         let mut snapshot = Image::<DATA>::new(state, &changes);
-        let site = self.occurrence(target).map(|(id, f)| {
-            snapshot.context = f.clone();
-            exact_plan::NodesId(*id)
-        });
+        let site = self
+            .occurrence(target)
+            .map(|(id, f)| {
+                snapshot.context = f.clone();
+                exact_plan::NodesId(*id)
+            })
+            .or_else(|| self.core.declaration(target).map(exact_plan::NodesId));
         let (action, args) = self
             .mounted
             .invocation(

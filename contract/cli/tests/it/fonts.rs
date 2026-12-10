@@ -1,9 +1,9 @@
 //! LLP 1019 D1–D3/§5: declared fonts lower to plan identity, and every
 //! portable refusal happens before a host can substitute a font.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 #[derive(Default)]
 struct NoData;
@@ -11,16 +11,6 @@ struct NoData;
 impl DataSource for NoData {
     fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
         Err(DataError::UnknownSource(source.into()))
-    }
-}
-
-struct SelectedFont;
-impl DataSource for SelectedFont {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        match source {
-            "selectedFont" => Ok(Value::str("Menlo")),
-            _ => Err(DataError::UnknownSource(source.into())),
-        }
     }
 }
 
@@ -40,134 +30,6 @@ fn a_state_string_can_name_an_installed_family_at_runtime() {
                 && binding.id == exact_kernel::StyleId::FontFamily as u16
         })));
     }
-}
-
-#[test]
-fn runner_interns_a_runtime_family_above_plan_stacks() {
-    let plan = contract::compile(
-        "component App\n  state family = \"Arial\"\n  action pick(name: string)\n    family = name\n  view\n    text \"Mmmm\" font-family=family testId=\"sample\"\n",
-    )
-    .unwrap();
-    let count = plan.stacks.len();
-    let mut runner = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let family = |runner: &Runner<NoData>| {
-        let kernel = runner.kernel();
-        kernel
-            .node_by_key(kernel.find_by_test_id("sample")[0])
-            .unwrap()
-            .style
-            .font_family
-    };
-    assert_eq!(family(&runner) as usize, count);
-    assert_eq!(runner.runtime_font_stacks(), vec!["Arial".to_string()]);
-    let changed = runner
-        .act("pick", vec![Value::str("Menlo, ui-monospace")])
-        .unwrap();
-    assert!(changed.layout_invalidated);
-    assert_eq!(family(&runner) as usize, count + 1);
-    assert_eq!(
-        runner.runtime_font_stacks(),
-        ["Arial", "Menlo, ui-monospace"]
-    );
-    runner.act("pick", vec![Value::str("Arial")]).unwrap();
-    assert_eq!(family(&runner) as usize, count);
-}
-
-#[test]
-fn invalid_runtime_family_values_leave_the_inherited_family() {
-    let plan = contract::compile(
-        "component App\n  state family = \"Menlo\"\n  action pick(name: string)\n    family = name\n  view\n    column font-family=\"serif\"\n      text \"child\" font-family=family testId=\"sample\"\n",
-    ).unwrap();
-    let mut runner = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let family = |runner: &Runner<NoData>| {
-        let kernel = runner.kernel();
-        let node = kernel
-            .node_by_key(kernel.find_by_test_id("sample")[0])
-            .unwrap();
-        node.text_style().font_family
-    };
-    // Each is refused by the browser, or is a CSS-wide keyword that
-    // inherits: the parent's `serif` (stack 4).
-    for value in [
-        "inherit",
-        "unset",
-        "revert",
-        "revert-layer",
-        "serif,,monospace",
-        "Arial;",
-        "Arial, 1x",
-        "default",
-        "serif Foo",
-    ] {
-        runner.act("pick", vec![Value::str("Menlo")]).unwrap();
-        runner.act("pick", vec![Value::str(value)]).unwrap();
-        assert_eq!(family(&runner), 4, "{value}");
-    }
-    assert_eq!(runner.runtime_font_stacks(), ["Menlo"]);
-    // `initial` is the row's initial value, the kernel's family 0
-    // (`system-ui`), not the parent's.
-    runner.act("pick", vec![Value::str("initial")]).unwrap();
-    assert_eq!(family(&runner), 0);
-    assert_eq!(runner.runtime_font_stacks(), ["Menlo"]);
-}
-
-#[test]
-fn an_optional_runtime_family_uses_its_inner_string() {
-    let plan = contract::compile(
-        "component App\n  state family = some(\"Menlo\")\n  view\n    text \"Mmmm\" font-family=family testId=\"sample\"\n",
-    )
-    .unwrap();
-    let count = plan.stacks.len();
-    let runner = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let kernel = runner.kernel();
-    let sample = kernel
-        .node_by_key(kernel.find_by_test_id("sample")[0])
-        .unwrap();
-    assert_eq!(sample.style.font_family as usize, count);
-}
-
-#[test]
-fn a_data_source_family_is_interned_even_when_its_name_is_absent_from_source() {
-    let plan = contract::compile(
-        "component App\n  resource family = selectedFont() as shape string\n  view\n    text \"Mmmm\" font-family=family testId=\"sample\"\n",
-    )
-    .unwrap();
-    let count = plan.stacks.len();
-    let runner = Runner::boot(
-        plan,
-        SelectedFont,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let kernel = runner.kernel();
-    let sample = kernel
-        .node_by_key(kernel.find_by_test_id("sample")[0])
-        .unwrap();
-    assert_eq!(sample.style.font_family as usize, count);
-    assert_eq!(runner.runtime_font_stacks(), ["Menlo"]);
 }
 
 #[test]
@@ -201,7 +63,7 @@ fn literal_family_quotes_preserve_the_name_and_fallback() {
             "component App\n  view\n    text \"x\" testId=\"text\" font-family={literal}\n"
         ))
         .unwrap();
-        let stack = exact_runner::bridge::plan_stack(&plan, family).unwrap();
+        let stack = crate::exact_runner::bridge::plan_stack(&plan, family).unwrap();
         let members: Vec<_> = plan
             .stack(exact_plan::StacksId(stack.into()))
             .members

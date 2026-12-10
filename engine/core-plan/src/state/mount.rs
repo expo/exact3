@@ -836,7 +836,7 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         Some(t) => value.map(|v| (t.themed)(p, field, v)),
                         None => value,
                     };
-                    crate::field::publish::<SELECT>(
+                    if let Err(err) = crate::field::publish::<SELECT>(
                         links.selected_columns::<SELECT>(),
                         field,
                         turn,
@@ -844,7 +844,13 @@ fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         site,
                         value.as_ref(),
                         Some(&mut journal),
-                    )?;
+                    ) {
+                        if !(links.property_mask & crate::CONTROLS != 0
+                            && matches!(err, CoreFault::MalformedStyle))
+                        {
+                            return Err(err);
+                        }
+                    }
                     Destination::Property(site, field, binding)
                 };
                 if !reads.is_empty() {

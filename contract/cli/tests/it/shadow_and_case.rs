@@ -2,9 +2,9 @@
 //! applied where the kernel produces runs, so what is measured is what a
 //! host paints.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel::{Color, ColorValue, Kernel, Offer, StyleProps, Vec2};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Event, Runner};
 
 #[derive(Default)]
 struct NoData;

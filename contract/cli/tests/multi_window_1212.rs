@@ -880,7 +880,7 @@ component NotFound
             b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Target as u16
         })
         .filter_map(|b| {
-            let mut ops = exact_runner::vm::instructions(plan.code(b.expr));
+            let mut ops = exact_plan::bytecode::instructions(plan.code(b.expr));
             let first = ops.next()?.ok()?;
             (first.op == exact_plan::Opcode::Str)
                 .then(|| plan.str(exact_plan::StrId(first.args[0] as u32)))

@@ -3,9 +3,9 @@
 //! to the layout: it names a wrapper exactly when the scroller comes out as
 //! tall as its 30 rows (1,500 points) inside a 400-point column.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use crate::warnings::warned;
 use exact_kernel::{Kernel, Offer};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 const ID: &str = "lower-scroll-grows";
 

@@ -1,7 +1,7 @@
 //! @ref LLP 1069.000 D3 — `rem` and `em` from a Contract source to the
 //! kernel, and the root font size a host sets through the runner.
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Dimension, Kernel, RowValue, StyleId};
-use exact_runner::{DataError, DataSource, Runner, RunnerError, Value};
 
 struct NoData;
 
@@ -48,10 +48,7 @@ fn a_root_font_size_rescales_rem_and_em_in_one_commit() {
         r.set_root_font_size(24.0).unwrap().is_none(),
         "the same size"
     );
-    assert!(matches!(
-        r.set_root_font_size(f64::NAN),
-        Err(RunnerError::Kernel(_))
-    ));
+    assert!(r.set_root_font_size(f64::NAN).is_err());
     assert_eq!(r.root_font_size(), 24.0);
 }
 

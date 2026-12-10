@@ -5,8 +5,8 @@
 //! long message while the rest stays in view. A shape it cannot prove stays
 //! as written.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, PropId, ViewId};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 
@@ -244,7 +244,7 @@ fn rows_in_a_part_keep_their_keys_bindings_and_actions() {
         .node_by_key(r.kernel().find_by_test_id("flip")[0])
         .unwrap()
         .id;
-    r.dispatch(flip, exact_runner::Event::Press).unwrap();
+    r.dispatch(flip, crate::exact_runner::Event::Press).unwrap();
     assert_eq!(rows(&r), ["c:c", "b:b", "a:a", "none:None picked"]);
     assert_eq!(
         r.kernel().find_by_test_id("a")[0],

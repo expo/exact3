@@ -1,9 +1,9 @@
 //! LLP 1011.002: `contract/corpus/inline-image.contract`, an image in a
 //! paragraph's text, lowered to an `Image` child of its `Text` and placed in
 //! the line by the reference measurer.
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Kernel, VerticalAlign, INLINE_BOX_TEXT};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 use std::path::Path;
 
 struct NoData;
@@ -173,7 +173,8 @@ fn a_match_among_a_paragraphs_runs_is_read_as_an_if() {
             let k = r.kernel();
             k.node_by_key(k.find_by_test_id("clear")[0]).unwrap().id
         };
-        r.dispatch(clear, exact_runner::Event::Press).unwrap();
+        r.dispatch(clear, crate::exact_runner::Event::Press)
+            .unwrap();
         assert_eq!(runs(&r), ["Hello, ", "stranger"], "{source}");
     }
     // A multi-column paragraph's image is refused under a `match` too.

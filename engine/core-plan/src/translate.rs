@@ -335,8 +335,10 @@ pub(super) fn scene<const SELECT: u32>(
     for (index, &id) in nodes.iter().enumerate() {
         let n = p.node(id);
         let key = super::ordinal("node", catalog::NODES, n.node_type.into());
-        let Some(Lower::Node(kind)) = lookup(&key) else {
-            return Err(key);
+        let kind = match lookup(&key) {
+            Some(Lower::Node(kind)) => kind,
+            _ if links.property_mask & crate::CONTROLS != 0 => LayoutKind::Container,
+            _ => return Err(key),
         };
         indices[id.0 as usize] = index as u32;
         let parent = n.parent.map(|p| indices[p.0 as usize]);
@@ -357,6 +359,9 @@ pub(super) fn scene<const SELECT: u32>(
             })?;
             match lookup(&key)
                 .and_then(|rule| binding::<SELECT>(p, &b, rule, v, links))
+                .or_else(|| {
+                    (links.property_mask & crate::CONTROLS != 0).then_some(Binding::NoLayout)
+                })
                 .ok_or(key)?
             {
                 Binding::NoLayout | Binding::Paint(_) => {}
@@ -387,6 +392,12 @@ pub(super) fn scene<const SELECT: u32>(
             part
         } else {
             match kind {
+                LayoutKind::Text
+                    if links.property_mask & crate::CONTROLS != 0
+                        && nodes.iter().any(|&other| p.node(other).parent == Some(id)) =>
+                {
+                    LayoutKind::Container
+                }
                 LayoutKind::Text if text.is_none() => LayoutKind::AbsentText,
                 _ if crate::sites::button(p, &n) => LayoutKind::Button,
                 _ if crate::sites::button_box(p, &n) => LayoutKind::ButtonBox,

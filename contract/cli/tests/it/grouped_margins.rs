@@ -4,8 +4,8 @@
 //! host reports them (`Kernel::set_grouped_margins`), and the sheet's
 //! stand-ins give way to them where the author wrote nothing.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use exact_kernel::{Frame, GroupedMargins, Kernel, Offer, Op};
-use exact_runner::{DataError, DataSource, Event, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {

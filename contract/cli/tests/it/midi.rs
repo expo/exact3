@@ -187,13 +187,13 @@ fn reaching_midi_without_its_grant_warns_at_the_call() {
 }
 
 struct NoData;
-impl exact_runner::DataSource for NoData {
+impl exact_data_seam::DataSource for NoData {
     fn query(
         &mut self,
         source: &str,
         _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, exact_runner::DataError> {
-        Err(exact_runner::DataError::UnknownSource(source.into()))
+    ) -> Result<exact_plan::Value, exact_data_seam::DataError> {
+        Err(exact_data_seam::DataError::UnknownSource(source.into()))
     }
 }
 

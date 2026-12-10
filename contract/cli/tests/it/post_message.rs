@@ -2,7 +2,7 @@
 //! call reaches the host as its own command, in order, even when two presses
 //! land between frames with the same text (Grow a Garden kept only the second
 //! through a live argument).
-use exact_runner::{DataError, DataSource, Runner, Value};
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 
 const APP: &str = r#"component App
   state count = 0

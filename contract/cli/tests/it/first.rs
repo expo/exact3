@@ -1,8 +1,8 @@
 //! `first(list)` (LLP 1054.000 C4): `some` of a list's first item, `none`
 //! for an empty list, and a type error for anything but a list.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, PropId};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 /// `names(true)` is two names, `names(false)` none.
 struct Names;

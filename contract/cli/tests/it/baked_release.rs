@@ -1,11 +1,11 @@
 //! A resource's compiled value is released once nothing outside the runner
-//! holds it (`exact_runner::held`): a source that adopted it (LLP 1027 D11)
+//! holds it (`crate::exact_runner::held`): a source that adopted it (LLP 1027 D11)
 //! answers its edits through a mutation, as a live list does, and the
 //! baked copy of what it replaced is freed. A later read decodes the
 //! plan's bytes again: the value never changes for a reader.
 
+use crate::exact_runner::{DataError, DataSource, Items, Runner, Value};
 use exact_kernel::{Kernel, PropId};
-use exact_runner::{DataError, DataSource, Items, Runner, Value};
 
 const SRC: &str = r#"
 shape Row
@@ -136,7 +136,7 @@ fn an_adopted_value_replaced_on_screen_is_released_and_reads_the_same() {
     // Read for inspection, it is the same value, decoded again, and
     // released again after the next update.
     assert_eq!(r.resource("initial"), Some(&baked));
-    assert!(exact_runner::agent::state(&r).contains("\"baked\""));
+    assert!(crate::exact_runner::agent::state(&r).contains("\"baked\""));
     let again = first_row(&r);
     r.act("edit", vec![]).unwrap();
     assert!(!alive(&again), "an inspection's copy is released");

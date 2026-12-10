@@ -1,7 +1,7 @@
 //! LLP 1017 P6: named styles, proven on the kernel's rows after boot.
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Color, Dimension, Kernel, WhiteSpace};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 use std::path::Path;
 #[derive(Default)]
 struct NoData;
@@ -77,7 +77,8 @@ fn a_class_chooses_between_two_styles_by_state() {
     assert_eq!(idle.opacity, 0.5);
     // Only `Active` sets padding: the kernel's default while `Idle` is chosen.
     assert_eq!(idle.padding_top, Dimension::Points(0.0));
-    r.dispatch(chip_id, exact_runner::Event::Press).unwrap();
+    r.dispatch(chip_id, crate::exact_runner::Event::Press)
+        .unwrap();
     let (_, active) = chip(&r);
     assert_eq!(
         active.background_color,
@@ -86,7 +87,8 @@ fn a_class_chooses_between_two_styles_by_state() {
     assert_eq!(active.opacity, 1.0);
     assert_eq!(active.padding_top, Dimension::Points(12.0));
     assert_eq!(active.padding_left, Dimension::Points(12.0));
-    r.dispatch(chip_id, exact_runner::Event::Press).unwrap();
+    r.dispatch(chip_id, crate::exact_runner::Event::Press)
+        .unwrap();
     let (_, again) = chip(&r);
     assert_eq!(again.opacity, 0.5);
     assert_eq!(again.padding_top, Dimension::Points(0.0));
@@ -458,7 +460,7 @@ fn transparent_is_a_colour() {
         let k = r.kernel();
         k.node_by_key(k.find_by_test_id("flip")[0]).unwrap().id
     };
-    r.dispatch(flip, exact_runner::Event::Press).unwrap();
+    r.dispatch(flip, crate::exact_runner::Event::Press).unwrap();
     assert_eq!(
         style(&r, "box").text_color,
         Color::parse_hex("#ff0000").unwrap().into()
@@ -660,10 +662,10 @@ component Group
     };
     // The nested "auto" arm, reached.
     let turn = id(&r, "turn");
-    r.dispatch(turn, exact_runner::Event::Press).unwrap();
+    r.dispatch(turn, crate::exact_runner::Event::Press).unwrap();
     assert_eq!(spacing(&r, "nested"), Some(PropValue::Float(-1.0)));
     let flip = id(&r, "flip");
-    r.dispatch(flip, exact_runner::Event::Press).unwrap();
+    r.dispatch(flip, crate::exact_runner::Event::Press).unwrap();
     assert_eq!(spacing(&r, "choice"), Some(PropValue::Float(12.0)));
     assert_eq!(spacing(&r, "nested"), Some(PropValue::Float(12.0)));
     for (value, id, says) in [
@@ -1143,7 +1145,7 @@ component Corners
     let (id, initial) = style(&r, "box");
     assert_eq!(initial, Dimension::Points(4.0));
     assert_eq!(style(&r, "static").1, Dimension::Percent(25.0));
-    r.dispatch(id, exact_runner::Event::Press).unwrap();
+    r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
     assert_eq!(style(&r, "box").1, Dimension::Percent(50.0));
 }
 
@@ -1371,7 +1373,7 @@ component App
     runner
         .dispatch(
             runner.kernel().node_by_key(button).unwrap().id,
-            exact_runner::Event::Press,
+            crate::exact_runner::Event::Press,
         )
         .unwrap();
     assert_eq!(
@@ -1467,14 +1469,14 @@ fn a_computed_decoration_and_a_class_take_the_css_pair_in_either_order_and_case(
         .node_by_key(r.kernel().find_by_test_id("next")[0])
         .unwrap()
         .id;
-    r.dispatch(next, exact_runner::Event::Press).unwrap();
+    r.dispatch(next, crate::exact_runner::Event::Press).unwrap();
     assert_eq!(line(&r, "a"), L::Underline);
     assert_eq!(
         line(&r, "b"),
         L::None,
         "the class without the row clears it"
     );
-    r.dispatch(next, exact_runner::Event::Press).unwrap();
+    r.dispatch(next, crate::exact_runner::Event::Press).unwrap();
     assert_eq!(
         line(&r, "a"),
         L::None,

@@ -4,8 +4,8 @@
 //! follows Dynamic Type as Apple's own ramp does. Native hosts keep the
 //! text style's weight; web, neutral and terminal looks emphasize titles.
 //! An authored `font`, `font-size` or `font-weight` wins over its defaults.
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, RowValue, StyleId};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 

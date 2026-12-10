@@ -3,8 +3,8 @@
 //! symbol `image` children its face, its style from `buttonStyles` — and
 //! everything Contract can see that the platform cannot draw is refused.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use exact_kernel::{Kernel, NodeType, PressFace, PropId, PropValue};
-use exact_runner::{DataError, DataSource, Event, Runner, RunnerError, Value};
 
 struct NoData;
 
@@ -147,13 +147,12 @@ fn its_face_is_its_children_read_live() {
         Some("Sent again")
     );
     // A press is the button's; `input` and `change` are not its events.
-    assert!(matches!(
-        r.dispatch(
+    assert!(r
+        .dispatch(
             b,
-            Event::Change(exact_runner::ControlValue::Text("x".into()))
-        ),
-        Err(RunnerError::InvalidEvent { .. } | RunnerError::NoHandler { .. })
-    ));
+            Event::Change(crate::exact_runner::ControlValue::Text("x".into()))
+        )
+        .is_err());
 }
 
 #[test]

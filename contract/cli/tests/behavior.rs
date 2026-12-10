@@ -1,6 +1,9 @@
 //! The captured corpus observations and typed refusals (LLP 1177 §3).
 //! Kept separate from CLI integration tests so the gate can run them alone.
 
+#[path = "support/core_runner.rs"]
+pub(crate) mod exact_runner;
+
 #[path = "it/corpus.rs"]
 mod corpus;
 

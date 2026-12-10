@@ -1,7 +1,7 @@
 //! Check the compiler's development records beside its ordinary plan and map.
 use contract_lower::CaptureSites;
+use exact_plan::bytecode as vm;
 use exact_plan::{Opcode, Operand, Plan};
-use exact_runner::vm;
 use serde_json::{json, Value as Json};
 use std::{
     fs,

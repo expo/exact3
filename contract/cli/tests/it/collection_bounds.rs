@@ -1,7 +1,7 @@
 //! Literal refusals and the measured fallback for virtual collection bounds.
 use contract::BakeError;
+use exact_data_seam::{DataError, DataSource};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource};
 
 struct Rows;
 impl DataSource for Rows {

@@ -279,8 +279,8 @@ impl<'a> Builder<'a> {
                 }
             };
             match b.kind {
-                BindingKind::Prop => {
-                    if let Ok((prop, prop_val)) = bridge::prop_value(b.id, &val) {
+                BindingKind::Prop => match bridge::prop_value(b.id, &val) {
+                    Ok((prop, prop_val)) => {
                         let prop_val = bridge::icon_source(self.plan, prop, prop_val);
                         let mut refused = Vec::new();
                         let prop_val =
@@ -291,7 +291,13 @@ impl<'a> Builder<'a> {
                             value: prop_val,
                         });
                     }
-                }
+                    Err(reason) => {
+                        let name =
+                            exact_kernel::PropId::from_wire(b.id).map_or("prop", |p| p.name());
+                        self.journal
+                            .push(format!("binding {} ({name}) invalid: {reason:?}", b_id.0));
+                    }
+                },
                 BindingKind::Style => {
                     let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
                         continue;

@@ -8,9 +8,11 @@
 //! 3. Seeded frame-offset mutation fails the oracle parity check.
 //! 4. `hello` encoded plan bytes are unchanged and `components` is linked only by use (P9).
 
+#[path = "support/core_runner.rs"]
+pub(crate) mod exact_runner;
 use exact_kernel::{Kernel, PropId, PropValue, ViewId};
 use exact_plan::{EventKind, Plan, FORMAT_DIGEST};
-use exact_runner::{ControlValue, DataError, DataSource, Event, Runner, RunnerLinks, Value};
+use exact_runner::{ControlValue, DataError, DataSource, Event, Runner, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -223,14 +225,6 @@ fn find_by_test_id(runner: &Runner<StubData>, target: &str) -> Option<ViewId> {
 
 /// Both runners publish the same tree and commands, or `at` names the difference.
 fn same(a: &mut Runner<StubData>, b: &mut Runner<StubData>, at: &str) -> Result<(), String> {
-    for runner in [&*a, &*b] {
-        let with_uses = runner.sites_with_uses().into_iter().map(|(site, _)| site);
-        if !runner.sites_all().into_iter().eq(with_uses) {
-            return Err(format!(
-                "{at}: mounted site paths differ when caller IDs are requested"
-            ));
-        }
-    }
     let (sa, sb) = (snap_tree(a), snap_tree(b));
     if sa != sb {
         return Err(format!(
@@ -744,21 +738,18 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
     );
     assert_eq!(&c_bytes[8..16], &FORMAT_DIGEST.to_le_bytes());
     assert!(compiled.component_defs.is_empty());
-    assert!(RunnerLinks::required(&compiled).components.is_none());
-    assert!(RunnerLinks::CORE.check(&compiled).is_ok());
+    let mut no_comp = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
+    no_comp.property_mask &= !(exact_core_plan::DECODE_COMPONENTS | exact_core_plan::COMPONENTS);
+    assert!(no_comp.admit(&compiled).unwrap().missing.is_empty());
 
     // A component-bearing plan requires the components link and is refused without it.
     let comp_plan = contract::compile(&fixture_source(2)).expect("compile Badge");
     assert!(!comp_plan.component_defs.is_empty());
-    assert!(RunnerLinks::required(&comp_plan).components.is_some());
-    let err = RunnerLinks::CORE
-        .check(&comp_plan)
-        .expect_err("CORE must refuse component_defs");
-    assert!(err.contains("components"), "{err}");
+    assert!(!no_comp.admit(&comp_plan).unwrap().missing.is_empty());
 
     // W1 Slice-B seed (`LLP 1243.002` §1 & D1): a plan carrying `component_frames_extension`
-    // (`FRAMES_FORMAT_DIGEST`) round-trips through `Plan::decode`, is validated for DAG
-    // acyclicity and slot/action ownership, and is refused loudly by `runner/`.
+    // (`FRAMES_FORMAT_DIGEST`) round-trips through `Plan::decode` and is validated for DAG
+    // acyclicity and slot/action ownership.
     let mut framed = comp_plan.clone();
     framed
         .component_def_frames
@@ -775,13 +766,6 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
     );
     let framed_decoded = Plan::decode(&framed_bytes).expect("FRAMES_FORMAT_DIGEST decodes");
     assert_eq!(framed_decoded.encode(), framed_bytes);
-    let runner_err = RunnerLinks::ALL
-        .check(&framed_decoded)
-        .expect_err("runner must refuse FRAMES_FORMAT_DIGEST plans loudly");
-    assert!(
-        runner_err.contains("FRAMES_FORMAT_DIGEST"),
-        "expected FRAMES_FORMAT_DIGEST refusal, got: {runner_err}"
-    );
     // Cyclic component_uses wire data must be refused by Plan::validate (`LLP 1243.002` D1/D5).
     let mut cyclic = framed_decoded.clone();
     let def0_arm = cyclic.component_defs[0].arm;

@@ -1,9 +1,9 @@
 //! LLP 1017 P1: what the compiler refuses about values and names, and what
 //! bake's layout lint refuses that the compiler cannot see.
 
+use crate::exact_runner::{DataError, DataSource};
 use contract::BakeError;
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource};
 
 #[derive(Default)]
 struct NoData;
@@ -458,7 +458,7 @@ fn empty_controls_sized_by_flex(attrs: &str, width: f32) {
             let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{src}\n{e}"));
             contract::check(&plan).unwrap();
             let plan = contract::bake(plan, NoData).unwrap();
-            let mut runner = exact_runner::Runner::boot(
+            let mut runner = crate::exact_runner::Runner::boot(
                 plan,
                 NoData,
                 exact_kernel::Kernel::with_monospace(),
@@ -610,7 +610,7 @@ fn conditional_style_checks_preserve_computation_and_match_bindings() {
       text "branch"
 "#;
     let plan = contract::compile(source).unwrap();
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = crate::exact_runner::Runner::boot(
         plan,
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -618,7 +618,7 @@ fn conditional_style_checks_preserve_computation_and_match_bindings() {
         "/",
     )
     .unwrap();
-    let top = |runner: &exact_runner::Runner<NoData>| {
+    let top = |runner: &crate::exact_runner::Runner<NoData>| {
         let kernel = runner.kernel();
         let key = kernel.find_by_test_id("branch")[0];
         kernel.node_by_key(key).unwrap().style.top.clone()
@@ -644,7 +644,7 @@ fn a_platform_colour_is_a_plan_literal_never_data() {
       text "a" testId="chosen" color=(on ? "-exact-platform-color(ios lintTestOnColor, #010203)" : "-exact-platform-color(ios lintTestOffColor, #040506)")
       text "b" testId="named" color=named
 "##;
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = crate::exact_runner::Runner::boot(
         contract::compile(source).unwrap(),
         NoData,
         exact_kernel::Kernel::with_monospace(),
@@ -652,7 +652,7 @@ fn a_platform_colour_is_a_plan_literal_never_data() {
         "/",
     )
     .unwrap();
-    let color = |runner: &exact_runner::Runner<NoData>, id: &str| {
+    let color = |runner: &crate::exact_runner::Runner<NoData>, id: &str| {
         let kernel = runner.kernel();
         let key = kernel.find_by_test_id(id)[0];
         kernel.node_by_key(key).unwrap().style.text_color
@@ -706,7 +706,7 @@ fn conditional_pixel_lengths_compile_and_update() {
       text "branch"
 "#
         );
-        let mut runner = exact_runner::Runner::boot(
+        let mut runner = crate::exact_runner::Runner::boot(
             contract::compile(&source).unwrap(),
             NoData,
             exact_kernel::Kernel::with_monospace(),
@@ -746,7 +746,7 @@ fn a_bound_string_on_a_number_row_is_refused_as_its_literal_is() {
         );
     }
     // A pixel row reads `<n>px` where it binds, as the browser does.
-    let mut runner = exact_runner::Runner::boot(
+    let mut runner = crate::exact_runner::Runner::boot(
         contract::compile(&app(
             "text \"a\" testId=\"t\" font-size=`${size}px` letter-spacing=`${size / 16}px`",
         ))

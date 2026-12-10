@@ -2,8 +2,8 @@
 //! post's date line and its like count, formatted in the view from numbers
 //! the view holds, so an optimistic `+1` is a view change.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, PropId};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 
@@ -78,7 +78,7 @@ component App
 #[test]
 fn a_post_s_date_and_count_are_formatted_in_the_view() {
     let plan = contract::compile(SRC).unwrap();
-    assert_eq!(exact_runner::uses(&plan).to_string(), "format");
+    assert_eq!(crate::exact_runner::uses(&plan).to_string(), "format");
     let mut r = Runner::boot(
         plan,
         NoData,
@@ -165,7 +165,7 @@ fn the_roster_names_are_the_roster_s() {
         ),
     ] {
         let plan = contract::compile(src).unwrap();
-        assert_eq!(exact_runner::uses(&plan).to_string(), "", "{src}");
+        assert_eq!(crate::exact_runner::uses(&plan).to_string(), "", "{src}");
         let r = Runner::boot(
             plan,
             NoData,
@@ -207,7 +207,7 @@ fn a_field_s_number_an_age_and_an_iso_day() {
       text age testId="age"
 "#;
     let plan = contract::compile(src).unwrap();
-    assert_eq!(exact_runner::uses(&plan).to_string(), "");
+    assert_eq!(crate::exact_runner::uses(&plan).to_string(), "");
     let mut r = Runner::boot(
         plan,
         NoData,
@@ -223,7 +223,7 @@ fn a_field_s_number_an_age_and_an_iso_day() {
     let iso =
         "component App\n  view\n    text formatDate(1790000000000, 0, \"iso\") testId=\"x\"\n";
     let plan = contract::compile(iso).unwrap();
-    assert_eq!(exact_runner::uses(&plan).to_string(), "format");
+    assert_eq!(crate::exact_runner::uses(&plan).to_string(), "format");
     let r = Runner::boot(
         plan,
         NoData,
@@ -259,7 +259,7 @@ fn money_is_format_decimal_and_a_measure_is_to_fixed() {
       text `${km.toFixed(2)} km` testId="km"
 "#;
     let plan = contract::compile(src).unwrap();
-    assert_eq!(exact_runner::uses(&plan).to_string(), "format");
+    assert_eq!(crate::exact_runner::uses(&plan).to_string(), "format");
     let r = Runner::boot(
         plan,
         NoData,
@@ -317,7 +317,7 @@ fn a_total_its_currency_and_a_share() {
       text formatNumber(total, "decimal", 2) testId="cents"
 "#;
     let plan = contract::compile(src).unwrap();
-    assert_eq!(exact_runner::uses(&plan).to_string(), "format");
+    assert_eq!(crate::exact_runner::uses(&plan).to_string(), "format");
     let mut r = Runner::boot(
         plan,
         NoData,

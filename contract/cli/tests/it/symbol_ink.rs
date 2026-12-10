@@ -4,9 +4,9 @@
 //! native button's face keeps its tint (LLP 1115 D4), and a raster's tint is still its
 //! silhouette's paint.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Color, ColorValue, Kernel, StyleId};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 #[derive(Default)]
 struct NoData;
@@ -64,7 +64,7 @@ fn a_states_tint_is_answered_in_and_out_of_the_state_and_a_computed_source_by_wh
     let press = |r: &mut Runner<NoData>, id: &str| {
         let k = r.kernel();
         let view = k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id;
-        r.dispatch(view, exact_runner::Event::Press).unwrap();
+        r.dispatch(view, crate::exact_runner::Event::Press).unwrap();
     };
     let red: ColorValue = Color::parse_hex("#ff0000").unwrap().into();
     // Out of the state and in it, the symbol is its `color` (`currentcolor`), never the state's green.
@@ -126,13 +126,14 @@ fn a_computed_sources_state_tint_a_partial_template_and_an_apps_own_starts_with(
     assert_eq!(tint(&r, "partial"), None);
     let k = r.kernel();
     let flip = k.node_by_key(k.find_by_test_id("flip")[0]).unwrap().id;
-    r.dispatch(flip, exact_runner::Event::Press).unwrap();
+    r.dispatch(flip, crate::exact_runner::Event::Press).unwrap();
     // Disabled, the state's green is answered too: the symbol is its `color`.
     assert_ne!(tint(&r, "computed"), Some(green));
     // Still disabled, the source a raster now: its state's green is its paint again.
     let k = r.kernel();
     let raster = k.node_by_key(k.find_by_test_id("to-raster")[0]).unwrap().id;
-    r.dispatch(raster, exact_runner::Event::Press).unwrap();
+    r.dispatch(raster, crate::exact_runner::Event::Press)
+        .unwrap();
     assert_eq!(tint(&r, "computed"), Some(green));
     // An app's own `startsWith` is the app's: no answer is made through it, so nothing traps.
     let own = "fn startsWith(s: string, p: string): number = 1\ncomponent A\n  state pic = \"symbol:heart\"\n  view\n    column\n      image pic testId=\"computed\" -exact-tint-color=\"#ff0000\" alt=\"Pic\"\n";

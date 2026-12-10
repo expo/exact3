@@ -3,10 +3,10 @@
 //! parse, `exact_kernel::Icon`. The guard parses nothing: - Rust, by type: an `icons` row's
 //! `path` is an `exact_plan::IconPathId`, which `plan.str()` and the string pool don't take,
 //! and which can't be hashed or ordered (exact_plan's compile-fail doc tests hold the
-//! bypasses). Its one method out is called by `exact_runner::icon_of` alone. The scan: that
+//! bypasses). Its one method out is called by `exact_plan_kernel_helpers::bridge::icon_of` alone. The scan: that
 //! method's name, as text (comments and strings too), occurs EXACTLY twice across every
 //! scanned `.rs` file: on its definition line in exact_plan, and once inside the body of
-//! `exact_runner::icon_of` (the nearest `fn` line above the call). Any other occurrence, or a
+//! `exact_plan_kernel_helpers::bridge::icon_of` (the nearest `fn` line above the call). Any other occurrence, or a
 //! second one in `icon_of`, fails; the one call must be exactly the line `
 //! s(row.path.<escape>),`, and `fn icon_of` must be declared exactly once in that file.
 //! Excepted: this file, which builds fixtures of it. - JavaScript (`.js`, `.mjs`, `.ts`) in
@@ -32,7 +32,6 @@ const SCANNED: &[&str] = &[
     "js",
     "scripts",
     "contract",
-    "runner",
     "bake",
     "plan/src",
     "plan/kernel-helpers/src",
@@ -281,7 +280,7 @@ fn nothing_reads_an_icons_path_but_exact_kernel_icon() {
     }
     assert!(
         found.is_empty(),
-        "read an icon's path through exact_runner::icon_of / exact_kernel::Icon, not by hand:\n{}",
+        "read an icon's path through exact_plan_kernel_helpers::bridge::icon_of / exact_kernel::Icon, not by hand:\n{}",
         found.join("\n")
     );
     // The escape is named exactly twice: its definition, and one call in

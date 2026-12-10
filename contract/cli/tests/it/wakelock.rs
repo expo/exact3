@@ -1,9 +1,9 @@
 //! LLP 1125 D11: `wakelock` lowers to a prop on any element, a literal other
 //! than its two words is refused naming both, and a bound one follows state.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Kernel, PropId};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 struct NoData;
 

@@ -1,0 +1,1349 @@
+//! Shared runner-free `CoreEngine` (`ssr`) test harness for `contract/cli/tests/`
+//! (`LLP 1230` Wave 6B). Provides a drop-in `TestRunner<D: DataSource>` over `CoreEngine`
+//! plus `DevStyleSnapshot`, `exact-data-seam`, `exact-plan-analysis`, and `exact-plan-observe`.
+
+#![allow(dead_code, unused_imports)]
+
+pub use exact_data_seam::failure::FailureCode;
+pub use exact_data_seam::{
+    Answer, CallOrigin, DataError, DataSource, Dispatch, FailureKind, Outcome, Overlaid, Reply,
+    Request, RequestOut, Response, Store, Work, Write,
+};
+pub use exact_origin_state::time;
+pub use exact_origin_state::time::{Launch, Place, WallTime};
+pub use exact_plan::bytecode as vm;
+pub use exact_plan::{Items, Value};
+pub use exact_plan_analysis::delivery::{BuildAuthority, Delivery};
+pub use exact_plan_analysis::page::Page;
+pub use exact_plan_analysis::viewport::{
+    Contrast, Fold, Posture, Preferences, Viewport, Viewport as AnalysisViewport,
+};
+pub use exact_plan_analysis::TIMER_FIRE_LIMIT;
+pub use exact_plan_kernel_helpers::{
+    bridge,
+    bridge::icon_of,
+    decorations, design,
+    head::Head,
+    uses::{uses, Capability, Uses},
+};
+
+use exact_core_engine::{Capability as EngineCapability, CoreEngine, DevStyleSnapshot, HostInputs};
+use exact_engine_api::{
+    CallFailure, CallFailureKind, Calls, Engine, Measurement, Metrics, Reply as EngineReply,
+    StyledPlatform, Ticket, Verdict, Viewport as EngineViewport,
+};
+use exact_kernel::{Kernel, PropId, ViewId};
+use exact_plan::{EventKind, Plan};
+use exact_route::Router;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub struct Mono;
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        use exact_kernel::{
+            AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun, TextStyle,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r.runs[0].style.font_size;
+        let runs = [TextRun::new(
+            &text,
+            TextStyle {
+                font_size: size,
+                ..TextStyle::from_style(&Default::default())
+            },
+        )];
+        let m = exact_kernel::MonospaceMeasurer::default().measure(&TextMeasureRequest {
+            runs: &runs,
+            paragraph: exact_kernel::text::Paragraph::from_style(&Default::default()),
+            width: r.width,
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        });
+        Metrics::new(m.width, m.height, m.first_baseline.unwrap_or(0.))
+    }
+}
+
+pub fn from_plan_viewport(
+    plan: Plan,
+    session: u64,
+    viewport: EngineViewport,
+) -> Result<CoreEngine, String> {
+    let column = exact_kernel::style::metrics::column();
+    let mut links = exact_core_link::dynamic(column);
+    links.property_mask = (links.property_mask & !exact_core_plan::TABS)
+        | exact_core_plan::tabs(&plan)
+        | exact_core_plan::IMAGES
+        | exact_core_plan::CONTROLS;
+    links.regions = Some(exact_core_plan::delivering(
+        exact_core_plan::tab_regions_with::<
+            {
+                exact_core_plan::UNREAD_ROWS
+                    | exact_core_plan::GUARD_CALLS
+                    | exact_core_plan::IMAGES
+                    | exact_core_plan::CONTROLS
+            },
+        >(),
+        |program, p, region, scope, kept| {
+            exact_core_plan::delivered_tabs(program, p, region, scope, kept, |p, region| {
+                exact_core_plan::delivered_regions(p)
+                    .into_iter()
+                    .find(|fed| fed.0 == region)
+                    .map(|fed| fed.1)
+            })
+        },
+    ));
+    if let Some(routes) = links.routes {
+        links.routes = Some(exact_core_engine::session_routes(routes));
+    }
+    CoreEngine::selected(
+        plan,
+        session,
+        HostInputs {
+            viewport,
+            platform: Box::new(Mono),
+            column,
+        },
+        links,
+    )
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ControlValue {
+    Text(String),
+    Checked(bool),
+    Number(f64),
+}
+
+impl From<&str> for ControlValue {
+    fn from(s: &str) -> Self {
+        Self::Text(s.into())
+    }
+}
+impl From<String> for ControlValue {
+    fn from(s: String) -> Self {
+        Self::Text(s)
+    }
+}
+impl From<bool> for ControlValue {
+    fn from(b: bool) -> Self {
+        Self::Checked(b)
+    }
+}
+impl From<f64> for ControlValue {
+    fn from(n: f64) -> Self {
+        Self::Number(n)
+    }
+}
+
+impl ControlValue {
+    fn into_plan_value(self) -> Value {
+        match self {
+            Self::Text(s) => Value::str(&s),
+            Self::Checked(b) => Value::Bool(b),
+            Self::Number(n) => Value::Number(n),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct KeyboardEvent {
+    pub key: String,
+    pub alt: bool,
+    pub ctrl: bool,
+    pub meta: bool,
+    pub shift: bool,
+    pub repeat: bool,
+}
+
+impl KeyboardEvent {
+    pub fn chord(key: &str) -> Self {
+        Self {
+            key: key.into(),
+            alt: false,
+            ctrl: false,
+            meta: false,
+            shift: false,
+            repeat: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ScrollEvent {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+    pub client_width: f64,
+    pub client_height: f64,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    Press,
+    Longpress,
+    Dblclick,
+    Contextmenu,
+    Submit,
+    Focus,
+    Blur,
+    Close,
+    Load,
+    Message(String),
+    Media(EventKind, String),
+    Input(ControlValue),
+    Change(ControlValue),
+    Hover(bool),
+    Key(KeyboardEvent),
+    Keyup(KeyboardEvent),
+    Keycapture(KeyboardEvent),
+    Focusin {
+        within: bool,
+    },
+    Focusout {
+        within: bool,
+    },
+    Scroll(ScrollEvent),
+    Scrollend,
+    Scrolldragstart,
+    Swiperight,
+    Swipeleft,
+    Reachstart,
+    Reachend,
+    Navigate(String),
+    Pan(f64, f64),
+    PanRelease(f64, f64),
+    Heightrelease(f64, f64),
+    ReorderDrop {
+        item: String,
+        before: Option<String>,
+    },
+    Intersect {
+        is_intersecting: bool,
+        intersection_ratio: f64,
+    },
+    Custom(EventKind, Vec<Value>),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Advanced {
+    pub receipts: Vec<()>,
+    pub now_ms: f64,
+    pub error: Option<String>,
+}
+
+impl Event {
+    pub fn scroll_payload(raw: &str) -> Option<Self> {
+        let parts: Vec<f64> = raw
+            .split(',')
+            .map(|s| s.trim().parse::<f64>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        if parts.len() != 6 || parts.iter().any(|x| !x.is_finite()) {
+            return None;
+        }
+        if parts[2] < 0.0 || parts[3] < 0.0 || parts[4] < 0.0 || parts[5] < 0.0 {
+            return None;
+        }
+        Some(Self::Scroll(ScrollEvent {
+            left: parts[0],
+            top: parts[1],
+            width: parts[2],
+            height: parts[3],
+            client_width: parts[4],
+            client_height: parts[5],
+        }))
+    }
+
+    pub fn key(spec: &str) -> Self {
+        let mut alt = false;
+        let mut ctrl = false;
+        let mut meta = false;
+        let mut shift = false;
+        let mut key = spec;
+        if let Some((prefix, rest)) = spec.rsplit_once('+') {
+            if !rest.is_empty() {
+                for m in prefix.split('+') {
+                    match m {
+                        "Alt" => alt = true,
+                        "Control" => ctrl = true,
+                        "Meta" => meta = true,
+                        "Shift" => shift = true,
+                        _ => {}
+                    }
+                }
+                key = rest;
+            } else if prefix.ends_with('+') {
+                let p = &prefix[..prefix.len() - 1];
+                for m in p.split('+') {
+                    match m {
+                        "Alt" => alt = true,
+                        "Control" => ctrl = true,
+                        "Meta" => meta = true,
+                        "Shift" => shift = true,
+                        _ => {}
+                    }
+                }
+                key = "+";
+            }
+        }
+        Self::Key(KeyboardEvent {
+            key: key.into(),
+            alt,
+            ctrl,
+            meta,
+            shift,
+            repeat: false,
+        })
+    }
+
+    pub fn of_host_kind(kind: u32, payload: &str) -> Result<Self, &'static str> {
+        match kind {
+            21 => {
+                let mut parts = payload.splitn(5, '\n');
+                let formats = parts.next().ok_or("invalid Markdown selection")?;
+                let mixed = match parts.next().ok_or("invalid Markdown selection")? {
+                    "0" => false,
+                    "1" => true,
+                    _ => return Err("invalid Markdown selection"),
+                };
+                let unavailable = parts.next().ok_or("invalid Markdown selection")?;
+                let atom = parts.next().ok_or("invalid Markdown selection")?;
+                let link = parts.next().ok_or("invalid Markdown selection")?;
+                let tokens = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ');
+                if !tokens(formats) || !tokens(unavailable) {
+                    return Err("invalid Markdown selection");
+                }
+                let rec = Value::record(vec![
+                    Value::str(formats),
+                    Value::Bool(mixed),
+                    Value::str(link),
+                    Value::str(unavailable),
+                    Value::str(atom),
+                ]);
+                Ok(Self::Custom(EventKind::Select, vec![rec]))
+            }
+            50 => {
+                let (old, new) = payload.split_once(',').ok_or("invalid toggle event")?;
+                if ![old, new].iter().all(|s| matches!(*s, "open" | "closed")) {
+                    return Err("invalid toggle event");
+                }
+                let rec = Value::record(vec![Value::str(old), Value::str(new)]);
+                Ok(Self::Custom(EventKind::Toggle, vec![rec]))
+            }
+            59 => {
+                let mut lines = payload.splitn(4, '\n');
+                let first = lines.next().ok_or("invalid atom press")?;
+                let mut head = first.split(',');
+                let start: f64 = head
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("invalid atom press")?;
+                let end: f64 = head
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("invalid atom press")?;
+                let mods = head.next().ok_or("invalid atom press")?;
+                if head.next().is_some() {
+                    return Err("invalid atom press");
+                }
+                let kind_name = lines.next().ok_or("invalid atom press")?;
+                let href = lines.next().ok_or("invalid atom press")?;
+                let source = lines.next().ok_or("invalid atom press")?;
+                let whole = |n: f64| n.is_finite() && n >= 0.0 && n.fract() == 0.0;
+                let fits = whole(start)
+                    && whole(end)
+                    && start < end
+                    && (end - start) as usize == source.encode_utf16().count();
+                if !fits || kind_name.is_empty() {
+                    return Err("invalid atom press");
+                }
+                let shift = mods.contains("Shift");
+                let ctrl = mods.contains("Control");
+                let alt = mods.contains("Alt");
+                let meta = mods.contains("Meta");
+                let rec = Value::record(vec![
+                    Value::str(kind_name),
+                    Value::str(source),
+                    Value::str(href),
+                    Value::Number(start),
+                    Value::Number(end),
+                    Value::Bool(shift),
+                    Value::Bool(ctrl),
+                    Value::Bool(alt),
+                    Value::Bool(meta),
+                ]);
+                Ok(Self::Custom(EventKind::Atompress, vec![rec]))
+            }
+            _ => Err("unknown event kind"),
+        }
+    }
+}
+
+/// String-backed test error preserving `RunnerError` match arms.
+pub type RunnerError = String;
+
+/// Minimal commit receipt returned by `act` / `dispatch` in tests inspecting layout flags.
+#[derive(Clone, Debug, Default)]
+pub struct CommitReceipt {
+    pub epoch: u64,
+    pub layout_invalidated: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingRequest {
+    pub ticket: Ticket,
+    pub target: String,
+    pub request: Request,
+    pub forced: bool,
+    cap: EngineCapability,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Command {
+    pub name: String,
+    pub args: Vec<Value>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CollectionSnapshot {
+    pub view: ViewId,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct IntersectDue {
+    pub view: ViewId,
+    pub is_intersecting: bool,
+    pub intersection_ratio: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Carried {
+    pub router: Option<Router>,
+    pub slots: BTreeMap<String, Value>,
+    pub store: Vec<(String, Vec<u8>)>,
+}
+
+/// Drop-in `Runner<D>` replacement built over `CoreEngine` (`ssr`) + `DevStyleSnapshot`.
+pub struct Runner<D: DataSource = ()> {
+    pub engine: CoreEngine,
+    pub data: D,
+    snapshot: DevStyleSnapshot,
+    store: Store,
+    pending_http: Vec<PendingRequest>,
+    live_caps: BTreeMap<Ticket, EngineCapability>,
+    cancelled: BTreeSet<Ticket>,
+    viewport: AnalysisViewport,
+    page: Page,
+    root_font_size: f32,
+    display_scale: f32,
+    last_url: String,
+    last_top: u64,
+    route_changed: bool,
+    ahead: Option<String>,
+    stalled_queues: BTreeMap<usize, Vec<Value>>,
+    presenting_frames: bool,
+}
+
+impl<D: DataSource> Runner<D> {
+    pub fn boot(
+        plan: Plan,
+        data: D,
+        _kernel: Kernel,
+        viewport: AnalysisViewport,
+        url: &str,
+    ) -> Result<Self, String> {
+        Self::boot_internal(plan, data, viewport, url, None, Vec::new())
+    }
+
+    pub fn boot_stored(
+        plan: Plan,
+        data: D,
+        _kernel: Kernel,
+        store_entries: Vec<(String, Vec<u8>)>,
+        viewport: AnalysisViewport,
+        url: &str,
+    ) -> Result<Self, String> {
+        Self::boot_internal(plan, data, viewport, url, None, store_entries)
+    }
+
+    pub fn boot_carrying(
+        plan: Plan,
+        data: D,
+        _kernel: Kernel,
+        carried: &Carried,
+        viewport: AnalysisViewport,
+        url: &str,
+    ) -> Result<Self, String> {
+        Self::boot_internal(
+            plan,
+            data,
+            viewport,
+            url,
+            carried.router.clone(),
+            carried.store.clone(),
+        )
+    }
+
+    fn boot_internal(
+        plan: Plan,
+        data: D,
+        viewport: AnalysisViewport,
+        url: &str,
+        carried_router: Option<Router>,
+        store_entries: Vec<(String, Vec<u8>)>,
+    ) -> Result<Self, String> {
+        let vp = EngineViewport {
+            width: viewport.width as f32,
+            height: viewport.height as f32,
+            font: 16.0,
+        };
+        let mut engine = from_plan_viewport(plan, 1, vp)?;
+        engine.open(url).map_err(|e| format!("{e:?}"))?;
+        if let Some(router) = carried_router {
+            let v = engine.set_committed_router(router);
+            if v != Verdict::Accepted {
+                return Err(format!("carried router refused: {v:?}"));
+            }
+        }
+        let store = Store::new(data.grants(), store_entries);
+        let snapshot = engine.style_snapshot()?;
+        let last_url = engine.url();
+        let last_top = engine
+            .committed_router()
+            .and_then(|r| exact_route::top(&r).map(|e| e.id))
+            .unwrap_or(0);
+        let mut runner = Self {
+            engine,
+            data,
+            snapshot,
+            store,
+            pending_http: Vec::new(),
+            live_caps: BTreeMap::new(),
+            cancelled: BTreeSet::new(),
+            viewport,
+            page: Page::default(),
+            root_font_size: 16.0,
+            display_scale: 1.0,
+            last_url,
+            last_top,
+            route_changed: true,
+            ahead: None,
+            stalled_queues: BTreeMap::new(),
+            presenting_frames: false,
+        };
+        runner.pump_data();
+        runner.refresh();
+        Ok(runner)
+    }
+
+    fn refresh(&mut self) {
+        self.pump_data();
+        // Flush any pending CoreEngine delta so `numbers` / `sites` reflect newly mounted nodes.
+        while let Ok(Some(rev)) = self.engine.take_revision() {
+            let _ = self.engine.acknowledge(exact_engine_api::Acknowledgement {
+                session: rev.header.session,
+                generation: rev.header.generation,
+                revision: rev.header.revision,
+            });
+        }
+        self.snapshot = self.engine.style_snapshot().expect("style_snapshot");
+        if (self.root_font_size - 16.0).abs() > f32::EPSILON {
+            let _ = self
+                .snapshot
+                .kernel_mut()
+                .set_root_font_size(self.root_font_size);
+        }
+        if (self.display_scale - 1.0).abs() > f32::EPSILON {
+            let _ = self
+                .snapshot
+                .kernel_mut()
+                .set_display_scale(self.display_scale);
+        }
+        let url = self.engine.url();
+        let top = self
+            .engine
+            .committed_router()
+            .and_then(|r| exact_route::top(&r).map(|e| e.id))
+            .unwrap_or(0);
+        if url != self.last_url || top != self.last_top {
+            self.last_url = url;
+            self.last_top = top;
+            self.route_changed = true;
+        }
+    }
+
+    fn pump_data(&mut self) {
+        for _ in 0..32 {
+            for ticket in self.engine.take_cancelled() {
+                self.live_caps.remove(&ticket);
+                self.cancelled.insert(ticket);
+            }
+            for work in self.engine.take_work() {
+                let ticket = work.capability.ticket();
+                self.live_caps.insert(ticket, work.capability.clone());
+                let forced = work.forced;
+                let target = work.target.clone();
+                let mut req = Request::get(&work.url);
+                req.method = work.method;
+                req.headers = work.headers;
+                req.body = work.body;
+                self.pending_http.push(PendingRequest {
+                    ticket,
+                    target,
+                    request: req,
+                    forced,
+                    cap: work.capability,
+                });
+            }
+            let calls = self.engine.take_calls();
+            if calls.is_empty() {
+                break;
+            }
+            for call in calls {
+                let ticket = call.capability.ticket();
+                let target = call.target.clone();
+                let args = match Value::from_bytes(&call.args) {
+                    Ok(Value::List(items)) => items.to_vec(),
+                    _ => Vec::new(),
+                };
+                match self.data.answer(&mut self.store, &call.source, &args) {
+                    Ok(Answer::Now(val)) => {
+                        let _ = self
+                            .engine
+                            .deliver(&call.capability, EngineReply::Called(Ok(val.to_bytes())));
+                    }
+                    Ok(Answer::Later(req)) => {
+                        self.live_caps.insert(ticket, call.capability.clone());
+                        self.pending_http.push(PendingRequest {
+                            ticket,
+                            target,
+                            request: req,
+                            forced: false,
+                            cap: call.capability,
+                        });
+                    }
+                    Err(e) => {
+                        let kind = match &e {
+                            DataError::UnknownSource(_) => CallFailureKind::UnknownSource,
+                            DataError::BadArguments(_) => CallFailureKind::BadArguments,
+                            _ => CallFailureKind::Unavailable,
+                        };
+                        let _ = self.engine.deliver(
+                            &call.capability,
+                            EngineReply::Called(Err(CallFailure {
+                                kind,
+                                message: format!("{e:?}"),
+                            })),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn plan(&self) -> &Plan {
+        self.engine.plan()
+    }
+
+    pub fn kernel(&self) -> &Kernel {
+        self.snapshot.kernel()
+    }
+
+    pub fn kernel_mut(&mut self) -> &mut Kernel {
+        self.snapshot.kernel_mut()
+    }
+
+    /// Map a snapshot `ViewId` back to its stable live `CoreEngine` node ID.
+    pub fn core_node(&self, view: ViewId) -> exact_engine_api::Node {
+        self.snapshot.map_back(view)
+    }
+
+    pub fn roots(&self) -> Vec<ViewId> {
+        self.snapshot.kernel().roots()
+    }
+
+    pub fn data(&mut self) -> &mut D {
+        &mut self.data
+    }
+
+    pub fn data_ref(&self) -> &D {
+        &self.data
+    }
+
+    pub fn site_of(&self, view: ViewId) -> Option<(exact_plan::NodesId, ())> {
+        self.snapshot.view_site(view).map(|s| (s, ()))
+    }
+
+    pub fn handlers(&self) -> exact_kernel::SortedMap<ViewId, Vec<EventKind>> {
+        let mut map = exact_kernel::SortedMap::new();
+        let k = self.snapshot.kernel();
+        let mut stack = k.roots();
+        while let Some(view) = stack.pop() {
+            let events = self.snapshot.handlers_of_view(view);
+            if !events.is_empty() {
+                map.insert(view, events);
+            }
+            if let Some(node) = k.node(view) {
+                stack.extend(node.children());
+            }
+        }
+        map
+    }
+
+    pub fn bind_roles(&self) {}
+
+    pub fn set_full_evaluation(&mut self, _full: bool) {}
+
+    pub fn top_layer(&self, _ids: &[ViewId]) {}
+
+    pub fn host_root_font_size(&self) -> f64 {
+        f64::from(self.root_font_size)
+    }
+
+    pub fn collections(&self) -> Vec<CollectionSnapshot> {
+        let mut out = Vec::new();
+        for row in self.snapshot.kernel().rows(None).unwrap_or_default() {
+            if let Some(c) = self.snapshot.collection(row.id) {
+                out.push(CollectionSnapshot {
+                    view: row.id,
+                    count: c.count,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn intersect_due(&self) -> Vec<IntersectDue> {
+        let mut out = Vec::new();
+        for row in self.snapshot.kernel().rows(None).unwrap_or_default() {
+            if self
+                .snapshot
+                .handlers_of_view(row.id)
+                .contains(&EventKind::Intersect)
+            {
+                out.push(IntersectDue {
+                    view: row.id,
+                    is_intersecting: true,
+                    intersection_ratio: 1.0,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn intersect_delivered(&mut self, _entry: &IntersectDue) -> bool {
+        true
+    }
+
+    pub fn host_root(&mut self, location: &str) -> Result<Option<()>, String> {
+        self.host_go(location)
+    }
+
+    pub fn store_changed(&mut self, _entries: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        self.refresh();
+        Ok(())
+    }
+
+    pub fn slot(&self, name: &str) -> Option<&Value> {
+        self.engine.slot_by_name(name)
+    }
+
+    pub fn derive(&self, name: &str) -> Option<&Value> {
+        self.engine.derive_by_name(name)
+    }
+
+    pub fn resource(&self, name: &str) -> Option<&Value> {
+        self.engine.resource_by_name(name)
+    }
+
+    pub fn resource_args(&self, name: &str) -> Option<&[Value]> {
+        self.engine.resource_args_by_name(name)
+    }
+
+    pub fn head(&self) -> Head {
+        self.snapshot.head()
+    }
+
+    pub fn inactive(&self, view: ViewId) -> bool {
+        self.snapshot.inactive(view)
+    }
+
+    pub fn handlers_of(&self, view: ViewId) -> Vec<EventKind> {
+        self.snapshot.handlers_of_view(view)
+    }
+
+    pub fn journal(&self) -> impl Iterator<Item = &str> {
+        self.snapshot.journal()
+    }
+
+    pub fn now_ms(&self) -> f64 {
+        self.engine.now_ms()
+    }
+
+    pub fn timer_due_ms(&self) -> Option<f64> {
+        if self.presenting_frames && self.plan().timers.iter().all(|t| t.frame) {
+            return None;
+        }
+        exact_engine_api::Deadlines::deadline(&self.engine).map(|d| d.at_ms)
+    }
+
+    pub fn wants_frames(&self) -> bool {
+        self.plan().timers.iter().any(|t| t.frame)
+    }
+
+    pub fn present_frames(&mut self, presenting: bool) {
+        self.presenting_frames = presenting;
+    }
+
+    pub fn frame(&mut self, at_ms: f64) -> Advanced {
+        let before = self.engine.turns(0).len();
+        let mut fired = 0usize;
+        if let Some(d) = exact_engine_api::Deadlines::deadline(&self.engine) {
+            let verdict = self.engine.clock_to(d.at_ms);
+            self.refresh();
+            let after = self.engine.turns(0).len();
+            fired = after.saturating_sub(before).max(1);
+            if at_ms > self.engine.now_ms() {
+                // Seek clock to frame timestamp without firing extra virtual frames.
+            }
+            return Advanced {
+                receipts: vec![(); fired],
+                now_ms: self.engine.now_ms().max(at_ms),
+                error: (verdict != Verdict::Accepted).then(|| format!("{verdict:?}")),
+            };
+        }
+        Advanced {
+            receipts: vec![(); fired],
+            now_ms: self.engine.now_ms(),
+            error: None,
+        }
+    }
+
+    pub fn advance_timed(&mut self, cutoff_ms: f64) -> Advanced {
+        if self.presenting_frames && self.plan().timers.iter().all(|t| t.frame) {
+            return Advanced {
+                receipts: Vec::new(),
+                now_ms: cutoff_ms,
+                error: None,
+            };
+        }
+        let before = self.engine.turns(0).len();
+        let verdict = self.engine.clock_to(cutoff_ms);
+        self.refresh();
+        let after = self.engine.turns(0).len();
+        Advanced {
+            receipts: vec![(); after.saturating_sub(before)],
+            now_ms: self.engine.now_ms(),
+            error: (verdict != Verdict::Accepted).then(|| format!("{verdict:?}")),
+        }
+    }
+
+    pub fn viewport(&self) -> AnalysisViewport {
+        self.viewport
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    pub fn root_font_size(&self) -> f64 {
+        f64::from(self.root_font_size)
+    }
+
+    pub fn set_root_font_size(&mut self, px: f64) -> Result<Option<()>, String> {
+        let size = px as f32;
+        if !size.is_finite() || size <= 0.0 {
+            return Err("invalid root font size".into());
+        }
+        self.root_font_size = size;
+        self.snapshot
+            .kernel_mut()
+            .set_root_font_size(size)
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(Some(()))
+    }
+
+    pub fn set_display_scale(&mut self, scale: f64) -> Result<Option<()>, String> {
+        let s = scale as f32;
+        if !s.is_finite() || s <= 0.0 {
+            return Err("invalid display scale".into());
+        }
+        self.display_scale = s;
+        self.snapshot
+            .kernel_mut()
+            .set_display_scale(s)
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(Some(()))
+    }
+
+    pub fn set_viewport(&mut self, width: f64, height: f64) -> Result<Option<()>, String> {
+        self.viewport.width = width;
+        self.viewport.height = height;
+        let _ = self.engine.resize(EngineViewport {
+            width: width as f32,
+            height: height as f32,
+            font: self.root_font_size,
+        });
+        self.refresh();
+        Ok(Some(()))
+    }
+
+    pub fn set_preferences(&mut self, prefs: Preferences) -> Result<Option<CommitReceipt>, String> {
+        if self.viewport.preferences == prefs {
+            return Ok(None);
+        }
+        self.viewport.preferences = prefs;
+        self.snapshot.kernel_mut().set_bold_text(prefs.bold_text);
+        Ok(Some(CommitReceipt {
+            epoch: self.engine.turns(0).len() as u64 + 1,
+            layout_invalidated: true,
+        }))
+    }
+
+    pub fn set_bold_text(&mut self, bold: bool) -> Result<Option<CommitReceipt>, String> {
+        let mut prefs = self.viewport.preferences;
+        if prefs.bold_text == bold {
+            return Ok(None);
+        }
+        prefs.bold_text = bold;
+        self.set_preferences(prefs)
+    }
+
+    pub fn set_page(&mut self, page: Page) -> Result<Option<()>, String> {
+        self.page = page;
+        Ok(Some(()))
+    }
+
+    pub fn set_fold(&mut self, fold: Fold) -> Result<Option<()>, String> {
+        self.viewport.fold = fold;
+        Ok(Some(()))
+    }
+
+    pub fn take_commands(&mut self) -> Vec<Command> {
+        self.engine
+            .drain_session_commands()
+            .into_iter()
+            .map(|(name, args)| Command { name, args })
+            .collect()
+    }
+
+    pub fn take_requests(&mut self) -> Vec<PendingRequest> {
+        self.pump_data();
+        std::mem::take(&mut self.pending_http)
+    }
+
+    pub fn pending(&self) -> Vec<(String, Ticket)> {
+        self.pending_http
+            .iter()
+            .map(|r| (r.request.url.clone(), r.ticket))
+            .collect()
+    }
+
+    pub fn holds(&self, ticket: Ticket) -> bool {
+        self.live_caps
+            .get(&ticket)
+            .is_some_and(|cap| self.engine.admits_reply(cap).is_ok())
+    }
+
+    pub fn fulfill(&mut self, ticket: Ticket, outcome: Outcome) -> Result<Option<()>, String> {
+        let Some(cap) = self.live_caps.remove(&ticket) else {
+            return Ok(None);
+        };
+        let reply = match outcome {
+            Outcome::Response(Response {
+                status,
+                headers,
+                body,
+            }) => EngineReply::Response {
+                status,
+                headers,
+                body,
+            },
+            Outcome::Failed { kind, message } => EngineReply::Failed {
+                kind: match kind {
+                    FailureKind::Network => exact_engine_api::FailureKind::Network,
+                    FailureKind::Timeout => exact_engine_api::FailureKind::Timeout,
+                    FailureKind::Refused => exact_engine_api::FailureKind::Refused,
+                    _ => exact_engine_api::FailureKind::Status,
+                },
+                message,
+            },
+            other => return Err(format!("unsupported outcome: {other:?}")),
+        };
+        let verdict = self.engine.deliver(&cap, reply);
+        self.refresh();
+        if verdict == Verdict::Accepted {
+            Ok(Some(()))
+        } else {
+            Err(format!("{verdict:?}"))
+        }
+    }
+
+    pub fn act(&mut self, name: &str, params: Vec<Value>) -> Result<CommitReceipt, String> {
+        let res = self.engine.act_by_name(name, &params);
+        self.refresh();
+        res.map(|()| CommitReceipt {
+            epoch: self.engine.turns(0).len() as u64,
+            layout_invalidated: true,
+        })
+    }
+
+    pub fn advance(&mut self, cutoff_ms: f64) -> Result<Vec<()>, String> {
+        let before = self.engine.turns(0).len();
+        let verdict = self.engine.clock_to(cutoff_ms);
+        self.refresh();
+        let after = self.engine.turns(0).len();
+        if verdict == Verdict::Accepted {
+            Ok(vec![(); after.saturating_sub(before)])
+        } else {
+            Err(format!("{verdict:?}"))
+        }
+    }
+
+    pub fn land_then(&mut self) -> Result<(), String> {
+        let (verdict, _) = self.engine.land_due_now();
+        self.refresh();
+        if verdict == Verdict::Accepted {
+            Ok(())
+        } else {
+            Err(format!("{verdict:?}"))
+        }
+    }
+
+    fn control_payload(&self, view: ViewId, v: ControlValue) -> Result<Value, String> {
+        if let Some(n) = self.snapshot.kernel().node(view) {
+            match exact_kernel::ControlKind::of(n.node_type, n.props) {
+                Some(exact_kernel::ControlKind::Range) => {
+                    let range = exact_kernel::Range::of(n.props);
+                    let num = match &v {
+                        ControlValue::Number(x) => *x,
+                        ControlValue::Text(s) => s.parse::<f64>().unwrap_or(range.min),
+                        ControlValue::Checked(_) => range.min,
+                    };
+                    return Ok(Value::Number(range.sanitize(num)));
+                }
+                Some(exact_kernel::ControlKind::Select) => {
+                    if let ControlValue::Text(s) = &v {
+                        let choices = self.snapshot.kernel().select_choices(view);
+                        if !choices.iter().any(|c| !c.disabled && c.value == *s) {
+                            return Err(format!("InvalidValue: choice {s:?} not enabled"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(v.into_plan_value())
+    }
+
+    fn handler_extra_arity(&self, view: ViewId, kind: EventKind) -> usize {
+        let Some(site) = self.snapshot.view_site(view) else {
+            return 0;
+        };
+        let plan = self.engine.plan();
+        let Some(handler) = plan
+            .node(site)
+            .handlers
+            .iter()
+            .map(|id| plan.handler(id))
+            .find(|h| h.event == kind)
+        else {
+            return 0;
+        };
+        let total = plan.action(handler.action).params.len as usize;
+        let bound = handler.args.len as usize;
+        total.saturating_sub(bound)
+    }
+
+    fn dispatch_event(
+        &mut self,
+        view: ViewId,
+        kind: EventKind,
+        payload: Option<Value>,
+    ) -> Result<(), String> {
+        let node = self.snapshot.map_back(view);
+        let res = self.engine.dispatch_node_event(node, kind, payload.clone());
+        if res.is_err() {
+            if let Some(tid) = self
+                .snapshot
+                .kernel()
+                .node(view)
+                .and_then(|n| n.props.str(PropId::TestId))
+                .map(str::to_owned)
+            {
+                return self.engine.dispatch_test_id_event(&tid, kind, payload);
+            }
+        }
+        res
+    }
+
+    pub fn dispatch(&mut self, view: ViewId, event: Event) -> Result<CommitReceipt, String> {
+        let node = self.snapshot.map_back(view);
+        let result = match event {
+            Event::Press => self.dispatch_event(view, EventKind::Press, None),
+            Event::Longpress => self.dispatch_event(view, EventKind::Longpress, None),
+            Event::Dblclick => self.dispatch_event(view, EventKind::Dblclick, None),
+            Event::Contextmenu => self.dispatch_event(view, EventKind::Contextmenu, None),
+            Event::Submit => self.dispatch_event(view, EventKind::Submit, None),
+            Event::Focus => self.dispatch_event(view, EventKind::Focus, None),
+            Event::Blur => self.dispatch_event(view, EventKind::Blur, None),
+            Event::Close => self.dispatch_event(view, EventKind::Close, None),
+            Event::Load => self.dispatch_event(view, EventKind::Load, None),
+            Event::Message(msg) => {
+                self.dispatch_event(view, EventKind::Message, Some(Value::str(&msg)))
+            }
+            Event::Media(kind, msg) => self.dispatch_event(view, kind, Some(Value::str(&msg))),
+            Event::Scrollend => self.dispatch_event(view, EventKind::Scrollend, None),
+            Event::Scrolldragstart => self.dispatch_event(view, EventKind::Scrolldragstart, None),
+            Event::Swiperight => self.dispatch_event(view, EventKind::Swiperight, None),
+            Event::Swipeleft => self.dispatch_event(view, EventKind::Swipeleft, None),
+            Event::Reachstart => self.dispatch_event(view, EventKind::Reachstart, None),
+            Event::Reachend => self.dispatch_event(view, EventKind::Reachend, None),
+            Event::Pan(x, y) => self.engine.dispatch_node_event_args(
+                node,
+                EventKind::Pan,
+                &[Value::Number(x), Value::Number(y)],
+            ),
+            Event::PanRelease(vx, vy) => self.engine.dispatch_node_event_args(
+                node,
+                EventKind::Panrelease,
+                &[Value::Number(vx), Value::Number(vy)],
+            ),
+            Event::ReorderDrop { item, before } => self.engine.dispatch_node_event_args(
+                node,
+                EventKind::Reorderdrop,
+                &[
+                    Value::str(&item),
+                    before.map_or(Value::NONE, |b| Value::some(Value::str(&b))),
+                ],
+            ),
+            Event::Input(v) => match self.control_payload(view, v) {
+                Ok(val) => self.dispatch_event(view, EventKind::Input, Some(val)),
+                Err(e) => Err(e),
+            },
+            Event::Change(v) => match self.control_payload(view, v) {
+                Ok(val) => self.dispatch_event(view, EventKind::Change, Some(val)),
+                Err(e) => Err(e),
+            },
+            Event::Hover(over) => {
+                self.dispatch_event(view, EventKind::Hover, Some(Value::Bool(over)))
+            }
+            Event::Key(k) => self.dispatch_event(view, EventKind::Key, Some(Value::str(&k.key))),
+            Event::Keyup(k) => {
+                self.dispatch_event(view, EventKind::Keyup, Some(Value::str(&k.key)))
+            }
+            Event::Keycapture(k) => {
+                self.dispatch_event(view, EventKind::Keycapture, Some(Value::str(&k.key)))
+            }
+            Event::Focusin { .. } => self.dispatch_event(view, EventKind::Focusin, None),
+            Event::Focusout { .. } => self.dispatch_event(view, EventKind::Focusout, None),
+            Event::Scroll(s) => {
+                let record = Value::record(vec![
+                    Value::Number(s.left),
+                    Value::Number(s.top),
+                    Value::Number(s.width),
+                    Value::Number(s.height),
+                    Value::Number(s.client_width),
+                    Value::Number(s.client_height),
+                    Value::NONE,
+                    Value::Number(0.0),
+                ]);
+                let arity = self.handler_extra_arity(view, EventKind::Scroll);
+                if arity == 0 {
+                    self.engine
+                        .dispatch_node_event_args(node, EventKind::Scroll, &[])
+                } else if arity == 1 {
+                    self.engine
+                        .dispatch_node_event(node, EventKind::Scroll, Some(record))
+                } else if arity == 2 {
+                    self.engine.dispatch_node_event_args(
+                        node,
+                        EventKind::Scroll,
+                        &[Value::Number(s.left), Value::Number(s.top)],
+                    )
+                } else {
+                    self.engine.dispatch_node_event_args(
+                        node,
+                        EventKind::Scroll,
+                        &[Value::Number(s.left), Value::Number(s.top), record],
+                    )
+                }
+            }
+            Event::Navigate(url) => {
+                self.engine
+                    .dispatch_node_event(node, EventKind::Navigate, Some(Value::str(&url)))
+            }
+            Event::Heightrelease(h, v) => self.engine.dispatch_node_event_args(
+                node,
+                EventKind::Heightrelease,
+                &[Value::Number(h), Value::Number(v)],
+            ),
+            Event::Intersect {
+                is_intersecting,
+                intersection_ratio,
+            } => self.dispatch_event(
+                view,
+                EventKind::Intersect,
+                Some(Value::record(vec![
+                    Value::Bool(is_intersecting),
+                    Value::Number(intersection_ratio),
+                ])),
+            ),
+            Event::Custom(kind, args) => self.engine.dispatch_node_event_args(node, kind, &args),
+        };
+        self.refresh();
+        result.map(|()| CommitReceipt {
+            epoch: self.engine.turns(0).len() as u64,
+            layout_invalidated: true,
+        })
+    }
+
+    pub fn take_router_change(&mut self) -> Option<(u64, String)> {
+        if !self.route_changed {
+            return None;
+        }
+        self.route_changed = false;
+        Some((self.last_top, self.last_url.clone()))
+    }
+
+    pub fn host_go(&mut self, location: &str) -> Result<Option<()>, String> {
+        self.ahead = None;
+        let v = self.engine.host_navigate_go(location);
+        self.refresh();
+        if v == Verdict::Accepted {
+            Ok(Some(()))
+        } else {
+            Err(format!("{v:?}"))
+        }
+    }
+
+    pub fn host_back(&mut self) -> Result<Option<()>, String> {
+        let before = self.engine.url();
+        let v = self.engine.host_navigate_back();
+        self.refresh();
+        if v == Verdict::Accepted {
+            if self.engine.url() != before {
+                self.ahead = Some(before);
+                Ok(Some(()))
+            } else {
+                Ok(None)
+            }
+        } else {
+            Err(format!("{v:?}"))
+        }
+    }
+
+    pub fn carry(&self) -> Carried {
+        let mut slots = BTreeMap::new();
+        for s in &self.plan().slots {
+            if s.owner.is_none() {
+                let name = self.plan().str(s.name);
+                if let Some(v) = self.slot(name) {
+                    slots.insert(name.to_owned(), v.clone());
+                }
+            }
+        }
+        Carried {
+            router: self.engine.committed_router(),
+            slots,
+            store: Vec::new(),
+        }
+    }
+
+    pub fn set_surface_record(&mut self, name: &str, json: Option<&str>) -> Result<(), String> {
+        let v = self.engine.set_surface_record(name, json);
+        self.refresh();
+        if v == Verdict::Accepted {
+            Ok(())
+        } else {
+            Err(format!("{v:?}"))
+        }
+    }
+}
+
+/// Minimal `agent::{state, tree, node, logs}` JSON readback helpers over [`Runner`].
+pub mod agent {
+    use super::{DataSource, Runner};
+    use exact_kernel::{PropId, ViewId};
+    use serde_json::{json, Map, Value as Json};
+
+    pub fn state<D: DataSource>(r: &Runner<D>) -> String {
+        let mut slots = Map::new();
+        for s in &r.plan().slots {
+            if s.owner.is_none() {
+                let name = r.plan().str(s.name);
+                if let Some(v) = r.slot(name) {
+                    let mut text = String::new();
+                    exact_plan_observe::encode(v, &mut text);
+                    slots.insert(
+                        name.to_owned(),
+                        serde_json::from_str(&text).unwrap_or(Json::String(text)),
+                    );
+                }
+            }
+        }
+        let mut derives = Map::new();
+        for d in &r.plan().derives {
+            if d.owner.is_none() {
+                let name = r.plan().str(d.name);
+                if let Some(v) = r.derive(name) {
+                    let mut text = String::new();
+                    exact_plan_observe::encode(v, &mut text);
+                    derives.insert(
+                        name.to_owned(),
+                        serde_json::from_str(&text).unwrap_or(Json::String(text)),
+                    );
+                }
+            }
+        }
+        json!({ "slots": slots, "derives": derives }).to_string()
+    }
+
+    pub fn tree<D: DataSource>(r: &Runner<D>) -> String {
+        fn build(k: &exact_kernel::Kernel, id: ViewId) -> Json {
+            let Some(n) = k.node(id) else {
+                return Json::Null;
+            };
+            let mut obj = Map::new();
+            obj.insert("id".into(), json!(id));
+            obj.insert("type".into(), json!(n.node_type.name()));
+            if let Some(tid) = n.props.str(PropId::TestId) {
+                obj.insert("testId".into(), json!(tid));
+            }
+            if let Some(text) = n.props.str(PropId::Text) {
+                obj.insert("text".into(), json!(text));
+            }
+            let children: Vec<Json> = n.children().into_iter().map(|c| build(k, c)).collect();
+            if !children.is_empty() {
+                obj.insert("children".into(), Json::Array(children));
+            }
+            Json::Object(obj)
+        }
+        let k = r.kernel();
+        let roots: Vec<Json> = k.roots().into_iter().map(|id| build(k, id)).collect();
+        Json::Array(roots).to_string()
+    }
+
+    pub fn node<D: DataSource>(r: &Runner<D>, id: ViewId) -> String {
+        let Some(n) = r.kernel().node(id) else {
+            return "null".into();
+        };
+        let mut props = Map::new();
+        for (pid, val) in n.props.iter() {
+            props.insert(pid.name().to_owned(), json!(format!("{val:?}")));
+        }
+        json!({
+            "id": id,
+            "type": n.node_type.name(),
+            "props": props,
+        })
+        .to_string()
+    }
+
+    pub fn logs<D: DataSource>(r: &Runner<D>, since: usize) -> String {
+        let lines: Vec<&str> = r.journal().skip(since).collect();
+        json!(lines).to_string()
+    }
+}

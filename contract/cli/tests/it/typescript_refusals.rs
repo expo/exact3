@@ -24,18 +24,18 @@ const REVERSED: &str = "sortBy(xs, (x, i) => i, \"desc\")";
 #[test]
 fn the_reversal_reverse_names_is_the_list_last_to_first() {
     struct Nothing;
-    impl exact_runner::DataSource for Nothing {
+    impl crate::exact_runner::DataSource for Nothing {
         fn query(
             &mut self,
             _: &str,
             _: &[exact_plan::Value],
-        ) -> Result<exact_plan::Value, exact_runner::DataError> {
+        ) -> Result<exact_plan::Value, crate::exact_runner::DataError> {
             Ok(exact_plan::Value::list(Vec::new()))
         }
     }
     let src = format!("component A\n  state xs = [1, 2, 3]\n  derive r = {REVERSED}\n  action clear\n    xs = []\n  view\n    text r.join(\",\") testId=\"r\"\n");
     let plan = contract::compile(&src).unwrap();
-    let mut r = exact_runner::Runner::boot(
+    let mut r = crate::exact_runner::Runner::boot(
         plan,
         Nothing,
         exact_kernel::Kernel::with_monospace(),
@@ -43,7 +43,7 @@ fn the_reversal_reverse_names_is_the_list_last_to_first() {
         "/",
     )
     .unwrap();
-    let text = |r: &exact_runner::Runner<Nothing>| {
+    let text = |r: &crate::exact_runner::Runner<Nothing>| {
         let k = r.kernel();
         k.node_by_key(k.find_by_test_id("r")[0])
             .unwrap()
