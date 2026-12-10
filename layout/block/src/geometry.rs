@@ -48,7 +48,8 @@ pub(crate) fn separate(s: &BoxStyle) -> bool {
         || s.align_content != AlignContent::Normal
         || matches!(
             s.display,
-            Display::Flex
+            Display::FlowRoot
+                | Display::Flex
                 | Display::InlineFlex
                 | Display::Grid
                 | Display::InlineGrid
@@ -74,6 +75,7 @@ pub fn solver(s: &BoxStyle) -> Solver {
 pub fn is_inline(s: &BoxStyle) -> bool {
     !positioned(s)
         && s.float == FloatSide::None
+        && !(s.display == Display::Inline && s.clear != ClearSide::None)
         && matches!(
             s.display,
             Display::Inline
@@ -154,7 +156,8 @@ impl Metrics {
             } else {
                 [Z; 2]
             };
-            r.transfer(value - e[1 - to], to == 0) + e[to]
+            let to_width = (to == 0) ^ s.writing.mode.is_vertical();
+            r.transfer(value - e[1 - to], to_width) + e[to]
         };
         let content_min = |a: usize| s.min_size[a] == LengthValue::Auto && !s.is_scroll_container();
         if let (None, Some(h), false) = (size[0], size[1], sp.ignore_own_size[0]) {
@@ -192,21 +195,50 @@ impl Metrics {
     ) -> Result<Self, UnitDiagnostic> {
         let padding = sides(s.padding, sp.percent_basis[0], calc)?;
         let border = s.padding_edge_inset();
-        let start = point(padding.left + border.left, padding.top + border.top);
+        let pad = crate::logical::physical_axis_sides(s.writing, padding);
+        let brd = crate::logical::physical_axis_sides(s.writing, border);
+        // Logical inline-low and block-start insets from the container's own edges.
+        let start = point(pad[0][0] + brd[0][0], pad[1][0] + brd[1][0]);
         let edges = [
-            start.x + padding.right + border.right,
-            start.y + padding.bottom + border.bottom,
+            start.x + pad[0][1] + brd[0][1],
+            start.y + pad[1][1] + brd[1][1],
         ];
         let mut min = edges;
         let mut max = [U::MAX; 2];
         let mut size = [None; 2];
         for a in 0..2 {
+            let stretch_basis = match sp.available[a] {
+                Available::Definite(v) => Some(v),
+                _ => sp.percent_basis[a],
+            };
             if !sp.ignore_own_bounds[a] {
-                if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
+                if s.min_size[a].is_stretch() {
+                    if let Some(v) = resolve_stretch(
+                        s,
+                        a,
+                        sp.percent_basis[a],
+                        sp.percent_basis[0],
+                        edges[a],
+                        calc,
+                    )? {
+                        min[a] = v;
+                    }
+                } else if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
                     min[a] = resolve_length(s.min_size[a], sp.percent_basis[a], calc)?
                         .map_or(edges[a], |v| s.specified_border_size(v, a, edges[a]));
                 }
-                if s.max_size[a] != LengthValue::Auto {
+                if s.max_size[a].is_stretch() {
+                    if let Some(v) = resolve_stretch(
+                        s,
+                        a,
+                        sp.percent_basis[a],
+                        sp.percent_basis[0],
+                        edges[a],
+                        calc,
+                    )? {
+                        max[a] = v;
+                    }
+                } else if s.max_size[a] != LengthValue::Auto {
                     max[a] = resolve_length(s.max_size[a], sp.percent_basis[a], calc)?
                         .map_or(U::MAX, |v| s.specified_border_size(v, a, edges[a]));
                 }
@@ -215,6 +247,29 @@ impl Metrics {
                 Some(fixed)
             } else if sp.ignore_own_size[a] || s.size[a] == LengthValue::Auto {
                 None
+            } else if s.size[a].is_stretch() {
+                let basis_for_stretch = if a == 0 {
+                    stretch_basis
+                } else {
+                    sp.percent_basis[a]
+                };
+                if a == 0 {
+                    // For inline-axis block flow, `sp.available[0]` already has margins subtracted
+                    // when passed from a block parent; if `sp.percent_basis[0]` is definite,
+                    // `resolve_stretch` computes `cb - non_auto_margins` cleanly!
+                    resolve_stretch(
+                        s,
+                        a,
+                        sp.percent_basis[0].or(basis_for_stretch),
+                        sp.percent_basis[0],
+                        edges[a],
+                        calc,
+                    )?
+                    .map(|v| v.min(max[a]).max(min[a]))
+                } else {
+                    resolve_stretch(s, a, basis_for_stretch, sp.percent_basis[0], edges[a], calc)?
+                        .map(|v| v.min(max[a]).max(min[a]))
+                }
             } else {
                 resolve_length(s.size[a], sp.percent_basis[a], calc)?.map(|v| {
                     s.specified_border_size(v, a, edges[a])
@@ -225,6 +280,9 @@ impl Metrics {
         }
         let mut definite = [0, 1].map(|a| size[a].is_some() && sp.fixed[a].is_none_or(|p| p.1 .0));
         let mut grows = [false; 2];
+        let inline_keyword = !sp.ignore_own_size[0] && s.size[0].is_intrinsic_keyword();
+        let inline_bound_keyword = !sp.ignore_own_bounds[0]
+            && (s.min_size[0].is_intrinsic_keyword() || s.max_size[0].is_intrinsic_keyword());
         if s.aspect_ratio.is_some() {
             Self::apply_aspect_ratio(
                 s,
@@ -236,11 +294,19 @@ impl Metrics {
                 &mut definite,
                 &mut grows,
             )?;
-        } else if size[0].is_none() {
+            if inline_keyword && sp.fixed[0].is_none() {
+                size[0] = None;
+                definite[0] = false;
+            }
+        } else if size[0].is_none() && !inline_keyword && !inline_bound_keyword {
             if let Available::Definite(w) = sp.available[0] {
                 size[0] = Some(w.min(max[0]).max(min[0]));
                 definite[0] = true;
             }
+        } else if size[0].is_some() && inline_bound_keyword && sp.fixed[0].is_none() {
+            // Defer final inline clamping until intrinsic content sizes are measured.
+            size[0] = None;
+            definite[0] = false;
         }
         Ok(Self {
             padding,
@@ -268,6 +334,147 @@ impl Metrics {
             Some(size) => size,
             None => natural,
         }
+    }
+    pub fn inline_contribution_for(
+        &self,
+        style: &BoxStyle,
+        space: &ConstraintSpace,
+        calc: &CalcTable,
+        content: MinMaxSizes,
+    ) -> MinMaxSizes {
+        let has_kw = (!space.ignore_own_size[0] && style.size[0].is_intrinsic_keyword())
+            || (!space.ignore_own_bounds[0]
+                && (style.min_size[0].is_intrinsic_keyword()
+                    || style.max_size[0].is_intrinsic_keyword()));
+        if !has_kw {
+            return self.inline_contribution(content);
+        }
+        let content_border = MinMaxSizes {
+            min_content: content.min_content + self.edges[0],
+            max_content: content.max_content + self.edges[0],
+        };
+        let mut min_bound = self.min[0];
+        let mut max_bound = self.max[0];
+        if !space.ignore_own_bounds[0] {
+            if let Some(kw) = style.min_size[0].intrinsic_keyword() {
+                if let Some(v) = kw.evaluate(content_border, None) {
+                    min_bound = min_bound.max(v);
+                }
+            }
+            if let Some(kw) = style.max_size[0].intrinsic_keyword() {
+                if let Some(v) = kw.evaluate(content_border, None) {
+                    max_bound = max_bound.min(v);
+                }
+            }
+        }
+        let clamp = |v: U| v.min(max_bound).max(min_bound);
+        if !space.ignore_own_size[0] {
+            if let Some(kw) = style.size[0].intrinsic_keyword() {
+                return match kw {
+                    SizeKeyword::MinContent => {
+                        let v = clamp(content_border.min_content);
+                        MinMaxSizes {
+                            min_content: v,
+                            max_content: v,
+                        }
+                    }
+                    SizeKeyword::MaxContent => {
+                        let v = clamp(content_border.max_content);
+                        MinMaxSizes {
+                            min_content: v,
+                            max_content: v,
+                        }
+                    }
+                    SizeKeyword::FitContent => MinMaxSizes {
+                        min_content: clamp(content_border.min_content),
+                        max_content: clamp(content_border.max_content),
+                    },
+                    _ => unreachable!(),
+                };
+            }
+        }
+        let spec_size = if !space.ignore_own_size[0] {
+            self.size[0].or_else(|| {
+                resolve_length(style.size[0], space.percent_basis[0], calc)
+                    .ok()
+                    .flatten()
+                    .map(|v| style.specified_border_size(v, 0, self.edges[0]))
+            })
+        } else {
+            self.size[0]
+        };
+        let min_content = match spec_size {
+            Some(size) if self.grows[0] => size.max(clamp(content_border.min_content)),
+            Some(size) => clamp(size),
+            None => clamp(content_border.min_content),
+        };
+        let max_content = if spec_size.is_some() && !self.grows[0] {
+            min_content
+        } else {
+            match spec_size {
+                Some(size) if self.grows[0] => size.max(clamp(content_border.max_content)),
+                _ => clamp(content_border.max_content),
+            }
+        };
+        MinMaxSizes {
+            min_content,
+            max_content,
+        }
+    }
+    pub(crate) fn resolve_natural_width(
+        &self,
+        style: &BoxStyle,
+        space: &ConstraintSpace,
+        calc: &CalcTable,
+        intrinsic: MinMaxSizes,
+    ) -> Result<(U, bool), UnitDiagnostic> {
+        let has_kw = style.size[0].is_intrinsic_keyword()
+            || style.min_size[0].is_intrinsic_keyword()
+            || style.max_size[0].is_intrinsic_keyword();
+        if !has_kw {
+            let w = if space.available[0] == Available::MinContent {
+                intrinsic.min_content
+            } else {
+                intrinsic.max_content
+            };
+            return Ok((w, self.definite[0]));
+        }
+        let offer = match space.available[0] {
+            Available::Definite(w) => Some(w),
+            _ => None,
+        };
+        let mut min_bound = self.min[0];
+        let mut max_bound = self.max[0];
+        if !space.ignore_own_bounds[0] {
+            if let Some(kw) = style.min_size[0].intrinsic_keyword() {
+                if let Some(v) = kw.evaluate(intrinsic, offer) {
+                    min_bound = min_bound.max(v);
+                }
+            }
+            if let Some(kw) = style.max_size[0].intrinsic_keyword() {
+                if let Some(v) = kw.evaluate(intrinsic, offer) {
+                    max_bound = max_bound.min(v);
+                }
+            }
+        }
+        let clamp = |v: U| v.min(max_bound).max(min_bound);
+        let preferred = if space.ignore_own_size[0] {
+            None
+        } else if let Some(kw) = style.size[0].intrinsic_keyword() {
+            kw.evaluate(intrinsic, offer)
+        } else {
+            resolve_length(style.size[0], space.percent_basis[0], calc)?
+                .map(|v| style.specified_border_size(v, 0, self.edges[0]))
+        };
+        if let Some(pref) = preferred {
+            return Ok((clamp(pref), true));
+        }
+        let base = match space.available[0] {
+            Available::Definite(w) => w,
+            Available::MinContent => intrinsic.min_content,
+            Available::MaxContent => intrinsic.max_content,
+        };
+        Ok((clamp(base), self.definite[0] || offer.is_some()))
     }
     pub fn inline_contribution(&self, content: MinMaxSizes) -> MinMaxSizes {
         let min_content = self.used(0, content.min_content);
@@ -342,11 +549,18 @@ impl crate::MeasuredBlockFrame {
     ) -> Result<(MinMaxSizes, U), UnitDiagnostic> {
         let style = ctx.tree.style(n);
         let calc = ctx.tree.calc_table();
+        let parent_writing = ctx.tree.style(ctx.node).writing;
         let m = sides(style.margin, self.metrics.inner(0), calc)?;
+        let [m_inline, _] = crate::logical::physical_axis_sides(parent_writing, m);
         // A replaced leaf's answer already includes its CSS sizing.
         // Resolving the preferred width again loses the cyclic
         // maximum used in its min-content contribution.
-        let contribution = if style.leaf_sizing.is_replaced() {
+        let contribution = if style.leaf_sizing.is_replaced()
+            || crate::logical::is_orthogonal(parent_writing, style.writing)
+            || style.size[0].is_intrinsic_keyword()
+            || style.min_size[0].is_intrinsic_keyword()
+            || style.max_size[0].is_intrinsic_keyword()
+        {
             v
         } else {
             let mut space = self.child_space(ctx, n);
@@ -357,7 +571,7 @@ impl crate::MeasuredBlockFrame {
                 max_content: v.max_content - metrics.edges[0],
             })
         };
-        Ok((contribution, m.left + m.right))
+        Ok((contribution, m_inline[0] + m_inline[1]))
     }
 
     pub(crate) fn record_intrinsic_child(
@@ -415,6 +629,9 @@ pub(crate) fn try_answer_empty_block(
         || s.aspect_ratio.is_some()
         || s.columns.is_some()
         || s.is_scroll_container()
+        || s.size[0].is_intrinsic_keyword()
+        || s.min_size[0].is_intrinsic_keyword()
+        || s.max_size[0].is_intrinsic_keyword()
         || !ctx.tree.children(ctx.node).is_empty()
         || !ctx.tree.text(ctx.node).is_empty()
     {

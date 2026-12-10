@@ -4,7 +4,6 @@
 //! a single native frame loop (LLP 1239).
 #![forbid(unsafe_code)]
 
-pub mod glyphs;
 pub mod overlay;
 pub mod sim;
 
@@ -38,7 +37,7 @@ pub fn hud_json(sim: &Sim, tel: OverlayTelemetry) -> String {
         "DrawIndexed"
     };
     format!(
-        r#"{{"wave":{},"score":{},"combo":{},"destroyed":{},"alive":{},"blur":{},"indirect":{},"painterReady":{},"painterKib":{},"frames":{},"mode":"{}"}}"#,
+        r#"{{"wave":{},"score":{},"combo":{},"destroyed":{},"alive":{},"blur":{},"indirect":{},"painterReady":{},"painterKib":{},"frames":{},"mode":"{}","glyphBackend":"{}"}}"#,
         arena.wave,
         arena.score,
         arena.combo,
@@ -50,6 +49,7 @@ pub fn hud_json(sim: &Sim, tel: OverlayTelemetry) -> String {
         tel.painter_charged_kib,
         tel.frames_encoded,
         mode,
+        tel.glyph_backend,
     )
 }
 

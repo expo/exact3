@@ -40,13 +40,14 @@ exact-filesystem = { path = "../../filesystem" }
 # `contract forma`: the design's own check, eval and IR (LLP 1121 D2).
 exact-forma = { path = "../../forma" }
 exact-core-eval = { path = "../../engine/core-eval" }
+exact-core-route = { path = "../../engine/core-route" }
 exact-data-seam = { path = "../../data/seam" }
+exact-grants = { path = "../../grants" }
 exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
 exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }
 exact-route = { path = "../../route" }
-exact-runner = { path = "../../runner" }
 icu_casemap = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The app manifest, diagnostics and source maps as JSON; plan digests.

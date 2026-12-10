@@ -1,6 +1,8 @@
-use exact_kernel::{Kernel, NodeRef, PropId};
+#[path = "../support/core_engine.rs"]
+mod core_engine;
+use core_engine::{TestEvent as Event, TestRunner as Runner};
+use exact_kernel::{NodeRef, PropId};
 use exact_plan::Plan;
-use exact_runner::{Event, Runner};
 use serde_json::{json, Value};
 
 fn text(node: NodeRef<'_>) -> String {
@@ -46,11 +48,10 @@ pub fn observe(runner: &Runner<()>) -> Value {
     json!({"title":head.title,"description":head.description,"status":head.status.unwrap_or(200),"values":values})
 }
 pub fn frames(plan: Plan) -> Value {
-    let mut runner =
-        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let mut runner = Runner::boot(plan, (), Default::default(), "/").unwrap();
     let mut frames = vec![];
     let mut current = "/".to_string();
-    let mut top = runner.take_router_change().unwrap().top;
+    let mut _top = runner.take_router_change().unwrap().0;
     for (op, arg) in [
         ("entry", "/"),
         ("navigate", "/docs"),
@@ -114,21 +115,21 @@ pub fn frames(plan: Plan) -> Value {
             }
             "back" => {
                 assert!(
-                    runner.host_back(top).unwrap().is_some(),
+                    runner.host_back().unwrap().is_some(),
                     "the journey must take the runner's Back"
                 );
             }
             "forward" => {
                 assert!(
-                    runner.host_forward(root).unwrap().is_some(),
+                    runner.host_forward().unwrap().is_some(),
                     "the journey must take the runner's Forward"
                 );
             }
             _ => panic!("unsupported root checkpoint"),
         }
-        if let Some(change) = runner.take_router_change() {
-            top = change.top;
-            current = change.url;
+        if let Some((next_top, next_url)) = runner.take_router_change() {
+            _top = next_top;
+            current = next_url;
         }
         frames.push(json!({"op":op,"arg":arg,"url":current,"state":observe(&runner),"timer_due":runner.timer_due_ms()}));
     }

@@ -9,8 +9,10 @@ mod map_body;
 #[path = "../../apps/caltrain/data/src/lib.rs"]
 mod timetable;
 
+#[path = "support/core_engine.rs"]
+mod core_engine;
+use core_engine::{ControlValue, TestEvent as Event, TestRunner as Runner};
 use exact_kernel::{Kernel, PropId};
-use exact_runner::{ControlValue, Event, Runner};
 use serde_json::{json, Value};
 
 #[path = "support/script_bytes.rs"]
@@ -21,7 +23,7 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const BOARDS: [&str; 2] = ["board-north", "board-south"];
 type Home = Runner<timetable::Caltrain>;
 
-fn node<D: exact_runner::DataSource>(runner: &Runner<D>, name: &str) -> u32 {
+fn node<D: exact_data_seam::DataSource>(runner: &Runner<D>, name: &str) -> u32 {
     let kernel = runner.kernel();
     kernel
         .node_by_key(kernel.find_by_test_id(name)[0])
@@ -47,29 +49,35 @@ fn texts(runner: &Home, name: &str) -> Vec<String> {
 }
 
 fn map_commands(runner: &mut Home, width: f64, height: f64, scale: f64) -> Value {
-    use exact_runner::{exact_canvas::list, runner::Geometry};
-    let view = node(runner, "line-map");
-    runner.set_canvas_geometry(
-        view,
-        Geometry {
-            width,
-            height,
-            scale,
-            ..Geometry::default()
-        },
-    );
-    runner.draw_canvases(&|id| id == view);
+    use exact_canvas::{list, Context2d, Frame};
+    use exact_data_seam::DataSource;
+    let plan = runner.plan();
+    let surface = plan
+        .surfaces
+        .iter()
+        .find(|s| plan.str(s.name) == "map")
+        .expect("caltrain map surface");
+    let snap = runner.snapshot();
+    let args: Vec<_> = surface
+        .args
+        .iter()
+        .map(|id| snap.eval_root(plan.surface_arg(id).expr).unwrap())
+        .collect();
+    let ctx = Context2d::new();
+    let frame = Frame {
+        width,
+        height,
+        scale,
+        ..Frame::default()
+    };
+    timetable::Caltrain
+        .draw_2d("map", &args, &ctx, &frame)
+        .unwrap();
     let mut commands = Vec::new();
-    for drawing in runner
-        .take_canvas_lists()
-        .into_iter()
-        .filter(|list| list.view == view)
-    {
-        for bytes in &drawing.lists {
-            commands.extend(list::records(bytes).unwrap().iter().map(|record| {
-                json!({"op":record.op.name(),"args":record.operands().collect::<Vec<_>>()})
-            }));
-        }
+    for bytes in ctx.take_lists() {
+        commands.extend(list::records(&bytes).unwrap().iter().map(
+            |record| json!({"op":record.op.name(),"args":record.operands().collect::<Vec<_>>()}),
+        ));
     }
     assert!(!commands.is_empty(), "headless runner draws the line map");
     json!(commands)
@@ -77,10 +85,9 @@ fn map_commands(runner: &mut Home, width: f64, height: f64, scale: f64) -> Value
 
 #[test]
 fn typed_map_body_matches_the_native_door() {
-    use exact_runner::{
-        exact_canvas::{list, Context2d, Frame},
-        DataSource, Value as PlanValue,
-    };
+    use exact_canvas::{list, Context2d, Frame};
+    use exact_data_seam::DataSource;
+    use exact_plan::Value as PlanValue;
 
     let stations = [
         "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p",
@@ -181,16 +188,7 @@ fn typed_map_body_matches_the_native_door() {
 fn trace() -> Value {
     let plan =
         contract::compile_path(&Path::new(ROOT).join("../apps/caltrain/app.contract")).unwrap();
-    let boot = || {
-        Runner::boot(
-            plan.clone(),
-            timetable::Caltrain,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap()
-    };
+    let boot = || Runner::boot(plan.clone(), timetable::Caltrain, Default::default(), "/").unwrap();
     let boards = |runner: &Home| BOARDS.map(|name| texts(runner, name));
     let (next_departure, following_departure) = {
         let mut runner = boot();
@@ -278,9 +276,9 @@ name = "caltrain-home-data"
 version = "0.0.0"
 edition = "2021"
 [dependencies]
-exact-runner = {{ path = {:?} }}
+exact-data-seam = {{ path = {:?} }}
 "#,
-            repo.join("runner")
+            repo.join("data/seam")
         ),
     )
     .unwrap();

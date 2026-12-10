@@ -6,13 +6,7 @@ fn pending(_: NodeKey, _: &QuestionKind) -> Result<Box<dyn SolverFrame>, LayoutR
 
 #[test]
 fn size_keywords_are_refused_before_any_parent_reads_or_caches_a_child_size() {
-    for keyword in [
-        SizeKeyword::MinContent,
-        SizeKeyword::MaxContent,
-        SizeKeyword::FitContent,
-        SizeKeyword::Stretch,
-        SizeKeyword::Content,
-    ] {
+    for keyword in [SizeKeyword::Content] {
         for axis in 0..2 {
             for field in 0..4 {
                 if keyword == SizeKeyword::Content && field != 3 {

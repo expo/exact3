@@ -193,44 +193,50 @@ class ExactActivity : Activity() {
             }
         }
 
-        val sharedBackend = appHost?.sharedHttpBackend()
-        httpTransport = if (sharedBackend != null) {
-            HttpTransport(sharedBackend, ownsBackend = false)
+        httpTransport = if (appHost != null) {
+            HttpTransport({ appHost.sharedHttpBackend() ?: HttpTransport.createBackend(this) }, ownsBackend = false)
         } else {
-            HttpTransport(HttpTransport.createBackend(this), ownsBackend = true)
+            HttpTransport({ HttpTransport.createBackend(this) }, ownsBackend = true)
         }
 
         // Fire route-independent, guard-safe launch requests from baked `assets/launch.exls`
         // BEFORE `Native.ensureLoaded()` runs `System.loadLibrary` (`LLP 1240.002` D3).
-        val exlsManifest = try {
-            assets.open("launch.exls").use { input ->
-                ExlsReader.decode(input.readBytes(), allowCleartextHttp = originRewrite != null)
+        // Decode & dispatch on a background worker so `onCreate()` never blocks UI display on
+        // asset I/O or `HttpEngine` initialization.
+        val exlsFuture = CompletableFuture<ExlsReader.Manifest?>()
+        keptIo.execute {
+            val manifest = try {
+                assets.open("launch.exls").use { input ->
+                    ExlsReader.decode(input.readBytes(), allowCleartextHttp = originRewrite != null)
+                }
+            } catch (_: Throwable) {
+                null
             }
-        } catch (_: Throwable) {
-            null
-        }
-        if (exlsManifest != null) {
-            for (r in exlsManifest.preUrlRows) {
-                val key = preloadKey(r.method, r.url, r.headers, r.body)
-                preloads.computeIfAbsent(key) {
-                    val future = CompletableFuture<HttpReply>()
-                    httpTransport.execute(
-                        id = 0L,
-                        method = r.method,
-                        url = rewriteOrigin(r.url),
-                        headers = r.headers,
-                        body = r.body,
-                        maxBytes = API_BODY_CEILING_BYTES,
-                        priority = HTTP_PRIORITY_NORMAL,
-                    ) { reply -> future.complete(reply) }
-                    future
+            if (manifest != null) {
+                for (r in manifest.preUrlRows) {
+                    val key = preloadKey(r.method, r.url, r.headers, r.body)
+                    preloads.computeIfAbsent(key) {
+                        val future = CompletableFuture<HttpReply>()
+                        httpTransport.execute(
+                            id = 0L,
+                            method = r.method,
+                            url = rewriteOrigin(r.url),
+                            headers = r.headers,
+                            body = r.body,
+                            maxBytes = API_BODY_CEILING_BYTES,
+                            priority = HTTP_PRIORITY_NORMAL,
+                        ) { reply -> future.complete(reply) }
+                        future
+                    }
                 }
             }
+            exlsFuture.complete(manifest)
         }
 
         owner.execute {
             Native.ensureLoaded()
             val plan = assets.open("app.plan").use { it.readBytes() }
+            val exlsManifest = try { exlsFuture.get() } catch (_: Throwable) { null }
             if (exlsManifest == null || exlsManifest.hasRouteDependent) {
                 val launchFrame = try {
                     Native.launchRequests(plan, initialUrl)
@@ -892,8 +898,8 @@ class ExactActivity : Activity() {
             }
         }
         if (delta != null && syncViewportFit(h)) owner.execute { drainOwner() }
+        val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
         if (delta != null) {
-            val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
             runOnUiThread {
                 scene.applyDelta(delta)
                 syncSceneImages()
@@ -920,6 +926,20 @@ class ExactActivity : Activity() {
                 }
             }
             return true
+        } else if (settled && !reportedFullyDrawn) {
+            // Kept commit-0 hydrated scene may match the live refresh identically (no scene delta
+            // on refresh); still reportFullyDrawn() once initial HTTP finishes (`LLP 1240.002` D4).
+            runOnUiThread {
+                if (!reportedFullyDrawn && scene.roots.isNotEmpty()) {
+                    reportedFullyDrawn = true
+                    canvasView.postOnAnimation {
+                        try {
+                            reportFullyDrawn()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
         }
         return false
     }

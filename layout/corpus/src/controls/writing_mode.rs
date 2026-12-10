@@ -39,9 +39,9 @@ fn controls() -> Vec<(String, Node)> {
                 }
                 let index = (seed.wrapping_mul(2654435761) >> 3) as usize % boxes.len();
                 let mode = if seed % 2 == 0 {
-                    WritingMode::VerticalRl
+                    WritingMode::SidewaysRl
                 } else {
-                    WritingMode::VerticalLr
+                    WritingMode::SidewaysLr
                 };
                 boxes[index].push(P::WritingMode(mode));
                 cases.push((format!("{family:?} {seed} box {index}"), page));

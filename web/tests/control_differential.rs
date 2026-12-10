@@ -1,8 +1,11 @@
 use exact_kernel::{Kernel, NodeRef, PropId};
-use exact_runner::{ControlValue, Event, Runner, RunnerLinks};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
+
+#[path = "support/core_engine.rs"]
+mod core_engine;
+use core_engine::{ControlValue, TestEvent as Event, TestRunner as Runner};
 
 #[path = "support/differential.rs"]
 mod differential;
@@ -166,24 +169,7 @@ struct Model<'a> {
 
 impl<'a> Model<'a> {
     fn new(fixture: &'a Fixture, plan: exact_plan::Plan) -> Self {
-        #[path = "support/core_engine.rs"]
-        mod core_engine;
-        let links = RunnerLinks {
-            router: Some(core_engine::checked_router),
-            ..RunnerLinks::ALL
-        };
-        let runner = Runner::boot_with_delivery_linked(
-            links,
-            plan,
-            (),
-            Kernel::with_monospace(),
-            None,
-            vec![],
-            Default::default(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let runner = Runner::boot(plan, (), Default::default(), "/").unwrap();
         let mut model = Self {
             fixture,
             runner,
@@ -200,9 +186,9 @@ impl<'a> Model<'a> {
     }
 
     fn read_route(&mut self) {
-        if let Some(route) = self.runner.take_router_change() {
-            self.visit = route.top;
-            self.url = route.location();
+        if let Some((top, url)) = self.runner.take_router_change() {
+            self.visit = top;
+            self.url = url;
         }
     }
 
@@ -229,7 +215,7 @@ impl<'a> Model<'a> {
                 self.route_commit();
             }
             "back" if self.fixture.routed && self.url == "/away" => {
-                self.runner.host_back(self.visit).unwrap().unwrap();
+                self.runner.host_back().unwrap().unwrap();
                 self.route_commit();
             }
             _ => {}
@@ -306,7 +292,10 @@ impl<'a> Model<'a> {
             // The runner validates and sanitizes the payload before dispatch.
             // An invalid choice never enters an action.
             let result = self.runner.dispatch(id, event);
-            if !matches!(result, Err(exact_runner::RunnerError::InvalidValue { .. })) {
+            if !result
+                .as_ref()
+                .is_err_and(|e| e.starts_with("InvalidValue"))
+            {
                 self.turns += 1;
             }
             self.native = None;

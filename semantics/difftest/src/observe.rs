@@ -1,13 +1,20 @@
-//! The runner's half of a differential run: boot the plan, deliver each
-//! event, and print what `Contract.Observe.lines` prints for the same
-//! configuration (`semantics/Contract/Observe.lean` is the format's
-//! definition).
+//! The Core half of a differential run (`LLP 1230` Wave 7B-3): boot the plan on
+//! `exact-core-plan::Session` (`exact-core-link`), deliver each event, and print
+//! what `Contract.Observe.lines` prints for the same configuration
+//! (`semantics/Contract/Observe.lean` is the format's definition).
 
+use crate::mirror::Mirror;
 use crate::oracle::Oracle;
 use crate::script::Event;
-use exact_kernel::{Kernel, PropId, ViewId};
-use exact_plan::{Plan, Value};
-use exact_runner::{ControlValue, DataSource, Event as HostEvent, Runner};
+use exact_core::SlotId;
+use exact_core_data::host_facts::HostFacts;
+use exact_core_eval::Trap;
+use exact_core_plan::{ActionError, Due, Session, TicketState};
+use exact_core_regions::mounted::EventError;
+use exact_data_seam::DataSource;
+use exact_plan::{ActionsId, DerivesId, EventKind, Plan, SlotsId, TypeKind, TypesId, Value};
+use exact_plan_analysis::TIMER_FIRE_LIMIT;
+use std::collections::BTreeMap;
 
 /// A number as the observation prints it: its IEEE bits, NaN canonical.
 pub fn number(n: f64) -> String {
@@ -59,94 +66,811 @@ pub fn value(v: &Value) -> String {
     }
 }
 
-/// Every live element in structural preorder.
-fn preorder<D: DataSource>(r: &Runner<D>) -> Vec<ViewId> {
-    fn walk<D: DataSource>(r: &Runner<D>, id: ViewId, out: &mut Vec<ViewId>) {
-        out.push(id);
-        if let Some(n) = r.kernel().node(id) {
-            for c in n.children() {
-                walk(r, c, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for root in r.roots() {
-        walk(r, root, &mut out);
-    }
-    out
+/// Error reported by [`CoreRunner`] in the exact Debug spelling `refusal_class` expects.
+#[derive(Debug, Clone)]
+pub enum ObserveError {
+    TimerFireLimit {
+        limit: usize,
+    },
+    UnknownView(u32),
+    NoHandler {
+        event: &'static str,
+    },
+    Arity {
+        action: String,
+        expected: usize,
+        actual: usize,
+    },
+    ArgumentType {
+        action: String,
+        param: String,
+    },
+    SlotType {
+        slot: String,
+    },
+    DeriveType {
+        derive: String,
+    },
+    NonFiniteValue {
+        name: String,
+    },
+    NonFiniteClock,
+    ClockOutOfRange,
+    QueueFull {
+        mutation: String,
+    },
+    HandlerArguments {
+        action: String,
+        error: String,
+    },
+    Trap(Trap),
+    Router(String),
+    Data {
+        resource: String,
+        error: String,
+    },
+    Boot(String),
 }
 
-/// The elements an observation shows, in preorder: every live element but
-/// a virtualized list's descendants, which are the rows its window lays out
-/// (`Contract.Observe.viewLines` leaves them out too).
-fn observed<D: DataSource>(r: &Runner<D>) -> Vec<ViewId> {
-    fn walk<D: DataSource>(r: &Runner<D>, windowed: &[ViewId], id: ViewId, out: &mut Vec<ViewId>) {
-        out.push(id);
-        if windowed.contains(&id) {
-            return;
-        }
-        if let Some(n) = r.kernel().node(id) {
-            for c in n.children() {
-                walk(r, windowed, c, out);
-            }
-        }
-    }
-    let windowed: Vec<ViewId> = r.collections().iter().map(|c| c.view).collect();
-    let mut out = Vec::new();
-    for root in r.roots() {
-        walk(r, &windowed, root, &mut out);
-    }
-    out
+/// A stepped delivery result returned by [`CoreRunner::dispatch_at`] and [`CoreRunner::advance_timed`].
+#[derive(Debug)]
+pub struct Stepped {
+    pub receipts: usize,
+    pub error: Option<ObserveError>,
+    pub needs_apply: bool,
 }
 
-fn find<D: DataSource>(r: &Runner<D>, test_id: &str) -> Option<ViewId> {
-    preorder(r).into_iter().find(|&id| {
-        r.kernel()
-            .node(id)
-            .is_some_and(|n| n.props.str(PropId::TestId) == Some(test_id))
-    })
+#[derive(Clone)]
+struct HeldInput {
+    slot: SlotId,
+    kind: EventKind,
+    payload: Option<Value>,
+    target_ms: f64,
+    action_name: String,
+    remaining_fires: usize,
 }
 
-/// Boot `plan` against `oracle`, on the device store the oracle holds,
-/// building every tab panel then when the host would (a prerendered page).
-pub(crate) fn boot(
+/// Runner-free wrapper over `exact_core_plan::Session` for differential testing against Lean.
+pub struct CoreRunner {
     plan: Plan,
+    session: Session,
+    mirror: Mirror,
     oracle: Oracle,
-) -> Result<Runner<Oracle>, exact_runner::RunnerError> {
-    let snapshot = oracle.snapshot();
-    let every = oracle.prerendered;
+    persisted: BTreeMap<String, Vec<u8>>,
+    mutation_requests: u64,
+    pending_http: Vec<String>,
+    pending_modules: Vec<String>,
+    failed_resources: Vec<String>,
+    held: Option<HeldInput>,
+    trace: Option<Vec<String>>,
+}
+
+impl CoreRunner {
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    pub fn data(&self) -> &Oracle {
+        &self.oracle
+    }
+
+    pub fn now_ms(&self) -> f64 {
+        self.session.now()
+    }
+
+    pub fn timer_due_ms(&self) -> Option<f64> {
+        self.session.due().map(|(at, _)| at)
+    }
+
+    pub fn slot(&self, name: &str) -> Option<&Value> {
+        self.session.slot_by_name(name)
+    }
+
+    pub fn derive(&self, name: &str) -> Option<&Value> {
+        self.session.derive_by_name(name)
+    }
+
+    pub fn resource(&self, name: &str) -> Option<&Value> {
+        self.session.resource_by_name(name)
+    }
+
+    pub fn persisted(&self, name: &str) -> Option<Value> {
+        let row = self
+            .plan
+            .slots
+            .iter()
+            .find(|s| s.persist && self.plan.str(s.name) == name)?;
+        let bytes = self.persisted.get(name)?;
+        exact_plan_observe::decode(&self.plan, row.ty, bytes)
+    }
+
+    pub fn target(&self, test_id: &str) -> Option<SlotId> {
+        self.session.target(test_id)
+    }
+
+    pub fn site_of(&self, slot: SlotId) -> Option<exact_plan::NodesId> {
+        self.session.site_of(slot)
+    }
+
+    pub fn mutation_requests(&self) -> u64 {
+        self.mutation_requests
+    }
+
+    pub fn journal(&self) -> &[String] {
+        self.session.journal()
+    }
+
+    pub fn act(&mut self, name: &str, params: Vec<Value>) -> Result<(), ObserveError> {
+        let id = self
+            .plan
+            .actions
+            .iter()
+            .position(|a| self.plan.str(a.name) == name)
+            .ok_or_else(|| ObserveError::Boot(format!("unknown action `{name}`")))?;
+        let action_id = ActionsId(id as u32);
+        self.session
+            .action(action_id, &params)
+            .map_err(|e| map_action_error(&self.plan, name, e))?;
+        self.after_commit()?;
+        Ok(())
+    }
+
+    pub fn trace_commits<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, Vec<String>) {
+        self.trace = Some(Vec::new());
+        let out = f(self);
+        let ran = self.trace.take().unwrap_or_default();
+        (out, ran)
+    }
+
+    fn record_trace(&mut self, line: String) {
+        if let Some(t) = self.trace.as_mut() {
+            t.push(line);
+        }
+    }
+
+    fn persist_slots(&mut self) {
+        for (i, row) in self.plan.slots.iter().enumerate() {
+            if !row.persist || row.owner.is_some() {
+                continue;
+            }
+            let Some(v) = self.session.slot(SlotsId(i as u32)) else {
+                continue;
+            };
+            let mut text = String::new();
+            exact_plan_observe::encode(v, &mut text);
+            if text.len() > exact_plan_observe::PERSIST_LIMIT {
+                continue;
+            }
+            let name = self.plan.str(row.name).to_string();
+            self.persisted.insert(name, text.into_bytes());
+        }
+    }
+
+    fn publish_mirror(&mut self) -> Result<(), ObserveError> {
+        if let Some(rev) = self.session.take_revision() {
+            let bytes = rev
+                .delta
+                .encode()
+                .map_err(|e| ObserveError::Boot(format!("{e:?}")))?;
+            self.mirror.apply(&bytes).map_err(ObserveError::Boot)?;
+            self.session
+                .acknowledge(rev.epoch)
+                .map_err(|e| ObserveError::Boot(format!("{e:?}")))?;
+        }
+        Ok(())
+    }
+
+    fn after_commit(&mut self) -> Result<(), ObserveError> {
+        self.persist_slots();
+        self.settle_calls()?;
+        self.publish_mirror()?;
+        Ok(())
+    }
+
+    fn settle_calls(&mut self) -> Result<(), ObserveError> {
+        for _ in 0..64 {
+            let http = self.session.take_http();
+            for h in http {
+                if !self.pending_http.contains(&h.work.target) {
+                    self.pending_http.push(h.work.target);
+                }
+            }
+            let calls = self.session.take_calls();
+            if calls.is_empty() {
+                return Ok(());
+            }
+            for issue in calls {
+                if !matches!(self.session.work_state(issue.capability), TicketState::Live) {
+                    continue;
+                }
+                if let Some(exact_core_plan::WorkTarget::Mutation { .. }) =
+                    self.session.work_target(issue.capability)
+                {
+                    self.mutation_requests += 1;
+                }
+                let source = issue.call.source.clone();
+                // Native module reads are answered by their substitute JSON or held pending.
+                if let Some(module) = self.plan.module_named(&source) {
+                    if let Some(val) =
+                        substitute_module_answer(&self.plan, module, &self.oracle.grants)
+                    {
+                        self.session
+                            .deliver_answer_unlanded(issue.capability, Ok(val), None)
+                            .map_err(|e| map_action_error(&self.plan, &source, e))?;
+                    } else if !self.pending_modules.contains(&issue.call.target) {
+                        self.pending_modules.push(issue.call.target.clone());
+                    }
+                    continue;
+                }
+                let Value::List(args) = Value::from_bytes(&issue.call.args)
+                    .map_err(|e| ObserveError::Boot(e.to_string()))?
+                else {
+                    return Err(ObserveError::Boot("call args not list".into()));
+                };
+                match self.oracle.query(&source, &args) {
+                    Ok(answer) => {
+                        self.session
+                            .deliver_answer_unlanded(issue.capability, Ok(answer), None)
+                            .map_err(|e| map_action_error(&self.plan, &source, e))?;
+                    }
+                    Err(e) => {
+                        if !self.failed_resources.contains(&issue.call.target) {
+                            self.failed_resources.push(issue.call.target.clone());
+                        }
+                        return Err(ObserveError::Data {
+                            resource: issue.call.target,
+                            error: format!("{e:?}"),
+                        });
+                    }
+                }
+            }
+        }
+        Err(ObserveError::Boot(
+            "calls did not settle in 64 rounds".into(),
+        ))
+    }
+
+    /// Run due work up to `target_ms`, interleaving any held input once due work catches up
+    /// or reaches `TIMER_FIRE_LIMIT`.
+    pub fn dispatch_at(
+        &mut self,
+        slot: SlotId,
+        kind: EventKind,
+        payload: Option<Value>,
+        target_ms: f64,
+    ) -> Stepped {
+        let Some(action_id) = self.session.handler(slot, kind) else {
+            return Stepped {
+                receipts: 0,
+                error: Some(ObserveError::NoHandler { event: kind.name() }),
+                needs_apply: false,
+            };
+        };
+        let action_name = self.plan.str(self.plan.action(action_id).name).to_string();
+        self.held = Some(HeldInput {
+            slot,
+            kind,
+            payload,
+            target_ms,
+            action_name,
+            remaining_fires: TIMER_FIRE_LIMIT,
+        });
+        self.run_held_step(target_ms, false)
+    }
+
+    /// Advance the clock to `target_ms`, settling any held input and due timers/continuations.
+    pub fn advance_timed(&mut self, target_ms: f64) -> Stepped {
+        if self.held.is_some() {
+            return self.run_held_step(target_ms, false);
+        }
+        self.advance_due_only(target_ms, true, false)
+    }
+
+    /// Run one step of due work / held input at `target_ms`.
+    pub fn advance_one_timed(&mut self, target_ms: f64) -> Stepped {
+        if self.held.is_some() {
+            return self.run_held_step(target_ms, true);
+        }
+        self.advance_due_only(target_ms, true, true)
+    }
+
+    /// Land current-time `then` / `queue` continuations without running elapsed timers.
+    pub fn land_then(&mut self) -> Stepped {
+        self.advance_due_only(self.session.now(), false, false)
+    }
+
+    fn run_held_step(&mut self, target_ms: f64, one: bool) -> Stepped {
+        let mut held = self.held.take().expect("held input");
+        let cutoff = target_ms.max(held.target_ms);
+        let mut receipts = 0usize;
+        let mut first_due_error: Option<ObserveError> = None;
+
+        while let Some((at, due)) = self.session.due() {
+            if at > cutoff {
+                break;
+            }
+            if one && receipts > 0 {
+                self.held = Some(held);
+                return Stepped {
+                    receipts,
+                    error: first_due_error,
+                    needs_apply: true,
+                };
+            }
+            if matches!(due, Due::LiveTime) {
+                let delta = (at - self.session.now()).max(0.0);
+                if delta > 0.0 {
+                    let _ = self.session.advance(delta);
+                }
+                if self.session.run_due().is_ok() {
+                    let _ = self.after_commit();
+                    receipts += 1;
+                }
+                continue;
+            }
+            if held.remaining_fires == 0 {
+                // Exhausted due fire allowance before the held input: report TimerFireLimit
+                // and still dispatch the held input at cutoff.
+                first_due_error = Some(ObserveError::TimerFireLimit {
+                    limit: TIMER_FIRE_LIMIT,
+                });
+                break;
+            }
+            let delta = (at - self.session.now()).max(0.0);
+            if delta > 0.0 {
+                if let Err(e) = self.session.advance(delta) {
+                    first_due_error.get_or_insert_with(|| map_action_error(&self.plan, "", e));
+                    break;
+                }
+            }
+            let (kind_str, item_name) = due_label(&self.plan, due);
+            let is_change = matches!(due, Due::Timer(i) if self.plan.timers[i].change);
+            let is_then = matches!(due, Due::Then(_));
+            match self.session.run_due() {
+                Ok(_) => {
+                    receipts += 1;
+                    held.remaining_fires -= 1;
+                    if let Err(e) = self.after_commit() {
+                        first_due_error.get_or_insert(e);
+                        break;
+                    }
+                    if !matches!(due, Due::Poll(_)) {
+                        self.record_trace(format!("ran {kind_str} {item_name} ok"));
+                    }
+                    // Yield after a change timer so the caller observes needs_apply if requested.
+                    if is_change && !one && self.session.due().is_some_and(|(t, _)| t <= cutoff) {
+                        self.held = Some(held);
+                        return Stepped {
+                            receipts,
+                            error: first_due_error,
+                            needs_apply: true,
+                        };
+                    }
+                }
+                Err(e) => {
+                    let err = map_action_error(&self.plan, &item_name, e);
+                    if !matches!(due, Due::Poll(_)) {
+                        self.record_trace(format!("ran {kind_str} {item_name} refused"));
+                        if matches!(err, ObserveError::HandlerArguments { .. }) {
+                            self.record_trace("# arguments refused before the action".into());
+                        }
+                        self.record_trace(format!("# {err:?}"));
+                    }
+                    first_due_error.get_or_insert(err);
+                    // A refused `then` still leaves subsequent queued work due before the held input.
+                    let _ = is_then;
+                    // Continue running remaining due work until limit or cutoff.
+                }
+            }
+        }
+
+        // Advance clock to cutoff before dispatching the held input.
+        let rem = (cutoff - self.session.now()).max(0.0);
+        if rem > 0.0 {
+            if let Err(e) = self.session.advance(rem) {
+                return Stepped {
+                    receipts,
+                    error: Some(map_action_error(&self.plan, "", e)),
+                    needs_apply: false,
+                };
+            }
+        }
+
+        // Dispatch the held input.
+        if !self.session.is_live_slot(held.slot) {
+            return Stepped {
+                receipts,
+                error: Some(ObserveError::UnknownView(held.slot.slot)),
+                needs_apply: false,
+            };
+        }
+        let dispatch_res =
+            self.session
+                .dispatch_at(held.slot, held.kind, held.payload.clone(), None);
+        match dispatch_res {
+            Ok(_) => {
+                receipts += 1;
+                if let Err(e) = self.after_commit() {
+                    return Stepped {
+                        receipts,
+                        error: Some(e),
+                        needs_apply: false,
+                    };
+                }
+                self.record_trace(format!("ran handler {} ok", held.action_name));
+                Stepped {
+                    receipts,
+                    error: first_due_error,
+                    needs_apply: false,
+                }
+            }
+            Err(e) => {
+                let err = map_action_error(&self.plan, &held.action_name, e);
+                self.record_trace(format!("ran handler {} refused", held.action_name));
+                if matches!(err, ObserveError::HandlerArguments { .. }) {
+                    self.record_trace("# arguments refused before the action".into());
+                }
+                self.record_trace(format!("# {err:?}"));
+                Stepped {
+                    receipts,
+                    error: Some(err),
+                    needs_apply: false,
+                }
+            }
+        }
+    }
+
+    fn advance_due_only(&mut self, target_ms: f64, include_timers: bool, one: bool) -> Stepped {
+        if !target_ms.is_finite() {
+            return Stepped {
+                receipts: 0,
+                error: Some(ObserveError::NonFiniteClock),
+                needs_apply: false,
+            };
+        }
+        if target_ms > exact_core_plan::MAX_CLOCK {
+            return Stepped {
+                receipts: 0,
+                error: Some(ObserveError::ClockOutOfRange),
+                needs_apply: false,
+            };
+        }
+        let mut receipts = 0usize;
+        let mut fires = 0usize;
+        while let Some((at, due)) = self.session.due() {
+            if at > target_ms {
+                break;
+            }
+            if !include_timers && !matches!(due, Due::Then(_) | Due::Queue(_)) {
+                break;
+            }
+            if one && receipts > 0 {
+                return Stepped {
+                    receipts,
+                    error: None,
+                    needs_apply: true,
+                };
+            }
+            if matches!(due, Due::LiveTime) {
+                let delta = (at - self.session.now()).max(0.0);
+                if delta > 0.0 {
+                    let _ = self.session.advance(delta);
+                }
+                if self.session.run_due().is_ok() {
+                    let _ = self.after_commit();
+                    receipts += 1;
+                }
+                continue;
+            }
+            if fires >= TIMER_FIRE_LIMIT {
+                return Stepped {
+                    receipts,
+                    error: Some(ObserveError::TimerFireLimit {
+                        limit: TIMER_FIRE_LIMIT,
+                    }),
+                    needs_apply: false,
+                };
+            }
+            let delta = (at - self.session.now()).max(0.0);
+            if delta > 0.0 {
+                if let Err(e) = self.session.advance(delta) {
+                    return Stepped {
+                        receipts,
+                        error: Some(map_action_error(&self.plan, "", e)),
+                        needs_apply: false,
+                    };
+                }
+            }
+            let is_change = matches!(due, Due::Timer(i) if self.plan.timers[i].change);
+            let (kind_str, item_name) = due_label(&self.plan, due);
+            match self.session.run_due() {
+                Ok(_) => {
+                    receipts += 1;
+                    fires += 1;
+                    if let Err(e) = self.after_commit() {
+                        return Stepped {
+                            receipts,
+                            error: Some(e),
+                            needs_apply: false,
+                        };
+                    }
+                    if !matches!(due, Due::Poll(_)) {
+                        self.record_trace(format!("ran {kind_str} {item_name} ok"));
+                    }
+                    if is_change {
+                        return Stepped {
+                            receipts,
+                            error: None,
+                            needs_apply: true,
+                        };
+                    }
+                }
+                Err(e) => {
+                    let err = map_action_error(&self.plan, &item_name, e);
+                    if !matches!(due, Due::Poll(_)) {
+                        self.record_trace(format!("ran {kind_str} {item_name} refused"));
+                        if matches!(err, ObserveError::HandlerArguments { .. }) {
+                            self.record_trace("# arguments refused before the action".into());
+                        }
+                        self.record_trace(format!("# {err:?}"));
+                    }
+                    return Stepped {
+                        receipts,
+                        error: Some(err),
+                        needs_apply: false,
+                    };
+                }
+            }
+        }
+        let rem = (target_ms - self.session.now()).max(0.0);
+        if rem > 0.0 {
+            if let Err(e) = self.session.advance(rem) {
+                return Stepped {
+                    receipts,
+                    error: Some(map_action_error(&self.plan, "", e)),
+                    needs_apply: false,
+                };
+            }
+        }
+        Stepped {
+            receipts,
+            error: None,
+            needs_apply: false,
+        }
+    }
+}
+
+fn due_label(plan: &Plan, due: Due) -> (&'static str, String) {
+    match due {
+        Due::Then(i) => (
+            "then",
+            plan.mutations[i]
+                .then
+                .map(|a| plan.str(plan.action(a).name).to_string())
+                .unwrap_or_default(),
+        ),
+        Due::Queue(i) => ("queue", plan.str(plan.mutations[i].name).to_string()),
+        Due::Timer(i) => (
+            "task",
+            plan.str(plan.action(plan.timers[i].action).name)
+                .to_string(),
+        ),
+        Due::Poll(i) => ("poll", plan.str(plan.resources[i].name).to_string()),
+        Due::LiveTime => ("live_time", String::new()),
+    }
+}
+
+fn map_boot_error(plan: &Plan, msg: String) -> ObserveError {
+    if let Some(rest) = msg.strip_prefix("derive ") {
+        if let Some((name, _)) = rest.split_once(" violates its declared type") {
+            return ObserveError::DeriveType {
+                derive: name.to_string(),
+            };
+        }
+    }
+    if let Some(rest) = msg.strip_prefix("slot ") {
+        if let Some((idx_s, _)) = rest.split_once(" initializer violates its declared type") {
+            let name = idx_s
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| plan.slots.get(i))
+                .map(|s| plan.str(s.name).to_string())
+                .unwrap_or_else(|| idx_s.to_string());
+            return ObserveError::SlotType { slot: name };
+        }
+    }
+    if msg.contains("holds a number that is not finite")
+        || msg.contains("initialized with a number that is not finite")
+    {
+        let name = msg.split('`').nth(1).unwrap_or("value").to_string();
+        return ObserveError::NonFiniteValue { name };
+    }
+    ObserveError::Boot(msg)
+}
+
+fn map_action_error(plan: &Plan, action_name: &str, err: ActionError) -> ObserveError {
+    match err {
+        ActionError::Arity {
+            action,
+            expected,
+            actual,
+        } => ObserveError::Arity {
+            action,
+            expected,
+            actual,
+        },
+        ActionError::ArgumentType { action, param } => ObserveError::ArgumentType { action, param },
+        ActionError::SlotType { slot } => ObserveError::SlotType { slot },
+        ActionError::NonFiniteValue { name } | ActionError::NonFiniteDerive { name } => {
+            ObserveError::NonFiniteValue { name }
+        }
+        ActionError::NonFiniteClock => ObserveError::NonFiniteClock,
+        ActionError::ClockOutOfRange => ObserveError::ClockOutOfRange,
+        ActionError::RouterRefused | ActionError::MissingRouter => {
+            ObserveError::Router("router refused".into())
+        }
+        ActionError::Event(EventError::UnknownTarget(s)) => ObserveError::UnknownView(s.slot),
+        ActionError::Event(EventError::MissingHandler(k)) => {
+            ObserveError::NoHandler { event: k.name() }
+        }
+        ActionError::Event(EventError::Argument(trap)) => ObserveError::HandlerArguments {
+            action: action_name.to_string(),
+            error: format!("Trap({trap:?})"),
+        },
+        ActionError::Event(EventError::ControlPayload(msg)) => ObserveError::Boot(msg),
+        ActionError::Trap(trap) => ObserveError::Trap(trap),
+        ActionError::Core(exact_core::CoreVerdict::Refused(exact_core::RefusalCause::Fault(
+            exact_core::CoreFault::BudgetExceeded,
+        ))) => ObserveError::QueueFull {
+            mutation: plan
+                .mutations
+                .first()
+                .map(|m| plan.str(m.name).to_string())
+                .unwrap_or_default(),
+        },
+        other => ObserveError::Boot(format!("{other:?}")),
+    }
+}
+
+fn decode_json_value(plan: &Plan, ty: TypesId, v: &serde_json::Value) -> Option<Value> {
+    let row = plan.type_(ty);
+    match row.kind {
+        TypeKind::Number => v.as_f64().filter(|n| n.is_finite()).map(Value::Number),
+        TypeKind::Bool => v.as_bool().map(Value::Bool),
+        TypeKind::String => {
+            let val = Value::str(v.as_str()?);
+            val.conforms(plan, ty).then_some(val)
+        }
+        TypeKind::Unit if v.is_null() => Some(Value::Unit),
+        TypeKind::Option if v.is_null() => Some(Value::NONE),
+        TypeKind::Option => Some(Value::some(decode_json_value(plan, row.elem?, v)?)),
+        TypeKind::List => {
+            let arr = v.as_array()?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                out.push(decode_json_value(plan, row.elem?, item)?);
+            }
+            Some(Value::list(out))
+        }
+        TypeKind::Record => {
+            let obj = v.as_object()?;
+            let mut out = Vec::with_capacity(row.fields.len as usize);
+            for fid in row.fields.iter() {
+                let f = plan.field(fid);
+                let val = obj.get(plan.str(f.name))?;
+                out.push(decode_json_value(plan, f.ty, val)?);
+            }
+            Some(Value::record(out))
+        }
+        _ => None,
+    }
+}
+
+fn substitute_module_answer(
+    plan: &Plan,
+    module: &exact_plan::ModulesRow,
+    _grants: &str,
+) -> Option<Value> {
+    let sub: serde_json::Value = serde_json::from_str(plan.str(module.substitute)).ok()?;
+    // Modules that gate on a permission prompt wait until granted.
+    if plan.str(module.request) == "when-prompt" {
+        return None;
+    }
+    let default = sub.get("default")?;
+    if default.get("error").is_some() {
+        return None;
+    }
+    let ty = plan.sources[module.source.0 as usize].ty;
+    decode_json_value(plan, ty, default)
+}
+
+/// Boot `plan` against `oracle`, on the device store the oracle holds.
+pub(crate) fn boot(plan: Plan, oracle: Oracle) -> Result<CoreRunner, ObserveError> {
     let launch = oracle.launch.clone();
-    let mut r = exact_runner::time::launching_with(launch, || {
-        Runner::boot_stored(
-            plan,
-            oracle,
-            Kernel::with_monospace(),
-            snapshot,
-            Default::default(),
-            "/",
-        )
-    })?;
-    // Use the web's module answers on both evaluators, independent of the
-    // build platform. Re-ask any module sources already answered at boot.
-    r.set_module_target("web");
-    if let (_, Some(error)) = r.apply_announced() {
-        return Err(error);
+    let mut facts = HostFacts::default();
+    if let Some(t) = &launch.time {
+        facts.epoch_at_zero = t.epoch_at_zero;
+        facts.utc_offset = t.utc_offset;
     }
-    if every {
-        r.build_every_tab()?;
+    if let Some(p) = &launch.place {
+        if !p.locale.is_empty() {
+            facts.locale = p.locale.clone();
+            facts.resolved_locale = p.locale.clone();
+        }
+        if !p.format_locale.is_empty() {
+            facts.format_locale = p.format_locale.clone();
+        }
+        if !p.time_zone.is_empty() {
+            facts.time_zone = p.time_zone.clone();
+        }
+        facts.seed = p.seed;
     }
-    Ok(r)
+    let now_ms = launch.clock.unwrap_or(0.0);
+    let mut session = exact_core_link::boot_at_with_facts(
+        plan.clone(),
+        1,
+        Default::default(),
+        "/",
+        now_ms,
+        exact_core_plan::StyleColumn::Web,
+        Some(facts),
+    )
+    .map_err(|e| map_boot_error(&plan, e))?;
+
+    // Hydrate persisted slots from the oracle's launch snapshot.
+    let mut persisted = BTreeMap::new();
+    let mut overrides = Vec::new();
+    for (key, bytes) in oracle.snapshot() {
+        if let Some(slot_name) = key.strip_prefix(exact_data_seam::Store::STATE) {
+            persisted.insert(slot_name.to_string(), bytes.clone());
+            if let Some((i, row)) = plan
+                .slots
+                .iter()
+                .enumerate()
+                .find(|(_, s)| s.persist && s.owner.is_none() && plan.str(s.name) == slot_name)
+            {
+                if bytes.len() <= exact_plan_observe::PERSIST_LIMIT {
+                    if let Some(val) = exact_plan_observe::decode(&plan, row.ty, &bytes) {
+                        if val.conforms(&plan, row.ty) {
+                            overrides.push((SlotsId(i as u32), val));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !overrides.is_empty() {
+        session
+            .write_slots(overrides, Vec::new())
+            .map_err(|e| map_action_error(&plan, "persist", e))?;
+    }
+
+    let mut runner = CoreRunner {
+        plan,
+        session,
+        mirror: Mirror::default(),
+        oracle,
+        persisted,
+        mutation_requests: 0,
+        pending_http: Vec::new(),
+        pending_modules: Vec::new(),
+        failed_resources: Vec::new(),
+        held: None,
+        trace: None,
+    };
+    runner.after_commit()?;
+    Ok(runner)
 }
 
 /// The state, commands and view lines of one configuration.
-pub(crate) fn state<D: DataSource>(r: &mut Runner<D>, plan: &Plan, out: &mut Vec<String>) {
+pub(crate) fn state(r: &mut CoreRunner, plan: &Plan, out: &mut Vec<String>) {
     for (i, row) in plan.slots.iter().enumerate() {
-        let id = exact_plan::SlotsId(i as u32);
+        let id = SlotsId(i as u32);
         if row.owner.is_some() || plan.locale == Some(id) || plan.format == Some(id) {
             continue;
         }
         let name = plan.str(row.name);
-        if let Some(v) = r.slot(name) {
+        if let Some(v) = r.session.slot(id) {
             out.push(format!("slot {name} {}", value(v)));
         }
     }
@@ -156,61 +880,81 @@ pub(crate) fn state<D: DataSource>(r: &mut Runner<D>, plan: &Plan, out: &mut Vec
         let kept = r.persisted(name).map_or("-".to_string(), |v| value(&v));
         out.push(format!("store {name} {kept}"));
     }
-    for d in &plan.derives {
-        if d.owner.is_some() {
+    for (i, d) in plan.derives.iter().enumerate() {
+        if d.owner.is_some() || d.unsettled {
             continue;
         }
         let name = plan.str(d.name);
-        if let Some(v) = r.derive(name) {
+        if let Some(v) = r.session.derive(DerivesId(i as u32)) {
             out.push(format!("derive {name} {}", value(v)));
         }
     }
-    for res in &plan.resources {
+    for (i, res) in plan.resources.iter().enumerate() {
         let name = plan.str(res.name);
-        if let Some(v) = r.resource(name) {
+        if let Some(v) = r.session.resource_value(i) {
             out.push(format!("resource {name} {}", value(v)));
         }
     }
     // Each queue's waiting sends (LLP 1092 D12), in declaration order.
-    let queued = r.queued();
-    for m in (plan.mutations.iter()).filter(|m| m.mode == exact_plan::MutationMode::Queue) {
-        let name = plan.str(m.name);
-        let n = queued
-            .iter()
-            .find(|(q, _)| q == name)
-            .map_or(0, |(_, n)| *n);
-        out.push(format!("queued {name} {n}"));
-    }
-    // The runner's own scroll to a fragment (LLP 1153 D5) is a host's effect
-    // of a router change once its content settles, which the semantics leaves
-    // out as it leaves out the change a host is sent: no app wrote it.
-    for c in (r.take_commands().into_iter()).filter(|c| c.name != "scrollToFragment") {
-        let args: String = c.args.iter().map(|a| format!(" {}", value(a))).collect();
-        out.push(format!("command {}{args}", c.name));
-    }
-    for id in observed(r) {
-        let Some(n) = r.kernel().node(id) else {
-            continue;
-        };
-        if let Some(t) = n.props.str(PropId::TestId) {
-            // A `time`'s text is the runner's live time (LLP 1126 D6), a
-            // presentation the semantics leaves out (`OMITTED_KINDS`).
-            let live = n.props.str(PropId::SemanticTag) == Some("time")
-                && n.props.get(PropId::Datetime).is_some();
-            let text = (n.props.str(PropId::Text))
-                .filter(|_| !live)
-                .map_or("-".to_string(), quote);
-            out.push(format!("view {} {text}", quote(t)));
+    for (i, m) in plan.mutations.iter().enumerate() {
+        if m.mode == exact_plan::MutationMode::Queue {
+            let name = plan.str(m.name);
+            out.push(format!("queued {name} {}", r.session.queued(i)));
         }
     }
+    for (name, args) in r
+        .session
+        .drain_commands()
+        .into_iter()
+        .filter(|(n, _)| n != "scrollToFragment")
+    {
+        let args_str: String = args.iter().map(|a| format!(" {}", value(a))).collect();
+        out.push(format!("command {name}{args_str}"));
+    }
+    for (id, text) in r.mirror.preorder() {
+        let Some(test_id) = r.mirror.test_id(id) else {
+            continue;
+        };
+        let is_live_time = r
+            .session
+            .site_of(id)
+            .is_some_and(|node| is_live_time_node(plan, node));
+        let shows = r.session.role(id).is_some_and(|(s, _)| s) && !is_live_time;
+        let rendered = if shows { quote(text) } else { "-".into() };
+        out.push(format!("view {} {rendered}", quote(test_id)));
+    }
+}
+
+fn is_live_time_node(plan: &Plan, node: exact_plan::NodesId) -> bool {
+    let row = plan.node(node);
+    let mut is_time = false;
+    let mut has_dt = false;
+    for bid in row.bindings.iter() {
+        let b = plan.binding(bid);
+        if b.kind == exact_plan::BindingKind::Prop {
+            if b.id == exact_kernel::PropId::Datetime as u16 {
+                has_dt = true;
+            }
+            if b.id == exact_kernel::PropId::SemanticTag as u16 {
+                if let Ok(steps) = exact_core_eval::lower(plan.code(b.expr)) {
+                    if steps.len() == 2 {
+                        let code = plan.code(b.expr);
+                        if code.len() >= 5 && code[0] == exact_plan::Opcode::Str as u8 {
+                            let id = u32::from_le_bytes(code[1..5].try_into().unwrap());
+                            if plan.str(exact_plan::StrId(id)) == "time" {
+                                is_time = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    is_time && has_dt
 }
 
 /// Boot `plan` against `oracle`, deliver `events`, and return the
 /// observation lines and the source (with its transcript).
-///
-/// An event is delivered as every host delivers one, at the current time
-/// (`Runner::dispatch_at`): the work already due fires first, then the
-/// event, which runs even when that work refused (`Contract.Observe.dispatchAt`).
 pub fn run(plan: Plan, oracle: Oracle, events: &[Event]) -> (Vec<String>, Option<Oracle>) {
     let (mut driver, mut out) = Driver::new(plan, oracle);
     for event in events {
@@ -219,10 +963,10 @@ pub fn run(plan: Plan, oracle: Oracle, events: &[Event]) -> (Vec<String>, Option
     (out, Some(driver.oracle))
 }
 
-/// A booted runner. Each delivery returns exactly one block of [`run`]'s observation.
+/// A booted Core session. Each delivery returns exactly one block of [`run`]'s observation.
 pub struct Driver {
     plan: Plan,
-    runner: Option<Runner<Oracle>>,
+    runner: Option<CoreRunner>,
     oracle: Oracle,
 }
 
@@ -247,24 +991,19 @@ impl Driver {
             Ok(mut r) => {
                 out.push("outcome ok".into());
                 trapped(&r, 0, &mut out);
-                for res in &plan.resources {
-                    // Only what the runner answers itself: one of the app's
-                    // sources may be asked nothing at boot (a closed `when`,
-                    // LLP 1161.002) and asked of the oracle later.
+                for (i, res) in plan.resources.iter().enumerate() {
                     if answers_itself(&plan, res) {
                         let name = plan.str(res.name);
-                        // Only an answer: a read held, refused or failed shows
-                        // its placeholder, which `failed`, `pending` and
-                        // `current` read as no answer; with no fact the
-                        // semantics leaves a module's read out.
-                        let unanswered = r.resource_is_placeholder(name)
-                            || r.failed_resources().iter().any(|(n, _)| *n == name)
-                            || r.pending().iter().any(|(n, _)| n == name);
-                        if let Some(v) = r.resource(name).filter(|_| !unanswered).cloned() {
-                            r.data()
-                                .facts
-                                .borrow_mut()
-                                .push((name.to_string(), res.ty, v));
+                        let unanswered = r.pending_modules.iter().any(|n| n == name)
+                            || r.failed_resources.iter().any(|n| n == name)
+                            || r.pending_http.iter().any(|n| n == name);
+                        if !unanswered {
+                            if let Some(v) = r.session.resource_value(i).cloned() {
+                                r.data()
+                                    .facts
+                                    .borrow_mut()
+                                    .push((name.to_string(), res.ty, v));
+                            }
                         }
                     }
                 }
@@ -296,7 +1035,7 @@ impl Driver {
         let mut before = Vec::new();
         state(r, &self.plan, &mut before);
         let mut out = vec![format!("== {}", event.label())];
-        let journaled = r.journal_start() + r.journal().count();
+        let journaled = r.journal().len();
         let ((result, receipts), ran) = r.trace_commits(|r| apply(r, event));
         let traced = ran
             .iter()
@@ -314,7 +1053,9 @@ impl Driver {
             Err(DeliveryError::HeldInputLimit) => {
                 out.extend([
                     "outcome interrupted".into(),
-                    format!("# input still held after {} resumptions; inspect the due tasks and continuations", exact_plan_analysis::TIMER_FIRE_LIMIT),
+                    format!(
+                        "# input still held after {TIMER_FIRE_LIMIT} resumptions; inspect the due tasks and continuations"
+                    ),
                 ]);
                 true
             }
@@ -339,15 +1080,18 @@ impl Driver {
     }
 
     pub(crate) fn mutation_requests(&self) -> u64 {
-        self.runner.as_ref().map_or(0, Runner::mutation_requests)
+        self.runner
+            .as_ref()
+            .map_or(0, CoreRunner::mutation_requests)
     }
 
     pub(crate) fn soon(&self) -> Option<f64> {
         let r = self.runner.as_ref().filter(|_| self.live())?;
         let now = r.now_ms();
-        r.tasks()
+        r.session
+            .armed_timers()
             .into_iter()
-            .filter_map(|(_, at)| at)
+            .map(|(_, at)| at)
             .filter(|at| at.is_finite() && now < *at && *at <= now + 1.0)
             .reduce(f64::max)
             .map(|at| at - now)
@@ -359,19 +1103,15 @@ impl Driver {
             return Vec::new();
         };
         let mut seen = std::collections::BTreeSet::new();
-        observed(r)
+        r.mirror
+            .preorder()
             .into_iter()
-            .filter_map(|view| {
-                let id = r
-                    .kernel()
-                    .node(view)?
-                    .props
-                    .str(PropId::TestId)?
-                    .to_string();
+            .filter_map(|(slot, _)| {
+                let id = r.mirror.test_id(slot)?.to_string();
                 if !seen.insert(id.clone()) {
                     return None;
                 }
-                let (node, _) = r.site_of(view)?;
+                let node = r.session.site_of(slot)?;
                 let action = |kind| {
                     self.plan
                         .node(node)
@@ -383,23 +1123,19 @@ impl Driver {
                 };
                 Some(Control {
                     id,
-                    press: action(exact_plan::EventKind::Press),
-                    input: action(exact_plan::EventKind::Input)
-                        .or_else(|| action(exact_plan::EventKind::Change)),
+                    press: action(EventKind::Press),
+                    input: action(EventKind::Input).or_else(|| action(EventKind::Change)),
                 })
             })
             .collect()
     }
 }
 
-/// The bindings that trapped since journal line `from` (counted from boot),
-/// as `#` notes: each row was unset and the runner went on (LLP 1017.003
-/// D3), which `compare` reads where the runner passed an evaluation bound.
-fn trapped(r: &Runner<Oracle>, from: usize, out: &mut Vec<String>) {
-    let skip = from.saturating_sub(r.journal_start());
+fn trapped(r: &CoreRunner, from: usize, out: &mut Vec<String>) {
     for line in r
         .journal()
-        .skip(skip)
+        .iter()
+        .skip(from)
         .filter(|l| l.contains(" trapped Trap("))
     {
         out.push(format!("# {line}"));
@@ -407,8 +1143,7 @@ fn trapped(r: &Runner<Oracle>, from: usize, out: &mut Vec<String>) {
 }
 
 /// The plan node of the first element with `test_id` after `events`, by
-/// the same boot and delivery as [`run`]: where a step's target or a
-/// differing view line was declared (`contract::SourceMap::node`).
+/// the same boot and delivery as [`run`].
 pub fn site(plan: Plan, oracle: Oracle, events: &[Event], test_id: &str) -> Option<usize> {
     let mut r = boot(plan, oracle).ok()?;
     for e in events {
@@ -416,79 +1151,50 @@ pub fn site(plan: Plan, oracle: Oracle, events: &[Event], test_id: &str) -> Opti
             return None;
         }
     }
-    let view = find(&r, test_id)?;
-    r.site_of(view).map(|(node, _)| node.0 as usize)
+    let slot = r.target(test_id)?;
+    r.site_of(slot).map(|node| node.0 as usize)
 }
 
 #[derive(Debug)]
 pub(crate) enum DeliveryError {
-    Runner(exact_runner::RunnerError),
+    Runner(ObserveError),
     HeldInputLimit,
 }
 
-/// One event at the runner's current time, as a host delivers it: a host
-/// attaches a listener only where the view handles the event
-/// (`Runner::handlers_of`), so an event the view has no handler for reaches
-/// nothing and fires nothing due; one it handles fires what is due first
-/// (`Runner::dispatch_at`), and the event's refusal, else the due work's, is
-/// the outcome (`Contract.Observe.dispatchAt`).
-fn deliver<D: DataSource>(
-    r: &mut Runner<D>,
-    view: ViewId,
-    event: HostEvent,
+fn deliver(
+    r: &mut CoreRunner,
+    slot: SlotId,
+    kind: EventKind,
+    payload: Option<Value>,
 ) -> (Result<(), DeliveryError>, usize) {
-    let kind = match &event {
-        HostEvent::Press => Some(exact_plan::EventKind::Press),
-        HostEvent::Change(_) => Some(exact_plan::EventKind::Change),
-        HostEvent::Input(_) => Some(exact_plan::EventKind::Input),
-        _ => None,
-    };
-    if !kind.is_some_and(|k| r.handlers_of(view).contains(&k)) {
-        let result = r.dispatch(view, event);
-        let receipts = usize::from(result.is_ok());
-        return (result.map(drop).map_err(DeliveryError::Runner), receipts);
+    if r.session.handler(slot, kind).is_none() {
+        return (
+            Err(DeliveryError::Runner(ObserveError::NoHandler {
+                event: kind.name(),
+            })),
+            0,
+        );
     }
     let now = r.now_ms();
-    let handler = std::sync::Arc::new(std::sync::OnceLock::new());
-    let outcome = handler.clone();
-    let mut advanced = r.dispatch_at_with_receipt(view, event, now, move |stood| {
-        let _ = outcome.set(stood);
-    });
-    let mut receipts = 0;
-    let mut refusal = None;
-    for resumes in 0..=exact_plan_analysis::TIMER_FIRE_LIMIT {
-        receipts += advanced.receipts.len();
-        if handler.get() == Some(&false) {
-            return (
-                Err(DeliveryError::Runner(
-                    advanced.error.expect("the handler refused"),
-                )),
-                receipts,
-            );
-        }
-        refusal = refusal.or(advanced.error);
-        if !advanced.needs_apply || handler.get().is_some() {
+    let mut step = r.dispatch_at(slot, kind, payload, now);
+    let mut receipts = step.receipts;
+    let mut refusal = step.error;
+    for _ in 0..=TIMER_FIRE_LIMIT {
+        if !step.needs_apply {
             return (
                 refusal.map_or(Ok(()), |e| Err(DeliveryError::Runner(e))),
                 receipts,
             );
         }
-        if resumes == exact_plan_analysis::TIMER_FIRE_LIMIT {
-            break;
+        step = r.advance_one_timed(now);
+        receipts += step.receipts;
+        if step.error.is_some() {
+            refusal = step.error;
         }
-        // Observe the held input in this step. Stop at its receipt so any
-        // work it arms is observed separately by the script's landing.
-        advanced = r.advance_one_timed(now);
     }
     (Err(DeliveryError::HeldInputLimit), receipts)
 }
 
-/// Whether the runner answers resource `res` itself, so that its boot value
-/// is a host fact: one of its own sources (but a transport's or MIDI port's,
-/// which change as they play), or a single read of a native module's name,
-/// which the module's substitute answers (`runner/src/runner/modules.rs`).
-/// A module read per element (`each`) has no one fact; the semantics leaves
-/// it out (`module` in the oracle's text).
 fn answers_itself(plan: &Plan, res: &exact_plan::ResourcesRow) -> bool {
     let source = plan.str(res.source);
     (exact_plan::runner_owned_source(source) && !matches!(source, "exactTransport" | "exactMIDI"))
@@ -499,11 +1205,7 @@ fn answers_itself(plan: &Plan, res: &exact_plan::ResourcesRow) -> bool {
 /// than at boot.
 pub const MODULE_MOVED: &str = "# outside: a module's answer moved";
 
-/// A [`MODULE_MOVED`] note for each module read whose value is no longer its
-/// boot fact: the module's state is the runner's (a permission, a preferred
-/// value, a send's answer), and the semantics holds the boot answer, so what
-/// the step shows from here on is outside it.
-fn module_moved(r: &mut Runner<Oracle>, plan: &Plan) -> Vec<String> {
+fn module_moved(r: &mut CoreRunner, plan: &Plan) -> Vec<String> {
     let facts = r.data().facts.clone();
     let facts = facts.borrow();
     facts
@@ -536,45 +1238,30 @@ pub const OMITTED_KINDS: &[&str] = &[
 /// A receipt with no modeled commit. Property checks must exclude this step from `after`.
 pub const OMITTED_COMMIT: &str = "# a commit the semantics has no branch for";
 
-/// Deliver a primitive event, retaining successful receipts even when a later commit refuses.
-pub(crate) fn apply<D: DataSource>(
-    r: &mut Runner<D>,
-    e: &Event,
-) -> (Result<(), DeliveryError>, usize) {
+pub(crate) fn apply(r: &mut CoreRunner, e: &Event) -> (Result<(), DeliveryError>, usize) {
     match e {
-        Event::Tap(t) | Event::Type(t, _) => match find(r, t) {
-            Some(view) => deliver(
-                r,
-                view,
-                match e {
-                    Event::Type(_, s)
-                        if r.handlers_of(view).contains(&exact_plan::EventKind::Input) =>
-                    {
-                        HostEvent::Input(ControlValue::Text(s.clone()))
-                    }
-                    Event::Type(_, s) => HostEvent::Change(ControlValue::Text(s.clone())),
-                    _ => HostEvent::Press,
-                },
-            ),
-            None => (
-                Err(DeliveryError::Runner(
-                    exact_runner::RunnerError::UnknownView(0),
-                )),
-                0,
-            ),
+        Event::Tap(t) | Event::Type(t, _) => match r.target(t) {
+            Some(slot) => match e {
+                Event::Type(_, s) if r.session.handler(slot, EventKind::Input).is_some() => {
+                    deliver(r, slot, EventKind::Input, Some(Value::str(s)))
+                }
+                Event::Type(_, s) => deliver(r, slot, EventKind::Change, Some(Value::str(s))),
+                _ => deliver(r, slot, EventKind::Press, None),
+            },
+            None => (Err(DeliveryError::Runner(ObserveError::UnknownView(0))), 0),
         },
         Event::Clock(ms) | Event::TestClock(ms) => {
             let a = r.advance_timed(r.now_ms() + ms);
             (
                 a.error.map_or(Ok(()), |e| Err(DeliveryError::Runner(e))),
-                a.receipts.len(),
+                a.receipts,
             )
         }
         Event::Land | Event::InputLand => {
             let a = r.land_then();
             (
                 a.error.map_or(Ok(()), |e| Err(DeliveryError::Runner(e))),
-                a.receipts.len(),
+                a.receipts,
             )
         }
     }

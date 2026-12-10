@@ -39,7 +39,7 @@ impl Axis {
                     [None, Some(_)] => free,
                     [Some(_), Some(_)] => match self.align {
                         _ if self.safe && free < ZERO => ZERO,
-                        AlignSelf::End | AlignSelf::FlexEnd => free,
+                        AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => free,
                         AlignSelf::Center => U::from_raw(free.raw() / 2),
                         _ => ZERO,
                     },
@@ -165,50 +165,67 @@ impl Positioned {
                 safe,
             }
         });
+        let orthogonal = writing.mode.is_vertical() != style.writing.mode.is_vertical();
         let mut space = ConstraintSpace {
             writing: style.writing,
             env: parent.env,
             new_formatting_context: true,
             ..Default::default()
         };
-        for (axis, a) in axes.iter().copied().enumerate() {
-            space.percent_basis[axis] = Some(a.bounds);
+        for (grid_axis, a) in axes.iter().copied().enumerate() {
+            let child_axis = grid_axis ^ usize::from(orthogonal);
+            space.percent_basis[child_axis] = Some(a.bounds);
             let mut room = a.room().max(ZERO);
             if let Some(entry) = inherited.filter(|_| a.inset == [None; 2]) {
                 // A forwarded box with both insets automatic fits the space
                 // its static position, or its static rectangle, leaves in
                 // the containing block (CSS Position 3 §4, CSS Flexbox 1 §4.1).
+                let physical_axis = grid_axis ^ usize::from(writing.mode.is_vertical());
                 let origin = match cb {
-                    Some(cb) => [cb.padding_box.x, cb.padding_box.y][axis],
-                    None => [parent.border.left, parent.border.top][axis],
+                    Some(cb) => [cb.padding_box.x, cb.padding_box.y][physical_axis],
+                    None => [parent.border.left, parent.border.top][physical_axis],
                 };
-                let offer =
-                    entry.static_offer(axis, origin, [physical.width, physical.height][axis]);
+                let offer = entry.static_offer(
+                    physical_axis,
+                    origin,
+                    [physical.width, physical.height][physical_axis],
+                );
                 room = (offer - a.margin[0].unwrap_or_default() - a.margin[1].unwrap_or_default())
                     .max(ZERO);
             }
-            space.available[axis] = Available::Definite(room);
-            if style.size[axis] == LengthValue::Auto
+            space.available[child_axis] = Available::Definite(room);
+            if style.size[child_axis] == LengthValue::Auto
                 && a.inset.iter().all(Option::is_some)
                 && matches!(a.align, AlignSelf::Normal | AlignSelf::Stretch)
                 && !style.leaf_sizing.is_replaced()
             {
-                if axis == 0 {
+                if child_axis == 0 {
                     if let Some(ratio) = AspectRatio::preferred(style.aspect_ratio)? {
                         if style.size[1] == LengthValue::Auto
-                            && axes[1 - axis].inset.contains(&None)
+                            && axes[1 - grid_axis].inset.contains(&None)
                         {
-                            if let Some(max) =
-                                resolve_length(style.max_size[1], Some(bounds[1 - axis]), calc)?
-                            {
-                                space.available[axis] =
-                                    Available::Definite(ratio.transfer(max, true).min(room));
+                            if let Some(max) = resolve_length(
+                                style.max_size[1],
+                                Some(bounds[1 - grid_axis]),
+                                calc,
+                            )? {
+                                let to_width = !style.writing.mode.is_vertical();
+                                space.available[child_axis] =
+                                    Available::Definite(ratio.transfer(max, to_width).min(room));
                             }
                         }
                     }
                 } else {
-                    space.fixed[axis] = Some((
-                        clamp_stretch(style, axis, room, Some(a.bounds), Some(bounds[0]), calc)?,
+                    let inline_basis = bounds[usize::from(orthogonal)];
+                    space.fixed[child_axis] = Some((
+                        clamp_stretch(
+                            style,
+                            child_axis,
+                            room,
+                            Some(a.bounds),
+                            Some(inline_basis),
+                            calc,
+                        )?,
                         Definite(true),
                     ));
                 }
@@ -231,7 +248,8 @@ impl Positioned {
     /// block (CSS 2 §10.3.8): natural dimensions where it has them, the
     /// inset-modified offer where only a ratio sizes it.
     pub fn needs_intrinsic(&self, style: &BoxStyle) -> bool {
-        let inline = self.axes[0];
+        let orthogonal = self.writing.mode.is_vertical() != style.writing.mode.is_vertical();
+        let inline = self.axes[usize::from(orthogonal)];
         style.size[0] == LengthValue::Auto
             && !style.leaf_sizing.is_replaced()
             && (inline.inset.contains(&None)
@@ -261,8 +279,12 @@ impl Positioned {
         for (axis, a) in self.axes.iter().enumerate() {
             let physical = axis ^ inline;
             align[physical] = match (a.align, a.safe) {
-                (AlignSelf::End | AlignSelf::FlexEnd, false) => StaticAlignment::SpaceEnd,
-                (AlignSelf::End | AlignSelf::FlexEnd, true) => StaticAlignment::SafeSpaceEnd,
+                (AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline, false) => {
+                    StaticAlignment::SpaceEnd
+                }
+                (AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline, true) => {
+                    StaticAlignment::SafeSpaceEnd
+                }
                 (AlignSelf::Center, false) => StaticAlignment::SpaceCenter,
                 (AlignSelf::Center, true) => StaticAlignment::SafeSpaceCenter,
                 (AlignSelf::Start | AlignSelf::FlexStart, true) => StaticAlignment::SafeSpaceStart,

@@ -79,28 +79,34 @@ fn seeded_clock_document_growth_is_refused() {
     }
 }
 
+#[path = "support/core_engine.rs"]
+mod core_engine;
+
 #[derive(Default)]
 struct Held;
-impl exact_runner::DataSource for Held {
+impl exact_data_seam::DataSource for Held {
     fn query(
         &mut self,
         _: &str,
         _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, exact_runner::DataError> {
+    ) -> Result<exact_plan::Value, exact_data_seam::DataError> {
         panic!("clock fixture uses asynchronous requests")
     }
     fn answer(
         &mut self,
-        _: &mut exact_runner::Store,
+        _: &mut exact_data_seam::Store,
         _: &str,
         args: &[exact_plan::Value],
-    ) -> Result<exact_runner::Answer, exact_runner::DataError> {
-        Ok(exact_runner::Answer::Later(exact_runner::Request::get(
-            &format!("https://clock.example/search/{}", args[0].text()),
-        )))
+    ) -> Result<exact_data_seam::Answer, exact_data_seam::DataError> {
+        Ok(exact_data_seam::Answer::Later(
+            exact_data_seam::Request::get(&format!(
+                "https://clock.example/search/{}",
+                args[0].text()
+            )),
+        ))
     }
 }
-fn event(r: &mut exact_runner::Runner<Held>, id: &str, event: exact_runner::Event) {
+fn event(r: &mut core_engine::TestRunner<Held>, id: &str, event: core_engine::TestEvent) {
     let k = r.kernel();
     let view = k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id;
     r.dispatch(view, event).unwrap();
@@ -118,16 +124,9 @@ fn clock_tabs_runner_trace() {
 }
 fn runner_trace(path: PathBuf, pushed: bool) {
     let plan = contract::compile_path(&path).unwrap();
-    let mut r = exact_runner::Runner::boot(
-        plan,
-        Held,
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let mut r = core_engine::TestRunner::boot(plan, Held, Default::default(), "/").unwrap();
     if pushed {
-        event(&mut r, "enter", exact_runner::Event::Press);
+        event(&mut r, "enter", core_engine::TestEvent::Press);
     }
     let mut requests = vec![];
     let mut trace = vec![];
@@ -145,15 +144,14 @@ fn runner_trace(path: PathBuf, pushed: bool) {
         (100000., None, true),
     ] {
         if at == 100000. {
-            event(&mut r, "leave", exact_runner::Event::Press);
+            event(&mut r, "leave", core_engine::TestEvent::Press);
         }
-        let advanced = r.advance_timed(at);
-        assert!(advanced.error.is_none(), "{:?}", advanced.error);
+        r.advance(at).unwrap();
         if let Some(text) = text {
             event(
                 &mut r,
                 "search",
-                exact_runner::Event::Input(exact_runner::ControlValue::Text(text.into())),
+                core_engine::TestEvent::Input(core_engine::ControlValue::Text(text.into())),
             );
         }
         requests.extend(

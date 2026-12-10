@@ -4,7 +4,7 @@
 //! orientations share none with the manifest's `orientation`, which no
 //! device can hold, since a lock narrows the manifest and never widens it.
 //! A lock the walk cannot see (one in a component a dialog uses) is the
-//! runner's to journal (`exact_runner::orientation`).
+//! runtime's to journal (`exact_plan_analysis::orientation`).
 
 use super::{CompileError, Manifest};
 use contract_syntax::{Expr, File, Node, Span};

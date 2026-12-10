@@ -1,6 +1,7 @@
 use crate::{
     css::{self, Cascade, Rule, Selectors},
     input::{related, Files},
+    mutations::{self, ScriptAction},
 };
 use exact_layout::Display;
 use regex::Regex;
@@ -135,6 +136,59 @@ fn skip_comments(mut source: &str) -> Result<&str, String> {
     }
 }
 
+fn unwrap_mutation_script(source: &str) -> Result<(When, &str), String> {
+    if source
+        .chars()
+        .any(|c| !c.is_ascii() && !LINE_END.contains(&c))
+    {
+        return Err("script characters".into());
+    }
+    static WRAPPER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)^document\.fonts\.ready\.then\(\s*\(\s*\)[\t\x0B\x0C \u{A0}\u{FEFF}\p{Zs}]*=>\s*\{(.*)\}\s*\)\s*;?$")
+            .unwrap()
+    });
+    static LOAD_LISTENER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?s)^window\.addEventListener\(\s*(?:'load'|"load")\s*,\s*(?:function\s*\(\s*\)|\(\s*\)[\t\x0B\x0C \u{A0}\u{FEFF}\p{Zs}]*=>)\s*\{(.*)\}\s*\)\s*;?$"#).unwrap()
+    });
+    static LOAD_PROPERTY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?s)^(?:window\.)?onload\s*=\s*(?:function\s*\(\s*\)|\(\s*\)[\t\x0B\x0C \u{A0}\u{FEFF}\p{Zs}]*=>)\s*\{(.*)\}\s*;?$",
+        )
+        .unwrap()
+    });
+    static SETUP_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)^setup\(\s*\{\s*explicit_done\s*:\s*true\s*,?\s*\}\s*\)\s*;?\s*(.*)$")
+            .unwrap()
+    });
+    let mut body = skip_comments(source)?;
+    for directive in [r#""use strict";"#, "'use strict';"] {
+        if let Some(rest) = body.strip_prefix(directive) {
+            body = skip_comments(rest)?;
+            break;
+        }
+    }
+    if let Some(caps) = SETUP_PREFIX.captures(body) {
+        body = skip_comments(caps.get(1).unwrap().as_str())?;
+    }
+    let mut when = When::Here;
+    if let Some(caps) = LOAD_LISTENER
+        .captures(body)
+        .or_else(|| LOAD_PROPERTY.captures(body))
+    {
+        body = skip_comments(caps.get(1).unwrap().as_str())?;
+        when = When::Load;
+    }
+    if let Some(caps) = WRAPPER.captures(body) {
+        body = skip_comments(caps.get(1).unwrap().as_str())?;
+        when = if when == When::Load {
+            When::LoadAndFonts
+        } else {
+            When::Deferred
+        };
+    }
+    Ok((when, body))
+}
+
 fn parse_script(source: &str) -> Result<(When, Vec<Call>, bool), String> {
     if source
         .chars()
@@ -227,6 +281,9 @@ pub struct Document<'a> {
     pub elements: Vec<DomNode>,
     /// One visit list per selected element of each call: its parent, then its subtree in preorder.
     pub checked: Vec<Vec<usize>>,
+    /// Ordered script actions when the document uses `support/style-change.js` or inline
+    /// `.style.<prop> = "..."` mutations executed via `LayoutJob::txn_set_style`.
+    pub actions: Vec<ScriptAction>,
     pub harness_tests: usize,
     pub calls: usize,
     pub loads_ahem: bool,
@@ -252,7 +309,7 @@ pub fn default_display(name: &str) -> Option<Display> {
         "html" | "body" | "div" | "p" | "section" | "article" | "main" | "header" | "footer"
         | "aside" | "nav" | "hgroup" | "search" | "figure" | "figcaption" | "form" | "h1"
         | "h2" | "h3" | "h4" | "h5" | "h6" | "pre" => Display::Block,
-        "span" | "a" | "br" | "code" => Display::Inline,
+        "span" | "a" | "br" | "code" | "img" | "canvas" | "svg" => Display::Inline,
         _ => return None,
     })
 }
@@ -263,19 +320,57 @@ pub fn metadata(name: &str) -> bool {
 
 fn tag(element: ElementRef<'_>) -> Result<(), String> {
     let name = element.value().name();
-    if &*element.value().name.ns != "http://www.w3.org/1999/xhtml"
-        || default_display(name).is_none()
-    {
+    let ns = &*element.value().name.ns;
+    if ns == "http://www.w3.org/2000/svg" {
+        if name == "svg" {
+            for (attribute, value) in element.value().attrs() {
+                match attribute {
+                    "id"
+                    | "class"
+                    | "style"
+                    | "title"
+                    | "width"
+                    | "height"
+                    | "viewbox"
+                    | "viewBox"
+                    | "preserveaspectratio"
+                    | "preserveAspectRatio" => (),
+                    "xmlns" if value == "http://www.w3.org/2000/svg" => (),
+                    "dir" if matches!(value, "ltr" | "rtl") => (),
+                    "lang" if matches!(value, "" | "en") => (),
+                    key if key.starts_with("data-") => (),
+                    _ => return Err(format!("attribute svg.{attribute}")),
+                }
+            }
+            return Ok(());
+        }
+        if crate::replaced::allowed_svg_child(name) {
+            return Ok(());
+        }
+        return Err(format!("element {name}"));
+    }
+    if ns != "http://www.w3.org/1999/xhtml" || default_display(name).is_none() {
         return Err(format!("element {name}"));
     }
     for (attribute, value) in element.value().attrs() {
         match (name, attribute) {
+            ("br", "clear")
+                if matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "all" | "both" | "left" | "right" | "none"
+                ) =>
+            {
+                ()
+            }
+            ("br", "style") => (),
             ("br", _) => return Err("br attributes".into()),
             (_, "id" | "class" | "style" | "title") => (),
             (_, "dir") if matches!(value, "ltr" | "rtl") => (),
             (_, "lang") if matches!(value, "" | "en") => (),
             ("html", "xmlns") if value == "http://www.w3.org/1999/xhtml" => (),
-            ("a", "href")
+            ("img", "src" | "width" | "height" | "alt")
+            | ("canvas", "width" | "height")
+            | ("a", "href")
             | ("body", "onload")
             | ("script", "src" | "type")
             | ("style", "media" | "type")
@@ -391,6 +486,7 @@ impl<'a> Document<'a> {
             rules: vec![],
             elements: vec![],
             checked: vec![],
+            actions: vec![],
             harness_tests: 0,
             calls: 0,
             loads_ahem: false,
@@ -426,6 +522,9 @@ impl<'a> Document<'a> {
         let mut load_calls = Vec::new();
         let mut scripts = 0;
         let mut setup = false;
+        let mut style_change_loaded = false;
+        let mut onload_fn: Option<(String, bool)> = None;
+        let mut raw_inline_scripts: Vec<(usize, bool, String)> = Vec::new();
         let mut font_sheet = false;
         let mut inline_time = None;
         for (index, node) in ordered.into_iter().enumerate() {
@@ -435,11 +534,24 @@ impl<'a> Document<'a> {
             let name = element.value().name();
             tag(element)?;
             if let Some(value) = element.attr("onload") {
-                let (when, found, is_setup) = parse_script(value)?;
-                if found.is_empty() || is_setup || when.installs_load_handler() {
-                    return Err("script event handler".into());
+                match parse_script(value) {
+                    Ok((when, found, is_setup)) => {
+                        if found.is_empty() || is_setup || when.installs_load_handler() {
+                            return Err("script event handler".into());
+                        }
+                        load_calls.push((when, found));
+                    }
+                    Err(e) => {
+                        if let Some(fn_call) = mutations::parse_onload_fn_call(value) {
+                            if onload_fn.is_some() {
+                                return Err("script event handler".into());
+                            }
+                            onload_fn = Some(fn_call);
+                        } else {
+                            return Err(e);
+                        }
+                    }
                 }
-                load_calls.push((when, found));
             }
             match name {
                 "style" | "link" => {
@@ -447,6 +559,14 @@ impl<'a> Document<'a> {
                 }
                 "script" if element.attr("src").is_some() => {
                     let src = element.attr("src").unwrap();
+                    if src.ends_with(mutations::STYLE_CHANGE_HELPER_SUFFIX)
+                        && classic_script(element)
+                        && related(files, path, src).is_some()
+                        && scripts == HARNESS.len()
+                    {
+                        style_change_loaded = true;
+                        continue;
+                    }
                     if !HARNESS.contains(&src)
                         || !classic_script(element)
                         || related(files, path, src).is_none()
@@ -463,40 +583,124 @@ impl<'a> Document<'a> {
                         return Err("script type".into());
                     }
                     let source = element.text().collect::<String>();
-                    let (when, found, is_setup) = parse_script(&source)?;
-                    if (is_setup && scripts == 0) || (!found.is_empty() && scripts != HARNESS.len())
-                    {
-                        return Err("script harness order".into());
-                    }
-                    if is_setup {
-                        if setup || !calls.is_empty() || !load_calls.is_empty() {
-                            return Err("script order".into());
+                    match parse_script(&source) {
+                        Ok((when, found, is_setup)) => {
+                            if (is_setup && scripts == 0)
+                                || (!found.is_empty() && scripts != HARNESS.len())
+                            {
+                                return Err("script harness order".into());
+                            }
+                            if is_setup {
+                                if setup || !calls.is_empty() || !load_calls.is_empty() {
+                                    return Err("script order".into());
+                                }
+                                setup = true;
+                            }
+                            if when.installs_load_handler() {
+                                load_calls.push((when, found));
+                                continue;
+                            }
+                            if !found.is_empty() {
+                                if !element
+                                    .parent()
+                                    .and_then(ElementRef::wrap)
+                                    .is_some_and(|parent| parent.value().name() == "body")
+                                    || last_layout_input.is_some_and(|last| last > index)
+                                {
+                                    return Err("script before document is ready".into());
+                                }
+                                inline_time = Some(when);
+                                result.inline_call = true;
+                            }
+                            calls.extend(found);
                         }
-                        setup = true;
-                    }
-                    if when.installs_load_handler() {
-                        load_calls.push((when, found));
-                        continue;
-                    }
-                    if !found.is_empty() {
-                        if !element
-                            .parent()
-                            .and_then(ElementRef::wrap)
-                            .is_some_and(|parent| parent.value().name() == "body")
-                            || last_layout_input.is_some_and(|last| last > index)
-                        {
-                            return Err("script before document is ready".into());
+                        Err(e) => {
+                            let in_body = element
+                                .parent()
+                                .and_then(ElementRef::wrap)
+                                .is_some_and(|parent| parent.value().name() == "body");
+                            if scripts == HARNESS.len() {
+                                raw_inline_scripts.push((index, in_body, source));
+                            } else {
+                                return Err(e);
+                            }
                         }
-                        inline_time = Some(when);
-                        result.inline_call = true;
                     }
-                    calls.extend(found);
                 }
                 _ => (),
             }
         }
         if !html.errors.is_empty() {
             return Err("HTML parse error".into());
+        }
+        // Try parsing bounded declarative mutation scripts when no static checkLayout matched.
+        if !raw_inline_scripts.is_empty() {
+            if !calls.is_empty() || !load_calls.is_empty() || raw_inline_scripts.len() != 1 {
+                return Err("script".into());
+            }
+            let (script_index, in_body, source) = raw_inline_scripts.pop().unwrap();
+            let (when, parsed) = if let Some((ref fn_name, waits_fonts)) = onload_fn {
+                let body_str = mutations::extract_named_function(&source, fn_name)?
+                    .ok_or_else(|| "script".to_owned())?;
+                let parsed = mutations::parse_mutation_body(body_str, style_change_loaded)?;
+                let when = if waits_fonts {
+                    When::LoadAndFonts
+                } else {
+                    When::Load
+                };
+                (when, parsed)
+            } else {
+                // Check for inline `window.onload = function() { ... }` or `document.fonts.ready.then(() => { ... })` or straight-line body script.
+                let (when, body_str) = unwrap_mutation_script(&source)?;
+                let parsed = mutations::parse_mutation_body(body_str, style_change_loaded)?;
+                if !when.installs_load_handler()
+                    && (!in_body || last_layout_input.is_some_and(|last| last > script_index))
+                {
+                    return Err("script before document is ready".into());
+                }
+                if !when.installs_load_handler() {
+                    result.inline_call = true;
+                }
+                (when, parsed)
+            };
+            let check_count = parsed
+                .actions
+                .iter()
+                .filter(|a| {
+                    matches!(
+                        a,
+                        ScriptAction::Check { .. } | ScriptAction::CheckTargets { .. }
+                    )
+                })
+                .count();
+            if check_count == 0 {
+                return Err("script".into());
+            }
+            // Verify harness completion matches testharness rules (either last checkLayout has done=true or explicit done()).
+            let last_check_done = parsed
+                .actions
+                .iter()
+                .rev()
+                .find_map(|a| match a {
+                    ScriptAction::Check { done, .. } => Some(*done),
+                    ScriptAction::CheckTargets { .. } => Some(false),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            if !last_check_done && !parsed.has_done_call {
+                return Err("checkLayout sequence".into());
+            }
+            result.loads_ahem = font_sheet && when.waits_for_fonts();
+            if scripts != HARNESS.len() {
+                return Err("script harness order".into());
+            }
+            result.push(html.root_element(), None);
+            result.calls = check_count;
+            result.actions = parsed.actions;
+            return Ok(result);
+        }
+        if onload_fn.is_some() {
+            return Err("script".into());
         }
         if let Some((when, found)) = load_calls.pop() {
             if !calls.is_empty() || !load_calls.is_empty() {
@@ -585,5 +789,24 @@ impl<'a> Document<'a> {
             .descendants()
             .filter_map(ElementRef::wrap)
             .map(|element| Cascade::for_element(element, &self.rules))
+    }
+
+    pub fn before_cascades(&self) -> impl Iterator<Item = Result<Option<Cascade>, String>> + '_ {
+        self.html
+            .root_element()
+            .descendants()
+            .filter_map(ElementRef::wrap)
+            .map(|element| Cascade::for_before(element, &self.rules))
+    }
+
+    pub fn select_indices(&self, selectors: &Selectors) -> Vec<usize> {
+        self.html
+            .root_element()
+            .descendants()
+            .filter_map(ElementRef::wrap)
+            .enumerate()
+            .filter(|(_, element)| selectors.matches(*element))
+            .map(|(idx, _)| idx)
+            .collect()
     }
 }

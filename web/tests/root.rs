@@ -43,14 +43,9 @@ fn root_style_choices() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let mut states = vec![];
     for _ in 0..3 {
         let mut styles = serde_json::Map::new();
@@ -62,7 +57,9 @@ fn root_style_choices() {
         states.push(styles);
         let key = runner.kernel().find_by_test_id("next")[0];
         let view = runner.kernel().node_by_key(key).unwrap().id;
-        runner.dispatch(view, exact_runner::Event::Press).unwrap();
+        runner
+            .dispatch(view, core_engine::TestEvent::Press)
+            .unwrap();
     }
     println!("STYLE_STATES={}", serde_json::to_string(&states).unwrap());
     if let Ok(path) = std::env::var("EXACT_ROOT_STYLES") {
@@ -145,14 +142,9 @@ fn root_document_head_cases() {
     }
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let mut frames = vec![];
     for (url, press) in [
         ("/", false),
@@ -165,7 +157,9 @@ fn root_document_head_cases() {
         if press {
             let key = runner.kernel().find_by_test_id("change")[0];
             let view = runner.kernel().node_by_key(key).unwrap().id;
-            runner.dispatch(view, exact_runner::Event::Press).unwrap();
+            runner
+                .dispatch(view, core_engine::TestEvent::Press)
+                .unwrap();
         } else {
             runner.host_go(url).unwrap();
         }

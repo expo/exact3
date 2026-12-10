@@ -25,14 +25,14 @@ No `exact-web`, `exact-web-js` or scene crate occurs in the closure.
 | `exact-op` | Shared operation envelope. |
 | `exact-plan` | Typed plan rows and encoding for the receipt. |
 | `exact-route` | Runner URL matching. |
-| `exact-runner` | Build-time settlement and instantiated node identity. |
+| `exact-core-engine` (`ssr`) | Build-time settlement and instantiated node identity. |
 | `exact-svg-file` | Compiler SVG asset parsing. |
 | `exact-svg-filter` | Kernel filter vocabulary. |
 | `exact-textflow` | Kernel text-flow vocabulary. |
 | `taffy` | Copied kernel layout solver; emitter never calls layout. |
 
 Direct dependencies are `contract`, `exact-diag`, `exact-op`, `exact-kernel`,
-`exact-plan`, `exact-route` (canonical URLs), `exact-runner`, `serde` (provenance records), `serde_json`
+`exact-plan`, `exact-route` (canonical URLs), `exact-core-engine`, `serde` (provenance records), `serde_json`
 (manifest and envelope data), and `sha2` (input and artifact identities).
 The copied compiler and runner account for the remaining repository crates.
 `exact-engine-api`, `exact-core-engine` and `exact-engine-slice` are test-only dependencies: they

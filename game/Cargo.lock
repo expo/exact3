@@ -1196,6 +1196,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-os-text"
+version = "0.1.0"
+dependencies = [
+ "exact-game-host",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
+ "exact-gpu-painter",
+ "exact-gpu-wgpu",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-physics-2d"
 version = "0.1.0"
 dependencies = [
@@ -1601,6 +1615,7 @@ dependencies = [
  "exact-game-core",
  "exact-game-host",
  "exact-game-hosted",
+ "exact-game-os-text",
  "exact-game-render-core",
  "exact-game-session",
  "exact-gpu-bake",

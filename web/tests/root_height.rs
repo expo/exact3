@@ -2,8 +2,10 @@ const _: &str = include_str!("../ratchets/root_height_css.toml");
 #[allow(dead_code)]
 #[path = "support/records.rs"]
 mod recorded;
-use exact_kernel::{Kernel, Offer};
-use exact_runner::{Runner, Viewport};
+use exact_kernel::Offer;
+use exact_plan_analysis::viewport::Viewport;
+#[path = "support/core_engine.rs"]
+mod core_engine;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
@@ -34,10 +36,9 @@ fn model_after(source: &str, width: f32, height: f32, press: bool) -> Value {
     let path = dir.path().join("app.contract");
     std::fs::write(&path, source).unwrap();
     let plan = contract::compile_path(&path).unwrap();
-    let mut runner = Runner::boot(
+    let mut runner = core_engine::TestRunner::boot(
         plan,
         (),
-        Kernel::with_monospace(),
         Viewport {
             width: width.into(),
             height: height.into(),
@@ -49,7 +50,7 @@ fn model_after(source: &str, width: f32, height: f32, press: bool) -> Value {
     if press {
         let key = runner.kernel().find_by_test_id("toggle")[0];
         let id = runner.kernel().node_by_key(key).unwrap().id;
-        runner.dispatch(id, exact_runner::Event::Press).unwrap();
+        runner.dispatch(id, core_engine::TestEvent::Press).unwrap();
     }
     if source.contains("env(safe-area-inset-bottom)") {
         let mut env = runner.kernel().env();

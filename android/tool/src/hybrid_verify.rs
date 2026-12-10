@@ -38,6 +38,7 @@ const BUNDLED_IMAGE_EXTS: [&str; 8] = [
 /// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
 const ORIGIN_ASSET: &str = "assets/exact-origin.txt";
 const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
+const WORLD_GLYPHS_CLASS: &str = "dev.exact.shell.ExactWorldGlyphs";
 const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
 const HYBRID_MIN_SDK: u32 = 29;
 const WORLD_MIN_SDK: u32 = 33;
@@ -532,7 +533,7 @@ pub(crate) fn verify_hybrid_with(
                 if item.data.is_empty() {
                     return Err("assets/app.plan is empty".into());
                 }
-                plan_bytes = Some(item.data);
+                plan_bytes = (item.method == 0).then_some(item.data);
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
@@ -663,8 +664,7 @@ pub(crate) fn verify_hybrid_with(
 
     // Fail-closed EXLS v1 validation & P9 zero-launch enforcement (`LLP 1240.002` D3).
     if let Some(exls) = launch_exls_bytes {
-        let plan = plan_bytes.ok_or("assets/app.plan missing beside assets/launch.exls")?;
-        let manifest = exact_loader::exls::decode(exls, Some(plan), expected.allow_cleartext)
+        let manifest = exact_loader::exls::decode(exls, plan_bytes, expected.allow_cleartext)
             .map_err(|e| format!("{HYBRID_LAUNCH_EXLS} validation failed: {e}"))?;
         if manifest.pre_url_rows.is_empty() && !manifest.has_route_dependent() {
             return Err(format!(
@@ -681,6 +681,9 @@ pub(crate) fn verify_hybrid_with(
     let has_world_surface_class = dex_entries
         .iter()
         .any(|dex| game::defines(dex, WORLD_SURFACE_CLASS).is_ok());
+    let has_world_glyphs_class = dex_entries
+        .iter()
+        .any(|dex| game::defines(dex, WORLD_GLYPHS_CLASS).is_ok());
 
     if let Some(world) = &expected.world {
         let surf =
@@ -712,6 +715,10 @@ pub(crate) fn verify_hybrid_with(
     } else if has_world_surface_class {
         return Err(format!(
             "non-world APK DEX leaked {WORLD_SURFACE_CLASS} (violates P9 zero-world isolation)"
+        ));
+    } else if has_world_glyphs_class {
+        return Err(format!(
+            "non-world APK DEX leaked {WORLD_GLYPHS_CLASS} (violates P9 zero-world isolation)"
         ));
     }
 

@@ -57,6 +57,19 @@ pub enum WritingMode {
     HorizontalTb,
     VerticalRl,
     VerticalLr,
+    SidewaysRl,
+    SidewaysLr,
+}
+impl WritingMode {
+    #[inline]
+    pub const fn is_vertical(self) -> bool {
+        !matches!(self, Self::HorizontalTb)
+    }
+
+    #[inline]
+    pub const fn is_unsupported(self) -> bool {
+        matches!(self, Self::SidewaysRl | Self::SidewaysLr)
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Direction {
@@ -159,8 +172,9 @@ impl Writing {
         let rtl = self.direction == Direction::Rtl;
         match self.mode {
             WritingMode::HorizontalTb => [rtl, false],
-            WritingMode::VerticalRl => [true, rtl],
+            WritingMode::VerticalRl | WritingMode::SidewaysRl => [true, rtl],
             WritingMode::VerticalLr => [false, rtl],
+            WritingMode::SidewaysLr => [false, !rtl],
         }
     }
 }

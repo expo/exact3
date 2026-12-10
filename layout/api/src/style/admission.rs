@@ -7,7 +7,7 @@ impl BoxStyle {
     /// A refusal contributed by this box to a visible subtree.
     pub fn layout_refusal(&self, text: &str, text_style: &TextStyle) -> Option<LayoutRefusal> {
         let visible = self.display == Display::Contents
-            && self.writing.mode != WritingMode::HorizontalTb
+            && self.writing.mode.is_unsupported()
             && renders_text(text, text_style.white_space);
         self.admission(text_style, visible.then_some(TextClass::Visible))
     }
@@ -21,7 +21,7 @@ impl BoxStyle {
         if self.display == Display::None {
             return None;
         }
-        if self.writing.mode != WritingMode::HorizontalTb
+        if self.writing.mode.is_unsupported()
             && (self.display != Display::Contents
                 || text.is_some_and(|class| class.renders(text_style.white_space)))
         {
@@ -30,22 +30,32 @@ impl BoxStyle {
         if let Some(property) = text_style.properties.as_ref().and_then(|p| {
             p.unsupported(
                 text_style,
-                matches!(self.display, Display::Block | Display::InlineBlock)
-                    .then_some(self.writing),
+                matches!(
+                    self.display,
+                    Display::Block | Display::FlowRoot | Display::InlineBlock
+                )
+                .then_some(self.writing),
             )
         }) {
             return Some(LayoutRefusal::UnlinkedSolver(property));
         }
-        for value in self
-            .size
-            .iter()
-            .chain(&self.min_size)
-            .chain(&self.max_size)
-            .chain([&self.flex_basis])
-        {
+        for value in self.size.iter().chain(&self.min_size).chain(&self.max_size) {
             if let LengthValue::Keyword(k) = value {
-                return Some(LayoutRefusal::UnlinkedSolver(k.name()));
+                let admitted = self.display != Display::Contents
+                    && matches!(
+                        k,
+                        SizeKeyword::MinContent
+                            | SizeKeyword::MaxContent
+                            | SizeKeyword::FitContent
+                            | SizeKeyword::Stretch
+                    );
+                if !admitted {
+                    return Some(LayoutRefusal::UnlinkedSolver(k.name()));
+                }
             }
+        }
+        if let LengthValue::Keyword(k) = self.flex_basis {
+            return Some(LayoutRefusal::UnlinkedSolver(k.name()));
         }
         None
     }
@@ -640,7 +650,7 @@ mod tests {
 
     fn vertical() -> BoxStyle {
         let mut style = BoxStyle::default();
-        style.writing.mode = WritingMode::VerticalRl;
+        style.writing.mode = WritingMode::SidewaysRl;
         style
     }
 
@@ -751,7 +761,7 @@ mod tests {
             let prepared_parts = reads(&job);
 
             let original = job.state_text();
-            contents.writing.mode = WritingMode::VerticalRl;
+            contents.writing.mode = WritingMode::SidewaysRl;
             job.begin_txn();
             let start = std::time::Instant::now();
             job.txn_set_style(node, contents);
@@ -975,10 +985,10 @@ mod tests {
         let root = tree.insert(None, BoxStyle::default());
         let first = tree.insert(Some(root), BoxStyle::default());
         let mut keyword = BoxStyle::default();
-        keyword.size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+        keyword.size[0] = LengthValue::Keyword(SizeKeyword::Content);
         let orphan = tree.insert(Some(first), keyword);
         let last = tree.insert(Some(root), vertical());
-        let missing = LayoutRefusal::UnlinkedSolver(SizeKeyword::MinContent.name());
+        let missing = LayoutRefusal::UnlinkedSolver(SizeKeyword::Content.name());
         let writing = LayoutRefusal::UnsupportedWritingMode;
         assert_eq!(tree.subtree_refusal(root), Some(missing));
         let mut job = LayoutReleases::default().into_job(

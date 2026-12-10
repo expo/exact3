@@ -34,14 +34,9 @@ fn repeating_deadlines_follow_runner_turns() {
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let mut frames = vec![];
     for (at, press) in [
         (0., ""),
@@ -61,7 +56,7 @@ fn repeating_deadlines_follow_runner_turns() {
         if !press.is_empty() {
             let k = runner.kernel().find_by_test_id(press)[0];
             let id = runner.kernel().node_by_key(k).unwrap().id;
-            runner.dispatch(id, exact_runner::Event::Press).unwrap();
+            runner.dispatch(id, core_engine::TestEvent::Press).unwrap();
         }
         let k = runner.kernel().find_by_test_id("trace")[0];
         let trace = runner

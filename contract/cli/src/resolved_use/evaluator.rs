@@ -1,42 +1,15 @@
 //! Constant evaluation for a resolved node and its caller.
-use super::ResolvedNode;
+use super::{Frame, ResolvedNode};
+use exact_core_eval::{run_at_depth, Scope, Step, Trap};
 use exact_plan::*;
-use exact_runner::vm::{self, Demand, Env, Frame, Outcome, Trap};
 use std::cell::Cell;
+use std::rc::Rc;
 
 impl ResolvedNode<'_, '_> {
     /// Prove a value from constants without consulting live state or services.
     pub fn literal_value(&self, code: Code) -> Option<Value> {
         let plan = self.views.plan;
-        let demand = Constants {
-            node: self,
-            fuel: Cell::new(65_536),
-            depth: Cell::new(0),
-        };
-        let empty = [].as_slice();
-        let env = Env {
-            demand: Some(&demand),
-            plan,
-            strings: self.views.strings.get_or_init(|| vm::intern(plan)),
-            router: None,
-            lists: None,
-            format: None,
-            geometry: None,
-            slots: &[],
-            derives: &[],
-            resources: empty.into(),
-            params: &[],
-            frames: &[],
-            now_ms: 0.0,
-            pending_resources: [].as_slice().into(),
-            current_resources: [].as_slice().into(),
-            failed_resources: [].as_slice().into(),
-            failed_why: [].as_slice().into(),
-            pending_mutations: &[],
-            failed_mutations: &[],
-            store_dependent_derives: &[],
-            store_dependent_resources: [].as_slice().into(),
-        };
+        let fuel = Cell::new(65_536u32);
         let mut frames = Vec::new();
         let mut entered = false;
         for arm in self.arms() {
@@ -51,15 +24,7 @@ impl ResolvedNode<'_, '_> {
                 ..Frame::default()
             };
             if row.kind != RegionKind::When {
-                let subject = evaluate(
-                    row.subject,
-                    &Env {
-                        frames: &frames,
-                        ..env
-                    },
-                )
-                .ok()
-                .map(|o| o.value);
+                let subject = evaluate(self, row.subject, &frames, &fuel, 0).ok();
                 match subject {
                     Some(Value::List(values)) if values.len() == 1 => {
                         frame.item = values.first().cloned()
@@ -73,21 +38,20 @@ impl ResolvedNode<'_, '_> {
         if self.use_id.is_some() && !entered {
             frames.push(self.component_frame()?);
         }
-        evaluate(
-            code,
-            &Env {
-                frames: &frames,
-                ..env
-            },
-        )
-        .ok()
-        .map(|o| o.value)
+        evaluate(self, code, &frames, &fuel, 0).ok()
     }
 }
 
-fn evaluate(code: Code, env: &Env<'_>) -> Result<Outcome, Trap> {
-    let code = env.plan.code(code);
-    if !vm::instructions(code).all(|i| {
+fn evaluate(
+    node: &ResolvedNode<'_, '_>,
+    code: Code,
+    frames: &[Frame],
+    fuel: &Cell<u32>,
+    depth: usize,
+) -> Result<Value, Trap> {
+    let plan = node.views.plan;
+    let bytes = plan.code(code);
+    if !exact_plan::bytecode::instructions(bytes).all(|i| {
         i.is_ok_and(|i| match i.op {
             Opcode::Str
             | Opcode::Number
@@ -130,21 +94,30 @@ fn evaluate(code: Code, env: &Env<'_>) -> Result<Outcome, Trap> {
     }) {
         return Err(Trap::Malformed { pc: 0 });
     }
-    vm::eval(code, env, &[])
+    let steps = exact_core_eval::lower(bytes).map_err(|_| Trap::Malformed { pc: 0 })?;
+    let mut scope = ConstantScope {
+        node,
+        frames,
+        fuel,
+        depth,
+    };
+    run_at_depth(&steps, plan, &mut scope, depth)
 }
 
-struct Constants<'a, 'p> {
+struct ConstantScope<'a, 'p> {
     node: &'a ResolvedNode<'a, 'p>,
-    fuel: Cell<u32>,
-    depth: Cell<u32>,
+    frames: &'a [Frame],
+    fuel: &'a Cell<u32>,
+    depth: usize,
 }
 
-impl Demand for Constants<'_, '_> {
-    fn read(&self, _: vm::Read, _: &Env<'_>) {}
+impl Scope for ConstantScope<'_, '_> {
+    fn slot(&mut self, _slot: SlotsId, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::Malformed { pc })
+    }
 
-    fn derive(&self, index: u32, env: &Env<'_>, pc: usize) -> Result<Outcome, Trap> {
-        let depth = self.depth.get();
-        if depth == 64 {
+    fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
+        if self.depth >= 64 {
             return Err(Trap::CallDepth { pc });
         }
         self.fuel.set(
@@ -153,20 +126,50 @@ impl Demand for Constants<'_, '_> {
                 .checked_sub(1)
                 .ok_or(Trap::CallLimit { pc })?,
         );
-        let plan = env.plan;
+        let plan = self.node.views.plan;
         let (code, frames) = if let Some((_, arg)) = self.node.argument(index) {
-            (arg, self.node.caller_frames(env.frames))
+            (arg, self.node.caller_frames(self.frames))
         } else {
             let derive = plan.derive(DerivesId(index));
             (
                 derive.body,
-                plan.owner_frames(env.frames, derive.owner, |f| f.region),
+                plan.owner_frames(self.frames, derive.owner, |f| f.region),
             )
         };
         let frames = frames.ok_or(Trap::BadScope { pc, depth: 0 })?;
-        self.depth.set(depth + 1);
-        let result = evaluate(code, &Env { frames, ..*env });
-        self.depth.set(depth);
-        result
+        evaluate(self.node, code, frames, self.fuel, self.depth + 1)
+    }
+
+    fn executable(&self, _id: u32) -> Option<Rc<[Step]>> {
+        None
+    }
+
+    fn cut(&self, region: Option<u32>) -> Option<u16> {
+        let mut depth = 0u16;
+        for f in self.frames.iter().rev() {
+            if region.is_some() && f.region == region {
+                return Some(depth);
+            }
+            depth = depth.checked_add(1)?;
+        }
+        region.is_none().then_some(depth)
+    }
+
+    fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        self.frames
+            .iter()
+            .rev()
+            .nth(depth as usize)
+            .and_then(|f| f.item.clone())
+            .ok_or(Trap::BadScope { pc, depth })
+    }
+
+    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        self.frames
+            .iter()
+            .rev()
+            .nth(depth as usize)
+            .and_then(|f| f.bound.clone())
+            .ok_or(Trap::BadScope { pc, depth })
     }
 }

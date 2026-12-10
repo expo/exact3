@@ -43,7 +43,7 @@ pub struct Oracle {
     /// [`Case::prerendered`]: crate::script::Case::prerendered
     pub prerendered: bool,
     /// The fixed date and zone supplied before boot.
-    pub launch: exact_runner::time::Launch,
+    pub launch: exact_origin_state::time::Launch,
     /// The app's grant lines, which admit a native module's calls; none
     /// unless a test sets them.
     pub grants: String,

@@ -113,7 +113,10 @@ pub(crate) fn prepare_grid_frame_for_pool(f: &mut GridFrame) -> bool {
     f.axes = [None, None];
     f.refs.arena = None;
     f.children = ChildList::default();
-    f.baselines.shared.clear();
+    f.baselines.shared[0].clear();
+    f.baselines.shared[1].clear();
+    f.baselines.shared_last[0].clear();
+    f.baselines.shared_last[1].clear();
     f.inline_contributions.clear();
     if f.inline_contributions.capacity() > 64 {
         f.inline_contributions.shrink_to(64);
@@ -430,6 +433,12 @@ pub(super) fn exact_intrinsic_inline(
         let cs = tree.style(ch);
         if cs.display == Display::None || cs.position == Position::Absolute {
             continue;
+        }
+        if cs.size[0].is_intrinsic_keyword()
+            || cs.min_size[0].is_intrinsic_keyword()
+            || cs.max_size[0].is_intrinsic_keyword()
+        {
+            return None;
         }
         if is_row
             && (cs.flex_basis != LengthValue::Auto

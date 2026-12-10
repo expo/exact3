@@ -1,21 +1,20 @@
 //! Layout lint helpers for `bake_plan`.
 
+use crate::bake::BakedSession;
 use crate::BakeError;
-use exact_data_seam::DataSource;
 use exact_kernel::{Dimension, Kernel, NodeType, Offer, PropValue};
-use exact_runner::Runner;
 
-/// Lay out the runner's first frame at an explicit `(width, height)` viewport and run
+/// Lay out the session's first frame at an explicit `(width, height)` viewport and run
 /// the layout lint (`bake-layout`, `bake-scroll-unbounded`, `bake-zero-size`).
-pub(crate) fn lint_at<D: DataSource>(
-    runner: &mut Runner<D>,
+pub(crate) fn lint_at(
+    runner: &mut BakedSession,
     viewport: (f32, f32),
     answered: bool,
 ) -> Result<(), BakeError> {
     let (w, h) = viewport;
     let roots = runner.roots();
     for root in &roots {
-        let site = runner.site_of(*root).map(|(site, _)| site);
+        let site = runner.site_of(*root);
         runner
             .kernel_mut()
             .compute_layout(*root, Offer::definite(w, h))
@@ -71,7 +70,7 @@ pub(crate) fn lint_at<D: DataSource>(
                 };
                 if extent > 0.0 && (node.frame.height - (extent + bottom_padding)).abs() < 0.5 {
                     return Err(BakeError::Lint {
-                        site: runner.site_of(node.id).map(|(site, _)| site),
+                        site: runner.site_of(node.id),
                         id: "bake-scroll-unbounded",
                         message: format!(
                             "{at} is exactly as tall as its children ({:.0} pt) at {w:.0}×{h:.0} and nothing bounds it, so it grows with its content and never scrolls — give it a `height`, `max-height`, or `flex`",
@@ -106,7 +105,7 @@ pub(crate) fn lint_at<D: DataSource>(
                 }
                 if !replaced {
                     return Err(BakeError::Lint {
-                        site: runner.site_of(node.id).map(|(site, _)| site),
+                        site: runner.site_of(node.id),
                         id: "bake-zero-size",
                         message: format!(
                             "{at} has zero area ({:.0}×{:.0}) at {w:.0}×{h:.0}, so nothing can press it — give it children or a size",

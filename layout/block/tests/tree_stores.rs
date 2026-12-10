@@ -140,7 +140,7 @@ fn immutable_store_supplies_a_measured_leaf_and_rejects_an_unsupported_descendan
             other => panic!("expected the posted measurement, got {other:?}"),
         }
     }
-    styles[1].size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+    styles[1].size[0] = LengthValue::Keyword(SizeKeyword::Content);
     let store = Pair::chain(keys, styles, "", Epoch(1));
     let releases = LayoutReleases::default();
     let mut job = releases.job(
@@ -151,7 +151,7 @@ fn immutable_store_supplies_a_measured_leaf_and_rejects_an_unsupported_descendan
     );
     assert_eq!(
         job.start(root, ConstraintSpace::default(), Solver::Block),
-        Err(LayoutRefusal::UnlinkedSolver("min-content"))
+        Err(LayoutRefusal::UnlinkedSolver("content"))
     );
     assert_eq!(job.accepted_root(), None);
 }

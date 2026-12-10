@@ -432,9 +432,18 @@ where
     #[cfg(test)]
     pub(super) fn set_router(&mut self, router: exact_route::Router) -> Verdict {
         let mut writes = Vec::new();
-        let verdict = self.navigate(|_, _, _, _| router, &mut writes);
+        let verdict = self.set_router_value(router, &mut writes);
         self.record(Cause::Open(self.url.clone()), verdict, writes);
         verdict
+    }
+
+    #[cfg(any(test, feature = "ssr"))]
+    pub(super) fn set_router_value(
+        &mut self,
+        router: exact_route::Router,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        self.navigate(|_, _, _, _| router, writes)
     }
 
     /// Apply the router's next value through the transactional route setter.

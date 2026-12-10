@@ -558,7 +558,7 @@ fn check_refuses_a_boot_the_bake_refuses() {
     contract::check(&plan).unwrap();
     plan.kernel_schema_digest ^= 1;
     match contract::check(&plan).unwrap_err() {
-        BakeError::Runner(exact_runner::RunnerError::KernelSchemaMismatch { .. }) => {}
+        BakeError::Runner(contract::BakeRunError::KernelSchemaMismatch { .. }) => {}
         other => panic!("{other:?}"),
     }
 }

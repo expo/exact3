@@ -71,7 +71,7 @@ fn walk_reobserves_controls_replays_and_keeps_prefix_facts() {
     let mut prefix = base.clone();
     prefix.events = vec![Event::Tap("open".into()), Event::InputLand];
     prefix.seed = Some(98);
-    prefix.launch.time = Some(exact_runner::time::WallTime {
+    prefix.launch.time = Some(exact_origin_state::time::WallTime {
         epoch_at_zero: 1234.0,
         utc_offset: 0.0,
     });

@@ -865,7 +865,7 @@ fn generated_scroll_extents_use_the_direction_and_both_border_edges() {
         case.nodes.push(Node::view(1, None, format!("direction:{direction};width:20px;height:30px;border-width-right:3px;border-style-right:solid;border-width-bottom:4px;border-style-bottom:solid;padding-left:2px")));
         let solved = engine::solved(&case).expect("horizontal scroll projection");
         assert_eq!(solved.nodes[&1].0[2..], [25., 34., 22., 30.]);
-        case.nodes[0].css.push_str(";writing-mode:vertical-rl");
+        case.nodes[0].css.push_str(";writing-mode:sideways-rl");
         assert!(
             matches!(engine::solved(&case), Err(Outcome::Unsupported(reason)) if reason == "UnsupportedWritingMode")
         );

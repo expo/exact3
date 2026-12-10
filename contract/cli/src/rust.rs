@@ -168,42 +168,42 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
          // Declaration order is the record's field order.\n\n\
          /// A value the data seam carries, with its conversion both ways.\n\
          pub trait ContractValue: ::core::marker::Sized {\n    \
-             fn to_value(&self) -> ::exact_runner::Value;\n    \
-             fn from_value(value: &::exact_runner::Value) -> ::core::option::Option<Self>;\n\
+             fn to_value(&self) -> ::exact_data_seam::Value;\n    \
+             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self>;\n\
          }\n\
          impl ContractValue for ::core::primitive::f64 {\n    \
-             fn to_value(&self) -> ::exact_runner::Value { ::exact_runner::Value::Number(*self) }\n    \
-             fn from_value(value: &::exact_runner::Value) -> ::core::option::Option<Self> { value.as_number() }\n\
+             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::Number(*self) }\n    \
+             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> { value.as_number() }\n\
          }\n\
          impl ContractValue for ::core::primitive::bool {\n    \
-             fn to_value(&self) -> ::exact_runner::Value { ::exact_runner::Value::Bool(*self) }\n    \
-             fn from_value(value: &::exact_runner::Value) -> ::core::option::Option<Self> { value.as_bool() }\n\
+             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::Bool(*self) }\n    \
+             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> { value.as_bool() }\n\
          }\n\
          impl ContractValue for ::std::string::String {\n    \
-             fn to_value(&self) -> ::exact_runner::Value { ::exact_runner::Value::str(self) }\n    \
-             fn from_value(value: &::exact_runner::Value) -> ::core::option::Option<Self> { value.as_str().map(::std::string::ToString::to_string) }\n\
+             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::str(self) }\n    \
+             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> { value.as_str().map(::std::string::ToString::to_string) }\n\
          }\n\
          impl ContractValue for () {\n    \
-             fn to_value(&self) -> ::exact_runner::Value { ::exact_runner::Value::Unit }\n    \
-             fn from_value(value: &::exact_runner::Value) -> ::core::option::Option<Self> { matches!(value, ::exact_runner::Value::Unit).then_some(()) }\n\
+             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::Unit }\n    \
+             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> { matches!(value, ::exact_data_seam::Value::Unit).then_some(()) }\n\
          }\n\
          impl<T: ContractValue> ContractValue for ::core::option::Option<T> {\n    \
-             fn to_value(&self) -> ::exact_runner::Value {\n        \
-                 self.as_ref().map_or(::exact_runner::Value::Option(None), |v| ::exact_runner::Value::some(v.to_value()))\n    \
+             fn to_value(&self) -> ::exact_data_seam::Value {\n        \
+                 self.as_ref().map_or(::exact_data_seam::Value::Option(None), |v| ::exact_data_seam::Value::some(v.to_value()))\n    \
              }\n    \
-             fn from_value(value: &::exact_runner::Value) -> ::core::option::Option<Self> {\n        \
+             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> {\n        \
                  match value {\n            \
-                     ::exact_runner::Value::Option(None) => Some(None),\n            \
-                     ::exact_runner::Value::Option(Some(v)) => T::from_value(v).map(Some),\n            \
+                     ::exact_data_seam::Value::Option(None) => Some(None),\n            \
+                     ::exact_data_seam::Value::Option(Some(v)) => T::from_value(v).map(Some),\n            \
                      _ => None,\n        \
                  }\n    \
              }\n\
          }\n\
          impl<T: ContractValue> ContractValue for ::std::vec::Vec<T> {\n    \
-             fn to_value(&self) -> ::exact_runner::Value { ::exact_runner::Value::list(self.iter().map(T::to_value).collect()) }\n    \
-             fn from_value(value: &::exact_runner::Value) -> ::core::option::Option<Self> {\n        \
+             fn to_value(&self) -> ::exact_data_seam::Value { ::exact_data_seam::Value::list(self.iter().map(T::to_value).collect()) }\n    \
+             fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> {\n        \
                  match value {\n            \
-                     ::exact_runner::Value::List(items) => items.iter().map(T::from_value).collect(),\n            \
+                     ::exact_data_seam::Value::List(items) => items.iter().map(T::from_value).collect(),\n            \
                      _ => None,\n        \
                  }\n    \
              }\n\
@@ -232,7 +232,7 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
         }
         out.push_str("}\n");
         writeln!(out, "impl ContractValue for {name} {{").unwrap();
-        out.push_str("    fn to_value(&self) -> ::exact_runner::Value {\n        ::exact_runner::Value::Record([\n");
+        out.push_str("    fn to_value(&self) -> ::exact_data_seam::Value {\n        ::exact_data_seam::Value::Record([\n");
         for f in fields {
             writeln!(
                 out,
@@ -243,11 +243,11 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
         }
         out.push_str("        ].into())\n    }\n");
         out.push_str(
-            "    fn from_value(value: &::exact_runner::Value) -> ::core::option::Option<Self> {\n",
+            "    fn from_value(value: &::exact_data_seam::Value) -> ::core::option::Option<Self> {\n",
         );
         writeln!(
             out,
-            "        let ::exact_runner::Value::Record(fields) = value else {{ return None }};\n        \
+            "        let ::exact_data_seam::Value::Record(fields) = value else {{ return None }};\n        \
              if fields.len() != {} {{ return None; }}\n        Some(Self {{",
             fields.len()
         )
@@ -263,12 +263,12 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
         out.push_str("        })\n    }\n}\n");
         writeln!(
             out,
-            "impl ::core::convert::From<&{name}> for ::exact_runner::Value {{\n    \
+            "impl ::core::convert::From<&{name}> for ::exact_data_seam::Value {{\n    \
                  fn from(v: &{name}) -> Self {{ v.to_value() }}\n\
              }}\n\
-             impl ::core::convert::TryFrom<&::exact_runner::Value> for {name} {{\n    \
+             impl ::core::convert::TryFrom<&::exact_data_seam::Value> for {name} {{\n    \
                  type Error = &'static ::core::primitive::str;\n    \
-                 fn try_from(v: &::exact_runner::Value) -> ::core::result::Result<Self, Self::Error> {{\n        \
+                 fn try_from(v: &::exact_data_seam::Value) -> ::core::result::Result<Self, Self::Error> {{\n        \
                      Self::from_value(v).ok_or(\"not a {name}\")\n    \
                  }}\n\
              }}"

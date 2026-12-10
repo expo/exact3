@@ -23,6 +23,7 @@ pub mod gen;
 mod launch;
 pub mod leanrun;
 pub mod lowering;
+mod mirror;
 pub mod observe;
 #[cfg(test)]
 mod observe_tests;

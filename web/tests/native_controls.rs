@@ -4,6 +4,8 @@ const _: &str = include_str!("../ratchets/control_range.toml");
 const _: &str = include_str!("../ratchets/control_select.toml");
 const _: &str = include_str!("../ratchets/native_checkbox_page.toml");
 const _: &str = include_str!("../ratchets/native_range.toml");
+#[path = "support/core_engine.rs"]
+mod core_engine;
 #[path = "support/ratchets.rs"]
 mod recorded;
 use exact_static_web::{build, Build};
@@ -87,12 +89,10 @@ fn select_static_uses_selected_options_without_script() {
 }
 #[test]
 fn select_semantics_from_the_copied_runner() {
-    use exact_kernel::{Kernel, PropId};
+    use exact_kernel::PropId;
     use serde_json::json;
     let plan = contract::compile(include_str!("fixtures/native-select.contract")).unwrap();
-    let mut runner =
-        exact_runner::Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/")
-            .unwrap();
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let id = runner
         .kernel()
         .node_by_key(runner.kernel().find_first_by_test_id("choice").unwrap())
@@ -102,7 +102,7 @@ fn select_semantics_from_the_copied_runner() {
     for event in [None, Some("a"), Some("c")] {
         if let Some(value) = event {
             runner
-                .dispatch(id, exact_runner::Event::Change(value.into()))
+                .dispatch(id, core_engine::TestEvent::Change(value.into()))
                 .unwrap();
         }
         let mut producer = exact_scene::Producer::new(1, 1).unwrap();
@@ -181,7 +181,7 @@ fn checkbox_native_and_controlled_event_paths_publish() {
 
 #[test]
 fn checkbox_semantics_from_the_copied_runner() {
-    use exact_kernel::{Kernel, PropId};
+    use exact_kernel::PropId;
     use serde_json::json;
     for name in ["checkbox", "switch"] {
         for accepted in [false, true] {
@@ -199,14 +199,8 @@ fn checkbox_semantics_from_the_copied_runner() {
                 source
             };
             let plan = contract::compile(&source).unwrap();
-            let mut runner = exact_runner::Runner::boot(
-                plan,
-                (),
-                Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            )
-            .unwrap();
+            let mut runner =
+                core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
             let id = runner
                 .kernel()
                 .node_by_key(runner.kernel().find_first_by_test_id("check").unwrap())
@@ -216,7 +210,7 @@ fn checkbox_semantics_from_the_copied_runner() {
             for event in [None, Some(true), Some(false)] {
                 if let Some(value) = event {
                     runner
-                        .dispatch(id, exact_runner::Event::Input(value.into()))
+                        .dispatch(id, core_engine::TestEvent::Input(value.into()))
                         .unwrap();
                 }
                 let mut producer = exact_scene::Producer::new(1, 1).unwrap();
@@ -348,12 +342,10 @@ fn range_native_values_and_event_paths_publish() {
 
 #[test]
 fn range_semantics_from_the_copied_runner() {
-    use exact_kernel::{Kernel, PropId};
+    use exact_kernel::PropId;
     use serde_json::json;
     let plan = contract::compile(include_str!("fixtures/native-range.contract")).unwrap();
-    let mut runner =
-        exact_runner::Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/")
-            .unwrap();
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let id = runner
         .kernel()
         .node_by_key(runner.kernel().find_first_by_test_id("amount").unwrap())
@@ -370,7 +362,7 @@ fn range_semantics_from_the_copied_runner() {
     ] {
         if let Some(value) = event {
             runner
-                .dispatch(id, exact_runner::Event::Input(value.into()))
+                .dispatch(id, core_engine::TestEvent::Input(value.into()))
                 .unwrap();
         }
         let mut producer = exact_scene::Producer::new(1, 1).unwrap();
@@ -604,19 +596,13 @@ fn readonly_on_nontext_controls_refuses_instead_of_emitting_an_inert_attribute()
 
 #[test]
 fn select_option_projection_carries_implicit_values_and_disabled_state() {
-    use exact_kernel::{Kernel, PropId};
+    use exact_kernel::PropId;
     use serde_json::json;
     let source = "component App\n  view\n    select value=\"b\" autocomplete=\"off\" aria-label=\"Choices\"\n      option \" Alpha \"\n      option \"Beta\" value=\"b\" disabled=true\n      option \"Gamma\" value=\"g\"\n";
     let html = publish("select-options", source, false);
     assert!(!html.contains("<script"));
-    let runner = exact_runner::Runner::boot(
-        contract::compile(source).unwrap(),
-        (),
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let plan = contract::compile(source).unwrap();
+    let runner = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
     let id = runner.kernel().roots()[0];
     let value = runner
         .kernel()
@@ -830,20 +816,13 @@ fn range_value_step_base_publications() {
         false,
     );
     let compiled = contract::compile(source).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        compiled,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let mut runner = core_engine::TestRunner::boot(compiled, (), Default::default(), "/").unwrap();
     let mut expected = vec![];
     for update in [false, true] {
         if update {
             let button = runner.kernel().find_first_by_test_id("update").unwrap();
             let id = runner.kernel().node_by_key(button).unwrap().id;
-            runner.dispatch(id, exact_runner::Event::Press).unwrap();
+            runner.dispatch(id, core_engine::TestEvent::Press).unwrap();
         }
         let key = runner.kernel().find_first_by_test_id("amount").unwrap();
         let node = runner.kernel().node_by_key(key).unwrap();

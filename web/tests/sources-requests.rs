@@ -776,8 +776,8 @@ fn requests_present_optional_and_missing_argument_follow_runner_admission() {
     ];
     // Missing is refused before transport; it is distinct from the typed none above.
     assert!(
-        matches!(exact_runner::runner::declared_request(&plan, "read", &args, |_| None),
-        Err(exact_runner::DataError::BadArguments(message)) if message.contains("argument 4 is missing"))
+        matches!(exact_data_seam::declared_request(&plan, "read", &args, |_| None),
+        Err(exact_data_seam::DataError::BadArguments(message)) if message.contains("argument 4 is missing"))
     );
 }
 

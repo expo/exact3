@@ -1,7 +1,7 @@
 //! Fixed publication answers from the native timetable.
 
 use super::timetable::{Caltrain, DAY_START_MS, STATIONS};
-use exact_runner::{DataError, DataSource, Value};
+use exact_data_seam::{DataError, DataSource, Value};
 use std::{fmt::Write, fs, path::Path};
 
 pub(super) struct HomeAnswers([(&'static str, Vec<Value>, Value); 4]);
@@ -64,7 +64,7 @@ impl HomeAnswers {
     pub(super) fn write_crate_source(&self, entry: &Path) {
         // The evaluator projects literal query arms from one app-local library.
         let mut source = String::from(
-            "use exact_runner::{DataError, DataSource, Value};\n\
+            "use exact_data_seam::{DataError, DataSource, Value};\n\
              pub struct HomeAnswers;\n\
              impl DataSource for HomeAnswers {\n\
              fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {\n\
@@ -139,18 +139,11 @@ fn rust_bake_refuses_reordered_same_type_caltrain_fields() {
         baked
     };
     let latitude = |plan| {
-        let runner = exact_runner::Runner::boot(
-            plan,
-            (),
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        let node = super::node(&runner, "latitude");
+        let runner = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
+        let key = runner.kernel().find_by_test_id("latitude")[0];
         runner
             .kernel()
-            .node(node)
+            .node_by_key(key)
             .unwrap()
             .props
             .str(exact_kernel::PropId::Text)
@@ -251,18 +244,10 @@ fn rust_bake_checks_names_in_lists_and_nested_records() {
         let correct = compile("  lat: number\n  lon: number");
         let entry = exact_static_web::RustBakeEntry::new(&correct).unwrap();
         let baked = entry.evaluate(|_| Ok(answer.clone())).unwrap();
-        let runner = exact_runner::Runner::boot(
-            entry.fold(baked).unwrap(),
-            (),
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        let node = runner
-            .kernel()
-            .node(super::node(&runner, "latitude"))
-            .unwrap();
+        let folded = entry.fold(baked).unwrap();
+        let runner = exact_core_engine::project_static_snapshot(&folded, &[]).unwrap();
+        let key = runner.kernel().find_by_test_id("latitude")[0];
+        let node = runner.kernel().node_by_key(key).unwrap();
         assert_eq!(node.props.str(exact_kernel::PropId::Text), Some("10"));
         assert!(
             entry.evaluate(|_| Ok(value.clone())).is_err(),

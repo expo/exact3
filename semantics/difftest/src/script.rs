@@ -77,7 +77,7 @@ pub struct Case {
     /// `Runner::build_every_tab`); an authored test's panels wait.
     pub prerendered: bool,
     /// Fixed host facts supplied before boot.
-    pub launch: exact_runner::time::Launch,
+    pub launch: exact_origin_state::time::Launch,
 }
 
 /// A corpus case: a [`Case`] whose script also holds expectations.

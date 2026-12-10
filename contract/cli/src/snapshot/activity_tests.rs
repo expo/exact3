@@ -125,19 +125,21 @@ fn one_activity_plan_has_all_placements_and_no_refresh() {
 
 #[test]
 fn a_single_session_relayouts_slots_at_their_own_proposed_width() {
-    use exact_kernel::{Kernel, Offer, PropId};
-    use exact_runner::{Runner, Viewport};
+    use crate::bake::{BakedSession, BootOptions};
+    use exact_kernel::{Offer, PropId};
+    use exact_plan_analysis::viewport::Viewport;
     let src = source("text title").replace(
         "text snapshot_viewport.width.toString()",
         "text snapshot_viewport.width.toString() testId=\"region-width\"",
     );
     let plan = compile_activity(&src, &activity()).unwrap();
-    let mut session = Runner::boot(
+    let mut session = BakedSession::boot(
         plan,
         (),
-        Kernel::with_monospace(),
-        Viewport::sized(338., 200.),
-        "/",
+        BootOptions {
+            viewport: Viewport::sized(338., 200.),
+            ..BootOptions::default()
+        },
     )
     .unwrap();
     let root = session.roots()[0];

@@ -36,6 +36,77 @@ pub enum PositionedStep {
     Place(FragmentId, LayoutPoint),
 }
 
+fn abspos_self_alignment(style: &BoxStyle, axis: usize) -> GridAlignment {
+    if axis == 0 {
+        style.grid_item.justify_self
+    } else if style.grid_item.align_self != GridAlignment::default() {
+        style.grid_item.align_self
+    } else {
+        GridAlignment::Standard(style.align_self)
+    }
+}
+
+fn has_non_stretch_abspos_alignment(style: &BoxStyle, cb_axis: usize) -> bool {
+    !matches!(
+        abspos_self_alignment(style, cb_axis),
+        GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch)
+    )
+}
+
+fn abspos_alignment_shift(
+    align: GridAlignment,
+    physical_axis: usize,
+    spare: U,
+    cb_writing: Writing,
+    child_writing: Writing,
+) -> Option<U> {
+    use GridAlignment as G;
+    let cb_rev = cb_writing.reversed_physical_axes()[physical_axis];
+    let child_rev = child_writing.reversed_physical_axes()[physical_axis];
+    // `(place, safe)`: `place` is 0=start, 1=center, 2=end in the containing block's logical axis.
+    let (place, safe) = match align {
+        G::Standard(a) | G::Safe(a) => {
+            let p = match a {
+                AlignSelf::Start | AlignSelf::FlexStart | AlignSelf::Baseline => 0u8,
+                AlignSelf::Center => 1,
+                AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => 2,
+                _ => return None,
+            };
+            (p, matches!(align, G::Safe(_)))
+        }
+        G::SelfStart { safe } => (if cb_rev == child_rev { 0 } else { 2 }, safe),
+        G::SelfEnd { safe } => (if cb_rev == child_rev { 2 } else { 0 }, safe),
+        G::Left { safe } => (if cb_rev { 2 } else { 0 }, safe),
+        G::Right { safe } => (if cb_rev { 0 } else { 2 }, safe),
+    };
+    let effective = if safe && spare < Z { 0 } else { place };
+    // Map logical place (start/center/end) to physical offset from low edge (left/top).
+    let shift = match effective {
+        0 => {
+            if cb_rev {
+                spare
+            } else {
+                Z
+            }
+        }
+        1 => {
+            if cb_rev {
+                spare - U::from_raw(spare.raw() / 2)
+            } else {
+                U::from_raw(spare.raw() / 2)
+            }
+        }
+        _ => {
+            if cb_rev {
+                Z
+            } else {
+                spare
+            }
+        }
+    };
+    Some(shift)
+}
+
 impl PositionedBox {
     pub fn new(
         entry: OutOfFlow,
@@ -73,17 +144,30 @@ impl PositionedBox {
             ..Default::default()
         };
         let m = [margin.top, margin.right, margin.bottom, margin.left];
+        let cb_inline = usize::from(containing.writing.mode != WritingMode::HorizontalTb);
         for axis in 0..2 {
             let physical = axis ^ inline;
+            let cb_axis = physical ^ cb_inline;
             let [lo, hi] = SIDES[physical];
-            if let (LengthValue::Auto, Some(start), Some(end)) =
-                (s.size[axis], insets[lo], insets[hi])
-            {
+            if let (Some(start), Some(end)) = (insets[lo], insets[hi]) {
                 let fill = (bounds[physical] - start - end - m[lo] - m[hi]).max(Z);
-                space.available[axis] = Available::Definite(fill);
+                if s.size[axis] == LengthValue::Auto
+                    || s.size[axis].is_intrinsic_keyword()
+                    || s.min_size[axis].is_intrinsic_keyword()
+                    || s.max_size[axis].is_intrinsic_keyword()
+                {
+                    space.available[axis] = Available::Definite(fill);
+                }
                 // A replaced box's automatic size is its natural size; only a
-                // non-replaced box stretches between the insets (CSS Position 3 §5.1).
-                if axis == 1 && !s.leaf_sizing.is_replaced() {
+                // non-replaced box without non-stretch self-alignment stretches between insets
+                // (CSS Position 3 §5.1 / CSS Box Alignment 3 §6.2).
+                if axis == 1
+                    && s.size[axis] == LengthValue::Auto
+                    && !s.leaf_sizing.is_replaced()
+                    && !has_non_stretch_abspos_alignment(s, cb_axis)
+                    && !s.min_size[axis].is_intrinsic_keyword()
+                    && !s.max_size[axis].is_intrinsic_keyword()
+                {
                     let padding = resolve_lengths(s.padding, [Some(basis[0]); 4], calc)?;
                     let b = s.padding_edge_inset();
                     let border = [b.top, b.right, b.bottom, b.left];
@@ -168,8 +252,25 @@ impl PositionedBox {
                     (LengthValue::Auto, LengthValue::Auto) if !reverse => Z,
                     (LengthValue::Auto, _) => spare,
                     (_, LengthValue::Auto) => Z,
-                    _ if reverse => spare,
-                    _ => Z,
+                    _ => {
+                        let cb_inline =
+                            usize::from(self.containing.writing.mode != WritingMode::HorizontalTb);
+                        let cb_logical_axis = axis ^ cb_inline;
+                        let align = abspos_self_alignment(style, cb_logical_axis);
+                        if let Some(aligned) = abspos_alignment_shift(
+                            align,
+                            axis,
+                            spare,
+                            self.containing.writing,
+                            style.writing,
+                        ) {
+                            aligned
+                        } else if reverse {
+                            spare
+                        } else {
+                            Z
+                        }
+                    }
                 };
                 origin + lo + ms + shift
             }
@@ -198,11 +299,17 @@ impl PositionedBox {
         let node = self.entry.node;
         let style = ctx.tree.style(node);
         let [lo, hi] = SIDES[self.inline];
+        let cb_inline = usize::from(self.containing.writing.mode != WritingMode::HorizontalTb);
+        let child_inline_cb_axis = self.inline ^ cb_inline;
         let question = match self.stage {
             Stage::Start
                 if style.size[0] == LengthValue::Auto
                     && !style.leaf_sizing.is_replaced()
-                    && (self.insets[lo].is_none() || self.insets[hi].is_none()) =>
+                    && !style.min_size[0].is_intrinsic_keyword()
+                    && !style.max_size[0].is_intrinsic_keyword()
+                    && (self.insets[lo].is_none()
+                        || self.insets[hi].is_none()
+                        || has_non_stretch_abspos_alignment(style, child_inline_cb_axis)) =>
             {
                 self.stage = Stage::Shrink;
                 QuestionKind::Intrinsic(IntrinsicInput {
@@ -228,9 +335,16 @@ impl PositionedBox {
                 QuestionKind::Layout(self.space.clone())
             }
             Stage::Start => {
-                if style.leaf_sizing.is_replaced() && style.size[0] == LengthValue::Auto {
+                if style.leaf_sizing.is_replaced()
+                    && (style.size[0] == LengthValue::Auto || style.size[0].is_intrinsic_keyword())
+                {
                     // The leaf uses its natural dimensions when present and
                     // this offer when only a ratio supplies its size.
+                    self.space.available[0] = Available::Definite(self.inline_offer().max(Z));
+                } else if style.size[0].is_intrinsic_keyword()
+                    || style.min_size[0].is_intrinsic_keyword()
+                    || style.max_size[0].is_intrinsic_keyword()
+                {
                     self.space.available[0] = Available::Definite(self.inline_offer().max(Z));
                 }
                 self.stage = Stage::Place;

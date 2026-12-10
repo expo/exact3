@@ -396,7 +396,7 @@ fn dispatch_refusal_preserves_the_root_until_a_vertical_box_leaves_layout() {
         job.write(move |tree| {
             let parent = tree.insert(Some(root), BoxStyle::default());
             let mut vertical = BoxStyle::default();
-            vertical.writing.mode = WritingMode::VerticalRl;
+            vertical.writing.mode = WritingMode::SidewaysRl;
             tree.insert(Some(parent), vertical);
         }),
         WriteDisposition::Applied
@@ -448,7 +448,7 @@ fn vertical_contents_counts_only_text_that_produces_a_box() {
                 display: Display::Contents,
                 ..Default::default()
             };
-            style.writing.mode = WritingMode::VerticalRl;
+            style.writing.mode = WritingMode::SidewaysRl;
             let wrapper = tree.insert(Some(root), style);
             tree.set_text(wrapper, " ".into());
         }),

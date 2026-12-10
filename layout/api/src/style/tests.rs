@@ -103,7 +103,7 @@ fn vertical_writes_visit_only_the_affected_ancestor_path() {
         assert_eq!(tree.vertical_visits, 0);
         for repeated in [false, true] {
             let mut vertical = tree.style(leaf).clone();
-            vertical.writing.mode = WritingMode::VerticalRl;
+            vertical.writing.mode = WritingMode::SidewaysRl;
             let start = std::time::Instant::now();
             let before = tree.vertical_visits;
             tree.set_style(leaf, vertical.clone());
@@ -210,7 +210,7 @@ fn whole_tree_state_detects_a_missing_refusing_child_bit_and_local_refusal() {
     let mut tree = SimpleTree::default();
     let parent = tree.insert(None, BoxStyle::default());
     let mut style = BoxStyle::default();
-    style.writing.mode = WritingMode::VerticalRl;
+    style.writing.mode = WritingMode::SidewaysRl;
     let first = tree.insert(Some(parent), style.clone());
     let second = tree.insert(Some(parent), style);
     let mut job = crate::LayoutReleases::default().into_job(
@@ -279,7 +279,7 @@ fn rollback_of_a_downward_reparent_keeps_the_former_parent_refusing_bits() {
         let mut tree = SimpleTree::default();
         let root = tree.insert(None, BoxStyle::default());
         let mut vertical = BoxStyle::default();
-        vertical.writing.mode = WritingMode::VerticalRl;
+        vertical.writing.mode = WritingMode::SidewaysRl;
         let moved = tree.insert(Some(root), vertical.clone());
         let middle = tree.insert(Some(root), BoxStyle::default());
         let last = tree.insert(Some(root), vertical);

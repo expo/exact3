@@ -94,6 +94,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private final byte[] hapticKinds = new byte[MAX_PENDING_HAPTICS];
     private final float[] hapticIntensities = new float[MAX_PENDING_HAPTICS];
     private final float[] hapticSharpnesses = new float[MAX_PENDING_HAPTICS];
+    private ExactWorldGlyphs glyphs;
 
     public ExactWorldSurface(Activity activity, String game, Listener listener) {
         this.activity = activity;
@@ -182,6 +183,28 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
 
     private void onNativeHapticsAvailable() {
         activity.getMainExecutor().execute(this::drainHaptics);
+    }
+
+    private ExactWorldGlyphs ensureGlyphs() {
+        ExactWorldGlyphs g = glyphs;
+        if (g == null) {
+            synchronized (handleLock) {
+                g = glyphs;
+                if (g == null) {
+                    g = new ExactWorldGlyphs();
+                    glyphs = g;
+                }
+            }
+        }
+        return g;
+    }
+
+    private byte[] onNativeShapeLine(String text, float sizePx, boolean bold) {
+        return ensureGlyphs().shapeLine(text, sizePx, bold);
+    }
+
+    private byte[] onNativeRasterizeGlyph(int faceIndex, int gid, float sizePx) {
+        return ensureGlyphs().rasterizeGlyph(faceIndex, gid, sizePx);
     }
 
     private void drainHaptics() {

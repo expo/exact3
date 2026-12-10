@@ -35,22 +35,19 @@ fn submit_uses_a_native_form_and_keeps_input_delivery() {
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(html.contains("<form"));
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let mut frames = vec![];
     for event in [
         None,
-        Some(exact_runner::Event::Input("invalid".into())),
-        Some(exact_runner::Event::Submit),
-        Some(exact_runner::Event::Input("valid@example.invalid".into())),
-        Some(exact_runner::Event::Submit),
-        Some(exact_runner::Event::Submit),
+        Some(core_engine::TestEvent::Input("invalid".into())),
+        Some(core_engine::TestEvent::Submit),
+        Some(core_engine::TestEvent::Input(
+            "valid@example.invalid".into(),
+        )),
+        Some(core_engine::TestEvent::Submit),
+        Some(core_engine::TestEvent::Submit),
     ] {
         if let Some(event) = event {
             let k = runner.kernel().find_by_test_id("field")[0];

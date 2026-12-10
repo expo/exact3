@@ -27,6 +27,8 @@ impl Capability {
 /// product without sources answers each with nothing, so it links none of them.
 pub trait DataPath {
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict;
+    #[cfg(feature = "ssr")]
+    fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict;
     fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict>;
     #[cfg(not(exact_core_no_std))]
     fn replay_delivered(
@@ -55,6 +57,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     for CoreEngine<false, EDITS, ROUTES, SELECT>
 {
     fn deliver_reply(&mut self, _: &Capability, _: Reply) -> Verdict {
+        Verdict::UnknownCapability
+    }
+    #[cfg(feature = "ssr")]
+    fn deliver_reply_unlanded(&mut self, _: &Capability, _: Reply) -> Verdict {
         Verdict::UnknownCapability
     }
     fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
@@ -119,6 +125,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
 {
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         CoreEngine::deliver_reply(self, cap, reply)
+    }
+    #[cfg(feature = "ssr")]
+    fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict {
+        CoreEngine::deliver_reply_with_land(self, cap, reply, false)
     }
     fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
         CoreEngine::check_reply_admitted_data(self, cap)
@@ -839,6 +849,19 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
+    #[cfg(feature = "ssr")]
+    pub(super) fn deliver_reply_with_land(
+        &mut self,
+        cap: &Capability,
+        reply: Reply,
+        auto_land: bool,
+    ) -> Verdict {
+        let ticket = cap.record.ticket();
+        let (verdict, writes) = self.land_reply_mode(cap, reply, None, auto_land);
+        self.record(Cause::Deliver(ticket), verdict, writes);
+        verdict
+    }
+
     pub(super) fn released_http(&mut self) -> Vec<Work<Capability>> {
         let work = self
             .session
@@ -862,6 +885,16 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         cap: &Capability,
         reply: Reply,
         sampled_now: Option<f64>,
+    ) -> (Verdict, Vec<Write>) {
+        self.land_reply_mode(cap, reply, sampled_now, true)
+    }
+
+    fn land_reply_mode(
+        &mut self,
+        cap: &Capability,
+        reply: Reply,
+        sampled_now: Option<f64>,
+        auto_land: bool,
     ) -> (Verdict, Vec<Write>) {
         let mut writes = Vec::new();
         let empty = |verdict| (verdict, Vec::new());
@@ -985,7 +1018,11 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let value = answer.as_ref().ok().cloned();
         let now = sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
-        let receipt = match session.deliver_answer_at(cap.record, answer, now) {
+        let receipt = match if auto_land {
+            session.deliver_answer_at(cap.record, answer, now)
+        } else {
+            session.deliver_answer_unlanded(cap.record, answer, now)
+        } {
             Ok(receipt) => receipt,
             Err(error) if matches!(session.work_state(cap.record), TicketState::Live) => {
                 return empty(match error {

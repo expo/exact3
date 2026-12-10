@@ -68,10 +68,10 @@ pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
-    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, DECODE_COMPONENTS, GUARD_CALLS, HTTP_SENDS, IMAGES,
-    KEYED_REGIONS, LAUNCH_ROOTED, LISTS, MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS,
-    READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS,
-    THEME, TIMERS, UNREAD_ROWS, WINDOWS,
+    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS, HTTP_SENDS,
+    IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER,
+    PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL,
+    STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::FULL_THEME;
@@ -166,6 +166,7 @@ impl Links {
                     | WINDOWS
                     | IMAGES
                     | TIMERS
+                    | CONTROLS
                     | UNREAD_ROWS
                     | DELIVERED
                     | GUARD_CALLS
@@ -349,6 +350,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         host_facts: DATA && host_facts.is_some(),
         accounts: DATA && links.data.is_some_and(|d| d.accounts),
         routed: p.router.is_some(),
+        hostless: links.property_mask & CONTROLS != 0,
     };
     let mut mapped = |key: String, n| rows.count(key, n);
     if (!DATA || links.data.is_none()) && needs_data(p) {
@@ -462,7 +464,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             if let Some(f) = i.function {
                 mapped(format!("stdlib.{}", f.name()), 1);
             }
-            if i.op == exact_plan::Opcode::Command {
+            if i.op == exact_plan::Opcode::Command && (links.property_mask & CONTROLS == 0) {
                 mapped(format!("command.{}", p.str(i.string.unwrap())), 1);
             }
             if DATA
@@ -537,7 +539,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             let kind = sources.kind(p.str(r.source));
             mapped(format!("resource.{kind}"), 1);
             mapped(format!("completion.{kind}"), 1);
-            if p.str(p.type_(r.ty).name) == "Entry" {
+            if p.str(p.type_(r.ty).name) == "Entry" && (links.property_mask & CONTROLS == 0) {
                 mapped("resources.entry".into(), 1);
             }
         }
@@ -972,7 +974,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let progress = sites::progress(p, &n).is_some();
         sites::timed_progress(p, &n, &mut mapped);
         let button_box = sites::button_box(p, &n);
-        if name == Some("Control") && !button && !progress {
+        if name == Some("Control") && !button && !progress && (links.property_mask & CONTROLS == 0)
+        {
             mapped("layout.control-metrics".into(), 1);
         }
         for h in n.handlers.iter().map(|id| p.handler(id)) {

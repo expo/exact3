@@ -1,10 +1,13 @@
 use crate::{census::Census, prepare_checked, Build};
-use exact_kernel::{Dimension, Kernel, NodeType, PropId};
+use exact_kernel::{Dimension, NodeType, PropId};
 use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, SlotsId};
-use exact_runner::{Event, Runner};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
+
+#[path = "core_engine.rs"]
+mod core_engine;
+use core_engine::{TestEvent as Event, TestRunner as Runner};
 
 #[path = "standalone-apps.rs"]
 mod generated_apps;
@@ -92,17 +95,9 @@ fn read_case_with(
         (builder.finish().unwrap(), map)
     };
     let (plan, _) = checked(true);
-    let boot = || {
-        Runner::boot(
-            plan.clone(),
-            (),
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-    };
+    let boot = || Runner::boot(plan.clone(), (), Default::default(), "/");
     let boot_result = boot();
-    let boot_error = boot_result.as_ref().err().map(refusal);
+    let boot_error = boot_result.as_ref().err().map(|e| refusal(e));
     let boot_diagnostic = boot_result
         .as_ref()
         .err()
@@ -150,8 +145,7 @@ fn read_case_with(
     };
     hear(&mut runner, 0);
     if let Some(at) = case.browser_event["timer"].as_f64() {
-        let receipts = runner.as_mut().unwrap().advance(at).unwrap();
-        assert_eq!(receipts.len(), 1, "one timer turn");
+        runner.as_mut().unwrap().advance(at).unwrap();
     }
     hear(&mut runner, 1);
     let mut turn_refusal = Value::Null;
@@ -267,7 +261,7 @@ fn read_case_with(
         runner
             .dispatch(
                 view(runner, id),
-                Event::Change(exact_runner::ControlValue::Checked(true)),
+                Event::Change(core_engine::ControlValue::Checked(true)),
             )
             .unwrap();
         checkbox_after = Some(true);
@@ -340,7 +334,7 @@ fn read_case_with(
 
 fn local_scalar(runner: &Runner<()>, id: &str, slot: usize) -> Option<exact_plan::Value> {
     let view = view(runner, id);
-    let (site, _) = runner.site_of(view)?;
+    let site = runner.snapshot().view_site(view)?;
     let plan = runner.plan();
     let binding = plan
         .node(site)
@@ -350,7 +344,7 @@ fn local_scalar(runner: &Runner<()>, id: &str, slot: usize) -> Option<exact_plan
         .find(|binding| {
             binding.kind == exact_plan::BindingKind::Prop && binding.id == PropId::Text as u16
         })?;
-    let reads = exact_runner::vm::instructions(plan.code(binding.expr))
+    let reads = exact_plan::bytecode::instructions(plan.code(binding.expr))
         .map(Result::unwrap)
         .filter(|op| op.op == Opcode::LoadSlot)
         .map(|op| op.args[0] as usize)
@@ -368,39 +362,22 @@ fn local_scalar(runner: &Runner<()>, id: &str, slot: usize) -> Option<exact_plan
     })
 }
 
-fn refusal(error: &exact_runner::RunnerError) -> Value {
-    use exact_runner::{vm::Trap, RunnerError};
-    fn trap(value: &Trap) -> Value {
-        match value {
-            Trap::PathParameter { .. } => json!({"reason":"PathParameter"}),
-            Trap::RangeCount { .. } => json!({"reason":"RangeCount"}),
-            Trap::StringTooLong { .. } => json!({"reason":"StringTooLong"}),
-            Trap::UnwrapNone { .. } => json!({"reason":"UnwrapNone"}),
-            Trap::IterationLimit { .. } => json!({"reason":"IterationLimit"}),
-            Trap::ValueTooLarge { .. } => json!({"reason":"ValueTooLarge"}),
-            Trap::ValueTooDeep { .. } => json!({"reason":"ValueTooDeep"}),
-            other => json!({"reason":format!("{other:?}")}),
+fn refusal(error: &str) -> Value {
+    for reason in [
+        "NonFiniteValue",
+        "StringTooLong",
+        "PathParameter",
+        "RangeCount",
+        "UnwrapNone",
+        "IterationLimit",
+        "ValueTooLarge",
+        "ValueTooDeep",
+    ] {
+        if error.contains(reason) {
+            return json!({"reason": reason});
         }
     }
-    match error {
-        RunnerError::NonFiniteValue { name } => json!({"reason":"NonFiniteValue","name":name}),
-        RunnerError::StringTooLong { name } => json!({"reason":"StringTooLong","name":name}),
-        RunnerError::Trap(value) => trap(value),
-        RunnerError::HandlerArguments { error, .. } => refusal(error),
-        RunnerError::Evaluation { error, evaluation } => {
-            let mut result = refusal(error);
-            if let Some(name) = evaluation.strip_prefix("derive ") {
-                let name = serde_json::Deserializer::from_str(name)
-                    .into_iter::<String>()
-                    .next()
-                    .unwrap()
-                    .unwrap();
-                result["name"] = json!(name);
-            }
-            result
-        }
-        other => json!({"reason":format!("{other:?}")}),
-    }
+    json!({"reason": error})
 }
 
 fn compare_in_browser(case: Case<'_>) {

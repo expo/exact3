@@ -237,10 +237,29 @@ class PooledUrlConnectionBackend : HttpBackend {
  * header-frame encoding for JNI (`LLP 1240.001` D4). Zero process globals (`P12`).
  */
 class HttpTransport(
-    private val backend: HttpBackend,
+    private val backendFactory: () -> HttpBackend,
     private val ownsBackend: Boolean,
 ) {
+    private val backendLock = Any()
+    @Volatile
+    private var backendInstance: HttpBackend? = null
     private val active = ConcurrentHashMap<Long, HttpCallHandle>()
+
+    constructor(backend: HttpBackend, ownsBackend: Boolean) : this({ backend }, ownsBackend) {
+        backendInstance = backend
+    }
+
+    private fun backend(): HttpBackend {
+        val existing = backendInstance
+        if (existing != null) return existing
+        synchronized(backendLock) {
+            val again = backendInstance
+            if (again != null) return again
+            val created = backendFactory()
+            backendInstance = created
+            return created
+        }
+    }
 
     fun execute(
         id: Long,
@@ -252,7 +271,7 @@ class HttpTransport(
         priority: Int = HTTP_PRIORITY_NORMAL,
         onDone: (HttpReply) -> Unit,
     ): HttpCallHandle {
-        val handle = backend.execute(method, url, headers, body, maxBytes, priority) { reply ->
+        val handle = backend().execute(method, url, headers, body, maxBytes, priority) { reply ->
             if (id != 0L) active.remove(id)
             onDone(reply)
         }
@@ -270,7 +289,7 @@ class HttpTransport(
         for (h in active.values) h.cancel()
         active.clear()
         if (ownsBackend) {
-            backend.shutdown()
+            backendInstance?.shutdown()
         }
     }
 
@@ -279,7 +298,10 @@ class HttpTransport(
         fun createBackend(context: Context): HttpBackend {
             val hasHttpEngine = Build.VERSION.SDK_INT >= 34 ||
                 (Build.VERSION.SDK_INT >= 31 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 7)
-            if (hasHttpEngine) {
+            val hasNetworkStatePerm = context.checkSelfPermission(
+                android.Manifest.permission.ACCESS_NETWORK_STATE,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (hasHttpEngine && hasNetworkStatePerm) {
                 try {
                     return PlatformHttpEngineBackend(context.applicationContext)
                 } catch (_: Throwable) {

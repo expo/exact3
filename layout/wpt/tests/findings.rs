@@ -246,14 +246,15 @@ fn seeded_checker_calls_admit_only_the_literal_grammar() {
 
 #[test]
 fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
-    // Non-flex intrinsic keywords remain strictly refused (no converter probe).
+    // Non-flex intrinsic keywords lower natively onto `LengthValue::Keyword(SizeKeyword::...)`
+    // and are solved by the production block/grid/positioned solvers with zero converter hacks.
     for page in [
         r#"<div id="t" style="width:min-content" data-expected-width="20"><div style="width:20px"></div></div>"#,
         r#"<div id="t" style="float:left;width:max-content" data-expected-width="20"><div style="width:20px"></div></div>"#,
         r#"<div style="display:grid"><div id="t" style="width:fit-content" data-expected-width="20"><div style="width:20px"></div></div></div>"#,
         r#"<div style="display:flex"><div id="t" style="position:absolute;width:min-content" data-expected-width="20"><div style="width:20px"></div></div></div>"#,
     ] {
-        refuse(page, CHECK, "value width");
+        admit(page, CHECK);
     }
 
     // Flex-item intrinsic sizing keywords lower natively onto BoxStyle::flex_item_keywords.
@@ -266,23 +267,27 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
         CHECK,
     );
 
-    // <br style="clear: ..."> remains strictly refused.
-    refuse(
+    // `<br style="clear: ...">` and `br { clear: ... }` are natively handled by block clearance.
+    admit(
         r#"<div id="t" data-expected-height="0"><br style="clear:both"></div>"#,
         CHECK,
-        "br attributes",
     );
-    refuse(
+    admit(
         r#"<style>br{clear:both}</style><div id="t" data-expected-height="0"><br></div>"#,
+        CHECK,
+    );
+    // Unmodeled `<br>` properties still fail closed.
+    refuse(
+        r#"<style>br{width:10px}</style><div id="t" data-expected-height="0"><br></div>"#,
         CHECK,
         "br style",
     );
 
-    // Unknown named grid lines remain fail-closed as Err("grid-line").
-    refuse(
-        r#"<div style="display:grid;grid-template-columns:[a] 50px [b]"><div id="t" style="grid-column:missing / auto" data-expected-width="50"></div></div>"#,
+    // Unknown named grid lines on in-flow items resolve to implicit grid lines (CSS Grid 2 §8.3.1),
+    // while positioned items with unknown named lines remain fail-closed (`auto` / out-of-range).
+    admit(
+        r#"<div style="display:grid;grid-template-columns:[a] 50px [b];grid-auto-columns:25px"><div id="t" style="grid-column:missing / auto" data-expected-width="25"></div></div>"#,
         CHECK,
-        "grid-line",
     );
     // Known named lines and grid-template-areas with auto-tracks rotation are admitted.
     admit(
@@ -294,15 +299,20 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
         CHECK,
     );
 
-    // Imperative / multi-phase style-change.js scripts remain strictly refused.
+    // Bounded single-pass style mutations execute through real `LayoutJob::txn_set_style`;
+    // unverified external scripts and arbitrary JS loops remain strictly refused.
+    admit(
+        r#"<div id="t" style="width:100px;height:10px" data-expected-width="40"></div>"#,
+        r#"<script>document.body.offsetTop; document.getElementById('t').style.width = '40px'; checkLayout('#t');</script>"#,
+    );
     refuse(
-        r#"<script src="support/style-change.js"></script><div id="t" data-expected-height="0"></div>"#,
-        "<script>evaluateStyleChange(t, 'before', 'data-expected-width', '100');</script>",
+        r#"<script src="support/unknown-helper.js"></script><div id="t" data-expected-height="0"></div>"#,
+        "<script>checkLayout('#t');</script>",
         "external script",
     );
 
-    // Flex justify-content: left|right, first baseline, and align-items/self self-start/self-end
-    // are admitted; last baseline and non-grid align-self left/right stay refused.
+    // Flex justify-content: left|right, first baseline, last baseline, and align-items/self
+    // self-start/self-end are admitted; non-grid align-self left/right stay refused.
     admit(
         r#"<div style="display:flex;width:100px;justify-content:right;position:relative"><div id="t" style="width:20px;height:10px" data-offset-x="80"></div></div>"#,
         CHECK,
@@ -323,10 +333,9 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
         r#"<div style="display:flex;align-items:first baseline;position:relative"><div style="width:20px;height:30px"></div><div id="t" style="width:20px;height:10px" data-offset-y="20"></div></div>"#,
         CHECK,
     );
-    refuse(
-        r#"<div style="display:flex;align-items:last baseline"><div id="t" style="height:10px" data-expected-height="10"></div></div>"#,
+    admit(
+        r#"<div style="display:flex;align-items:last baseline;position:relative"><div style="width:20px;height:30px"></div><div id="t" style="width:20px;height:10px" data-offset-y="20"></div></div>"#,
         CHECK,
-        "value align-items",
     );
     refuse(
         r#"<div style="display:flex"><div id="t" style="align-self:left;height:10px" data-expected-height="10"></div></div>"#,
@@ -359,8 +368,8 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
         CHECK,
     );
 
-    // Safe atomic-inline strut dominance: line-height: 0 and dominant verified Ahem admit;
-    // non-Ahem Display::Inline (<span>) remains strictly refused.
+    // Safe atomic-inline strut dominance: line-height: 0 and verified Ahem inline-grid admit;
+    // non-Ahem Display::Inline (<span>) and unverified text inside an inline-grid stay refused.
     admit(
         r#"<div style="line-height:0"><div id="t" style="display:inline-block;width:30px;height:20px" data-expected-width="30" data-expected-height="20"></div></div>"#,
         CHECK,
@@ -371,11 +380,74 @@ fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
         ),
         READY,
     );
-    refuse(
+    admit(
         &format!(
             r#"{AHEM}<div id="t" style="display:inline-grid;font:10px/1 Ahem" data-expected-width="10" data-expected-height="10"><div>X</div></div>"#
         ),
         READY,
+    );
+    refuse(
+        r#"<div id="t" style="display:inline-grid;font:10px/1 serif" data-expected-width="10" data-expected-height="10"><div>X</div></div>"#,
+        CHECK,
         "font",
+    );
+
+    // Replaced elements (<canvas>, inline <svg>) route through `LeafSizing::Replaced`
+    // and honor natural dimensions, aspect-ratio transfer, and fail-closed on missing img src.
+    admit(
+        r#"<div style="display:flex"><canvas id="t" width="40" height="20" style="height:40px" data-expected-width="80" data-expected-height="40"></canvas></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:flex"><svg id="t" viewBox="0 0 20 10" style="width:60px" data-expected-width="60" data-expected-height="30"></svg></div>"#,
+        CHECK,
+    );
+    refuse(
+        r#"<img id="t" src="missing-asset.png" data-expected-width="10">"#,
+        CHECK,
+        "img src",
+    );
+
+    // Bucket D solver polish: `display: flow-root`, `fit-content(...)` grid tracks,
+    // multi-occurrence named grid lines, and abspos self-alignment between insets.
+    admit(
+        r#"<div id="t" style="display:flow-root;width:100px" data-expected-height="30"><div style="float:left;width:20px;height:30px"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:grid;width:200px;grid-template-columns:fit-content(60px) 1fr"><div id="t" data-expected-width="60"><div style="float:left;width:40px;height:10px"></div><div style="float:left;width:40px;height:10px"></div></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:grid;grid-template-columns:[a] 20px [a] 30px [a] 40px"><div id="t" style="grid-column:a 2 / a 3" data-expected-width="30"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="position:relative;width:100px;height:80px"><div id="t" style="position:absolute;inset:0;width:20px;height:30px;justify-self:end;align-self:center" data-offset-x="80" data-offset-y="25"></div></div>"#,
+        CHECK,
+    );
+
+    // Phase 3: vertical writing modes (`vertical-rl` / `vertical-lr`), orthogonal items,
+    // fixed-box `::before` pseudo-elements, and CSS Sizing 4 `stretch`.
+    admit(
+        r#"<div style="writing-mode:vertical-rl;width:100px;height:60px;position:relative"><div id="t" style="width:20px;height:30px" data-offset-x="80" data-offset-y="0"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:grid;writing-mode:vertical-lr;grid-template-columns:40px 50px;grid-template-rows:30px;position:relative"><div id="t" style="grid-column:2;grid-row:1" data-offset-x="0" data-offset-y="40" data-expected-width="30" data-expected-height="50"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<style>.item::before{content:'';display:block;width:20px;height:20px}</style><div style="position:relative;writing-mode:vertical-rl;width:40px;height:40px"><div id="t" class="item" style="position:absolute;inset:0;align-self:end" data-expected-width="20" data-offset-x="0"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="height:100px"><div id="t" style="height:stretch" data-expected-height="100"><div style="height:20px"></div></div></div>"#,
+        CHECK,
+    );
+    refuse(
+        r#"<div id="t" style="writing-mode:sideways-rl;width:20px;height:20px" data-expected-width="20"></div>"#,
+        CHECK,
+        "writing mode",
     );
 }

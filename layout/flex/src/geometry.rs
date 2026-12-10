@@ -129,7 +129,11 @@ impl BoxMetrics {
         let mut size = [None; 2];
         let mut max = [None; 2];
         for a in 0..2 {
-            if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
+            if s.min_size[a].is_stretch() {
+                if let Some(v) = resolve_stretch(s, a, basis[a], inline_basis, edges[a], calc)? {
+                    min[a] = v;
+                }
+            } else if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
                 min[a] = Self::border_axis(
                     s.min_size[a],
                     basis[a],
@@ -140,7 +144,9 @@ impl BoxMetrics {
                 )?
                 .unwrap_or(edges[a]);
             }
-            if s.size[a] != LengthValue::Auto {
+            if s.size[a].is_stretch() {
+                size[a] = resolve_stretch(s, a, basis[a], inline_basis, edges[a], calc)?;
+            } else if s.size[a] != LengthValue::Auto {
                 size[a] = Self::border_axis(
                     s.size[a],
                     basis[a],
@@ -150,7 +156,9 @@ impl BoxMetrics {
                     calc,
                 )?;
             }
-            if s.max_size[a] != LengthValue::Auto {
+            if s.max_size[a].is_stretch() {
+                max[a] = resolve_stretch(s, a, basis[a], inline_basis, edges[a], calc)?;
+            } else if s.max_size[a] != LengthValue::Auto {
                 max[a] = Self::border_axis(
                     s.max_size[a],
                     basis[a],
@@ -227,9 +235,15 @@ impl Container {
                 metrics.max[a] = None;
             }
         }
+        let inline_kw = !space.ignore_own_size[0] && s.size[0].is_intrinsic_keyword();
+        let inline_bound_kw = !space.ignore_own_bounds[0]
+            && (s.min_size[0].is_intrinsic_keyword() || s.max_size[0].is_intrinsic_keyword());
         let mut definite = [false; 2];
         let mut ratio_axis = None;
         let mut inner = [0, 1].map(|a| {
+            if a == 0 && space.fixed[0].is_none() && (inline_kw || inline_bound_kw) {
+                return None;
+            }
             let specified = metrics.size[a].filter(|_| !space.ignore_own_size[a]);
             let used = space.fixed[a]
                 .map(|p| p.0)
@@ -238,7 +252,10 @@ impl Container {
             Some((used - metrics.edges[a]).max(ZERO))
         });
         for a in 0..2 {
-            if inner[a].is_none() && !space.ignore_own_size[a] {
+            if inner[a].is_none()
+                && !space.ignore_own_size[a]
+                && !(a == 0 && (inline_kw || inline_bound_kw))
+            {
                 if let Some(v) =
                     inner[1 - a].and_then(|v| metrics.ratio(s, a, v + metrics.edges[1 - a]))
                 {
@@ -366,6 +383,7 @@ pub(crate) fn align(s: &BoxStyle, item: &BoxStyle) -> AlignItems {
         AlignSelf::FlexEnd => AlignItems::FlexEnd,
         AlignSelf::Center => AlignItems::Center,
         AlignSelf::Baseline => AlignItems::Baseline,
+        AlignSelf::LastBaseline => AlignItems::LastBaseline,
     }
 }
 

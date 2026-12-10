@@ -319,6 +319,25 @@ pub fn boot_at(
     exact_core_plan::boot_selected(plan, inputs, space, location, now, dynamic(column))
 }
 
+/// Boot with explicit location, monotonic clock, style column, and optional host-owned facts.
+pub fn boot_at_with_facts(
+    plan: impl exact_core_plan::IntoPlan,
+    session_id: u64,
+    space: Constraints,
+    location: &str,
+    now: f64,
+    column: StyleColumn,
+    host_facts: Option<exact_core_plan::host_facts::HostFacts>,
+) -> Result<Session, String> {
+    let index = exact_kernel_style::style::relative::column_index(column);
+    let inputs = exact_core::layout_seam::SessionInputs::with_column(session_id, index)
+        .ok_or("the column names no text style column")?;
+    let mut links = dynamic(column);
+    links.property_mask |= exact_core_plan::CONTROLS;
+    let admitted = exact_core_plan::Admitted::<true, { u32::MAX }>::new(plan, links)?;
+    admitted.boot_with_facts(inputs, space, location, now, host_facts)
+}
+
 /// The layout driver a plan's product links, as the path the generated links name.
 /// Each solver is linked where a display form names it: a literal's keyword, or a
 /// closed alternative of a computed binding. An open domain names them all.

@@ -8,6 +8,7 @@
 //! evaluation work with zero `exact-runner` dependency and 0 B in release/product builds.
 
 mod builder;
+mod harness;
 mod helpers;
 mod index;
 use super::*;
@@ -541,6 +542,11 @@ impl DevStyleSnapshot {
         &self.kernel
     }
 
+    /// Mutable access to the snapshot's `exact_kernel::Kernel` for hostless layout tests.
+    pub fn kernel_mut(&mut self) -> &mut Kernel {
+        &mut self.kernel
+    }
+
     /// Consume this snapshot and return its owned `exact_kernel::Kernel`.
     pub fn into_kernel(self) -> Kernel {
         self.kernel
@@ -807,6 +813,18 @@ impl DevStyleSnapshot {
             .into_iter()
             .filter_map(|k| self.kernel.node_by_key(k))
             .find_map(|n| self.kernel_to_core.get(&n.id).copied())
+    }
+
+    /// Handler event kinds declared on `view`'s authored node site.
+    pub fn handlers_of_view(&self, view: ViewId) -> Vec<exact_plan::EventKind> {
+        let Some((site, _)) = self.sites.get(&view) else {
+            return Vec::new();
+        };
+        let node = self.plan.node(*site);
+        node.handlers
+            .iter()
+            .map(|h| self.plan.handler(h).event)
+            .collect()
     }
 }
 

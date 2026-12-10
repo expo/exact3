@@ -404,6 +404,8 @@ pub const TIMERS: u32 = 1 << 18;
 pub const DECODE_COMPONENTS: u32 = 1 << 19;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;
+/// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
+pub const CONTROLS: u32 = 1 << 21;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -431,7 +433,8 @@ const _: () = assert!(
         | IMAGES
         | TIMERS
         | DECODE_COMPONENTS
-        | COMPONENTS)
+        | COMPONENTS
+        | CONTROLS)
         & (CARRIED
             | SCHEDULED
             | STATEFUL
@@ -451,6 +454,7 @@ const _: () = assert!(
                 | IMAGES
                 | TIMERS
                 | DECODE_COMPONENTS
-                | COMPONENTS)
+                | COMPONENTS
+                | CONTROLS)
             == 0
 );

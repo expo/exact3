@@ -375,43 +375,62 @@ impl Paragraph {
             return Ok(Some(step));
         }
         if let Some((n, style)) = self.shrink.take() {
-            let FrameAnswer::Intrinsic(intr) = ctx.child.unwrap().unwrap() else {
-                unreachable!()
+            let parent_writing = ctx.tree.style(ctx.node).writing;
+            let intr = match ctx.child.unwrap().unwrap() {
+                FrameAnswer::Intrinsic(intr) => intr,
+                FrameAnswer::Layout(id) => {
+                    let sz = ctx.arena.with(id, |frag| {
+                        logical::logical_size(parent_writing, frag.size)[0]
+                    });
+                    MinMaxSizes {
+                        min_content: sz,
+                        max_content: sz,
+                    }
+                }
             };
             let mut space = f.child_space(ctx, n);
             space.new_formatting_context = true;
+            let child_style = ctx.tree.style(n);
             let m = sides(
-                ctx.tree.style(n).margin,
+                child_style.margin,
                 space.percent_basis[0],
                 ctx.tree.calc_table(),
             )?;
-            let offer = match space.available[0] {
-                Available::Definite(w) => w - m.left - m.right,
-                Available::MinContent => intr.min_content,
-                Available::MaxContent => intr.max_content,
-            };
-            space.fixed[0] = Some((
-                intr.max_content.min(offer).max(intr.min_content),
-                Definite(false),
-            ));
+            let lm = logical::LogicalMargins::from_physical(parent_writing, m);
+            if !logical::is_orthogonal(parent_writing, child_style.writing) {
+                let offer = match space.available[0] {
+                    Available::Definite(w) => w - lm.inline_low - lm.inline_high,
+                    Available::MinContent => intr.min_content,
+                    Available::MaxContent => intr.max_content,
+                };
+                space.fixed[0] = Some((
+                    intr.max_content.min(offer).max(intr.min_content),
+                    Definite(false),
+                ));
+            }
             self.atomic = Some((n, style));
             return Ok(Some(f.ask_box(ctx, n, space)));
         }
         if let Some((n, style)) = self.atomic.take() {
             let s = ctx.tree.style(n);
+            let parent_writing = ctx.tree.style(ctx.node).writing;
             let m = sides(s.margin, f.metrics.inner(0), ctx.tree.calc_table())?;
+            let lm = logical::LogicalMargins::from_physical(parent_writing, m);
             let (w, h, base, min) = match ctx.child.unwrap().expect("completed atomic child answer")
             {
                 FrameAnswer::Layout(id) => {
-                    let (width, height, baselines) = ctx
-                        .arena
-                        .with(id, |a| (a.size.width, a.size.height, a.baselines));
+                    let (frag_size, baselines) = ctx.arena.with(id, |a| (a.size, a.baselines));
+                    let [width, height] = logical::logical_size(parent_writing, frag_size);
                     f.hold(ctx, id);
                     self.fragments.insert(n, id);
-                    let h = height + m.top + m.bottom;
-                    let baseline = super::alignment_baseline(s.display, baselines);
+                    let h = height + lm.block_start + lm.block_end;
+                    let baseline = if logical::is_orthogonal(parent_writing, s.writing) {
+                        None
+                    } else {
+                        super::alignment_baseline(s.display, baselines)
+                    };
                     let base = if s.overflow == [Overflow::Visible; 2] {
-                        baseline.map_or(h, |v| m.top + v)
+                        baseline.map_or(h, |v| lm.block_start + v)
                     } else {
                         h
                     };
@@ -421,7 +440,7 @@ impl Paragraph {
             };
             let kind = |width| ItemKind::AtomicInline {
                 node: n,
-                width: width + m.left + m.right,
+                width: width + lm.inline_low + lm.inline_high,
                 height: h,
                 baseline: base,
                 vertical_align: self.styles[style].vertical_align,
@@ -520,11 +539,15 @@ impl Paragraph {
             let reusable = s.display != Display::Inline || ctx.tree.has_measured_leaf(n);
             let style = self.intern_style(text_style, reusable);
             if s.display != Display::Inline || ctx.tree.has_measured_leaf(n) {
+                let parent_writing = ctx.tree.style(ctx.node).writing;
                 if f.intrinsic() {
                     self.atomic = Some((n, style));
                     return Ok(Some(f.ask_intrinsic(ctx, n)));
                 }
-                if s.size[0] == LengthValue::Auto && !s.leaf_sizing.is_replaced() {
+                if !logical::is_orthogonal(parent_writing, s.writing)
+                    && s.size[0] == LengthValue::Auto
+                    && !s.leaf_sizing.is_replaced()
+                {
                     self.shrink = Some((n, style));
                     return Ok(Some(f.ask_intrinsic(ctx, n)));
                 }

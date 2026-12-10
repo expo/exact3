@@ -3,16 +3,25 @@ use crate::SourceMap;
 use contract_syntax::Span;
 use exact_kernel::PropId;
 use exact_plan::*;
-use exact_runner::vm::{self, Frame};
 use std::{cell::OnceCell, collections::BTreeMap, path::Path};
 
 mod evaluator;
+
+/// Lexical scope frame for constant evaluation of resolved component uses.
+#[derive(Clone, Default)]
+pub struct Frame {
+    /// Owning region row index, if this frame was opened by a region.
+    pub region: Option<u32>,
+    /// Current `each` item value when statically known.
+    pub item: Option<Value>,
+    /// Current `match` bound value when statically known.
+    pub bound: Option<Value>,
+}
 
 /// Read-only development projection of a plan's mounted component declarations.
 pub struct UseViews<'p> {
     plan: &'p Plan,
     uses: OnceCell<BTreeMap<ArmsId, Vec<ComponentUsesId>>>,
-    strings: OnceCell<vm::Strings>,
 }
 
 /// The conditions and row scopes from the caller to the node, in lexical order.
@@ -35,12 +44,11 @@ pub struct ResolvedNode<'a, 'p> {
 }
 
 impl<'p> UseViews<'p> {
-    /// Borrow the plan and prepare its use and string indices on demand.
+    /// Borrow the plan and prepare its use index on demand.
     pub fn new(plan: &'p Plan) -> Self {
         Self {
             plan,
             uses: OnceCell::new(),
-            strings: OnceCell::new(),
         }
     }
 
@@ -201,7 +209,7 @@ impl<'p> ResolvedNode<'_, 'p> {
         let plan = self.views.plan;
         let mut constructors = Vec::new();
         for _ in 0..=320 {
-            let mut ops = vm::instructions(plan.code(code))
+            let mut ops = exact_plan::bytecode::instructions(plan.code(code))
                 .collect::<Result<Vec<_>, _>>()
                 .ok()?;
             if ops.pop()?.op != Opcode::Return {
