@@ -19,9 +19,11 @@ use exact_engine_api::{CapabilityInfo, Engine, Reply, Verdict, Work};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use no_std_prelude::*;
+mod cache;
 mod core;
 pub mod faults;
 mod loaded;
+pub use cache::DEFAULT_CACHE_BYTES;
 pub use core::Exchange;
 pub use loaded::Loaded;
 /// Milliseconds on a monotonic clock supplied by the caller.
@@ -40,6 +42,12 @@ impl<C> Loader<C> {
     pub fn new(body_ceiling: usize) -> Self {
         Self {
             state: core::State::new(body_ceiling),
+        }
+    }
+    /// Construct a loader with an explicit in-memory HTTP cache byte cap (`LLP 1240.001` D2).
+    pub fn with_cache_ceiling(body_ceiling: usize, cache_bytes: usize) -> Self {
+        Self {
+            state: core::State::with_cache_ceiling(body_ceiling, cache_bytes),
         }
     }
     /// Queue an answer, or refuse an unknown, cancelled or consumed exchange.
@@ -77,5 +85,7 @@ impl<C> Drop for Loader<C> {
 #[cfg(test)]
 mod cases_tests;
 pub mod launch;
+#[cfg(test)]
+mod rfc1240_tests;
 #[cfg(test)]
 mod tests;

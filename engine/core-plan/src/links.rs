@@ -400,7 +400,7 @@ pub const IMAGES: u32 = 1 << 17;
 pub const TIMERS: u32 = 1 << 18;
 /// A product whose plan decodes `COMPONENTS_FORMAT_DIGEST` (typed route tables or
 /// `component_defs`). Decoupled from [`COMPONENTS`] so typed-route plans with zero
-/// component defs decode cleanly without linking component execution (`LLP 1239.002` D2).
+/// component defs decode cleanly without linking component execution (`LLP 1241.002` D2).
 pub const DECODE_COMPONENTS: u32 = 1 << 19;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;

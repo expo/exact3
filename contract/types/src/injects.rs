@@ -210,7 +210,7 @@ fn check_inject_nodes<'a>(
                 // Only memoize components that do not declare a `slot`: a `slot`
                 // component's view renders the caller's particular `fill` in its
                 // captured caller context, so a valid first use must never suppress
-                // a refusal inside a later use's fill (`LLP 1239.000` D2.8).
+                // a refusal inside a later use's fill (`LLP 1241.000` D2.8).
                 let memo_key = (!target_c.slot).then(|| (target, provides_signature(provides)));
                 if let Some(key) = memo_key {
                     if let Some(&(ok_depth, ok_site_depth)) = cache.checked.get(&key) {

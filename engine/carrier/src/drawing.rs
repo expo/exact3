@@ -147,7 +147,7 @@ impl<C: Send + 'static> DrawCarrier<C> {
         }
         if self
             .room
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |room| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |room| {
                 room.checked_sub(1)
             })
             .is_err()

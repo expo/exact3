@@ -718,6 +718,10 @@ fn build_at(
                 ["ImageLoader", "ImageView", "ImageHost"]
                     .map(|n| root().join(format!("apple/swift/{n}.swift"))),
             );
+            sources.extend(
+                ["ImageDecodeScheduler", "ImageDiskCache"]
+                    .map(|n| root().join(format!("apple/image-pipeline/{n}.swift"))),
+            );
         }
         if resident.is_none() && selected_inputs.is_some() && origin.is_none() {
             let measure_type = if text_styles {

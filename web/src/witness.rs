@@ -45,7 +45,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Stream-hash a publication's emitted files in canonical order without allocating a
-/// concatenated buffer (`LLP 1239.001` D3).
+/// concatenated buffer (`LLP 1241.001` D3).
 pub fn canonical_artifact_digest(files: &BTreeMap<String, Vec<u8>>) -> String {
     let mut hasher = Sha256::new();
     for (name, bytes) in files {

@@ -1,7 +1,10 @@
 // Static determinism & transcendental checker for exact3 simulation crates (LLP 1183.015 Rank #11).
 // Usage: `bun game/scripts/determinism.mjs [--json] <file-or-dir>...`
+import { assertBunVersion } from '../web/bun-pin.mjs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+
+assertBunVersion();
 
 const RULES = [
   {

@@ -26,7 +26,9 @@ use exact_game_session::{
     core::{data, Inbound, InputEvent, InputKind, Insets, Player, Sim, Tick, ViewId},
     Clock, Pad, Session, CAP,
 };
-use exact_gpu_device::{Command, Lifecycle, PresentTarget, Presentation, ReplyBody, Scalar, Size};
+use exact_gpu_device::{
+    Command, Handle, Lifecycle, PresentTarget, Presentation, ReplyBody, Scalar, Size, Texture,
+};
 use std::{
     cell::Cell,
     collections::{BTreeSet, VecDeque},
@@ -71,6 +73,45 @@ type HapticSink = Box<dyn FnMut(&[WorldHaptic])>;
 /// `exact_game_audio::Batch` packets for `Player` without mixing PCM on the frame thread.
 type SoundSink = Box<dyn FnMut(&mut Session)>;
 
+/// Opt-in frame-thread GPU overlay hook invoked after the session renders into
+/// the mounted picture texture and before `Mount` appends `Command::Present`
+/// (`LLP 1239`, `P9`: zero cost when unconfigured).
+pub trait FrameOverlay {
+    /// Called once when `World::shaders` binds a device generation and target format.
+    /// `keys` holds the decoded `EXGSKEY1` selection table when a baked bundle was provided.
+    fn on_shaders(
+        &mut self,
+        _format: Format,
+        _generation: u32,
+        _keys: Option<&ShaderKeys>,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    /// Called after the session encodes its view into `picture` (extent `pixels`) and
+    /// before presentation. Implementations may append compute passes, indirect draws,
+    /// and 2D GPU painter passes targeting `picture`.
+    fn on_frame(
+        &mut self,
+        sim: &Sim,
+        picture: Handle<Texture>,
+        pixels: [u32; 2],
+        generation: u32,
+        format: Format,
+        frame: &mut Frame,
+    ) -> Result<(), Refusal>;
+
+    /// Forward host replies for this live mount so the overlay can retire in-flight
+    /// flight slots or track readbacks.
+    fn on_replies(&mut self, _replies: &[Reply]) {}
+
+    /// Return `true` when the overlay animates continuously across frames even if the
+    /// underlying session's registered looks did not change (e.g. GPU-driven simulations).
+    fn wants_continuous_frames(&self) -> bool {
+        false
+    }
+}
+
 /// A made session, bridged to a mount. Only the frame thread calls it.
 pub struct HostedWorld {
     session: Session,
@@ -101,6 +142,7 @@ pub struct HostedWorld {
     haptics_fn: Option<HapticsFn>,
     haptic_sink: Option<HapticSink>,
     sound_sink: Option<SoundSink>,
+    frame_overlay: Option<Box<dyn FrameOverlay>>,
     audio_output: Option<std::sync::Arc<dyn AudioPull>>,
     pending_haptics: VecDeque<WorldHaptic>,
     joined_pads: BTreeSet<u32>,
@@ -154,6 +196,7 @@ impl HostedWorld {
             haptics_fn: None,
             haptic_sink: None,
             sound_sink: None,
+            frame_overlay: None,
             audio_output: None,
             pending_haptics: VecDeque::new(),
             joined_pads: BTreeSet::new(),
@@ -284,6 +327,14 @@ impl HostedWorld {
     /// Replaces or installs the opt-in frame-thread sound batch sink on a live world.
     pub fn set_sound_sink(&mut self, sink: impl FnMut(&mut Session) + 'static) {
         self.sound_sink = Some(Box::new(sink));
+    }
+
+    /// Installs an opt-in frame-thread GPU overlay (`FrameOverlay`) invoked after
+    /// `session.frame` renders into the mounted picture texture (`LLP 1239`, `P9`: 0 B
+    /// when unused).
+    pub fn with_frame_overlay(mut self, overlay: impl FrameOverlay + 'static) -> Self {
+        self.frame_overlay = Some(Box::new(overlay));
+        self
     }
 
     /// Attaches an opt-in OS audio output pull handle (`LLP 1227 D1`, `P9`: zero
@@ -584,8 +635,12 @@ impl World<DeviceEvent> for HostedWorld {
         }
         // Check the table while the first renderer still holds no device objects.
         // On recovery rebuild keeps the same keys; only the new device needs the manifest.
+        let mut decoded_keys: Option<ShaderKeys> = None;
         if let Some(bundle) = &self.bundle {
             let (keys, manifest) = ShaderKeys::decode(bundle).map_err(Refusal)?;
+            if self.frame_overlay.is_some() {
+                decoded_keys = Some(keys.clone());
+            }
             let prepared = first
                 .then(|| self.session.prepare_shader_keys(keys))
                 .transpose()
@@ -601,6 +656,9 @@ impl World<DeviceEvent> for HostedWorld {
                 .map_err(Refusal)?;
         } else {
             self.session.set_target_format(format).map_err(Refusal)?;
+        }
+        if let Some(overlay) = self.frame_overlay.as_mut() {
+            overlay.on_shaders(format, generation, decoded_keys.as_ref())?;
         }
         if first {
             self.lifecycle = Lifecycle::new(generation);
@@ -825,8 +883,12 @@ impl World<DeviceEvent> for HostedWorld {
                 })?;
             }
         }
+        let overlay_wants = self
+            .frame_overlay
+            .as_deref()
+            .is_some_and(FrameOverlay::wants_continuous_frames);
         let session = &mut self.session;
-        let wants = session.wants_frame(VIEW).map_err(frame_refusal)?;
+        let wants = overlay_wants || session.wants_frame(VIEW).map_err(frame_refusal)?;
         if self.owed || wants {
             let (mut frame, _) = session.frame(VIEW, phase).map_err(frame_refusal)?;
             #[cfg(all(debug_assertions, feature = "dev-observer"))]
@@ -842,16 +904,36 @@ impl World<DeviceEvent> for HostedWorld {
                     why: refusal("finish the view with its mounted picture texture"),
                 });
             };
+            if let Some(overlay) = self.frame_overlay.as_mut() {
+                if let (Some(sim), Some(pixels)) = (session.sim(), self.internal_pixels) {
+                    overlay
+                        .on_frame(
+                            sim,
+                            texture,
+                            pixels,
+                            self.lifecycle.generation(),
+                            self.target_format,
+                            &mut frame,
+                        )
+                        .map_err(|why| Failed {
+                            inputs: answer.inputs,
+                            why,
+                        })?;
+                }
+            }
             *out = frame;
             answer.picture = Some(texture);
             self.owed = false;
         }
         let wait = self.clock.until_next().as_nanos() as u64;
         let paused_after = session.sim().is_some_and(Sim::is_paused);
-        answer.next = if paused_after || session.rest(!self.queue.is_empty()) {
+        answer.next = if paused_after || (!overlay_wants && session.rest(!self.queue.is_empty())) {
             self.clock.stop();
             Next::Rest
-        } else if wait > c.period && !session.wants_frame(VIEW).map_err(frame_refusal)? {
+        } else if !overlay_wants
+            && wait > c.period
+            && !session.wants_frame(VIEW).map_err(frame_refusal)?
+        {
             Next::Sleep(HostTime(c.target.0.saturating_add(wait)))
         } else {
             Next::Frame
@@ -947,6 +1029,9 @@ impl World<DeviceEvent> for HostedWorld {
     }
 
     fn replies(&mut self, replies: &[Reply]) {
+        if let Some(overlay) = self.frame_overlay.as_mut() {
+            overlay.on_replies(replies);
+        }
         let skipped = replies.iter().any(|r| {
             Some(r.generation) == self.shaders
                 && r.body.presentation_outcome() == Some(Presentation::PresentSkipped)

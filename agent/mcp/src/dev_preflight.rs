@@ -67,7 +67,7 @@ impl DevPreflightSession {
         })
     }
 
-    /// Layer 1 compiler cache statistics for this session (`LLP 1239.003` D3).
+    /// Layer 1 compiler cache statistics for this session (`LLP 1241.003` D3).
     pub fn cache_stats(&self) -> contract::CacheStats {
         self.compiler.cache_stats()
     }

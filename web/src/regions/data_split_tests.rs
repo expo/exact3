@@ -871,7 +871,7 @@ fn the_check_refuses_each_seed() {
 }
 
 /// `apps/shop` (tabbed app with `showModal("cart-alert")` in an async reply turn) splits cleanly
-/// into authenticated shared modules (`LLP 1239.001` D2/D4), with every tab route drawing its
+/// into authenticated shared modules (`LLP 1241.001` D2/D4), with every tab route drawing its
 /// view from its own module and cold `/` well under 350 KB raw.
 #[test]
 fn shop_splits_into_authenticated_modules_and_stays_compact() {
@@ -910,7 +910,7 @@ fn shop_splits_into_authenticated_modules_and_stays_compact() {
 
 /// Interactive `pages="@static"` apps share a single content-addressed module across all
 /// concrete documents, keeping strict CSP/SRI without duplicating runtime+data per page
-/// (`LLP 1239.001` D4).
+/// (`LLP 1241.001` D4).
 #[test]
 fn interactive_static_pages_share_one_authenticated_module() {
     let temp = tempfile::tempdir().unwrap();

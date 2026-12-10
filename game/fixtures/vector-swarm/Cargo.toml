@@ -1,0 +1,40 @@
+[package]
+name = "exact-game-vector-swarm"
+description = "Vector Swarm: neon arena trial game exercising Metal/Vulkan compute-culled DrawIndexedIndirect and exact-gpu-painter Slice 2 EXGL glyph atlas + GPU Gaussian blur (LLP 1239)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.exact.world]
+renderer = "baked"
+capabilities = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_baked_shaders)'] }
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-2d.workspace = true
+exact-game-render-core.workspace = true
+exact-game-host.workspace = true
+exact-game-hosted.workspace = true
+exact-game-session.workspace = true
+exact-gpu-device.workspace = true
+exact-gpu-painter.workspace = true
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+exact-apple-world.workspace = true
+
+[dev-dependencies]
+exact-game-bake.workspace = true
+exact-gpu-bake = { path = "../../../gpu/bake" }
+exact-gpu-manifest.workspace = true
+exact-gpu-wgpu.workspace = true
+pollster.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-gpu-metal = { path = "../../../gpu/metal" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+exact-gpu-vulkan = { path = "../../../gpu/vulkan" }

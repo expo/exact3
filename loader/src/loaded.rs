@@ -49,6 +49,17 @@ impl<E: Engine, C> Loaded<E, C> {
             already_reported,
         )
     }
+    /// Advance the live monotonic clock used by `deliver`, `take_work`, and `take_cancelled`
+    /// without ever moving backwards past an explicit `settle(now)` timestamp (`LLP 1240.001` D3).
+    pub fn set_now(&mut self, now: Time) {
+        if now > self.now {
+            self.now = now;
+        }
+    }
+    /// Current monotonic clock timestamp held by this loaded session.
+    pub fn now(&self) -> Time {
+        self.now
+    }
     pub fn settle(&mut self, now: Time) -> faults::Settled {
         self.now = now;
         let mut held = 0;

@@ -121,6 +121,8 @@ pub(super) struct Transfers {
     pub chunks: Vec<Chunk>,
     cursor: usize,
     borrowed: BTreeMap<usize, usize>,
+    pub indirect_scratch: Vec<Obj<dyn MTLBuffer>>,
+    pub indirect_cursor: usize,
     pub reads: Vec<PendingReadback>,
     pub skipped: Vec<SurfaceId>,
     pub acquired: Vec<(SurfaceId, bool)>,
@@ -159,11 +161,13 @@ impl<'a> Blit<'a> {
 }
 
 impl Transfers {
-    /// The upload chunks and readback buffers this submission holds.
+    /// The upload chunks, indirect scratch buffers, and readback buffers this submission holds.
     #[cfg(debug_assertions)]
     pub fn held_bytes(&self) -> u64 {
         let chunks = self.chunks.iter().map(|c| &c.buffer);
-        let buffers = chunks.chain(self.reads.iter().map(|r| r.buffer()));
+        let buffers = chunks
+            .chain(self.indirect_scratch.iter())
+            .chain(self.reads.iter().map(|r| r.buffer()));
         buffers.map(|b| crate::memory::size(&**b)).sum()
     }
     fn reserve(
@@ -274,6 +278,9 @@ impl Transfers {
                         .iter()
                         .position(|c| matches!(c, Command::EndRenderPass))
                         .expect("validated pass");
+                    let commands = &commands[..end];
+                    let clamped_spec =
+                        indirect::prepare_pass(device, self, scope, commands, staged)?;
                     #[cfg(all(
                         test,
                         any(target_os = "macos", target_env = "sim"),
@@ -287,7 +294,16 @@ impl Transfers {
                         debug_assertions
                     )))]
                     let no_depth = Some(&*device.no_depth);
-                    let commands = &commands[..end];
+                    let r = Resources {
+                        live: &device.resources,
+                        staged,
+                    };
+                    let clamped =
+                        clamped_spec.map(|(buf_idx, base_offset, count)| indirect::PassIndirect {
+                            buffer: &self.indirect_scratch[buf_idx],
+                            base_offset,
+                            count,
+                        });
                     let sample = self
                         .timestamps
                         .as_mut()
@@ -297,8 +313,11 @@ impl Transfers {
                         pass,
                         commands,
                         &r,
-                        no_depth,
-                        sample,
+                        render::PassContext {
+                            no_depth,
+                            sample,
+                            indirect: clamped,
+                        },
                         &mut device.count,
                     )?;
                     iter.nth(end);

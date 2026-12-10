@@ -266,7 +266,7 @@ pub fn expand_selective(
 
 /// Like [`expand_selective`], optionally restricting retained `Node::Use` sites
 /// by `(component_name, use_span)`: a use whose `(name, span)` is not in `sites`
-/// is expanded inline while the remaining sites stay compiled once (`LLP 1239.002` D4).
+/// is expanded inline while the remaining sites stay compiled once (`LLP 1241.002` D4).
 pub fn expand_selective_sites(
     file: &File,
     compiled: &BTreeSet<String>,

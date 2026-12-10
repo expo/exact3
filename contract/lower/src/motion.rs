@@ -72,7 +72,7 @@ pub fn tokens(
 
 /// Compute both motion tokens and `var()` tokens in a single Forma parse and fold when
 /// their effective inputs match (no params and no inline theme overriding an absent design),
-/// eliminating redundant per-compile Forma parsing and folding (`LLP 1239.000` D3.1).
+/// eliminating redundant per-compile Forma parsing and folding (`LLP 1241.000` D3.1).
 pub fn tokens_and_var_tokens(
     design: Option<&str>,
     packages: &[contract_syntax::DesignSource],

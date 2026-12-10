@@ -403,7 +403,7 @@ fn prepare_inner(
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     // Reuse the SourceMap's already-loaded sources and design directly instead of
-    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1239.001` D3).
+    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1241.001` D3).
     let graph = map.source_graph();
     if !graph.errors.is_empty() {
         return Err(refusal(

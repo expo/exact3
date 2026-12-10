@@ -28,7 +28,7 @@ pub struct Forest {
     tree: Topology,
     nodes: Declarations<(BindingsId, Body)>,
     regions: Vec<Region>,
-    /// Lowered argument expressions per `component_uses` row (`LLP 1239.002` D2).
+    /// Lowered argument expressions per `component_uses` row (`LLP 1241.002` D2).
     use_args: Vec<Vec<Body>>,
     initializers: Vec<Vec<(SlotsId, Body)>>,
     scoped: bool,
@@ -254,7 +254,7 @@ pub struct Rendered {
 /// The single keyed collection occupies this interval among its parent's children.
 /// Synthetic `component_defs` carrier regions are excluded, while static `component_uses`
 /// (`u.arm.is_none()`) enter the common interval so component-only and mixed plans mount
-/// through the same keyed forest (`LLP 1239.002` D2).
+/// through the same keyed forest (`LLP 1241.002` D2).
 pub fn interval(p: &Plan) -> Option<exact_core::keyed::schedule::Interval<NodesId>> {
     let regions = p
         .regions

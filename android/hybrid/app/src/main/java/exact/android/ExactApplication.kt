@@ -17,6 +17,7 @@ interface ExactAppHost {
     fun registerActivity(sessionId: Long, activity: ExactActivity)
     fun unregisterActivity(sessionId: Long)
     fun findActivity(sessionId: Long): ExactActivity?
+    fun sharedHttpBackend(): HttpBackend? = null
 }
 
 /**
@@ -29,6 +30,21 @@ open class ExactApplication : Application(), ExactAppHost {
     private var appHandle: Long = 0L
     private val sessionSeq = AtomicLong(1L)
     private val activities = ConcurrentHashMap<Long, WeakReference<ExactActivity>>()
+    private val httpLock = Any()
+    @Volatile
+    private var httpBackend: HttpBackend? = null
+
+    override fun sharedHttpBackend(): HttpBackend {
+        val existing = httpBackend
+        if (existing != null) return existing
+        synchronized(httpLock) {
+            val again = httpBackend
+            if (again != null) return again
+            val created = HttpTransport.createBackend(this)
+            httpBackend = created
+            return created
+        }
+    }
 
     override fun sharedAppHandle(planBytes: ByteArray): Long {
         val existing = appHandle
@@ -73,6 +89,12 @@ open class ExactApplication : Application(), ExactAppHost {
             h
         }
         activities.clear()
+        val backend = synchronized(httpLock) {
+            val b = httpBackend
+            httpBackend = null
+            b
+        }
+        backend?.shutdown()
         if (handle != 0L) {
             try {
                 Native.appDestroy(handle)

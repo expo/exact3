@@ -1004,7 +1004,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
 }
 
 /// Infer `e`, recording every nested `Expr::Ternary`'s own inferred type into `memo`
-/// in a single O(|e|) pass (`LLP 1239.000` D2.7). Lowering calls this once on the
+/// in a single O(|e|) pass (`LLP 1241.000` D2.7). Lowering calls this once on the
 /// outermost ternary so nested ternaries read their exact own type without O(k^2)
 /// re-inference or altering mixed-carrier `Id<T>` `ToString` placement.
 pub fn infer_recording_ternaries(

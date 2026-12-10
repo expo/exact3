@@ -1392,7 +1392,7 @@ impl PlanBuilder {
         ComponentUsesId(self.plan.component_uses.len() as u32 - 1)
     }
 
-    /// Closed-interface frame descriptor for a compiled component def (`LLP 1239.002` D1).
+    /// Closed-interface frame descriptor for a compiled component def (`LLP 1241.002` D1).
     pub fn component_def_frame(
         &mut self,
         def: ComponentDefsId,
@@ -1407,7 +1407,7 @@ impl PlanBuilder {
         ComponentDefFramesId(self.plan.component_def_frames.len() as u32 - 1)
     }
 
-    /// Per-use-site action-prop bindings and optional slot arm (`LLP 1239.002` D1).
+    /// Per-use-site action-prop bindings and optional slot arm (`LLP 1241.002` D1).
     pub fn component_use_frame(
         &mut self,
         use_id: ComponentUsesId,
@@ -1430,7 +1430,7 @@ impl PlanBuilder {
         ComponentUseFramesId(self.plan.component_use_frames.len() as u32 - 1)
     }
 
-    /// One slot yield site inside a compiled component body (`LLP 1239.002` D1).
+    /// One slot yield site inside a compiled component body (`LLP 1241.002` D1).
     pub fn component_slot(&mut self, row: ComponentSlotsRow) -> ComponentSlotsId {
         self.plan.component_slots.push(row);
         ComponentSlotsId(self.plan.component_slots.len() as u32 - 1)

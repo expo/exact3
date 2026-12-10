@@ -88,7 +88,7 @@ fn a_forwarded_slot_fill_checks_its_injected_provider_type() {
 
 #[test]
 fn valid_first_slot_use_does_not_suppress_failing_forwarded_fill() {
-    // LLP 1239.000 D2.8 W1: a valid first use of a `slot` wrapper must never
+    // LLP 1241.000 D2.8 W1: a valid first use of a `slot` wrapper must never
     // memoize away a `type-provide` failure inside a later use's forwarded fill.
     let source = "\
 component App
@@ -121,7 +121,7 @@ component Label
 
 #[test]
 fn nested_mixed_carrier_id_ternary_preserves_exact_coercion() {
-    // LLP 1239.000 D2.7: inner ternary `(c2 ? numA : numB)` has type `Id<Item, number>`,
+    // LLP 1241.000 D2.7: inner ternary `(c2 ? numA : numB)` has type `Id<Item, number>`,
     // while outer ternary `(c1 ? (c2 ? numA : numB) : strId)` widens to `Id<Item, string>`.
     // Coercion (`ToString`) must land once at the outer `a` branch exit, matching direct inference.
     let source = "\

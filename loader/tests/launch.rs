@@ -394,7 +394,10 @@ fn compare<'a>(
             table
                 .lines
                 .push((name.clone(), url.clone(), real.len(), ours.len()));
-            for r in ours.iter().filter(|r| r.3 != "GET") {
+            for r in ours
+                .iter()
+                .filter(|r| r.3 != "GET" && !(r.3 == "POST" && !r.5.is_empty()))
+            {
                 table.not_get.push((url.clone(), r.clone()));
             }
             let mut unmatched = real;
@@ -689,6 +692,7 @@ fn row_for(plan: &Plan, resource: &str, args: Vec<Launch>) -> LaunchRow {
         url: plan.str(f.url).into(),
         origin: plan.str(f.origin).into(),
         headers: vec![("Accept".into(), "application/json".into())],
+        body: exact_plan::launch_set::LaunchBody::Empty,
         gate: Launch::Literal(Value::Bool(true)),
         args: names.zip(args).collect(),
     }

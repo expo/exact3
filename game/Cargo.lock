@@ -1592,6 +1592,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-vector-swarm"
+version = "0.1.0"
+dependencies = [
+ "exact-apple-world",
+ "exact-game-2d",
+ "exact-game-bake",
+ "exact-game-core",
+ "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
+ "exact-gpu-painter",
+ "exact-gpu-vulkan",
+ "exact-gpu-wgpu",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-web"
 version = "0.1.0"
 dependencies = [
@@ -1740,6 +1762,13 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "raw-window-handle",
  "raw-window-metal",
+]
+
+[[package]]
+name = "exact-gpu-painter"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
 ]
 
 [[package]]

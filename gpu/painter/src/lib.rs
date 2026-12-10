@@ -3,20 +3,32 @@
 mod blur;
 mod clip;
 mod destination;
+mod encode;
+mod glyph;
 mod gpu;
+mod gpu_blur;
 mod path;
 mod raster;
 mod resources;
 mod shaders;
 mod stroke;
+#[cfg(not(exact_baked_shaders))]
+pub use shaders::{BLUR_WGSL, DESTINATION_WGSL, GLYPH_WGSL, PAINTER_WGSL};
 pub use {
     blur::{BLUR_SAMPLES, blur_samples},
     clip::*,
     destination::{Budget, COPY_BUDGET, SCRATCH},
+    glyph::{
+        CachedGlyph, EXGL_DECO_LINE_THROUGH, EXGL_DECO_UNDERLINE, EXGL_FLAG_RTL, EXGL_MAGIC,
+        EXGL_MAX_VERSION, EXGL_MIN_VERSION, ExglDoc, ExglGlyph, ExglLine, ExglRun, GLYPH_ATLAS_DIM,
+        GlyphAtlasCache, GlyphBitmap, GlyphFormat, GlyphKey, GlyphRasterizer, GlyphUpload,
+        decode_exgl, encode_exgl_v3,
+    },
     gpu::*,
+    gpu_blur::{BLUR_MAX_RADIUS, BLUR_TILE_DIM, BLUR_UNIFORM_STRIDE, gaussian_weights},
     path::*,
     raster::*,
-    shaders::{DESTINATION_WGSL, PAINTER_WGSL, vertex_layout},
+    shaders::vertex_layout,
     stroke::stroke_within,
 };
 
@@ -142,6 +154,21 @@ pub enum PainterCommand {
         alpha: f32,
         op: CompositeOp,
     },
+    /// Positioned glyph runs decoded from EXGL v1-v3, rendered through the dual-atlas glyph cache.
+    GlyphRuns {
+        origin: [f32; 2],
+        doc: ExglDoc,
+        default_color: Color,
+    },
+    /// Tiled GPU two-pass separable Gaussian blur over a canvas rectangle, with optional tint overlay.
+    BlurRect {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        sigma: f32,
+        tint: Option<Color>,
+    },
 }
 #[derive(Clone, Debug, Default)]
 pub struct PaintList(pub Vec<PainterCommand>);
@@ -157,6 +184,31 @@ impl PaintList {
             path,
             rule,
             transform,
+        })
+    }
+    pub fn glyph_doc(&mut self, origin: [f32; 2], doc: ExglDoc, default_color: Color) {
+        self.0.push(PainterCommand::GlyphRuns {
+            origin,
+            doc,
+            default_color,
+        })
+    }
+    pub fn blur_rect(
+        &mut self,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        sigma: f32,
+        tint: Option<Color>,
+    ) {
+        self.0.push(PainterCommand::BlurRect {
+            x,
+            y,
+            width,
+            height,
+            sigma,
+            tint,
         })
     }
 }

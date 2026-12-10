@@ -201,7 +201,7 @@ impl Resend {
 
 /// Spend a request's second chance, keeping whether it was cancelled: its state before.
 fn spend(state: &AtomicU8) -> u8 {
-    let spent = state.fetch_update(SeqCst, SeqCst, |was| Some(was & CANCELLED | SPENT));
+    let spent = state.try_update(SeqCst, SeqCst, |was| Some(was & CANCELLED | SPENT));
     spent.unwrap_or_else(|was| was)
 }
 

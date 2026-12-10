@@ -1,4 +1,4 @@
-//! Session-scoped Layer 1 content-addressed front-end cache (`LLP 1239.003` D2).
+//! Session-scoped Layer 1 content-addressed front-end cache (`LLP 1241.003` D2).
 //!
 //! Caches strictly **pure, context-independent** per-file artifacts keyed by SHA-256 of
 //! exact file bytes (never mtime alone):
@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Maximum retained entries per cache map before LRU eviction (`LLP 1239.003` D2).
+/// Maximum retained entries per cache map before LRU eviction (`LLP 1241.003` D2).
 pub const MAX_CACHE_ENTRIES: usize = 1_024;
 
 /// Cached pure parsed file unit (normalized at `source_id = 0`).
@@ -174,7 +174,7 @@ impl SessionCache {
     }
 
     /// Intern UTF-8 static data text by `(canonical_path, sha256(bytes))`, guaranteeing
-    /// unchanged-mtime edits with changed content always invalidate the cache (`LLP 1239.003` D2).
+    /// unchanged-mtime edits with changed content always invalidate the cache (`LLP 1241.003` D2).
     pub(crate) fn intern_data_bytes(
         &mut self,
         canonical_path: &PathBuf,

@@ -129,7 +129,7 @@ pub fn needs_property_words(p: &Plan) -> bool {
 }
 
 impl Links {
-    /// The Format-6 component-extension wire decoder for this product (`LLP 1239.002` D2).
+    /// The Format-6 component-extension wire decoder for this product (`LLP 1241.002` D2).
     /// Linked whenever `DECODE_COMPONENTS` is set on `property_mask` (typed routes OR
     /// compiled components), independently of `COMPONENTS` execution linking.
     pub const fn component_decoder(&self) -> Option<exact_plan::ComponentPlanLink> {

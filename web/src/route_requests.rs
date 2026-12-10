@@ -1,8 +1,8 @@
 //! The request started by the document is handed to the first accepted turn.
 use crate::{active, mutation, plan::Plan, regions, resource::quote, resource::sources};
+use exact_core_engine::DevStyleSnapshot;
 use exact_plan::launch_set::{Launch as Term, LaunchSet};
 use exact_plan::{RenderPolicy, TypeKind, Value};
-use exact_core_engine::DevStyleSnapshot;
 use std::collections::BTreeSet;
 
 pub(crate) fn attach_launch(startup: bool) -> String {
@@ -19,6 +19,7 @@ pub(crate) fn attach_launch(startup: bool) -> String {
 #[derive(Default)]
 pub(crate) struct Launch {
     pub html: String,
+    pub preconnect: String,
     pub sources: BTreeSet<usize>,
 }
 
@@ -100,7 +101,9 @@ pub(crate) fn document(
     let draft = Plan::new(plan);
     let mut calls = String::new();
     let mut sources = BTreeSet::new();
+    let mut origins = BTreeSet::new();
     let mut formatters = Vec::new();
+    let mut needs_request_helpers = false;
     let mut early = false;
     let mut reads_route = false;
     let mut compares = false;
@@ -122,18 +125,33 @@ pub(crate) fn document(
         let (source, fetch) = (plan.fetches.iter().enumerate())
             .find(|(_, f)| plan.str(plan.sources[f.source.0 as usize].name) == row.source)
             .ok_or("A launch row names a declared source")?;
-        if sources::carried(plan, fetch)
-            || plan.sources[fetch.source.0 as usize]
-                .params
-                .iter()
-                .any(|param| {
-                    !matches!(
-                        plan.type_(plan.source_params[param.0 as usize].ty).kind,
-                        TypeKind::String | TypeKind::Number | TypeKind::Bool
-                    )
-                })
-        {
+        let has_secret_or_tpl_header = plan
+            .fetch_parts(fetch.headers)
+            .any(|(_, v)| v.contains('{'));
+        let unsupported_body = !matches!(plan.str(fetch.body), "" | "json" | "graphql");
+        let unsupported_param = plan.sources[fetch.source.0 as usize]
+            .params
+            .iter()
+            .any(|param| {
+                !matches!(
+                    plan.type_(plan.source_params[param.0 as usize].ty).kind,
+                    TypeKind::String
+                        | TypeKind::Number
+                        | TypeKind::Bool
+                        | TypeKind::Record
+                        | TypeKind::Option
+                )
+            });
+        if has_secret_or_tpl_header || unsupported_body || unsupported_param {
             return Ok(Launch::default());
+        }
+        if sources::carried(plan, fetch) {
+            needs_request_helpers = true;
+        }
+        if origins.len() < 2
+            && (row.origin.starts_with("https://") || row.origin.starts_with("http://"))
+        {
+            origins.insert(row.origin.clone());
         }
         // A declared source's `keep` is a native host's (LLP 1162.000 D2): the page asks as
         // it would without it.
@@ -205,10 +223,28 @@ pub(crate) fn document(
     } else {
         String::new()
     };
+    let helpers = if needs_request_helpers {
+        format!("{}{}", helpers, sources::REQUEST_HELPERS)
+    } else {
+        helpers
+    };
     let html = format!(
         "<script data-exact-route-requests>(()=>{{{definitions}{helpers}{transport}const encode=value=>urlEncode(String(value)),formatters={{{formatters}}},requestArgs=Symbol();{boot}if(entry?.row.name!=={name}{dev_cold}||!launchEntry||launchEntry.getState()?.router)return;{top}try{{for(const send of [{calls}])send?.();}}catch{{{caught}}}}})();</script>",
     );
-    Ok(Launch { html, sources })
+    let preconnect = origins
+        .into_iter()
+        .map(|origin| {
+            format!(
+                r#"<link rel="preconnect" href="{}" crossorigin>"#,
+                crate::projection::escape(&origin)
+            )
+        })
+        .collect::<String>();
+    Ok(Launch {
+        html,
+        preconnect,
+        sources,
+    })
 }
 
 fn entry_matches(plan: &Plan, row: &exact_plan::RoutesRow, name: &str) -> bool {
@@ -280,7 +316,7 @@ fn at<'t>(t: &'t Term, name: &str, held: &mut Vec<(&'t Term, bool)>) -> Option<V
     match t {
         Term::Literal(v) => Some(v.clone()),
         Term::RouteName => Some(Value::str(name)),
-        Term::Param(_) | Term::Query(_) => None,
+        Term::Param(_) | Term::Query(_) | Term::Record(_) | Term::OptSome(_) => None,
         Term::Eq(a, b) => Some(Value::Bool(at(a, name, held)? == at(b, name, held)?)),
         Term::Not(a) => match at(a, name, held)? {
             Value::Bool(b) => Some(Value::Bool(!b)),
@@ -321,6 +357,11 @@ fn js(t: &Term) -> String {
             t => format!("(!{})", js(t)),
         },
         Term::If(c, a, b) => format!("({}?{}:{})", js(c), js(a), js(b)),
+        Term::Record(fields) => format!(
+            "[{}]",
+            fields.iter().map(|(_, v)| js(v)).collect::<Vec<_>>().join(",")
+        ),
+        Term::OptSome(inner) => js(inner),
     }
 }
 

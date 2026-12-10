@@ -335,7 +335,7 @@ pub fn check_value(
 /// A body reads its caller's snapshot. Only an action has a write set.
 pub trait Scope {
     /// If `derive` is a value-prop placeholder of the active compiled-once component frame,
-    /// evaluate the caller's argument expression in the caller's lexical scope (`LLP 1239.002` D2).
+    /// evaluate the caller's argument expression in the caller's lexical scope (`LLP 1241.002` D2).
     /// Returns `Ok(None)` outside a component frame or for non-prop derives.
     fn component_prop(
         &mut self,

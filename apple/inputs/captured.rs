@@ -500,6 +500,7 @@ macro_rules! host_entries {
             abort: extern "C" fn(*mut c_void, u64),
         ) {
             let s = &mut *raw.cast::<Session<$e>>();
+            s.advance_live_clock();
             let e = s.engine().expect("transport session did not boot; recreate it with a valid plan");
             for ticket in e.take_cancelled() {
                 abort(context, ticket);
@@ -512,6 +513,7 @@ macro_rules! host_entries {
         #[export_name = concat!($prefix, "carrier_deliver")]
         unsafe extern "C" fn carrier_deliver(raw: *mut c_void, request: *const c_void, reply: *mut c_void, len: *mut usize) -> *const u8 {
             let s = &mut *raw.cast::<Session<$e>>();
+            s.advance_live_clock();
             let reply = *Box::from_raw(reply.cast::<Reply>());
             let value = match s.engine() {
                 Ok(e) => format!("{:?}", e.deliver(&(*request.cast::<Work<Exchange>>()).capability, reply)),

@@ -153,7 +153,7 @@ fn interpolated_lengths_check_each_reachable_string_once() {
 
 #[test]
 fn interpolated_lengths_work_with_derive_cache_enabled() {
-    // LLP 1239.001 D2: `Opcode::Concat` under `dimension_strings` must unfold
+    // LLP 1241.001 D2: `Opcode::Concat` under `dimension_strings` must unfold
     // lazy derives so `calc(10px${part0})` keeps working when `derive_cache` is on.
     let source = "\
 component Lengths
@@ -197,7 +197,7 @@ component Lengths
 
 #[test]
 fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
-    // LLP 1239.001 D2 W1: mirrors `apps/shop/product.contract:102-113` where a deep
+    // LLP 1241.001 D2 W1: mirrors `apps/shop/product.contract:102-113` where a deep
     // derive DAG feeds a branch condition of a finite style attribute.
     let mut source =
         String::from("component ShopStyle\n  state sel = \"a\"\n  state flag = true\n");
@@ -251,7 +251,7 @@ fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
 
 #[test]
 fn id_text_constant_keeps_eager_derive_unfolding() {
-    // LLP 1239.001 D2 W1: `expr::id_text()` must NOT set `lazy_conditions`, so a
+    // LLP 1241.001 D2 W1: `expr::id_text()` must NOT set `lazy_conditions`, so a
     // derive-backed literal `id` still proves `IdText::Constant`.
     let source = "\
 component App

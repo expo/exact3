@@ -1,4 +1,4 @@
-//! Explicit session-owned Contract compiler context (`LLP 1239.003` D1–D3, `P12`).
+//! Explicit session-owned Contract compiler context (`LLP 1241.003` D1–D3, `P12`).
 //!
 //! Owns overlays (`contract_overlays`, `design_overlay`), optional [`WorkspacePolicy`],
 //! Forma design-server retention state ([`crate::Kept`]), and the Layer 1 content-addressed
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Explicit session-owned compiler state (`LLP 1239.003` D1–D3, `P12`).
+/// Explicit session-owned compiler state (`LLP 1241.003` D1–D3, `P12`).
 #[derive(Default)]
 pub struct CompileSession {
     contract_overlays: BTreeMap<PathBuf, Arc<str>>,
@@ -160,7 +160,7 @@ impl CompileSession {
     }
 
     /// Compile for web publication inside this session, reusing Layer 1 parse/design/data caches
-    /// (`LLP 1239.003` D2/D3).
+    /// (`LLP 1241.003` D2/D3).
     pub fn compile_path_mapped_with_omissions(
         &mut self,
         path: &Path,
@@ -172,7 +172,7 @@ impl CompileSession {
     }
 
     /// Check `src` at `path` under this session's workspace policy, overlays, and Layer 1 cache
-    /// (`LLP 1238.001`, `LLP 1239.003` D3).
+    /// (`LLP 1238.001`, `LLP 1241.003` D3).
     pub fn check_path_source(&mut self, path: &Path, src: &str) -> CheckReport {
         self.run_with_context(|| crate::check_path_source(path, src))
     }

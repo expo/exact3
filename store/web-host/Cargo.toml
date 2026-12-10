@@ -7,12 +7,15 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
-[dependencies]
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 exact-store-api = { path = "../api" }
 exact-store-files = { path = "../files" }
 exact-store-web = { path = "../web" }
 
 [dev-dependencies]
+exact-store-api = { path = "../api" }
 exact-store-faults = { path = "../faults" }
+exact-store-files = { path = "../files" }
 exact-store-memory = { path = "../memory" }
+exact-store-web = { path = "../web" }
 serde_json = "1"

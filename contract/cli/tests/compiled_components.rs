@@ -756,7 +756,7 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
         .expect_err("CORE must refuse component_defs");
     assert!(err.contains("components"), "{err}");
 
-    // W1 Slice-B seed (`LLP 1239.002` §1 & D1): a plan carrying `component_frames_extension`
+    // W1 Slice-B seed (`LLP 1241.002` §1 & D1): a plan carrying `component_frames_extension`
     // (`FRAMES_FORMAT_DIGEST`) round-trips through `Plan::decode`, is validated for DAG
     // acyclicity and slot/action ownership, and is refused loudly by `runner/`.
     let mut framed = comp_plan.clone();
@@ -782,7 +782,7 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
         runner_err.contains("FRAMES_FORMAT_DIGEST"),
         "expected FRAMES_FORMAT_DIGEST refusal, got: {runner_err}"
     );
-    // Cyclic component_uses wire data must be refused by Plan::validate (`LLP 1239.002` D1/D5).
+    // Cyclic component_uses wire data must be refused by Plan::validate (`LLP 1241.002` D1/D5).
     let mut cyclic = framed_decoded.clone();
     let def0_arm = cyclic.component_defs[0].arm;
     cyclic.component_uses[0].parent = None;

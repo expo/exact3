@@ -91,6 +91,8 @@ pub struct SessionState<E: Engine> {
     carried: BTreeMap<String, Exchange>,
     #[cfg(not(exact_core_no_std))]
     pub(crate) window_io: window::WindowIo,
+    #[cfg(not(exact_core_no_std))]
+    clock_origin: Option<std::time::Instant>,
     output: String,
     settle: fn(&mut SessionLoader<E>),
     turns: TurnRetention,
@@ -154,6 +156,8 @@ impl<E: Engine> SessionState<E> {
             carried: BTreeMap::new(),
             #[cfg(not(exact_core_no_std))]
             window_io: window::WindowIo::default(),
+            #[cfg(not(exact_core_no_std))]
+            clock_origin: None,
             output: String::new(),
             settle: |_| {},
             turns: TurnRetention::Forgetting,
@@ -171,6 +175,8 @@ impl<E: Engine> SessionState<E> {
             carried: BTreeMap::new(),
             #[cfg(not(exact_core_no_std))]
             window_io: window::WindowIo::default(),
+            #[cfg(not(exact_core_no_std))]
+            clock_origin: None,
             output: String::new(),
             settle: |_| {},
             turns: TurnRetention::Forgetting,
@@ -200,6 +206,19 @@ impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn window_io(&mut self) -> &mut window::WindowIo {
         &mut self.window_io
+    }
+
+    /// Advance the session's live `Loaded` monotonic clock lazily (`LLP 1240.001` D3).
+    /// Only linked by transport callers (`carrier.rs` / `captured.rs`), costing `hello` 0 B (`P9`).
+    #[cfg(not(exact_core_no_std))]
+    #[doc(hidden)]
+    pub fn advance_live_clock(&mut self) {
+        let origin = *self
+            .clock_origin
+            .get_or_insert_with(std::time::Instant::now);
+        if let Some(engine) = self.engine.as_mut() {
+            engine.set_now(origin.elapsed().as_millis() as u64);
+        }
     }
 
     /// Borrow the session engine exclusively for one platform turn.

@@ -284,7 +284,7 @@ fn parsing_providers_grows_with_the_section() {
     );
 }
 
-/// Curve B2 (`LLP 1239.000` `1239.000/linear-composed-build`): composed stateful
+/// Curve B2 (`LLP 1241.000` `1241.000/linear-composed-build`): composed stateful
 /// interactive components with computed prop expressions and shared derives at
 /// 160 vs 1,280 uses (8× scale). Previously O(U^2 log U) in `sharing.rs`.
 fn composed_b2(uses: usize) -> String {

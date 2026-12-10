@@ -15,6 +15,14 @@ pub(crate) enum Seed {
     RememberStored,
     LoseOversizedInvalidation,
     StoreOnlyDelivered,
+    NoCoalesce,
+    CoalesceForced,
+    CacheNon2xx,
+    IgnoreAge,
+    IgnoreMustRevalidate,
+    NoVaryStar,
+    UnboundedStore,
+    Stale304Age,
 }
 
 #[derive(Default)]
@@ -28,6 +36,18 @@ pub(super) struct Stub {
 }
 impl Stub {
     pub(super) fn ask(&mut self, method: &str, forced: bool) {
+        self.ask_url(method, "https://notes.example/a", forced);
+    }
+    pub(super) fn ask_url(&mut self, method: &str, url: &str, forced: bool) {
+        self.ask_with_headers(method, url, vec![], forced);
+    }
+    pub(super) fn ask_with_headers(
+        &mut self,
+        method: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        forced: bool,
+    ) {
         self.next += 1;
         self.work.push(Work {
             capability: CapabilityInfo {
@@ -39,11 +59,14 @@ impl Stub {
             },
             target: "notes".into(),
             method: method.into(),
-            url: "https://notes.example/a".into(),
-            headers: vec![],
+            url: url.into(),
+            headers,
             body: vec![],
             forced,
         });
+    }
+    pub(super) fn cancel_ticket(&mut self, ticket: Ticket) {
+        self.cancelled.push(ticket);
     }
 }
 impl Engine for Stub {
@@ -430,7 +453,7 @@ fn parked_answers_reorder_forced_is_distinct_and_drop_fails_all() {
     e.ask("GET", false);
     l.pump(&mut e, &mut f, 0);
     let parked = f.take_started().pop().unwrap().capability;
-    e.ask("GET", false);
+    e.ask_url("GET", "https://notes.example/b", false);
     l.pump(&mut e, &mut f, 0);
     let other = f.take_started().pop().unwrap().capability;
     drop(l);

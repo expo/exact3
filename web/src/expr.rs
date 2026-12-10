@@ -181,7 +181,7 @@ pub(crate) struct Scope {
     authored_data: dataset::Scope,
     pub(crate) guarded_resource: bool,
     /// Active compiled-once component def `(def_id, props_start, props_len, carrier_region)`
-    /// while lowering inside `_c<def_id>(k, $p)` (`LLP 1239.002` D3).
+    /// while lowering inside `_c<def_id>(k, $p)` (`LLP 1241.002` D3).
     pub(crate) component_def: Option<(u32, u32, u32, u32)>,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.

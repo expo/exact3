@@ -1,5 +1,5 @@
 //! Top-level ES component factory emission for Format-6 `component_defs`/`component_uses`
-//! (`LLP 1239.002` D3).
+//! (`LLP 1241.002` D3).
 //!
 //! Each compiled-once `component_defs` entry lowers once to a sibling top-level factory
 //! `function _c<def_id>(k,$p){...}` inside `ViewFunctions`, and each `component_uses` site
@@ -260,7 +260,7 @@ component Badge
         s
     }
 
-    /// W10 scaling law + structural hoisting ratchets (`LLP 1239.002` D3):
+    /// W10 scaling law + structural hoisting ratchets (`LLP 1241.002` D3):
     /// 50 vs. 400 uses of a compiled-once component emits one top-level `_c0(k,$p)` factory,
     /// `<= 96 B/use` JS growth, `0` nested closures >= 4,096 B, and body-span ratio <= 2.25x.
     #[test]

@@ -248,11 +248,13 @@ fn android_piece_ceilings_are_independent() {
         // embedded HUD JNI bridge, transactional PostInbox/handleLock, controller decoding/HapticInbox and each contact's farthest pending move grow
         // android/shell (LLP 1221.000 D4.3, LLP 1225.004 D1/D4, LLP 1226.002 D3, LLP 1183.014 N6).
         // Expanded WGSL marker refusal in hybrid_verify adds +10 to android/tool (LLP 1233.000 D1.6).
-        // Hybrid SDK 37+ platform fallback (+50) and bundled local image asset verification (+40) grow android/tool.
+        // Hybrid SDK 37+ platform fallback (+50), bundled local image asset verification (+40),
+        // and capabilities = true world_table + vector-swarm bundle verification (+26, LLP 1239 D3) grow android/tool.
+        // PostInbox close lifecycle fix + regression test grow android/shell (+22, LLP 1239 D3).
         ("android", 2852, false),
-        ("android/tool", 3385, false),
+        ("android/tool", 3411, false),
         ("android/hello", 85, true),
-        ("android/shell", 4661, false),
+        ("android/shell", 4683, false),
     ] {
         let row = pieces
             .iter()

@@ -13,26 +13,34 @@ const capabilitiesOf=raw=>{
   return bits;
 };
 /* TIMESTAMPS */
-const MAX_TS_PASSES=2048,MAX_TS_QUERIES=MAX_TS_PASSES*2,MAX_TS_POOL=4;
+const MAX_TS_PASSES=2048,MAX_TS_QUERIES=MAX_TS_PASSES*2,MAX_TS_LIVE=8;
 const tsPools=gpuTimestamps?new WeakMap():null;
 function tsPool(device){let pool=tsPools.get(device);if(!pool)tsPools.set(device,pool={free:[],live:new Set()});return pool;}
 function tsAcquire(device,raw){
   const pool=tsPool(device),reused=pool.free.pop();
   if(reused){reused.passes.length=0;return reused;}
-  const querySet=raw.createQuerySet({type:'timestamp',count:MAX_TS_QUERIES});
-  const resolve=raw.createBuffer({size:MAX_TS_QUERIES*8,usage:516});
-  const staging=raw.createBuffer({size:MAX_TS_QUERIES*8,usage:9});
+  if(pool.live.size>=MAX_TS_LIVE)return null;
+  let querySet,resolve,staging;
+  try{
+    querySet=raw.createQuerySet({type:'timestamp',count:MAX_TS_QUERIES});
+    resolve=raw.createBuffer({size:MAX_TS_QUERIES*8,usage:516});
+    staging=raw.createBuffer({size:MAX_TS_QUERIES*8,usage:9});
+  }catch(e){
+    try{querySet?.destroy();}catch{}try{resolve?.destroy();}catch{}try{staging?.destroy();}catch{}
+    throw e;
+  }
   const slot={querySet,resolve,staging,passes:[],dead:false};
   pool.live.add(slot);return slot;
+}
+function tsRetire(device,slot){
+  if(slot.dead)return;
+  slot.dead=true;tsPools.get(device)?.live.delete(slot);
+  try{slot.querySet.destroy();}catch{}try{slot.resolve.destroy();}catch{}try{slot.staging.destroy();}catch{}
 }
 function tsRelease(device,slot){
   if(slot.dead)return;
   const pool=tsPools.get(device);
-  if(!pool||pool.free.length>=MAX_TS_POOL){
-    slot.dead=true;pool?.live.delete(slot);
-    try{slot.querySet.destroy();}catch{}try{slot.resolve.destroy();}catch{}try{slot.staging.destroy();}catch{}
-    return;
-  }
+  if(!pool){tsRetire(device,slot);return;}
   slot.passes.length=0;pool.free.push(slot);
 }
 function tsDrop(device){
@@ -57,9 +65,17 @@ function tsReadback(device,slot,passes,id,live,reply){
     try{
       if(!slot.dead&&live()){
         const ticks=new BigUint64Array(slot.staging.getMappedRange(),0,passes.length*2);
+        let prevEnd=null;
         for(let i=0;i<passes.length;i++){
           const start=ticks[i*2],end=ticks[i*2+1];
-          reply(id,{name:'PassTime',pass:passes[i],nanos:end>=start?end-start:null});
+          // Overlapping passes share GPU execution; charge each from the later of its start and prior pass end.
+          let nanos=null;
+          if(end>=start){
+            const from=prevEnd!==null&&prevEnd>start?prevEnd:start;
+            nanos=end>=from?end-from:0n;
+            if(prevEnd===null||end>prevEnd)prevEnd=end;
+          }
+          reply(id,{name:'PassTime',pass:passes[i],nanos});
         }
       }
     }finally{
@@ -716,20 +732,18 @@ export class RingDevice {
     }
   }
   #execute(frame,id,staged=new Map(),scopes=[],work={}) {
-    const get=(kind,h)=>this.#lookup(kind,h,staged).value;let encoder,passId,tsSlot,tsTimed,tsCount=0;
+    const get=(kind,h)=>this.#lookup(kind,h,staged).value;let encoder,passId,tsSlot,tsTimed,tsFlushed=false,tsCount=0;
     const overlay=frame.direct?new Map():staged;
     const s={frame,index:0,run:true,pass:null,direct:frame.direct,defer:frame.direct?[]:null,ref:(kind,index,g)=>this.#reference(kind,index,g,overlay)};
     const textures=new Map();
     let buffers;if(computeCommands)buffers=new Map();
     const submitted=[null],uploads=[];
     const flush=()=>{if(encoder){
-      let tsDone;
-      if(gpuTimestamps&&tsSlot){const slot=tsSlot;tsSlot=null;const passes=tsEncode(slot,encoder);if(passes)tsDone=[slot,passes];else tsRelease(this,slot);}
       submitted[0]=encoder.finish();this.#raw.queue.submit(submitted);work.submitted=(work.submitted??0)+1;encoder=undefined;
+      if(gpuTimestamps&&tsSlot&&tsSlot.passes.length)tsFlushed=true;
       for(const slot of uploads){slot.used=false;this.#mapUpload(slot);}uploads.length=0;
-      if(gpuTimestamps&&tsDone){const [slot,passes]=tsDone,raw=this.#raw,epoch=this.#epoch;this.#track(tsReadback(this,slot,passes,id,()=>raw===this.#raw&&!this.#dead&&!this.#closed&&epoch===this.#epoch,(sub,body)=>this.#reply(sub,body)),work);}
     }};
-    const abandon=()=>{if(s.pass&&typeof s.pass.end==='function')try{s.pass.end();}catch{}s.pass=null;encoder=undefined;for(const slot of uploads){slot.used=false;this.#mapUpload(slot);}uploads.length=0;if(computeCommands){if(s.cpass&&typeof s.cpass.end==='function')try{s.cpass.end();}catch{}s.cpass=null;}if(gpuTimestamps&&tsSlot){tsRelease(this,tsSlot);tsSlot=null;}};
+    const abandon=()=>{if(s.pass&&typeof s.pass.end==='function')try{s.pass.end();}catch{}s.pass=null;encoder=undefined;for(const slot of uploads){slot.used=false;this.#mapUpload(slot);}uploads.length=0;if(computeCommands){if(s.cpass&&typeof s.cpass.end==='function')try{s.cpass.end();}catch{}s.cpass=null;}if(gpuTimestamps){if(tsSlot){const slot=tsSlot;tsSlot=undefined;if(tsFlushed){const done=this.#raw.queue.onSubmittedWorkDone?.();if(done?.then)done.then(()=>tsRelease(this,slot),()=>tsRetire(this,slot));else tsRetire(this,slot);}else tsRelease(this,slot);}tsFlushed=false;}};
     const commandEncoder=()=>encoder??=this.#raw.createCommandEncoder();
     const command=c=>{
       if(createKind(c))return;
@@ -758,9 +772,11 @@ export class RingDevice {
           if(gpuTimestamps){
             tsTimed=false;
             if((this.#caps&256)&&tsCount<MAX_TS_PASSES){
-              const slot=tsSlot??=tsAcquire(this,this.#raw);
-              const idx=slot.passes.length;slot.passes.push(passId);tsCount++;tsTimed=true;
-              desc.timestampWrites={querySet:slot.querySet,beginningOfPassWriteIndex:idx*2,endOfPassWriteIndex:idx*2+1};
+              const slot=tsSlot===undefined?tsSlot=tsAcquire(this,this.#raw):tsSlot;
+              if(slot){
+                const idx=slot.passes.length;slot.passes.push(passId);tsCount++;tsTimed=true;
+                desc.timestampWrites={querySet:slot.querySet,beginningOfPassWriteIndex:idx*2,endOfPassWriteIndex:idx*2+1};
+              }else if(desc.timestampWrites)desc.timestampWrites=undefined;
             }else if(desc.timestampWrites)desc.timestampWrites=undefined;
           }
           s.pass=commandEncoder().beginRenderPass(desc);
@@ -786,8 +802,8 @@ export class RingDevice {
           case 'BeginComputePass':{
             const desc={};
             if(gpuTimestamps&&(this.#caps&256)){
-              if(tsCount<MAX_TS_PASSES){
-                const slot=tsSlot??=tsAcquire(this,this.#raw);
+              const slot=tsCount<MAX_TS_PASSES?(tsSlot===undefined?tsSlot=tsAcquire(this,this.#raw):tsSlot):null;
+              if(slot){
                 const idx=slot.passes.length;slot.passes.push(c.desc.pass);tsCount++;
                 desc.timestampWrites={querySet:slot.querySet,beginningOfPassWriteIndex:idx*2,endOfPassWriteIndex:idx*2+1};
               }else this.#reply(id,{name:'PassTime',pass:c.desc.pass,nanos:null});
@@ -829,12 +845,25 @@ export class RingDevice {
       if(s.pass)fail('unterminated render pass');
       if(computeCommands&&s.cpass)fail('unterminated compute pass');
       return (bytes=frame.bytes,next=id,nextWork=work)=>{
-        frame.bytes=bytes;id=next;work=nextWork;if(gpuTimestamps)tsCount=0;
-        try{for(const action of s.defer)action();flush();}catch(e){abandon();throw e;}
+        frame.bytes=bytes;id=next;work=nextWork;if(gpuTimestamps){tsCount=0;tsSlot=undefined;tsFlushed=false;}
+        try{
+          for(const action of s.defer)action();
+          if(gpuTimestamps&&tsSlot){
+            const slot=tsSlot,passes=slot.passes.length?tsEncode(slot,commandEncoder()):null;
+            flush();tsSlot=undefined;tsFlushed=false;
+            if(passes){const raw=this.#raw,epoch=this.#epoch;this.#track(tsReadback(this,slot,passes,id,()=>raw===this.#raw&&!this.#dead&&!this.#closed&&epoch===this.#epoch,(sub,body)=>this.#reply(sub,body)),work);}
+            else tsRelease(this,slot);
+          }else{if(gpuTimestamps){tsSlot=undefined;tsFlushed=false;}flush();}
+        }catch(e){abandon();throw e;}
       };
     }
     for(;s.index<frame.offsets.length;s.index++){r.at=frame.offsets[s.index];this.#visit(r,s);}
-    flush();}catch(e){abandon();throw e;}
+    if(gpuTimestamps&&tsSlot){
+      const slot=tsSlot,passes=slot.passes.length?tsEncode(slot,commandEncoder()):null;
+      flush();tsSlot=undefined;tsFlushed=false;
+      if(passes){const raw=this.#raw,epoch=this.#epoch;this.#track(tsReadback(this,slot,passes,id,()=>raw===this.#raw&&!this.#dead&&!this.#closed&&epoch===this.#epoch,(sub,body)=>this.#reply(sub,body)),work);}
+      else tsRelease(this,slot);
+    }else{if(gpuTimestamps){tsSlot=undefined;tsFlushed=false;}flush();}}catch(e){abandon();throw e;}
   }
 
   #readback(c,id,staged) {

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// (`svg_depth`, `row_depth`, `in_dl_group`, a paragraph or a `select` parent).
 /// Note: `button` and `list` are checked per-element below (bare `button` with
 /// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
-/// pure-display bodies; `LLP 1239.002` D4).
+/// pure-display bodies; `LLP 1241.002` D4).
 const BAD_TAGS: &[&str] = &[
     "canvas", "dialog", "dl", "g", "ol", "option", "p", "select", "svg", "table", "text", "time",
     "tr", "ul",
@@ -24,7 +24,7 @@ const BAD_TAGS: &[&str] = &[
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
 /// a paragraph, `select`, table or SVG parent, which [`PLAIN`] and [`BAD_TAGS`] exclude.
 /// Self-contained `<svg>` subtrees manage `svg_depth` internally and are admitted when
-/// rooted at `svg` (`LLP 1239.002` D4).
+/// rooted at `svg` (`LLP 1241.002` D4).
 const BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "svg", "g", "path", "circle",
     "rect", "line", "polyline", "polygon",
@@ -58,7 +58,7 @@ const PLACED_ATTRS: &[&str] = &[
 const DERIVE_DEPTH: usize = 64 - crate::sharing::MAX_SHARED_DEPTH - 1;
 
 /// Context key distinguishing compiled-once lowering variants of one component
-/// (`LLP 1239.002` D4).
+/// (`LLP 1241.002` D4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub(crate) struct ContextKey {
     pub(crate) popover_child: bool,
@@ -569,7 +569,7 @@ fn attr_is_literal(
 
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
 /// nearest element is a [`PLAIN`] container with no tainting ancestor, else `None`.
-/// - `role="tabpanel"` does not taint pure-display bodies (`LLP 1239.002` D4).
+/// - `role="tabpanel"` does not taint pure-display bodies (`LLP 1241.002` D4).
 /// - Bare buttons (`appearance="none"`) and non-cell lists (`listStyle="none"`) do not
 ///   taint pure-display bodies.
 /// - `a11y-merge=true` propagates `a11y_merged: true` into `ContextKey` (which uses a
@@ -768,7 +768,7 @@ pub(crate) fn prepare_with_expanded(
             }
         }
     }
-    // Selective per-use-site retention (`LLP 1239.002` D4):
+    // Selective per-use-site retention (`LLP 1241.002` D4):
     // First pass retains all candidate uses to classify every site's `ContextKey`.
     // Sites whose `(name, ContextKey)` group has >= 2 uses (and <= 2 variants per component)
     // remain compiled once; singleton or tainted uses are selectively inlined in the second pass.

@@ -3,7 +3,7 @@
 Run these commands from the repository root on the serving Mac. Set `PAGES` to the directory of built delivery pages. Use a dedicated reading origin and an unused port (default 8765). Connect one authorized Android phone by USB, or select an attached phone with `ANDROID_SERIAL`.
 
 ```sh
-export PATH="$HOME/.bun-1.4.2/bin:$PATH"
+export PATH="$HOME/.bun-1.4.5/bin:$PATH"
 bun game/trials/phone/android.mjs --page "$PAGES/drift" --out android.jsonl
 bun game/trials/phone/report.mjs android.jsonl
 ```

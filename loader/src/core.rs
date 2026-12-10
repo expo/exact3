@@ -1,4 +1,5 @@
 use super::*;
+use crate::cache::{self, Cache, CanonicalKey, Lookup, Stored, DEFAULT_CACHE_BYTES};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -9,6 +10,10 @@ use alloc::{
     rc::Rc,
 };
 use rust_core::cell::RefCell;
+
+/// High-bit prefix for loader-originated synthetic tickets (background `stale-while-revalidate`),
+/// disjoint from engine-minted tickets (`LLP 1240.001` D1).
+pub(crate) const SYNTHETIC_TICKET_BIT: u64 = 1u64 << 63;
 
 #[derive(Debug)]
 struct Life {
@@ -38,42 +43,59 @@ impl Exchange {
         self.life.borrow().verdict == Verdict::Queued
     }
 }
-type Key = (String, Vec<(String, String)>);
-struct Stored {
-    reply: Reply,
-    at: Time,
-    age: Time,
-}
-struct Flight<C> {
+
+struct Waiter<C> {
     exchange: Exchange,
     capability: C,
+}
+
+struct WireGroup<C> {
+    wire_id: u64,
+    wire_exchange: Exchange,
+    key: CanonicalKey,
     request: Request,
+    revalidating: Option<Stored>,
+    waiters: Vec<Waiter<C>>,
+    background_swr: bool,
     answer: Option<(Reply, Time)>,
     remembered: bool,
     invalidates: bool,
+    from_cache: bool,
 }
+
 pub(crate) struct State<C> {
     origin: Rc<()>,
     next: u64,
+    next_swr: u64,
     bound: usize,
+    cache_cap: usize,
     closed: bool,
-    flights: BTreeMap<u64, Flight<C>>,
-    store: BTreeMap<Key, Stored>,
+    groups: BTreeMap<u64, WireGroup<C>>,
+    wire_index: Option<Box<BTreeMap<CanonicalKey, u64>>>,
+    cache: Option<Box<Cache>>,
     ready: VecDeque<u64>,
     #[cfg(test)]
     pub(crate) seed: Option<Seed>,
     #[cfg(test)]
-    late: BTreeMap<u64, Flight<C>>,
+    late: BTreeMap<u64, WireGroup<C>>,
 }
+
 impl<C> State<C> {
     pub fn new(bound: usize) -> Self {
+        Self::with_cache_ceiling(bound, DEFAULT_CACHE_BYTES)
+    }
+
+    pub fn with_cache_ceiling(bound: usize, cache_cap: usize) -> Self {
         Self {
             origin: Rc::new(()),
             next: 0,
+            next_swr: 0,
             bound,
+            cache_cap,
             closed: false,
-            flights: BTreeMap::new(),
-            store: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            wire_index: None,
+            cache: None,
             ready: VecDeque::new(),
             #[cfg(test)]
             seed: None,
@@ -81,25 +103,79 @@ impl<C> State<C> {
             late: BTreeMap::new(),
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn cache_stats(&self) -> (usize, usize) {
+        self.cache
+            .as_ref()
+            .map_or((0, 0), |c| (c.len(), c.used_bytes()))
+    }
+
+    fn cache_mut(&mut self) -> &mut Cache {
+        let cap = self.cache_cap;
+        self.cache.get_or_insert_with(|| Box::new(Cache::new(cap)))
+    }
+
+    fn remove_index_if_owner(&mut self, key: &CanonicalKey, wire_id: u64) {
+        if let Some(index) = self.wire_index.as_mut() {
+            if index.get(key) == Some(&wire_id) {
+                index.remove(key);
+            }
+        }
+    }
+
+    fn new_exchange(&mut self, info: CapabilityInfo) -> (u64, Exchange) {
+        self.next += 1;
+        let id = self.next;
+        let x = Exchange {
+            id,
+            info,
+            origin: self.origin.clone(),
+            life: Rc::new(RefCell::new(Life {
+                verdict: Verdict::Queued,
+                failure: None,
+            })),
+        };
+        (id, x)
+    }
+
     pub fn complete(&mut self, x: &Exchange, mut reply: Reply, now: Time) -> Verdict {
         if !Rc::ptr_eq(&self.origin, &x.origin) {
             return Verdict::WrongSession;
         }
         #[cfg(test)]
         if self.seed == Some(Seed::LateReply) {
-            if let Some(flight) = self.late.remove(&x.id) {
-                self.flights.insert(x.id, flight);
+            if let Some(group) = self.late.remove(&x.id) {
+                self.groups.insert(x.id, group);
             }
         }
-        let Some(flight) = self.flights.get_mut(&x.id) else {
+        let Some(group) = self.groups.get_mut(&x.id) else {
             return x.life.borrow().verdict;
         };
-        if flight.answer.is_some() {
+        if group.answer.is_some() {
             return Verdict::Consumed;
         }
-        flight.invalidates = matches!(&reply, Reply::Response { status, .. } if (200..400).contains(status))
+        let key_to_unindex = group.key.clone();
+        let wire_id = group.wire_id;
+
+        if let Reply::Response {
+            status: 304,
+            headers,
+            ..
+        } = &reply
+        {
+            if let Some(stored) = &group.revalidating {
+                #[cfg(test)]
+                let keep_stale_age = self.seed == Some(Seed::Stale304Age);
+                #[cfg(not(test))]
+                let keep_stale_age = false;
+                reply = cache::merge_304(stored, headers, keep_stale_age);
+            }
+        }
+
+        group.invalidates = matches!(&reply, Reply::Response { status, .. } if (200..400).contains(status))
             && !matches!(
-                flight.request.method.as_str(),
+                group.request.method.as_str(),
                 "GET" | "HEAD" | "OPTIONS" | "TRACE"
             );
         if let Reply::Response { body, .. } = &reply {
@@ -109,7 +185,7 @@ impl<C> State<C> {
             if exceeds {
                 #[cfg(test)]
                 if self.seed == Some(Seed::LoseOversizedInvalidation) {
-                    flight.invalidates = false;
+                    group.invalidates = false;
                 }
                 reply = Reply::Failed {
                     kind: exact_engine_api::FailureKind::Refused,
@@ -121,35 +197,55 @@ impl<C> State<C> {
                 };
             }
         }
-        flight.answer = Some((reply, now));
+        group.answer = Some((reply, now));
+        self.remove_index_if_owner(&key_to_unindex, wire_id);
         self.ready.push_back(x.id);
         Verdict::Queued
     }
+
     pub fn close(&mut self) {
         self.closed = true;
-        for (_, flight) in rust_core::mem::take(&mut self.flights) {
-            let mut life = flight.exchange.life.borrow_mut();
-            life.verdict = Verdict::Ended;
-            life.failure = Some(Reply::Failed {
-                kind: exact_engine_api::FailureKind::Refused,
-                message: "loader closed: start a new loader before issuing work".into(),
-            });
+        for (_, group) in rust_core::mem::take(&mut self.groups) {
+            let end = |ex: &Exchange| {
+                let mut life = ex.life.borrow_mut();
+                life.verdict = Verdict::Ended;
+                life.failure = Some(Reply::Failed {
+                    kind: exact_engine_api::FailureKind::Refused,
+                    message: "loader closed: start a new loader before issuing work".into(),
+                });
+            };
+            end(&group.wire_exchange);
+            for w in &group.waiters {
+                end(&w.exchange);
+            }
         }
-        self.store.clear();
+        if let Some(index) = self.wire_index.as_mut() {
+            index.clear();
+        }
+        if let Some(cache) = self.cache.as_mut() {
+            cache.clear();
+        }
         self.ready.clear();
     }
-    fn remember(&mut self, flight: &Flight<C>) {
-        let stored = flight.remembered;
+
+    fn remember(&mut self, group: &WireGroup<C>) {
+        let stored = group.remembered;
         #[cfg(test)]
         let stored = stored && self.seed != Some(Seed::RememberStored);
         if stored {
             return;
         }
-        let request = &flight.request;
-        if flight.invalidates {
-            self.store.retain(|(url, _), _| url != &request.url);
+        let request = &group.request;
+        if group.invalidates {
+            let resp_headers = match &group.answer {
+                Some((Reply::Response { headers, .. }, _)) => headers.as_slice(),
+                _ => &[],
+            };
+            if let Some(cache) = self.cache.as_mut() {
+                cache.invalidate_related(&request.url, resp_headers);
+            }
         }
-        let Some((reply @ Reply::Response { headers, .. }, at)) = &flight.answer else {
+        let Some((reply @ Reply::Response { .. }, at)) = &group.answer else {
             return;
         };
         let get = request.method == "GET";
@@ -158,20 +254,27 @@ impl<C> State<C> {
         if !get {
             return;
         }
-        let key = (request.url.clone(), request.headers.clone());
-        self.store.remove(&key);
-        if let Some(age) = max_age(headers) {
-            self.store.insert(
-                key,
-                Stored {
-                    reply: reply.clone(),
-                    at: *at,
-                    age,
-                },
-            );
-        }
+        #[cfg(test)]
+        let (allow_non_2xx, ignore_age, allow_vary_star, unbounded) = (
+            self.seed == Some(Seed::CacheNon2xx),
+            self.seed == Some(Seed::IgnoreAge),
+            self.seed == Some(Seed::NoVaryStar),
+            self.seed == Some(Seed::UnboundedStore),
+        );
+        #[cfg(not(test))]
+        let (allow_non_2xx, ignore_age, allow_vary_star, unbounded) = (false, false, false, false);
+        self.cache_mut().store(
+            group.key.clone(),
+            reply,
+            *at,
+            allow_non_2xx,
+            ignore_age,
+            allow_vary_star,
+            unbounded,
+        );
     }
 }
+
 impl<C: Clone + rust_core::fmt::Debug> State<C> {
     pub fn pump<E: Engine<Capability = C>, T: Transport>(
         &mut self,
@@ -197,29 +300,48 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
         }
         let mut held = Vec::new();
         if *already_reported != 0 && engine.completions_held() {
-            held.extend(self.ready.drain(..*already_reported));
+            let take = (*already_reported).min(self.ready.len());
+            held.extend(self.ready.drain(..take));
         }
         loop {
             let cancelled = engine.take_cancelled();
             for ticket in &cancelled {
-                let ids: Vec<_> = self
-                    .flights
+                let matched_groups: Vec<u64> = self
+                    .groups
                     .iter()
-                    .filter(|(_, f)| f.exchange.info.ticket == *ticket)
+                    .filter(|(_, g)| g.waiters.iter().any(|w| w.exchange.info.ticket == *ticket))
                     .map(|(id, _)| *id)
                     .collect();
-                for id in ids {
-                    let f = self.flights.remove(&id).unwrap();
-                    self.remember(&f);
-                    f.exchange.life.borrow_mut().verdict = Verdict::Cancelled;
-                    #[cfg(test)]
-                    if self.seed == Some(Seed::NoAbort) {
-                        continue;
-                    }
-                    transport.abort(&f.exchange);
-                    #[cfg(test)]
-                    if self.seed == Some(Seed::LateReply) {
-                        self.late.insert(id, f);
+                for wire_id in matched_groups {
+                    let abort_wire = {
+                        let g = self.groups.get_mut(&wire_id).unwrap();
+                        let mut i = 0;
+                        while i < g.waiters.len() {
+                            if g.waiters[i].exchange.info.ticket == *ticket {
+                                let w = g.waiters.remove(i);
+                                w.exchange.life.borrow_mut().verdict = Verdict::Cancelled;
+                            } else {
+                                i += 1;
+                            }
+                        }
+                        g.waiters.is_empty() && !g.background_swr
+                    };
+                    if abort_wire {
+                        let g = self.groups.remove(&wire_id).unwrap();
+                        self.remove_index_if_owner(&g.key, wire_id);
+                        self.remember(&g);
+                        g.wire_exchange.life.borrow_mut().verdict = Verdict::Cancelled;
+                        #[cfg(test)]
+                        if self.seed == Some(Seed::NoAbort) {
+                            continue;
+                        }
+                        if !g.from_cache {
+                            transport.abort(&g.wire_exchange);
+                        }
+                        #[cfg(test)]
+                        if self.seed == Some(Seed::LateReply) {
+                            self.late.insert(wire_id, g);
+                        }
                     }
                 }
             }
@@ -227,21 +349,20 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
             if let Some(id) = self.ready.pop_front() {
                 #[cfg(test)]
                 if self.seed == Some(Seed::LoseReleasedCancellation)
-                    && !self.flights.contains_key(&id)
+                    && !self.groups.contains_key(&id)
                 {
                     continue;
                 }
                 if engine.completions_held() {
-                    // Every answer that has arrived reaches storage before work reads it.
                     let mut next = Some(id);
                     while let Some(id) = next {
-                        if let Some(f) = self.flights.get(&id) {
-                            let exchange = f.exchange.clone();
-                            if !f.remembered {
-                                let mut flight = self.flights.remove(&id).unwrap();
-                                self.remember(&flight);
-                                flight.remembered = true;
-                                self.flights.insert(id, flight);
+                        if let Some(g) = self.groups.get(&id) {
+                            let exchange = g.wire_exchange.clone();
+                            if !g.remembered {
+                                let mut group = self.groups.remove(&id).unwrap();
+                                self.remember(&group);
+                                group.remembered = true;
+                                self.groups.insert(id, group);
                             }
                             held.push(id);
                             verdicts.push((exchange, Verdict::Suspended));
@@ -249,29 +370,60 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                         next = self.ready.pop_front();
                     }
                     progressed = !cancelled.is_empty();
-                } else if let Some(f) = self.flights.remove(&id) {
+                } else if let Some(g) = self.groups.remove(&id) {
+                    self.remove_index_if_owner(&g.key, id);
                     #[cfg(test)]
                     if self.seed == Some(Seed::StoreOnlyDelivered) {
-                        let verdict =
-                            engine.deliver(&f.capability, f.answer.as_ref().unwrap().0.clone());
-                        if verdict.delivered() {
-                            self.remember(&f);
+                        let reply = g.answer.as_ref().unwrap().0.clone();
+                        let mut primary = Verdict::Accepted;
+                        let mut any_delivered = false;
+                        for (idx, w) in g.waiters.iter().enumerate() {
+                            let v = engine.deliver(&w.capability, reply.clone());
+                            if v.delivered() {
+                                any_delivered = true;
+                            }
+                            w.exchange.life.borrow_mut().verdict = Verdict::Consumed;
+                            if idx == 0 || v == Verdict::Accepted {
+                                primary = v;
+                            }
                         }
-                        f.exchange.life.borrow_mut().verdict = Verdict::Consumed;
-                        verdicts.push((f.exchange, verdict));
+                        if any_delivered {
+                            self.remember(&g);
+                        }
+                        g.wire_exchange.life.borrow_mut().verdict = Verdict::Consumed;
+                        verdicts.push((g.wire_exchange, primary));
                         continue;
                     }
-                    self.remember(&f);
-                    let (reply, _) = f.answer.unwrap();
-                    f.exchange.life.borrow_mut().verdict = Verdict::Consumed;
-                    let verdict = engine.deliver(&f.capability, reply);
-                    // Unannounced suspension is a receiver defect and ends the exchange.
-                    debug_assert_ne!(
-                        verdict,
-                        Verdict::Suspended,
-                        "receiver failed to announce suspension"
-                    );
-                    verdicts.push((f.exchange, verdict));
+                    self.remember(&g);
+                    let (reply, _) = g.answer.unwrap();
+                    g.wire_exchange.life.borrow_mut().verdict = Verdict::Consumed;
+                    if g.waiters.is_empty() {
+                        verdicts.push((g.wire_exchange, Verdict::Accepted));
+                    } else {
+                        let mut primary = None;
+                        let last_idx = g.waiters.len() - 1;
+                        let mut reply = Some(reply);
+                        for (idx, w) in g.waiters.into_iter().enumerate() {
+                            w.exchange.life.borrow_mut().verdict = Verdict::Consumed;
+                            let payload = if idx == last_idx {
+                                reply.take().unwrap()
+                            } else {
+                                reply.as_ref().unwrap().clone()
+                            };
+                            let v = engine.deliver(&w.capability, payload);
+                            debug_assert_ne!(
+                                v,
+                                Verdict::Suspended,
+                                "receiver failed to announce suspension"
+                            );
+                            if primary.is_none()
+                                || (primary != Some(Verdict::Accepted) && v == Verdict::Accepted)
+                            {
+                                primary = Some(v);
+                            }
+                        }
+                        verdicts.push((g.wire_exchange, primary.unwrap_or(Verdict::Accepted)));
+                    }
                 }
             }
             let work = engine.take_work();
@@ -283,16 +435,6 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                 if cancelled.contains(&info.ticket) {
                     continue;
                 }
-                self.next += 1;
-                let x = Exchange {
-                    id: self.next,
-                    info,
-                    origin: self.origin.clone(),
-                    life: Rc::new(RefCell::new(Life {
-                        verdict: Verdict::Queued,
-                        failure: None,
-                    })),
-                };
                 let request = Work {
                     capability: (),
                     target: w.target,
@@ -302,39 +444,182 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                     body: w.body,
                     forced: w.forced,
                 };
-                let key = (request.url.clone(), request.headers.clone());
-                let stored = self.store.get(&key).filter(|s| {
-                    let fresh = now >= s.at && now - s.at < s.age;
-                    #[cfg(test)]
-                    let fresh = fresh || self.seed == Some(Seed::ServeStale);
-                    fresh
-                });
+                let key = CanonicalKey::new(&request.url, &request.headers);
                 let forced = request.forced;
                 #[cfg(test)]
                 let forced = forced && self.seed != Some(Seed::IgnoreForced);
-                let answer = if request.method == "GET" && !forced {
-                    stored.map(|s| (s.reply.clone(), s.at))
-                } else {
-                    None
-                };
-                let start = answer.is_none();
-                if !start {
-                    self.ready.push_back(x.id);
+
+                let is_shareable_get = request.method == "GET" && request.body.is_empty();
+                #[cfg(test)]
+                let coalescing_enabled = self.seed != Some(Seed::NoCoalesce);
+                #[cfg(not(test))]
+                let coalescing_enabled = true;
+                #[cfg(test)]
+                let force_joins_seed = self.seed == Some(Seed::CoalesceForced);
+                #[cfg(not(test))]
+                let force_joins_seed = false;
+
+                // 1. Check in-memory RFC 9111 cache for non-forced GETs.
+                let mut revalidating = None;
+                if is_shareable_get && !forced {
+                    #[cfg(test)]
+                    let (serve_stale, ignore_mr) = (
+                        self.seed == Some(Seed::ServeStale),
+                        self.seed == Some(Seed::IgnoreMustRevalidate),
+                    );
+                    #[cfg(not(test))]
+                    let (serve_stale, ignore_mr) = (false, false);
+
+                    let lookup = self.cache.as_mut().map_or(Lookup::Miss, |c| {
+                        c.lookup(&key, now, serve_stale, ignore_mr)
+                    });
+                    match lookup {
+                        Lookup::Fresh(reply, at) => {
+                            let (id, x) = self.new_exchange(info);
+                            self.ready.push_back(id);
+                            self.groups.insert(
+                                id,
+                                WireGroup {
+                                    wire_id: id,
+                                    wire_exchange: x.clone(),
+                                    key,
+                                    request,
+                                    revalidating: None,
+                                    waiters: vec![Waiter {
+                                        exchange: x,
+                                        capability: w.capability,
+                                    }],
+                                    background_swr: false,
+                                    answer: Some((reply, at)),
+                                    remembered: true,
+                                    invalidates: false,
+                                    from_cache: true,
+                                },
+                            );
+                            continue;
+                        }
+                        Lookup::StaleWhileRevalidate { reply, at, stored } => {
+                            // Satisfy the caller immediately from cache...
+                            let (id, x) = self.new_exchange(info.clone());
+                            self.ready.push_back(id);
+                            self.groups.insert(
+                                id,
+                                WireGroup {
+                                    wire_id: id,
+                                    wire_exchange: x.clone(),
+                                    key: key.clone(),
+                                    request: request.clone(),
+                                    revalidating: None,
+                                    waiters: vec![Waiter {
+                                        exchange: x,
+                                        capability: w.capability,
+                                    }],
+                                    background_swr: false,
+                                    answer: Some((reply, at)),
+                                    remembered: true,
+                                    invalidates: false,
+                                    from_cache: true,
+                                },
+                            );
+                            // ...and spawn at most one coalesced background conditional revalidation.
+                            let already_in_flight = self
+                                .wire_index
+                                .as_ref()
+                                .and_then(|idx| idx.get(&key).copied())
+                                .is_some_and(|wid| {
+                                    self.groups.get(&wid).is_some_and(|g| g.answer.is_none())
+                                });
+                            if !already_in_flight {
+                                self.next_swr += 1;
+                                let mut bg_info = info;
+                                bg_info.ticket = SYNTHETIC_TICKET_BIT | self.next_swr;
+                                let (bg_id, bg_x) = self.new_exchange(bg_info);
+                                let mut bg_req = request;
+                                cache::attach_validators(&mut bg_req.headers, &stored);
+                                self.wire_index
+                                    .get_or_insert_with(|| Box::new(BTreeMap::new()))
+                                    .insert(key.clone(), bg_id);
+                                self.groups.insert(
+                                    bg_id,
+                                    WireGroup {
+                                        wire_id: bg_id,
+                                        wire_exchange: bg_x.clone(),
+                                        key,
+                                        request: bg_req.clone(),
+                                        revalidating: Some(stored),
+                                        waiters: Vec::new(),
+                                        background_swr: true,
+                                        answer: None,
+                                        remembered: false,
+                                        invalidates: false,
+                                        from_cache: false,
+                                    },
+                                );
+                                transport.start(bg_x, &bg_req);
+                            }
+                            continue;
+                        }
+                        Lookup::Revalidate(stored) => {
+                            revalidating = Some(stored);
+                        }
+                        Lookup::Miss => {}
+                    }
                 }
-                self.flights.insert(
-                    x.id,
-                    Flight {
-                        exchange: x.clone(),
-                        capability: w.capability,
-                        request: request.clone(),
-                        answer,
-                        remembered: !start,
+
+                // 2. Coalesce eligible GETs onto the newest active WireGroup for `CanonicalKey`.
+                if is_shareable_get && coalescing_enabled && (!forced || force_joins_seed) {
+                    if let Some(wire_id) = self
+                        .wire_index
+                        .as_ref()
+                        .and_then(|idx| idx.get(&key).copied())
+                    {
+                        let can_join = self
+                            .groups
+                            .get(&wire_id)
+                            .is_some_and(|g| g.answer.is_none());
+                        if can_join {
+                            let (_, waiter_x) = self.new_exchange(info);
+                            let group = self.groups.get_mut(&wire_id).unwrap();
+                            group.waiters.push(Waiter {
+                                exchange: waiter_x,
+                                capability: w.capability,
+                            });
+                            continue;
+                        }
+                    }
+                }
+
+                // 3. Start a new wire exchange.
+                let (id, x) = self.new_exchange(info);
+                let mut outbound = request.clone();
+                if let Some(stored) = &revalidating {
+                    cache::attach_validators(&mut outbound.headers, stored);
+                }
+                if is_shareable_get && coalescing_enabled {
+                    self.wire_index
+                        .get_or_insert_with(|| Box::new(BTreeMap::new()))
+                        .insert(key.clone(), id);
+                }
+                self.groups.insert(
+                    id,
+                    WireGroup {
+                        wire_id: id,
+                        wire_exchange: x.clone(),
+                        key,
+                        request,
+                        revalidating,
+                        waiters: vec![Waiter {
+                            exchange: x.clone(),
+                            capability: w.capability,
+                        }],
+                        background_swr: false,
+                        answer: None,
+                        remembered: false,
                         invalidates: false,
+                        from_cache: false,
                     },
                 );
-                if start {
-                    transport.start(x, &request);
-                }
+                transport.start(x, &outbound);
             }
         }
         if !held.is_empty() {
@@ -343,35 +628,4 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
         }
         verdicts
     }
-}
-fn max_age(headers: &[(String, String)]) -> Option<Time> {
-    let mut age = None;
-    for (_, value) in headers
-        .iter()
-        .filter(|(k, _)| k.eq_ignore_ascii_case("cache-control"))
-    {
-        for directive in value.split(',').map(str::trim) {
-            if directive.eq_ignore_ascii_case("no-store")
-                || directive.eq_ignore_ascii_case("no-cache")
-            {
-                return None;
-            }
-            if let Some((name, value)) = directive.split_once('=') {
-                if name.trim().eq_ignore_ascii_case("max-age") {
-                    if age.is_some() {
-                        return None;
-                    }
-                    age = Some(
-                        value
-                            .trim()
-                            .trim_matches('"')
-                            .parse::<u64>()
-                            .ok()?
-                            .saturating_mul(1000),
-                    );
-                }
-            }
-        }
-    }
-    age
 }

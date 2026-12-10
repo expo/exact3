@@ -1,4 +1,4 @@
-//! Read-only single-pass file reference summary for module scoping (`LLP 1239.000` D2.3).
+//! Read-only single-pass file reference summary for module scoping (`LLP 1241.000` D2.3).
 //!
 //! Collects local bindings (outside and inside `members`), call names, and data/module
 //! sources directly from `&File` without cloning the AST.

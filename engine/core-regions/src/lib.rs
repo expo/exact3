@@ -157,7 +157,7 @@ impl Scope for Item<'_> {
         }
     }
 }
-/// Lexical frame of one mounted `component_uses` occurrence (`LLP 1239.002` D2):
+/// Lexical frame of one mounted `component_uses` occurrence (`LLP 1241.002` D2):
 /// anchors `cut(Some(carrier_region))` to depth 0 and resolves `def.props` placeholders
 /// by evaluating the caller's compiled argument expressions in `outer` (the caller's
 /// lexical scope, with per-turn memoization so repeated prop reads evaluate once).

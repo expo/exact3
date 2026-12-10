@@ -326,7 +326,33 @@ fn source_shader_refusal_keeps_priority_over_other_native_errors() {
     let mut frame = Frame {
         bytes: WGSL.as_bytes().to_vec(),
         commands: vec![
-            Command::DrawIndexedIndirect(Handle::new(0, 1), 0),
+            Command::CreateRenderPipeline(
+                Handle::new(0, 1),
+                PipelineDesc {
+                    layout: Handle::new(0, 1),
+                    shader: Handle::new(0, 1),
+                    vertex_entry: ByteRange {
+                        offset: 0,
+                        length: 0,
+                    },
+                    fragment_entry: None,
+                    vertices: vec![],
+                    targets: vec![
+                        ColorTarget {
+                            format: Format::Rgba8Unorm,
+                            blend: None,
+                            write_mask: 15,
+                        };
+                        9
+                    ],
+                    depth: None,
+                    topology: Topology::TriangleList,
+                    strip_index: None,
+                    samples: SampleCount::One,
+                    cull: Cull::None,
+                    front: FrontFace::Ccw,
+                },
+            ),
             Command::CreateShaderModule(
                 Handle::new(0, 1),
                 ByteRange {
@@ -337,7 +363,10 @@ fn source_shader_refusal_keeps_priority_over_other_native_errors() {
             ),
         ],
     };
-    for (command_index, reason) in [(1, "WGSL shader refused"), (0, "indexed indirect draw")] {
+    for (command_index, reason) in [
+        (1, "WGSL shader refused"),
+        (0, "Metal pipeline target limit exceeded"),
+    ] {
         device.submit(SubmissionId(1), &frame);
         assert!(
             matches!(device.poll().as_slice(), [Reply { body: ReplyBody::Refused(r), .. }]

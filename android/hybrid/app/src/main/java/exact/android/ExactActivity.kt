@@ -20,9 +20,8 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import exact.android.images.ImageDemandSpec
+import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
@@ -30,6 +29,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -37,11 +37,18 @@ import kotlin.math.roundToInt
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
 class ExactActivity : Activity() {
+    private data class PreloadKey(
+        val method: String,
+        val url: String,
+        val headers: List<String>,
+        val bodyHash: Int,
+    )
+
     private val owner = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ExactOwner").apply { priority = Thread.NORM_PRIORITY + 1 }
     }
-    private val httpPool = Executors.newFixedThreadPool(4)
-    private val preloads = ConcurrentHashMap<String, CompletableFuture<HttpAnswer>>()
+    private lateinit var httpTransport: HttpTransport
+    private val preloads = ConcurrentHashMap<PreloadKey, CompletableFuture<HttpReply>>()
     private val pendingHttp = AtomicInteger(0)
     private val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
@@ -81,8 +88,6 @@ class ExactActivity : Activity() {
     private var suppressFieldWatch = false
     private var darkMode = false
 
-    private data class HttpAnswer(val status: Int, val body: ByteArray?)
-
     private class FieldBinding(val view: EditText) {
         var leftPx: Int = Int.MIN_VALUE
         var topPx: Int = Int.MIN_VALUE
@@ -106,6 +111,10 @@ class ExactActivity : Activity() {
         for (i in 0 until readyImageUrls.size) {
             val ids = scene.imageNodesByUrl[readyImageUrls[i]] ?: continue
             for (id in ids) {
+                scene.nodes[id]?.let { n ->
+                    n.cachedShader = null
+                    n.cachedShaderBmp = null
+                }
                 scene.markEnclosingRowDirty(id)
                 anyDirty = true
             }
@@ -184,13 +193,37 @@ class ExactActivity : Activity() {
             }
         }
 
+        val sharedBackend = appHost?.sharedHttpBackend()
+        httpTransport = if (sharedBackend != null) {
+            HttpTransport(sharedBackend, ownsBackend = false)
+        } else {
+            HttpTransport(HttpTransport.createBackend(this), ownsBackend = true)
+        }
+
         owner.execute {
             Native.ensureLoaded()
             val plan = assets.open("app.plan").use { it.readBytes() }
-            val urls = Native.launchUrls(plan, initialUrl)
-            for (url in urls) {
-                preloads.computeIfAbsent(url) {
-                    CompletableFuture.supplyAsync({ fetchHttp("GET", url, emptyList(), ByteArray(0)) }, httpPool)
+            val launchFrame = try {
+                Native.launchRequests(plan, initialUrl)
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            }
+            if (launchFrame != null) {
+                for (r in decodeHttpRequests(launchFrame)) {
+                    val key = preloadKey(r.method, r.url, r.headers, r.body)
+                    preloads.computeIfAbsent(key) {
+                        val future = CompletableFuture<HttpReply>()
+                        httpTransport.execute(
+                            id = 0L,
+                            method = r.method,
+                            url = rewriteOrigin(r.url),
+                            headers = r.headers,
+                            body = r.body,
+                            maxBytes = API_BODY_CEILING_BYTES,
+                            priority = HTTP_PRIORITY_NORMAL,
+                        ) { reply -> future.complete(reply) }
+                        future
+                    }
                 }
             }
             val sharedApp = appHost?.sharedAppHandle(plan) ?: 0L
@@ -247,7 +280,7 @@ class ExactActivity : Activity() {
             }
         }
 
-        images = ImageStore(assets, ::rewriteOrigin) {
+        images = ImageStore(this, assets, httpTransport, ::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
 
@@ -424,6 +457,9 @@ class ExactActivity : Activity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (::images.isInitialized) {
+            images.onTrimMemory(level)
+        }
         worldHost.onTrimMemory(level)
     }
 
@@ -714,6 +750,20 @@ class ExactActivity : Activity() {
         if (err.isNotEmpty()) {
             android.util.Log.w("Exact", "session error: $err")
         }
+        val aborted = try {
+            Native.takeAbortedHttp(h)
+        } catch (_: UnsatisfiedLinkError) {
+            null
+        }
+        if (aborted != null) {
+            val abuf = ByteBuffer.wrap(aborted).order(ByteOrder.LITTLE_ENDIAN)
+            if (abuf.remaining() >= 4) {
+                val n = abuf.int
+                repeat(n.coerceAtMost(abuf.remaining() / 8)) {
+                    httpTransport.cancel(abuf.long)
+                }
+            }
+        }
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
             sawInitialHttp = true
@@ -793,6 +843,7 @@ class ExactActivity : Activity() {
             val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
             runOnUiThread {
                 scene.applyDelta(delta)
+                syncSceneImages()
                 if (scene.entriesChanged) {
                     scene.entriesChanged = false
                     syncBackCallback()
@@ -873,11 +924,43 @@ class ExactActivity : Activity() {
         return if (url.startsWith(rewrite.first)) rewrite.second + url.substring(rewrite.first.length) else url
     }
 
-    // A preload is a bare GET; it stands in only for a GET whose one header is the Accept
-    // every request sends (`preload_stands_in`, the rule `launch_urls` preloads by).
-    private fun preloadStandsIn(method: String, headers: List<Pair<String, String>>): Boolean =
-        method.equals("GET", ignoreCase = true) &&
-            headers.all { (name, value) -> name.equals("Accept", ignoreCase = true) && value == "application/json" }
+    private fun syncSceneImages() {
+        if (scene.imageNodesByUrl.isEmpty()) {
+            images.syncSceneNodes(emptyList())
+            return
+        }
+        val density = resources.displayMetrics.density
+        val specs = ArrayList<ImageDemandSpec>(scene.imageNodesByUrl.size)
+        for ((url, ids) in scene.imageNodesByUrl) {
+            if (url.isEmpty() || url.startsWith("exact-vec:")) continue
+            for (id in ids) {
+                val n = scene.nodes[id] ?: continue
+                if (n.inert || n.width <= 0f || n.height <= 0f) continue
+                specs.add(
+                    ImageDemandSpec(
+                        url = url,
+                        widthPx = ceil(n.width * density).toInt(),
+                        heightPx = ceil(n.height * density).toInt(),
+                        fit = n.objectFit,
+                        priority = HTTP_PRIORITY_HIGH,
+                    ),
+                )
+            }
+        }
+        images.syncSceneNodes(specs)
+    }
+
+    private fun preloadKey(
+        method: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        body: ByteArray,
+    ): PreloadKey = PreloadKey(
+        method = method.uppercase(),
+        url = url,
+        headers = headers.map { "${it.first.lowercase()}:${it.second.trim()}" }.sorted(),
+        bodyHash = body.contentHashCode(),
+    )
 
     private fun dispatchHttp(
         id: Long,
@@ -887,20 +970,22 @@ class ExactActivity : Activity() {
         body: ByteArray,
     ) {
         pendingHttp.incrementAndGet()
-        val preloaded = if (preloadStandsIn(method, headers)) preloads.remove(url) else null
-        val future = preloaded ?: CompletableFuture.supplyAsync({ fetchHttp(method, url, headers, body) }, httpPool)
-        future.whenComplete { answer, err ->
+        val key = preloadKey(method, url, headers, body)
+        val preloaded = preloads.remove(key)
+        val deliverReply: (HttpReply) -> Unit = { reply ->
             owner.execute {
                 try {
                     val h = sessionHandle
                     if (h == 0L) return@execute
-                    if (err != null || answer?.body == null) {
-                        android.util.Log.w("Exact", "http fail id=$id url=$url err=$err")
-                        Native.failHttp(h, id, nowMs())
+                    if (!reply.ok || reply.body == null) {
+                        val msg = reply.failureMessage ?: "network error"
+                        android.util.Log.w("Exact", "http fail id=$id url=$url kind=${reply.failureKind} msg=$msg")
+                        Native.failHttp(h, id, reply.failureKind, msg, nowMs())
                     } else {
-                        val ok = Native.completeHttp(h, id, answer.status, answer.body, nowMs())
+                        val hdrFrame = HttpTransport.encodeHeadersFrame(reply.headers)
+                        val ok = Native.completeHttp(h, id, reply.status, hdrFrame, reply.body, nowMs())
                         if (!ok) {
-                            android.util.Log.w("Exact", "completeHttp rejected id=$id status=${answer.status} bytes=${answer.body.size}")
+                            android.util.Log.w("Exact", "completeHttp rejected id=$id status=${reply.status} bytes=${reply.body.size}")
                         }
                     }
                 } finally {
@@ -909,44 +994,32 @@ class ExactActivity : Activity() {
                 drainOwner()
             }
         }
-    }
-
-    private fun fetchHttp(
-        method: String,
-        url: String,
-        headers: List<Pair<String, String>>,
-        body: ByteArray,
-    ): HttpAnswer {
-        return try {
-            val conn = URL(rewriteOrigin(url)).openConnection() as HttpURLConnection
-            conn.requestMethod = method
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
-            conn.setRequestProperty("Accept", "application/json")
-            for ((name, value) in headers) conn.setRequestProperty(name, value)
-            if (body.isNotEmpty()) {
-                conn.doOutput = true
-                conn.setFixedLengthStreamingMode(body.size)
-                conn.outputStream.use { it.write(body) }
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-            val bytes = stream?.use { input ->
-                val out = ByteArrayOutputStream(32 * 1024)
-                val tmp = ByteArray(16 * 1024)
-                while (true) {
-                    val n = input.read(tmp)
-                    if (n <= 0) break
-                    out.write(tmp, 0, n)
+        if (preloaded != null) {
+            preloaded.whenComplete { answer, err ->
+                val reply = if (err != null || answer == null) {
+                    HttpReply(0, emptyList(), null, HTTP_FAIL_NETWORK, err?.message ?: "preload failed")
+                } else {
+                    answer
                 }
-                out.toByteArray()
-            } ?: ByteArray(0)
-            conn.disconnect()
-            HttpAnswer(code, bytes)
-        } catch (t: Throwable) {
-            android.util.Log.w("Exact", "fetchHttp exception url=$url: $t")
-            HttpAnswer(0, null)
+                deliverReply(reply)
+            }
+            return
         }
+        val priority = if (method.equals("GET", true) || method.equals("HEAD", true)) {
+            HTTP_PRIORITY_NORMAL
+        } else {
+            HTTP_PRIORITY_HIGH
+        }
+        httpTransport.execute(
+            id = id,
+            method = method,
+            url = rewriteOrigin(url),
+            headers = headers,
+            body = body,
+            maxBytes = API_BODY_CEILING_BYTES,
+            priority = priority,
+            onDone = deliverReply,
+        )
     }
 
     /**
@@ -1114,8 +1187,8 @@ class ExactActivity : Activity() {
         sessionHandle = 0L
         if (h != 0L) owner.execute { Native.destroy(h) }
         owner.shutdown()
-        httpPool.shutdownNow()
-        images.shutdown()
+        if (::httpTransport.isInitialized) httpTransport.shutdown()
+        if (::images.isInitialized) images.shutdown()
         super.onDestroy()
     }
 }

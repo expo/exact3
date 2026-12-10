@@ -86,7 +86,7 @@ pub(crate) fn tab_panel_active_expr(
     // Only render the tab's stack rows when this tab is the active tab (`nav[0]===tab[0]`)
     // OR any entry's route in this tab is already loaded (`regionLoaded.has(entry[1])`),
     // so cold `/` fetches only the active tab's module while keeping `<div role="tabpanel" hidden>`
-    // mounted (`LLP 1239.001` D4).
+    // mounted (`LLP 1241.001` D4).
     Some(
         "typeof globalThis.__exactLoaded==='undefined'||nav[0]===items[0][0]||items[0][1].some(e=>globalThis.__exactLoaded.has(e[1]))"
             .to_owned(),
@@ -152,7 +152,7 @@ pub(crate) fn admitted(
 }
 
 /// Whether documents serve more than one authored route, or at least two concrete
-/// documents of a `pages="@static"` route (`LLP 1239.001` D4). Concrete entries of a
+/// documents of a `pages="@static"` route (`LLP 1241.001` D4). Concrete entries of a
 /// non-`pages=` route remain unsplit, and a compiler-written `notfound` route when
 /// `written` (LLP 1116.009 D2) is not counted as an authored route.
 fn shares(plan: &Plan, documents: &[(String, String)], written: bool) -> bool {

@@ -130,6 +130,7 @@ fn notes_derives_its_list_and_its_gated_detail() {
         url: "https://notes.example/notes/{id}".into(),
         origin: "https://notes.example".into(),
         headers: accept,
+        body: exact_plan::launch_set::LaunchBody::Empty,
         gate,
         args: vec![("id".into(), Launch::Param(0))],
     };

@@ -1100,7 +1100,7 @@ pub fn project_static_snapshot_at(
 }
 
 /// Project a static [`Plan`] at `url` reusing a shared [`PlanIndex`] across route boots
-/// (zero repeated plan clones, zero O(N^2) child scans, shared step/pk-find cache) (`LLP 1239.001` D3).
+/// (zero repeated plan clones, zero O(N^2) child scans, shared step/pk-find cache) (`LLP 1241.001` D3).
 pub fn project_static_snapshot_indexed(
     index: &Rc<PlanIndex>,
     url: &str,

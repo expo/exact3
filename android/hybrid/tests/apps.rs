@@ -840,3 +840,90 @@ component App
         "inert flags alone expose it"
     );
 }
+
+#[test]
+fn android_http_headers_aborts_open_pump_launch_requests_and_body_ceiling_1240_001() {
+    assert_eq!(exact_android::BODY_CEILING, 1_048_576);
+    let hdrs = vec![
+        ("Cache-Control".into(), "max-age=60".into()),
+        ("ETag".into(), "W/\"v1\"".into()),
+    ];
+    let frame = exact_android::encode_http_headers(&hdrs).unwrap();
+    assert_eq!(exact_android::decode_http_headers(&frame).unwrap(), hdrs);
+    assert!(exact_android::decode_http_headers(&frame[..frame.len() - 1]).is_err());
+
+    // Header-preserving launch_requests includes custom-header GETs and apps/shop GraphQL POST!
+    let keyed = contract::compile(
+        r#"
+shape Row
+  title: string
+source keyed() as shape Row[]
+  url "https://items.example/keyed"
+  header "X-Api-Key" "live"
+component App
+  resource rows = keyed() as shape Row[] else empty()
+  view
+    text "ok"
+"#,
+    )
+    .unwrap();
+    let full = exact_android::launch_requests(&keyed.encode(), "/");
+    assert_eq!(full.len(), 1);
+    assert!(full[0]
+        .headers
+        .iter()
+        .any(|(k, v)| k.eq_ignore_ascii_case("x-api-key") && v == "live"));
+
+    // Route navigation via open_url_at releases new route requests and cancels retired ones via take_aborted_http.
+    let routed = contract::compile(
+        r#"
+routes nav
+  home "/" Home
+  other "/other" Other
+shape Row
+  title: string
+source a() as shape Row
+  url "https://r.example/a"
+source b() as shape Row
+  url "https://r.example/b"
+component App
+  resource ra = a() when top(nav).name == "home" as shape Row else empty()
+  resource rb = b() when top(nav).name == "other" as shape Row else empty()
+  view
+    main
+      outlet
+component Home
+  view
+    text "h"
+component Other
+  view
+    text "o"
+"#,
+    )
+    .unwrap();
+    let mut rs = exact_android::Session::boot(
+        &routed.encode(),
+        2,
+        Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let first = rs.take_http_requests();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].url, "https://r.example/a");
+    assert!(rs.open_url_at("/other", 50));
+    let aborted = rs.take_aborted_http();
+    assert_eq!(
+        aborted,
+        vec![first[0].id],
+        "navigating away must emit abort for in-flight request"
+    );
+    let next = rs.take_http_requests();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].url, "https://r.example/b");
+}

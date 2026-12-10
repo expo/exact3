@@ -1,0 +1,9 @@
+{
+  "app": {
+    "id": "org.exact3.vector-swarm",
+    "name": "Vector Swarm"
+  },
+  "worlds": {
+    "world": "exact-game-vector-swarm"
+  }
+}

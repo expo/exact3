@@ -4,6 +4,7 @@
 //! or refuses by name, and each texture format created at the largest extent
 //! the executor grants and refused by name one past it. On the iOS Simulator
 //! it says what that device refuses.
+#[allow(dead_code)]
 mod support;
 use exact_gpu_device::*;
 use exact_gpu_metal::MetalDevice;

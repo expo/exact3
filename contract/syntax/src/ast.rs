@@ -206,7 +206,7 @@ pub struct File {
 }
 impl File {
     /// Rewrite every span's `source_id` across this parsed file (used to instantiate a
-    /// normalized content-addressed cached AST at a new `source_id`, `LLP 1239.003` D2).
+    /// normalized content-addressed cached AST at a new `source_id`, `LLP 1241.003` D2).
     pub fn remap_source_id(&mut self, source_id: u32) {
         use crate::spans::VisitSpans;
         self.visit_spans(&mut |span| span.source_id = source_id);

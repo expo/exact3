@@ -863,7 +863,7 @@ impl Plan {
             }
         }
         if framed {
-            // 3-color DFS checking acyclicity and max nesting depth <= 16 (`LLP 1239.002` D1).
+            // 3-color DFS checking acyclicity and max nesting depth <= 16 (`LLP 1241.002` D1).
             let n = self.component_defs.len();
             let mut color = vec![0u8; n];
             let mut depth = vec![0usize; n];

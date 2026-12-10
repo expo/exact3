@@ -226,7 +226,7 @@ impl LeasedBackend for Hooked {
         self.leasing()?;
         let busy = self
             .busy
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         if busy.is_ok() {
             return Err(SecretError::Busy);
         }

@@ -10,6 +10,7 @@ mod frame_executor;
 pub use frame_executor::{MetalFrameBinding, MetalFrameExecutor};
 mod host;
 pub use host::HostLayer;
+mod indirect;
 #[cfg(debug_assertions)]
 mod memory;
 #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
@@ -171,6 +172,7 @@ pub struct MetalDevice {
     detached_layers: VecDeque<(u64, ffi::Layer)>,
     retired: VecDeque<(u64, Object)>,
     belt: transfer::Belt,
+    indirect: indirect::IndirectClamp,
     timestamps: Option<timestamps::Timestamps>,
     lost: bool,
     failed_encoding: Option<ffi::FailedEncoding>,
@@ -204,6 +206,8 @@ pub struct MetalDevice {
     fail_background_commit: bool,
     #[cfg(debug_assertions)]
     staged_probe: Option<objc2::rc::Weak<ProtocolObject<dyn MTLBuffer>>>,
+    #[cfg(debug_assertions)]
+    seed_bypass_indirect_clamp: bool,
     #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
     seed: tests::Seed,
     #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
@@ -299,6 +303,7 @@ impl MetalDevice {
                 detached_layers: VecDeque::new(),
                 retired: VecDeque::new(),
                 belt: Default::default(),
+                indirect: Default::default(),
                 timestamps,
                 lost: false,
                 failed_encoding: None,
@@ -318,6 +323,8 @@ impl MetalDevice {
                 fail_background_commit: false,
                 #[cfg(debug_assertions)]
                 staged_probe: None,
+                #[cfg(debug_assertions)]
+                seed_bypass_indirect_clamp: false,
                 #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
                 seed: tests::Seed::None,
                 #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
@@ -496,6 +503,11 @@ impl MetalDevice {
     pub(crate) fn set_initial_generation(&mut self, generation: u32) {
         self.table.reset(generation);
     }
+    /// Bypasses the indexed-indirect bounds clamp compute pass (W1 seeded test hook).
+    #[cfg(debug_assertions)]
+    pub fn seed_bypass_indirect_clamp(&mut self, bypass: bool) {
+        self.seed_bypass_indirect_clamp = bypass;
+    }
     /// Observes the staged buffer from an injected allocation failure without retaining it.
     #[cfg(debug_assertions)]
     pub fn failed_buffer_released(&self) -> bool {
@@ -524,6 +536,7 @@ impl MetalDevice {
         self.resources.clear();
         self.retired.clear();
         self.belt = Default::default();
+        self.indirect.clear();
         if let Some(ts) = &mut self.timestamps {
             ts.clear();
         }
@@ -693,13 +706,6 @@ impl MetalDevice {
                     return Err(Refusal {
                         command_index: i as u32,
                         reason: SOURCE_SHADER_REFUSAL.into(),
-                    });
-                }
-                Command::DrawIndexedIndirect(..) => {
-                    return Err(Refusal {
-                        command_index: i as u32,
-                        reason: "indexed indirect draw is ungranted on Metal; fix: use DrawIndexed or non-indexed DrawIndirect"
-                            .into(),
                     });
                 }
                 Command::Draw(_, s) | Command::DrawIndexed(_, _, s)
@@ -1076,6 +1082,7 @@ impl MetalDevice {
                 }
             }
             self.belt.recycle(flight.transfers.chunks);
+            self.indirect.recycle(flight.transfers.indirect_scratch);
         }
         *inspection = None;
         while self

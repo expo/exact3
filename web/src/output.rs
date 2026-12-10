@@ -64,7 +64,8 @@ pub(crate) fn open_document(
             .split_at(page.html.len() - page.shape_data.len() - page.activation.len())
     };
     let css = crate::sanitize::escape_inline_style(css);
-    format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\"><link rel=\"icon\" href=\"data:,\">{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{description}{}</head><body{mode}>{markup}{launch}{scripts}", escape(lang), escape(title), page.scheme_head)
+    let preconnect = &page.request_head.preconnect;
+    format!("<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\"><link rel=\"icon\" href=\"data:,\">{preconnect}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{description}{}</head><body{mode}>{markup}{launch}{scripts}", escape(lang), escape(title), page.scheme_head)
 }
 
 #[cfg(test)]
@@ -178,7 +179,7 @@ pub(crate) fn publish_recorded(
         })?;
     // Pre-hash all in-memory artifacts and deduplicate distinct blobs so
     // ExactBrotli runs in parallel across distinct digests while RawOnly
-    // skips Brotli compression altogether (`LLP 1239.001` D1).
+    // skips Brotli compression altogether (`LLP 1241.001` D1).
     let mut revisions: BTreeMap<&str, String> = BTreeMap::new();
     let mut distinct_blobs: BTreeMap<String, &[u8]> = BTreeMap::new();
     for name in &names {

@@ -1,4 +1,4 @@
-//! Parallel deduplicated Brotli-11 artifact measurement and raw-only dev mode (`LLP 1239.001` D1).
+//! Parallel deduplicated Brotli-11 artifact measurement and raw-only dev mode (`LLP 1241.001` D1).
 
 use crate::diagnostic::{refusal, IO};
 use exact_diag::Diagnostic;

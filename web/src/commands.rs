@@ -34,7 +34,7 @@ pub(crate) struct Selection {
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
     /// transient user activation (e.g. `openWindow` / `focus`), which a held,
-    /// asynchronously replayed click under `data_split` cannot satisfy (`LLP 1239.001` D4).
+    /// asynchronously replayed click under `data_split` cannot satisfy (`LLP 1241.001` D4).
     activation_gated_handler: bool,
 }
 

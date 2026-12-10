@@ -1,0 +1,999 @@
+//! Combined GPU overlay for Vector Swarm (LLP 1239):
+//!
+//! Runs BOTH paths inside the same `Frame` on the mounted picture texture:
+//! 1. **Compute-culled `Command::DrawIndexedIndirect`**:
+//!    uploads active drones -> dispatches `cull_swarm.wgsl` -> renders 6-triangle neon
+//!    star-drone instances via `Command::DrawIndexedIndirect` whenever
+//!    `Capabilities::INDIRECT_FIRST_INSTANCE` is granted (falling back cleanly to
+//!    `Command::DrawIndexed` otherwise, while publishing `"indirect": true/false` in the
+//!    HUD JSON record so tests verify live indirect execution).
+//! 2. **`exact-gpu-painter` Slice 2 overlay**:
+//!    draws analytic arena rings + player ship & pulse wave (`PaintList::stroke`/`fill`),
+//!    runs GPU two-pass separable Gaussian blur (`PaintList::blur_rect`) behind the top
+//!    HUD banner when enabled, and renders `EXGL` v3 alpha + RGBA8 color badge glyphs
+//!    (`encode_exgl_v3` -> `decode_exgl` -> `PaintList::glyph_doc`).
+//!
+//! All WGSL sources live strictly behind `#[cfg(not(exact_baked_shaders))]`, so
+//! shipping iOS/Android builds contain zero WGSL tokens and zero `naga` symbols.
+#![forbid(unsafe_code)]
+
+use crate::glyphs::{build_exgl_banner, SwarmGlyphRasterizer, BADGE_BOLT, BADGE_CORE};
+use crate::sim::{snapshot_drones, ArenaState, Drone, ARENA_RADIUS, MAX_DRONES};
+use exact_game_core::Sim;
+use exact_game_host::{Format, Frame, Handle, Refusal, Reply, Texture};
+use exact_game_hosted::FrameOverlay;
+use exact_game_render_core::{Selection, ShaderKeys};
+use exact_gpu_device::{
+    self as d, Binding, BindingKind, BindingLayout, BindingResource, BlendComponent, BlendFactor,
+    BlendOp, BlendState, Buffer, BufferDesc, BufferUsage, ByteRange, Capabilities, ColorAttachment,
+    ColorLoad, ColorTarget, Command, ComputePassDesc, ComputePipelineDesc, Cull, FrontFace,
+    IndexFormat, PassDesc, PipelineDesc, PipelineLayout, RenderPipeline, SampleCount, ShaderKey,
+    ShaderModule, Span, Stages, Store, SubmissionId, TextureView, Topology, VertexAttribute,
+    VertexFormat, VertexLayout, VertexStep,
+};
+use exact_gpu_painter::{
+    decode_exgl, encode_exgl_v3, vertex_layout as painter_vertex_layout, Color, CompositeOp,
+    FillRule, LineCap, LineJoin, PaintList, Painter, PainterCommand, Path, Progress, Replay,
+    StrokeStyle, Transform,
+};
+
+#[cfg(not(exact_baked_shaders))]
+pub const CULL_SWARM_WGSL: &str = include_str!("cull_swarm.wgsl");
+#[cfg(not(exact_baked_shaders))]
+pub const SWARM_MESH_WGSL: &str = include_str!("swarm_mesh.wgsl");
+
+/// Disjoint handle base well above `exact-game-render-core::HANDLE_BASE` (`1 << 20`).
+const OVERLAY_HANDLE_BASE: u32 = 0x2000_0000;
+/// Disjoint handle base for `exact-gpu-painter` (`HANDLE_STRIDE` reserved per cycle).
+const PAINTER_HANDLE_BASE: u32 = 0x3000_0000;
+/// Disjoint tag base for `Painter`'s 1-texel completion readback (distinct from host IDs).
+const PAINTER_FIRST_TAG: u64 = 0x1000_0000;
+
+/// Six triangles forming a 6-point neon star/hex drone mesh (7 vertices, 18 indices).
+pub const DRONE_INDEX_COUNT: u32 = 18;
+const DRONE_VERTEX_STRIDE: u64 = 12; // (x: f32, y: f32, radial: f32)
+
+pub fn cull_selection() -> Selection {
+    Selection {
+        name: "vector-swarm.cull".into(),
+        words: vec![MAX_DRONES as u32],
+    }
+}
+
+pub fn mesh_selection() -> Selection {
+    Selection {
+        name: "vector-swarm.mesh".into(),
+        words: vec![DRONE_INDEX_COUNT],
+    }
+}
+
+pub fn painter_selection() -> Selection {
+    Selection {
+        name: "vector-swarm.painter".into(),
+        words: vec![1],
+    }
+}
+
+pub fn glyph_selection() -> Selection {
+    Selection {
+        name: "vector-swarm.glyph".into(),
+        words: vec![1],
+    }
+}
+
+pub fn blur_selection() -> Selection {
+    Selection {
+        name: "vector-swarm.blur".into(),
+        words: vec![1],
+    }
+}
+
+/// Vertex layout for `swarm_mesh.wgsl` (`@location(0) vec2f`, `@location(1) f32`).
+pub fn drone_vertex_layout() -> VertexLayout {
+    VertexLayout {
+        stride: DRONE_VERTEX_STRIDE,
+        step: VertexStep::Vertex,
+        attributes: vec![
+            VertexAttribute {
+                location: 0,
+                offset: 0,
+                format: VertexFormat::Float32x2,
+            },
+            VertexAttribute {
+                location: 1,
+                offset: 8,
+                format: VertexFormat::Float32,
+            },
+        ],
+    }
+}
+
+/// Vertex layout for `exact-gpu-painter`'s `PAINTER_WGSL` and `GLYPH_WGSL`.
+pub fn painter_layout() -> VertexLayout {
+    painter_vertex_layout()
+}
+
+/// Resolved baked shader keys for all 5 overlay modules (cull, mesh, painter, glyph, blur).
+#[derive(Clone, Copy, Debug)]
+pub struct OverlayShaderKeys {
+    pub cull: ShaderKey,
+    pub mesh: ShaderKey,
+    pub painter: ShaderKey,
+    pub glyph: ShaderKey,
+    pub blur: ShaderKey,
+}
+
+impl OverlayShaderKeys {
+    pub fn from_table(keys: &ShaderKeys) -> Result<Self, Refusal> {
+        let get = |sel: Selection| -> Result<ShaderKey, Refusal> {
+            keys.0.get(&sel).map(|row| row.key).ok_or_else(|| {
+                Refusal(format!(
+                    "vector-swarm shader bundle missing selection `{}` {:?}",
+                    sel.name, sel.words
+                ))
+            })
+        };
+        Ok(Self {
+            cull: get(cull_selection())?,
+            mesh: get(mesh_selection())?,
+            painter: get(painter_selection())?,
+            glyph: get(glyph_selection())?,
+            blur: get(blur_selection())?,
+        })
+    }
+}
+
+/// Shared live telemetry exported from the overlay to the Contract HUD record.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OverlayTelemetry {
+    pub indirect_active: bool,
+    pub painter_ready: bool,
+    pub frames_encoded: u64,
+    pub last_visible_drones: u32,
+    pub painter_charged_kib: u32,
+}
+
+struct SwarmGpuHandles {
+    generation: u32,
+    // Buffers:
+    vb: Handle<Buffer>,
+    ib: Handle<Buffer>,
+    cull_params: Handle<Buffer>,
+    view_params: Handle<Buffer>,
+    input_drones: Handle<Buffer>,
+    visible_instances: Handle<Buffer>,
+    indirect_args: Handle<Buffer>,
+    // Shaders & pipelines:
+    cull_shader: Handle<ShaderModule>,
+    mesh_shader: Handle<ShaderModule>,
+    cull_bgl: Handle<d::BindGroupLayout>,
+    cull_bg: Handle<d::BindGroup>,
+    cull_pl: Handle<PipelineLayout>,
+    cull_pipe: Handle<d::ComputePipeline>,
+    mesh_bgl: Handle<d::BindGroupLayout>,
+    mesh_bg: Handle<d::BindGroup>,
+    mesh_pl: Handle<PipelineLayout>,
+    mesh_pipe: Handle<RenderPipeline>,
+}
+
+impl SwarmGpuHandles {
+    fn for_generation(generation: u32) -> Self {
+        Self {
+            generation,
+            vb: Handle::new(OVERLAY_HANDLE_BASE, generation),
+            ib: Handle::new(OVERLAY_HANDLE_BASE + 1, generation),
+            cull_params: Handle::new(OVERLAY_HANDLE_BASE + 2, generation),
+            view_params: Handle::new(OVERLAY_HANDLE_BASE + 3, generation),
+            input_drones: Handle::new(OVERLAY_HANDLE_BASE + 4, generation),
+            visible_instances: Handle::new(OVERLAY_HANDLE_BASE + 5, generation),
+            indirect_args: Handle::new(OVERLAY_HANDLE_BASE + 6, generation),
+            cull_shader: Handle::new(OVERLAY_HANDLE_BASE, generation),
+            mesh_shader: Handle::new(OVERLAY_HANDLE_BASE + 1, generation),
+            cull_bgl: Handle::new(OVERLAY_HANDLE_BASE, generation),
+            cull_bg: Handle::new(OVERLAY_HANDLE_BASE, generation),
+            cull_pl: Handle::new(OVERLAY_HANDLE_BASE, generation),
+            cull_pipe: Handle::new(OVERLAY_HANDLE_BASE, generation),
+            mesh_bgl: Handle::new(OVERLAY_HANDLE_BASE + 1, generation),
+            mesh_bg: Handle::new(OVERLAY_HANDLE_BASE + 1, generation),
+            mesh_pl: Handle::new(OVERLAY_HANDLE_BASE + 1, generation),
+            mesh_pipe: Handle::new(OVERLAY_HANDLE_BASE, generation),
+        }
+    }
+}
+
+/// Combined compute-indirect + `exact-gpu-painter` Slice 2 frame overlay.
+pub struct SwarmOverlay {
+    capabilities: Capabilities,
+    keys: Option<OverlayShaderKeys>,
+    gpu: Option<SwarmGpuHandles>,
+    /// Persistent `TextureView` bound to the current mounted `picture` texture.
+    picture_view: Option<(Handle<Texture>, Handle<TextureView>)>,
+    next_view_index: u32,
+    painter: Option<Painter>,
+    rasterizer: SwarmGlyphRasterizer,
+    telemetry: std::rc::Rc<std::cell::Cell<OverlayTelemetry>>,
+}
+
+impl SwarmOverlay {
+    pub fn new(
+        capabilities: Capabilities,
+        telemetry: std::rc::Rc<std::cell::Cell<OverlayTelemetry>>,
+    ) -> Self {
+        let indirect_active = capabilities.contains(Capabilities::INDIRECT_FIRST_INSTANCE);
+        telemetry.set(OverlayTelemetry {
+            indirect_active,
+            ..OverlayTelemetry::default()
+        });
+        Self {
+            capabilities,
+            keys: None,
+            gpu: None,
+            picture_view: None,
+            next_view_index: OVERLAY_HANDLE_BASE + 128,
+            painter: None,
+            rasterizer: SwarmGlyphRasterizer,
+            telemetry,
+        }
+    }
+
+    pub fn uses_indirect(&self) -> bool {
+        self.capabilities
+            .contains(Capabilities::INDIRECT_FIRST_INSTANCE)
+    }
+
+    fn ensure_picture_view(
+        &mut self,
+        picture: Handle<Texture>,
+        frame: &mut Frame,
+    ) -> Handle<TextureView> {
+        if let Some((prev_tex, prev_view)) = self.picture_view {
+            if prev_tex == picture {
+                return prev_view;
+            }
+            if prev_tex.generation == picture.generation {
+                frame.commands.push(Command::Destroy(
+                    d::Kind::TextureView,
+                    Handle::new(prev_view.index, prev_view.generation),
+                ));
+            }
+        }
+        let view = Handle::new(self.next_view_index, picture.generation);
+        self.next_view_index = self.next_view_index.saturating_add(1);
+        frame
+            .commands
+            .push(Command::CreateTextureView(view, picture));
+        self.picture_view = Some((picture, view));
+        view
+    }
+
+    fn ensure_gpu_resources(
+        &mut self,
+        generation: u32,
+        format: Format,
+        frame: &mut Frame,
+    ) -> Result<&SwarmGpuHandles, Refusal> {
+        if self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.generation == generation)
+        {
+            return Ok(self.gpu.as_ref().unwrap());
+        }
+        let g = SwarmGpuHandles::for_generation(generation);
+        let (vb_bytes, ib_bytes) = drone_mesh_bytes();
+        let vb_range = push_bytes(frame, &vb_bytes);
+        let ib_range = push_bytes(frame, &ib_bytes);
+        let cull_entry = push_bytes(frame, b"cull_main");
+        let vs_entry = push_bytes(frame, b"vs_drone");
+        let fs_entry = push_bytes(frame, b"fs_drone");
+
+        let (cull_shader_cmd, mesh_shader_cmd) = match self.keys {
+            Some(keys) => (
+                Command::CreateBakedShaderModule(g.cull_shader, keys.cull, Capabilities::default()),
+                Command::CreateBakedShaderModule(g.mesh_shader, keys.mesh, Capabilities::default()),
+            ),
+            None => {
+                #[cfg(not(exact_baked_shaders))]
+                {
+                    let c_src = push_bytes(frame, CULL_SWARM_WGSL.as_bytes());
+                    let m_src = push_bytes(frame, SWARM_MESH_WGSL.as_bytes());
+                    (
+                        Command::CreateShaderModule(g.cull_shader, c_src, Capabilities::default()),
+                        Command::CreateShaderModule(g.mesh_shader, m_src, Capabilities::default()),
+                    )
+                }
+                #[cfg(exact_baked_shaders)]
+                {
+                    return Err(Refusal(
+                        "vector-swarm requires a baked shader bundle under exact_baked_shaders"
+                            .into(),
+                    ));
+                }
+            }
+        };
+
+        let input_buf_size = (MAX_DRONES * 32) as u64;
+        let vis_buf_size = (MAX_DRONES * 32) as u64;
+
+        frame.commands.extend([
+            Command::CreateBuffer(
+                g.vb,
+                BufferDesc {
+                    size: vb_bytes.len() as u64,
+                    usage: BufferUsage::VERTEX | BufferUsage::COPY_DST,
+                },
+            ),
+            Command::WriteBuffer {
+                buffer: g.vb,
+                offset: 0,
+                bytes: vb_range,
+            },
+            Command::CreateBuffer(
+                g.ib,
+                BufferDesc {
+                    size: ib_bytes.len() as u64,
+                    usage: BufferUsage::INDEX | BufferUsage::COPY_DST,
+                },
+            ),
+            Command::WriteBuffer {
+                buffer: g.ib,
+                offset: 0,
+                bytes: ib_range,
+            },
+            Command::CreateBuffer(
+                g.cull_params,
+                BufferDesc {
+                    size: 16,
+                    usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
+                },
+            ),
+            Command::CreateBuffer(
+                g.view_params,
+                BufferDesc {
+                    size: 16,
+                    usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
+                },
+            ),
+            Command::CreateBuffer(
+                g.input_drones,
+                BufferDesc {
+                    size: input_buf_size,
+                    usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
+                },
+            ),
+            Command::CreateBuffer(
+                g.visible_instances,
+                BufferDesc {
+                    size: vis_buf_size,
+                    usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
+                },
+            ),
+            Command::CreateBuffer(
+                g.indirect_args,
+                BufferDesc {
+                    size: 20,
+                    usage: BufferUsage::STORAGE | BufferUsage::INDIRECT | BufferUsage::COPY_DST,
+                },
+            ),
+            cull_shader_cmd,
+            mesh_shader_cmd,
+            Command::CreateBindGroupLayout(
+                g.cull_bgl,
+                vec![
+                    BindingLayout {
+                        binding: 0,
+                        visibility: Stages::Compute,
+                        kind: BindingKind::Uniform,
+                    },
+                    BindingLayout {
+                        binding: 1,
+                        visibility: Stages::Compute,
+                        kind: BindingKind::StorageRead,
+                    },
+                    BindingLayout {
+                        binding: 2,
+                        visibility: Stages::Compute,
+                        kind: BindingKind::StorageReadWrite,
+                    },
+                    BindingLayout {
+                        binding: 3,
+                        visibility: Stages::Compute,
+                        kind: BindingKind::StorageReadWrite,
+                    },
+                ],
+            ),
+            Command::CreateBindGroup(
+                g.cull_bg,
+                g.cull_bgl,
+                vec![
+                    Binding {
+                        binding: 0,
+                        resource: BindingResource::Buffer(g.cull_params, 0, 16),
+                    },
+                    Binding {
+                        binding: 1,
+                        resource: BindingResource::Buffer(g.input_drones, 0, input_buf_size),
+                    },
+                    Binding {
+                        binding: 2,
+                        resource: BindingResource::Buffer(g.visible_instances, 0, vis_buf_size),
+                    },
+                    Binding {
+                        binding: 3,
+                        resource: BindingResource::Buffer(g.indirect_args, 0, 20),
+                    },
+                ],
+            ),
+            Command::CreatePipelineLayout(g.cull_pl, vec![g.cull_bgl]),
+            Command::CreateComputePipeline(
+                g.cull_pipe,
+                ComputePipelineDesc {
+                    layout: g.cull_pl,
+                    shader: g.cull_shader,
+                    entry: cull_entry,
+                },
+            ),
+            Command::CreateBindGroupLayout(
+                g.mesh_bgl,
+                vec![
+                    BindingLayout {
+                        binding: 0,
+                        visibility: Stages::Vertex,
+                        kind: BindingKind::Uniform,
+                    },
+                    BindingLayout {
+                        binding: 1,
+                        visibility: Stages::Vertex,
+                        kind: BindingKind::StorageRead,
+                    },
+                ],
+            ),
+            Command::CreateBindGroup(
+                g.mesh_bg,
+                g.mesh_bgl,
+                vec![
+                    Binding {
+                        binding: 0,
+                        resource: BindingResource::Buffer(g.view_params, 0, 16),
+                    },
+                    Binding {
+                        binding: 1,
+                        resource: BindingResource::Buffer(g.visible_instances, 0, vis_buf_size),
+                    },
+                ],
+            ),
+            Command::CreatePipelineLayout(g.mesh_pl, vec![g.mesh_bgl]),
+            Command::CreateRenderPipeline(
+                g.mesh_pipe,
+                PipelineDesc {
+                    layout: g.mesh_pl,
+                    shader: g.mesh_shader,
+                    vertex_entry: vs_entry,
+                    fragment_entry: Some(fs_entry),
+                    vertices: vec![drone_vertex_layout()],
+                    targets: vec![ColorTarget {
+                        format,
+                        blend: Some(BlendState {
+                            color: BlendComponent {
+                                src: BlendFactor::SrcAlpha,
+                                dst: BlendFactor::OneMinusSrcAlpha,
+                                operation: BlendOp::Add,
+                            },
+                            alpha: BlendComponent {
+                                src: BlendFactor::One,
+                                dst: BlendFactor::OneMinusSrcAlpha,
+                                operation: BlendOp::Add,
+                            },
+                        }),
+                        write_mask: 15,
+                    }],
+                    depth: None,
+                    topology: Topology::TriangleList,
+                    strip_index: None,
+                    samples: SampleCount::One,
+                    cull: Cull::None,
+                    front: FrontFace::Ccw,
+                },
+            ),
+        ]);
+        self.gpu = Some(g);
+        Ok(self.gpu.as_ref().unwrap())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_swarm_compute_and_draw(
+        &mut self,
+        arena: &ArenaState,
+        drones: &[Drone],
+        picture_view: Handle<TextureView>,
+        pixels: [u32; 2],
+        generation: u32,
+        format: Format,
+        frame: &mut Frame,
+    ) -> Result<u32, Refusal> {
+        let use_indirect = self.uses_indirect();
+        let g = self.ensure_gpu_resources(generation, format, frame)?;
+        let aspect = (pixels[0].max(1) as f32) / (pixels[1].max(1) as f32);
+        let time = arena.phase_ticks as f32 / 60.0;
+
+        let count = drones.len().min(MAX_DRONES);
+        let alive_count = drones.iter().take(count).filter(|d| d.alive).count() as u32;
+        let mut drone_bytes = Vec::with_capacity(count * 32);
+        for d in drones.iter().take(count) {
+            let vals = [
+                d.x,
+                d.y,
+                d.radius,
+                d.kind as f32,
+                d.vx,
+                d.vy,
+                if d.alive { 1.0 } else { 0.0 },
+                0.0,
+            ];
+            for f in vals {
+                drone_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        let mut cull_params = Vec::with_capacity(16);
+        cull_params.extend_from_slice(&(count as u32).to_le_bytes());
+        cull_params.extend_from_slice(&aspect.to_le_bytes());
+        cull_params.extend_from_slice(&time.to_le_bytes());
+        cull_params.extend_from_slice(&0u32.to_le_bytes());
+
+        let mut view_params = Vec::with_capacity(16);
+        view_params.extend_from_slice(&aspect.to_le_bytes());
+        view_params.extend_from_slice(&arena.pulse_radius.to_le_bytes());
+        view_params.extend_from_slice(&arena.pulse_alpha.to_le_bytes());
+        view_params.extend_from_slice(&time.to_le_bytes());
+
+        // Seed 20-byte DrawIndexedIndirectArgs: indexCount=18, instanceCount=0, firstIndex=0, baseVertex=0, firstInstance=0.
+        let mut indirect_seed = [0u8; 20];
+        indirect_seed[0..4].copy_from_slice(&DRONE_INDEX_COUNT.to_le_bytes());
+
+        let (vb, ib, cull_params_buf, view_params_buf, input_buf, indirect_buf) = (
+            g.vb,
+            g.ib,
+            g.cull_params,
+            g.view_params,
+            g.input_drones,
+            g.indirect_args,
+        );
+        let (cull_pipe, cull_bg, mesh_pipe, mesh_bg) =
+            (g.cull_pipe, g.cull_bg, g.mesh_pipe, g.mesh_bg);
+        let vb_size = 7 * DRONE_VERTEX_STRIDE;
+        let ib_size = u64::from(DRONE_INDEX_COUNT) * 2;
+
+        let cull_params_r = push_bytes(frame, &cull_params);
+        let view_params_r = push_bytes(frame, &view_params);
+        let indirect_r = push_bytes(frame, &indirect_seed);
+
+        frame.commands.push(Command::WriteBuffer {
+            buffer: cull_params_buf,
+            offset: 0,
+            bytes: cull_params_r,
+        });
+        frame.commands.push(Command::WriteBuffer {
+            buffer: view_params_buf,
+            offset: 0,
+            bytes: view_params_r,
+        });
+        frame.commands.push(Command::WriteBuffer {
+            buffer: indirect_buf,
+            offset: 0,
+            bytes: indirect_r,
+        });
+        if !drone_bytes.is_empty() {
+            let drones_r = push_bytes(frame, &drone_bytes);
+            frame.commands.push(Command::WriteBuffer {
+                buffer: input_buf,
+                offset: 0,
+                bytes: drones_r,
+            });
+        }
+
+        // Compute pass: cull + compact visible drones and increment indirect.instance_count.
+        frame.commands.extend([
+            Command::BeginComputePass(ComputePassDesc {
+                reads: vec![],
+                writes: vec![],
+                pass: 0,
+            }),
+            Command::SetComputePipeline(cull_pipe),
+            Command::SetComputeBindGroup(0, cull_bg),
+            Command::DispatchWorkgroups(1, 1, 1),
+            Command::EndComputePass,
+        ]);
+
+        // Render pass: draw neon star drones via `DrawIndexedIndirect` (or direct fallback).
+        frame.commands.extend([
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![ColorAttachment {
+                    view: picture_view,
+                    resolve: None,
+                    load: ColorLoad::Load,
+                    store: Store::Store,
+                }],
+                depth: None,
+                reads: vec![],
+                pass: 0,
+            }),
+            Command::SetPipeline(mesh_pipe),
+            Command::SetBindGroup(0, mesh_bg),
+            Command::SetVertexBuffer(0, vb, 0, vb_size),
+            Command::SetIndexBuffer(ib, IndexFormat::Uint16, 0, ib_size),
+        ]);
+        if use_indirect {
+            frame
+                .commands
+                .push(Command::DrawIndexedIndirect(indirect_buf, 0));
+        } else if alive_count > 0 {
+            frame.commands.push(Command::DrawIndexed(
+                Span {
+                    start: 0,
+                    end: DRONE_INDEX_COUNT,
+                },
+                0,
+                Span {
+                    start: 0,
+                    end: alive_count,
+                },
+            ));
+        }
+        frame.commands.push(Command::EndRenderPass);
+        Ok(alive_count)
+    }
+
+    fn build_painter_list(&self, arena: &ArenaState, alive: u32, pixels: [u32; 2]) -> PaintList {
+        let w = pixels[0] as f32;
+        let h = pixels[1] as f32;
+        let cx = w * 0.5;
+        let cy = h * 0.5;
+        let aspect = w / h.max(1.0);
+        let to_px = |wx: f32, wy: f32| -> (f32, f32) {
+            let (nx, ny) = if aspect > 1.0 {
+                (wx / aspect, wy)
+            } else {
+                (wx, wy * aspect)
+            };
+            (cx + nx * w * 0.5, cy + ny * h * 0.5)
+        };
+        let unit_px = (w.min(h)) * 0.5;
+
+        let mut list = PaintList::default();
+        let push_stroke = |list: &mut PaintList, path: Path, width: f32, color: Color| {
+            list.0.push(PainterCommand::Stroke {
+                path,
+                style: StrokeStyle {
+                    width,
+                    cap: LineCap::Round,
+                    join: LineJoin::Round,
+                    miter_limit: 4.0,
+                },
+                transform: Transform::identity(),
+                color,
+                alpha: 1.0,
+                op: CompositeOp::SourceOver,
+            });
+        };
+        let push_fill = |list: &mut PaintList, path: Path, color: Color| {
+            list.0.push(PainterCommand::Fill {
+                path,
+                rule: FillRule::NonZero,
+                transform: Transform::identity(),
+                color,
+                alpha: 1.0,
+                op: CompositeOp::SourceOver,
+            });
+        };
+
+        // 1. Analytic vector arena rings & crosshairs.
+        let arena_r_px = ARENA_RADIUS * unit_px;
+        push_stroke(
+            &mut list,
+            circle_path(cx, cy, arena_r_px),
+            (w.min(h) * 0.006).max(2.0),
+            Color {
+                r: 40,
+                g: 210,
+                b: 255,
+                a: 185,
+            },
+        );
+        push_stroke(
+            &mut list,
+            circle_path(cx, cy, arena_r_px * 0.52),
+            (w.min(h) * 0.003).max(1.5),
+            Color {
+                r: 120,
+                g: 80,
+                b: 255,
+                a: 120,
+            },
+        );
+
+        // 2. Active expanding pulse wave + player energy ship.
+        let (px, py) = to_px(arena.player_x, arena.player_y);
+        if arena.pulse_alpha > 0.02 {
+            let pr = arena.pulse_radius * unit_px;
+            if pr > 4.0 {
+                push_stroke(
+                    &mut list,
+                    circle_path(px, py, pr),
+                    (w.min(h) * 0.012).max(3.0),
+                    Color {
+                        r: 255,
+                        g: 75,
+                        b: 215,
+                        a: (arena.pulse_alpha * 240.0) as u8,
+                    },
+                );
+            }
+        }
+        let ship_r = (w.min(h) * 0.036).max(10.0);
+        push_fill(
+            &mut list,
+            diamond_path(px, py, ship_r),
+            Color {
+                r: 35,
+                g: 235,
+                b: 255,
+                a: 255,
+            },
+        );
+        push_fill(
+            &mut list,
+            diamond_path(px, py, ship_r * 0.52),
+            Color {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255,
+            },
+        );
+
+        // 3. Top glass HUD banner: GPU two-pass separable Gaussian blur over the live arena!
+        // Keep blur region compact (<= 4 tiles = 256×128 max) so single-submission HUD stays
+        // within 1-2 ms even on mobile GPUs while still crossing multi-tile boundaries (`x=64`).
+        // Offset safely below mobile status-bar / camera-cutout area when full-bleed (`viewport-fit="cover"`).
+        let banner_x = ((w * 0.06) as u32).min(pixels[0].saturating_sub(16));
+        let banner_y = ((h * 0.08) as u32)
+            .max(if pixels[1] > 1400 { 160 } else { 20 })
+            .min(pixels[1].saturating_sub(16));
+        let banner_w = ((w * 0.88) as u32)
+            .clamp(160, 440)
+            .min(pixels[0] - banner_x);
+        let banner_h = 84u32.min(pixels[1] - banner_y);
+        if arena.blur_enabled && banner_w >= 64 && banner_h >= 32 {
+            list.blur_rect(
+                banner_x,
+                banner_y,
+                banner_w,
+                banner_h,
+                5.0,
+                Some(Color {
+                    r: 12,
+                    g: 20,
+                    b: 46,
+                    a: 150,
+                }),
+            );
+        } else {
+            push_fill(
+                &mut list,
+                Path::rect(
+                    banner_x as f32,
+                    banner_y as f32,
+                    banner_w as f32,
+                    banner_h as f32,
+                ),
+                Color {
+                    r: 12,
+                    g: 20,
+                    b: 46,
+                    a: 210,
+                },
+            );
+        }
+        // Crisp cyan rim around the HUD glass panel.
+        push_stroke(
+            &mut list,
+            Path::round_rect(
+                banner_x as f32,
+                banner_y as f32,
+                banner_w as f32,
+                banner_h as f32,
+                [10.0; 4],
+            ),
+            2.0,
+            Color {
+                r: 65,
+                g: 225,
+                b: 255,
+                a: 220,
+            },
+        );
+
+        // 4. EXGL v3 wire round-trip -> dual-atlas glyph runs (Alpha8 text + RGBA8 badges + decorations).
+        let headline = format!("SWARM W{} S:{}", arena.wave, arena.score);
+        let mode_tag = if self.uses_indirect() { "IND" } else { "DIR" };
+        let blur_tag = if arena.blur_enabled { "ON" } else { "OFF" };
+        let subline = format!("{} DRN:{} BLUR:{}", mode_tag, alive, blur_tag);
+        let badge = if arena.pulse_alpha > 0.25 {
+            BADGE_BOLT
+        } else {
+            BADGE_CORE
+        };
+        let doc = build_exgl_banner(badge, &headline, &subline, 16.0, 0xEAF8_FFFF, 0x78E6_FFFF);
+        // Round-trip through `encode_exgl_v3` -> `decode_exgl` so the wire decoder runs live every frame.
+        let wire = encode_exgl_v3(&doc);
+        if let Ok(decoded) = decode_exgl(&wire) {
+            list.glyph_doc(
+                [(banner_x + 12) as f32, (banner_y + 10) as f32],
+                decoded,
+                Color {
+                    r: 235,
+                    g: 248,
+                    b: 255,
+                    a: 255,
+                },
+            );
+        }
+        list
+    }
+}
+
+impl FrameOverlay for SwarmOverlay {
+    fn on_shaders(
+        &mut self,
+        format: Format,
+        generation: u32,
+        keys: Option<&ShaderKeys>,
+    ) -> Result<(), Refusal> {
+        // Drop previous generation GPU handle state on device recovery.
+        if self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.generation != generation)
+        {
+            self.gpu = None;
+            self.picture_view = None;
+        }
+        if let Some(table) = keys {
+            let resolved = OverlayShaderKeys::from_table(table)?;
+            self.keys = Some(resolved);
+            let painter = Painter::new(
+                resolved.painter,
+                PAINTER_HANDLE_BASE,
+                SubmissionId(PAINTER_FIRST_TAG),
+            )
+            .with_target_format(format)
+            .with_glyph_shader(resolved.glyph)
+            .with_blur_shader(resolved.blur);
+            self.painter = Some(painter);
+        } else if let Some(painter) = self.painter.as_mut() {
+            painter.reset_for_generation();
+        }
+        let mut tel = self.telemetry.get();
+        tel.painter_ready = self.painter.is_some();
+        self.telemetry.set(tel);
+        Ok(())
+    }
+
+    fn on_frame(
+        &mut self,
+        sim: &Sim,
+        picture: Handle<Texture>,
+        pixels: [u32; 2],
+        generation: u32,
+        format: Format,
+        frame: &mut Frame,
+    ) -> Result<(), Refusal> {
+        let (arena, drones) = snapshot_drones(sim);
+        let picture_view = self.ensure_picture_view(picture, frame);
+        let visible = self.encode_swarm_compute_and_draw(
+            &arena,
+            &drones,
+            picture_view,
+            pixels,
+            generation,
+            format,
+            frame,
+        )?;
+
+        let mut charged_kib = 0u32;
+        if self.painter.is_some() {
+            let list = self.build_painter_list(&arena, visible, pixels);
+            let mut replay = Replay::new_with_rasterizer(
+                picture,
+                picture_view,
+                pixels[0],
+                pixels[1],
+                &list,
+                &mut self.rasterizer,
+            );
+            if let Some(painter) = self.painter.as_mut() {
+                if painter.can_encode() {
+                    match painter.encode_step(generation, &mut replay, frame) {
+                        Ok((Progress::Submitted, _))
+                        | Ok((Progress::Complete, _))
+                        | Ok((Progress::Pending, _)) => {}
+                        Err(e) => {
+                            return Err(Refusal(format!(
+                                "vector-swarm painter encode failed: {e}"
+                            )));
+                        }
+                    }
+                }
+                charged_kib = (painter.charged_bytes() / 1024) as u32;
+            }
+        }
+
+        let mut tel = self.telemetry.get();
+        tel.frames_encoded = tel.frames_encoded.saturating_add(1);
+        tel.last_visible_drones = visible;
+        tel.painter_charged_kib = charged_kib;
+        tel.painter_ready = self.painter.is_some();
+        self.telemetry.set(tel);
+        Ok(())
+    }
+
+    fn on_replies(&mut self, replies: &[Reply]) {
+        if let Some(painter) = self.painter.as_mut() {
+            let _ = painter.observe_embedded_replies(replies);
+        }
+    }
+
+    fn wants_continuous_frames(&self) -> bool {
+        true
+    }
+}
+
+fn push_bytes(frame: &mut Frame, data: &[u8]) -> ByteRange {
+    let offset = frame.bytes.len() as u32;
+    frame.bytes.extend_from_slice(data);
+    ByteRange {
+        offset,
+        length: data.len() as u32,
+    }
+}
+
+fn drone_mesh_bytes() -> (Vec<u8>, Vec<u8>) {
+    // Center + 6 perimeter star vertices (alternating outer tip and inner notch).
+    let mut verts: Vec<[f32; 3]> = Vec::with_capacity(7);
+    verts.push([0.0, 0.0, 0.0]);
+    for i in 0..6 {
+        let angle = (i as f32 / 6.0) * core::f32::consts::TAU;
+        let r = if i % 2 == 0 { 1.0 } else { 0.48 };
+        verts.push([
+            exact_game_core::math::cos(angle) * r,
+            exact_game_core::math::sin(angle) * r,
+            r,
+        ]);
+    }
+    let mut vb = Vec::with_capacity(verts.len() * DRONE_VERTEX_STRIDE as usize);
+    for v in verts {
+        for f in v {
+            vb.extend_from_slice(&f.to_le_bytes());
+        }
+    }
+    let indices: [u16; 18] = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 1];
+    let mut ib = Vec::with_capacity(indices.len() * 2);
+    for idx in indices {
+        ib.extend_from_slice(&idx.to_le_bytes());
+    }
+    (vb, ib)
+}
+
+fn circle_path(cx: f32, cy: f32, r: f32) -> Path {
+    Path::round_rect(cx - r, cy - r, r * 2.0, r * 2.0, [r; 4])
+}
+
+fn diamond_path(cx: f32, cy: f32, r: f32) -> Path {
+    let mut p = Path::new();
+    p.move_to(cx, cy - r);
+    p.line_to(cx + r * 0.82, cy);
+    p.line_to(cx, cy + r);
+    p.line_to(cx - r * 0.82, cy);
+    p.close();
+    p
+}
