@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 
-#[derive(Clone, Copy)]
-pub(super) struct CapturedInputs {
+#[derive(Clone, Copy, Debug)]
+pub struct CapturedInputs {
     pub clock: bool,
     pub shown: bool,
 }
 
-pub(super) struct LinkSelection {
+pub struct LinkSelection {
     pub native: bool,
     pub reports: bool,
     pub development: bool,

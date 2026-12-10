@@ -19,15 +19,25 @@ fn sides_visit() -> String {
         if rows == "nodes" {
             continue;
         }
-        let cfg = match t["feature"].as_str() {
-            None => String::new(),
-            Some("images") => "#[cfg(exact_canvas_images)] ".into(),
-            Some("native") => "#[cfg(exact_native)] ".into(),
-            Some("admission") => "#[cfg(exact_scene_admission)] ".into(),
-            Some("vectors") => "#[cfg(exact_vectors)] ".into(),
-            Some("sdui") => "#[cfg(any(not(target_os = \"android\"), exact_sdui))] ".into(),
-            Some("tier2_text") => "#[cfg(exact_tier2_text)] ".into(),
-            Some(other) => panic!("map the scene feature {other} to its selection"),
+        let cfg = if t["sparse_extension"] == true {
+            match t["feature"].as_str() {
+                None => "#[cfg(not(any(target_os = \"ios\", exact_no_scene_colours)))] ".into(),
+                Some("sdui") => {
+                    "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()
+                }
+                Some(other) => panic!("map the sparse scene feature {other} to its selection"),
+            }
+        } else {
+            match t["feature"].as_str() {
+                None => String::new(),
+                Some("images") => "#[cfg(exact_canvas_images)] ".into(),
+                Some("native") => "#[cfg(exact_native)] ".into(),
+                Some("admission") => "#[cfg(exact_scene_admission)] ".into(),
+                Some("vectors") => "#[cfg(exact_vectors)] ".into(),
+                Some("sdui") => "#[cfg(any(not(target_os = \"android\"), exact_sdui))] ".into(),
+                Some("tier2_text") => "#[cfg(exact_tier2_text)] ".into(),
+                Some(other) => panic!("map the scene feature {other} to its selection"),
+            }
         };
         fields += &format!("{cfg}{rows},\n");
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");

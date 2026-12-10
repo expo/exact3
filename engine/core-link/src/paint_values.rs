@@ -10,6 +10,7 @@ pub(super) fn parse(
     k: StyleId,
     f: PaintField,
     v: &Value,
+    allow_roles: bool,
 ) -> Option<PaintOp> {
     let mut patch = StyleProps::default();
     let resolved;
@@ -44,7 +45,7 @@ pub(super) fn parse(
             None => Tint::Current,
             Some(ColorValue::Fixed(c)) => Tint::Pair([c.0; 2]),
             Some(ColorValue::LightDark(l, d)) => Tint::Pair([l.0, d.0]),
-            Some(ColorValue::Role(id)) if cfg!(not(target_os = "ios")) => Tint::Role(id + 1),
+            Some(ColorValue::Role(id)) if allow_roles => Tint::Role(id + 1),
             _ => return None,
         };
         return Some(PaintOp::tint(tint));
@@ -60,7 +61,7 @@ pub(super) fn parse(
             SvgPaint::CurrentColor => VectorColor::Current,
             SvgPaint::Color(ColorValue::Fixed(c)) => VectorColor::Pair([c.0; 2]),
             SvgPaint::Color(ColorValue::LightDark(l, d)) => VectorColor::Pair([l.0, d.0]),
-            SvgPaint::Color(ColorValue::Role(id)) => VectorColor::Role(*id + 1),
+            SvgPaint::Color(ColorValue::Role(id)) if allow_roles => VectorColor::Role(*id + 1),
             _ => return None,
         };
         return Some(if f == PaintField::Fill {
@@ -132,7 +133,7 @@ pub(super) fn parse(
         (PaintField::Border(i), RowValue::Enum("currentcolor")) => Some(PaintOp::border_current(i)),
         (field, RowValue::ColorValue(colour)) => {
             if let ColorValue::Role(role) = colour {
-                return (cfg!(not(target_os = "ios"))
+                return (allow_roles
                     && matches!(field, PaintField::Background | PaintField::Border(_)))
                 .then(|| PaintOp::role(field, role + 1));
             }

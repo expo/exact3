@@ -84,7 +84,11 @@ fn inset_color(color: Option<Color>, shadowed: bool) -> Color {
 
 #[inline(never)]
 pub(super) fn paint<const BORDERS: bool>(
-    #[cfg_attr(target_os = "ios", allow(unused_variables))] sides: &mut exact_scene::Sides,
+    #[cfg_attr(
+        any(target_os = "ios", exact_no_scene_colours),
+        allow(unused_variables)
+    )]
+    sides: &mut exact_scene::Sides,
     node: u32,
     border: BorderPaint,
     style: &ComputedStyle,
@@ -117,7 +121,7 @@ pub(super) fn paint<const BORDERS: bool>(
         return Ok(None);
     }
     let mut colours = [[0; 2]; 4];
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
     let mut inset = 0;
     for (i, out) in colours.iter_mut().enumerate() {
         if widths[i] == 0. {
@@ -125,7 +129,7 @@ pub(super) fn paint<const BORDERS: bool>(
             continue;
         }
         if roles[i + 1] != 0 {
-            #[cfg(not(target_os = "ios"))]
+            #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
             {
                 inset |= u32::from(style.border_style[i] == 3) << i;
             }
@@ -145,9 +149,9 @@ pub(super) fn paint<const BORDERS: bool>(
             if let Some(pair) = color {
                 pair
             } else {
-                #[cfg(target_os = "ios")]
+                #[cfg(any(target_os = "ios", exact_no_scene_colours))]
                 return Err("border needs a scene colour role".into());
-                #[cfg(not(target_os = "ios"))]
+                #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
                 {
                     roles[i + 1] = exact_scene::ColourRole::CanvasText as u8;
                     [0; 2]
@@ -155,7 +159,7 @@ pub(super) fn paint<const BORDERS: bool>(
             }
         };
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
     if roles != [0; 5] || text_role != 0 || symbol_role != 0 {
         use exact_scene::{ColourRole, ColourRoles};
         let role = |id: u8| ColourRole::of(id.into()).ok_or("unknown scene colour role");
@@ -355,12 +359,12 @@ mod tests {
         assert_eq!((painted.node, left), (7, (1.001, 0x336699ff, 0x112233ff)));
         border.roles = 1 << 3;
         let role = paint::<true>(&mut sides, 7, border, &style, None, false, false);
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", exact_no_scene_colours))]
         assert_eq!(
             role.err().as_deref(),
             Some("border needs a scene colour role")
         );
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
         {
             use exact_scene::{ColourRole, ColourRoles, Side};
             assert_eq!(role.unwrap().map(|p| p.left), Some(1.001));

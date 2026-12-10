@@ -1,0 +1,15 @@
+check = "cargo test -p exact-macos --test appkit_hardware -- --ignored --nocapture --test-threads=1"
+
+gate = false
+platform = "macos"
+package = "exact-macos"
+paths = [
+    "host/macos",
+    "apple",
+    "engine",
+    "scene",
+    "apps/hello",
+    "apps/apple-appearance",
+    "apps/apple-text",
+]
+reason = "Native macOS AppKit hardware qualification (LLP 1252, P16): builds, ad-hoc signs, launches, and measures apps/hello (no_std), apps/apple-appearance, and apps/apple-text against the AppKit floor app."

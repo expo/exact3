@@ -2837,6 +2837,17 @@
       "feature": "vectors"
     },
     {
+      "name": "GlyphLines",
+      "rows": "glyph_lines",
+      "feature": "tier2_text",
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["flags", "u32"],
+        ["wire", "str"]
+      ]
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -2895,17 +2906,6 @@
         ["y_min", "f32"],
         ["y_max", "f32"],
         ["targets", "str"]
-      ]
-    },
-    {
-      "name": "GlyphLines",
-      "rows": "glyph_lines",
-      "feature": "tier2_text",
-      "key": ["node"],
-      "fields": [
-        ["node", "u32"],
-        ["flags", "u32"],
-        ["wire", "str"]
       ]
     }
   ],

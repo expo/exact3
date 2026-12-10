@@ -27,9 +27,10 @@ Without one of the two, a reviewer refuses the change.
 
 ## Platforms
 
-- **macOS, Windows, Linux, watchOS and tvOS app hosts.** They follow the beta. A change to shared
+- **Windows, Linux, watchOS and tvOS app hosts.** They follow the beta. A change to shared
   code keeps them compiling where they compile today; nothing is built for them, and no check is
-  added that only they read.
+  added that only they read. *(Native macOS AppKit host moved into active staged bring-up under
+  an explicit owner waiver on 2026-12-10; see `LLP 1252` below.)*
 - **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9). Last commit
   holding the retired `gpu/d3d12` code: `9b7ab6c51`.
 - **Android controls drawn or native beyond the settled set.** Text input, system dialogs, sheets,
@@ -195,6 +196,13 @@ Without one of the two, a reviewer refuses the change.
   Plan wire container (Format-7 sparse directory + fail-closed `decode_admitted::<MASK>` + sparse
   `EXCL` reader + host/OTA admission), retiring the legacy lexer, parser, formatter, and Format-6
   wire codec (`P17`, `W5`).
+- **Native macOS AppKit host (`host/macos/`)**
+  ([LLP 1252](../llp/1252-native-macos-appkit-host.rfc.md) D1–D5; owner waiver 2026-12-10): lifts
+  the macOS app-host deferral and the "no check is added that only they read" clause for
+  `host/macos/` tests (`Windows`, `Linux` desktop, `watchOS`, and `tvOS` remain deferred). Builds
+  native `aarch64-apple-darwin` AppKit `.app` bundles over `exact-apple-session` and `exact-scene`
+  in hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`), keeping `apple/swift/`
+  ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`).
 
 ## Named debt carried past M2
 

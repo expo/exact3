@@ -1455,18 +1455,18 @@ fn raster_tint(
                 return Ok(layout.text.ink(layout.color, layout.dark));
             }
             _ => {
-                #[cfg(not(target_os = "ios"))]
+                #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
                 {
                     exact_scene::ColourRole::CanvasText as u8
                 }
-                #[cfg(target_os = "ios")]
+                #[cfg(any(target_os = "ios", exact_no_scene_colours))]
                 {
                     return Err("raster tint needs a scene colour role".into());
                 }
             }
         },
     };
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
     {
         use exact_scene::{ColourRole, ColourRoles, Side};
         let (row, _) = ColourRoles::of_mut(sides)
@@ -1482,8 +1482,8 @@ fn raster_tint(
             });
         row.tint = ColourRole::of(role.into()).ok_or("unknown raster tint role")?;
     }
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", exact_no_scene_colours))]
     return Err(format!("raster tint requires colour role {role}"));
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
     Ok([0; 2])
 }

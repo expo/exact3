@@ -2,7 +2,7 @@
 //! feature catalogues (`LLP 1236.000` D3).
 
 /// Select the generated C and Swift scene header pair for the build's active catalogue.
-pub(super) fn scene_headers(
+pub fn scene_headers(
     scene_admission: bool,
     vectors: bool,
     native_hints: bool,

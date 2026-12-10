@@ -204,6 +204,7 @@ paths = [
     "gpu/web/tests",
     "gpu/wgpu/tests",
     "host/linux/tests",
+    "host/macos/tests",
     "host/terminal/tests",
     "host/tui-stub/tests",
     "js/admit/tests",

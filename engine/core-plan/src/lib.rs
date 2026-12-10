@@ -1123,7 +1123,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         p.regions
             .iter()
             .filter_map(|r| r.parent.map(|n| n.0 as usize)),
-        cfg!(not(target_os = "ios")) && links.style_column != Some(StyleColumn::Ios),
+        cfg!(not(any(target_os = "ios", exact_no_scene_colours)))
+            && links.style_column != Some(StyleColumn::Ios),
         |key| mapped(key.into(), 1),
     );
     if let Some(columns) = links.selected_columns::<SELECT>() {

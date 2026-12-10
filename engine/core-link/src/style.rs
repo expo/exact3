@@ -19,10 +19,31 @@ pub mod math;
 #[path = "paint_values.rs"]
 mod paint_values;
 
+pub const DEFAULT_ALLOW_ROLES: bool = cfg!(not(any(target_os = "ios", exact_no_scene_colours)));
+
 /// Parse represented fields with the same row setter as the current engine.
 /// A valid row with additional context or precision stays outside the admission domain,
 /// and so does a value a metric column decides: no column is given here.
 pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
+    parse_with_roles(plan, binding, value, DEFAULT_ALLOW_ROLES)
+}
+
+/// Like [`parse`], rejecting platform colour roles when `allow_roles` is `false`
+/// (literal-colour Apple product emission, `LLP 1252` D2.2).
+pub fn parse_literal_colours(
+    plan: &Plan,
+    binding: &BindingsRow,
+    value: &Value,
+) -> Option<Declaration> {
+    parse_with_roles(plan, binding, value, false)
+}
+
+fn parse_with_roles(
+    plan: &Plan,
+    binding: &BindingsRow,
+    value: &Value,
+    allow_roles: bool,
+) -> Option<Declaration> {
     use exact_kernel_style::style::{metrics, scale, theme};
     // The setter reads a metric's name in the process's column, whoever wrote the row.
     if value.as_str().and_then(metrics::named).is_some() {
@@ -30,7 +51,7 @@ pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declar
     }
     // The theme reader notes each base name before it reads the scale for it, in the
     // process's column. The plans admitted define none of their own.
-    let (declaration, read) = theme::recorded(|| set(plan, binding, value));
+    let (declaration, read) = theme::recorded(|| set(plan, binding, value, allow_roles));
     if read.iter().any(|name| scale::is_base(name)) {
         return None;
     }
@@ -84,7 +105,12 @@ pub(super) fn in_column(
 
 /// The row setter's answer for one declaration, read in whatever column the process
 /// shows: only [`parse`] calls it, for a value no column decides.
-fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
+fn set(
+    plan: &Plan,
+    binding: &BindingsRow,
+    value: &Value,
+    allow_roles: bool,
+) -> Option<Declaration> {
     use exact_kernel_style::{
         style::relative::Unit, ColorValue, RowValue, StyleId as K, StyleProps,
     };
@@ -141,7 +167,8 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
-        return paint_values::parse(plan, binding, id, field, value).map(Declaration::Paint);
+        return paint_values::parse(plan, binding, id, field, value, allow_roles)
+            .map(Declaration::Paint);
     }
     let box_property = super::style_operand(id).filter(|&p| box_values::supports(p));
     if box_property.is_none()
@@ -255,7 +282,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         K::TextColor => match patch.text_color {
             ColorValue::Fixed(c) => StyleValue::Color(c.0),
             ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
-            ColorValue::Role(id) if cfg!(not(target_os = "ios")) => StyleValue::ColorRole(id + 1),
+            ColorValue::Role(id) if allow_roles => StyleValue::ColorRole(id + 1),
             ColorValue::Wide(_) => match patch.text_color.fallback() {
                 ColorValue::Fixed(c) => StyleValue::Color(c.0),
                 ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
@@ -348,11 +375,30 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
 /// base length an author names, as that column has it. A product embeds only the
 /// representable answers for its own literals, one for each column that has one.
 pub fn metric(plan: &Plan, b: &BindingsRow, value: &Value, column: Column) -> Option<StyleValue> {
+    metric_with_roles(plan, b, value, column, DEFAULT_ALLOW_ROLES)
+}
+
+pub(super) fn metric_literal_colours(
+    plan: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+    column: Column,
+) -> Option<StyleValue> {
+    metric_with_roles(plan, b, value, column, false)
+}
+
+pub(super) fn metric_with_roles(
+    plan: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+    column: Column,
+    allow_roles: bool,
+) -> Option<StyleValue> {
     super::style_operand(exact_kernel_style::StyleId::from_bit(u32::from(b.id))?)?;
     let written = in_column(plan, b, value, column)?;
     // Enum variants have compound Rust constructors. The metric product table
     // contains only the scalar operands.
-    match parse(plan, b, &written)? {
+    match parse_with_roles(plan, b, &written, allow_roles)? {
         Declaration::Set(
             v @ (StyleValue::Length(_)
             | StyleValue::Percent(_)

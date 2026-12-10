@@ -1,0 +1,108 @@
+import AppKit
+import Foundation
+
+@main
+final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
+  private var window: ExactWindow?
+  private var sessionView: SessionView?
+
+  static func main() {
+    let app = NSApplication.shared
+    let delegate = ExactMacAppDelegate()
+    app.delegate = delegate
+    let headless = ProcessInfo.processInfo.arguments.contains("--exact-background")
+    app.setActivationPolicy(headless ? .accessory : .regular)
+    app.run()
+  }
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    installStandardMenuBar()
+    guard let planURL = Bundle.main.url(forResource: "plan", withExtension: "bin"),
+      let planData = try? Data(contentsOf: planURL)
+    else {
+      fputs("exact-macos: missing Resources/plan.bin\n", stderr)
+      NSApp.terminate(nil)
+      return
+    }
+    let info = Bundle.main.infoDictionary ?? [:]
+    let title =
+      (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? "Exact"
+    let startURL = (info["ExactStartURL"] as? String) ?? "/"
+    let winDict = info["ExactWindow"] as? [String: Any] ?? [:]
+    let width = (winDict["width"] as? NSNumber)?.doubleValue ?? 900
+    let height = (winDict["height"] as? NSNumber)?.doubleValue ?? 640
+    let minWidth = (winDict["minWidth"] as? NSNumber)?.doubleValue ?? 320
+    let minHeight = (winDict["minHeight"] as? NSNumber)?.doubleValue ?? 240
+
+    let contentRect = NSRect(x: 0, y: 0, width: width, height: height)
+    let win = ExactWindow(
+      contentRect: contentRect,
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false)
+    win.title = title
+    win.minSize = NSSize(width: minWidth, height: minHeight)
+    // Opt out of AppKit automatic restoration unless configured; avoids scroll-time window-server stalls (`D3.4`).
+    win.isRestorable = false
+    // Disable AppKit automatic whole-tree key-view-loop recalculation (`D3.1`).
+    win.autorecalculatesKeyViewLoop = false
+    win.center()
+
+    let view = SessionView(planData: planData, startURL: startURL, frame: contentRect)
+    view.autoresizingMask = [.width, .height]
+    win.contentView = view
+    win.sessionView = view
+    win.initialFirstResponder = view
+    self.window = win
+    self.sessionView = view
+
+    view.bootIfNeeded()
+    if ProcessInfo.processInfo.arguments.contains("--exact-background") {
+      win.orderBack(nil)
+    } else {
+      win.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+    }
+  }
+
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    true
+  }
+
+  private func installStandardMenuBar() {
+    let mainMenu = NSMenu()
+
+    let appItem = NSMenuItem()
+    mainMenu.addItem(appItem)
+    let appMenu = NSMenu()
+    let name = ProcessInfo.processInfo.processName
+    appMenu.addItem(
+      withTitle: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appItem.submenu = appMenu
+
+    let editItem = NSMenuItem()
+    mainMenu.addItem(editItem)
+    let editMenu = NSMenu(title: "Edit")
+    editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+    editMenu.addItem(.separator())
+    editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    editMenu.addItem(
+      withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editItem.submenu = editMenu
+
+    let windowItem = NSMenuItem()
+    mainMenu.addItem(windowItem)
+    let windowMenu = NSMenu(title: "Window")
+    windowMenu.addItem(
+      withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    windowMenu.addItem(
+      withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    windowItem.submenu = windowMenu
+
+    NSApp.mainMenu = mainMenu
+    NSApp.windowsMenu = windowMenu
+  }
+}

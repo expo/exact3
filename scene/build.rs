@@ -466,6 +466,7 @@ fn main() {
         "native",
         "scene_admission",
         "scene_colours",
+        "no_scene_colours",
         "vectors",
         "vector_images",
         "sdui",
@@ -753,8 +754,21 @@ fn add_typography(table: &mut Value) {
 }
 fn scene_colours() -> bool {
     env::var("CARGO_CFG_TARGET_OS").expect("Cargo target OS") != "ios"
+        && env::var_os("CARGO_CFG_EXACT_NO_SCENE_COLOURS").is_none()
 }
 fn generate(table: &Value, suffix: &str) {
+    let mut seen_sparse = false;
+    for row in list(&table["tables"]) {
+        if row["sparse_extension"] == true {
+            seen_sparse = true;
+        } else {
+            assert!(
+                !seen_sparse,
+                "non-sparse table {} follows a sparse_extension table in scene.json; keep sparse_extension tables last so Table discriminants match across Rust, Swift, and Kotlin (LLP 1252 D2.1)",
+                s(row)
+            );
+        }
+    }
     let mut literal = table.clone();
     let tables = literal["tables"].as_array_mut().unwrap();
     let all = tables.len();
@@ -770,7 +784,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let mut rust = format!("pub const SCHEMA: u32 = {version};\n");
     let mut c = String::from("#pragma once\n#include <stdint.h>\n");
     let mut swift = format!(
-        "// Generated from scene/tables/scene.json.\nimport CoreGraphics\nimport Foundation\nlet sceneSchema: UInt32 = {version}\n"
+        "// Generated from scene/tables/scene.json.\nimport CoreGraphics\nimport Foundation\n#if canImport(UIKit)\nimport UIKit\n#elseif canImport(AppKit)\nimport AppKit\n#endif\nlet sceneSchema: UInt32 = {version}\n"
     );
     let records = [("Tier", "tiers"), ("Role", "roles"), ("Presentation", "presentations")];
     let tables = [("Host", "hosts"), ("Kind", "kinds"), ("Table", "tables"), ("Phase", "phases")];
@@ -812,7 +826,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
                 .join(", ");
             w!(cases, "case {index}: return [{attributes}]\n");
         }
-        w!(swift, "#if canImport(UIKit)\nfunc textDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any] {{ switch raw {{ {cases}default: preconditionFailure(\"unknown text decoration; extend the scene table\") }} }}\n#endif\n");
+        w!(swift, "#if canImport(UIKit) || canImport(AppKit)\nfunc textDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any] {{ switch raw {{ {cases}default: preconditionFailure(\"unknown text decoration; extend the scene table\") }} }}\n#endif\n");
     }
     let styles = list(&kernel["styles"])
         .iter()
@@ -825,7 +839,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
         .iter()
         .map(|(k, v)| format!("case .{k}: return .{}\n", s(v)))
         .collect::<String>();
-    w!(swift, "#if canImport(UIKit)\nfunc textAlignment(_ raw: UInt32) -> NSTextAlignment {{ switch SceneKernelTextAlign(rawValue:raw)! {{ {align}case .end: preconditionFailure(\"unresolved text-align end; resolve its direction in the scene\") }} }}\n#endif\n");
+    w!(swift, "#if canImport(UIKit) || canImport(AppKit)\nfunc textAlignment(_ raw: UInt32) -> NSTextAlignment {{ switch SceneKernelTextAlign(rawValue:raw)! {{ {align}case .end: preconditionFailure(\"unresolved text-align end; resolve its direction in the scene\") }} }}\n#endif\n");
     w!(
         rust,
         "pub const UIKIT_HEADING_PROPERTY: u32 = {};\n",

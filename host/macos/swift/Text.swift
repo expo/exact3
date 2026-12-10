@@ -1,0 +1,384 @@
+import AppKit
+import CoreText
+import Foundation
+
+func macTextWeight(_ css: UInt32) -> NSFont.Weight {
+  let weights: [NSFont.Weight] = [
+    .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black,
+  ]
+  let clamped = min(8, max(0, CGFloat(css) / 100.0 - 1.0))
+  let lo = Int(clamped)
+  let hi = min(8, lo + 1)
+  let frac = clamped - CGFloat(lo)
+  return NSFont.Weight(
+    rawValue: weights[lo].rawValue + (weights[hi].rawValue - weights[lo].rawValue) * frac)
+}
+
+func resolveMacFont(
+  size: CGFloat, weight: UInt32, slant: UInt32, numeric: UInt32, family: UInt32 = 0
+)
+  -> NSFont
+{
+  let points = max(1, size)
+  let w = weight == 0 ? NSFont.Weight.regular : macTextWeight(weight)
+  var font: NSFont
+  switch family {
+  case 5, 6:
+    font = NSFont.monospacedSystemFont(ofSize: points, weight: w)
+  case 3, 4, 7:
+    let sys = NSFont.systemFont(ofSize: points, weight: w)
+    if let desc = sys.fontDescriptor.withDesign(family == 7 ? .rounded : .serif),
+      let designed = NSFont(descriptor: desc, size: points)
+    {
+      font = designed
+    } else {
+      font = sys
+    }
+  default:
+    font = NSFont.systemFont(ofSize: points, weight: w)
+  }
+  if slant != 0 {
+    let desc = font.fontDescriptor.withSymbolicTraits(
+      font.fontDescriptor.symbolicTraits.union(.italic))
+    if let italic = NSFont(descriptor: desc, size: points) {
+      font = italic
+    }
+  }
+  if numeric == 1 {
+    let settings: [[NSFontDescriptor.FeatureKey: Any]] = [
+      [.typeIdentifier: kNumberSpacingType, .selectorIdentifier: kMonospacedNumbersSelector]
+    ]
+    let desc = font.fontDescriptor.addingAttributes([.featureSettings: settings])
+    if let tabular = NSFont(descriptor: desc, size: points) {
+      font = tabular
+    }
+  }
+  return font
+}
+
+/// Plain text measurement callback used by `#![no_std]` minimal core products (`apps/hello`).
+func measurePlainTextMac(
+  _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
+  _ out: UnsafeMutablePointer<ExactSceneMetrics>?
+) {
+  guard let out else { return }
+  let text =
+    bytes.map { String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self) }
+    ?? ""
+  let font = NSFont.systemFont(ofSize: CGFloat(max(1, size)))
+  out.pointee = measureAttributedMac(
+    NSAttributedString(string: text, attributes: [.font: font]),
+    font: font, width: width, lineHeight: nil, clamp: 0)
+}
+
+/// Precomputed single-character advances for non-kerning tabular-nums ASCII measurement.
+final class MacAsciiGlyphTable {
+  private let advances: [CGFloat]
+  let lineHeight: CGFloat
+  let ascender: CGFloat
+  let descender: CGFloat
+
+  init(_ font: NSFont) {
+    let sample: [UInt8] = Array("0123456789.,+-:%$".utf8)
+    let attrs: [NSAttributedString.Key: Any] = [.font: font]
+    let base = ("0" as NSString).size(withAttributes: attrs).height
+    lineHeight = base
+    ascender = font.ascender
+    descender = font.descender
+    var adv = [CGFloat](repeating: .nan, count: 128)
+    for b in sample {
+      let s = (String(UnicodeScalar(b)) as NSString).size(withAttributes: attrs)
+      if s.height == base { adv[Int(b)] = s.width }
+    }
+    advances = adv
+  }
+
+  func measureWidth(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, count: Int) -> CGFloat? {
+    guard count > 0, start >= 0, start + count <= bytes.count else { return nil }
+    var sum: CGFloat = 0
+    for i in start..<(start + count) {
+      let b = bytes[i]
+      guard b < 128 else { return nil }
+      let a = advances[Int(b)]
+      guard !a.isNaN else { return nil }
+      sum += a
+    }
+    return sum
+  }
+}
+
+/// Session-free CoreText measurement helper for `ExactStyledMeasure` (`LLP 1252` D4).
+func measureStyledTextMac(
+  _ runs: UnsafePointer<ExactSceneMeasureRun>?, _ count: Int,
+  _ paragraph: UnsafePointer<ExactSceneMeasureParagraph>?, _ bytes: UnsafePointer<UInt8>?,
+  _ byteCount: Int, _ width: Float, _ out: UnsafeMutablePointer<ExactSceneMetrics>?
+) {
+  guard let runs, let paragraph, let bytes, let out else { return }
+  let runBuf = UnsafeBufferPointer(start: runs, count: count)
+  let arena = UnsafeBufferPointer(start: bytes, count: byteCount)
+  let p = paragraph.pointee
+  let lineHeight: CGFloat? = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
+  let clamp = Int(p.clamp)
+  let whitespace = p.whitespace
+  let nowrap = macWhitespaceIsNowrap(whitespace)
+  let effectiveWidth = nowrap ? Float.infinity : width
+
+  if runBuf.count == 1 && runBuf[0].style.spacing == 0 {
+    let run = runBuf[0]
+    let font = resolveMacFont(
+      size: CGFloat(run.style.size), weight: run.style.weight,
+      slant: run.style.slant, numeric: run.style.numeric, family: run.style.family)
+    let text = sliceUTF8(arena, run.text_offset, run.text_count, whitespace: whitespace)
+    if !text.contains("\n") && !text.contains("\t") {
+      let sz = (text as NSString).size(withAttributes: [.font: font])
+      if !effectiveWidth.isFinite || ceil(sz.width) <= CGFloat(effectiveWidth) {
+        let h = ceil(lineHeight ?? sz.height)
+        let base =
+          font.ascender + (lineHeight.map { ($0 - font.ascender + font.descender) / 2 } ?? 0)
+        out.pointee = ExactSceneMetrics(
+          width: Float(ceil(sz.width)), height: Float(h),
+          baseline: clampBaselineMac(base, height: Float(h)))
+        return
+      }
+    }
+  }
+
+  let composed = NSMutableAttributedString()
+  var leadFont = NSFont.systemFont(ofSize: CGFloat(max(1, p.strut.size)))
+  for (idx, run) in runBuf.enumerated() {
+    let font = resolveMacFont(
+      size: CGFloat(run.style.size), weight: run.style.weight,
+      slant: run.style.slant, numeric: run.style.numeric, family: run.style.family)
+    if idx == 0 { leadFont = font }
+    let text = sliceUTF8(arena, run.text_offset, run.text_count, whitespace: whitespace)
+    var attrs: [NSAttributedString.Key: Any] = [.font: font]
+    if run.style.spacing != 0 {
+      attrs[.kern] = CGFloat(run.style.spacing)
+    }
+    if let lh = lineHeight {
+      let style = NSMutableParagraphStyle()
+      style.minimumLineHeight = lh
+      style.maximumLineHeight = lh
+      attrs[.paragraphStyle] = style
+    }
+    composed.append(NSAttributedString(string: text, attributes: attrs))
+  }
+  out.pointee = measureAttributedMac(
+    composed, font: leadFont, width: effectiveWidth, lineHeight: lineHeight, clamp: clamp)
+}
+
+private func sliceUTF8(
+  _ arena: UnsafeBufferPointer<UInt8>, _ offset: UInt32, _ count: UInt32, whitespace: UInt32
+) -> String {
+  let start = Int(offset)
+  let len = Int(count)
+  guard len > 0, start >= 0, start + len <= arena.count else { return "" }
+  let raw = String(
+    decoding: UnsafeBufferPointer(rebasing: arena[start..<(start + len)]), as: UTF8.self)
+  if macWhitespaceIsPre(whitespace) {
+    return raw
+  }
+  return collapseWhitespace(raw)
+}
+
+func collapseWhitespace(_ input: String) -> String {
+  var out = String()
+  out.reserveCapacity(input.count)
+  var lastSpace = false
+  for ch in input {
+    if ch == " " || ch == "\n" || ch == "\r" || ch == "\t" {
+      if !lastSpace {
+        out.append(" ")
+        lastSpace = true
+      }
+    } else {
+      out.append(ch)
+      lastSpace = false
+    }
+  }
+  return out
+}
+
+private func clampBaselineMac(_ value: CGFloat, height: Float) -> Float {
+  Float(min(CGFloat(height), max(0, value)))
+}
+
+private func measureAttributedMac(
+  _ attributed: NSAttributedString, font: NSFont, width: Float, lineHeight: CGFloat?, clamp: Int
+) -> ExactSceneMetrics {
+  guard attributed.length > 0 else {
+    let h = Float(ceil(lineHeight ?? (font.ascender - font.descender + font.leading)))
+    return ExactSceneMetrics(
+      width: 0, height: h, baseline: clampBaselineMac(font.ascender, height: h))
+  }
+  let maxW: CGFloat = width.isFinite ? CGFloat(max(1, width)) : 1_000_000
+  let framesetter = CTFramesetterCreateWithAttributedString(attributed)
+  let path = CGPath(rect: CGRect(x: 0, y: 0, width: maxW, height: 1_000_000), transform: nil)
+  let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+  let lines = CTFrameGetLines(frame) as! [CTLine]
+  if lines.isEmpty {
+    let h = Float(ceil(lineHeight ?? (font.ascender - font.descender + font.leading)))
+    return ExactSceneMetrics(
+      width: 0, height: h, baseline: clampBaselineMac(font.ascender, height: h))
+  }
+  let count = clamp > 0 ? min(clamp, lines.count) : lines.count
+  var maxLineW: CGFloat = 0
+  var totalH: CGFloat = 0
+  var firstBaseline: CGFloat = font.ascender
+  for i in 0..<count {
+    var asc: CGFloat = 0
+    var desc: CGFloat = 0
+    var lead: CGFloat = 0
+    let w = CGFloat(CTLineGetTypographicBounds(lines[i], &asc, &desc, &lead))
+    maxLineW = max(maxLineW, w)
+    let lh = lineHeight ?? ceil(asc + desc + lead)
+    if i == 0 {
+      firstBaseline = asc + (lineHeight.map { ($0 - asc - desc) / 2 } ?? 0)
+    }
+    totalH += lh
+  }
+  let h = Float(ceil(totalH))
+  return ExactSceneMetrics(
+    width: Float(ceil(min(maxW, maxLineW))),
+    height: h,
+    baseline: clampBaselineMac(firstBaseline, height: h))
+}
+
+/// CoreText-rendered layer-backed text view. Never reads `Snapshot` FFI inside `draw(_:)`,
+/// preserving responsive-scrolling thread safety (`LLP 1252` D3.4).
+final class SceneTextView: NSView {
+  private var attributed: NSAttributedString = NSAttributedString()
+  private var plainText: String = ""
+  private var clamp: Int = 0
+  private var ellipsis: Bool = false
+  private var lineHeight: CGFloat?
+  private var alignment: NSTextAlignment = .natural
+  private var lightInk: UInt32 = 0
+  private var darkInk: UInt32 = 0
+  private var hasAuthoredInk: Bool = false
+  private var lastKey: String = ""
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layerContentsRedrawPolicy = .onSetNeedsDisplay
+  }
+
+  required init?(coder: NSCoder) {
+    preconditionFailure("create SceneTextView programmatically")
+  }
+
+  override var isFlipped: Bool { true }
+  override var isOpaque: Bool { false }
+
+  func configure(
+    text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
+    alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
+    clamp: Int, ellipsis: Bool, whitespace: UInt32
+  ) {
+    let displayed = macWhitespaceIsPre(whitespace) ? text : collapseWhitespace(text)
+    let key =
+      "\(displayed)|\(font.fontName)|\(font.pointSize)|\(lightInk)|\(darkInk)|\(hasInk)|\(alignment.rawValue)|\(decoration)|\(spacing)|\(lineHeight ?? -1)|\(clamp)|\(ellipsis)"
+    if key == lastKey { return }
+    lastKey = key
+    self.plainText = displayed
+    self.clamp = clamp
+    self.ellipsis = ellipsis
+    self.lineHeight = lineHeight
+    self.alignment = alignment
+    self.lightInk = lightInk
+    self.darkInk = darkInk
+    self.hasAuthoredInk = hasInk
+    rebuildAttributed(font: font, decoration: decoration, spacing: spacing)
+    needsDisplay = true
+  }
+
+  func refreshAppearance(font: NSFont, decoration: UInt32, spacing: Float) {
+    rebuildAttributed(font: font, decoration: decoration, spacing: spacing)
+    needsDisplay = true
+  }
+
+  private func rebuildAttributed(font: NSFont, decoration: UInt32, spacing: Float) {
+    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let color: NSColor =
+      hasAuthoredInk ? packedNSColor(dark ? darkInk : lightInk) : NSColor.labelColor
+    let style = NSMutableParagraphStyle()
+    style.alignment = alignment
+    if let lh = lineHeight {
+      style.minimumLineHeight = lh
+      style.maximumLineHeight = lh
+    }
+    var attrs: [NSAttributedString.Key: Any] = [
+      .font: font,
+      .foregroundColor: color,
+      .paragraphStyle: style,
+    ]
+    if spacing != 0 { attrs[.kern] = CGFloat(spacing) }
+    if macosHasTypography && decoration != 0 {
+      for (k, v) in macTextDecoration(decoration) { attrs[k] = v }
+    }
+    attributed = NSAttributedString(string: plainText, attributes: attrs)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    if let scale = window?.backingScaleFactor {
+      layer?.contentsScale = scale
+    }
+    needsDisplay = true
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // Non-interactive static text passes pointer hits through to enclosing buttons/containers.
+    nil
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    guard attributed.length > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+    ctx.saveGState()
+    // Unflip CGContext for CoreText so glyphs render right-side-up inside our flipped NSView.
+    ctx.translateBy(x: 0, y: bounds.height)
+    ctx.scaleBy(x: 1, y: -1)
+    ctx.textMatrix = .identity
+
+    let framesetter = CTFramesetterCreateWithAttributedString(attributed)
+    let rect = CGRect(x: 0, y: 0, width: max(1, bounds.width), height: max(1, bounds.height))
+    let path = CGPath(rect: rect, transform: nil)
+    let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+    let lines = CTFrameGetLines(frame) as! [CTLine]
+    let limit = clamp > 0 ? min(clamp, lines.count) : lines.count
+    var origins = [CGPoint](repeating: .zero, count: lines.count)
+    CTFrameGetLineOrigins(frame, CFRange(location: 0, length: lines.count), &origins)
+
+    for i in 0..<limit {
+      var line = lines[i]
+      if ellipsis && i == limit - 1
+        && (limit < lines.count
+          || CTLineGetTypographicBounds(line, nil, nil, nil) > Double(bounds.width))
+      {
+        let truncAttrs = attributed.attributes(at: 0, effectiveRange: nil)
+        let token = CTLineCreateWithAttributedString(
+          NSAttributedString(string: "\u{2026}", attributes: truncAttrs))
+        if let truncated = CTLineCreateTruncatedLine(line, Double(bounds.width), .end, token) {
+          line = truncated
+        }
+      }
+      ctx.textPosition = origins[i]
+      CTLineDraw(line, ctx)
+    }
+    ctx.restoreGState()
+  }
+
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+  override func accessibilityValue() -> Any? { plainText }
+  override func accessibilityLabel() -> String? { plainText }
+}
+
+func packedNSColor(_ rgba: UInt32) -> NSColor {
+  NSColor(
+    srgbRed: CGFloat((rgba >> 24) & 255) / 255.0,
+    green: CGFloat((rgba >> 16) & 255) / 255.0,
+    blue: CGFloat((rgba >> 8) & 255) / 255.0,
+    alpha: CGFloat(rgba & 255) / 255.0)
+}

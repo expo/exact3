@@ -116,11 +116,13 @@ mod sdui;
 mod world;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 mod captured_inputs;
+pub use captured_inputs::{CapturedInputs, LinkSelection};
 mod catalogue;
 mod core_product;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
-    build_dev_device, build_observed_pair, build_tier2,
+    build_dev_device, build_observed_pair, build_target_core_archive, build_tier2,
+    core_archive_recipe, CoreArchivePlan,
 };
 pub mod dev_host;
 mod images;
@@ -146,7 +148,10 @@ pub use publication::outcome;
 use publication::{directory_bytes, launch_link, worlds};
 #[cfg(test)]
 use publication::{plist, plist_for_world};
-pub use swift_hooks::{emit_image_loader_hooks, emit_row_raster_list_links};
+pub use scene_headers::scene_headers;
+pub use swift_hooks::{
+    emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, TIER2_TEXT_C_HEADER,
+};
 pub mod resident;
 pub mod seed_patches;
 mod vectors;

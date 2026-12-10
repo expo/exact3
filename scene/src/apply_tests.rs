@@ -172,6 +172,11 @@ pub(super) fn populate_all_sides_for_node(
             String::new(),
         ),
     );
+    #[cfg(exact_tier2_text)]
+    sides.glyph_lines.insert(
+        key,
+        (GlyphLines { node, flags: 0, ..GlyphLines::default() }, format!("EXGL-{node}")),
+    );
     #[cfg(exact_scene_colours)]
     {
         sides

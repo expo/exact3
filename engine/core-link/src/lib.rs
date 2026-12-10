@@ -135,6 +135,25 @@ pub const DYNAMIC: Links = Links {
     native: Some(const { &exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() }),
 };
 
+/// Dynamic links rejecting platform colour roles for literal-colour product admission
+/// (`LLP 1252` D2.2).
+const DYNAMIC_LITERAL_COLOURS: Links = Links {
+    styles: Some(&StyleUnit {
+        borders: Some(exact_core_plan::read_border),
+        grid: Some(grid::LINK),
+        math: Some(style::math::attach),
+        typography: Some(exact_core_layout::with_typography),
+        insets: Some(exact_core::layout_seam::enable_insets),
+        named: Some(exact_core_plan::NAMED_STYLES),
+        metric: Some(style::metric_literal_colours),
+        baked: Some(exact_core_plan::baked::prepare_guarded),
+        paint: Some(&BOUND_PAINT),
+        parse: style::parse_literal_colours,
+        bind: Some(exact_core_plan::bind_painted_style),
+    }),
+    ..DYNAMIC
+};
+
 /// The regions of a delivered list and their resources, found in the plan as it runs: the
 /// links of a product name its plan's own.
 fn delivered(p: &Plan) -> impl Iterator<Item = (u32, u32)> {
@@ -573,25 +592,25 @@ pub fn plan_uses_video(p: &Plan) -> bool {
 }
 
 pub fn emit(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, exact_core_plan::IMAGE_NODES, false, None).map(|(src, _)| src)
+    emit_for(p, false, exact_core_plan::IMAGE_NODES, false, None, false).map(|(src, _)| src)
 }
 
 /// Emit product-scoped runtime links for a host whose scene catalogue carries
 /// image nodes and sources (`exact_canvas_images`), even when the build tool
 /// itself is compiled without that cfg.
 pub fn emit_images(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, true, false, None).map(|(src, _)| src)
+    emit_for(p, false, true, false, None, false).map(|(src, _)| src)
 }
 
 /// Emit product-scoped Tier-2 runtime links selecting `driver_*_tier2` for `p`'s exact
 /// solver set (`LLP 1236.000` D1, `P9`, `P18`).
 pub fn emit_tier2(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, exact_core_plan::IMAGE_NODES, true, None).map(|(src, _)| src)
+    emit_for(p, false, exact_core_plan::IMAGE_NODES, true, None, false).map(|(src, _)| src)
 }
 
 /// Emit product-scoped Tier-2 runtime links with image nodes enabled (`LLP 1236.000` D1).
 pub fn emit_images_tier2(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, true, true, None).map(|(src, _)| src)
+    emit_for(p, false, true, true, None, false).map(|(src, _)| src)
 }
 
 /// Emit product-scoped links for a target native archive whose `exact_native` /
@@ -603,8 +622,21 @@ pub fn emit_native(
     native: bool,
     scene_admission: bool,
 ) -> Result<String, String> {
+    emit_native_with_colours(p, with_images, tier2, native, scene_admission, false)
+}
+
+/// Like [`emit_native`], optionally forcing literal-colour admission (`literal_colours = true`)
+/// for target archives compiled with `--cfg exact_no_scene_colours` (`LLP 1252` D2.2).
+pub fn emit_native_with_colours(
+    p: &Plan,
+    with_images: bool,
+    tier2: bool,
+    native: bool,
+    scene_admission: bool,
+    literal_colours: bool,
+) -> Result<String, String> {
     let native_cfg = native.then_some(scene_admission);
-    emit_for(p, false, with_images, tier2, native_cfg).map(|(src, _)| src)
+    emit_for(p, false, with_images, tier2, native_cfg, literal_colours).map(|(src, _)| src)
 }
 
 /// Emit product-scoped terminal [`Links`] for `p` (LLP 1211): selects
@@ -612,13 +644,13 @@ pub fn emit_native(
 /// evaluators, styles, regions, clips, and sources `p` actually uses so shipped TUI
 /// binaries omit `exact-core-link` and the runtime style parser (P9).
 pub fn emit_terminal(p: &Plan) -> Result<String, String> {
-    emit_for(p, true, false, false, None).map(|(src, _)| src)
+    emit_for(p, true, false, false, None, false).map(|(src, _)| src)
 }
 
 /// Emit a self-contained Rust module defining `LINKS`, `DATA`, `EDITS`, `ROUTES`,
 /// `SELECT`, `TerminalHost`, and `boot` for a product-linked terminal binary.
 pub fn emit_terminal_module(p: &Plan) -> Result<String, String> {
-    let (links, uses_data) = emit_for(p, true, false, false, None)?;
+    let (links, uses_data) = emit_for(p, true, false, false, None, false)?;
     let mut out = String::new();
     writeln!(
         out,
@@ -657,12 +689,15 @@ fn emit_for(
     with_images: bool,
     tier2: bool,
     native_target: Option<bool>,
+    literal_colours: bool,
 ) -> Result<(String, bool), String> {
     // Admitted as a product carries it: a literal a column decides by its answer for each
     // column, and no other value a column decides. The column is the building process's
     // (or `StyleColumn::Terminal` for terminal products).
     let mut base_links = if terminal_surface {
         terminal()
+    } else if literal_colours {
+        DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios)
     } else {
         DYNAMIC.in_column(exact_kernel_style::style::metrics::column())
     };
@@ -795,8 +830,8 @@ fn emit_for(
         Some(with) => format!("Some(exact_core_plan::{with}::<{rows}>())"),
     };
     let mut edges = BTreeSet::new();
-    let styles =
-        style_entries(p, &mut edges, unread, terminal_surface).unwrap_or_else(|| "None".into());
+    let styles = style_entries(p, &mut edges, unread, terminal_surface, literal_colours)
+        .unwrap_or_else(|| "None".into());
     let uses_data = exact_core_plan::uses_data(p, &admission.used);
     let mut data = "None".to_owned();
     if uses_data {
@@ -935,6 +970,7 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
         &mut BTreeSet::new(),
         exact_core_plan::unread_rows(p),
         false,
+        false,
     )
 }
 
@@ -943,19 +979,25 @@ fn style_entries(
     painted_edges: &mut BTreeSet<u16>,
     unread: u32,
     terminal_surface: bool,
+    literal_colours: bool,
 ) -> Option<String> {
     use std::fmt::Write;
     let base_links = if terminal_surface {
         terminal()
+    } else if literal_colours {
+        DYNAMIC_LITERAL_COLOURS
     } else {
         DYNAMIC
     };
     let parse_fn: fn(&Plan, &exact_plan::BindingsRow, &Value) -> Option<Declaration> =
         if terminal_surface {
             parse_in::<5>
+        } else if literal_colours {
+            style::parse_literal_colours
         } else {
             parse_style
         };
+    let allow_roles = !literal_colours && style::DEFAULT_ALLOW_ROLES;
     let metric_cols: &[StyleColumn] = if terminal_surface {
         &[StyleColumn::Terminal]
     } else {
@@ -1133,7 +1175,7 @@ fn style_entries(
         if let Some(v) = exact_core_plan::literal_value(p, &b) {
             let mut decided = false;
             for &col in metric_cols {
-                if let Some(value) = style::metric(p, &b, &v, col) {
+                if let Some(value) = style::metric_with_roles(p, &b, &v, col, allow_roles) {
                     named |= matches!(value, StyleValue::NamedFont(_));
                     let (guard, not) = (style_guard(&v)?, if b.written { "" } else { "!" });
                     metrics.insert(format!("({}, {col:?}) if {not}b.written && {guard} => Some(exact_core_plan::StyleValue::{value:?}),", b.id));

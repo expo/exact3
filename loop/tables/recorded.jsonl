@@ -1424,3 +1424,5 @@
 {"command":"bun test ./toolchain/tests/pin.test.mjs ./loop/tests/tools.test.mjs --timeout 15000","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"bun test ./loop/tests/tools.test.mjs --timeout 15000","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-kernel-style --lib style::scale","seconds":0.08,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-macos","seconds":0.486,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-macos --test appkit_hardware -- --ignored --nocapture --test-threads=1","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}

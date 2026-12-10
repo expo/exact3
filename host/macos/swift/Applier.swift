@@ -1,0 +1,322 @@
+import AppKit
+import QuartzCore
+
+/// Cumulative device-pixel edge snapping (1/64 pt layout units snapped half-up to backing scale)
+/// so adjacent boxes never hairline-gap on Retina or 1x displays (`LLP 1252` D1/D4).
+struct PixelGrid {
+  let scale: CGFloat
+  func snap(_ value: CGFloat) -> CGFloat {
+    guard scale > 0 else { return value }
+    return floor(value * scale + 0.5) / scale
+  }
+  func snapRect(_ frame: CGRect, origin: CGPoint) -> CGRect {
+    let x0 = snap(origin.x + frame.minX) - snap(origin.x)
+    let y0 = snap(origin.y + frame.minY) - snap(origin.y)
+    let x1 = snap(origin.x + frame.maxX) - snap(origin.x)
+    let y1 = snap(origin.y + frame.maxY) - snap(origin.y)
+    return CGRect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))
+  }
+}
+
+extension SessionView {
+  func apply(_ revision: Revision) throws {
+    let whole = revision.header.whole != 0
+    let removed =
+      revision.removals
+      .filter { $0.table == SceneTable.node.rawValue }
+      .map { UInt32(truncatingIfNeeded: $0.key) }
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+
+    if snapshot == nil { snapshot = Snapshot() }
+    guard let snapshot else { return }
+    try snapshot.apply(revision)
+    refreshShownAuthority(session!, snapshot)
+
+    if let session, macosHasTestIdentifiers {
+      collectTestIdentifiers(session, &identifierCursor, &testIds)
+    }
+
+    if whole {
+      for (id, view) in views where snapshot.node(id) == nil {
+        view.removeFromSuperview()
+        views.removeValue(forKey: id)
+      }
+    } else {
+      for id in removed {
+        if let view = views.removeValue(forKey: id) {
+          view.removeFromSuperview()
+        }
+      }
+    }
+
+    let touched: [UInt32]
+    if whole {
+      touched = snapshot.all
+    } else {
+      var set = Set(revision.nodes.map(\.node))
+      set.formUnion(revision.presented)
+      set.formUnion(revision.raising)
+      touched = snapshot.all.filter { set.contains($0) }
+    }
+
+    var focusTopologyChanged = whole || !removed.isEmpty
+    let grid = PixelGrid(
+      scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+
+    for id in touched {
+      guard let node = snapshot.node(id) else { continue }
+      let tier = snapshot.tier(node)
+      if tier == .nothing {
+        if let old = views.removeValue(forKey: id) {
+          old.removeFromSuperview()
+          focusTopologyChanged = true
+        }
+        continue
+      }
+      let view = ensureView(for: id, node: node, focusChanged: &focusTopologyChanged)
+      configureView(view, id: id, node: node, snapshot: snapshot)
+    }
+
+    // Mount and frame views in deterministic document preorder.
+    for id in snapshot.all {
+      guard let view = views[id], snapshot.node(id) != nil else { continue }
+      let (targetParent, frame, absOrigin) = placement(id, in: snapshot)
+      let snapped = grid.snapRect(frame, origin: absOrigin)
+      if view.superview !== targetParent {
+        targetParent.addSubview(view)
+        focusTopologyChanged = true
+      }
+      if view.frame != snapped {
+        view.frame = snapped
+      }
+      if let scroll = view as? SceneScrollView {
+        scroll.updateExtent(snapshot.scrollExtent(id))
+      }
+    }
+
+    // Preserve z-order / document sibling order for containers with updated children.
+    reorderSubviews(in: snapshot)
+
+    if focusTopologyChanged {
+      keyViewLoopDirty = true
+    }
+
+    if macosHasSceneAdmission {
+      let title = snapshotDocumentTitle(snapshot)
+      if !title.isEmpty, let window, window.title != title {
+        window.title = title
+      }
+    }
+
+    // Refresh hover/cursor if content moved under a stationary pointer (`D3.2`).
+    if let window, window.isKeyWindow {
+      updatePointerTarget(windowPoint: window.mouseLocationOutsideOfEventStream)
+    }
+  }
+
+  private func ensureView(
+    for id: UInt32, node: ExactSceneNode, focusChanged: inout Bool
+  ) -> NSView {
+    let kind = SceneKind(rawValue: node.kind) ?? .box
+    let wantedType: NSView.Type
+    switch kind {
+    case .text:
+      wantedType = SceneTextView.self
+    case .scroll:
+      wantedType = SceneScrollView.self
+    case .pressable, .button:
+      wantedType = SceneControlView.self
+    default:
+      wantedType =
+        (node.flags & SceneFlag.pressable != 0) ? SceneControlView.self : SceneBoxView.self
+    }
+
+    if let existing = views[id], type(of: existing) == wantedType {
+      return existing
+    }
+    if let old = views.removeValue(forKey: id) {
+      old.removeFromSuperview()
+      focusChanged = true
+    }
+    let created: NSView
+    switch kind {
+    case .text:
+      created = SceneTextView(frame: .zero)
+    case .scroll:
+      created = SceneScrollView(nodeId: id, frame: .zero)
+    case .pressable, .button:
+      created = SceneControlView(nodeId: id, frame: .zero)
+    default:
+      created =
+        (node.flags & SceneFlag.pressable != 0)
+        ? SceneControlView(nodeId: id, frame: .zero)
+        : SceneBoxView(nodeId: id, frame: .zero)
+    }
+    views[id] = created
+    createdViewCount += 1
+    focusChanged = true
+    return created
+  }
+
+  private func configureView(
+    _ view: NSView, id: UInt32, node: ExactSceneNode, snapshot: Snapshot
+  ) {
+    let disabled = (node.flags & SceneFlag.disabled) != 0
+    let inert = snapshot.inert(id)
+    let pressable = (node.flags & SceneFlag.pressable) != 0
+    let focusable = (node.flags & SceneFlag.focusable) != 0
+
+    var opacity: CGFloat = 1
+    var pointerNone = false
+    if macosHasVisualEffects, let effect = snapshotEffectRow(snapshot, id) {
+      opacity = CGFloat(effect.opacity)
+      pointerNone = effect.interactive == 0
+    }
+    if view.alphaValue != opacity { view.alphaValue = opacity }
+
+    if let textView = view as? SceneTextView {
+      let fontSize = CGFloat(snapshot.font(id) ?? 15)
+      let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
+      let headingRow: ExactSceneHeading? = snapshot.row(id, .heading)
+      let weight = ts?.weight ?? headingRow?.weight ?? 0
+      let clampInfo =
+        ts.map(snapshotTextStyleExtra)
+        ?? MacTextStyleExtra(
+          clamp: 0, overflow: 0, decoration: 0, numeric: 0, spacing: 0, lineHeightSet: 0,
+          lineHeight: 0, slant: 0, whitespace: 0)
+      let font = resolveMacFont(
+        size: headingRow.map { CGFloat($0.size) } ?? fontSize,
+        weight: weight, slant: clampInfo.slant, numeric: clampInfo.numeric)
+      let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
+      let alignRaw = ts?.alignment ?? 0
+      let alignment: NSTextAlignment = alignRaw == 0 ? .natural : textAlignment(alignRaw - 1)
+      let lh: CGFloat? = clampInfo.lineHeightSet != 0 ? CGFloat(clampInfo.lineHeight) : nil
+      textView.configure(
+        text: snapshot.text(id), font: font,
+        lightInk: ink?.light ?? 0, darkInk: ink?.dark ?? 0, hasInk: ink != nil,
+        alignment: alignment, decoration: clampInfo.decoration, spacing: clampInfo.spacing,
+        lineHeight: lh, clamp: Int(clampInfo.clamp), ellipsis: clampInfo.overflow == 1,
+        whitespace: clampInfo.whitespace)
+      if let tid = testIds[id] { textView.setAccessibilityIdentifier(tid) }
+      return
+    }
+
+    if let scroll = view as? SceneScrollView {
+      if macosHasSnap, let snap = snapshotSnapPortRow(snapshot, id) {
+        scroll.snapAxis = snap.axes
+      }
+      if let tid = testIds[id] { scroll.setAccessibilityIdentifier(tid) }
+      return
+    }
+
+    if let box = view as? SceneBoxView {
+      let paint: ExactScenePaint? = snapshot.row(id, .paint)
+      box.paint = paint
+      box.hasAuthoredPaint = paint != nil
+      box.pointerEventsNone = pointerNone
+      box.isDisabled = disabled || inert
+      box.isPressable = pressable
+      box.isFocusableNode = focusable || pressable
+      box.applyClip(snapshot.row(id, .cliprect))
+      box.needsDisplay = true
+
+      let role = mapAppKitRole(snapshot.role(id), pressable: pressable)
+      let name = snapshot.name(id)
+      let tid = testIds[id] ?? ""
+      box.syncAccessibility(role: role, label: name, identifier: tid, enabled: !disabled && !inert)
+
+      if let control = box as? SceneControlView {
+        control.onPress = { [weak self] in
+          _ = self?.performAccessiblePress(id)
+        }
+      }
+    }
+  }
+
+  private func placement(_ id: UInt32, in snapshot: Snapshot) -> (NSView, CGRect, CGPoint) {
+    guard let node = snapshot.node(id) else { return (self, .zero, .zero) }
+    var frame = node.frame
+    var absOrigin = CGPoint(x: frame.minX, y: frame.minY)
+    var at = snapshot.parent(id)
+    var parent: NSView?
+    while at >= 0 {
+      let pid = UInt32(at)
+      if parent == nil, let pv = views[pid] {
+        parent = (pv as? SceneScrollView)?.flippedDoc ?? pv
+      } else if parent == nil, let pn = snapshot.node(pid) {
+        frame.origin.x += CGFloat(pn.x)
+        frame.origin.y += CGFloat(pn.y)
+      }
+      if let pn = snapshot.node(pid) {
+        absOrigin.x += CGFloat(pn.x)
+        absOrigin.y += CGFloat(pn.y)
+      }
+      at = snapshot.parent(pid)
+    }
+    return (parent ?? self, frame, absOrigin)
+  }
+
+  private func reorderSubviews(in snapshot: Snapshot) {
+    var byParent: [ObjectIdentifier: (NSView, [NSView])] = [:]
+    for id in snapshot.all {
+      guard let view = views[id], let parent = view.superview else { continue }
+      let key = ObjectIdentifier(parent)
+      if byParent[key] == nil {
+        byParent[key] = (parent, [view])
+      } else {
+        byParent[key]?.1.append(view)
+      }
+    }
+    for (_, (parent, desired)) in byParent {
+      if parent.subviews.count == desired.count
+        && zip(parent.subviews, desired).allSatisfy({ $0 === $1 })
+      {
+        continue
+      }
+      parent.subviews = desired
+    }
+  }
+
+  func refreshAllAppearances() {
+    guard let snapshot else { return }
+    for (id, view) in views {
+      if let box = view as? SceneBoxView {
+        box.needsDisplay = true
+      } else if let textView = view as? SceneTextView {
+        let fontSize = CGFloat(snapshot.font(id) ?? 15)
+        let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
+        let headingRow: ExactSceneHeading? = snapshot.row(id, .heading)
+        let clampInfo =
+          ts.map(snapshotTextStyleExtra)
+          ?? MacTextStyleExtra(
+            clamp: 0, overflow: 0, decoration: 0, numeric: 0, spacing: 0, lineHeightSet: 0,
+            lineHeight: 0, slant: 0, whitespace: 0)
+        let font = resolveMacFont(
+          size: headingRow.map { CGFloat($0.size) } ?? fontSize,
+          weight: ts?.weight ?? headingRow?.weight ?? 0,
+          slant: clampInfo.slant, numeric: clampInfo.numeric)
+        textView.refreshAppearance(
+          font: font, decoration: clampInfo.decoration, spacing: clampInfo.spacing)
+      }
+    }
+  }
+}
+
+private func mapAppKitRole(_ role: SceneRole, pressable: Bool) -> NSAccessibility.Role {
+  switch role {
+  case .button: return .button
+  case .heading: return .staticText
+  case .text: return .staticText
+  case .textbox: return .textField
+  case .list: return .list
+  case .listitem: return .row
+  case .checkbox: return .checkBox
+  case .radio: return .radioButton
+  case .link: return .link
+  case .main, .region, .group: return .group
+  default: return pressable ? .button : .group
+  }
+}

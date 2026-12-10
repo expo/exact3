@@ -1,0 +1,19 @@
+check = "cargo test -p exact-macos"
+measured_ms = 486
+budget_ms = 1000
+readings_ms = [486, 474, 424, 424, 424]
+
+gate = true
+package = "exact-macos"
+paths = [
+    "host/macos",
+    "scene/build.rs",
+    "scene/tables/scene.json",
+    "apple/include",
+    "apple/swift/Clock.c",
+    "apple/tool/src/build/core_product.rs",
+    "apple/tool/src/build/scene_headers.rs",
+    "apple/tool/src/build/swift_hooks.rs",
+    "apple/tool/src/build/captured_inputs.rs",
+]
+reason = "Native macOS AppKit host (LLP 1252): Scene.swift/Rust ABI parity across catalogues, Swift source-contract performance and P12/W1 checks (zero resetCursorRects, single root NSTrackingArea, lazy key-view loop), manifest/plist validation, and single-archive Core-product selector."

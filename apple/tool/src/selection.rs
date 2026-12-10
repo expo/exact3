@@ -1156,7 +1156,7 @@ pub fn accessibility(plan: &exact_plan::Plan) -> bool {
     accessibility_rows(plan, None)
 }
 
-pub(crate) fn landmarks(plan: &exact_plan::Plan) -> bool {
+pub fn landmarks(plan: &exact_plan::Plan) -> bool {
     accessibility_rows(plan, Some("LANDMARKS"))
 }
 
@@ -1321,7 +1321,7 @@ fn native_style_group(plan: &exact_plan::Plan, group: &str) -> bool {
                 .is_some_and(|r| scene["native_style_groups"][r.0] == group)
     })
 }
-pub(crate) fn colour_scopes(plan: &exact_plan::Plan) -> bool {
+pub fn colour_scopes(plan: &exact_plan::Plan) -> bool {
     native_style_group(plan, "colour_scope")
 }
 pub fn snap(plan: &exact_plan::Plan) -> bool {
@@ -1473,7 +1473,7 @@ pub fn vector_sites(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u32> 
 }
 
 /// UIKit selects the identifier reader from the plan's compiled property bindings.
-pub(crate) fn test_identifiers(plan: &exact_plan::Plan) -> bool {
+pub fn test_identifiers(plan: &exact_plan::Plan) -> bool {
     plan.bindings.iter().any(|binding| {
         binding.kind == exact_plan::BindingKind::Prop
             && binding.id == exact_schema::PropId::TestId as u16

@@ -1,0 +1,23 @@
+# Native macOS AppKit host and builder (`LLP 1252`).
+# Linked only by macOS builds and CLI macOS orchestration; zero bytes in iOS, Android, and Web products (P9).
+[package]
+name = "exact-macos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native macOS AppKit host and .app bundle builder over CoreEngine + exact-scene"
+publish = false
+
+[dependencies]
+contract = { path = "../../contract/cli", default-features = false }
+exact-apple-tool = { path = "../../apple/tool" }
+exact-core-link = { path = "../../engine/core-link" }
+exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene", features = ["native_headers"] }
+exact-scene-images = { path = "../../scene/images", default-features = false, features = ["native_headers"] }
+exact-schema = { path = "../../kernel/schema" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

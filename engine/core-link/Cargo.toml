@@ -22,4 +22,4 @@ contract = { path = "../../contract/cli" }
 exact-layout = { path = "../../layout/api" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_no_scene_colours)'] }

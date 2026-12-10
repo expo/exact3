@@ -1339,6 +1339,7 @@ dependencies = [
  "exact-delivery",
  "exact-diag",
  "exact-governs",
+ "exact-macos",
  "exact-op",
  "exact-session",
  "exact-session-host",
@@ -2344,6 +2345,22 @@ dependencies = [
  "tempfile",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "exact-macos"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-apple-tool",
+ "exact-core-link",
+ "exact-plan",
+ "exact-scene",
+ "exact-scene-images",
+ "exact-schema",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

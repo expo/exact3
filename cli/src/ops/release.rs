@@ -56,6 +56,7 @@ pub fn setup(request: &Request) -> Outcome {
             "targets": {
                 "web": probe(ReleasePlatform::Web),
                 "ios": probe(ReleasePlatform::Ios),
+                "macos": probe(ReleasePlatform::Macos),
                 "android": probe(ReleasePlatform::Android),
             }
         }),
@@ -472,6 +473,9 @@ pub fn build(request: &Request) -> Outcome {
     if platform == ReleasePlatform::Ios {
         return build_ios(request, profile, release);
     }
+    if platform == ReleasePlatform::Macos {
+        return build_macos(request, profile, release);
+    }
     let env = detect_host_env();
     let mode = match plan_host_target(current_target(), platform, env) {
         Ok(m) => m,
@@ -492,6 +496,80 @@ pub fn build(request: &Request) -> Outcome {
             "symbol_archive": symbol_archive,
         }),
         format!("build {host_str} ({}): ok", profile.as_str()),
+    )
+}
+
+fn build_macos(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
+    let host_target = current_target();
+    let env = detect_host_env();
+    let mode = match plan_host_target(host_target, ReleasePlatform::Macos, env) {
+        Ok(m) => m,
+        Err(e) => {
+            return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e.reason)]);
+        }
+    };
+    let plan_only = request.flag("plan");
+    let unsigned = request.flag("unsigned");
+    let flavor = if release { "release" } else { "development" };
+    if plan_only {
+        return Outcome::new(
+            json!({
+                "target": "macos",
+                "release": release,
+                "flavor": flavor,
+                "sdk": null,
+                "profile": profile.as_str(),
+                "build_mode": mode,
+                "permits_native_code_ota": profile.permits_native_code_ota(),
+                "privacy_manifest": null,
+                "symbol_archive": null,
+                "signed": null,
+                "bundle": null,
+            }),
+            format!("build macos ({}, plan): ok", profile.as_str()),
+        );
+    }
+    if !unsigned && !cfg!(target_os = "macos") {
+        return Outcome::refused(vec![signing_unavailable(host_target.tag())]);
+    }
+    let out_dir = request.string("out").map(|p| request.cwd.join(p));
+    let options = exact_macos::MacosBuildOptions {
+        release,
+        unsigned,
+        out_dir,
+        bundle_id_override: request.string("bundle-id").map(str::to_owned),
+        version_override: request.string("version").map(str::to_owned),
+        build_number_override: request.string("build-number").map(str::to_owned),
+    };
+    let product = match exact_macos::build_app(&request.cwd, &options) {
+        Ok(p) => p,
+        Err(e) => {
+            return Outcome::refused(vec![
+                Diagnostic::new(ids::CLI_INTERNAL, e).lost("No macOS .app bundle was built.")
+            ]);
+        }
+    };
+    Outcome::new(
+        json!({
+            "target": "macos",
+            "release": release,
+            "flavor": flavor,
+            "sdk": null,
+            "profile": profile.as_str(),
+            "build_mode": mode,
+            "permits_native_code_ota": profile.permits_native_code_ota(),
+            "plan_digest": product.plan_digest,
+            "privacy_manifest": null,
+            "symbol_archive": null,
+            "signed": product.signed,
+            "bundle": product.bundle.display().to_string(),
+        }),
+        format!(
+            "build macos ({}, {}): {}",
+            flavor,
+            if product.signed { "signed" } else { "unsigned" },
+            product.bundle.display()
+        ),
     )
 }
 

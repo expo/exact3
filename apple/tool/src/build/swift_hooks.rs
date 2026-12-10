@@ -116,7 +116,7 @@ impl SwiftHooks {
 }
 
 /// Selects the prebuilt Rust scene catalogue directory name for an Apple build.
-pub(super) fn scene_catalogue(
+pub fn scene_catalogue(
     vectors: bool,
     scene_admission: bool,
     native_hints: bool,

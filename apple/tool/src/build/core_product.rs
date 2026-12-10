@@ -742,6 +742,93 @@ fn command_with_options(
     ))
 }
 
+/// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
+#[derive(Clone, Debug)]
+pub struct CoreArchivePlan {
+    pub target: String,
+    pub deployment_target: Option<String>,
+    pub development: bool,
+    pub catalogue: String,
+    pub piece: String,
+    pub images: bool,
+    pub worlds: bool,
+    pub tier2: bool,
+    pub gestures: bool,
+    pub tier2_stress_lab: bool,
+    pub literal_colours: bool,
+}
+
+/// Build the exact `cargo rustc` arguments for a single Apple Core-product staticlib
+/// archive (`session`, `shown`, `inputs`, or `transport`), shared by iOS and macOS (`P11`).
+pub fn core_archive_recipe(
+    directory: &str,
+    plan: &CoreArchivePlan,
+    links_path: Option<&str>,
+) -> Result<Vec<String>> {
+    admit(plan.development, &plan.catalogue, &plan.piece)?;
+    let mut args = recipe_with_options(
+        directory,
+        &plan.target,
+        plan.development,
+        &plan.catalogue,
+        &plan.piece,
+        plan.images,
+        plan.worlds,
+        plan.tier2,
+        plan.gestures,
+        plan.tier2_stress_lab,
+        links_path,
+    );
+    if plan.literal_colours {
+        if let Some(last) = args
+            .last_mut()
+            .filter(|a| a.starts_with("build.rustflags=["))
+        {
+            let trimmed = last.trim_end_matches(']');
+            *last = format!("{trimmed},'--cfg','exact_no_scene_colours']");
+        } else {
+            args.push("--config".into());
+            args.push("build.rustflags=['--cfg','exact_no_scene_colours']".into());
+        }
+    }
+    Ok(args)
+}
+
+/// Compile one Apple Core-product staticlib archive for `plan` (e.g. `aarch64-apple-darwin`
+/// on macOS) and return the path Cargo emitted (`LLP 1252` D1.2, `P11`).
+pub fn build_target_core_archive(
+    out: &Path,
+    plan: &CoreArchivePlan,
+    links_source: &str,
+) -> Result<PathBuf> {
+    let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
+    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let generated = out.join("core-links.rs");
+    fs::write(&generated, links_source).map_err(|e| e.to_string())?;
+    let generated_str = generated
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "the core product's links path is not UTF-8")?;
+    let directory = out.join(if plan.tier2 {
+        DIRECTORY_TIER2
+    } else {
+        DIRECTORY
+    });
+    let dir_str = directory
+        .clone()
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "the core product's output path is not UTF-8")?;
+    let mut args = core_archive_recipe(&dir_str, plan, Some(&generated_str))?;
+    let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
+    if let Some(deploy) = &plan.deployment_target {
+        cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
+    }
+    let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
+    artifact_archive(&messages, library)
+        .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
+}
+
 /// The chosen static library, where Cargo's own messages say it wrote it.
 pub(super) fn artifact_archive(messages: &str, library: &str) -> Option<PathBuf> {
     let archives = messages

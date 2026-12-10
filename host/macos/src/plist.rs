@@ -1,0 +1,85 @@
+//! `Info.plist` generation for native macOS `.app` bundles (`LLP 1252` D1/D3).
+
+use crate::MacosAppConfig;
+
+fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Render a well-formed Apple XML `Info.plist` for `config`.
+pub fn render_info_plist(config: &MacosAppConfig) -> Result<String, String> {
+    config.validate()?;
+    let exec = xml_escape(&config.executable_name());
+    let name = xml_escape(&config.name);
+    let id = xml_escape(&config.bundle_id);
+    let ver = xml_escape(&config.version);
+    let build = xml_escape(&config.build_number);
+    let min_os = xml_escape(&config.minimum_os);
+    let start_url = xml_escape(&config.start_url);
+    let otp = if config.explicit_otp_autofill {
+        "  <key>NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac</key>\n  <true/>\n"
+    } else {
+        ""
+    };
+    Ok(format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>{name}</string>
+  <key>CFBundleExecutable</key>
+  <string>{exec}</string>
+  <key>CFBundleIdentifier</key>
+  <string>{id}</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>{name}</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>{ver}</string>
+  <key>CFBundleVersion</key>
+  <string>{build}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>{min_os}</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+{otp}  <key>ExactStartURL</key>
+  <string>{start_url}</string>
+  <key>ExactWindow</key>
+  <dict>
+    <key>width</key>
+    <real>{}</real>
+    <key>height</key>
+    <real>{}</real>
+    <key>minWidth</key>
+    <real>{}</real>
+    <key>minHeight</key>
+    <real>{}</real>
+  </dict>
+</dict>
+</plist>
+"#,
+        config.window.width,
+        config.window.height,
+        config.window.min_width,
+        config.window.min_height,
+    ))
+}

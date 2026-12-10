@@ -140,6 +140,7 @@ paths = [
     "gpu/web/fixture/Cargo.toml",
     "gpu/wgpu/Cargo.toml",
     "host/linux/Cargo.toml",
+    "host/macos/Cargo.toml",
     "host/terminal/Cargo.toml",
     "host/tui-stub/Cargo.toml",
     "web/motion/Cargo.toml",

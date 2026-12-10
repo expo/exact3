@@ -151,6 +151,7 @@ grow = [
   [12, "Wire Measure::RawOnly into human --static-web build --dev and own a contract::CompileSession in exact dev DevServer (LLP 1243.001 D1, 1243.003 D3)."],
   [2353, "Add exact feedback verb (start, note, audit, diff-check, stage, status, send, clear) with secret redaction, identifier-free Contract surface summaries, CLI exit telemetry hook, and conformance tests."],
   [106, "Fix exact feedback PEM redaction after public certs, atomic locked sent.json and telemetry writes, outbox error propagation, monotonic receipt IDs past 500 records, and NUL-delimited git status parsing."],
+  [77, "Wire exact build macos and macOS setup probe into cli/src/ops/release.rs delegating to exact-macos (LLP 1252)."],
 ]
 
 [[piece]]
@@ -340,6 +341,7 @@ grow = [
   [243, "Handle object-fit none and scale-down intrinsic sizing in SceneVideoView, refuse Canvas+material early in standalone build, and add resident preflight tests."],
   [1, "Enable both Cargo 1.100+ cargo::context and legacy cargo::util::context debug targets in apple/tool resident Cargo config log filter."],
   [711, "Add opt-in Apple CustomFontsHost (apple/fonts/FontsHost.swift) with CTFontManager registration, UIAppFonts and font-stacks.json bundling, Tier-1 UIKit/CoreText and Tier-2 CoreText custom stack resolution, zero-#if Links.swift hooks, and P9 symbol checks (LLP 1019)."],
+  [84, "Expose shared single-archive Core-product builder helpers (CoreArchivePlan, core_archive_recipe, build_target_core_archive) in apple/tool and unmask Core scroll_quiet in apple/inputs (LLP 1252)."],
 ]
 
 [[piece]]
@@ -529,6 +531,7 @@ grow = [
   [2, "Reuse shared PlanShapes memoization when preparing fetch request shapes in engine/core-fetch."],
   [181, "Recognize statically inactive material bindings in plan_uses_material, select auto glass spacing by display (grid/block/flex), treat only -1 as auto spacing, and add material tests."],
   [329, "Admit app.forma family tokens, custom font stacks, and declared font faces in core-plan/core-link, emit TextStyle.family, map custom stacks in core-layout, and serialize shared font-stacks.json with plan_uses_custom_fonts/plan_uses_font_typography predicates (LLP 1019)."],
+  [91, "Add literal_colours threading through exact_core_link::emit_native_with_colours and exact_no_scene_colours cfg gating in engine/core-engine and engine/core-plan (LLP 1252 D2.2)."],
 ]
 
 [[piece]]
@@ -1535,6 +1538,13 @@ ceiling = 2890
 grow = [
   [-83, "Move the Flipper One's system interface and key table into its app, which gives the host a keypad's table and the system's keyboard and background (LLP 1231 D4, D8)"],
 ]
+
+[[piece]]
+path = "host/macos"
+check = "cargo test -p exact-macos"
+seeded = "cargo test -p exact-macos seeded_"
+interface = "host/macos/src/lib.rs"
+ceiling = 3500
 
 [[piece]]
 path = "host/terminal"
