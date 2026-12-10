@@ -54,8 +54,8 @@ pub const MAX_WARNINGS: usize = 20;
 /// What V11 refuses over the expanded root: a control with no name, and `press` on an
 /// element that is no control (LLP 1172.024 V11). Lowering runs it whether or not it
 /// collects warnings.
-pub(crate) fn refusals(checked: &Checked<'_>) -> Vec<LowerError> {
-    names::refusals(&checked.expanded.root.view)
+pub(crate) fn refusals_view(view: &[Node]) -> Vec<LowerError> {
+    names::refusals(view)
 }
 
 /// Every warning the checked file earns, in source order of its checks.

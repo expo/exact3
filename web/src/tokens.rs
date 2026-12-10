@@ -384,6 +384,7 @@ impl Design {
                     None,
                     crate::ColdEntries::Automatic,
                     crate::drawing::Transport::Worker,
+                    crate::Measure::ExactBrotli,
                     &mut census,
                 )
             },

@@ -26,10 +26,10 @@ exact-js-value = { path = "../value" }
 sha2 = "0.10"
 # The ibex3 revision the root workspace pins (LLP 1208), with the VM
 # features the carrier selects.
-ibex-bc = { git = "https://github.com/expo/ibex3", rev = "05c8327c37d1ee6b128c7b601df29544a72652b3" }
-ibex-compile = { git = "https://github.com/expo/ibex3", rev = "05c8327c37d1ee6b128c7b601df29544a72652b3" }
-ibex-value = { git = "https://github.com/expo/ibex3", rev = "05c8327c37d1ee6b128c7b601df29544a72652b3" }
-ibex-vm = { git = "https://github.com/expo/ibex3", rev = "05c8327c37d1ee6b128c7b601df29544a72652b3", features = ["web-apis"] }
+ibex-bc = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
+ibex-compile = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
+ibex-value = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb" }
+ibex-vm = { git = "https://github.com/expo/ibex3", rev = "9fa85c97cce3fc8599311ac9a5410b0ed10809fb", features = ["web-apis"] }
 oxc_allocator = "0.158"
 oxc_ast = "0.158"
 oxc_diagnostics = "0.158"

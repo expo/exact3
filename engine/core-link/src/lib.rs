@@ -75,7 +75,9 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
         | exact_core_plan::TIMERS
-        | exact_core_plan::IMAGES,
+        | exact_core_plan::IMAGES
+        | exact_core_plan::DECODE_COMPONENTS
+        | exact_core_plan::COMPONENTS,
     style_column: None,
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
@@ -542,7 +544,13 @@ fn emit_for(
     let delivered = exact_core_plan::delivered_regions(p);
     let resources: BTreeSet<_> = delivered.iter().map(|fed| fed.1.to_string()).collect();
     let delivers = !delivered.is_empty();
-    let regions = if p.regions.is_empty() {
+    let has_non_component_regions = p
+        .regions
+        .iter()
+        .enumerate()
+        .any(|(i, _)| !p.is_component_region(exact_plan::RegionsId(i as u32)));
+    let has_components = !p.component_defs.is_empty();
+    let regions = if !has_non_component_regions && !has_components {
         None
     } else if panels {
         Some(if windows {
@@ -550,11 +558,10 @@ fn emit_for(
         } else {
             "tab_regions_without_windows"
         })
-    } else if p
-        .regions
-        .iter()
-        .any(|r| r.kind == exact_plan::RegionKind::Each)
-    {
+    } else if p.regions.iter().enumerate().any(|(i, r)| {
+        !p.is_component_region(exact_plan::RegionsId(i as u32))
+            && r.kind == exact_plan::RegionKind::Each
+    }) {
         Some("keyed_regions_with")
     } else {
         Some("regions_with")
@@ -693,6 +700,12 @@ fn emit_for(
     }
     if !p.timers.is_empty() {
         property_mask |= exact_core_plan::TIMERS;
+    }
+    if p.uses_components_format() {
+        property_mask |= exact_core_plan::DECODE_COMPONENTS;
+    }
+    if has_components {
+        property_mask |= exact_core_plan::COMPONENTS;
     }
     writeln!(
         out,

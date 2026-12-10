@@ -83,8 +83,11 @@ pub(crate) fn route_test<'p>(plan: &'p Plan, region: usize) -> Option<&'p str> {
                 return None;
             }
             frame(plan, row.parent, row.arm, *depth).is_some_and(|arm| {
-                let each = &plan.regions[plan.arm(arm).region.0 as usize];
-                each.kind == RegionKind::Each && ops(each.subject) == read(Stdlib::Stack)
+                let region_id = plan.arm(arm).region;
+                let each = &plan.regions[region_id.0 as usize];
+                each.kind == RegionKind::Each
+                    && (ops(each.subject) == read(Stdlib::Stack)
+                        || crate::route_scroll::entry_tabs(plan, region_id).is_some())
             })
         }
         _ => false,

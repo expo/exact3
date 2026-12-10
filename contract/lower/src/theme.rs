@@ -105,49 +105,54 @@ fn parses(text: &str) -> bool {
 
 /// The schema's roles, as the crate checks a design against them.
 pub fn vocab() -> forma::Vocab {
-    let hex = |c: u32| format!("#{c:08x}");
-    forma::Vocab {
-        roles: exact_kernel_style::COLOR_ROLES
-            .iter()
-            .map(|r| forma::Role {
-                name: r.name.into(),
-                system: roles::is_css_system(r),
-                fallback: [hex(r.light), hex(r.dark)],
-                accent: roles::web_accent(r),
-            })
-            .collect(),
-        named_lengths: forma::Vocab::named_lengths(
-            exact_kernel_style::TEXT_STYLES
+    static VOCAB: std::sync::OnceLock<forma::Vocab> = std::sync::OnceLock::new();
+    VOCAB
+        .get_or_init(|| {
+            let hex = |c: u32| format!("#{c:08x}");
+            let named_lengths = forma::Vocab::named_lengths(
+                exact_kernel_style::TEXT_STYLES
+                    .iter()
+                    .map(|s| (s.name, s.alias)),
+                exact_kernel_style::NAMED_LENGTHS
+                    .iter()
+                    .copied()
+                    .chain(exact_kernel_style::LENGTH_RAMPS.iter().map(|(n, _)| *n)),
+            );
+            let sizes = named_lengths
                 .iter()
-                .map(|s| (s.name, s.alias)),
-            exact_kernel_style::NAMED_LENGTHS
-                .iter()
-                .copied()
-                .chain(exact_kernel_style::LENGTH_RAMPS.iter().map(|(n, _)| *n)),
-        ),
-        bases: exact_kernel_style::style::scale::names()
-            .map(String::from)
-            .collect(),
-        sizes: forma::Vocab::named_lengths(
-            exact_kernel_style::TEXT_STYLES
-                .iter()
-                .map(|s| (s.name, s.alias)),
-            exact_kernel_style::NAMED_LENGTHS
-                .iter()
-                .copied()
-                .chain(exact_kernel_style::LENGTH_RAMPS.iter().map(|(n, _)| *n)),
-        )
-        .into_iter()
-        .filter_map(|name| {
-            use exact_kernel_style::style::relative::{parse, MEDIUM};
-            let (unit, n) = parse(&name)?;
-            let px =
-                f64::from(unit.basis(MEDIUM, MEDIUM, 1.0, &exact_kernel_style::Env::default()) * n);
-            Some((name, exact_num::Shortest(px).to_string()))
+                .filter_map(|name| {
+                    use exact_kernel_style::style::relative::{parse, MEDIUM};
+                    let (unit, n) = parse(name)?;
+                    let px = f64::from(
+                        unit.basis(MEDIUM, MEDIUM, 1.0, &exact_kernel_style::Env::default()) * n,
+                    );
+                    Some((name.clone(), exact_num::Shortest(px).to_string()))
+                })
+                .chain(crate::scale::sizes())
+                .collect();
+            forma::Vocab {
+                roles: exact_kernel_style::COLOR_ROLES
+                    .iter()
+                    .map(|r| forma::Role {
+                        name: r.name.into(),
+                        system: roles::is_css_system(r),
+                        fallback: [hex(r.light), hex(r.dark)],
+                        accent: roles::web_accent(r),
+                    })
+                    .collect(),
+                named_lengths,
+                bases: exact_kernel_style::style::scale::names()
+                    .map(String::from)
+                    .collect(),
+                sizes,
+            }
         })
-        .chain(crate::scale::sizes())
-        .collect(),
-    }
+        .clone()
+}
+
+pub(crate) fn vocab_ref() -> &'static forma::Vocab {
+    static VOCAB: std::sync::OnceLock<forma::Vocab> = std::sync::OnceLock::new();
+    VOCAB.get_or_init(vocab)
 }
 
 /// The words a colour-bearing value writes beside its colours (a gradient's,
@@ -320,19 +325,20 @@ impl Lowerer<'_> {
         let (d, k, i) = (&design, &kinded, &identities);
         let mut lines = crate::anatomy::param_lines(d, k, i, file);
         lines.extend(crate::params::entry_errors(d, k, i));
-        lines.extend(crate::params::written_ranges(d, k, i, &vocab(), None));
+        lines.extend(crate::params::written_ranges(d, k, i, vocab_ref(), None));
         for (line, col, e) in lines {
             let span = self.token_span(&origin, line, col);
             self.push(LowerError { span, ..e });
         }
         crate::params::add_to(&mut design, &kinded, &identities);
-        let scope = self.types.component_scope(root, &self.types.components[0]);
-        let typing = rows::Typing::new(scope.clone(), self.types.shapes.clone());
         let declared = std::sync::Arc::new(rows::Declared::new(
             self.declared_fonts.clone(),
             self.font_files.clone(),
         ));
-        let mut said = retained::scan(file, root, &design, &declared, &typing);
+        let mut said = retained::scan(file, root, &design, &declared, || {
+            let scope = self.types.component_scope(root, &self.types.components[0]);
+            rows::Typing::new(scope, self.types.shapes.clone())
+        });
         // D7's retention, left for the design server before the design is
         // folded, as it does not depend on the fold.
         // A component that isn't Contract reads its params outside the views:
@@ -740,7 +746,7 @@ pub(crate) fn lint_folding(file: &File) -> Option<forma::Folding> {
     design.and_then(|mut d| {
         crate::params::add_to(&mut d, &params, &crate::params::identities(file));
         stand_in_profiles(&mut d);
-        forma::check_design(d, &vocab()).ok()
+        forma::check_design(d, vocab_ref()).ok()
     })
 }
 

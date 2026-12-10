@@ -297,12 +297,18 @@ fn standalone_build_why_names_the_changed_rust_module() {
         let build = &result["result"]["why"]["build"];
         assert_eq!(build["previous_key"], previous["inputs_sha256"]);
         assert_eq!(build["key"], current["inputs_sha256"]);
+        let steps = build["steps"].as_array().expect("steps array");
+        assert_eq!(steps.len(), 1, "{mode} why: {result}");
+        assert_eq!(steps[0]["name"], "publication", "{mode} why: {result}");
+        assert_eq!(steps[0]["status"], "rebuilt", "{mode} why: {result}");
         assert_eq!(
-            build["steps"],
-            serde_json::json!([{
-                "name": "publication", "status": "rebuilt", "inputs": [{"file": module, "range": null}]
-            }]),
+            steps[0]["inputs"],
+            serde_json::json!([{"file": module, "range": null}]),
             "{mode} why: {result}"
+        );
+        assert!(
+            steps[0]["elapsed_ms"].as_u64().is_some(),
+            "{mode} why step must record elapsed_ms: {result}"
         );
         assert!(result["result"]["text"]
             .as_str()

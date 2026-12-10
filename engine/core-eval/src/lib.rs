@@ -334,6 +334,18 @@ pub fn check_value(
 
 /// A body reads its caller's snapshot. Only an action has a write set.
 pub trait Scope {
+    /// If `derive` is a value-prop placeholder of the active compiled-once component frame,
+    /// evaluate the caller's argument expression in the caller's lexical scope (`LLP 1243.002` D2).
+    /// Returns `Ok(None)` outside a component frame or for non-prop derives.
+    fn component_prop(
+        &mut self,
+        _plan: &Plan,
+        _derive: u32,
+        _pc: usize,
+        _depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        Ok(None)
+    }
     fn routes(&self) -> Option<&routes::Routes> {
         None
     }
@@ -468,6 +480,17 @@ impl Frame<'_> {
 
 pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, Trap> {
     evaluate(steps, plan, scope, &mut Fuel::default(), 0, 0)
+}
+
+/// Evaluate `steps` at an explicit call depth (used by compiled-once component prop
+/// thunks so nested derive/prop chains preserve the 64-level call-depth bound).
+pub fn run_at_depth(
+    steps: &[Step],
+    plan: &Plan,
+    scope: &mut dyn Scope,
+    depth: usize,
+) -> Result<Value, Trap> {
+    evaluate(steps, plan, scope, &mut Fuel::default(), depth, 0)
 }
 
 /// Evaluate an expression unit with pre-populated outer locals (used for marked write arguments).
@@ -644,6 +667,10 @@ pub mod op {
     pub fn load_derive(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let derive = f.index(s, f.plan.derives.len())?;
         let value = if let Some(row) = f.plan.unsettled_body(derive) {
+            if let Some(prop_val) = f.scope.component_prop(f.plan, derive, s.pc, f.depth)? {
+                f.stack.push(prop_val);
+                return Ok(());
+            }
             let region = row.owner.map(|id| f.plan.arm(id).region.0);
             let cut = f
                 .scope

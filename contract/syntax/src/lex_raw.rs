@@ -171,17 +171,25 @@ pub fn scan_raw(src: &str) -> Vec<RawToken> {
         } else if b == b'"' {
             pos += 1;
             while pos < bytes.len() {
-                if bytes[pos] == b'\\' && pos + 1 < bytes.len() {
+                let cur = bytes[pos];
+                if cur == b'\\' && pos + 1 < bytes.len() {
                     if matches!(bytes[pos + 1], b'\n' | b'\r') {
                         pos += 1;
                         break;
                     }
-                    pos += 1 + src[pos + 1..].chars().next().map_or(1, char::len_utf8);
-                } else if bytes[pos] == b'"' {
+                    let next = bytes[pos + 1];
+                    pos += if next < 0x80 {
+                        2
+                    } else {
+                        1 + src[pos + 1..].chars().next().map_or(1, char::len_utf8)
+                    };
+                } else if cur == b'"' {
                     pos += 1;
                     break;
-                } else if matches!(bytes[pos], b'\n' | b'\r') {
+                } else if matches!(cur, b'\n' | b'\r') {
                     break;
+                } else if cur < 0x80 {
+                    pos += 1;
                 } else {
                     pos += src[pos..].chars().next().map_or(1, char::len_utf8);
                 }

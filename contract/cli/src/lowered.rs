@@ -9,6 +9,8 @@ use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 
 type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), contract_lower::LowerError> + 'a;
 
+type TypedHoles = std::collections::BTreeMap<(u32, u32, u32, u32), contract_types::HoleInfo>;
+
 pub(crate) fn compile_path_warned(
     path: &Path,
     src: &str,
@@ -17,7 +19,33 @@ pub(crate) fn compile_path_warned(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_lowered(path, src, capture, surfaces, profile, warned, false).map(ordinary)
+    compile_path_lowered(path, src, capture, surfaces, profile, warned, false, None).map(ordinary)
+}
+
+pub(crate) fn compile_path_warned_with_holes(
+    path: &Path,
+    src: &str,
+    capture: CaptureSites,
+    surfaces: bool,
+    profile: contract_lower::Profile,
+    warned: Option<&mut Vec<CompileError>>,
+) -> (
+    Result<(Plan, Option<SourceMap>), Vec<CompileError>>,
+    TypedHoles,
+) {
+    let mut holes = TypedHoles::new();
+    let res = compile_path_lowered(
+        path,
+        src,
+        capture,
+        surfaces,
+        profile,
+        warned,
+        false,
+        Some(&mut holes),
+    )
+    .map(ordinary);
+    (res, holes)
 }
 
 pub(crate) fn compile_path_warned_inline(
@@ -28,9 +56,10 @@ pub(crate) fn compile_path_warned_inline(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_lowered(path, src, capture, surfaces, profile, warned, true).map(ordinary)
+    compile_path_lowered(path, src, capture, surfaces, profile, warned, true, None).map(ordinary)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_path_lowered(
     path: &Path,
     src: &str,
@@ -39,6 +68,7 @@ fn compile_path_lowered(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
     inline: bool,
+    mut holes_out: Option<&mut TypedHoles>,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     let app_root = app_root(path)?;
     // A file's syntax refusals do not stop the passes after it: they check
@@ -49,7 +79,15 @@ fn compile_path_lowered(
     let compiled = loaded.and_then(|(file, sources)| {
         let warned = warned.is_some().then_some(&mut own);
         let target = (capture, surfaces, profile, false, inline);
-        compile_loaded_lowered(path, &app_root, file, sources, target, warned)
+        compile_loaded_lowered_with_holes(
+            path,
+            &app_root,
+            file,
+            sources,
+            target,
+            warned,
+            holes_out.as_deref_mut(),
+        )
     });
     // A warning about a program some of which was refused may be about what
     // is missing: none is said until the syntax is whole.
@@ -117,7 +155,9 @@ pub(crate) fn compile_publication(
     let mut own = Vec::new();
     let collect = warned.is_some().then_some(&mut own);
     let compiled = loaded.and_then(|(file, sources)| {
-        let options = (capture, true, contract_lower::Profile::Web, port, !port);
+        // Web publications now execute Format-6 `component_defs`/`component_uses` directly via
+        // top-level ES component factories (`LLP 1243.002` D3), so `inline` is no longer forced.
+        let options = (capture, true, contract_lower::Profile::Web, port, false);
         compile_loaded_lowered(path, &root, file, sources, options, collect)
     });
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
@@ -149,9 +189,21 @@ pub(crate) fn compile_loaded_lowered(
     path: &Path,
     app_root: &Path,
     file: File,
+    sources: sources::Sources,
+    target: Target,
+    warned: Option<&mut Vec<CompileError>>,
+) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    compile_loaded_lowered_with_holes(path, app_root, file, sources, target, warned, None)
+}
+
+fn compile_loaded_lowered_with_holes(
+    path: &Path,
+    app_root: &Path,
+    file: File,
     mut sources: sources::Sources,
     (capture, surfaces, profile, port, inline): Target,
     warned: Option<&mut Vec<CompileError>>,
+    holes_out: Option<&mut TypedHoles>,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     if sources.manifest.is_none() {
         let (manifest, bytes) = Manifest::read_with_source(app_root).map_err(|message| {
@@ -267,24 +319,26 @@ pub(crate) fn compile_loaded_lowered(
             ));
             let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
             own.extend(fallbacks.map(CompileError::warning));
-            let compiled = compile_file_lowered(
+            let compiled = compile_file_lowered_with_holes(
                 &file,
                 assets,
                 strings,
                 target,
                 Some(&mut own),
                 Some(&mut finish_account),
+                holes_out,
             );
             warned.extend(own.into_iter().map(|e| sources.resolve(e)));
             compiled
         }
-        None => compile_file_lowered(
+        None => compile_file_lowered_with_holes(
             &file,
             assets,
             strings,
             target,
             None,
             Some(&mut finish_account),
+            holes_out,
         ),
     };
     if let Some(errors) = finalization_errors {
@@ -413,11 +467,31 @@ pub(crate) fn compile_file_inline(
 /// lowering call is the port's, and nothing else differs.
 pub(crate) fn compile_file_lowered<'a>(
     file: &File,
+    assets: (Option<&Path>, Option<&serde_json::Value>),
+    strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
+    target: (CaptureSites, contract_lower::Profile, bool, bool),
+    warned: Option<&mut Vec<CompileError>>,
+    finalize_account: Option<&'a mut FinalizeAccount<'a>>,
+) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
+    compile_file_lowered_with_holes(
+        file,
+        assets,
+        strings,
+        target,
+        warned,
+        finalize_account,
+        None,
+    )
+}
+
+fn compile_file_lowered_with_holes<'a>(
+    file: &File,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     (capture, profile, port, inline): (CaptureSites, contract_lower::Profile, bool, bool),
     warned: Option<&mut Vec<CompileError>>,
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
+    holes_out: Option<&mut TypedHoles>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let mapped = capture.is_mapped();
     // Each pass runs on what the one before it accepted, and reports all of
@@ -458,16 +532,27 @@ pub(crate) fn compile_file_lowered<'a>(
             expanded,
         },
         reused => {
-            let fresh = if verification {
+            let fresh_result = if verification {
                 contract_types::check_all_for_verification(
                     file,
                     contract_lower::tags::style,
                     strings,
                 )
+            } else if let Some(out) = holes_out {
+                let (res, holes) = contract_types::check_all_with_holes(
+                    file,
+                    mapped,
+                    contract_lower::tags::style,
+                    strings,
+                );
+                for (sp, info) in holes {
+                    out.insert((sp.source_id, sp.line, sp.col, sp.end_col), info);
+                }
+                res
             } else {
                 contract_types::check_all(file, mapped, contract_lower::tags::style, strings)
-            }
-            .map_err(|all| {
+            };
+            let fresh = fresh_result.map_err(|all| {
                 // Reused types where checking again refuses: stale.
                 if reused.is_some() {
                     retained::refused_fresh();
@@ -491,26 +576,19 @@ pub(crate) fn compile_file_lowered<'a>(
             crate::assert_scenarios::eval_scenarios(&checked)?;
             let evaluated_pages = crate::route_pages::eval_route_pages(&checked)?;
             let cloned_file;
-            let lower_checked = if let Some(map) = evaluated_pages {
+            let lower_checked;
+            let lower_ref = if let Some(map) = evaluated_pages {
                 let mut cloned = file.clone();
                 cloned.names.vnext_mut().route_static_pages = map;
                 cloned_file = cloned;
-                contract_types::Checked {
+                lower_checked = contract_types::Checked {
                     file: &cloned_file,
                     types: checked.types.clone(),
                     expanded: checked.expanded.clone(),
-                }
-            } else {
-                contract_types::Checked {
-                    file: checked.file,
-                    types: checked.types.clone(),
-                    expanded: checked.expanded.clone(),
-                }
-            };
-            let lower_ref = if lower_checked.file as *const File == checked.file as *const File {
-                &checked
-            } else {
+                };
                 &lower_checked
+            } else {
+                &checked
             };
             match (asset_root.zip(manifest), port, inline, finalize_account) {
                 (Some(assets), _, _, finalize) => contract_lower::lower_admitted(

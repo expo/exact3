@@ -38,6 +38,20 @@ pub fn extended_digest(mut value: Value) -> u64 {
     value["tables"]
         .as_array_mut()
         .expect("format declares tables")
-        .retain(|table| table["component_extension"] != true);
+        .retain(|table| {
+            table["component_extension"] != true && table["component_frames_extension"] != true
+        });
+    digest(value)
+}
+
+pub fn components_digest(mut value: Value) -> u64 {
+    value["tables"]
+        .as_array_mut()
+        .expect("format declares tables")
+        .retain(|table| table["component_frames_extension"] != true);
+    digest(value)
+}
+
+pub fn frames_digest(value: Value) -> u64 {
     digest(value)
 }

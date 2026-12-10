@@ -528,8 +528,8 @@
         "runs-unselected-dialog-features"
       ],
       "infrastructure": false,
-      "find": "          }\n          dialogFeatures = features\n        #endif\n",
-      "replace": "          }\n          dialogFeatures = seeded(\"runs-unselected-dialog-features\") ? features | 3 : features\n        #endif\n"
+      "find": "            #if DIALOG_COMMANDS || BACK_GUARDS\n              let features = Int(flags & 7)\n              dialogFeatures = features\n            #endif\n",
+      "replace": "            #if DIALOG_COMMANDS || BACK_GUARDS\n              let features = Int(flags & 7)\n              dialogFeatures = seeded(\"runs-unselected-dialog-features\") ? features | 3 : features\n            #endif\n"
     },
     {
       "file": "Applier.swift",

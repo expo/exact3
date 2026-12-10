@@ -20,7 +20,7 @@ use crate::ast::{
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::SyntaxError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 pub mod calls;
@@ -34,6 +34,7 @@ mod use_node;
 mod vnext;
 
 pub use derives::resolved_derives;
+pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 
 fn err<T>(
@@ -260,6 +261,18 @@ pub fn expand_selective(
     compiled: &BTreeSet<String>,
     capture_callers: bool,
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
+    expand_selective_sites(file, compiled, None, capture_callers)
+}
+
+/// Like [`expand_selective`], optionally restricting retained `Node::Use` sites
+/// by `(component_name, use_span)`: a use whose `(name, span)` is not in `sites`
+/// is expanded inline while the remaining sites stay compiled once (`LLP 1243.002` D4).
+pub fn expand_selective_sites(
+    file: &File,
+    compiled: &BTreeSet<String>,
+    sites: Option<&BTreeSet<(String, crate::Span)>>,
+    capture_callers: bool,
+) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, called_errors) = calls::expand_file(file);
     let mut called = called.into_owned();
     let records = record_constructors(&called);
@@ -285,7 +298,7 @@ pub fn expand_selective(
         }
     }
     let (mut expanded, mut errors) =
-        expand_prepared(&called, capture_callers, false, Some(compiled));
+        expand_prepared(&called, capture_callers, false, Some(compiled), sites);
     ascribe_use_args(&mut expanded.root.view, &prop_tys);
     hygiene(&mut expanded, &called);
     let mut all = called_errors;
@@ -370,7 +383,8 @@ fn expand_with_sites(
     // Same-component calls first, each in its own component's scope (LLP
     // 1089 D7): lifting then substitutes caller and callee alike.
     let (called, mut called_errors) = calls::expand_file(file);
-    let (expanded, mut errors) = expand_prepared(&called, capture_callers, typed_props, compiled);
+    let (expanded, mut errors) =
+        expand_prepared(&called, capture_callers, typed_props, compiled, None);
     called_errors.append(&mut errors);
     (expanded, called_errors)
 }
@@ -380,6 +394,7 @@ fn expand_prepared(
     capture_callers: bool,
     typed_props: bool,
     compiled: Option<&BTreeSet<String>>,
+    compiled_sites: Option<&BTreeSet<(String, crate::Span)>>,
 ) -> (Expanded, Vec<SyntaxError>) {
     let Some(source) = file.components.first() else {
         return (
@@ -450,8 +465,14 @@ fn expand_prepared(
     let mut counter = 0u32;
     let records = record_constructors(file);
     let discarded_slots = use_node::discarded_slots(file);
+    let mut component_index: HashMap<&str, usize> = HashMap::with_capacity(file.components.len());
+    for (idx, c) in file.components.iter().enumerate() {
+        component_index.entry(c.name.as_str()).or_insert(idx);
+    }
     let mut ctx = Ctx {
         file,
+        component_index,
+        resolved_derives_cache: HashMap::new(),
         records: &records,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
@@ -483,6 +504,7 @@ fn expand_prepared(
         capture_callers,
         typed_props,
         compiled,
+        compiled_sites,
         errors: Vec::new(),
         instances: vec![Instance {
             component: file.components[0].name.clone(),
@@ -553,6 +575,10 @@ fn expand_prepared(
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
     file: &'a File,
+    /// First-declared component index by name for O(1) lookups during inlining.
+    component_index: HashMap<&'a str, usize>,
+    /// Per-component cached resolved derives so repeated uses don't re-resolve them.
+    resolved_derives_cache: HashMap<&'a str, Rc<Vec<(&'a Binding, Expr)>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
     /// Slot components whose views cannot reach their supplied fill.
@@ -611,6 +637,8 @@ struct Ctx<'a> {
     typed_props: bool,
     /// Components kept as `Node::Use` for compiled-once lowering.
     compiled: Option<&'a BTreeSet<String>>,
+    /// Optional per-use-site filter for compiled-once retention (`(name, span)`).
+    compiled_sites: Option<&'a BTreeSet<(String, crate::Span)>>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
     /// Uses that could not be expanded, in the order met.
@@ -825,7 +853,12 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if children.is_empty() && ctx.compiled.is_some_and(|set| set.contains(name)) => {
+            } if children.is_empty()
+                && ctx.compiled.is_some_and(|set| set.contains(name))
+                && ctx
+                    .compiled_sites
+                    .is_none_or(|sites| sites.contains(&(name.clone(), *span))) =>
+            {
                 vnext::inline_compiled_use(name, args, *span, subst, ctx, &mut out);
             }
             Node::Use { .. } => out.extend(use_node::inline_use(n, subst, ctx)?),

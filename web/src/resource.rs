@@ -34,6 +34,7 @@ fn extended_events(plan: &Plan) -> bool {
 }
 fn independent_turns(plan: &Plan) -> bool {
     crate::list_window::enabled(plan)
+        || !plan.component_defs.is_empty()
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
         || props::live(plan)
@@ -163,11 +164,9 @@ pub(crate) fn view(
 pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     fn visits(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<bool> {
         let mut found = false;
-        for node in plan
-            .nodes
-            .iter()
-            .filter(|n| n.parent == parent && n.arm == arm)
-        {
+        let (child_nodes, child_regions) = plan.children(parent, arm);
+        for &ni in child_nodes {
+            let node = plan.node(NodesId(ni as u32));
             if !node.bindings.iter().any(|b| {
                 plan.binding(b).kind == BindingKind::Prop
                     && plan.binding(b).id == PropId::NavigationKey as u16
@@ -176,13 +175,9 @@ pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
             }
             found = true;
         }
-        for (id, region) in plan
-            .regions
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.parent == parent && r.arm == arm)
-        {
-            let selected = plan.route_arm(id as u32);
+        for &ri in child_regions {
+            let region = &plan.regions[ri];
+            let selected = plan.route_arm(ri as u32);
             for (n, arm) in region.arms.iter().enumerate() {
                 if plan.baked_arm(arm) && selected.is_none_or(|selected| selected == n) {
                     found |= visits(plan, None, Some(arm))?;
@@ -1054,7 +1049,7 @@ fn nested(
             }
         };
         // Each arm is one frame; a row binds its item (and its index, where the plan reads one), a match's first arm its value.
-        let joined = crate::routes::joined(plan);
+        let joined = crate::routes::joined(plan) && scope.component_def.is_none();
         let v = scope.next(joined);
         let indexed = joined && crate::expr::indexed(plan);
         let index = crate::expr::indexed(plan);
@@ -1192,6 +1187,19 @@ fn nested(
             region.order,
             crate::viewport_list::region(plan, id, scope, value, census)?,
         ));
+    }
+    for (use_idx, u) in plan.uses_at(parent, arm) {
+        let call = crate::component_factories::emit_use_call(
+            plan,
+            exact_plan::ComponentUsesId(use_idx as u32),
+            scope,
+            census,
+            split,
+            |plan, def_arm, census, def_scope, split| {
+                nested(plan, None, Some(def_arm), census, def_scope, split)
+            },
+        )?;
+        rows.push((u.order, call));
     }
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();
@@ -1383,8 +1391,12 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     } else {
         "];const k='';function render(){patch(r,"
     });
-    js.push_str(&children(plan, None, None, census)?);
+    let view_body = children(plan, None, None, census)?;
+    census.emitted_component_defs.clear();
+    let view_fns = census.view_functions.take();
+    js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });
+    js.push_str(&view_fns);
     let template = request_mount(RUNTIME, plan)?;
     let runtime = crate::bindings::data_resource_patch(plan, &template)?;
     let template = crate::head::simple_patch(plan, &runtime, census)?;
@@ -1441,39 +1453,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     Ok(())
 }
 
-fn heading_tag(plan: &Plan, node: &exact_plan::NodesRow, scope: &Scope) -> Checked<Option<String>> {
-    let mut props = exact_kernel::PropList::default();
-    for id in node.bindings.iter() {
-        let b = plan.binding(id);
-        if b.kind != BindingKind::Prop
-            || ![
-                PropId::AccessibilityRole as u16,
-                PropId::AccessibilityHeadingLevel as u16,
-            ]
-            .contains(&b.id)
-        {
-            continue;
-        }
-        let value = match crate::lowering::lower(plan, b.expr).map(|body| body.value) {
-            Ok(crate::lowering::Expr::Number(n)) => exact_plan::Value::Number(n),
-            Ok(crate::lowering::Expr::Text(s)) => exact_plan::Value::str(&s),
-            _ if b.id == PropId::AccessibilityRole as u16 => {
-                let mut scope = scope.clone();
-                scope.finite_items = true;
-                crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
-                    Some(role) if role != "heading" => Ok(String::new()),
-                    _ => Err("A heading role needs constant heading metadata".into()),
-                })?;
-                continue;
-            }
-            _ => return Err("Heading levels need constant numbers".into()),
-        };
-        let (id, value) = exact_plan_kernel_helpers::bridge::prop_value(b.id, &value)
-            .map_err(|e| format!("{e:?}"))?;
-        props.set(id, value);
-    }
-    crate::projection::heading_tag(&props)
-}
+use crate::resource_heading::heading_tag;
 
 #[cfg(test)]
 mod sources_tests {

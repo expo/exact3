@@ -1,7 +1,7 @@
 //! `lower-colour-one-scheme`'s question (LLP 1121 D3): which of the app's
 //! tokens are one opaque colour in both schemes (moved from `theme.rs`).
 
-use super::{inline_design, packages, stand_in_profiles, vocab};
+use super::{inline_design, packages, stand_in_profiles, vocab_ref};
 use contract_syntax::File;
 use exact_forma as forma;
 use std::collections::{HashMap, HashSet};
@@ -30,7 +30,7 @@ pub(crate) fn one_scheme_tokens(file: &File) -> Vec<(String, String, bool)> {
     };
     // As the build stands one in (`profiles`): nothing to judge.
     stand_in_profiles(&mut design);
-    let Ok(folding) = forma::check_design(design, &vocab()) else {
+    let Ok(folding) = forma::check_design(design, vocab_ref()) else {
         return Vec::new();
     };
     // A token fixed, or an alias of one (`ink = -exact-label` of a fixed

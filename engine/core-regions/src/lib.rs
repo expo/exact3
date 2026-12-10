@@ -50,6 +50,15 @@ pub(crate) struct Item<'a> {
     track_owned: bool,
 }
 impl Scope for Item<'_> {
+    fn component_prop(
+        &mut self,
+        plan: &Plan,
+        derive: u32,
+        pc: usize,
+        depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        self.outer.component_prop(plan, derive, pc, depth)
+    }
     fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
         if let Some(v) = self.initializing.get(&id.0) {
             return Ok(v.clone());
@@ -148,6 +157,111 @@ impl Scope for Item<'_> {
         }
     }
 }
+/// Lexical frame of one mounted `component_uses` occurrence (`LLP 1243.002` D2):
+/// anchors `cut(Some(carrier_region))` to depth 0 and resolves `def.props` placeholders
+/// by evaluating the caller's compiled argument expressions in `outer` (the caller's
+/// lexical scope, with per-turn memoization so repeated prop reads evaluate once).
+pub(crate) struct ComponentFrame<'a> {
+    pub(crate) carrier_region: u32,
+    pub(crate) props_start: u32,
+    pub(crate) args: &'a [Vec<Step>],
+    pub(crate) cache: Vec<Option<Value>>,
+    pub(crate) outer: &'a mut dyn Scope,
+}
+
+impl Scope for ComponentFrame<'_> {
+    fn component_prop(
+        &mut self,
+        plan: &Plan,
+        derive: u32,
+        pc: usize,
+        depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        if let Some(k) = derive.checked_sub(self.props_start) {
+            let k = k as usize;
+            if k < self.args.len() {
+                if let Some(cached) = &self.cache[k] {
+                    return Ok(Some(cached.clone()));
+                }
+                if depth >= 64 {
+                    return Err(Trap::CallDepth { pc });
+                }
+                let val =
+                    exact_core_eval::run_at_depth(&self.args[k], plan, self.outer, depth + 1)?;
+                self.cache[k] = Some(val.clone());
+                return Ok(Some(val));
+            }
+        }
+        self.outer.component_prop(plan, derive, pc, depth)
+    }
+    fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
+        self.outer.slot(id, pc)
+    }
+    fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {
+        self.outer.derive(id, pc)
+    }
+    fn resource(
+        &mut self,
+        index: u32,
+        part: exact_core_eval::ResourcePart,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        self.outer.resource(index, part, pc)
+    }
+    fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
+        self.outer.mutation(index, failed, pc)
+    }
+    fn resource_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
+        self.outer.resource_failure(index, pc)
+    }
+    fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
+        self.outer.mutation_failure(index, pc)
+    }
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
+        self.outer.executable(id)
+    }
+    fn cut(&self, region: Option<u32>) -> Option<u16> {
+        if region == Some(self.carrier_region) {
+            Some(0)
+        } else {
+            self.outer.cut(region)?.checked_add(1)
+        }
+    }
+    fn clock(&mut self) -> Option<f64> {
+        self.outer.clock()
+    }
+    fn routes(&self) -> Option<&exact_core_eval::routes::Routes> {
+        self.outer.routes()
+    }
+    fn refuse(&mut self, intent: &str, message: &str) {
+        self.outer.refuse(intent, message)
+    }
+    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        if depth == 0 {
+            Err(Trap::BadScope { pc, depth })
+        } else {
+            self.outer.bound(depth - 1, pc)
+        }
+    }
+    fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        if depth == 0 {
+            Err(Trap::BadScope { pc, depth })
+        } else {
+            self.outer.item(depth - 1, pc)
+        }
+    }
+    fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        if depth == 0 {
+            Err(Trap::BadScope { pc, depth })
+        } else {
+            self.outer.index(depth - 1, pc)
+        }
+    }
+    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
+        self.outer.reads()
+    }
+}
+
 /// The bytes every row of one candidate materializes, together.
 struct Budget(usize);
 impl Budget {
@@ -625,6 +739,16 @@ impl Own<'_> {
     }
 }
 impl Scope for Own<'_> {
+    fn component_prop(
+        &mut self,
+        plan: &Plan,
+        derive: u32,
+        pc: usize,
+        depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        self.outside();
+        self.frame.component_prop(plan, derive, pc, depth)
+    }
     fn routes(&self) -> Option<&exact_core_eval::routes::Routes> {
         self.outside();
         self.frame.routes()

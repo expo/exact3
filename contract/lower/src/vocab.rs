@@ -273,19 +273,34 @@ pub fn tags() -> Vec<(&'static str, Tag)> {
 /// names (`style_names::STYLE_NAMES`, LLP 1081 D8). Attributes consumed
 /// earlier are [`COMPILE_ATTRS`].
 pub fn attrs() -> Vec<(&'static str, AttrTarget)> {
-    // A part's declaration (`::placeholder color`) is no attribute to write:
-    // `contract vocab ::placeholder` describes the block. Nor is lowering's
-    // own row for `:active`'s `opacity` (LLP 1121 D8).
-    let styles: Vec<&'static str> = crate::style_names::STYLE_NAMES
-        .iter()
-        .map(|(n, ..)| *n)
-        .filter(|n| !n.starts_with("::") && *n != crate::states::PRESS_OPACITY_TO)
-        .collect();
-    sorted(&[ATTR_CANDIDATES, &styles].concat())
-        .into_iter()
-        .filter(|n| *n != "alertPart")
-        .filter_map(|n| tags::attr(n).map(|t| (n, t)))
-        .collect()
+    attrs_ref().to_vec()
+}
+
+pub(crate) fn attrs_ref() -> &'static [(&'static str, AttrTarget)] {
+    static ATTRS: std::sync::OnceLock<Vec<(&'static str, AttrTarget)>> = std::sync::OnceLock::new();
+    ATTRS.get_or_init(|| {
+        // A part's declaration (`::placeholder color`) is no attribute to write:
+        // `contract vocab ::placeholder` describes the block. Nor is lowering's
+        // own row for `:active`'s `opacity` (LLP 1121 D8).
+        let styles: Vec<&'static str> = crate::style_names::STYLE_NAMES
+            .iter()
+            .map(|(n, ..)| *n)
+            .filter(|n| !n.starts_with("::") && *n != crate::states::PRESS_OPACITY_TO)
+            .collect();
+        sorted(&[ATTR_CANDIDATES, &styles].concat())
+            .into_iter()
+            .filter(|n| *n != "alertPart")
+            .filter_map(|n| tags::attr(n).map(|t| (n, t)))
+            .collect()
+    })
+}
+
+/// The CSS longhand attribute name for a single style row id, cached from the
+/// immutable vocabulary table.
+pub(crate) fn style_longhand(id: StyleId) -> Option<&'static str> {
+    attrs_ref().iter().find_map(|(name, target)| {
+        matches!(target, AttrTarget::Styles(ids) if ids == &[id]).then_some(*name)
+    })
 }
 
 /// Every old spelling with the name it became.

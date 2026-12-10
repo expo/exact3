@@ -456,13 +456,14 @@ pub(crate) fn project_plan<'p>(
         if !context.census.emitted_live || context.census.refusals.is_empty() {
             context.census.emitted_live = true;
             if auth.is_none() {
-                let result = crate::resource::script(plan, &mut page, context.census);
+                let result =
+                    crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
                 context.census.take("plan:script", result, ());
             }
         }
         page.root_height |= context.census.root_height;
         page.paired_paint |= context.census.paired_paint;
-        if context.census.refusals.is_empty() {
+        if context.census.refusals.is_empty() && !page.activation.is_empty() {
             page.activation =
                 crate::viewport_list::finish(plan, std::mem::take(&mut page.activation))
                     .map_err(unsupported)?;

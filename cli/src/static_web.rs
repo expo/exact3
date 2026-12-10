@@ -25,6 +25,12 @@ pub fn main() {
                                 &options.build,
                                 Some(&recording),
                             )
+                        } else if options.build.development && !args.iter().any(|s| s == "--json") {
+                            exact_static_web::build_recorded_with_measure(
+                                &options.build,
+                                Some(&recording),
+                                exact_static_web::Measure::RawOnly,
+                            )
                         } else {
                             exact_static_web::build_recorded(&options.build, Some(&recording))
                         }

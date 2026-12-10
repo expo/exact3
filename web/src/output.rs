@@ -1,4 +1,5 @@
 use crate::diagnostic::{refusal, IO};
+use crate::output_measure::{brotli_bytes, measure_brotli_parallel, Measure};
 use crate::projection::{escape, Page};
 use exact_diag::Diagnostic;
 use exact_op::{Artifact, Outcome};
@@ -72,7 +73,22 @@ pub(crate) fn publish(
     out: &Path,
     files: BTreeMap<String, Vec<u8>>,
 ) -> Result<Outcome, Box<Diagnostic>> {
-    publish_recorded(out, files, None, &mut Default::default())
+    publish_recorded(
+        out,
+        files,
+        None,
+        &mut Default::default(),
+        Measure::ExactBrotli,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn publish_with_measure(
+    out: &Path,
+    files: BTreeMap<String, Vec<u8>>,
+    measure: Measure,
+) -> Result<Outcome, Box<Diagnostic>> {
+    publish_recorded(out, files, None, &mut Default::default(), measure)
 }
 
 /// The name a case-insensitive filesystem that ignores canonical Unicode equivalence
@@ -109,6 +125,7 @@ pub(crate) fn publish_recorded(
     files: BTreeMap<String, Vec<u8>>,
     receipt: Option<crate::build_record::Receipt>,
     assets: &mut crate::assets::Cache,
+    measure: Measure,
 ) -> Result<Outcome, Box<Diagnostic>> {
     let names: BTreeSet<_> = files.keys().chain(assets.keys()).cloned().collect();
     let mut keys = BTreeMap::new();
@@ -160,11 +177,33 @@ pub(crate) fn publish_recorded(
                 "Choose a writable output parent",
             )
         })?;
+    // Pre-hash all in-memory artifacts and deduplicate distinct blobs so
+    // ExactBrotli runs in parallel across distinct digests while RawOnly
+    // skips Brotli compression altogether (`LLP 1243.001` D1).
+    let mut revisions: BTreeMap<&str, String> = BTreeMap::new();
+    let mut distinct_blobs: BTreeMap<String, &[u8]> = BTreeMap::new();
+    for name in &names {
+        if let Some(bytes) = files.get(name) {
+            let revision = assets.get(name).map_or_else(
+                || format!("{:x}", Sha256::digest(bytes)),
+                |asset| asset.digest.clone(),
+            );
+            if measure == Measure::ExactBrotli {
+                distinct_blobs
+                    .entry(revision.clone())
+                    .or_insert(bytes.as_slice());
+            }
+            revisions.insert(name.as_str(), revision);
+        }
+    }
+    let (compressed, compression_bytes) = match measure {
+        Measure::ExactBrotli => measure_brotli_parallel(distinct_blobs.into_iter().collect())?,
+        Measure::RawOnly => (BTreeMap::new(), 0),
+    };
+    #[cfg(not(test))]
+    let _ = compression_bytes;
     let mut artifacts = Vec::new();
     let mut measured = Vec::new();
-    let mut compressed = BTreeMap::new();
-    #[cfg(test)]
-    let mut compression_bytes = 0;
     for name in &names {
         let path = stage.path().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| {
@@ -184,19 +223,16 @@ pub(crate) fn publish_recorded(
         let published = out.join(name);
         let asset = assets.get_mut(name);
         let (raw, brotli, revision) = if let Some(bytes) = files.get(name) {
-            let revision = asset.as_ref().map_or_else(
-                || format!("{:x}", Sha256::digest(bytes)),
-                |asset| asset.digest.clone(),
-            );
-            let brotli = match compressed.entry(revision.clone()) {
-                std::collections::btree_map::Entry::Occupied(size) => *size.get(),
-                std::collections::btree_map::Entry::Vacant(size) => {
-                    #[cfg(test)]
-                    {
-                        compression_bytes += bytes.len();
-                    }
-                    *size.insert(brotli_bytes(bytes)?)
-                }
+            let revision = revisions
+                .remove(name.as_str())
+                .expect("precomputed revision for in-memory file");
+            let brotli = match measure {
+                Measure::ExactBrotli => Some(
+                    *compressed
+                        .get(&revision)
+                        .expect("measured Brotli for distinct digest"),
+                ),
+                Measure::RawOnly => None,
             };
             OpenOptions::new()
                 .write(true)
@@ -209,7 +245,17 @@ pub(crate) fn publish_recorded(
             let asset = asset
                 .as_ref()
                 .expect("only a retained asset can lack file bytes");
-            let (raw, brotli) = asset.reuse(&path).map_err(write_refusal)?;
+            let (raw, cached_brotli) = asset.reuse(&path).map_err(write_refusal)?;
+            let brotli = match measure {
+                Measure::ExactBrotli => match cached_brotli {
+                    Some(size) => Some(size),
+                    None => {
+                        let bytes = std::fs::read(&path).map_err(write_refusal)?;
+                        Some(brotli_bytes(&bytes)?)
+                    }
+                },
+                Measure::RawOnly => None,
+            };
             (raw, brotli, asset.digest.clone())
         };
         if let Some(asset) = asset {
@@ -222,7 +268,11 @@ pub(crate) fn publish_recorded(
             revision,
             bytes: raw,
         });
-        measured.push(json!({"file":name, "raw":raw, "brotli":brotli}));
+        let entry = match brotli {
+            Some(b) => json!({"file": name, "raw": raw, "brotli": b}),
+            None => json!({"file": name, "raw": raw}),
+        };
+        measured.push(entry);
     }
     let mut receipt = receipt.map(|r| r.stage(out, stage.path())).transpose()?;
     std::fs::rename(stage.path(), out).map_err(|e| {
@@ -248,32 +298,6 @@ pub(crate) fn publish_recorded(
         });
     }
     Ok(outcome)
-}
-
-// Count the encoded stream without retaining a second copy of the artifact.
-fn brotli_bytes(bytes: &[u8]) -> Result<usize, Box<Diagnostic>> {
-    let encoder = brotlic::BrotliEncoderOptions::new()
-        .quality(brotlic::Quality::best())
-        .window_size(brotlic::WindowSize::new(22).expect("22 is a valid Brotli window"))
-        .build()
-        .map_err(|e| {
-            refusal(
-                IO,
-                format!("Cannot configure Brotli: {e}"),
-                "Use Brotli quality 11 and window 22",
-            )
-        })?;
-    let mut encoder = brotlic::CompressorReader::with_encoder(encoder, bytes);
-    std::io::copy(&mut encoder, &mut std::io::sink())
-        .map(|count| count as usize)
-        .map_err(|e| {
-            refusal(
-                IO,
-                format!("Cannot measure Brotli output: {e}"),
-                "Retry the build with readable artifact bytes",
-            )
-            .into()
-        })
 }
 
 #[cfg(test)]
@@ -304,6 +328,58 @@ mod tests {
         }
         assert_eq!(result.artifacts[0].revision, result.artifacts[1].revision);
         assert_ne!(result.artifacts[0].revision, result.artifacts[2].revision);
+    }
+
+    #[test]
+    fn unmeasured_publication_compresses_nothing() {
+        use super::{publish_with_measure, Measure};
+        let output = tempfile::tempdir().unwrap();
+        let out = output.path().join("site");
+        let a = b"<html><body>dev page A</body></html>".to_vec();
+        let b = b"<html><body>dev page B</body></html>".to_vec();
+        let files = [("a.html".into(), a.clone()), ("b.html".into(), b.clone())];
+        let result = publish_with_measure(&out, files.into(), Measure::RawOnly).unwrap();
+        assert_eq!(result.result["compression_work"]["artifacts"], 0);
+        assert_eq!(result.result["compression_work"]["bytes"], 0);
+        for row in result.result["files"].as_array().unwrap() {
+            assert!(
+                row.get("brotli").is_none(),
+                "RawOnly must omit `brotli` instead of fabricating 0: {row}"
+            );
+            assert!(row["raw"].as_u64().unwrap() > 0);
+        }
+        assert_eq!(std::fs::read(out.join("a.html")).unwrap(), a);
+        assert_eq!(std::fs::read(out.join("b.html")).unwrap(), b);
+    }
+
+    #[test]
+    fn parallel_measure_matches_sequential() {
+        use super::{brotli_bytes, measure_brotli_parallel};
+        let payloads: Vec<(String, Vec<u8>)> = (0..12)
+            .map(|i| {
+                let text = format!(
+                    "route-{i}: {}",
+                    "exact3 static web payload ".repeat(100 + i * 73)
+                );
+                (format!("rev-{i:02}"), text.into_bytes())
+            })
+            .collect();
+        let seq: std::collections::BTreeMap<String, usize> = payloads
+            .iter()
+            .map(|(rev, bytes)| (rev.clone(), brotli_bytes(bytes).unwrap()))
+            .collect();
+        let (par, total) = measure_brotli_parallel(
+            payloads
+                .iter()
+                .map(|(rev, bytes)| (rev.clone(), bytes.as_slice()))
+                .collect(),
+        )
+        .unwrap();
+        assert_eq!(
+            par, seq,
+            "parallel Brotli-11 must match sequential byte-for-byte"
+        );
+        assert_eq!(total, payloads.iter().map(|(_, b)| b.len()).sum::<usize>());
     }
 
     #[test]

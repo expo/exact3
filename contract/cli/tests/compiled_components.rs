@@ -755,6 +755,42 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
         .check(&comp_plan)
         .expect_err("CORE must refuse component_defs");
     assert!(err.contains("components"), "{err}");
+
+    // W1 Slice-B seed (`LLP 1243.002` §1 & D1): a plan carrying `component_frames_extension`
+    // (`FRAMES_FORMAT_DIGEST`) round-trips through `Plan::decode`, is validated for DAG
+    // acyclicity and slot/action ownership, and is refused loudly by `runner/`.
+    let mut framed = comp_plan.clone();
+    framed
+        .component_def_frames
+        .push(exact_plan::ComponentDefFramesRow {
+            def: exact_plan::ComponentDefsId(0),
+            slots: exact_plan::SlotsRange { start: 0, len: 0 },
+            action_props: exact_plan::ActionsRange { start: 0, len: 0 },
+        });
+    assert!(framed.uses_frames_format());
+    let framed_bytes = framed.encode();
+    assert_eq!(
+        &framed_bytes[8..16],
+        &exact_plan::FRAMES_FORMAT_DIGEST.to_le_bytes()
+    );
+    let framed_decoded = Plan::decode(&framed_bytes).expect("FRAMES_FORMAT_DIGEST decodes");
+    assert_eq!(framed_decoded.encode(), framed_bytes);
+    let runner_err = RunnerLinks::ALL
+        .check(&framed_decoded)
+        .expect_err("runner must refuse FRAMES_FORMAT_DIGEST plans loudly");
+    assert!(
+        runner_err.contains("FRAMES_FORMAT_DIGEST"),
+        "expected FRAMES_FORMAT_DIGEST refusal, got: {runner_err}"
+    );
+    // Cyclic component_uses wire data must be refused by Plan::validate (`LLP 1243.002` D1/D5).
+    let mut cyclic = framed_decoded.clone();
+    let def0_arm = cyclic.component_defs[0].arm;
+    cyclic.component_uses[0].parent = None;
+    cyclic.component_uses[0].arm = Some(def0_arm);
+    assert!(
+        cyclic.validate().is_err(),
+        "cyclic component_uses under FRAMES_FORMAT_DIGEST must be refused by Plan::validate"
+    );
 }
 
 #[test]
@@ -790,7 +826,7 @@ fn w10_linear_growth_and_top_in_tree_apps() {
         let Ok(compiled) = contract::compile_path(&app) else {
             continue;
         };
-        let Ok((inline, _)) = contract::compile_path_mapped_with_omissions(&app, false) else {
+        let Ok((inline, _)) = contract::compile_path_mapped_inline(&app, false) else {
             continue;
         };
         let total_uses = count_uses_in_tree(&app);

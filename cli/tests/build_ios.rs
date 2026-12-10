@@ -1,0 +1,166 @@
+//! End-to-end CLI tests for `exact build ios [--plan] [--unsigned]` including
+//! stdout envelope purity, stderr NDJSON step events, and zero-download `--plan`
+//! (`LLP 1242` D3, D4, D6).
+
+use exact_apple_stamp::host_manifest::{sha256_hex, HostPackManifest, HOST_MANIFEST_REL_PATH};
+use exact_apple_stamp::SdkTarget;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use tempfile::TempDir;
+
+const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+fn exact_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_exact")
+}
+
+fn make_app(dir: &Path) {
+    fs::write(
+        dir.join("app.contract"),
+        "component Hello\n  view\n    text \"Hello world\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "name": "Hello",
+            "short_name": "Hello",
+            "app": { "id": "com.exact.hello", "name": "Hello", "version": "1.2.0" },
+            "host": { "ios": { "minimumOS": "17.0", "deviceFamily": ["iphone", "ipad"] } },
+            "deploy": { "store": { "ios": "0" } }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+fn make_host_pack(dir: &Path, sdk: SdkTarget) {
+    let mut manifest = HostPackManifest::default_for(sdk);
+    manifest.commit = COMMIT.into();
+    let template = &mut manifest.hosts[0];
+    let bundle_dir = dir.join(&template.bundle_dir);
+    fs::create_dir_all(&bundle_dir).unwrap();
+    let exec_bytes = b"\xcf\xfa\xed\xfecli-test-unsigned-host-binary";
+    let exec_path = bundle_dir.join(&template.executable_name);
+    fs::write(&exec_path, exec_bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exec_path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    template.executable_sha256 = sha256_hex(exec_bytes);
+    template.host_bytes = exec_bytes.len() as u64;
+    let path = dir.join(HOST_MANIFEST_REL_PATH);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+}
+
+#[test]
+fn build_ios_plan_classifies_in_process_without_download_or_checkout() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    let output = Command::new(exact_bin())
+        .current_dir(app.path())
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .env_remove("EXACT_TOOLCHAIN_ORIGIN")
+        .args(["build", "ios", "--plan", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(env["verdict"], "pass");
+    assert_eq!(env["result"]["flavor"], "development");
+    assert_eq!(env["result"]["stampable"], true);
+    assert_eq!(env["result"]["build_mode"], "local-stamp");
+    assert_eq!(env["result"]["host"]["host_id"], "dev-device");
+    assert_eq!(env["result"]["host"]["engine"], "core");
+}
+
+#[test]
+fn build_ios_unsigned_emits_pure_stdout_envelope_and_stderr_ndjson_events() {
+    let app = TempDir::new().unwrap();
+    let pack = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    make_app(app.path());
+    make_host_pack(pack.path(), SdkTarget::Device);
+
+    let output = Command::new(exact_bin())
+        .current_dir(app.path())
+        .env("PATH", "")
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .env_remove("EXACT_TOOLCHAIN_ORIGIN")
+        .args([
+            "build",
+            "ios",
+            "--unsigned",
+            "--host-pack",
+            pack.path().to_str().unwrap(),
+            "--out",
+            out.path().to_str().unwrap(),
+            "--bundle-id",
+            "com.example.stamped",
+            "--version",
+            "3.0.1",
+            "--build-number",
+            "99",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // stdout MUST be strictly one valid JSON envelope.
+    let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(env["verdict"], "pass");
+    assert_eq!(env["result"]["signed"], false);
+    assert_eq!(env["result"]["distributable"], false);
+    assert_eq!(env["result"]["flavor"], "development");
+    assert!(Path::new(env["result"]["bundle"].as_str().unwrap()).is_dir());
+    assert!(Path::new(env["result"]["entitlements_path"].as_str().unwrap()).is_file());
+    assert!(Path::new(env["result"]["cohort_path"].as_str().unwrap()).is_file());
+    assert!(Path::new(env["result"]["build_record_path"].as_str().unwrap()).is_file());
+
+    // stderr MUST carry structured NDJSON build.step start/done events.
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let events: Vec<serde_json::Value> = stderr
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid NDJSON event on stderr"))
+        .collect();
+    assert!(
+        events.len() >= 8,
+        "expected >= 8 start/done build.step events, got {events:?}"
+    );
+    assert!(events.iter().all(|e| e["event"] == "build.step"));
+    assert!(events.iter().any(|e| e["step"] == "bundle-assembly"
+        && e["phase"] == "done"
+        && e["elapsed_ms"].is_u64()));
+}
+
+#[test]
+fn build_ios_release_unsigned_is_always_refused() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    let output = Command::new(exact_bin())
+        .current_dir(app.path())
+        .args(["build", "ios", "--release", "--unsigned", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(env["verdict"], "findings");
+    assert_eq!(
+        env["findings"][0]["id"],
+        "build.release-requires-catalogue-link"
+    );
+}

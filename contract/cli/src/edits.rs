@@ -666,18 +666,17 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
     };
 
     let ((compiled, warnings), typed_holes) = crate::sources::with_contract_texts(overlays, || {
-        let res = crate::compile_path_all_warned(path, false);
-        let has_holes = res
-            .0
-            .as_ref()
-            .err()
-            .is_some_and(|errs| errs.iter().any(|e| e.id == "type-hole"));
-        let holes = if has_holes {
-            collect_typed_holes(path, src)
-        } else {
-            BTreeMap::new()
-        };
-        (res, holes)
+        let mut warnings = Vec::new();
+        let (compiled, holes) = crate::lowered::compile_path_warned_with_holes(
+            path,
+            src,
+            contract_lower::CaptureSites::None,
+            false,
+            contract_lower::Profile::Web,
+            Some(&mut warnings),
+        );
+        warnings.sort_by_key(crate::warning_rank);
+        ((compiled, warnings), holes)
     });
 
     // Harvest multi-file missing-`use` fixes when any `contract-use-missing` fired.
@@ -1219,28 +1218,6 @@ fn extract_missing_match_arms(msg: &str) -> Vec<String> {
         let _ = parts.next();
     }
     arms
-}
-
-/// Collect structured [`contract_types::HoleInfo`] directly from the typechecker when any
-/// `type-hole` diagnostic was emitted (zero overhead on clean compiles, zero prose parsing).
-fn collect_typed_holes(
-    path: &Path,
-    src: &str,
-) -> BTreeMap<(u32, u32, u32, u32), contract_types::HoleInfo> {
-    let Ok(app_root) = crate::app_root(path) else {
-        return BTreeMap::new();
-    };
-    let mut refused = crate::sources::Refused::default();
-    let Ok((mut file, _)) = crate::sources::load_partial(path, src, &app_root, &mut refused) else {
-        return BTreeMap::new();
-    };
-    let _ = contract_syntax::normalize_merged(&mut file);
-    let (_, holes) =
-        contract_types::check_all_with_holes(&file, false, contract_lower::tags::style, None);
-    holes
-        .into_iter()
-        .map(|(sp, info)| ((sp.source_id, sp.line, sp.col, sp.end_col), info))
-        .collect()
 }
 
 fn find_app_uses_close_bracket(text: &str) -> Option<usize> {

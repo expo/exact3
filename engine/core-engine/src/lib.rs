@@ -45,8 +45,9 @@ pub use canonical::{CanonicalCore, CanonicalCoreOptions};
 pub mod style_snapshot;
 #[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
 pub use style_snapshot::{
-    project_static_kernel, project_static_snapshot, project_static_snapshot_at, DevStyleSnapshot,
-    SsrCollection, SsrCollectionRow, SsrEvalOutcome, SsrInstanceStep,
+    project_static_kernel, project_static_snapshot, project_static_snapshot_at,
+    project_static_snapshot_indexed, DevStyleSnapshot, PlanIndex, SsrCollection, SsrCollectionRow,
+    SsrEvalOutcome, SsrInstanceStep,
 };
 #[cfg(all(
     feature = "development",
@@ -202,6 +203,8 @@ pub struct CoreEngine<
     session: Option<Session<DATA, SELECT>>,
     /// The release queue of a session a launch booted and the routes table refused.
     closed: Option<LayoutRetirement>,
+    /// True once `retire_step` has begun closing this engine.
+    retired: bool,
     url: String,
     queue: VecDeque<QueuedInput>,
     #[cfg(not(exact_core_no_std))]
@@ -361,6 +364,7 @@ where
             admitted,
             session: None,
             closed: None,
+            retired: false,
             url: String::new(),
             queue: VecDeque::new(),
             #[cfg(not(exact_core_no_std))]
@@ -1015,6 +1019,7 @@ where
     }
 
     fn retire_step(&mut self) -> bool {
+        self.retired = true;
         if self.session.is_some() {
             let retired = self.take_layout_retirement();
             self.session = None;
@@ -1036,15 +1041,15 @@ where
     Self: DataPath,
 {
     fn live_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
+        if self.retired {
+            return Verdict::Ended;
+        }
         #[cfg(not(exact_core_no_std))]
         {
             return self.lend_clock(clock);
         }
         #[cfg(exact_core_no_std)]
         {
-            if self.session.is_none() {
-                return Verdict::Ended;
-            }
             self.timing.clock = Some(clock);
             Verdict::Accepted
         }

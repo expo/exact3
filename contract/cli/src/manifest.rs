@@ -325,6 +325,29 @@ impl Manifest {
             .unwrap_or_default()
     }
 
+    /// Optional marketing version (`app.version`, defaults to `"1.0.0"` at build/stamp time).
+    pub fn version(&self) -> Option<&str> {
+        self.json
+            .get("app")
+            .and_then(|a| a.get("version"))
+            .and_then(|v| v.as_str())
+    }
+
+    /// Optional monotonic build number (`host.<platform>.buildNumber`, else `app.buildNumber`).
+    pub fn build_number(&self, platform: &str) -> Option<&str> {
+        self.json
+            .get("host")
+            .and_then(|h| h.get(platform))
+            .and_then(|p| p.get("buildNumber"))
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                self.json
+                    .get("app")
+                    .and_then(|a| a.get("buildNumber"))
+                    .and_then(|v| v.as_str())
+            })
+    }
+
     /// The painter explicitly selected for this platform (LLP 1149 D12).
     pub fn painter(&self, platform: &str) -> Result<Option<&'static str>, String> {
         match self.host(platform).get("painter") {

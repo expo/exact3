@@ -40,6 +40,119 @@ pub unsafe extern "C" fn exact_host_create() -> *mut c_void {
 pub unsafe extern "C" fn exact_host_routes(bytes: *const u8, len: usize) -> bool {
     exact_plan::Plan::decode(slice::from_raw_parts(bytes, len)).is_ok_and(|p| p.router.is_some())
 }
+
+pub const PLAN_FLAG_DIALOG_COMMANDS: u32 = 1 << 0;
+pub const PLAN_FLAG_BACK_GUARDS: u32 = 1 << 1;
+pub const PLAN_FLAG_NATIVE_DIALOG_INVOKERS: u32 = 1 << 2;
+pub const PLAN_FLAG_AUTHORED_INERT: u32 = 1 << 3;
+pub const PLAN_FLAG_TEST_IDENTIFIERS: u32 = 1 << 4;
+pub const PLAN_FLAG_FIELD_SUBMIT: u32 = 1 << 5;
+
+/// Derives resident host runtime feature flags directly from a decoded plan (`LLP 1242` D2.4),
+/// replacing the four Exact-private `Info.plist` keys.
+pub fn plan_flags(plan: &exact_plan::Plan) -> u32 {
+    use exact_plan::{BindingKind, EventKind};
+    use exact_schema::{NodeType, PropId};
+    let mut flags = 0u32;
+    if exact_core_engine::dialog_commands_required(plan) {
+        flags |= PLAN_FLAG_DIALOG_COMMANDS;
+    }
+    if exact_core_engine::back_guards_required(plan) {
+        flags |= PLAN_FLAG_BACK_GUARDS;
+    }
+    if plan_alerts(plan) {
+        flags |= PLAN_FLAG_NATIVE_DIALOG_INVOKERS;
+    }
+    if plan
+        .bindings
+        .iter()
+        .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Inert as u16)
+    {
+        flags |= PLAN_FLAG_AUTHORED_INERT;
+    }
+    if plan
+        .bindings
+        .iter()
+        .any(|b| b.kind == BindingKind::Prop && b.id == PropId::TestId as u16)
+    {
+        flags |= PLAN_FLAG_TEST_IDENTIFIERS;
+    }
+    if plan.nodes.iter().any(|n| {
+        n.node_type == NodeType::TextInput as u8
+            && n.handlers
+                .iter()
+                .any(|h| plan.handler(h).event == EventKind::Submit)
+    }) {
+        flags |= PLAN_FLAG_FIELD_SUBMIT;
+    }
+    flags
+}
+
+fn plan_alerts(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::BindingKind;
+    use exact_schema::PropId;
+    plan.bindings.iter().any(|b| {
+        if b.kind != BindingKind::Prop {
+            return false;
+        }
+        if b.id == PropId::Commandfor as u16
+            || b.id == PropId::Popovertarget as u16
+            || b.id == PropId::Popover as u16
+        {
+            return true;
+        }
+        if b.id == PropId::SemanticTag as u16 {
+            return code_names_role(plan, b.expr, "dialog");
+        }
+        if b.id == PropId::AccessibilityRole as u16 {
+            return code_names_role(plan, b.expr, "alertdialog");
+        }
+        false
+    })
+}
+
+fn code_names_role(plan: &exact_plan::Plan, code: exact_plan::Code, role: &str) -> bool {
+    use exact_plan::{Opcode, Operand, StrId};
+    let bytes = &plan.code[code.offset as usize..(code.offset + code.len) as usize];
+    let mut at = 0;
+    while at < bytes.len() {
+        let Some(op) = Opcode::from_wire(bytes[at]) else {
+            return true;
+        };
+        at += 1;
+        for operand in op.operands() {
+            let width = match operand {
+                Operand::U8 | Operand::Enum(_) => 1,
+                Operand::U16 => 2,
+                Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
+                Operand::F64 => 8,
+            };
+            if let (Operand::Str, Some(word)) = (operand, bytes.get(at..at + 4)) {
+                let text = plan.str(StrId(u32::from_le_bytes(word.try_into().unwrap())));
+                if text
+                    .split_ascii_whitespace()
+                    .any(|t| t.eq_ignore_ascii_case(role))
+                {
+                    return true;
+                }
+            }
+            at = at.saturating_add(width);
+        }
+    }
+    false
+}
+
+/// # Safety
+/// Bytes are readable for `len` (null returns `0`).
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_plan_flags(bytes: *const u8, len: usize) -> u32 {
+    if bytes.is_null() {
+        return 0;
+    }
+    exact_plan::Plan::decode(slice::from_raw_parts(bytes, len))
+        .map(|p| plan_flags(&p))
+        .unwrap_or(0)
+}
 /// # Safety
 /// The image session and target are live and exclusive.
 #[no_mangle]

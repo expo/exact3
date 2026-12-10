@@ -59,6 +59,8 @@ mod refinements;
 pub mod routes;
 mod selection;
 mod shadows;
+mod sink;
+pub(crate) use sink::Sink;
 mod static_data;
 mod surface_arguments;
 use surface_arguments::SurfaceArguments;
@@ -178,55 +180,6 @@ impl std::fmt::Display for TypeError {
 /// At most this many refusals from one check: enough to repair a file in
 /// one pass, few enough to read.
 pub const MAX_REFUSALS: usize = 20;
-
-/// Refusals from one check, in the order they were found. A refusal that
-/// mentions `?` after another is a consequence of it, and a repeat is not
-/// news: neither is kept.
-#[derive(Debug, Default)]
-pub(crate) struct Sink {
-    pub(crate) errors: Vec<TypeError>,
-    pub(crate) holes: BTreeMap<Span, HoleInfo>,
-    surfaces: Option<SurfaceArguments>,
-}
-
-impl Sink {
-    pub(crate) fn push(&mut self, e: TypeError) {
-        // The use checks' refusal of a missing prop or an unknown component
-        // repeats expansion's at the same use.
-        fn same(id: &'static str) -> &'static str {
-            match id {
-                "type-missing-prop" => "syntax-missing-prop",
-                "type-unknown-component" => "syntax-unknown-component",
-                id => id,
-            }
-        }
-        let is_hole = e.id == "type-hole";
-        if (!is_hole && self.errors.len() >= MAX_REFUSALS)
-            || (!is_hole && !self.errors.is_empty() && e.message.contains("`?`"))
-            || self
-                .errors
-                .iter()
-                .any(|x| same(x.id) == same(e.id) && x.span == e.span)
-        {
-            return;
-        }
-        self.errors.push(e);
-    }
-
-    /// The type, or `?` once the refusal is recorded.
-    pub(crate) fn keep(&mut self, result: Result<Ty, TypeError>) -> Ty {
-        result.unwrap_or_else(|e| {
-            self.push(e);
-            Ty::Unknown
-        })
-    }
-
-    pub(crate) fn keep_unit(&mut self, result: Result<(), TypeError>) {
-        if let Err(e) = result {
-            self.push(e);
-        }
-    }
-}
 
 fn err<T>(id: &'static str, message: impl Into<String>, span: Span) -> Result<T, TypeError> {
     Err(TypeError {
@@ -1048,6 +1001,77 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             )
         }
     })
+}
+
+/// Infer `e`, recording every nested `Expr::Ternary`'s own inferred type into `memo`
+/// in a single O(|e|) pass (`LLP 1243.000` D2.7). Lowering calls this once on the
+/// outermost ternary so nested ternaries read their exact own type without O(k^2)
+/// re-inference or altering mixed-carrier `Id<T>` `ToString` placement.
+pub fn infer_recording_ternaries(
+    e: &Expr,
+    scope: &Scope,
+    shapes: &Shapes,
+    memo: &mut std::collections::HashMap<*const Expr, Option<Ty>>,
+) -> Result<Ty, TypeError> {
+    match e {
+        Expr::Ternary(c, a, b, _) => {
+            let tc = infer(c, scope, shapes)?;
+            if tc != Ty::Bool {
+                memo.insert(e as *const Expr, None);
+                return err(
+                    "type-condition",
+                    format!("a condition must be a bool, given `{tc}`"),
+                    c.span(),
+                );
+            }
+            let ta = infer_recording_ternaries(a, scope, shapes, memo)?;
+            let tb = infer_recording_ternaries(b, scope, shapes, memo)?;
+            match ta.unify(&tb) {
+                Some(ty) => {
+                    memo.insert(e as *const Expr, Some(ty.clone()));
+                    Ok(ty)
+                }
+                None => {
+                    memo.insert(e as *const Expr, None);
+                    Err(disagree(e, &ta, &tb))
+                }
+            }
+        }
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } => {
+            let ts = infer(subject, scope, shapes)?;
+            let Ty::Option(inner) = ts else {
+                return err(
+                    "type-match-subject",
+                    format!("`match` needs an option, given `{ts}`"),
+                    subject.span(),
+                );
+            };
+            let mut inner_scope = scope.clone();
+            inner_scope.push(vec![(var.clone(), Ref::Local(0), (*inner).clone())]);
+            let ta = infer_recording_ternaries(some, &inner_scope, shapes, memo)?;
+            let tb = infer_recording_ternaries(none, scope, shapes, memo)?;
+            ta.unify(&tb).ok_or_else(|| disagree(e, &ta, &tb))
+        }
+        Expr::Let {
+            name, value, body, ..
+        } => {
+            let t = infer_recording_ternaries(value, scope, shapes, memo)?;
+            let mut inner = scope.clone();
+            inner.push(vec![(name.clone(), Ref::Local(0), t)]);
+            infer_recording_ternaries(body, &inner, shapes, memo)
+        }
+        Expr::Typed(value, ty, span) => {
+            let t = infer_recording_ternaries(value, scope, shapes, memo)?;
+            ascribe(&t, value, ty, shapes, *span, scope)
+        }
+        _ => infer(e, scope, shapes),
+    }
 }
 
 /// The two arms of a ternary or a `match`, each typed by `leaf` once the

@@ -9,6 +9,7 @@
 
 mod builder;
 mod helpers;
+mod index;
 use super::*;
 use builder::Builder;
 use exact_core_eval::{run, ResourcePart, Scope, Step, Trap};
@@ -20,8 +21,11 @@ use exact_plan::{
 };
 use exact_plan_kernel_helpers::bridge;
 use helpers::{row_keys_for, static_resources, viewport_record};
+pub use index::PlanIndex;
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// One lexical step along a mounted node's enclosing region path (matching `InstanceStep`).
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +81,7 @@ pub(crate) enum DevFrame {
         value: Value,
     },
     ComponentUse {
+        carrier_region: u32,
         args: HashMap<u32, Code>,
         values: HashMap<u32, Value>,
         slots: HashMap<u32, Value>,
@@ -95,8 +100,8 @@ pub(super) struct EvalState {
     pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
     pub(super) now_ms: f64,
-    pub(super) derives: Vec<Option<Rc<[Step]>>>,
-    pub(super) cached_derives: Vec<Option<Value>>,
+    pub(super) index: Rc<PlanIndex>,
+    pub(super) cached_derives: RefCell<Vec<Option<Value>>>,
 }
 
 impl EvalState {
@@ -106,15 +111,37 @@ impl EvalState {
         code: Code,
         frames: &[DevFrame],
     ) -> Result<Value, String> {
-        let steps = exact_core_eval::lower(plan.code(code))?;
+        if let Some(pk) = self.index.pk_finds.get(&(code.offset, code.len)) {
+            if let Some(val) = self.eval_pk_find(plan, pk, frames) {
+                return Ok(val);
+            }
+        }
+        let steps = self.index.steps(code)?;
+        let mut extra_derives = HashMap::new();
         let mut scope = DevScope {
             plan,
             state: self,
             frames,
-            extra_derives: HashMap::new(),
+            extra_derives: &mut extra_derives,
             tracked_reads: None,
         };
         run(&steps, plan, &mut scope).map_err(|e| format!("{e:?}"))
+    }
+
+    fn eval_pk_find(&self, plan: &Plan, pk: &index::PkFind, frames: &[DevFrame]) -> Option<Value> {
+        let mut extra_derives = HashMap::new();
+        let mut scope = DevScope {
+            plan,
+            state: self,
+            frames,
+            extra_derives: &mut extra_derives,
+            tracked_reads: None,
+        };
+        let key_val = run(&pk.key_steps, plan, &mut scope).ok()?;
+        let key = key_val.as_str()?;
+        let list_val = scope.derive(pk.list_derive_id, 0).ok()?;
+        self.index
+            .try_pk_lookup(pk.list_derive_id, pk.field_idx, &list_val, key)
     }
 
     fn eval_tracking_in(
@@ -123,13 +150,14 @@ impl EvalState {
         code: Code,
         frames: &[DevFrame],
     ) -> Result<SsrEvalOutcome, String> {
-        let steps = exact_core_eval::lower(plan.code(code))?;
+        let steps = self.index.steps(code)?;
         let mut tracked = Vec::new();
+        let mut extra_derives = HashMap::new();
         let mut scope = DevScope {
             plan,
             state: self,
             frames,
-            extra_derives: HashMap::new(),
+            extra_derives: &mut extra_derives,
             tracked_reads: Some(&mut tracked),
         };
         let value = run(&steps, plan, &mut scope).map_err(|e| format!("{e:?}"))?;
@@ -144,7 +172,7 @@ struct DevScope<'a> {
     plan: &'a Plan,
     state: &'a EvalState,
     frames: &'a [DevFrame],
-    extra_derives: HashMap<u32, Rc<[Step]>>,
+    extra_derives: &'a mut HashMap<u32, Rc<[Step]>>,
     tracked_reads: Option<&'a mut Vec<(Opcode, u64)>>,
 }
 
@@ -192,6 +220,16 @@ impl DevScope<'_> {
 }
 
 impl Scope for DevScope<'_> {
+    fn component_prop(
+        &mut self,
+        _plan: &Plan,
+        derive: u32,
+        _pc: usize,
+        _depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        Ok(self.component_arg_val(derive).cloned())
+    }
+
     fn routes(&self) -> Option<&Routes> {
         self.state.routes.as_deref()
     }
@@ -221,19 +259,51 @@ impl Scope for DevScope<'_> {
         if let Some(v) = self.component_arg_val(index) {
             return Ok(v.clone());
         }
-        if let Some(Some(v)) = self.state.cached_derives.get(index as usize) {
-            return Ok(v.clone());
+        let idx = index as usize;
+        let d_row = self.plan.derives.get(idx).ok_or(Trap::Malformed { pc })?;
+        let cacheable_const = self
+            .state
+            .index
+            .is_const_derive
+            .get(idx)
+            .copied()
+            .unwrap_or(false);
+        if cacheable_const {
+            if let Some(Some(v)) = self.state.index.const_derives.borrow().get(idx) {
+                return Ok(v.clone());
+            }
         }
-        let body = self
-            .plan
-            .derives
-            .get(index as usize)
-            .ok_or(Trap::Malformed { pc })?
-            .body;
-        let steps = if let Some(s) = self.extra_derives.get(&index) {
+        let cacheable_root = d_row.owner.is_none();
+        if cacheable_root {
+            if let Some(Some(v)) = self.state.cached_derives.borrow().get(idx) {
+                return Ok(v.clone());
+            }
+        }
+        if let Some(pk) = self
+            .state
+            .index
+            .pk_finds
+            .get(&(d_row.body.offset, d_row.body.len))
+        {
+            if let Some(val) = self.state.eval_pk_find(self.plan, pk, self.frames) {
+                if cacheable_const {
+                    if let Some(slot) = self.state.index.const_derives.borrow_mut().get_mut(idx) {
+                        *slot = Some(val.clone());
+                    }
+                } else if cacheable_root {
+                    if let Some(slot) = self.state.cached_derives.borrow_mut().get_mut(idx) {
+                        *slot = Some(val.clone());
+                    }
+                }
+                return Ok(val);
+            }
+        }
+        let steps = if let Some(Some(s)) = self.state.index.derives.get(idx) {
+            s.clone()
+        } else if let Some(s) = self.extra_derives.get(&index) {
             s.clone()
         } else {
-            let lowered: Rc<[Step]> = exact_core_eval::lower(self.plan.code(body))
+            let lowered: Rc<[Step]> = exact_core_eval::lower(self.plan.code(d_row.body))
                 .map_err(|_| Trap::Malformed { pc })?
                 .into();
             self.extra_derives.insert(index, lowered.clone());
@@ -245,10 +315,20 @@ impl Scope for DevScope<'_> {
             plan: self.plan,
             state: self.state,
             frames: self.frames,
-            extra_derives: self.extra_derives.clone(),
+            extra_derives: self.extra_derives,
             tracked_reads: None,
         };
-        run(&steps, self.plan, &mut inner)
+        let value = run(&steps, self.plan, &mut inner)?;
+        if cacheable_const {
+            if let Some(slot) = self.state.index.const_derives.borrow_mut().get_mut(idx) {
+                *slot = Some(value.clone());
+            }
+        } else if cacheable_root {
+            if let Some(slot) = self.state.cached_derives.borrow_mut().get_mut(idx) {
+                *slot = Some(value.clone());
+            }
+        }
+        Ok(value)
     }
 
     fn resource(&mut self, index: u32, part: ResourcePart, _pc: usize) -> Result<Value, Trap> {
@@ -340,31 +420,37 @@ impl Scope for DevScope<'_> {
 
     fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
         if let Some(code) = self.component_arg(id) {
-            if let Ok(steps) = exact_core_eval::lower(self.plan.code(*code)) {
-                return Some(steps.into());
+            if let Ok(steps) = self.state.index.steps(*code) {
+                return Some(steps);
             }
         }
-        if let Some(row) = self.plan.derives.get(id as usize) {
-            if let Ok(steps) = exact_core_eval::lower(self.plan.code(row.body)) {
-                return Some(steps.into());
-            }
+        if let Some(Some(s)) = self.state.index.derives.get(id as usize) {
+            return Some(s.clone());
         }
-        self.state.derives.get(id as usize).and_then(|s| s.clone())
+        self.plan
+            .derives
+            .get(id as usize)
+            .and_then(|row| self.state.index.steps(row.body).ok())
     }
 
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         let mut depth = 0u16;
-        for f in self.row_or_bound_frames() {
-            let f_reg = match f {
-                DevFrame::When { region, .. }
-                | DevFrame::Row { region, .. }
-                | DevFrame::Bound { region, .. } => Some(*region),
-                DevFrame::ComponentUse { .. } => None,
-            };
-            if region.is_some() && region == f_reg {
-                return Some(depth);
+        for f in self.frames.iter().rev() {
+            match f {
+                DevFrame::ComponentUse { carrier_region, .. } => {
+                    if region == Some(*carrier_region) {
+                        return Some(depth);
+                    }
+                }
+                DevFrame::When { region: r, .. }
+                | DevFrame::Row { region: r, .. }
+                | DevFrame::Bound { region: r, .. } => {
+                    if region == Some(*r) {
+                        return Some(depth);
+                    }
+                    depth = depth.checked_add(1)?;
+                }
             }
-            depth = depth.checked_add(1)?;
         }
         region.is_none().then_some(depth)
     }
@@ -402,7 +488,7 @@ impl Scope for DevScope<'_> {
 
 /// Read-only development & SSR inspection snapshot over a live [`CoreEngine`] session or static [`Plan`].
 pub struct DevStyleSnapshot {
-    plan: Plan,
+    plan: Arc<Plan>,
     kernel: Kernel,
     core_to_kernel: HashMap<Node, ViewId>,
     kernel_to_core: HashMap<ViewId, Node>,
@@ -607,7 +693,7 @@ impl DevStyleSnapshot {
             .derives
             .iter()
             .position(|d| d.owner.is_none() && self.plan.str(d.name) == name)?;
-        if let Some(Some(v)) = self.eval.cached_derives.get(idx) {
+        if let Some(Some(v)) = self.eval.cached_derives.borrow().get(idx) {
             return Some(v.clone());
         }
         let body = self.plan.derives[idx].body;
@@ -1083,15 +1169,8 @@ where
             .is_some()
             .then(|| Routes::new(&authored).map(Rc::new))
             .transpose()?;
-        let derives: Vec<Option<Rc<[Step]>>> = authored
-            .derives
-            .iter()
-            .map(|row| {
-                exact_core_eval::lower(authored.code(row.body))
-                    .ok()
-                    .map(Rc::from)
-            })
-            .collect();
+        let authored_arc = Arc::new(authored);
+        let index = Rc::new(PlanIndex::new(Arc::clone(&authored_arc)));
         let mut eval = EvalState {
             slots,
             resources,
@@ -1103,14 +1182,14 @@ where
             mutation_failures,
             routes,
             now_ms: session.now(),
-            derives,
-            cached_derives: vec![None; authored.derives.len()],
+            index: Rc::clone(&index),
+            cached_derives: RefCell::new(vec![None; authored_arc.derives.len()]),
         };
         // Initialize owned (scoped/arm) slots from their plan initializers so expressions
         // inside mounted regions/component uses evaluate against real values.
-        for (i, s) in authored.slots.iter().enumerate() {
+        for (i, s) in authored_arc.slots.iter().enumerate() {
             if s.owner.is_some() && s.init.len > 0 {
-                if let Ok(val) = eval.eval_in(&authored, s.init, &[]) {
+                if let Ok(val) = eval.eval_in(&authored_arc, s.init, &[]) {
                     eval.slots[i] = val;
                 }
             }
@@ -1121,8 +1200,8 @@ where
             if slot.owner.is_some() {
                 if let Some(v) = session.slot(SlotsId(i as u32)) {
                     let name = self.plan.str(slot.name);
-                    for (ai, aslot) in authored.slots.iter().enumerate() {
-                        if aslot.owner.is_some() && authored.str(aslot.name) == name {
+                    for (ai, aslot) in authored_arc.slots.iter().enumerate() {
+                        if aslot.owner.is_some() && authored_arc.str(aslot.name) == name {
                             eval.slots[ai] = v.clone();
                         }
                     }
@@ -1130,7 +1209,7 @@ where
             }
         }
 
-        let mut builder = Builder::new(&authored, &eval);
+        let mut builder = Builder::new(&authored_arc, &index, &eval);
         builder.build_roots();
 
         let mut kernel = Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
@@ -1239,7 +1318,7 @@ where
         } = builder;
 
         Ok(DevStyleSnapshot {
-            plan: authored,
+            plan: authored_arc,
             kernel,
             core_to_kernel,
             kernel_to_core,
@@ -1263,6 +1342,19 @@ pub fn project_static_snapshot_at(
     cached_routes: Option<Rc<Routes>>,
     slot_overrides: &[(&str, Value)],
 ) -> Result<DevStyleSnapshot, String> {
+    let index = Rc::new(PlanIndex::new(Arc::new(plan.clone())));
+    project_static_snapshot_indexed(&index, url, cached_routes, slot_overrides)
+}
+
+/// Project a static [`Plan`] at `url` reusing a shared [`PlanIndex`] across route boots
+/// (zero repeated plan clones, zero O(N^2) child scans, shared step/pk-find cache) (`LLP 1243.001` D3).
+pub fn project_static_snapshot_indexed(
+    index: &Rc<PlanIndex>,
+    url: &str,
+    cached_routes: Option<Rc<Routes>>,
+    slot_overrides: &[(&str, Value)],
+) -> Result<DevStyleSnapshot, String> {
+    let plan = &index.plan;
     let routes = match cached_routes {
         Some(r) => Some(r),
         None => plan
@@ -1271,15 +1363,6 @@ pub fn project_static_snapshot_at(
             .then(|| Routes::new(plan).map(Rc::new))
             .transpose()?,
     };
-    let derives: Vec<Option<Rc<[Step]>>> = plan
-        .derives
-        .iter()
-        .map(|row| {
-            exact_core_eval::lower(plan.code(row.body))
-                .ok()
-                .map(Rc::from)
-        })
-        .collect();
     let (resources, resource_is_placeholder) = static_resources(plan);
     let pending_resources = resource_is_placeholder.clone();
     let current_resources = resource_is_placeholder.iter().map(|p| !*p).collect();
@@ -1294,8 +1377,8 @@ pub fn project_static_snapshot_at(
         mutation_failures: vec![Value::NONE; plan.mutations.len()],
         routes,
         now_ms: 0.0,
-        derives,
-        cached_derives: vec![None; plan.derives.len()],
+        index: Rc::clone(index),
+        cached_derives: RefCell::new(vec![None; plan.derives.len()]),
     };
     if let (Some(router_slot), Some(r)) = (plan.router, eval.routes.as_deref()) {
         let initial = r.launch(url).or_else(|_| r.launch("/"))?;
@@ -1315,7 +1398,7 @@ pub fn project_static_snapshot_at(
             }
         }
     }
-    let mut builder = Builder::new(plan, &eval);
+    let mut builder = Builder::new(plan, index, &eval);
     builder.build_roots();
     let mut kernel = Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
     if !builder.ops.is_empty() {
@@ -1340,7 +1423,7 @@ pub fn project_static_snapshot_at(
         ..
     } = builder;
     Ok(DevStyleSnapshot {
-        plan: plan.clone(),
+        plan: Arc::clone(plan),
         kernel,
         core_to_kernel,
         kernel_to_core,

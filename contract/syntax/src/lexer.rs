@@ -565,24 +565,44 @@ impl Lexer {
         quote: char,
         span: Span,
     ) -> Result<(String, usize), LexError> {
-        let mut out = String::new();
-        let mut pos = start + 1;
-        while let Some(c) = text[pos..].chars().next() {
-            match c {
-                '\\' => {
-                    let (decoded, len) = escape(&text[pos + 1..]).map_err(|message| LexError {
-                        id: "syntax-bad-escape",
-                        message,
-                        span,
-                    })?;
-                    out.push(decoded);
-                    pos += 1 + len;
+        let bytes = text.as_bytes();
+        let quote_byte = quote as u8;
+        let body_start = start + 1;
+        // Fast path: scan raw bytes for the closing quote or backslash; copy the
+        // entire unescaped slice in one allocation instead of char-by-char pushing.
+        let mut scan = body_start;
+        while scan < bytes.len() {
+            let b = bytes[scan];
+            if b == quote_byte {
+                return Ok((text[body_start..scan].to_owned(), scan + 1));
+            }
+            if b == b'\\' {
+                break;
+            }
+            scan += 1;
+        }
+        let mut out = String::with_capacity(text.len().saturating_sub(body_start));
+        out.push_str(&text[body_start..scan]);
+        let mut pos = scan;
+        while pos < bytes.len() {
+            let b = bytes[pos];
+            if b == b'\\' {
+                let (decoded, len) = escape(&text[pos + 1..]).map_err(|message| LexError {
+                    id: "syntax-bad-escape",
+                    message,
+                    span,
+                })?;
+                out.push(decoded);
+                pos += 1 + len;
+            } else if b == quote_byte {
+                return Ok((out, pos + 1));
+            } else {
+                let seg_start = pos;
+                pos += 1;
+                while pos < bytes.len() && bytes[pos] != b'\\' && bytes[pos] != quote_byte {
+                    pos += 1;
                 }
-                c if c == quote => return Ok((out, pos + 1)),
-                c => {
-                    out.push(c);
-                    pos += c.len_utf8();
-                }
+                out.push_str(&text[seg_start..pos]);
             }
         }
         Err(LexError {

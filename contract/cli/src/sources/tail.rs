@@ -5,6 +5,46 @@
 
 use super::*;
 
+/// Construct a [`GraphBase`] directly from an already-compiled [`Sources`] and merged [`File`]
+/// without re-lexing or re-parsing any Contract files (`LLP 1243.001` D3).
+pub(crate) fn graph_base_from_compiled(
+    sources: &Sources,
+    app_root: &Path,
+    file: &File,
+) -> GraphBase {
+    let root_key = sources
+        .paths
+        .first()
+        .cloned()
+        .unwrap_or_else(|| app_root.join("app.contract"));
+    let base: Vec<Source> = sources
+        .paths
+        .iter()
+        .zip(&sources.origins)
+        .map(|(path, origin)| Source {
+            path: path.clone(),
+            origin: origin.clone(),
+        })
+        .collect();
+    let images = contract_lower::image_svg_paths(file)
+        .into_iter()
+        .map(|path| app_root.join(path))
+        .collect();
+    let params = contract_lower::params::tokens(file);
+    let identities = contract_lower::params::identities(file);
+    GraphBase {
+        root_key,
+        sources: sources.clone(),
+        base,
+        images,
+        params,
+        loaded_identities: identities.clone(),
+        identities,
+        errors: Vec::new(),
+        app_root: app_root.to_path_buf(),
+    }
+}
+
 /// [`graph_base`]'s result: the Contract sources loaded and scoped, and what the rest of the graph is folded from.
 pub struct GraphBase {
     pub(super) root_key: PathBuf,

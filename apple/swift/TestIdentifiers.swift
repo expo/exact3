@@ -2,7 +2,12 @@ import UIKit
 
 struct TestIdentifiers {
   #if RESIDENT
-    let selected = Bundle.main.object(forInfoDictionaryKey: "ExactTestIdentifiers") as? Bool == true
+    let selected: Bool =
+      ((try? loadBundledPlan()).map {
+        $0.withUnsafeBytes {
+          exact_session_plan_flags($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+      } ?? 0) & 16 != 0
   #endif
   var cursor: OpaquePointer?
   var slots: [UInt32: UInt32] = [:]

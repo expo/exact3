@@ -1199,6 +1199,42 @@
         {"name": "route", "codec": "idx:routes"},
         {"name": "policy", "codec": "u32"}
       ]
+    },
+    {
+      "name": "component_def_frames", "format_extension": true, "component_extension": true, "component_frames_extension": true,
+      "_comment": "Closed-interface compiled component frame descriptors: local slots and action-prop placeholders (LLP 1243.002 D1).",
+      "fields": [
+        {"name": "def", "codec": "idx:component_defs"},
+        {"name": "slots", "codec": "range:slots"},
+        {"name": "action_props", "codec": "range:actions"}
+      ]
+    },
+    {
+      "name": "component_use_actions", "format_extension": true, "component_extension": true, "component_frames_extension": true,
+      "_comment": "Curried action-prop bindings supplied at a framed component use site (LLP 1243.002 D1).",
+      "fields": [
+        {"name": "target", "codec": "idx:actions"},
+        {"name": "curried", "codec": "range:args"}
+      ]
+    },
+    {
+      "name": "component_use_frames", "format_extension": true, "component_extension": true, "component_frames_extension": true,
+      "_comment": "Per-use-site action-prop bindings and optional slot fill arm for framed components (LLP 1243.002 D1).",
+      "fields": [
+        {"name": "use_id", "codec": "idx:component_uses"},
+        {"name": "action_args", "codec": "range:component_use_actions"},
+        {"name": "slot_arm", "codec": "opt:arms"}
+      ]
+    },
+    {
+      "name": "component_slots", "format_extension": true, "component_extension": true, "component_frames_extension": true,
+      "_comment": "Slot yield sites inside a compiled component body (LLP 1243.002 D1).",
+      "fields": [
+        {"name": "def", "codec": "idx:component_defs"},
+        {"name": "parent", "codec": "opt:nodes"},
+        {"name": "arm", "codec": "opt:arms"},
+        {"name": "order", "codec": "u32"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",

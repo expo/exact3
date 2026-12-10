@@ -109,6 +109,7 @@ pub(crate) struct Census {
     pub editable_button_layout: bool,
     pub input: bool,
     pub(crate) view_functions: crate::shapes::ViewFunctions,
+    pub(crate) emitted_component_defs: BTreeSet<u32>,
     pub(crate) member_tables: Option<String>,
     pub(crate) literal_regions: bool,
     pub(crate) region_view_code: String,
@@ -116,6 +117,8 @@ pub(crate) struct Census {
     pub(crate) row_tables: BTreeSet<u32>,
     pub events_multiple: bool,
     pub(crate) list_windows: crate::list_window::Selection,
+    pub(crate) activation_cache:
+        Option<std::rc::Rc<std::cell::RefCell<crate::activation_cache::ActivationCache>>>,
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
     /// Every document's activation runs as a route module its inline boot opens

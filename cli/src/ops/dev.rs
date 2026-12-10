@@ -212,7 +212,7 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     let out_dir = app
         .join(".exact/dev-web")
         .join(format!("once-{}-{now_ms}", std::process::id()));
-    let envelope = exact_static_web::build(&exact_static_web::Build {
+    let envelope = exact_static_web::build_unmeasured(&exact_static_web::Build {
         app: app.to_path_buf(),
         out: out_dir.clone(),
         development: true,

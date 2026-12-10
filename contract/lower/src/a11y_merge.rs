@@ -12,7 +12,8 @@
 
 use crate::{err, LowerError};
 use contract_syntax::ast::vnext::EnumMatchArm;
-use contract_syntax::{Attr, BinOp, Expr, Node, Span, TemplatePart};
+use contract_syntax::{Attr, BinOp, Component, Expr, Node, Span, TemplatePart};
+use std::collections::BTreeMap;
 
 const INTERACTIVE_TAGS: &[&str] = &[
     "button", "link", "input", "textarea", "select", "details", "summary",
@@ -28,8 +29,17 @@ pub(crate) fn needs_pass(nodes: &[Node]) -> bool {
 
 /// Transform all `a11y-merge` attributes in `nodes` in place (post-inlining).
 pub(crate) fn lower_a11y_merge(nodes: &mut [Node]) -> Result<(), Vec<LowerError>> {
+    lower_a11y_merge_with_templates(nodes, None)
+}
+
+/// Transform all `a11y-merge` attributes in `nodes` in place, resolving retained
+/// `Node::Use` sites via precomputed derive-hygienic templates (`LLP 1243.002` D4).
+pub(crate) fn lower_a11y_merge_with_templates(
+    nodes: &mut [Node],
+    templates: Option<&BTreeMap<String, Option<Expr>>>,
+) -> Result<(), Vec<LowerError>> {
     let mut errors = Vec::new();
-    walk_nodes(nodes, &mut errors);
+    walk_nodes(nodes, templates, &mut errors);
     if errors.is_empty() {
         Ok(())
     } else {
@@ -37,7 +47,37 @@ pub(crate) fn lower_a11y_merge(nodes: &mut [Node]) -> Result<(), Vec<LowerError>
     }
 }
 
-fn walk_nodes(nodes: &mut [Node], errors: &mut Vec<LowerError>) {
+/// Compute the derive-substituted accessible-text expression template for a pure-display
+/// component (`LLP 1243.002` D4): returns `Ok(Some(expr))` for text-bearing bodies,
+/// `Ok(None)` for silent bodies (e.g. decorative `<svg>`), or `Err` when extraction
+/// cannot be summarized cleanly (caller keeps `a11y-merge` uses of this component inline).
+pub(crate) fn component_template(c: &Component) -> Result<Option<Expr>, LowerError> {
+    let resolved = contract_syntax::inline::resolved_derives(c).map_err(|e| LowerError {
+        id: e.id,
+        message: e.message,
+        span: e.span,
+    })?;
+    let derive_map: BTreeMap<String, Expr> = resolved
+        .into_iter()
+        .map(|(binding, expr)| (binding.name.clone(), expr))
+        .collect();
+    let mut view = c.view.clone();
+    let extracted = extract_nodes(&mut view, c.span, None)?;
+    Ok(extracted.map(|expr| contract_syntax::inline::subst_values(&expr, &derive_map)))
+}
+
+/// Mark passive text/accessible leaves inside a compiled-once component view as
+/// `aria-hidden="true"` when lowering its `a11y_merged` variant (`LLP 1243.002` D4).
+pub(crate) fn mark_merged_view(nodes: &mut [Node], span: Span) -> Result<(), LowerError> {
+    let _ = extract_nodes(nodes, span, None)?;
+    Ok(())
+}
+
+fn walk_nodes(
+    nodes: &mut [Node],
+    templates: Option<&BTreeMap<String, Option<Expr>>>,
+    errors: &mut Vec<LowerError>,
+) {
     for node in nodes {
         match node {
             Node::Element {
@@ -47,7 +87,7 @@ fn walk_nodes(nodes: &mut [Node], errors: &mut Vec<LowerError>) {
                 ..
             } => {
                 // First process nested elements bottom-up so inner merges resolve cleanly.
-                walk_nodes(children, errors);
+                walk_nodes(children, templates, errors);
 
                 let Some(pos) = attrs.iter().position(|a| a.name == "a11y-merge") else {
                     continue;
@@ -76,7 +116,7 @@ fn walk_nodes(nodes: &mut [Node], errors: &mut Vec<LowerError>) {
                     });
                     continue;
                 }
-                match extract_nodes(children, *span) {
+                match extract_nodes(children, *span, templates) {
                     Ok(Some(label_expr)) => {
                         attrs.push(Attr {
                             name: "aria-label".into(),
@@ -97,7 +137,7 @@ fn walk_nodes(nodes: &mut [Node], errors: &mut Vec<LowerError>) {
             }
             other => {
                 for (list, _) in other.scoped_child_lists_mut() {
-                    walk_nodes(list, errors);
+                    walk_nodes(list, templates, errors);
                 }
             }
         }
@@ -106,17 +146,25 @@ fn walk_nodes(nodes: &mut [Node], errors: &mut Vec<LowerError>) {
 
 /// Extract a merged label expression from `nodes` (returning `Ok(None)` when subtree yields no text),
 /// marking merged passive leaves `aria-hidden="true"`.
-fn extract_nodes(nodes: &mut [Node], span: Span) -> Result<Option<Expr>, LowerError> {
+fn extract_nodes(
+    nodes: &mut [Node],
+    span: Span,
+    templates: Option<&BTreeMap<String, Option<Expr>>>,
+) -> Result<Option<Expr>, LowerError> {
     let mut parts: Vec<Expr> = Vec::new();
     for node in nodes {
-        if let Some(part) = extract_node(node, span)? {
+        if let Some(part) = extract_node(node, span, templates)? {
             parts.push(part);
         }
     }
     Ok(join_parts(parts, span))
 }
 
-fn extract_node(node: &mut Node, span: Span) -> Result<Option<Expr>, LowerError> {
+fn extract_node(
+    node: &mut Node,
+    span: Span,
+    templates: Option<&BTreeMap<String, Option<Expr>>>,
+) -> Result<Option<Expr>, LowerError> {
     match node {
         Node::Element {
             tag,
@@ -153,7 +201,7 @@ fn extract_node(node: &mut Node, span: Span) -> Result<Option<Expr>, LowerError>
                 for p in positional.iter() {
                     segs.push(as_string_expr(p, *el_span));
                 }
-                if let Some(child_expr) = extract_nodes(children, *el_span)? {
+                if let Some(child_expr) = extract_nodes(children, *el_span, templates)? {
                     segs.push(child_expr);
                 }
                 if segs.is_empty() {
@@ -166,9 +214,9 @@ fn extract_node(node: &mut Node, span: Span) -> Result<Option<Expr>, LowerError>
             }
             if interactive {
                 // Interactive descendants stay accessible; read their text without hiding them.
-                return extract_nodes_readonly(children, *el_span);
+                return extract_nodes_readonly(children, *el_span, templates);
             }
-            extract_nodes(children, *el_span)
+            extract_nodes(children, *el_span, templates)
         }
         Node::When {
             cond,
@@ -177,8 +225,8 @@ fn extract_node(node: &mut Node, span: Span) -> Result<Option<Expr>, LowerError>
             span: wspan,
             ..
         } => {
-            let t = extract_nodes(then, *wspan)?;
-            let f = extract_nodes(otherwise, *wspan)?;
+            let t = extract_nodes(then, *wspan, templates)?;
+            let f = extract_nodes(otherwise, *wspan, templates)?;
             match (t, f) {
                 (None, None) => Ok(None),
                 (Some(t), Some(f)) => Ok(Some(Expr::Ternary(
@@ -208,8 +256,8 @@ fn extract_node(node: &mut Node, span: Span) -> Result<Option<Expr>, LowerError>
             span: mspan,
             ..
         } => {
-            let s = extract_nodes(&mut some.1, *mspan)?;
-            let n = extract_nodes(none, *mspan)?;
+            let s = extract_nodes(&mut some.1, *mspan, templates)?;
+            let n = extract_nodes(none, *mspan, templates)?;
             match (s, n) {
                 (None, None) => Ok(None),
                 (s, n) => Ok(Some(Expr::Match {
@@ -231,7 +279,7 @@ fn extract_node(node: &mut Node, span: Span) -> Result<Option<Expr>, LowerError>
             let mut any = false;
             let mut expr_arms = Vec::with_capacity(arms.len());
             for arm in arms.iter_mut() {
-                let extracted = extract_nodes(&mut arm.body, arm.span)?;
+                let extracted = extract_nodes(&mut arm.body, arm.span, templates)?;
                 if extracted.is_some() {
                     any = true;
                 }
@@ -257,7 +305,7 @@ fn extract_node(node: &mut Node, span: Span) -> Result<Option<Expr>, LowerError>
             body,
             span: lspan,
         } => {
-            let Some(inner) = extract_nodes(body, *lspan)? else {
+            let Some(inner) = extract_nodes(body, *lspan, templates)? else {
                 return Ok(None);
             };
             Ok(Some(Expr::Let {
@@ -267,14 +315,32 @@ fn extract_node(node: &mut Node, span: Span) -> Result<Option<Expr>, LowerError>
                 span: *lspan,
             }))
         }
-        Node::WithStyle { body, span: wspan, .. } => extract_nodes(body, *wspan),
+        Node::WithStyle { body, span: wspan, .. } => extract_nodes(body, *wspan, templates),
         Node::Each { span: espan, .. } => err(
             "lower-a11y-merge-dynamic-list",
             "`a11y-merge=true` cannot merge across a `for` loop: provide an explicit `aria-label=` instead",
             *espan,
         ),
-        Node::Use { children, span: uspan, .. } => extract_nodes(children, *uspan),
-        Node::Section { body, span: sspan, .. } => extract_nodes(body, *sspan),
+        Node::Use {
+            name,
+            args,
+            children,
+            span: uspan,
+        } => {
+            if let Some(Some(tmpl)) = templates.and_then(|map| map.get(name.as_str())) {
+                let arg_map: BTreeMap<String, Expr> = args
+                    .iter()
+                    .map(|a| (a.name.clone(), a.value.clone()))
+                    .collect();
+                let substituted = contract_syntax::inline::subst_values(tmpl, &arg_map);
+                if let Some(child_expr) = extract_nodes(children, *uspan, templates)? {
+                    return Ok(join_parts(vec![substituted, child_expr], *uspan));
+                }
+                return Ok(Some(substituted));
+            }
+            extract_nodes(children, *uspan, templates)
+        }
+        Node::Section { body, span: sspan, .. } => extract_nodes(body, *sspan, templates),
         Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {
             let _ = span;
             Ok(None)
@@ -283,9 +349,13 @@ fn extract_node(node: &mut Node, span: Span) -> Result<Option<Expr>, LowerError>
 }
 
 /// Extract text inside an interactive descendant without hiding it from assistive tech.
-fn extract_nodes_readonly(nodes: &[Node], span: Span) -> Result<Option<Expr>, LowerError> {
+fn extract_nodes_readonly(
+    nodes: &mut [Node],
+    span: Span,
+    templates: Option<&BTreeMap<String, Option<Expr>>>,
+) -> Result<Option<Expr>, LowerError> {
     let mut cloned = nodes.to_vec();
-    extract_nodes(&mut cloned, span)
+    extract_nodes(&mut cloned, span, templates)
 }
 
 fn is_hidden_from_a11y(attrs: &[Attr]) -> bool {

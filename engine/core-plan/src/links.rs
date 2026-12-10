@@ -398,8 +398,14 @@ pub const WINDOWS: u32 = 1 << 16;
 pub const IMAGES: u32 = 1 << 17;
 /// A product whose plan declares interval timers.
 pub const TIMERS: u32 = 1 << 18;
+/// A product whose plan decodes `COMPONENTS_FORMAT_DIGEST` (typed route tables or
+/// `component_defs`). Decoupled from [`COMPONENTS`] so typed-route plans with zero
+/// component defs decode cleanly without linking component execution (`LLP 1243.002` D2).
+pub const DECODE_COMPONENTS: u32 = 1 << 19;
+/// A product whose plan executes compiled-once `component_defs`/`component_uses`.
+pub const COMPONENTS: u32 = 1 << 20;
 /// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
-pub const CONTROLS: u32 = 1 << 19;
+pub const CONTROLS: u32 = 1 << 21;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
 /// the bit of each row its plan declares ([`crate::unread_rows`]), and the dynamic loader's hold
 /// them all; an entry compiled without a row's bit holds nothing of the row.
@@ -418,7 +424,17 @@ pub const TABS: u32 = 1 << 13;
 /// The plan needs subtree stacking ranks in the scene.
 pub const PAINT_ORDER: u32 = 1 << 12;
 const _: () = assert!(
-    (UNREAD_ROWS | GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS | IMAGES | TIMERS | CONTROLS)
+    (UNREAD_ROWS
+        | GUARD_CALLS
+        | NATIVE_BAR
+        | TABS
+        | PAINT_ORDER
+        | WINDOWS
+        | IMAGES
+        | TIMERS
+        | DECODE_COMPONENTS
+        | COMPONENTS
+        | CONTROLS)
         & (CARRIED
             | SCHEDULED
             | STATEFUL
@@ -430,6 +446,15 @@ const _: () = assert!(
             | LISTS)
         == 0
         && (UNREAD_ROWS | crate::DELIVERED)
-            & (GUARD_CALLS | NATIVE_BAR | TABS | PAINT_ORDER | WINDOWS | IMAGES | TIMERS | CONTROLS)
+            & (GUARD_CALLS
+                | NATIVE_BAR
+                | TABS
+                | PAINT_ORDER
+                | WINDOWS
+                | IMAGES
+                | TIMERS
+                | DECODE_COMPONENTS
+                | COMPONENTS
+                | CONTROLS)
             == 0
 );

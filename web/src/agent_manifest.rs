@@ -36,6 +36,7 @@ pub fn build_recorded_with_agent_manifest(
         recording,
         ColdEntries::Automatic,
         drawing::Transport::Worker,
+        crate::Measure::ExactBrotli,
         &mut census,
     )
 }

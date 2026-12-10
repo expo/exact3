@@ -65,6 +65,7 @@ extension SessionView {
       guard exact_session_live_clock(session, { hostNow() }) else { return refuse(sessionError()) }
       wake.live = true
     }
+    pumpAppTransport(self)
     take()
   }
 }

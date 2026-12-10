@@ -1,18 +1,24 @@
 //! Release distribution, setup, offline symbolication, and exact2 migration CLI handlers
 //! (`LLP 1209.002` D1–D3, `LLP 1209.004` D1–D2, `LLP 1209.008` D1/D4).
 
+use exact_apple_stamp::classify::{classify, ClassifyRequest};
+use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
+use exact_apple_stamp::stamp::{stamp_with_signer, SignBundle, StampRequest};
+use exact_apple_stamp::{Flavor, SdkTarget, StepEvent};
 use exact_delivery::{
     check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest, FaultRecord,
     SymbolArchive,
 };
-use exact_diag::{ids, Diagnostic};
+use exact_diag::{ids, Applicability, Diagnostic, Fix};
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{
-    generate_privacy_manifest, plan_host_target, DistributionProfile, HostEnvironment,
-    ReleasePlatform, Target, BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY, TARGET,
+    plan_host_target, DistributionProfile, HostEnvironment, ReleasePlatform, Target,
+    BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY, TARGET,
 };
 use serde_json::json;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 fn detect_host_env() -> HostEnvironment {
     let has_xcode = cfg!(target_os = "macos") && Path::new("/Applications/Xcode.app").exists();
@@ -57,8 +63,389 @@ pub fn setup(request: &Request) -> Outcome {
     )
 }
 
-/// `exact build [host] [--release] [--profile <...>]`: validates release profile and host matrix,
-/// emitting PrivacyInfo.xcprivacy on iOS release builds and sidecar symbol archive plan.
+/// Emits one structured NDJSON build-step progress event on `stderr` (`LLP 1172.010` E5, `LLP 1242` D6).
+fn emit_step_event(event: &StepEvent) {
+    if let Ok(line) = serde_json::to_string(event) {
+        let mut err = std::io::stderr().lock();
+        let _ = writeln!(err, "{line}");
+        let _ = err.flush();
+    }
+}
+
+/// Refusal emitted when code signing is requested on a host without Apple `/usr/bin/codesign`.
+pub fn signing_unavailable(host_tag: &str) -> Diagnostic {
+    Diagnostic::new(
+        ids::BUILD_SIGNING_UNAVAILABLE,
+        format!(
+            "Apple codesign is unavailable on `{host_tag}`; pass `--unsigned` to emit an unsigned .app bundle and entitlements.plist"
+        ),
+    )
+    .lost("No iOS app bundle was produced.")
+    .fix(Fix::command(
+        "Stamp an unsigned development .app bundle",
+        Applicability::PossiblyWrong,
+        ["exact", "build", "ios", "--unsigned"],
+    ))
+}
+
+fn load_host_metadata_for_plan(
+    request: &Request,
+    sdk: SdkTarget,
+) -> Result<(HostPackManifest, Option<HostPartPin>, Option<String>), String> {
+    if let Some(dir) = request.string("host-pack") {
+        let path = request.cwd.join(dir).join(HOST_MANIFEST_REL_PATH);
+        let manifest = HostPackManifest::load_metadata_only(&path).map_err(|e| e.to_string())?;
+        return Ok((manifest, None, None));
+    }
+    if let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT").map(PathBuf::from) {
+        let core = exact_toolchain::manifest(&root).map_err(|e| e.to_string())?;
+        let part_name = sdk.part_name();
+        let pin = core.parts.get(part_name).map(|p| HostPartPin {
+            part: part_name.into(),
+            sha256: p.sha256.clone(),
+            archive_bytes: p.archive_bytes,
+        });
+        let embedded = root.join(format!("share/host-manifests/{part_name}.json"));
+        if embedded.is_file() {
+            let m = HostPackManifest::load_metadata_only(&embedded).map_err(|e| e.to_string())?;
+            return Ok((m, pin, Some(core.commit)));
+        }
+        if let (Some(cache), Some(part)) = (root.parent(), core.parts.get(part_name)) {
+            let cached = cache.join(&part.sha256).join(HOST_MANIFEST_REL_PATH);
+            if cached.is_file() {
+                let m = HostPackManifest::load_metadata_only(&cached).map_err(|e| e.to_string())?;
+                return Ok((m, pin, Some(core.commit)));
+            }
+        }
+        return Ok((HostPackManifest::default_for(sdk), pin, Some(core.commit)));
+    }
+    Ok((HostPackManifest::default_for(sdk), None, None))
+}
+
+fn resolve_host_pack_for_stamp(
+    request: &Request,
+    sdk: SdkTarget,
+) -> Result<(PathBuf, Option<String>, Option<HostPartPin>), String> {
+    if let Some(dir) = request.string("host-pack") {
+        let core_commit = std::env::var_os("EXACT_TOOLCHAIN_ROOT")
+            .map(PathBuf::from)
+            .map(|root| exact_toolchain::manifest(&root).map(|m| m.commit))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        return Ok((request.cwd.join(dir), core_commit, None));
+    }
+    let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT").map(PathBuf::from) else {
+        return Err(
+            "no `--host-pack <dir>` supplied and no packed toolchain in `EXACT_TOOLCHAIN_ROOT`"
+                .into(),
+        );
+    };
+    let core = exact_toolchain::manifest(&root).map_err(|e| e.to_string())?;
+    let usage = match sdk {
+        SdkTarget::Device => exact_toolchain::Use::IosDeviceStamp,
+        SdkTarget::Simulator => exact_toolchain::Use::IosSimStamp,
+    };
+    let part_name = sdk.part_name();
+    let pin = core.parts.get(part_name).map(|p| HostPartPin {
+        part: part_name.into(),
+        sha256: p.sha256.clone(),
+        archive_bytes: p.archive_bytes,
+    });
+    let fetch = exact_toolchain::Fetch {
+        hash: root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        cache: root
+            .parent()
+            .ok_or("EXACT_TOOLCHAIN_ROOT lacks a parent cache directory")?
+            .into(),
+        origin: std::env::var("EXACT_TOOLCHAIN_ORIGIN").unwrap_or_default(),
+        target: TARGET.into(),
+    };
+    emit_step_event(&StepEvent::start("fetch-host"));
+    let t = Instant::now();
+    let parts = exact_toolchain::parts_for(usage);
+    let installed = exact_toolchain::install_parts(&fetch, &core, usage, parts, &request.cwd)
+        .map_err(|e| e.to_string())?;
+    let entry = installed
+        .get(part_name)
+        .ok_or_else(|| format!("toolchain did not install `{part_name}`"))?;
+    let status = if entry.fetched_bytes > 0 {
+        "rebuilt"
+    } else {
+        "reused"
+    };
+    emit_step_event(&StepEvent::done(
+        "fetch-host",
+        status,
+        t.elapsed().as_millis() as u64,
+    ));
+    Ok((entry.directory.clone(), Some(core.commit), pin))
+}
+
+fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
+    let sdk = match SdkTarget::parse(request.string("sdk").unwrap_or("device")) {
+        Ok(s) => s,
+        Err(e) => {
+            return Outcome::refused(vec![Diagnostic::new(ids::BUILD_STAMP_REFUSED, e.message)
+                .lost("No iOS build plan or bundle was produced.")
+                .fix(Fix::command(
+                    "Use --sdk device or --sdk simulator",
+                    Applicability::None,
+                    ["exact", "help", "build"],
+                ))]);
+        }
+    };
+    let plan_only = request.flag("plan");
+    let unsigned = request.flag("unsigned");
+    let allow_unpinned = request.flag("allow-unpinned-host-pack");
+    let flavor = if release {
+        Flavor::Release
+    } else {
+        Flavor::Development
+    };
+    let host_target = current_target();
+    let env = detect_host_env();
+
+    let (host_manifest, part_pin, _) = match load_host_metadata_for_plan(request, sdk) {
+        Ok(v) => v,
+        Err(e) => {
+            return Outcome::refused(vec![Diagnostic::new(ids::BUILD_STAMP_REFUSED, e)
+                .lost("No iOS build plan or bundle was produced.")
+                .fix(Fix::command(
+                    "Inspect host pack manifest or omit --host-pack",
+                    Applicability::None,
+                    ["exact", "help", "build"],
+                ))]);
+        }
+    };
+
+    let classification = match classify(&ClassifyRequest {
+        app_dir: &request.cwd,
+        flavor,
+        sdk,
+        host_target,
+        host_env: env,
+        host_manifest: &host_manifest,
+        part_pin: part_pin.as_ref(),
+    }) {
+        Ok(c) => c,
+        Err(e) => {
+            return Outcome::refused(vec![Diagnostic::new(ids::BUILD_STAMP_REFUSED, e.message)
+                .lost("No iOS build plan or bundle was produced.")
+                .fix(Fix::command(
+                    "Inspect app.contract and app.json",
+                    Applicability::None,
+                    ["exact", "build", "ios", "--plan", "--json"],
+                ))]);
+        }
+    };
+
+    if plan_only {
+        let mode_val = classification
+            .build_mode
+            .map(|m| serde_json::to_value(m).unwrap_or(serde_json::Value::Null))
+            .unwrap_or(serde_json::Value::Null);
+        let summary = if classification.stampable {
+            format!(
+                "build ios --plan ({}, {}): stampable onto {}",
+                flavor.as_str(),
+                sdk.as_str(),
+                classification.host.host_id
+            )
+        } else {
+            format!(
+                "build ios --plan ({}, {}): native binary required ({} blocker(s))",
+                flavor.as_str(),
+                sdk.as_str(),
+                classification.native_reasons.len()
+            )
+        };
+        return Outcome::new(
+            json!({
+                "target": "ios",
+                "release": release,
+                "flavor": flavor.as_str(),
+                "sdk": sdk.as_str(),
+                "profile": profile.as_str(),
+                "build_mode": mode_val,
+                "permits_native_code_ota": profile.permits_native_code_ota(),
+                "distributable": release,
+                "stampable": classification.stampable,
+                "plan_digest": classification.plan_digest,
+                "host": classification.host,
+                "native_reasons": classification.native_reasons,
+                "grants": classification.grants,
+                "entitlements": classification.entitlements,
+                "privacy_manifest": classification.privacy_manifest,
+                "symbol_archive": classification.symbol_archive,
+            }),
+            summary,
+        );
+    }
+
+    if release {
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::BUILD_RELEASE_REQUIRES_CATALOGUE_LINK,
+            "release iOS builds cannot stamp prebuilt development hosts; use per-app catalogue linking on macOS with Xcode or configure EXACT_REMOTE_IOS_HOST",
+        )
+        .lost("No release iOS bundle was built.")
+        .fix(Fix::command(
+            "Inspect release build requirements with --plan",
+            Applicability::None,
+            ["exact", "build", "ios", "--release", "--plan", "--json"],
+        ))]);
+    }
+
+    if !classification.stampable {
+        let detail = classification
+            .native_reasons
+            .iter()
+            .map(|r| format!("{}: {}", r.kind, r.detail))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::BUILD_STAMP_REFUSED,
+            format!("app is not stampable onto prebuilt iOS development host: {detail}"),
+        )
+        .lost("No iOS development bundle was stamped.")
+        .fix(Fix::command(
+            "Inspect structured blockers with --plan --json",
+            Applicability::None,
+            ["exact", "build", "ios", "--plan", "--json"],
+        ))]);
+    }
+
+    if !unsigned && !cfg!(target_os = "macos") {
+        return Outcome::refused(vec![signing_unavailable(host_target.tag())]);
+    }
+
+    let (host_pack_dir, expected_commit, resolved_pin) =
+        match resolve_host_pack_for_stamp(request, sdk) {
+            Ok(v) => v,
+            Err(e) => {
+                return Outcome::refused(vec![Diagnostic::new(ids::BUILD_STAMP_REFUSED, e)
+                    .lost("No iOS development bundle was stamped.")
+                    .fix(Fix::command(
+                        "Supply --host-pack <dir> or run from a packed toolchain",
+                        Applicability::None,
+                        ["exact", "help", "build"],
+                    ))]);
+            }
+        };
+
+    let out_dir = request
+        .string("out")
+        .map(|p| request.cwd.join(p))
+        .unwrap_or_else(|| {
+            request
+                .cwd
+                .join(format!(".exact/build/ios/{}", sdk.as_str()))
+        });
+
+    let sign = |bundle: &Path, entitlements: &Path| {
+        let status = std::process::Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-", "--entitlements"])
+            .arg(entitlements)
+            .arg(bundle)
+            .status()
+            .map_err(|e| exact_apple_stamp::StampError::new("stamp.signing", e.to_string()))?;
+        if !status.success() {
+            return Err(exact_apple_stamp::StampError::new(
+                "stamp.signing",
+                format!("codesign exited with {status}"),
+            ));
+        }
+        Ok(())
+    };
+    let stamped = match stamp_with_signer(
+        &StampRequest {
+            app_dir: &request.cwd,
+            host_pack_dir: &host_pack_dir,
+            out_dir: &out_dir,
+            sdk,
+            host_target,
+            host_env: env,
+            expected_commit: expected_commit.as_deref(),
+            allow_unpinned_host_pack: allow_unpinned,
+            bundle_id_override: request.string("bundle-id"),
+            version_override: request.string("version"),
+            build_number_override: request.string("build-number"),
+            part_pin: resolved_pin.as_ref().or(part_pin.as_ref()),
+        },
+        |ev| emit_step_event(&ev),
+        (!unsigned).then_some(&sign as &SignBundle),
+    ) {
+        Err(e) if e.code == "stamp.signing" => {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::BUILD_SIGNING_UNAVAILABLE,
+                e.to_string(),
+            )
+            .lost("The build was not published.")
+            .fix(Fix::command(
+                "Stamp an unsigned development bundle",
+                Applicability::PossiblyWrong,
+                ["exact", "build", "ios", "--unsigned"],
+            ))])
+        }
+        Ok(res) => res,
+        Err(e) => {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::BUILD_STAMP_REFUSED,
+                e.to_string(),
+            )
+            .lost("No iOS development bundle was stamped.")
+            .fix(Fix::command(
+                "Inspect host pack and app plan with --plan --json",
+                Applicability::None,
+                ["exact", "build", "ios", "--plan", "--json"],
+            ))]);
+        }
+    };
+
+    Outcome::new(
+        json!({
+            "target": "ios",
+            "release": false,
+            "flavor": "development",
+            "sdk": sdk.as_str(),
+            "profile": profile.as_str(),
+            "build_mode": "local-stamp",
+            "permits_native_code_ota": profile.permits_native_code_ota(),
+            "distributable": false,
+            "stampable": true,
+            "plan_digest": stamped.classification.plan_digest,
+            "host": stamped.classification.host,
+            "native_reasons": [],
+            "grants": stamped.classification.grants,
+            "entitlements": stamped.classification.entitlements,
+            "privacy_manifest": stamped.classification.privacy_manifest,
+            "symbol_archive": stamped.classification.symbol_archive,
+            "signed": stamped.product.signed,
+            "unpinned_host_pack": stamped.product.unpinned_host_pack,
+            "bundle": stamped.bundle_path.display().to_string(),
+            "entitlements_path": stamped.entitlements_path.display().to_string(),
+            "cohort_path": stamped.cohort_path.display().to_string(),
+            "product_path": stamped.product_path.display().to_string(),
+            "build_record_path": stamped.build_record_path.display().to_string(),
+            "steps": stamped.build_record.steps,
+        }),
+        format!(
+            "build ios ({}, {}): stamped {}",
+            sdk.as_str(),
+            if stamped.product.signed {
+                "signed"
+            } else {
+                "unsigned"
+            },
+            stamped.bundle_path.display()
+        ),
+    )
+}
+
+/// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
     let host_str = request.host.as_deref().unwrap_or("web");
     let platform = match host_str {
@@ -81,6 +468,10 @@ pub fn build(request: &Request) -> Outcome {
             return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e.reason)]);
         }
     };
+    let release = request.flag("release");
+    if platform == ReleasePlatform::Ios {
+        return build_ios(request, profile, release);
+    }
     let env = detect_host_env();
     let mode = match plan_host_target(current_target(), platform, env) {
         Ok(m) => m,
@@ -88,9 +479,7 @@ pub fn build(request: &Request) -> Outcome {
             return Outcome::refused(vec![Diagnostic::new(ids::CLI_INTERNAL, e.reason)]);
         }
     };
-    let release = request.flag("release");
-    let privacy_manifest = (platform == ReleasePlatform::Ios && release)
-        .then(|| generate_privacy_manifest(&["storage.collection"]));
+    let privacy_manifest: Option<String> = None;
     let symbol_archive = release.then(|| format!("exact-symbols-{host_str}.tar.zst"));
     Outcome::new(
         json!({

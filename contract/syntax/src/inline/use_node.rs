@@ -196,7 +196,11 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         );
         return None;
     }
-    let Some(c) = ctx.file.components.iter().find(|c| &c.name == name) else {
+    let Some(c) = ctx
+        .component_index
+        .get(name.as_str())
+        .map(|&idx| &ctx.file.components[idx])
+    else {
         let message = ctx.file.unknown_component_message(name);
         ctx.refuse("syntax-unknown-component", message, *span);
         return None;
@@ -209,7 +213,13 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     }
     // Renaming walks the child's authored tree while the caller's inline
     // frames remain live. Refuse an over-deep expansion before that walk.
-    if exceeds_site_budget(&c.view, ctx.file, ctx.discarded_slots, ctx.site_depth) {
+    if exceeds_site_budget(
+        &c.view,
+        ctx.file,
+        &ctx.component_index,
+        ctx.discarded_slots,
+        ctx.site_depth,
+    ) {
         ctx.refuse(
             "syntax-inline-depth",
             "inlined views nest more than 256 sites deep",
@@ -427,10 +437,23 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     // A resolved derive reads no other derive by name, so every
     // one is substituted against the same props, states and actions.
     let records = ctx.records;
-    let derives = resolved_derives(c).unwrap_or_else(|e| {
-        ctx.errors.push(e);
-        c.derives.iter().map(|d| (d, absent(d.span))).collect()
-    });
+    let derives = if let Some(cached) = ctx.resolved_derives_cache.get(c.name.as_str()) {
+        Rc::clone(cached)
+    } else {
+        let resolved = match resolved_derives(c) {
+            Ok(list) => {
+                let rc = Rc::new(list);
+                ctx.resolved_derives_cache
+                    .insert(c.name.as_str(), Rc::clone(&rc));
+                rc
+            }
+            Err(e) => {
+                ctx.errors.push(e);
+                Rc::new(c.derives.iter().map(|d| (d, absent(d.span))).collect())
+            }
+        };
+        resolved
+    };
     // Visit-owned resources declared on a declarative route component: lift
     // each non-device resource into a root `each` resource keyed by `@rv.id`
     // over the route's active visits, so concurrent visits own independent
@@ -493,7 +516,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 .map(|s| s.name.as_str())
                 .chain(data_resources.iter().map(|r| r.name.as_str()))
                 .collect();
-            for (d, dexpr) in &derives {
+            for (d, dexpr) in derives.iter() {
                 if !expr_mentions_any(dexpr, &own_blocked) {
                     let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
                     let resolved_d = subst_expr(dexpr, &mut vs);
@@ -815,7 +838,15 @@ fn share_instance_props(
                 .map(|p| p.name.clone()),
         )
         .collect();
-    share_view_props(renamed, &mut derive_subst, &shared, &actions, c, ctx.file)
+    share_view_props(
+        renamed,
+        &mut derive_subst,
+        &shared,
+        &actions,
+        c,
+        ctx.file,
+        &ctx.component_index,
+    )
 }
 
 fn computed(mut e: &Expr) -> bool {
@@ -858,6 +889,7 @@ fn reads_clock(root: &Expr, file: &File, seen: &mut BTreeSet<String>) -> bool {
 /// expression wherever the callee reads it, its handlers included, so its
 /// `let` is evaluated with it. Handlers keep their event-time reads, and an
 /// action reference keeps the shape its callee calls.
+#[allow(clippy::too_many_arguments)]
 fn share_view_props(
     nodes: &mut [Node],
     derives: &mut Subst<'_, Expr>,
@@ -865,6 +897,7 @@ fn share_view_props(
     actions: &BTreeSet<String>,
     c: &Component,
     file: &File,
+    component_index: &std::collections::HashMap<&str, usize>,
 ) -> Result<(), SyntaxError> {
     let names_action =
         |e: &Expr| matches!(e, Expr::Ident(n, _) | Expr::Call(n, _, _) if actions.contains(n));
@@ -930,7 +963,9 @@ fn share_view_props(
                 }
             }
             Node::Use { name, args, .. } => {
-                let callee = file.components.iter().find(|c| &c.name == name);
+                let callee = component_index
+                    .get(name.as_str())
+                    .map(|&idx| &file.components[idx]);
                 for arg in args {
                     let value = callee.is_some_and(|c| {
                         c.props
@@ -948,7 +983,7 @@ fn share_view_props(
             return Err(error);
         }
         for children in node.child_lists_mut() {
-            share_view_props(children, derives, shared, actions, c, file)?;
+            share_view_props(children, derives, shared, actions, c, file, component_index)?;
         }
     }
     Ok(())
@@ -1015,6 +1050,7 @@ fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
 fn exceeds_site_budget(
     nodes: &[Node],
     file: &crate::File,
+    component_index: &std::collections::HashMap<&str, usize>,
     discarded_slots: &BTreeSet<String>,
     parent_depth: usize,
 ) -> bool {
@@ -1056,7 +1092,10 @@ fn exceeds_site_budget(
             // A discarded slot fill is neither renamed nor emitted. Count a
             // fill only when the callee renders it, including forwarded slots.
             Node::Use { name, children, .. } => {
-                if let Some(component) = file.components.iter().find(|c| &c.name == name) {
+                if let Some(component) = component_index
+                    .get(name.as_str())
+                    .map(|&idx| &file.components[idx])
+                {
                     if component.slot && !discarded_slots.contains(name) {
                         pending.extend(children.iter().map(|child| (child, depth)));
                     }

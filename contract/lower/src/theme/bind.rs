@@ -31,7 +31,7 @@ pub(crate) fn fold(
                 meta: Vec::new(),
             });
         }
-        match forma::check_design(checked, &vocab()) {
+        match forma::check_design(checked, vocab_ref()) {
             Ok(f) => return Some(f),
             Err(all) => {
                 let loose = |d: &forma::Diagnostic| {

@@ -99,7 +99,7 @@ final class SessionView: UIView {
     let dialogWitness = argument("--dialog-command-witness")
   #endif
   #if AUTHORED_INERT && RESIDENT && !CANVAS
-    let authoredInert = Bundle.main.object(forInfoDictionaryKey: "ExactAuthoredInert") as? Bool
+    var authoredInert: Bool?
   #endif
   #if FIELD
     var fieldValues: [UInt32: String] = [:], dirtyFields: [UInt32: String?] = [:]
@@ -227,23 +227,6 @@ final class SessionView: UIView {
     #if !CANVAS
       if defersAppSession(SessionView.self) { return }
       do {
-        #if AUTHORED_INERT && RESIDENT
-          guard authoredInert != nil else {
-            throw NSError(
-              domain: "missing authored inert selection; restamp the development bundle", code: 1)
-          }
-        #endif
-        #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS)
-          guard
-            let features = Bundle.main.object(forInfoDictionaryKey: "ExactDialogFeatures") as? Int,
-            (0...7).contains(features)
-          else {
-            throw NSError(
-              domain: "missing or invalid dialog selection; restamp the development bundle", code: 1
-            )
-          }
-          dialogFeatures = features
-        #endif
         prepareDeliveryHost(self)
         #if RESIDENT
           let identity = UInt64.random(in: 1...UInt64.max)
@@ -258,6 +241,18 @@ final class SessionView: UIView {
           raw = inAppRaw
         } else {
           let bytes = try loadDeliveryPlan(self) ?? loadBundledPlan()
+          #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS || AUTHORED_INERT)
+            let flags = bytes.withUnsafeBytes {
+              exact_session_plan_flags($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+            }
+            #if DIALOG_COMMANDS || BACK_GUARDS
+              let features = Int(flags & 7)
+              dialogFeatures = features
+            #endif
+            #if AUTHORED_INERT
+              authoredInert = flags & 8 != 0
+            #endif
+          #endif
           raw = bytes.withUnsafeBytes({
             createAppSession(
               $0.bindMemory(to: UInt8.self).baseAddress, $0.count, identity,

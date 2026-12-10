@@ -17,7 +17,7 @@ final class TransportOwner {
       changed: { [weak host, weak self] in
         host?.take()
         if let self, self.persistKept {
-          self.flushKept(session: session, sessionId: host?.identity ?? 0)
+          self.flushKept(sessionId: host?.identity ?? 0)
         }
       })
     #if DEVELOPMENT
@@ -39,11 +39,8 @@ final class TransportOwner {
     return try? Data(contentsOf: url)
   }
 
-  func flushKept(session: UnsafeMutableRawPointer, sessionId: UInt64) {
-    var count = 0
-    guard let raw = exact_carrier_take_kept(session, &count), count > 0 else { return }
-    let data = Data(bytes: raw, count: count)
-    exact_carrier_free_bytes(UnsafeMutablePointer(mutating: raw), count)
+  func flushKept(sessionId: UInt64) {
+    guard let data = carrier.takeKept(), !data.isEmpty else { return }
     keptWriteSeq &+= 1
     let seq = keptWriteSeq
     let pid = ProcessInfo.processInfo.processIdentifier
@@ -85,8 +82,9 @@ class TransportAppDelegate: UIResponder {
       if !prewarming && !multi && !bgModes && !bgTasks && !hasDelivery,
         let exlsURL = Bundle.main.url(forResource: "launch", withExtension: "exls")
       {
+        let planURL = Bundle.main.url(forResource: "hello", withExtension: "plan")
         let owner = TransportOwner()
-        owner.carrier.preload(exlsURL: exlsURL)
+        owner.carrier.preload(exlsURL: exlsURL, planURL: planURL)
         earlyTransport = owner
       }
     #endif
@@ -105,7 +103,7 @@ class TransportScreen: UIViewController {
 }
 
 extension SessionView {
-  func installTransport(_ owner: TransportOwner, persistKept: Bool = false) {
+  func installTransport(_ owner: TransportOwner = TransportOwner(), persistKept: Bool = false) {
     guard let session else { return }
     transport?.close()
     owner.install(self, session: session, persistKept: persistKept)
@@ -154,15 +152,12 @@ func installAppTransport(_ screen: ScreenController, _ view: SessionView) {
 func openAppSession(
   _ view: SessionView, _ session: UnsafeMutableRawPointer, _ location: String, launching: Bool
 ) -> Bool {
-  let bytes = Array(location.utf8)
-  if launching, view.transport?.persistKept == true, let kept = TransportOwner.readKeptData() {
-    return bytes.withUnsafeBufferPointer { u in
-      kept.withUnsafeBytes { k in
-        exact_carrier_open_kept(
-          session, u.baseAddress, u.count, k.bindMemory(to: UInt8.self).baseAddress, k.count)
-      }
-    }
+  if launching, let owner = view.transport, owner.persistKept,
+    let kept = TransportOwner.readKeptData()
+  {
+    return owner.carrier.openKept(location: location, kept: kept)
   }
+  let bytes = Array(location.utf8)
   return bytes.withUnsafeBufferPointer {
     exact_session_open(session, $0.baseAddress, $0.count)
   }

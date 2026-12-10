@@ -1,6 +1,7 @@
 //! The static web tier: settled Contract trees become documents (LLP 1172.011 E1, E14).
 #![forbid(unsafe_code)]
 
+mod activation_cache;
 pub(crate) mod active;
 pub(crate) use active::events;
 mod address_check;
@@ -16,10 +17,17 @@ mod baked_arms;
 pub use app_data::rust_plan::{Entry as RustBakeEntry, Refusal as RustBakeRefusal};
 pub(crate) mod assets;
 pub(crate) mod bindings;
+mod build_entry;
+pub(crate) use build_entry::build_for;
+pub use build_entry::{
+    build_in_session, build_recorded, build_recorded_with_measure, build_unmeasured,
+    build_with_cold_entries, build_with_page_drawer_for_lab,
+};
 pub mod build_record;
 pub(crate) mod census;
 pub mod chunk_api;
 pub(crate) mod commands;
+pub(crate) mod component_factories;
 mod control;
 #[path = "control/emission.rs"]
 mod control_emission;
@@ -50,6 +58,8 @@ pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
 pub(crate) mod output;
+mod output_measure;
+pub use output_measure::Measure;
 mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
@@ -60,6 +70,7 @@ pub(crate) mod provenance;
 pub(crate) mod recorded;
 pub(crate) mod regions;
 pub(crate) mod resource;
+mod resource_heading;
 pub mod route_embed;
 mod route_scroll;
 pub(crate) mod route_window;
@@ -83,11 +94,10 @@ pub(crate) mod world;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    time::Instant,
 };
 
 use exact_diag::Diagnostic;
-use exact_op::{Envelope, Outcome, Receipt};
+use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -139,149 +149,6 @@ pub enum ColdEntries {
     Full,
     /// Exercise the deferred emitter independently of the production admission rule.
     CompareDeferred,
-}
-
-pub fn build_with_cold_entries(options: &Build, cold_entries: ColdEntries) -> Envelope {
-    build_for(
-        options,
-        None,
-        cold_entries,
-        drawing::Transport::Worker,
-        &mut Default::default(),
-    )
-}
-
-pub fn build_recorded(
-    options: &Build,
-    recording: Option<&build_record::Recording<'_>>,
-) -> Envelope {
-    build_for(
-        options,
-        recording,
-        ColdEntries::Automatic,
-        drawing::Transport::Worker,
-        &mut Default::default(),
-    )
-}
-
-/// Builds the page-thread comparison publication for the drawer lab.
-#[doc(hidden)]
-pub fn build_with_page_drawer_for_lab(options: &Build) -> Envelope {
-    build_for(
-        options,
-        None,
-        ColdEntries::Automatic,
-        drawing::Transport::PageTrial,
-        &mut Default::default(),
-    )
-}
-
-fn build_for(
-    options: &Build,
-    recording: Option<&build_record::Recording<'_>>,
-    cold_entries: ColdEntries,
-    drawing_transport: drawing::Transport,
-    census: &mut census::Census,
-) -> Envelope {
-    let start = Instant::now();
-    let prepared = prepare_for(
-        options,
-        census,
-        recording,
-        cold_entries,
-        drawing_transport,
-        None,
-    );
-    let (outcome, hash, wasm) = match prepared {
-        Ok(mut prepared) => {
-            match output::publish_recorded(
-                &options.out,
-                prepared.files,
-                prepared.receipt,
-                &mut prepared.assets,
-            ) {
-                Ok(mut outcome) => {
-                    if census.paint.is_some() && !prepared.assets.is_empty() {
-                        census.asset_cache = Some(std::sync::Arc::new(prepared.assets));
-                    }
-                    outcome.result["closure"] = prepared.closure;
-                    outcome.findings = prepared.warnings;
-                    if !prepared.control_needs.is_empty() {
-                        outcome.text +=
-                            &control::admission::notes(prepared.control_needs.iter().filter_map(
-                                |(file, needs)| Some((file.as_str(), needs.early_input.as_ref()?)),
-                            ));
-                        outcome.result["control_needs"] = json!(prepared.control_needs);
-                    }
-                    if !prepared.static_route_reasons.is_empty() {
-                        outcome.result["static_route_reasons"] =
-                            json!(prepared.static_route_reasons);
-                    }
-                    list_hint::attach(&mut outcome.result, &prepared.long_list_hints);
-                    if let Some(regions) = prepared.regions {
-                        outcome.result["regions"] = regions;
-                    }
-                    if !prepared.statuses.is_empty() {
-                        outcome.result["statuses"] = json!(prepared.statuses);
-                    }
-                    if !prepared.enumerated_urls.is_empty() {
-                        outcome.result["enumerated_urls"] = json!(prepared.enumerated_urls);
-                    }
-                    if let Some(witness) = prepared.lowering_witness {
-                        outcome.result["lowering_witness"] = json!(witness);
-                    }
-                    (
-                        outcome,
-                        Some(prepared.inputs_sha256),
-                        prepared.app_data_wasm_sha256,
-                    )
-                }
-                Err(d) => (
-                    Outcome::refused(vec![*d]),
-                    Some(prepared.inputs_sha256),
-                    None,
-                ),
-            }
-        }
-        Err(d) => (Outcome::refused(d), None, None),
-    };
-    let mut outcome = outcome;
-    if outcome
-        .findings
-        .iter()
-        .any(|d| d.severity == exact_diag::Severity::Error)
-    {
-        let mut counts = BTreeMap::<&str, usize>::new();
-        for finding in &outcome.findings {
-            *counts.entry(&finding.id).or_default() += 1;
-        }
-        outcome.text = counts
-            .into_iter()
-            .map(|(name, count)| format!("{name}: {count}"))
-            .collect::<Vec<_>>()
-            .join("; ");
-    }
-    let absent = control::admission::absent();
-    control::admission::mark(&mut outcome.text, &mut outcome.result, absent);
-    let mut input = json!({
-        "app": options.app, "out": options.out, "dev": options.development,
-        "fragment": options.fragment, "inputs_sha256": hash,
-    });
-    if let Some(digest) = wasm {
-        input[app_data::WASM_DIGEST] = json!(digest);
-    }
-    Envelope::new(
-        Some("build"),
-        outcome,
-        Receipt {
-            tool: "exact-static-web".into(),
-            version: env!("CARGO_PKG_VERSION").into(),
-            argv: Vec::new(),
-            input,
-            elapsed_ms: start.elapsed().as_millis() as u64,
-        },
-        false,
-    )
 }
 
 fn prepare(options: &Build) -> Result<Prepared, Vec<Diagnostic>> {
@@ -538,18 +405,9 @@ fn prepare_inner(
     grouped::neutral(&mut compiled);
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
-    // The graph also finds package manifests, strings and icons. Resolve it over
-    // the same Contract texts so the import loader does not open them again.
-    let graph = contract::with_contract_texts(
-        compiled_text
-            .iter()
-            .map(|(&path, &text)| (path.into(), text.into()))
-            .collect(),
-        || match contract::source_graph_base(&entry) {
-            Ok(base) => base.tail_with_design(map.compiled_design()),
-            Err(graph) => graph,
-        },
-    );
+    // Reuse the SourceMap's already-loaded sources and design directly instead of
+    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1243.001` D3).
+    let graph = map.source_graph();
     if !graph.errors.is_empty() {
         return Err(refusal(
             INPUT,
@@ -967,6 +825,9 @@ fn prepare_inner(
     let mut region_links = BTreeMap::new();
     let mut region_scripts = BTreeMap::new();
     let mut data_activations = BTreeMap::new();
+    census.activation_cache = Some(std::rc::Rc::new(
+        std::cell::RefCell::new(Default::default()),
+    ));
     for (url, file) in &routes {
         census.mode_css.clear();
         let pattern_shell = shells.contains(file) || file == "404.html";
@@ -1018,7 +879,7 @@ fn prepare_inner(
                     && snapshot.is_none()
                     && !window_mode::enabled(&plan)
                     && !route_draws)
-                    .then(|| native_route::prove(&plan, map, &app, url));
+                    .then(|| native_route::prove(&plan, map, &app, url, Some(&runner)));
                 let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
                 census.native = native && !options.development;
                 census.mixed |= census.native;
@@ -1293,7 +1154,7 @@ fn prepare_inner(
         if !page.region_links.is_empty() {
             region_links.insert(file.clone(), page.region_links);
         }
-        if page.activation_module {
+        if page.activation_module && !page.activation.is_empty() {
             data_activations.insert(file.clone(), html.len() - page.activation.len()..html.len());
         }
         if census.split_regions {
@@ -1458,11 +1319,7 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
-    let lowering_witness = Some(witness::build_witness(
-        &compiled,
-        &witness::canonical_artifact_bytes(&files),
-        &hash,
-    ));
+    let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
     Ok(Prepared {
         regions: census.regions.clone(),
         statuses: document_statuses,

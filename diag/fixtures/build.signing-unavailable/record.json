@@ -1,0 +1,29 @@
+{
+  "id": "build.signing-unavailable",
+  "class": "environment",
+  "severity": "error",
+  "message": "Apple codesign is unavailable on `x86_64-unknown-linux-gnu`; pass `--unsigned` to emit an unsigned .app bundle and entitlements.plist",
+  "range": null,
+  "lost": "No iOS app bundle was produced.",
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Stamp an unsigned development .app bundle",
+      "applicability": "possibly-wrong",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "build",
+          "ios",
+          "--unsigned"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#build.signing-unavailable",
+  "consequences": []
+}

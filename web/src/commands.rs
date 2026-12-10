@@ -32,6 +32,10 @@ pub(crate) struct Selection {
     pub(crate) scheme: bool,
     pub window: bool,
     pub(crate) open_window: bool,
+    /// True only when a synchronous user-input handler reaches a command requiring
+    /// transient user activation (e.g. `openWindow` / `focus`), which a held,
+    /// asynchronously replayed click under `data_split` cannot satisfy (`LLP 1243.001` D4).
+    activation_gated_handler: bool,
     pub(crate) post_message: bool,
 }
 
@@ -41,6 +45,12 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 }
 pub(crate) fn browser(plan: &Plan) -> bool {
     selected(plan).browser
+}
+/// Whether a synchronous handler reaches an activation-requiring browser command
+/// (`openWindow` / `focus`). `showModal` requires no transient user activation under the
+/// HTML Living Standard and async reply turns (`mutation.then`) run without user activation.
+pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
+    selected(plan).activation_gated_handler
 }
 
 #[derive(Clone)]
@@ -114,6 +124,22 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 }
             }
         }
+        let sync_handler_codes: Vec<Code> = plan
+            .view_handlers()
+            .filter(|h| {
+                matches!(
+                    h.event,
+                    exact_plan::EventKind::Press | exact_plan::EventKind::Submit
+                )
+            })
+            .map(|h| plan.action(h.action).body)
+            .collect();
+        seen.activation_gated_handler = reached(plan, sync_handler_codes).any(|name| {
+            !matches!(
+                name,
+                "setMode" | "setScheme" | "showModal" | "close" | "blur"
+            )
+        });
         seen
     })
 }

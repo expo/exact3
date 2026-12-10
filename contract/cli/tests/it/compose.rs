@@ -87,6 +87,97 @@ fn a_forwarded_slot_fill_checks_its_injected_provider_type() {
 }
 
 #[test]
+fn valid_first_slot_use_does_not_suppress_failing_forwarded_fill() {
+    // LLP 1243.000 D2.8 W1: a valid first use of a `slot` wrapper must never
+    // memoize away a `type-provide` failure inside a later use's forwarded fill.
+    let source = "\
+component App
+  provide
+    accent = 1
+  view
+    column
+      Shell()
+        text \"ok\"
+      Shell()
+        Label()
+component Shell
+  slot
+  view
+    Pass()
+      children
+component Pass
+  slot
+  view
+    children
+component Label
+  inject
+    accent: string
+  view
+    text accent
+";
+    let error = contract::compile(source).unwrap_err();
+    assert_eq!(error.id, "type-provide", "{error}");
+}
+
+#[test]
+fn nested_mixed_carrier_id_ternary_preserves_exact_coercion() {
+    // LLP 1243.000 D2.7: inner ternary `(c2 ? numA : numB)` has type `Id<Item, number>`,
+    // while outer ternary `(c1 ? (c2 ? numA : numB) : strId)` widens to `Id<Item, string>`.
+    // Coercion (`ToString`) must land once at the outer `a` branch exit, matching direct inference.
+    let source = "\
+shape Item
+  id: Id<Item, number>
+
+component App
+  state c1 = true
+  state c2 = false
+  state numA: Id<Item, number> = parseId<Item, number>(1)
+  state numB: Id<Item, number> = parseId<Item, number>(2)
+  state strId: Id<Item, string> = parseId<Item, string>(\"3\")
+  derive chosen = c1 ? (c2 ? numA : numB) : strId
+  view
+    text formatId(chosen) testId=\"out\"
+";
+    let plan = contract::compile(source).unwrap();
+    let derive_row = plan
+        .derives
+        .iter()
+        .find(|d| plan.str(d.name) == "chosen")
+        .expect("chosen derive");
+    let to_strings = plan
+        .code(derive_row.body)
+        .windows(2)
+        .filter(|w| {
+            w[0] == exact_plan::Opcode::Call as u8 && w[1] == exact_plan::Stdlib::ToString as u8
+        })
+        .count();
+    assert_eq!(
+        to_strings, 1,
+        "outer ternary must emit exactly one ToString coercion after the inner numeric ternary"
+    );
+    let r = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let key = r.kernel().find_by_test_id("out")[0];
+    let text = r
+        .kernel()
+        .node_by_key(key)
+        .unwrap()
+        .props
+        .iter()
+        .find_map(|(id, v)| match v {
+            PropValue::Str(s) if id.name() == "text" => Some(s.to_string()),
+            _ => None,
+        });
+    assert_eq!(text.as_deref(), Some("2"));
+}
+
+#[test]
 fn the_nested_provide_form_and_a_twice_provided_name_are_refused() {
     let nested = "component App\n  view\n    column\n      provide accent = \"#fff\"\n        Label()\ncomponent Label\n  inject\n    accent: string\n  view\n    text accent\n";
     let error = contract::compile(nested).unwrap_err();

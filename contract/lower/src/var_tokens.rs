@@ -41,32 +41,47 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    /// The tokens of the app's design (`app.forma`'s text), its packages'
-    /// designs and an inline `theme`.
-    pub fn of(
-        design: Option<&str>,
+    /// Build `Tokens` from an already-parsed app design and optional pre-folded result,
+    /// avoiding redundant Forma parses and folds during `sources::Loader::finish`.
+    pub fn from_parsed(
+        design_present: bool,
+        parsed_design: Option<&forma::Design>,
+        design_parsed: bool,
         packages: &[DesignSource],
         theme: Option<&ThemeDecl>,
+        pre_folded: Option<&forma::Folding>,
     ) -> Tokens {
-        let (own, parsed) = match design {
-            Some(text) => match forma::parse(text) {
-                Ok(d) => (Some(d), true),
-                Err(_) => (None, false),
-            },
-            None => (theme.map(crate::theme::inline_design), true),
+        let designed = design_present || theme.is_some() || !packages.is_empty();
+        if let Some(folding) = pre_folded {
+            let names = folding
+                .design
+                .tokens
+                .iter()
+                .zip(&folding.tokens)
+                .filter(|(decl, _)| !decl.name.value.starts_with(crate::params::PREFIX))
+                .map(|(decl, tok)| (decl.name.value.clone(), Some(tok.kind)))
+                .collect();
+            return Tokens {
+                names,
+                designed,
+                parsed: design_parsed,
+            };
+        }
+        let own = if design_present {
+            parsed_design.cloned()
+        } else {
+            theme.map(crate::theme::inline_design)
         };
-        let designed = design.is_some() || theme.is_some() || !packages.is_empty();
         let Some(mut merged) = crate::theme::packages::merge(own, packages).0 else {
             return Tokens {
                 names: Vec::new(),
                 designed,
-                parsed,
+                parsed: design_parsed,
             };
         };
         let names: Vec<String> = merged.tokens.iter().map(|t| t.name.value.clone()).collect();
         crate::theme::stand_in_profiles(&mut merged);
-        // A folding's tokens are the design's, in its order.
-        let kinds = forma::check_design(merged, &crate::theme::vocab())
+        let kinds = forma::check_design(merged, crate::theme::vocab_ref())
             .ok()
             .map(|f| f.tokens.into_iter().map(|t| t.kind).collect::<Vec<_>>())
             .filter(|kinds| kinds.len() == names.len());
@@ -79,8 +94,32 @@ impl Tokens {
         Tokens {
             names,
             designed,
-            parsed,
+            parsed: design_parsed,
         }
+    }
+
+    /// The tokens of the app's design (`app.forma`'s text), its packages'
+    /// designs and an inline `theme`.
+    pub fn of(
+        design: Option<&str>,
+        packages: &[DesignSource],
+        theme: Option<&ThemeDecl>,
+    ) -> Tokens {
+        let (own, parsed) = match design {
+            Some(text) => match forma::parse(text) {
+                Ok(d) => (Some(d), true),
+                Err(_) => (None, false),
+            },
+            None => (None, true),
+        };
+        Self::from_parsed(
+            design.is_some(),
+            own.as_ref(),
+            parsed,
+            packages,
+            theme,
+            None,
+        )
     }
 
     fn declares(&self, name: &str) -> bool {
@@ -133,8 +172,14 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
 }
 
 /// An app's design as [`Tokens::of`] reads it: `app.forma`'s text, its
-/// packages' designs and an inline `theme`.
-type Noted = (Option<String>, Vec<DesignSource>, Option<ThemeDecl>);
+/// packages' designs and an inline `theme`, plus lazily computed [`Tokens`]
+/// so [`carried`] never re-parses/re-folds the design per `var(` attribute.
+struct Noted {
+    design: Option<String>,
+    packages: Vec<DesignSource>,
+    theme: Option<ThemeDecl>,
+    tokens: Option<Tokens>,
+}
 
 thread_local! {
     /// The design a `var()` may name while the app's styles are lowered,
@@ -145,7 +190,12 @@ thread_local! {
 /// Note `file`'s design for the rows [`carried`] checks, as lowering starts.
 pub(crate) fn note(file: &File) {
     let design = file.design.as_ref().map(|d| d.text.clone());
-    let noted = (design, file.package_designs.clone(), file.theme.clone());
+    let noted = Noted {
+        design,
+        packages: file.package_designs.clone(),
+        theme: file.theme.clone(),
+        tokens: None,
+    };
     DESIGN.with(|d| *d.borrow_mut() = Some(noted));
 }
 
@@ -177,10 +227,20 @@ pub(crate) fn carried(a: &Attr) -> Result<(), LowerError> {
     if !tags::style(&a.name) || !mentions(&a.value) {
         return Ok(());
     }
-    let Some((design, packages, theme)) = DESIGN.with(|d| d.borrow().clone()) else {
+    let Some(tokens) = DESIGN.with(|d| {
+        let mut guard = d.borrow_mut();
+        let noted = guard.as_mut()?;
+        if noted.tokens.is_none() {
+            noted.tokens = Some(Tokens::of(
+                noted.design.as_deref(),
+                &noted.packages,
+                noted.theme.as_ref(),
+            ));
+        }
+        noted.tokens.clone()
+    }) else {
         return Ok(());
     };
-    let tokens = Tokens::of(design.as_deref(), &packages, theme.as_ref());
     let (mut out, mut refused) = (Rewritten::default(), None);
     value(
         &mut a.value.clone(),

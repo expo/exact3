@@ -156,7 +156,11 @@ impl Site<'_> {
             };
             Ok(quote(&css))
         };
-        let css = if let Some(stops) = stops {
+        let css = if let Some(dyn_css) =
+            crate::component_factories::dynamic_numeric_style(plan, b, scope)?
+        {
+            dyn_css
+        } else if let Some(stops) = stops {
             super::stops::print(plan, b.expr, &color_scope, &stops, &mut leaf)?
         } else {
             crate::expr::finite(plan, b.expr, &color_scope, &mut leaf)?.0

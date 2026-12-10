@@ -1,0 +1,597 @@
+//! Single `Info.plist`, grant-derived `entitlements.plist`, and `PrivacyInfo.xcprivacy`
+//! generator shared by prebuilt development stamping and Apple release builds (`P11`, `LLP 1242` D3).
+
+use crate::host_manifest::{RequiredPrivacyApi, SdkMetadata};
+use crate::StampError;
+use exact_plan::Plan;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+const PLIST_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">";
+
+pub fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+pub fn validate_bundle_id(id: &str) -> Result<(), StampError> {
+    let labels: Vec<&str> = id.split('.').collect();
+    let ok = labels.len() >= 2
+        && labels.iter().all(|l| {
+            !l.is_empty()
+                && l.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(StampError::new(
+            "stamp.invalid-bundle-id",
+            format!("invalid CFBundleIdentifier {id:?}; use reverse-DNS ASCII labels"),
+        ))
+    }
+}
+
+pub fn validate_apple_version(field: &str, raw: &str) -> Result<(), StampError> {
+    let parts: Vec<&str> = raw.split('.').collect();
+    let ok = (1..=3).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    if ok {
+        Ok(())
+    } else {
+        Err(StampError::new(
+            "stamp.invalid-version",
+            format!("invalid {field} {raw:?}; expected 1 to 3 dot-separated numeric components"),
+        ))
+    }
+}
+
+pub fn sanitize_bundle_stem(name: &str) -> String {
+    let stem: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect();
+    if stem.is_empty() {
+        "ExactApp".into()
+    } else {
+        stem
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlistOptions {
+    pub bundle_id: String,
+    pub display_name: Option<String>,
+    pub bundle_name: String,
+    pub executable_name: String,
+    pub short_version: String,
+    pub build_version: String,
+    pub minimum_os: String,
+    pub device_family: Vec<u8>,
+    pub status_bar_hidden: bool,
+    pub orientations: Vec<String>,
+    pub user_interface_style: Option<String>,
+    pub category: Option<String>,
+    pub query_schemes: Vec<String>,
+    pub url_schemes: Vec<String>,
+    pub allows_local_networking: bool,
+    pub allows_arbitrary_loads: bool,
+    pub local_network_usage: Option<String>,
+    pub high_refresh: bool,
+    pub game_mode: bool,
+    pub multiple_scenes: bool,
+    pub icon_files: Vec<String>,
+    pub sdk: Option<SdkMetadata>,
+    pub usage_descriptions: BTreeMap<String, String>,
+}
+
+impl PlistOptions {
+    pub fn minimal(bundle_id: impl Into<String>, bundle_name: impl Into<String>) -> Self {
+        Self {
+            bundle_id: bundle_id.into(),
+            display_name: None,
+            bundle_name: bundle_name.into(),
+            executable_name: "Hello".into(),
+            short_version: "1.0".into(),
+            build_version: "1".into(),
+            minimum_os: "16.0".into(),
+            device_family: vec![1, 2],
+            status_bar_hidden: true,
+            orientations: Vec::new(),
+            user_interface_style: None,
+            category: None,
+            query_schemes: Vec::new(),
+            url_schemes: vec!["exact3".into()],
+            allows_local_networking: false,
+            allows_arbitrary_loads: false,
+            local_network_usage: None,
+            high_refresh: false,
+            game_mode: false,
+            multiple_scenes: false,
+            icon_files: Vec::new(),
+            sdk: None,
+            usage_descriptions: BTreeMap::new(),
+        }
+    }
+}
+
+struct XmlPlist(String);
+
+impl XmlPlist {
+    fn str_entry(&mut self, key: &str, val: &str) {
+        let _ = write!(
+            self.0,
+            "<key>{}</key><string>{}</string>",
+            xml_escape(key),
+            xml_escape(val)
+        );
+    }
+    fn bool_entry(&mut self, key: &str, val: bool) {
+        let tag = if val { "true" } else { "false" };
+        let _ = write!(self.0, "<key>{}</key><{tag}/>", xml_escape(key));
+    }
+    fn str_array(&mut self, key: &str, vals: &[String]) {
+        if vals.is_empty() {
+            return;
+        }
+        let _ = write!(self.0, "<key>{}</key><array>", xml_escape(key));
+        for v in vals {
+            let _ = write!(self.0, "<string>{}</string>", xml_escape(v));
+        }
+        self.0.push_str("</array>\n");
+    }
+    fn nl(&mut self) {
+        self.0.push('\n');
+    }
+}
+
+pub fn render_info_plist(opts: &PlistOptions) -> String {
+    let mut w = XmlPlist(String::new());
+    w.str_entry("CFBundleIdentifier", &opts.bundle_id);
+    w.nl();
+    w.str_entry("CFBundleExecutable", &opts.executable_name);
+    w.nl();
+    w.str_entry("CFBundleName", &opts.bundle_name);
+    if let Some(d) = &opts.display_name {
+        w.str_entry("CFBundleDisplayName", d);
+    }
+    w.str_entry("CFBundlePackageType", "APPL");
+    w.nl();
+    w.str_entry("CFBundleVersion", &opts.build_version);
+    w.str_entry("CFBundleShortVersionString", &opts.short_version);
+    w.nl();
+    w.str_entry("MinimumOSVersion", &opts.minimum_os);
+    w.0.push_str("<key>UIDeviceFamily</key><array>");
+    for fam in &opts.device_family {
+        let _ = write!(w.0, "<integer>{fam}</integer>");
+    }
+    w.0.push_str("</array>\n<key>UILaunchScreen</key><dict/>");
+    w.bool_entry("UIStatusBarHidden", opts.status_bar_hidden);
+    w.bool_entry("UIViewControllerBasedStatusBarAppearance", false);
+    w.nl();
+    if !opts.url_schemes.is_empty() {
+        w.0.push_str(
+            "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array>",
+        );
+        for s in &opts.url_schemes {
+            let _ = write!(w.0, "<string>{}</string>", xml_escape(s));
+        }
+        w.0.push_str("</array></dict></array>\n");
+    }
+    let multiple_scenes = if opts.multiple_scenes {
+        "<true/>"
+    } else {
+        "<false/>"
+    };
+    let _ = write!(
+        w.0,
+        "<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key>{multiple_scenes}\n\
+         <key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict>\n\
+         <key>UISceneConfigurationName</key><string>Exact</string><key>UISceneClassName</key><string>UIWindowScene</string>\n\
+         <key>UISceneDelegateClassName</key><string>ExactHello.SceneDelegate</string></dict></array></dict></dict>\n"
+    );
+    if let Some(sdk) = &opts.sdk {
+        w.bool_entry("LSRequiresIPhoneOS", true);
+        w.nl();
+        for (k, v) in [
+            ("DTSDKName", &sdk.name),
+            ("DTSDKBuild", &sdk.build),
+            ("DTPlatformName", &sdk.platform_name),
+            ("DTPlatformVersion", &sdk.platform_version),
+            ("DTXcode", &sdk.xcode),
+            ("DTXcodeBuild", &sdk.xcode_build),
+        ] {
+            w.str_entry(k, v);
+        }
+        w.nl();
+    }
+    w.str_array("UISupportedInterfaceOrientations", &opts.orientations);
+    if let Some(s) = &opts.user_interface_style {
+        w.str_entry("UIUserInterfaceStyle", s);
+        w.nl();
+    }
+    if let Some(c) = &opts.category {
+        w.str_entry("LSApplicationCategoryType", c);
+        w.nl();
+    }
+    w.str_array("LSApplicationQueriesSchemes", &opts.query_schemes);
+    if !opts.icon_files.is_empty() {
+        w.0.push_str("<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array>");
+        for f in &opts.icon_files {
+            let _ = write!(w.0, "<string>{}</string>", xml_escape(f));
+        }
+        w.0.push_str("</array></dict></dict>\n");
+    }
+    if opts.allows_local_networking || opts.allows_arbitrary_loads {
+        w.0.push_str("<key>NSAppTransportSecurity</key><dict>");
+        if opts.allows_local_networking {
+            w.bool_entry("NSAllowsLocalNetworking", true);
+        }
+        if opts.allows_arbitrary_loads {
+            w.bool_entry("NSAllowsArbitraryLoads", true);
+        }
+        w.0.push_str("</dict>");
+    }
+    if let Some(desc) = &opts.local_network_usage {
+        w.str_entry("NSLocalNetworkUsageDescription", desc);
+    }
+    for (k, v) in &opts.usage_descriptions {
+        w.str_entry(k, v);
+    }
+    if opts.high_refresh {
+        w.bool_entry("CADisableMinimumFrameDurationOnPhone", true);
+    }
+    if opts.game_mode {
+        w.bool_entry("LSSupportsGameMode", true);
+    }
+    format!("{PLIST_HEADER}<dict>\n{}</dict></plist>\n", w.0)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EntitlementsOptions {
+    pub associated_domains: Vec<String>,
+    pub keychain_access_groups: Vec<String>,
+    pub get_task_allow: bool,
+}
+
+pub fn render_entitlements_plist(opts: &EntitlementsOptions) -> String {
+    let mut entries = String::new();
+    if opts.get_task_allow {
+        entries.push_str("  <key>get-task-allow</key>\n  <true/>\n");
+    }
+    for (key, list) in [
+        (
+            "com.apple.developer.associated-domains",
+            &opts.associated_domains,
+        ),
+        ("keychain-access-groups", &opts.keychain_access_groups),
+    ] {
+        if !list.is_empty() {
+            let _ = writeln!(entries, "  <key>{key}</key>\n  <array>");
+            for item in list {
+                let _ = writeln!(entries, "    <string>{}</string>", xml_escape(item));
+            }
+            entries.push_str("  </array>\n");
+        }
+    }
+    format!("{PLIST_HEADER}\n<dict>\n{entries}</dict>\n</plist>\n")
+}
+
+pub fn derive_plan_grants(plan: &Plan) -> BTreeSet<String> {
+    let mut grants = BTreeSet::new();
+    for fetch in &plan.fetches {
+        let origin = plan.str(fetch.origin);
+        if !origin.is_empty() {
+            grants.insert(format!("net.fetch {origin}"));
+        }
+    }
+    if plan.slots.iter().any(|s| s.persist) {
+        grants.insert("storage.persist".into());
+    }
+    for module in &plan.modules {
+        let pkg = plan.str(module.package);
+        if !pkg.is_empty() {
+            grants.insert(format!("module.{pkg}"));
+        }
+    }
+    grants
+}
+
+pub fn render_privacy_manifest(
+    grants: &[&str],
+    host_required_apis: &[RequiredPrivacyApi],
+) -> String {
+    let mut merged: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    if grants
+        .iter()
+        .any(|g| g.starts_with("storage.") || g.starts_with("fs."))
+    {
+        merged
+            .entry("NSPrivacyAccessedAPICategoryFileTimestamp".into())
+            .or_default()
+            .insert("C617.1".into());
+    }
+    if grants
+        .iter()
+        .any(|g| g.starts_with("secret.") || g.starts_with("auth."))
+    {
+        merged
+            .entry("NSPrivacyAccessedAPICategoryUserDefaults".into())
+            .or_default()
+            .insert("CA92.1".into());
+    }
+    for api in host_required_apis {
+        merged
+            .entry(api.category.clone())
+            .or_default()
+            .extend(api.reasons.iter().cloned());
+    }
+    if merged.is_empty() {
+        return exact_toolchain_api::generate_privacy_manifest(&[]);
+    }
+    let mut entries = String::new();
+    for (cat, reasons) in merged {
+        let _ = writeln!(
+            entries,
+            "    <dict>\n      <key>NSPrivacyAccessedAPIType</key>\n      <string>{}</string>\n      <key>NSPrivacyAccessedAPITypeReasons</key>\n      <array>",
+            xml_escape(&cat)
+        );
+        for r in reasons {
+            let _ = writeln!(entries, "        <string>{}</string>", xml_escape(&r));
+        }
+        entries.push_str("      </array>\n    </dict>\n");
+    }
+    format!(
+        "{PLIST_HEADER}\n<dict>\n  <key>NSPrivacyTracking</key>\n  <false/>\n  \
+         <key>NSPrivacyTrackingDomains</key>\n  <array/>\n  \
+         <key>NSPrivacyCollectedDataTypes</key>\n  <array/>\n  \
+         <key>NSPrivacyAccessedAPITypes</key>\n  <array>\n{entries}  </array>\n</dict>\n</plist>\n"
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn options_from_manifest(
+    manifest: &contract::Manifest,
+    bundle_id_override: Option<&str>,
+    version_override: Option<&str>,
+    build_number_override: Option<&str>,
+    executable_name: &str,
+    sdk: Option<SdkMetadata>,
+    icon_files: Vec<String>,
+) -> Result<(PlistOptions, EntitlementsOptions), StampError> {
+    let bundle_id = bundle_id_override.unwrap_or(&manifest.id).to_string();
+    validate_bundle_id(&bundle_id)?;
+    let short_version = version_override
+        .or_else(|| manifest.version())
+        .unwrap_or("1.0.0")
+        .to_string();
+    validate_apple_version("CFBundleShortVersionString", &short_version)?;
+    let build_version = build_number_override
+        .or_else(|| manifest.build_number("ios"))
+        .unwrap_or("1")
+        .to_string();
+    validate_apple_version("CFBundleVersion", &build_version)?;
+
+    let ios = manifest.host("ios");
+    let display_name = manifest
+        .json
+        .get("short_name")
+        .or_else(|| manifest.json.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(&manifest.name)
+        .to_string();
+    let minimum_os = ios
+        .get("minimumOS")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .or_else(|| sdk.as_ref().map(|s| s.minimum_os_version.clone()))
+        .unwrap_or_else(|| "17.0".into());
+    validate_apple_version("MinimumOSVersion", &minimum_os)?;
+    if let Some(sdk_meta) = &sdk {
+        if parse_ver(&minimum_os) < parse_ver(&sdk_meta.minimum_os_version) {
+            return Err(StampError::new(
+                "stamp.minimum-os-too-low",
+                format!(
+                    "host.ios.minimumOS {minimum_os:?} < host minimum {}",
+                    sdk_meta.minimum_os_version
+                ),
+            ));
+        }
+    }
+
+    let device_family = match ios.get("deviceFamily").and_then(|v| v.as_array()) {
+        Some(arr) if !arr.is_empty() => arr
+            .iter()
+            .map(|item| match item.as_str() {
+                Some("iphone") => Ok(1u8),
+                Some("ipad") => Ok(2u8),
+                other => Err(StampError::new(
+                    "stamp.invalid-manifest",
+                    format!("invalid deviceFamily: {other:?}"),
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => vec![1, 2],
+    };
+
+    let orientations = match manifest.json.get("orientation").and_then(|v| v.as_str()) {
+        Some("portrait" | "portrait-primary") => vec!["UIInterfaceOrientationPortrait".into()],
+        Some("portrait-secondary") => vec!["UIInterfaceOrientationPortraitUpsideDown".into()],
+        Some("landscape") => vec![
+            "UIInterfaceOrientationLandscapeLeft".into(),
+            "UIInterfaceOrientationLandscapeRight".into(),
+        ],
+        Some("landscape-primary") => vec!["UIInterfaceOrientationLandscapeLeft".into()],
+        Some("landscape-secondary") => vec!["UIInterfaceOrientationLandscapeRight".into()],
+        _ => Vec::new(),
+    };
+    let user_interface_style = match manifest
+        .json
+        .get("userInterfaceStyle")
+        .and_then(|v| v.as_str())
+    {
+        Some("light") => Some("Light".into()),
+        Some("dark") => Some("Dark".into()),
+        _ => None,
+    };
+    let category = manifest
+        .json
+        .get("categories")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .find_map(apple_category)
+        });
+    let game_mode = ios
+        .get("gameMode")
+        .and_then(|v| v.as_bool())
+        .unwrap_or_else(|| category.as_deref().is_some_and(|c| c.contains("games")));
+    let query_schemes = manifest
+        .json
+        .pointer("/open_url/schemes")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut url_schemes = vec!["exact3".to_string()];
+    if let Some(extra) = ios.get("urlSchemes").and_then(|v| v.as_array()) {
+        for s in extra.iter().filter_map(|v| v.as_str()) {
+            if !url_schemes.iter().any(|x| x == s) {
+                url_schemes.push(s.into());
+            }
+        }
+    }
+    let ats = ios.get("appTransportSecurity").and_then(|v| v.as_object());
+    let local_network_usage = ios
+        .get("localNetworking")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let allows_local_networking = ats
+        .and_then(|a| a.get("allowsLocalNetworking"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(local_network_usage.is_some());
+    let allows_arbitrary_loads = ats
+        .and_then(|a| a.get("allowsArbitraryLoads"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let associated_domains = ios
+        .get("associatedDomains")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let plist = PlistOptions {
+        bundle_id,
+        display_name: Some(display_name),
+        bundle_name: manifest.name.clone(),
+        executable_name: executable_name.into(),
+        short_version,
+        build_version,
+        minimum_os,
+        device_family,
+        status_bar_hidden: ios
+            .get("statusBarHidden")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        orientations,
+        user_interface_style,
+        category,
+        query_schemes,
+        url_schemes,
+        allows_local_networking,
+        allows_arbitrary_loads,
+        local_network_usage,
+        high_refresh: game_mode,
+        game_mode,
+        multiple_scenes: false,
+        icon_files,
+        sdk,
+        usage_descriptions: BTreeMap::new(),
+    };
+    let entitlements = EntitlementsOptions {
+        associated_domains,
+        keychain_access_groups: Vec::new(),
+        get_task_allow: true,
+    };
+    Ok((plist, entitlements))
+}
+
+fn parse_ver(s: &str) -> [u32; 3] {
+    let mut out = [0; 3];
+    for (i, part) in s.split('.').take(3).enumerate() {
+        out[i] = part.parse().unwrap_or(0);
+    }
+    out
+}
+
+fn apple_category(raw: &str) -> Option<String> {
+    const DIRECT: &[&str] = &[
+        "business",
+        "developer-tools",
+        "education",
+        "entertainment",
+        "finance",
+        "games",
+        "graphics-design",
+        "lifestyle",
+        "medical",
+        "music",
+        "news",
+        "productivity",
+        "reference",
+        "sports",
+        "travel",
+        "utilities",
+        "video",
+        "weather",
+        "action-games",
+        "adventure-games",
+        "arcade-games",
+        "board-games",
+        "card-games",
+        "casino-games",
+        "dice-games",
+        "educational-games",
+        "family-games",
+        "kids-games",
+        "music-games",
+        "puzzle-games",
+        "racing-games",
+        "role-playing-games",
+        "simulation-games",
+        "sports-games",
+        "strategy-games",
+        "trivia-games",
+        "word-games",
+    ];
+    let suffix = match raw {
+        "fitness" | "health" => "healthcare-fitness",
+        "photo" => "photography",
+        "social" => "social-networking",
+        other if DIRECT.contains(&other) => other,
+        _ => return None,
+    };
+    Some(format!("public.app-category.{suffix}"))
+}

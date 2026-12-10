@@ -458,7 +458,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
             || crate::list_window::contains_node(plan, node))
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Hooks {
     selected: bool,
     retired_events: bool,

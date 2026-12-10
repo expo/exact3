@@ -262,24 +262,12 @@ impl Loader<'_> {
     /// its block, which join the listing file's once pasted in. Neither counts
     /// the names `prepare_members` copied across from the component's other
     /// files: each is bound where it is declared.
-    pub(super) fn bindings_by_file(&self) -> (Vec<HashSet<String>>, Vec<HashSet<String>>) {
-        let unshared = |c: &mut contract_syntax::Component| {
-            c.members.props.clear();
-            c.members.outer.clear();
-        };
-        let mut own = Vec::new();
-        let mut blocks = Vec::new();
-        for unit in &self.units {
-            let mut file = unit.file.clone();
-            let mut block = File {
-                members: file.members.take(),
-                ..File::default()
-            };
-            file.components.iter_mut().for_each(unshared);
-            block.members.iter_mut().for_each(unshared);
-            own.push(contract_syntax::scope::bindings(&mut file));
-            blocks.push(contract_syntax::scope::bindings(&mut block));
-        }
+    pub(super) fn bindings_by_file_from<'a>(
+        &self,
+        summaries: &'a [contract_syntax::scope::FileRefSummary],
+    ) -> (Vec<&'a HashSet<String>>, Vec<&'a HashSet<String>>) {
+        let own = summaries.iter().map(|s| &s.bound).collect();
+        let blocks = summaries.iter().map(|s| &s.members_bound).collect();
         (own, blocks)
     }
 

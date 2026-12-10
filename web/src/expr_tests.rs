@@ -151,6 +151,134 @@ fn interpolated_lengths_check_each_reachable_string_once() {
     );
 }
 
+#[test]
+fn interpolated_lengths_work_with_derive_cache_enabled() {
+    // LLP 1243.001 D2: `Opcode::Concat` under `dimension_strings` must unfold
+    // lazy derives so `calc(10px${part0})` keeps working when `derive_cache` is on.
+    let source = "\
+component Lengths
+  state flag = false
+  derive part0 = flag ? \" + 1px\" : \" + 0px\"
+  derive part1 = flag ? \" + 2px\" : \" + 0px\"
+  action toggle
+    flag = not flag
+  view
+    column
+      box width=`calc(10px${part0}${part1})`
+      button press=toggle
+        text \"Toggle\"
+";
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let code = plan
+        .bindings
+        .iter()
+        .find(|b| b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::Width as u16)
+        .unwrap()
+        .expr;
+    let mut scope = super::expr::Scope::default();
+    scope.dimension_strings = true;
+    let mut values = Vec::new();
+    let (js, _) = super::expr::finite(&plan, code, &scope, &mut |value| {
+        let text = value.as_str().unwrap();
+        values.push(text.to_owned());
+        Ok(super::resource::quote(text))
+    })
+    .unwrap();
+    assert_eq!(
+        values.len(),
+        2,
+        "expected 2 reachable width alternatives, got {values:?}"
+    );
+    assert!(js.contains("calc(10px + 1px + 2px)"), "{js}");
+    assert!(js.contains("calc(10px + 0px + 0px)"), "{js}");
+}
+
+#[test]
+fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
+    // LLP 1243.001 D2 W1: mirrors `apps/shop/product.contract:102-113` where a deep
+    // derive DAG feeds a branch condition of a finite style attribute.
+    let mut source =
+        String::from("component ShopStyle\n  state sel = \"a\"\n  state flag = true\n");
+    source.push_str("  derive d0 = flag ? sel + \"x\" : sel + \"y\"\n");
+    for i in 1..=6 {
+        source.push_str(&format!(
+            "  derive d{i} = (d{p} == \"ax\" ? d{p} : d{p} + \"z\")\n",
+            p = i - 1
+        ));
+    }
+    source.push_str(
+        "  action flip\n    flag = not flag\n  view\n    column\n      let active = d6 == \"ax\"\n      box background-color=active ? \"#111111\" : \"#ffffff\"\n      button press=flip\n        text \"Flip\"\n",
+    );
+    let compiled = contract::compile(&source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let code = plan
+        .bindings
+        .iter()
+        .find(|b| {
+            b.kind == BindingKind::Style && b.id == exact_kernel::StyleId::BackgroundColor as u16
+        })
+        .unwrap()
+        .expr;
+    let scope = super::expr::Scope::default();
+    let (clean_js, _) = super::expr::finite(&plan, code, &scope, &mut |v| {
+        Ok(super::resource::quote(v.as_str().unwrap()))
+    })
+    .unwrap();
+    assert!(
+        clean_js.len() < 512,
+        "lazy condition derive must stay compact (< 512 B), got {} B: {clean_js}",
+        clean_js.len()
+    );
+    assert!(
+        clean_js.contains("d7(") || clean_js.contains("d6("),
+        "expected cached derive call in condition JS: {clean_js}"
+    );
+    // W1 seed: restoring eager inlining blows past the 4,096 B cap.
+    plan.facts.inline_finite_conditions_seed.set(true);
+    let (seeded_js, _) = super::expr::finite(&plan, code, &scope, &mut |v| {
+        Ok(super::resource::quote(v.as_str().unwrap()))
+    })
+    .unwrap();
+    assert!(
+        seeded_js.len() >= 4096,
+        "seeded eager-inlining mutant must explode past 4,096 B, got {} B",
+        seeded_js.len()
+    );
+}
+
+#[test]
+fn id_text_constant_keeps_eager_derive_unfolding() {
+    // LLP 1243.001 D2 W1: `expr::id_text()` must NOT set `lazy_conditions`, so a
+    // derive-backed literal `id` still proves `IdText::Constant`.
+    let source = "\
+component App
+  derive modalId = \"cart-alert\"
+  view
+    dialog id=modalId
+      text \"Alert\"
+";
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let code = plan
+        .bindings
+        .iter()
+        .find(|b| b.kind == BindingKind::Prop && b.id == exact_kernel::PropId::Id as u16)
+        .unwrap()
+        .expr;
+    let scope = super::expr::Scope::default();
+    assert!(
+        matches!(
+            super::expr::id_text(&plan, code, &scope),
+            Some(crate::projection::props::idref::IdText::Constant(ref s)) if s == "cart-alert"
+        ),
+        "derive-backed modal id must prove IdText::Constant"
+    );
+}
+
 /// The row a case exercises.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Of {

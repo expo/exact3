@@ -28,6 +28,8 @@ pub struct Forest {
     tree: Topology,
     nodes: Declarations<(BindingsId, Body)>,
     regions: Vec<Region>,
+    /// Lowered argument expressions per `component_uses` row (`LLP 1243.002` D2).
+    use_args: Vec<Vec<Body>>,
     initializers: Vec<Vec<(SlotsId, Body)>>,
     scoped: bool,
 }
@@ -250,26 +252,49 @@ pub struct Rendered {
     pub bytes: usize,
 }
 /// The single keyed collection occupies this interval among its parent's children.
+/// Synthetic `component_defs` carrier regions are excluded, while static `component_uses`
+/// (`u.arm.is_none()`) enter the common interval so component-only and mixed plans mount
+/// through the same keyed forest (`LLP 1243.002` D2).
 pub fn interval(p: &Plan) -> Option<exact_core::keyed::schedule::Interval<NodesId>> {
-    exact_core::keyed::schedule::Interval::common(
-        p.regions
-            .iter()
-            .filter(|r| r.arm.is_none())
-            .map(|r| (r.parent, r.order)),
-        |id| {
-            let n = p.node(id);
-            (n.parent, n.order)
-        },
-    )
+    let regions = p
+        .regions
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| {
+            r.arm.is_none() && !p.is_component_region(exact_plan::RegionsId(*i as u32))
+        })
+        .map(|(_, r)| (r.parent, r.order));
+    let uses = p
+        .component_uses
+        .iter()
+        .filter(|u| u.arm.is_none())
+        .map(|u| (u.parent, u.order));
+    exact_core::keyed::schedule::Interval::common(regions.chain(uses), |id| {
+        let n = p.node(id);
+        (n.parent, n.order)
+    })
 }
 
 /// The layout parent of a declaration. An arm root contributes children
-/// directly to the enclosing region's parent.
+/// directly to the enclosing region's parent. For a node inside a compiled-once
+/// component def carrier arm, returns the parent of the first use site (or `None`).
 pub fn layout_parent(p: &Plan, n: &exact_plan::NodesRow) -> Option<NodesId> {
     let mut arm = n.arm;
     let mut parent = n.parent;
     while parent.is_none() {
-        let region = p.region(p.arm(arm?).region);
+        let arm_id = arm?;
+        let region_id = p.arm(arm_id).region;
+        if p.is_component_region(region_id) {
+            let def_idx = p.component_defs.iter().position(|d| d.arm == arm_id)?;
+            let u = p
+                .component_uses
+                .iter()
+                .find(|u| u.def.0 as usize == def_idx)?;
+            parent = u.parent;
+            arm = u.arm;
+            continue;
+        }
+        let region = p.region(region_id);
         parent = region.parent;
         arm = region.arm;
     }
@@ -322,19 +347,38 @@ impl Template {
                 order: r.order,
             })
             .collect::<Vec<_>>();
-        let tree = Topology::new(span, &places, &regions)?;
-        if p.regions.iter().any(|r| {
-            !matches!(
-                (r.kind, r.arms.len),
-                (RegionKind::When, 1 | 2) | (RegionKind::Match, 2) | (RegionKind::Each, 1)
-            )
+        let skip_regions = (0..p.regions.len())
+            .map(|i| p.is_component_region(exact_plan::RegionsId(i as u32)))
+            .collect::<Vec<_>>();
+        let uses = p
+            .component_uses
+            .iter()
+            .map(|u| Place {
+                arm: u.arm.map(|id| id.0),
+                parent: u.parent.map(|id| id.0),
+                order: u.order,
+            })
+            .collect::<Vec<_>>();
+        let tree = Topology::with_uses(span, &places, &regions, &uses, &skip_regions)?;
+        if p.regions.iter().enumerate().any(|(i, r)| {
+            !skip_regions[i]
+                && !matches!(
+                    (r.kind, r.arms.len),
+                    (RegionKind::When, 1 | 2) | (RegionKind::Match, 2) | (RegionKind::Each, 1)
+                )
         }) {
             return Err("regions.arm-shape");
         }
-        let sites = tree.descendants(|i| {
-            let a = p.regions[i as usize].arms;
-            a.start..a.start + a.len
-        })?;
+        let sites = tree.descendants_with_uses(
+            |i| {
+                let a = p.regions[i as usize].arms;
+                a.start..a.start + a.len
+            },
+            |use_idx| {
+                let u = p.component_uses.get(use_idx as usize)?;
+                Some(p.component_def(u.def).arm.0)
+            },
+        )?;
         let nodes = Declarations::new(sites, |id| {
             let n = p.node(NodesId(id));
             let kind = kind(&n).ok_or("regions.arm-shape")?;
@@ -381,6 +425,16 @@ impl Template {
                 initializers[arm.0 as usize].push((SlotsId(i as u32), lower(p.code(s.init))?));
             }
         }
+        let use_args = p
+            .component_uses
+            .iter()
+            .map(|u| {
+                u.args
+                    .iter()
+                    .map(|arg_id| lower(p.code(p.arg(arg_id).expr)))
+                    .collect::<Result<Vec<_>, String>>()
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let scoped = initializers.iter().any(|v| !v.is_empty())
             || p.nodes
                 .iter()
@@ -389,6 +443,7 @@ impl Template {
             tree: self.tree,
             nodes,
             regions,
+            use_args,
             initializers,
             scoped,
         })
@@ -733,6 +788,33 @@ impl Forest {
                         },
                     )
                     .map_err(|e| e.at(ReadSite::Region(*i)))?,
+                Site::Use(use_idx) => {
+                    let u = &p.component_uses[*use_idx as usize];
+                    let def = p.component_def(u.def);
+                    let carrier_region = p.arm(def.arm).region.0;
+                    let args = &self.use_args[*use_idx as usize];
+                    let mut frame = super::ComponentFrame {
+                        carrier_region,
+                        props_start: def.props.start,
+                        args,
+                        cache: vec![None; args.len()],
+                        outer: scope,
+                    };
+                    self.append(
+                        Group::Arm(def.arm.0),
+                        &path,
+                        p,
+                        &mut frame,
+                        context,
+                        previous,
+                        writes,
+                        live,
+                        rows,
+                        budget,
+                        hook,
+                        chain,
+                    )?;
+                }
             }
         }
         Ok(())

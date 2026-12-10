@@ -10,12 +10,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
+#[path = "build/account_origin.rs"]
+mod account_origin;
+#[path = "build/check_code.rs"]
+mod check_code;
 #[path = "build/collection.rs"]
 mod collection;
 #[path = "build/digest.rs"]
 mod format_digest;
 #[path = "build/rows.rs"]
 mod rows_code;
+use account_origin::{generate_account_origin, AccountOrigin};
 
 const SCHEMA_PATH: &str = "tables/format.json";
 const LENT_TABLES: &[&str] = &["bindings", "nodes"];
@@ -43,6 +48,8 @@ struct Table {
     format_extension: bool,
     #[serde(default)]
     component_extension: bool,
+    #[serde(default)]
+    component_frames_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -268,6 +275,11 @@ fn validate(schema: &Schema) {
         .iter()
         .position(|t| t.component_extension)
         .unwrap();
+    let frames = schema
+        .tables
+        .iter()
+        .position(|t| t.component_frames_extension)
+        .unwrap_or(schema.tables.len());
     assert_eq!(comp, base_len + 1, "format: one list_maxima extension");
     for (i, t) in schema.tables.iter().enumerate() {
         assert_eq!(
@@ -279,6 +291,11 @@ fn validate(schema: &Schema) {
             t.component_extension,
             i >= comp,
             "format: component extensions"
+        );
+        assert_eq!(
+            t.component_frames_extension,
+            i >= frames,
+            "format: component frames extensions"
         );
         assert!(
             !t.omit_empty_tail || i + 1 == base_len,
@@ -436,8 +453,33 @@ fn main() {
     let comp_tables: Vec<&Table> = schema
         .tables
         .iter()
-        .filter(|t| t.component_extension)
+        .filter(|t| t.component_extension && !t.component_frames_extension)
         .collect();
+    let frame_tables: Vec<&Table> = schema
+        .tables
+        .iter()
+        .filter(|t| t.component_frames_extension)
+        .collect();
+    let self_frames = frame_tables
+        .iter()
+        .map(|t| format!("!self.{}.is_empty()", t.name))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let plan_frames_empty = frame_tables
+        .iter()
+        .map(|t| format!("plan.{}.is_empty()", t.name))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let frame_names = frame_tables
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let frame_ret_types = frame_tables
+        .iter()
+        .map(|t| format!("Vec<{}Row>", pascal(&t.name)))
+        .collect::<Vec<_>>()
+        .join(", ");
     let self_components = comp_tables
         .iter()
         .map(|t| format!("!self.{}.is_empty()", t.name))
@@ -460,7 +502,8 @@ fn main() {
         .join(", ");
     let digest = format_digest::base_digest(value.clone());
     let extended_digest = format_digest::extended_digest(value.clone());
-    let components_digest = format_digest::digest(value);
+    let components_digest = format_digest::components_digest(value.clone());
+    let frames_digest = format_digest::frames_digest(value);
 
     let mut w = String::new();
     let _ = writeln!(
@@ -490,6 +533,14 @@ fn main() {
     let _ = writeln!(
         w,
         "pub const COMPONENTS_FORMAT_DIGEST: u64 = {components_digest:#018x};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Compatibility digest including the closed-interface component-frames extension (`LLP 1243.002` D1)."
+    );
+    let _ = writeln!(
+        w,
+        "pub const FRAMES_FORMAT_DIGEST: u64 = {frames_digest:#018x};"
     );
     let _ = writeln!(w, "/// The format version the digest was computed under.");
     let _ = writeln!(
@@ -912,7 +963,20 @@ fn main() {
     }
     let _ = writeln!(w, " }}");
 
-    let _ = writeln!(w, "    fn format_digest(&self) -> u64 {{ if {self_components} {{ COMPONENTS_FORMAT_DIGEST }} else if !self.{extension}.is_empty() {{ EXTENDED_FORMAT_DIGEST }} else {{ FORMAT_DIGEST }} }}");
+    let _ = writeln!(w, "    fn format_digest(&self) -> u64 {{ if {self_frames} {{ FRAMES_FORMAT_DIGEST }} else if {self_components} {{ COMPONENTS_FORMAT_DIGEST }} else if !self.{extension}.is_empty() {{ EXTENDED_FORMAT_DIGEST }} else {{ FORMAT_DIGEST }} }}");
+    let _ = writeln!(w, "    /// Whether this plan encodes with `COMPONENTS_FORMAT_DIGEST` or `FRAMES_FORMAT_DIGEST` (requires `ComponentPlanLink::LINKED` to decode).");
+    let _ = writeln!(
+        w,
+        "    pub fn uses_components_format(&self) -> bool {{ {self_components} || {self_frames} }}"
+    );
+    let _ = writeln!(
+        w,
+        "    /// Whether this plan uses the Slice-B `FRAMES_FORMAT_DIGEST` extension tables."
+    );
+    let _ = writeln!(
+        w,
+        "    pub fn uses_frames_format(&self) -> bool {{ {self_frames} }}"
+    );
 
     // encode
     let _ = writeln!(w, "    /// Canonical encoding: header, pools, then every table in declaration order with fixed-width fields. Deterministic for equal plans.");
@@ -944,13 +1008,15 @@ fn main() {
     );
     for t in &schema.tables {
         if t.omit_empty_tail {
-            let _ = writeln!(w, "        if !self.{}.is_empty() || !self.{extension}.is_empty() || {self_components} {{", t.name);
+            let _ = writeln!(w, "        if !self.{}.is_empty() || !self.{extension}.is_empty() || {self_components} || {self_frames} {{", t.name);
+        } else if t.component_frames_extension {
+            let _ = writeln!(w, "        if {self_frames} {{");
         } else if t.component_extension {
-            let _ = writeln!(w, "        if {self_components} {{");
+            let _ = writeln!(w, "        if {self_components} || {self_frames} {{");
         } else if t.format_extension {
             let _ = writeln!(
                 w,
-                "        if !self.{extension}.is_empty() || {self_components} {{"
+                "        if !self.{extension}.is_empty() || {self_components} || {self_frames} {{"
             );
         }
         let _ = writeln!(w, "        w.u32(self.{}.len() as u32);", t.name);
@@ -1113,12 +1179,14 @@ fn main() {
         "        w.u32(self.data.len() as u32); w.bytes(&self.data);"
     );
     for t in &schema.tables {
-        if t.component_extension {
-            let _ = writeln!(w, "        if {self_components} {{");
+        if t.component_frames_extension {
+            let _ = writeln!(w, "        if {self_frames} {{");
+        } else if t.component_extension {
+            let _ = writeln!(w, "        if {self_components} || {self_frames} {{");
         } else if t.format_extension {
             let _ = writeln!(
                 w,
-                "        if !self.{extension}.is_empty() || {self_components} {{"
+                "        if !self.{extension}.is_empty() || {self_components} || {self_frames} {{"
             );
         }
         let _ = writeln!(w, "        w.u32(self.{}.len() as u32);", t.name);
@@ -1163,8 +1231,9 @@ fn main() {
     let _ = writeln!(w, "        w.into_vec()");
     let _ = writeln!(w, "    }}");
 
-    // Decode the component extension through its selected entry.
+    // Decode the component and component-frames extensions through their selected entry.
     let mut component_read = String::new();
+    let mut frame_read = String::new();
     let _ = writeln!(w, "    /// Decode only the named snapshot entry (LLP 1126 D2); running app plans are refused.");
     let _ = writeln!(w, "    pub fn decode_snapshot(bytes: &[u8], kind: &str) -> Result<Plan, PlanError> {{ if kind.is_empty() {{ return Err(PlanError::WrongEntry); }} Self::decode_from::<true>(bytes, None, Some(kind), false) }}");
     let _ = writeln!(w, "    /// Decode a terminal entry's plan (LLP 1101.003 D9): a plan for another surface is refused by name before its tables are read.");
@@ -1194,7 +1263,7 @@ fn main() {
         "        if r.bytes(4)? != MAGIC {{ return Err(PlanError::BadMagic); }}"
     );
     let _ = writeln!(w, "        let version = r.u32()?; if version != FORMAT_VERSION {{ return Err(PlanError::UnsupportedVersion(version)); }}");
-    let _ = writeln!(w, "        let digest = r.u64()?; let extended = digest == EXTENDED_FORMAT_DIGEST; let components = digest == COMPONENTS_FORMAT_DIGEST; if !extended && !components && digest != FORMAT_DIGEST {{ return Err(PlanError::FormatDigestMismatch {{ expected: FORMAT_DIGEST, actual: digest }}); }}");
+    let _ = writeln!(w, "        let digest = r.u64()?; let extended = digest == EXTENDED_FORMAT_DIGEST; let components = digest == COMPONENTS_FORMAT_DIGEST; let frames = digest == FRAMES_FORMAT_DIGEST; if !extended && !components && !frames && digest != FORMAT_DIGEST {{ return Err(PlanError::FormatDigestMismatch {{ expected: FORMAT_DIGEST, actual: digest }}); }}");
     let _ = writeln!(
         w,
         "        let kernel_schema_digest = r.u64()?; let compiler_identity = r.u64()?;"
@@ -1215,7 +1284,7 @@ fn main() {
     }
     let _ = writeln!(w, "        if snapshot_entry != snapshot.unwrap_or(\"\") {{ return Err(PlanError::WrongEntry); }}");
     let _ = writeln!(w, "        if (surface == \"terminal\") != terminal {{ return Err(PlanError::WrongSurface {{ plan: if surface.is_empty() {{ \"gui\".into() }} else {{ surface }}, host: if terminal {{ \"terminal\" }} else {{ \"gui\" }} }}); }}");
-    let _ = writeln!(w, "        if components && !EXT {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"missing components link; rebuild the host for this plan\" }}); }}");
+    let _ = writeln!(w, "        if (components || frames) && !EXT {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"missing components link; rebuild the host for this plan\" }}); }}");
     // A string is its 4-byte length and its bytes.
     let _ = writeln!(
         w,
@@ -1233,7 +1302,9 @@ fn main() {
     let _ = writeln!(w, "        let mut s = crate::bytes::Sticky::new(r);");
     for t in &schema.tables {
         let p = pascal(&t.name);
-        let w = if t.component_extension {
+        let w = if t.component_frames_extension {
+            &mut frame_read
+        } else if t.component_extension {
             &mut component_read
         } else {
             &mut w
@@ -1243,9 +1314,9 @@ fn main() {
         let row = row_width(t);
         let lent = LENT_TABLES.contains(&t.name.as_str());
         let count = if t.omit_empty_tail {
-            "if extended || components { s.count() } else if s.position() == bytes.len() { 0 } else { let n = s.count(); if n == 0 { s.fail(PlanError::TrailingBytes(4), 0) } else { n } }"
+            "if extended || components || frames { s.count() } else if s.position() == bytes.len() { 0 } else { let n = s.count(); if n == 0 { s.fail(PlanError::TrailingBytes(4), 0) } else { n } }"
         } else if t.format_extension && !t.component_extension {
-            "if extended || components { s.count() } else { 0 }"
+            "if extended || components || frames { s.count() } else { 0 }"
         } else {
             "s.count()"
         };
@@ -1305,7 +1376,8 @@ fn main() {
             let _ = writeln!(w, "        if let Some(bytes) = lent {{ if !s.failed() {{ {} = Rows::lent(&bytes[at..s.position()]); }} }}", t.name);
         }
     }
-    let _ = writeln!(w, "        let ({comp_names}) = if EXT && components {{ Self::read_components(&mut s) }} else {{ Default::default() }};");
+    let _ = writeln!(w, "        let ({comp_names}) = if EXT && (components || frames) {{ Self::read_components(&mut s) }} else {{ Default::default() }};");
+    let _ = writeln!(w, "        let ({frame_names}) = if EXT && frames {{ Self::read_component_frames(&mut s) }} else {{ Default::default() }};");
     let _ = writeln!(w, "        let r = s.finish()?; if !r.is_empty() {{ return Err(PlanError::TrailingBytes(r.remaining())); }}");
     let _ = write!(
         w,
@@ -1320,6 +1392,7 @@ fn main() {
     let _ = writeln!(w, " }};");
     let _ = writeln!(w, "        if extended && plan.{extension}.is_empty() {{ return Err(PlanError::BadReference {{ table: \"{extension}\", row: 0, field: \"count\" }}); }}");
     let _ = writeln!(w, "        if EXT && components {{ if {plan_components_empty} {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"count\" }}); }} plan.validate_component_rows()?; }}");
+    let _ = writeln!(w, "        if EXT && frames {{ if {plan_frames_empty} {{ return Err(PlanError::BadReference {{ table: \"component_def_frames\", row: 0, field: \"count\" }}); }} plan.validate_component_rows()?; }}");
     let _ = writeln!(w, "        plan.validate_base()?; Ok(plan) }}");
     let _ = writeln!(
         w,
@@ -1327,6 +1400,12 @@ fn main() {
     );
     w.push_str(&component_read);
     let _ = writeln!(w, "        ({comp_names}) }}");
+    let _ = writeln!(
+        w,
+        "    fn read_component_frames(s: &mut crate::bytes::Sticky<'_>) -> ({frame_ret_types}) {{"
+    );
+    w.push_str(&frame_read);
+    let _ = writeln!(w, "        ({frame_names}) }}");
     let mut component_validate =
         String::from("    fn validate_component_rows(&self) -> Result<(), PlanError> { let strings = self.strings.len() as u64; let code_len = self.code.len() as u64; let _ = (strings, code_len);\n");
     // validate
@@ -1377,74 +1456,8 @@ fn main() {
     w.push_str(&component_validate);
     let _ = writeln!(w, "        self.validate_components() }}");
 
-    // check_code: framing + index operands
-    let _ = writeln!(w, "    /// Walk one code range: every byte is an opcode with well-framed operands, every index operand resolves, and the range ends with `Return`.");
-    let _ = writeln!(
-        w,
-        "    pub fn check_code(&self, c: Code) -> Result<(), CodeError> {{"
-    );
-    let _ = writeln!(
-        w,
-        "        let bytes = &self.code[c.offset as usize..(c.offset + c.len) as usize];"
-    );
-    let _ = writeln!(
-        w,
-        "        if bytes.is_empty() {{ return Err(CodeError::Empty); }}"
-    );
-    let _ = writeln!(
-        w,
-        "        let mut r = Reader::new(bytes); let mut last = None;"
-    );
-    let _ = writeln!(w, "        let mut boundaries: Vec<usize> = Vec::new(); let mut jumps: Vec<(usize, u32)> = Vec::new(); let mut bodies: Vec<(usize, usize)> = Vec::new();");
-    let _ = writeln!(w, "        while !r.is_empty() {{");
-    let _ = writeln!(w, "            let pc = r.position(); boundaries.push(pc); let b = r.u8().map_err(|_| CodeError::Truncated {{ pc }})?;");
-    let _ = writeln!(w, "            let op = Opcode::from_wire(b).ok_or(CodeError::UnknownOpcode {{ pc, byte: b }})?;");
-    let _ = writeln!(
-        w,
-        "            for operand in op.operands() {{ match operand {{"
-    );
-    let _ = writeln!(
-        w,
-        "                Operand::U8 => {{ r.u8().map_err(|_| CodeError::Truncated {{ pc }})?; }}"
-    );
-    let _ = writeln!(w, "                Operand::U16 => {{ r.u16().map_err(|_| CodeError::Truncated {{ pc }})?; }}");
-    let _ = writeln!(w, "                Operand::U32 => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if matches!(op, Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter) {{ jumps.push((pc, v)); }} if matches!(op, Opcode::Map | Opcode::Filter) {{ bodies.push((pc, v as usize)); }} }}");
-    let _ = writeln!(w, "                Operand::F64 => {{ let v = r.f64().map_err(|_| CodeError::Truncated {{ pc }})?; if !v.is_finite() {{ return Err(CodeError::NonFinite {{ pc }}); }} }}");
-    let _ = writeln!(w, "                Operand::Str => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if v as usize >= self.strings.len() {{ return Err(CodeError::BadIndex {{ pc, table: \"strings\", index: v }}); }} }}");
-    let _ = writeln!(w, "                Operand::Enum(name) => {{ let v = r.u8().map_err(|_| CodeError::Truncated {{ pc }})?; let ok = match *name {{");
-    for (name, _) in &all_enums {
-        let _ = writeln!(
-            w,
-            "                    \"{name}\" => {name}::from_wire(v).is_some(),"
-        );
-    }
-    let _ = writeln!(w, "                    _ => false }}; if !ok {{ return Err(CodeError::BadEnum {{ pc, name, value: v }}); }} }}");
-    let _ = writeln!(w, "                Operand::Idx(table) => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; let len = match *table {{");
-    for t in &schema.tables {
-        let _ = writeln!(
-            w,
-            "                    \"{}\" => self.{}.len(),",
-            t.name, t.name
-        );
-    }
-    let _ = writeln!(w, "                    _ => 0 }}; if v as usize >= len {{ return Err(CodeError::BadIndex {{ pc, table, index: v }}); }} }}");
-    let _ = writeln!(w, "            }} }}");
-    let _ = writeln!(w, "            last = Some(op);");
-    let _ = writeln!(w, "        }}");
-    let _ = writeln!(
-        w,
-        "        if last != Some(Opcode::Return) {{ return Err(CodeError::NoReturn); }}"
-    );
-    let _ = writeln!(w, "        // Control flow is forward-only and instruction-aligned, so a body always terminates; a callback body repeats once per item of a list (LLP 1017.003 D5).");
-    let _ = writeln!(w, "        boundaries.push(bytes.len());");
-    let _ = writeln!(w, "        for &(pc, target) in &jumps {{ let t = target as usize; if t <= pc || boundaries.binary_search(&t).is_err() {{ return Err(CodeError::BadJump {{ pc, target }}); }} }}");
-    // @ref LLP 1017.003 D5: a `Map`/`Filter` callback body runs from its
-    // opcode to its end once per item. No jump leaves a body, none lands
-    // inside one from outside (its end is fine: a branch around it), and
-    // bodies nest, so each run ends at its end.
-    let _ = writeln!(w, "        for &(b, end) in &bodies {{ for &(pc, target) in &jumps {{ let t = target as usize; let inside = b < pc && pc < end; if (inside && t > end) || (!inside && b < t && t < end) {{ return Err(CodeError::BadJump {{ pc, target }}); }} }} }}");
-    let _ = writeln!(w, "        Ok(())");
-    let _ = writeln!(w, "    }}");
+    let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
+    check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
     w.push_str("/// The compiled-component codec selected by a product.\n#[derive(Clone, Copy, Debug)] pub struct ComponentPlanLink(fn(&[u8]) -> Result<Plan, PlanError>);\n");
     w.push_str(
@@ -1452,41 +1465,4 @@ fn main() {
     );
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AccountOrigin {
-    account_origin_frame: [String; 3],
-    account_origin_policies: BTreeMap<String, u8>,
-    account_origin_part: Vec<Field>,
-}
-
-fn generate_account_origin(dir: &Path, table: AccountOrigin, digest: u64) {
-    let [header, blocks @ ..] = table.account_origin_frame.each_ref().map(String::as_str);
-    assert_eq!(header, "digest:u64");
-    let order = blocks.map(|block| match block {
-        "settings:bytes32" => 0,
-        "origin_envelope:bytes32" => 1,
-        _ => panic!("unknown account origin frame block {block}"),
-    });
-    assert_ne!(order[0], order[1]);
-    let policies = table.account_origin_policies;
-    assert_eq!(policies.len(), 1);
-    let mut out = format!(
-        "/// The digest of an account origin envelope.\n\
-         pub const ACCOUNT_ORIGIN_DIGEST: u64 = {digest:#018x};\n\
-         /// Seal an account's sole-copy rows at sign-out.\n\
-         pub const ACCOUNT_POLICY_KEEP_SEALED: u8 = {};\n\
-         const ACCOUNT_BLOCK_ORDER: [usize; 2] = {order:?};\n",
-        policies["keep_sealed"]
-    );
-    collection::write_codec(
-        &mut out,
-        "AccountPartition",
-        &table.account_origin_part,
-        &[],
-    );
-    std::fs::write(dir.join("account_collection.rs"), out)
-        .expect("write the account origin format");
 }

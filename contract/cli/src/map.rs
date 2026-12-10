@@ -34,6 +34,7 @@ pub struct SourceMap {
     sites: std::sync::Arc<Sites>,
     sources: std::sync::Arc<Sources>,
     snapshot_input: Option<std::sync::Arc<(std::path::PathBuf, contract_syntax::File)>>,
+    graph_base: std::sync::Arc<crate::sources::GraphBase>,
     wrote_notfound: bool,
 }
 
@@ -46,7 +47,7 @@ pub struct PublicationDeclarations {
 
 /// Compile for web publication with source ranges and surface signatures.
 /// Capture omitted style rows only for development provenance.
-/// Expand each component use inline for the web runtime.
+/// Retains compiled-once `component_defs`/`component_uses` for web ES factory emission (`LLP 1243.002` D3).
 pub fn compile_path_mapped_with_omissions(
     path: &std::path::Path,
     development_provenance: bool,
@@ -62,6 +63,30 @@ pub fn compile_path_mapped_with_omissions(
             crate::check_plan_target(&plan, "web", map.as_ref(), path)?;
             Ok((plan, map.expect("map requested")))
         })
+}
+
+/// Inline-expanded variant of [`compile_path_mapped_with_omissions`] used by differential
+/// parity tests comparing compiled-once components against full inlining (`LLP 1243.002` D5).
+pub fn compile_path_mapped_inline(
+    path: &std::path::Path,
+    development_provenance: bool,
+) -> Result<(exact_plan::Plan, SourceMap), Vec<CompileError>> {
+    let capture = CaptureSites::Publication {
+        omissions: development_provenance,
+    };
+    let src = crate::read_source(path).map_err(|e| vec![e])?;
+    super::lowered::compile_path_warned_inline(
+        path,
+        &src,
+        capture,
+        true,
+        contract_lower::Profile::Web,
+        None,
+    )
+    .and_then(|(plan, map)| {
+        crate::check_plan_target(&plan, "web", map.as_ref(), path)?;
+        Ok((plan, map.expect("map requested")))
+    })
 }
 
 /// SHA-256 of the final encoded plan, matching the development envelope.
@@ -115,12 +140,20 @@ impl SourceMap {
                     .is_some_and(|rows| rows.as_array().is_none_or(|rows| !rows.is_empty()))
             })
         });
+        let graph_base = crate::sources::graph_base_from_compiled(&sources, root, &file);
         Self {
             sites: sites.into(),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
+            graph_base: std::sync::Arc::new(graph_base),
             snapshot_input: has_entries.then(|| std::sync::Arc::new((root.to_path_buf(), file))),
         }
+    }
+
+    /// Resolve the source graph from this compilation's already-loaded sources and design
+    /// without re-lexing or re-parsing Contract files (`LLP 1243.001` D3).
+    pub fn source_graph(&self) -> crate::SourceGraph {
+        self.graph_base.tail_with_design(self.compiled_design())
     }
 
     /// TypeScript declarations over the exact app, widget and design sources

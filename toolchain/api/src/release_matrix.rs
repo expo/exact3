@@ -81,7 +81,25 @@ pub enum HostBuildMode {
     LocalNoPlatformSdk,
     LocalAndroidSdk,
     LocalXcode,
+    #[serde(rename = "local-stamp")]
+    LocalStampPrebuiltHost,
     RemotePrebuiltIosHost,
+}
+
+/// Evaluates the `LLP 1209.002` D1 + `LLP 1242` D1 iOS build mode fail-closed.
+/// Development-flavor (`!release`) stampable iOS builds use `LocalStampPrebuiltHost`
+/// on `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin` without Xcode; every
+/// `--release` build and every non-stampable build uses `plan_host_target`.
+pub fn plan_ios_build_mode(
+    host: Target,
+    release: bool,
+    stampable: bool,
+    env: HostEnvironment,
+) -> Result<HostBuildMode> {
+    if !release && stampable && matches!(host, Target::LinuxX64 | Target::MacArm64) {
+        return Ok(HostBuildMode::LocalStampPrebuiltHost);
+    }
+    plan_host_target(host, ReleasePlatform::Ios, env)
 }
 
 /// Evaluates the `LLP 1209.002` D1 developer host×target build matrix fail-closed.

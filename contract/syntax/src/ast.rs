@@ -205,6 +205,13 @@ pub struct File {
     pub deferred: Vec<crate::members::Deferred>,
 }
 impl File {
+    /// Rewrite every span's `source_id` across this parsed file (used to instantiate a
+    /// normalized content-addressed cached AST at a new `source_id`, `LLP 1243.003` D2).
+    pub fn remap_source_id(&mut self, source_id: u32) {
+        use crate::spans::VisitSpans;
+        self.visit_spans(&mut |span| span.source_id = source_id);
+    }
+
     /// Describe an unknown component and the merged declarations in source order.
     /// Only refusal paths call this; valid uses allocate no diagnostic list.
     pub fn unknown_component_message(&self, name: &str) -> String {

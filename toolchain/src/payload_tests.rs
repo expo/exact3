@@ -1,4 +1,7 @@
-use crate::{pack_component, pack_component_verified, payload, Component, Pack};
+use crate::{
+    install, install_parts, manifest_for, pack_component, pack_component_verified, payload,
+    release::CommitRecord, verify_part, Component, Fetch, Pack, Part, Use,
+};
 use std::{collections::BTreeMap, fs, os::unix::fs::symlink};
 
 fn build_elf64(
@@ -83,20 +86,42 @@ fn build_elf64(
     out
 }
 
-fn build_macho64(cputype: u32, build_platform: Option<u32>) -> Vec<u8> {
-    let ncmds: u32 = u32::from(build_platform.is_some());
-    let sizeofcmds: u32 = if build_platform.is_some() { 24 } else { 0 };
+fn build_macho64_with_sig(
+    cputype: u32,
+    build_platform: Option<u32>,
+    code_signature: bool,
+) -> Vec<u8> {
+    let mut cmds: Vec<Vec<u8>> = Vec::new();
+    if let Some(platform) = build_platform {
+        let mut cmd = vec![0u8; 24];
+        cmd[0..4].copy_from_slice(&0x32u32.to_le_bytes()); // LC_BUILD_VERSION
+        cmd[4..8].copy_from_slice(&24u32.to_le_bytes());
+        cmd[8..12].copy_from_slice(&platform.to_le_bytes());
+        cmds.push(cmd);
+    }
+    if code_signature {
+        let mut cmd = vec![0u8; 16];
+        cmd[0..4].copy_from_slice(&0x1Du32.to_le_bytes()); // LC_CODE_SIGNATURE
+        cmd[4..8].copy_from_slice(&16u32.to_le_bytes());
+        cmds.push(cmd);
+    }
+    let ncmds = cmds.len() as u32;
+    let sizeofcmds: u32 = cmds.iter().map(|c| c.len() as u32).sum();
     let mut out = vec![0u8; 32 + sizeofcmds as usize];
     out[0..4].copy_from_slice(&0xFEED_FACFu32.to_le_bytes()); // CFFA EDFE on disk
     out[4..8].copy_from_slice(&cputype.to_le_bytes());
     out[16..20].copy_from_slice(&ncmds.to_le_bytes());
     out[20..24].copy_from_slice(&sizeofcmds.to_le_bytes());
-    if let Some(platform) = build_platform {
-        out[32..36].copy_from_slice(&0x32u32.to_le_bytes()); // LC_BUILD_VERSION
-        out[36..40].copy_from_slice(&24u32.to_le_bytes());
-        out[40..44].copy_from_slice(&platform.to_le_bytes());
+    let mut pos = 32;
+    for cmd in cmds {
+        out[pos..pos + cmd.len()].copy_from_slice(&cmd);
+        pos += cmd.len();
     }
     out
+}
+
+fn build_macho64(cputype: u32, build_platform: Option<u32>) -> Vec<u8> {
+    build_macho64_with_sig(cputype, build_platform, false)
 }
 
 fn build_bsd_archive(members: &[(&str, &[u8])]) -> Vec<u8> {
@@ -255,10 +280,21 @@ fn seeded_pack_component_refuses_corrupt_mobile_payload_and_symlinks() {
     let bad_so = build_elf64(3, 183, 4_096, true, &["libc.so"], None, None);
     fs::write(stage.join("libexact.so"), &bad_so).unwrap();
 
-    let req = Pack {
+    // Packing AndroidHost with a developer-host target instead of aarch64-linux-android fails closed.
+    let bad_target_req = Pack {
         directory: stage.clone(),
         commit: "a".repeat(40),
         target: "aarch64-apple-darwin".into(),
+        origin: origin.clone(),
+    };
+    let err = pack_component(&bad_target_req, Component::AndroidHost, BTreeMap::new())
+        .expect_err("AndroidHost must refuse non-android target");
+    assert_eq!(err.code, "toolchain.manifest-mismatch");
+
+    let req = Pack {
+        directory: stage.clone(),
+        commit: "a".repeat(40),
+        target: "aarch64-linux-android".into(),
         origin: origin.clone(),
     };
     let err = pack_component(&req, Component::AndroidHost, BTreeMap::new())
@@ -278,9 +314,13 @@ fn seeded_pack_component_refuses_corrupt_mobile_payload_and_symlinks() {
     let err = pack_component(&req, Component::AndroidHost, BTreeMap::new())
         .expect_err("symlink in mobile archive must be refused");
     assert_eq!(err.code, "toolchain.unsafe-path");
-    let err =
-        payload::verify_directory(Component::AndroidHost, &stage, "aarch64-apple-darwin", true)
-            .expect_err("verify_directory must also refuse symlinks directly");
+    let err = payload::verify_directory(
+        Component::AndroidHost,
+        &stage,
+        "aarch64-linux-android",
+        true,
+    )
+    .expect_err("verify_directory must also refuse symlinks directly");
     assert_eq!(err.code, "toolchain.payload-invalid");
 
     // Strict verified host packing refuses dummy shell scripts in bin/exact.
@@ -317,4 +357,208 @@ fn seeded_elf64_parity_with_android_tool() {
     let err = payload::verify_android_so(&non_pow2, "libhello.so")
         .expect_err("non-power-of-two alignment must be refused");
     assert_eq!(err.code, "toolchain.payload-invalid");
+}
+
+#[test]
+fn seeded_ios_dev_and_sim_hosts_enforce_platform_unsigned_and_cross_host_install() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let origin = tmp.path().join("origin");
+    let cache = tmp.path().join("cache");
+    let app = tmp.path().join("app");
+    fs::create_dir_all(&app).unwrap();
+    let commit = "c".repeat(40);
+
+    let ios_unsigned = build_macho64_with_sig(0x0100_000C, Some(2), false);
+    let sim_unsigned = build_macho64_with_sig(0x0100_000C, Some(7), false);
+    let ios_signed = build_macho64_with_sig(0x0100_000C, Some(2), true);
+    let sim_signed = build_macho64_with_sig(0x0100_000C, Some(7), true);
+    let missing_bv = build_macho64_with_sig(0x0100_000C, None, false);
+
+    // Seeded Mach-O refusals: missing LC_BUILD_VERSION, wrong platform, and LC_CODE_SIGNATURE.
+    for (label, bytes, sim) in [
+        ("sim binary in ios-dev-host", &sim_unsigned, false),
+        ("device binary in ios-sim-host", &ios_unsigned, true),
+        (
+            "missing LC_BUILD_VERSION in device host",
+            &missing_bv,
+            false,
+        ),
+        ("missing LC_BUILD_VERSION in sim host", &missing_bv, true),
+        ("LC_CODE_SIGNATURE in device host", &ios_signed, false),
+        ("LC_CODE_SIGNATURE in sim host", &sim_signed, true),
+    ] {
+        let err =
+            payload::verify_ios_unsigned_binary(bytes, "Hello.app/Hello", sim).expect_err(label);
+        assert_eq!(err.code, "toolchain.payload-invalid", "{label}");
+    }
+
+    // Stage valid ios-dev-host and ios-sim-host directories.
+    let dev_stage = tmp.path().join("ios-dev-stage");
+    fs::create_dir_all(dev_stage.join("apple/dev-device/App.app")).unwrap();
+    fs::write(
+        dev_stage.join("apple/manifest.json"),
+        "{\"schema_version\":1}\n",
+    )
+    .unwrap();
+    fs::write(dev_stage.join("apple/dev-device/ledger.json"), "{}\n").unwrap();
+    fs::write(
+        dev_stage.join("apple/dev-device/App.app/PkgInfo"),
+        "APPL????",
+    )
+    .unwrap();
+    fs::write(
+        dev_stage.join("apple/dev-device/App.app/App"),
+        &ios_unsigned,
+    )
+    .unwrap();
+
+    // Seeded _CodeSignature refusal.
+    fs::create_dir_all(dev_stage.join("apple/dev-device/App.app/_CodeSignature")).unwrap();
+    fs::write(
+        dev_stage.join("apple/dev-device/App.app/_CodeSignature/CodeResources"),
+        "<plist/>",
+    )
+    .unwrap();
+    let bad_dev_req = Pack {
+        directory: dev_stage.clone(),
+        commit: commit.clone(),
+        target: "aarch64-apple-ios".into(),
+        origin: origin.clone(),
+    };
+    let err = pack_component(&bad_dev_req, Component::IosDevHost, BTreeMap::new())
+        .expect_err("_CodeSignature must be refused in ios-dev-host");
+    assert_eq!(err.code, "toolchain.payload-invalid");
+    fs::remove_dir_all(dev_stage.join("apple/dev-device/App.app/_CodeSignature")).unwrap();
+
+    // Seeded wrong target triple refusal.
+    let wrong_target = Pack {
+        target: "aarch64-linux-android".into(),
+        ..bad_dev_req.clone()
+    };
+    let err = pack_component(&wrong_target, Component::IosDevHost, BTreeMap::new())
+        .expect_err("wrong target triple must be refused");
+    assert_eq!(err.code, "toolchain.manifest-mismatch");
+
+    // Pack valid ios-dev-host (aarch64-apple-ios) and ios-sim-host (aarch64-apple-ios-sim).
+    let dev_packed = pack_component(&bad_dev_req, Component::IosDevHost, BTreeMap::new())
+        .expect("valid ios-dev-host packs");
+
+    let sim_stage = tmp.path().join("ios-sim-stage");
+    fs::create_dir_all(sim_stage.join("apple/dev-sim/App.app")).unwrap();
+    fs::write(
+        sim_stage.join("apple/manifest.json"),
+        "{\"schema_version\":1}\n",
+    )
+    .unwrap();
+    fs::write(sim_stage.join("apple/dev-sim/App.app/App"), &sim_unsigned).unwrap();
+    let sim_packed = pack_component(
+        &Pack {
+            directory: sim_stage,
+            commit: commit.clone(),
+            target: "aarch64-apple-ios-sim".into(),
+            origin: origin.clone(),
+        },
+        Component::IosSimHost,
+        BTreeMap::new(),
+    )
+    .expect("valid ios-sim-host packs");
+
+    // Pin both target-neutral parts inside a Linux x86_64 Core manifest and install on Linux.
+    let core_stage = tmp.path().join("linux-core");
+    fs::create_dir_all(core_stage.join("bin")).unwrap();
+    fs::write(core_stage.join("bin/exact"), b"#!/bin/sh\nexit 0\n").unwrap();
+    let mut parts = BTreeMap::new();
+    parts.insert(
+        "ios-dev-host".into(),
+        Part {
+            sha256: dev_packed.hash.clone(),
+            archive_bytes: dev_packed.archive_bytes,
+        },
+    );
+    parts.insert(
+        "ios-sim-host".into(),
+        Part {
+            sha256: sim_packed.hash.clone(),
+            archive_bytes: sim_packed.archive_bytes,
+        },
+    );
+    let linux = "x86_64-unknown-linux-gnu";
+    let core_packed = pack_component(
+        &Pack {
+            directory: core_stage,
+            commit: commit.clone(),
+            target: linux.into(),
+            origin: origin.clone(),
+        },
+        Component::Core,
+        parts,
+    )
+    .expect("Linux core pins macOS-built iOS dev/sim parts");
+
+    // Verify full CommitRecord::verify_archives with cross-host part targets.
+    let commit_json = serde_json::json!({
+        "commit": commit,
+        "target": linux,
+        "hash": core_packed.hash,
+        "archive_bytes": core_packed.archive_bytes,
+        "parts": {
+            "ios-dev-host": { "hash": dev_packed.hash, "archive_bytes": dev_packed.archive_bytes },
+            "ios-sim-host": { "hash": sim_packed.hash, "archive_bytes": sim_packed.archive_bytes }
+        }
+    });
+    let record = CommitRecord::parse(
+        &serde_json::to_vec(&commit_json).unwrap(),
+        &commit,
+        Some(linux),
+    )
+    .expect("commit record parses");
+    record
+        .verify_archives(
+            |hash, _| Ok(fs::read(origin.join(format!("{hash}.tar.gz"))).unwrap()),
+            |_| Ok(()),
+        )
+        .expect("CommitRecord accepts cross-host ios-dev-host and ios-sim-host");
+
+    // Install Core + lazy IosDeviceStamp on Linux without downloading ios-sim-host.
+    let fetch = Fetch {
+        hash: core_packed.hash.clone(),
+        origin: origin.to_string_lossy().into_owned(),
+        cache: cache.clone(),
+        target: linux.into(),
+    };
+    let installed_core = install(&fetch, &app).expect("Linux core installs");
+    let core_manifest = manifest_for(&installed_core.directory, linux).expect("core manifest");
+    let installed_parts = install_parts(
+        &fetch,
+        &core_manifest,
+        Use::IosDeviceStamp,
+        &["ios-dev-host"],
+        &app,
+    )
+    .expect("Linux installs macOS-built ios-dev-host lazily");
+    assert!(installed_parts.contains_key("ios-dev-host"));
+    assert!(
+        !cache.join(&sim_packed.hash).exists(),
+        "P9: IosDeviceStamp must not download ios-sim-host"
+    );
+    // verify_part on installed target-neutral part must succeed under Linux target.
+    verify_part(
+        &Fetch {
+            hash: dev_packed.hash.clone(),
+            ..fetch.clone()
+        },
+        &app,
+    )
+    .expect("verify_part validates installed target-neutral ios-dev-host on Linux");
+
+    // Seeded refusal: requesting ios-sim-host under Use::IosDeviceStamp fails closed.
+    let err = install_parts(
+        &fetch,
+        &core_manifest,
+        Use::IosDeviceStamp,
+        &["ios-sim-host"],
+        &app,
+    )
+    .expect_err("mismatched part for Use::IosDeviceStamp must fail closed");
+    assert_eq!(err.code, "toolchain.unused-part");
 }

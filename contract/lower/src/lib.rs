@@ -47,9 +47,10 @@ pub mod editor_grammar;
 mod edits;
 mod entry;
 pub use entry::{
-    lower, lower_admitted, lower_all, lower_all_inline, lower_inline, lower_with_collection_port,
-    lower_with_collection_port_captured, lower_with_collection_port_finalizing_account,
-    lower_with_collection_port_mapped, LoweredPlan,
+    lower, lower_admitted, lower_all, lower_all_inline, lower_at_tier, lower_inline,
+    lower_with_collection_port, lower_with_collection_port_captured,
+    lower_with_collection_port_finalizing_account, lower_with_collection_port_mapped,
+    ComponentTier, LoweredPlan,
 };
 mod error;
 pub mod expr;
@@ -193,7 +194,7 @@ pub use theme::{retention, synthetic_candidates};
 pub use warnings::{warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
-use contract_types::{Checked, Ref, Scope, Ty, Types};
+use contract_types::{Ref, Scope, Ty, Types};
 use exact_kernel_style::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
@@ -383,8 +384,11 @@ impl From<LowerError> for Vec<LowerError> {
 }
 
 #[rustfmt::skip] // Keep cfg-only hooks from moving linked panic locations.
+#[allow(clippy::too_many_arguments)]
 fn lower_with_sites(
-    checked: &Checked<'_>,
+    file: &File,
+    types: &contract_types::Types,
+    full_ex: &contract_syntax::Expanded,
     (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
     capture: CaptureSites,
     profile: Profile,
@@ -392,16 +396,12 @@ fn lower_with_sites(
     origin: Option<&mut origin::Origin<'_>>,
     selective: Option<&components::Prepared>,
     #[cfg(test)] svg_meter: Option<&mut sharing::SvgFold>,
+    #[cfg(test)] sharing_meter: Option<&mut sharing::SharingMeter>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     // An earlier compile's targets and roles go first: lowering may stop
     // before the design is read, and the warnings still run.
     control_roles::unlowered();
-    let Checked {
-        file,
-        types,
-        expanded: full_ex,
-    } = checked;
-    let ex = selective.map_or(full_ex, |(ex, _, _)| ex);
+    let ex = selective.map_or(full_ex, |p| &p.expanded);
     let root = &ex.root;
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);
     let shared: Vec<Expr> = file
@@ -490,14 +490,19 @@ fn lower_with_sites(
     // (a refused token, then a statement no plan can hold), never in their
     // place.
     #[cfg(test)] if let Some(meter) = &svg_meter { l.sharing.svg_fold.clone_seed = meter.clone_seed; }
+    #[cfg(test)] if let Some(meter) = &sharing_meter {
+        l.sharing.meter.global_bucket_seed = meter.global_bucket_seed;
+        l.sharing.meter.wrong_sibling_seed = meter.wrong_sibling_seed;
+    }
     let lowered = lower_body(
         &mut l,
-        checked,
+        (file, types, full_ex),
         ex,
-        selective.map(|(_, c, e)| (c.as_slice(), e)),
+        selective,
         (asset_root, targets),
     );
     #[cfg(test)] if let Some(meter) = svg_meter { *meter = std::mem::take(&mut l.sharing.svg_fold); }
+    #[cfg(test)] if let Some(meter) = sharing_meter { *meter = std::mem::take(&mut l.sharing.meter); }
     match lowered {
         Ok(()) => {
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
@@ -529,16 +534,15 @@ fn lower_with_sites(
 /// (an empty `Err` when only those stop it).
 fn lower_body<'a>(
     l: &mut Lowerer<'a>,
-    checked: &'a Checked<'a>,
+    (file, types, full_ex): (
+        &'a File,
+        &'a contract_types::Types,
+        &'a contract_syntax::Expanded,
+    ),
     ex: &'a contract_syntax::Expanded,
-    compiled: Option<(&'a [contract_syntax::Component], &BTreeMap<String, bool>)>,
+    compiled: Option<&'a components::Prepared>,
     (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
 ) -> Result<(), Vec<LowerError>> {
-    let Checked {
-        file,
-        types,
-        expanded: full_ex,
-    } = checked;
     let root = &ex.root;
     let root_types = &types.components[0];
     l.declare_fonts(file, asset_root)?;
@@ -787,8 +791,8 @@ fn lower_body<'a>(
         return Err(Vec::new());
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
-    if let Some((called_comps, eligible)) = compiled {
-        l.declare_component_defs(called_comps, eligible, &ex.instances)?;
+    if let Some(prep) = compiled {
+        l.declare_component_defs(&prep.called, &prep.defs, &prep.site_contexts, &ex.instances)?;
     }
     l.nodes(view, None, None, &scope, 0, None)?;
     if !l.errors.is_empty() {

@@ -16,6 +16,7 @@ fn step(name: &str, status: BuildStatus, inputs: Vec<BuildInput>) -> BuildStep {
         status,
         inputs,
         reason: None,
+        elapsed_ms: None,
     }
 }
 pub(super) fn launched(target: String, key: String) -> BuildRecord {

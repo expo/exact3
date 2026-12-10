@@ -38,6 +38,10 @@ pub(crate) fn boot(
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
+    #[cfg(exact_core_product)]
+    let plan = exact_plan::Plan::decode_linked(bytes, LINKS.component_decoder())
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(exact_core_product))]
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
     #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
     refuse_unlinked_images(&plan)?;

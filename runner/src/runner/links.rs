@@ -171,8 +171,18 @@ impl<D: DataSource> RunnerSelection<D> {
     }
 
     /// Decode a delivered plan with this product's selected components reader.
+    /// `runner/` refuses `FRAMES_FORMAT_DIGEST` plans loudly (`LLP 1243.002` §1).
     pub fn decode_plan(&self, bytes: &[u8]) -> Result<Plan, exact_plan::PlanError> {
-        Plan::decode_linked(bytes, self.links.components.map(|link| link.reader))
+        let plan = Plan::decode_linked(bytes, self.links.components.map(|link| link.reader))?;
+        if plan.uses_frames_format() {
+            return Err(exact_plan::PlanError::BadReference {
+                table: "component_def_frames",
+                row: 0,
+                field:
+                    "runner does not execute FRAMES_FORMAT_DIGEST; use CoreEngine or --static-web",
+            });
+        }
+        Ok(plan)
     }
 
     /// Install the registry's router for the admitted plan.
@@ -438,6 +448,7 @@ impl RunnerLinks {
     }
     /// Refuse every required capability the host did not link.
     pub fn check<P: Classified + ?Sized>(self, plan: &P) -> Result<(), String> {
+        Self::check_frames_refusal(plan.plan())?;
         requirements(plan.plan(), false).check(self)?;
         self.check_classification(plan.plan(), || plan.needs_account_classification())
     }
@@ -574,6 +585,18 @@ fn requirements(p: &Plan, account_sources: bool) -> Required {
 // arguments too. An ordinary product calls `required`, `check` and `requirements` above,
 // unchanged; these are generic, so only a crate that calls them compiles them.
 impl RunnerLinks {
+    /// Check that `self` carries every link `plan` needs, refusing `FRAMES_FORMAT_DIGEST`
+    /// plans loudly (`LLP 1243.002` §1).
+    pub fn check_frames_refusal(plan: &Plan) -> Result<(), String> {
+        if plan.uses_frames_format() {
+            return Err(
+                "runner does not execute FRAMES_FORMAT_DIGEST (component_def_frames); use CoreEngine or --static-web"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     /// [`Self::required`] over every code unit `units` runs ([`crate::uses::Units`]).
     pub fn required_units(units: &(impl crate::uses::Units + ?Sized)) -> Self {
         requirements_units(units)

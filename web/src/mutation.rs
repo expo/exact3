@@ -433,6 +433,7 @@ pub(crate) fn script(
     plan.facts
         .expr_helpers
         .set(head_helpers.union(page.view_helpers));
+    census.emitted_component_defs.clear();
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let mut head = std::mem::take(&mut js);

@@ -819,9 +819,9 @@ impl Plan {
                 return Err(bad("component_defs", i, "props"));
             }
         }
-        // A body holds no use, and a definition's region sits at the root: following a
-        // use to its definition never leads to another use, so no cycle and depth one.
-        // The site depth check before this bounds each walk up.
+        // Determine whether this plan uses Slice-B framed component tables (which allow
+        // nested DAG `component_uses` up to depth 16 and `component_slots`).
+        let framed = self.uses_frames_format();
         let body = |region: RegionsId| self.is_component_region(region);
         for (i, d) in self.component_defs.iter().enumerate() {
             let region = self.region(self.arm(d.arm).region);
@@ -829,22 +829,116 @@ impl Plan {
                 return Err(bad("component_defs", i, "arm"));
             }
         }
+        // Map carrier region -> ComponentDefsId for O(1) DAG edge collection.
+        let mut carrier_to_def = alloc::collections::BTreeMap::new();
+        for (i, d) in self.component_defs.iter().enumerate() {
+            carrier_to_def.insert(self.arm(d.arm).region, ComponentDefsId(i as u32));
+        }
+        let mut def_edges: Vec<Vec<usize>> = vec![Vec::new(); self.component_defs.len()];
         for (i, u) in self.component_uses.iter().enumerate() {
             if u.args.len != self.component_def(u.def).props.len {
                 return Err(bad("component_uses", i, "args"));
             }
             let (mut node, mut arm) = (u.parent, u.arm);
+            let mut enclosing_def = None;
             loop {
                 if let Some(n) = node {
                     (node, arm) = (self.node(n).parent, self.node(n).arm);
                 } else if let Some(a) = arm {
                     let region = self.arm(a).region;
                     if body(region) {
-                        return Err(bad("component_uses", i, "arm"));
+                        if !framed {
+                            return Err(bad("component_uses", i, "arm"));
+                        }
+                        enclosing_def = carrier_to_def.get(&region).copied();
+                        break;
                     }
                     (node, arm) = (self.region(region).parent, self.region(region).arm);
                 } else {
                     break;
+                }
+            }
+            if let Some(parent_def) = enclosing_def {
+                def_edges[parent_def.0 as usize].push(u.def.0 as usize);
+            }
+        }
+        if framed {
+            // 3-color DFS checking acyclicity and max nesting depth <= 16 (`LLP 1243.002` D1).
+            let n = self.component_defs.len();
+            let mut color = vec![0u8; n];
+            let mut depth = vec![0usize; n];
+            fn visit_dag(
+                u: usize,
+                edges: &[Vec<usize>],
+                color: &mut [u8],
+                depth: &mut [usize],
+            ) -> Result<usize, usize> {
+                if color[u] == 1 {
+                    return Err(u);
+                }
+                if color[u] == 2 {
+                    return Ok(depth[u]);
+                }
+                color[u] = 1;
+                let mut best = 1usize;
+                for &v in &edges[u] {
+                    let d = visit_dag(v, edges, color, depth)? + 1;
+                    if d > 16 {
+                        return Err(u);
+                    }
+                    if d > best {
+                        best = d;
+                    }
+                }
+                color[u] = 2;
+                depth[u] = best;
+                Ok(best)
+            }
+            for i in 0..n {
+                if color[i] == 0 {
+                    if let Err(at) = visit_dag(i, &def_edges, &mut color, &mut depth) {
+                        return Err(bad("component_defs", at, "arm"));
+                    }
+                }
+            }
+            for (i, df) in self.component_def_frames.iter().enumerate() {
+                let def_arm = self.component_def(df.def).arm;
+                if df.slots.iter().any(|s| self.slot(s).owner != Some(def_arm)) {
+                    return Err(bad("component_def_frames", i, "slots"));
+                }
+            }
+            for (i, uf) in self.component_use_frames.iter().enumerate() {
+                let u = self.component_use(uf.use_id);
+                let expected = self
+                    .component_def_frames
+                    .iter()
+                    .find(|df| df.def == u.def)
+                    .map_or(0, |df| df.action_props.len);
+                if uf.action_args.len != expected {
+                    return Err(bad("component_use_frames", i, "action_args"));
+                }
+            }
+            for (i, sl) in self.component_slots.iter().enumerate() {
+                let def_arm = self.component_def(sl.def).arm;
+                let def_region = self.arm(def_arm).region;
+                let (mut node, mut arm) = (sl.parent, sl.arm);
+                let mut inside_def = false;
+                loop {
+                    if let Some(n) = node {
+                        (node, arm) = (self.node(n).parent, self.node(n).arm);
+                    } else if let Some(a) = arm {
+                        let region = self.arm(a).region;
+                        if region == def_region {
+                            inside_def = true;
+                            break;
+                        }
+                        (node, arm) = (self.region(region).parent, self.region(region).arm);
+                    } else {
+                        break;
+                    }
+                }
+                if !inside_def {
+                    return Err(bad("component_slots", i, "def"));
                 }
             }
         }

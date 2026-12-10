@@ -1,7 +1,7 @@
 //! A plan with the facts projection reads from all of it. Each expression
 //! lowered reads them, so each is computed once per plan, not once per read.
 
-use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot};
+use exact_core_engine::{project_static_snapshot_indexed, DevStyleSnapshot, PlanIndex};
 use exact_core_route::Routes;
 use exact_plan::{HandlersId, HandlersRow, TimersRow};
 use std::{
@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Deref,
     rc::Rc,
+    sync::Arc,
 };
 
 pub(crate) struct Plan<'p> {
@@ -89,7 +90,7 @@ impl RouterCache {
     }
 }
 
-type Children = (Vec<usize>, Vec<usize>);
+type Children = (Vec<usize>, Vec<usize>, Vec<usize>);
 type ChildrenIndex = BTreeMap<(Option<u32>, Option<u32>), Children>;
 
 #[derive(Default)]
@@ -110,6 +111,10 @@ pub(crate) struct Facts {
     pub(crate) authored_tab_keys: BTreeSet<u32>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
+    pub(crate) derive_facts: OnceCell<crate::expr::DeriveFacts>,
+    pub(crate) snapshot_index: OnceCell<Rc<PlanIndex>>,
+    #[cfg(test)]
+    pub(crate) inline_finite_conditions_seed: Cell<bool>,
     pub(crate) shapes: OnceCell<crate::shapes::Shapes>,
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
@@ -244,6 +249,8 @@ impl<'p> Plan<'p> {
         }
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn copy_program(&self) -> exact_plan::Plan {
         #[cfg(test)]
         {
@@ -266,7 +273,6 @@ impl<'p> Plan<'p> {
                     work.metadata.fetch_add(1, Relaxed);
                     work.table_checks.fetch_add(1, Relaxed);
                 }
-                let _ = self.copy_program();
                 Routes::new(self.plan).map(|r| Some(Rc::new(r)))
             })
             .clone()
@@ -307,7 +313,11 @@ impl<'p> Plan<'p> {
             work.launch_visits
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        project_static_snapshot_at(self.plan, url, routes, &[]).map_err(unsupported)
+        let index = self
+            .facts
+            .snapshot_index
+            .get_or_init(|| Rc::new(PlanIndex::new(Arc::new(self.plan.clone()))));
+        project_static_snapshot_indexed(index, url, routes, &[]).map_err(unsupported)
     }
 
     pub(crate) fn route_table(&self) -> &exact_route::Table {
@@ -459,13 +469,13 @@ impl<'p> Plan<'p> {
         self.view_nodes()
             .flat_map(move |(_, node)| node.handlers.iter().map(move |id| self.handler(id)))
     }
-    pub(crate) fn children(
+    pub(crate) fn children_all(
         &self,
         parent: Option<exact_plan::NodesId>,
         arm: Option<exact_plan::ArmsId>,
-    ) -> (&[usize], &[usize]) {
+    ) -> (&[usize], &[usize], &[usize]) {
         if arm.is_some_and(|id| !self.baked_arm(id)) {
-            return (&[], &[]);
+            return (&[], &[], &[]);
         }
         self.facts
             .children
@@ -479,18 +489,46 @@ impl<'p> Plan<'p> {
                         .push(i);
                 }
                 for (i, r) in self.regions.iter().enumerate() {
+                    if self.is_component_region(exact_plan::RegionsId(i as u32)) {
+                        continue;
+                    }
                     index
                         .entry((r.parent.map(|p| p.0), r.arm.map(|a| a.0)))
                         .or_default()
                         .1
                         .push(i);
                 }
+                for (i, u) in self.component_uses.iter().enumerate() {
+                    index
+                        .entry((u.parent.map(|p| p.0), u.arm.map(|a| a.0)))
+                        .or_default()
+                        .2
+                        .push(i);
+                }
                 index
             })
             .get(&(parent.map(|p| p.0), arm.map(|a| a.0)))
-            .map_or((&[][..], &[][..]), |(nodes, regions)| {
-                (nodes.as_slice(), regions.as_slice())
+            .map_or((&[][..], &[][..], &[][..]), |(nodes, regions, uses)| {
+                (nodes.as_slice(), regions.as_slice(), uses.as_slice())
             })
+    }
+    pub(crate) fn children(
+        &self,
+        parent: Option<exact_plan::NodesId>,
+        arm: Option<exact_plan::ArmsId>,
+    ) -> (&[usize], &[usize]) {
+        let (nodes, regions, _) = self.children_all(parent, arm);
+        (nodes, regions)
+    }
+    pub(crate) fn uses_at(
+        &self,
+        parent: Option<exact_plan::NodesId>,
+        arm: Option<exact_plan::ArmsId>,
+    ) -> impl Iterator<Item = (usize, &exact_plan::ComponentUsesRow)> {
+        self.children_all(parent, arm)
+            .2
+            .iter()
+            .map(|i| (*i, &self.component_uses[*i]))
     }
     pub(crate) fn nodes_at(
         &self,

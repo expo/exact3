@@ -99,6 +99,29 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
         let text = String::from_utf8_lossy(error);
         let (stream, error) = text.trim().split_once('\n').unwrap_or(("stdout", ""));
         (exact_cli::output_failed(stream, error), None)
+    } else if let Some(host) = input(entry, "signing-unavailable") {
+        let host = String::from_utf8_lossy(host).trim().to_string();
+        let diag = exact_cli::build_signing_unavailable(&host);
+        let (_, req) = exact_cli::parse::parse(
+            &exact_cli::grammar(),
+            &["build".to_string(), "ios".to_string()],
+            std::path::Path::new("."),
+        )
+        .unwrap();
+        let receipt = exact_op::Receipt {
+            tool: "exact".into(),
+            version: exact_cli::VERSION.into(),
+            argv: req.argv.clone(),
+            input: req.input(),
+            elapsed_ms: 0,
+        };
+        let env = exact_op::Envelope::new(
+            Some("build"),
+            exact_op::Outcome::refused(vec![diag.clone()]),
+            receipt,
+            false,
+        );
+        (diag, Some(env))
     } else {
         return vec![format!(
             "{name}: the input has none of `command`, `argv`, `panic`, `output-error`"

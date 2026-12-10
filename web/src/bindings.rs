@@ -359,7 +359,7 @@ pub(crate) fn value(
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
-    if !is_dynamic(plan, code) {
+    if !is_dynamic(plan, code) || scope.component_def.is_some() {
         return Ok(value);
     }
     let value = if census.development {
@@ -601,6 +601,15 @@ fn codes_where(
             all.extend(child);
             navigation |= nav;
         }
+    }
+    for (_, u) in plan.uses_at(parent, arm) {
+        for arg_id in u.args.iter() {
+            all.push(plan.arg(arg_id).expr);
+        }
+        let def = plan.component_def(u.def);
+        let (child, nav) = codes_where(plan, None, Some(def.arm), selected);
+        all.extend(child);
+        navigation |= nav;
     }
     (all, navigation)
 }
@@ -1463,32 +1472,5 @@ fn viewport_members(source: &str) -> Result<String, String> {
 mod membership_tests;
 
 #[cfg(test)]
-mod length_tests {
-    use super::*;
-
-    #[test]
-    fn a_windowed_row_reaches_live_length_selection() {
-        for virtualized in [false, true] {
-            let compiled = contract::compile(&format!(
-                r#"component Dimensions
-  state wide = false
-  action toggle
-    wide = not wide
-  view
-    column
-      button press=toggle
-        text "Toggle"
-      list virtualized={virtualized} height=64
-        for row in [0] key=row
-          box width=(wide ? "60px" : "30px") height=32
-"#
-            ))
-            .expect("the length is the row's only live style");
-            let plan = Plan::new(&compiled);
-            assert!(
-                reachable_length(&plan),
-                "virtualized={virtualized}: a mounted row's bound length must select live style"
-            );
-        }
-    }
-}
+#[path = "binding_length_tests.rs"]
+mod length_tests;

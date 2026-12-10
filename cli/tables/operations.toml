@@ -95,7 +95,9 @@ verbs = 50 # Add setup, build, push, symbolicate, and migrate for LLP 1209.002/0
 # +1800 buys `fmt` and `check` (LLP 1209.009 D3): pages, flags and list entries.
 # +3967 buys `setup`, `build`, `push`, `symbolicate`, and `migrate` (LLP 1209.002/004/008).
 # +638 buys multi-file `check --stdin/--stdin-as`, `fmt --canonical`, and `fix -` (LLP 1223.003 D2).
-help_bytes = 39933
+# +1355 buys `build` iOS plan/stamp flags, arguments, events, and refusals (LLP 1242 D3/D4/D6).
+# +450 buys `update` read-only signed release catalog flags and `--trust-root` (LLP 1242 D5).
+help_bytes = 41738
 
 [[flag]]
 name = "json"
@@ -1919,26 +1921,84 @@ APP DIRECTORY CACHE --airgapped-origin -- update. Verifies the pack before chang
 app.json. A check reads no pack."""
 handler = "crate::ops::update::run"
 hosts = []
-flags = [{ name = "check", help = "Report the qualified pin without changing app.json." }]
+flags = [
+    { name = "check", help = "Report the qualified pin without changing app.json." },
+    { name = "releases", help = "Verify and list qualified releases from the signed release catalog (read-only; requires --check)." },
+    { name = "all-pages", help = "Walk hash-chained catalog history pages back to sequence 1 (requires --releases)." },
+]
+args = [
+    { name = "trust-root", type = "path", required = false, help = "Root trust file or enrolled directory for read-only --releases verification." },
+]
 side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = []
 output = '''
 {
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["status", "previous", "toolchain", "commit", "sequence", "head_age_seconds", "head_future_seconds", "head_age_warning"],
-  "properties": {
-    "status": {"enum": ["available", "current", "updated"]},
-    "previous": {"type": "string"},
-    "toolchain": {"type": "string"},
-    "commit": {"type": "string"},
-    "sequence": {"type": "integer"},
-    "head_age_seconds": {"type": "integer"},
-    "head_future_seconds": {"type": "integer"},
-    "head_age_warning": {"type": "boolean"}
-  }
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "previous", "toolchain", "commit", "sequence", "head_age_seconds", "head_future_seconds", "head_age_warning"],
+      "properties": {
+        "status": {"enum": ["available", "current", "updated"]},
+        "previous": {"type": "string"},
+        "toolchain": {"type": "string"},
+        "commit": {"type": "string"},
+        "sequence": {"type": "integer"},
+        "head_age_seconds": {"type": "integer"},
+        "head_future_seconds": {"type": "integer"},
+        "head_age_warning": {"type": "boolean"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "channel", "target", "root_version", "head_sequence", "head_targets_sha256", "issued_at", "expires_at", "pages_fetched", "has_more_pages", "releases"],
+      "properties": {
+        "domain": {"type": "string"},
+        "channel": {"type": "string"},
+        "target": {"type": "string"},
+        "root_version": {"type": "integer"},
+        "head_sequence": {"type": "integer"},
+        "head_targets_sha256": {"type": "string"},
+        "issued_at": {"type": "integer"},
+        "expires_at": {"type": "integer"},
+        "pages_fetched": {"type": "integer"},
+        "has_more_pages": {"type": "boolean"},
+        "releases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sequence", "signed_at", "commit", "status", "record_sha256", "core_sha256", "core_bytes", "parts"],
+            "properties": {
+              "sequence": {"type": "integer"},
+              "signed_at": {"type": "integer"},
+              "commit": {"type": "string"},
+              "version": {"type": "string"},
+              "status": {"enum": ["active", "withdrawn"]},
+              "record_sha256": {"type": "string"},
+              "core_sha256": {"type": "string"},
+              "core_bytes": {"type": "integer"},
+              "parts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["sha256", "archive_bytes"],
+                  "properties": {
+                    "sha256": {"type": "string"},
+                    "archive_bytes": {"type": "integer"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }
 '''
 
@@ -2097,22 +2157,39 @@ output = '''
 
 [[operation]]
 verb = "build"
-summary = "Build a target app or game release artifact and sidecar symbols."
+summary = "Build a target app or stamp an iOS development host."
 description = """
-Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile
-(app-store, play, enterprise, app-drop, direct), generating PrivacyInfo.xcprivacy
-for iOS release builds and naming the digest-keyed sidecar symbol archive."""
+Validates the host-by-target matrix and LLP 1172.014 E7 distribution profile.
+On iOS, `--plan` classifies stampability and native blockers in-process with
+zero download; development-flavor stampable apps stamp onto `ios-dev-host` or
+`ios-sim-host` (`--unsigned` on Linux/macOS, `codesign` on macOS); `--release`
+builds route to per-app dead-stripped catalogue linking (LLP 1242 D3/D4)."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows"]
 host_optional = true
-flags = [{ name = "release", help = "Produce a release build with PrivacyInfo.xcprivacy and sidecar symbols." }]
+flags = [
+  { name = "release", help = "Produce a release build (per-app catalogue link, PrivacyInfo.xcprivacy, sidecar symbols)." },
+  { name = "plan", help = "Classify stampability, target host template, and native blockers without building or downloading hosts." },
+  { name = "unsigned", help = "Emit an unsigned .app bundle and entitlements.plist without running codesign." },
+  { name = "allow-unpinned-host-pack", help = "Allow a --host-pack whose commit differs from core.commit (ABI and digest checks still apply)." },
+]
 args = [
   { name = "profile", type = "string", required = false, help = "E7 distribution profile: app-store, play, enterprise, app-drop, or direct." },
+  { name = "sdk", type = "string", required = false, help = "iOS SDK family: device (default) or simulator." },
+  { name = "out", type = "string", required = false, help = "Output directory for stamped artifacts (default .exact/build/ios/<sdk>)." },
+  { name = "host-pack", type = "string", required = false, help = "Path to an unpacked prebuilt iOS host pack directory." },
+  { name = "bundle-id", type = "string", required = false, help = "Override CFBundleIdentifier without mutating app.json." },
+  { name = "version", type = "string", required = false, help = "Override CFBundleShortVersionString without mutating app.json." },
+  { name = "build-number", type = "string", required = false, help = "Override CFBundleVersion without mutating app.json." },
 ]
-side_effects = ["writes-files"]
-progress = "none"
+side_effects = ["writes-files", "network", "spawns"]
+progress = "events"
 cancellation = "per-file"
-refusals = []
+refusals = [
+  "build.release-requires-catalogue-link",
+  "build.signing-unavailable",
+  "build.stamp-refused",
+]
 output = '''
 {
   "type": "object",
@@ -2121,11 +2198,28 @@ output = '''
   "properties": {
     "target": { "type": "string" },
     "release": { "type": "boolean" },
+    "flavor": { "enum": ["development", "release"] },
+    "sdk": { "enum": ["device", "simulator", null] },
     "profile": { "type": "string" },
-    "build_mode": { "type": "string" },
+    "build_mode": { "type": ["string", "null"] },
     "permits_native_code_ota": { "type": "boolean" },
+    "distributable": { "type": ["boolean", "null"] },
+    "stampable": { "type": ["boolean", "null"] },
+    "plan_digest": { "type": ["string", "null"] },
+    "host": { "type": ["object", "null"] },
+    "native_reasons": { "type": "array" },
+    "grants": { "type": "array" },
+    "entitlements": { "type": ["string", "null"] },
     "privacy_manifest": { "type": ["string", "null"] },
-    "symbol_archive": { "type": ["string", "null"] }
+    "symbol_archive": { "type": ["string", "null"] },
+    "signed": { "type": ["boolean", "null"] },
+    "unpinned_host_pack": { "type": ["boolean", "null"] },
+    "bundle": { "type": ["string", "null"] },
+    "entitlements_path": { "type": ["string", "null"] },
+    "cohort_path": { "type": ["string", "null"] },
+    "product_path": { "type": ["string", "null"] },
+    "build_record_path": { "type": ["string", "null"] },
+    "steps": { "type": "array" }
   }
 }
 '''

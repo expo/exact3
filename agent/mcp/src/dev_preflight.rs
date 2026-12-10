@@ -8,7 +8,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 
 use contract::edits::{hole_info_json, CheckDiagnostic, CheckReport};
-use contract::{check_path_source_with_policy, WorkspacePolicy};
+use contract::{CompileSession, WorkspacePolicy};
 use serde_json::{json, Map, Value};
 
 use crate::{
@@ -38,6 +38,7 @@ pub const MAX_RESPONSE_BYTES: usize = 32_768;
 /// Offline read-only developer preflight MCP session scoped to one workspace root (`LLP 1238.001`).
 pub struct DevPreflightSession {
     policy: WorkspacePolicy,
+    compiler: CompileSession,
     budget: SessionBudget,
     usage: SessionBudgetUsage,
     initialized: bool,
@@ -56,12 +57,19 @@ impl DevPreflightSession {
     ) -> io::Result<Self> {
         let policy =
             WorkspacePolicy::new(workspace_root, MAX_SOURCE_BYTES, MAX_COMPILE_READ_BYTES)?;
+        let compiler = CompileSession::with_workspace_policy(policy.clone());
         Ok(Self {
             policy,
+            compiler,
             budget,
             usage: SessionBudgetUsage::default(),
             initialized: false,
         })
+    }
+
+    /// Layer 1 compiler cache statistics for this session (`LLP 1243.003` D3).
+    pub fn cache_stats(&self) -> contract::CacheStats {
+        self.compiler.cache_stats()
     }
 
     /// Canonicalized workspace root directory governed by this session.
@@ -278,7 +286,7 @@ impl DevPreflightSession {
         wrap_tool_result(payload, is_error)
     }
 
-    fn tool_check(&self, args: &Map<String, Value>) -> Result<(Value, bool), (i32, String)> {
+    fn tool_check(&mut self, args: &Map<String, Value>) -> Result<(Value, bool), (i32, String)> {
         reject_unknown_keys(args, &["path", "max_bytes"])?;
         let raw_path = match args.get("path") {
             Some(Value::String(s)) => s.as_str(),
@@ -300,11 +308,14 @@ impl DevPreflightSession {
                     ));
                 }
             };
-        let report = check_path_source_with_policy(&canonical, &source, &self.policy);
+        let report = self.compiler.check_path_source(&canonical, &source);
         Ok(self.format_report(&rel_file, &report, max_bytes))
     }
 
-    fn tool_check_source(&self, args: &Map<String, Value>) -> Result<(Value, bool), (i32, String)> {
+    fn tool_check_source(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<(Value, bool), (i32, String)> {
         reject_unknown_keys(args, &["path", "source", "max_bytes"])?;
         let Some(raw_path) = args.get("path").and_then(Value::as_str) else {
             return Err((-32602, "`path` must be a string".into()));
@@ -336,7 +347,7 @@ impl DevPreflightSession {
                 ));
             }
         };
-        let report = check_path_source_with_policy(&resolved, source, &self.policy);
+        let report = self.compiler.check_path_source(&resolved, source);
         Ok(self.format_report(&rel_file, &report, max_bytes))
     }
 

@@ -281,6 +281,76 @@ fn prepared(
 }
 
 impl Read {
+    /// Lightweight scan used by ordinary builds (outside `with_design_scan`) where the
+    /// design server's row-check map (`rows`/`left`) is never read. Collects the exact same
+    /// `literals`, `computed`, `computed_measure`, and `folded` sets as [`Read::of`].
+    pub(crate) fn of_lite(file: &File, root: &Component) -> Read {
+        let mut literals: Vec<(String, Span, bool)> = Vec::new();
+        let mut computed = false;
+        let mut computed_measure = false;
+        let mut attrs = |attrs: &[Attr]| {
+            for a in attrs {
+                let colour = colour_attr(&a.name);
+                computed |= colour && !literal(&a.value);
+                computed |= a.name == "atomFaces";
+                computed_measure |=
+                    measure_attr(&a.name) && !literal(&a.value) && !number(&a.value);
+                if colour {
+                    values(&a.value, &mut literals);
+                }
+                walk_strings(&a.value, false, &mut literals);
+            }
+        };
+        for s in &file.styles {
+            attrs(&s.attrs);
+        }
+        for node in Node::walk(&root.view) {
+            match node {
+                Node::Element { attrs: a, .. }
+                | Node::WithStyle { attrs: a, .. }
+                | Node::Section { attrs: a, .. } => attrs(a),
+                _ => {}
+            }
+        }
+        let mut folded = BTreeSet::new();
+        for a in file
+            .keyframes
+            .iter()
+            .flat_map(|k| &k.frames)
+            .flat_map(|f| &f.attrs)
+        {
+            if colour_attr(&a.name) {
+                if let Some(text) = crate::keyframes::constant(&a.value, &file.fns) {
+                    folded.extend(words(&text).map(str::to_string));
+                    literals.push((text, a.span, true));
+                }
+            }
+        }
+        let mut loose = |e: &Expr| walk_strings(e, false, &mut literals);
+        let bindings = root.derives.iter().chain(&root.states);
+        for e in file
+            .fns
+            .iter()
+            .map(|f| &f.body)
+            .chain(bindings.map(|b| &b.expr))
+        {
+            loose(e);
+        }
+        for a in &root.actions {
+            stmts(&a.body, &mut loose);
+        }
+        let mut seen = std::collections::HashSet::new();
+        literals.retain(|(text, _, strict)| seen.insert((text.clone(), *strict)));
+        Read {
+            literals,
+            computed,
+            computed_measure,
+            folded,
+            rows: Vec::new(),
+            left: super::rows::Left::default(),
+        }
+    }
+
     /// What `file`'s styles, `root`'s view and the `fn`s, states, derives and
     /// actions they read say about token uses.
     /// `declared`: the app's fonts, which a font row is judged with;
@@ -1013,6 +1083,69 @@ fn strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
             }
         }
         _ => {}
+    }
+}
+
+/// Direct recursive string-literal collector avoiding `Expr::walk()` heap-stack allocations.
+fn walk_strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
+    match e {
+        Expr::Str(text, span) => out.push((text.clone(), *span, strict)),
+        Expr::Template(parts, span) => {
+            for p in parts {
+                match p {
+                    TemplatePart::Text(text) => out.push((text.clone(), *span, strict)),
+                    TemplatePart::Expr(inner) => walk_strings(inner, strict, out),
+                }
+            }
+        }
+        Expr::Number(..) | Expr::Bool(..) | Expr::None(_) | Expr::Hole(_) | Expr::Ident(..) => {}
+        Expr::List(items, _) | Expr::Call(_, items, _) | Expr::EnumVariant { args: items, .. } => {
+            for item in items {
+                walk_strings(item, strict, out);
+            }
+        }
+        Expr::Some(a, _)
+        | Expr::Member(a, _, _)
+        | Expr::NamedArg(_, a, _)
+        | Expr::Unary(_, a, _)
+        | Expr::Typed(a, _, _)
+        | Expr::OutcomeIs { subject: a, .. }
+        | Expr::ParseId { expr: a, .. }
+        | Expr::Arrow { body: a, .. } => walk_strings(a, strict, out),
+        Expr::Binary(_, a, b, _)
+        | Expr::Let {
+            value: a, body: b, ..
+        } => {
+            walk_strings(a, strict, out);
+            walk_strings(b, strict, out);
+        }
+        Expr::Ternary(a, b, c, _)
+        | Expr::Match {
+            subject: a,
+            some: b,
+            none: c,
+            ..
+        } => {
+            walk_strings(a, strict, out);
+            walk_strings(b, strict, out);
+            walk_strings(c, strict, out);
+        }
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            ..
+        } => {
+            walk_strings(subject, strict, out);
+            if let Some(o) = outcome {
+                if let Some(g) = &o.gate {
+                    walk_strings(g, strict, out);
+                }
+            }
+            for arm in arms {
+                walk_strings(&arm.body, strict, out);
+            }
+        }
     }
 }
 

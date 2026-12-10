@@ -564,11 +564,68 @@ class RuntimeInputs(unittest.TestCase):
             valid = subprocess.run(args, capture_output=True, text=True)
             self.assertEqual(valid.returncode, 0, valid.stderr)
             self.assertEqual(valid.stdout, "ready")
-            wire = target / "plan/tables/format.json"
-            wire.unlink()
-            seed = subprocess.run(args, capture_output=True, text=True)
+            self.assertTrue((target / "session/web/helper.mjs").is_file())
+            self.assertTrue((target / "tools/browser/app.schema.json").is_file())
+            self.assertTrue((target / "plan/tables/format.json").is_file())
+            helper = (target / "session/web/helper.mjs").as_uri()
+            (target / "tools/browser/launch.mjs").unlink()
+            seed = subprocess.run(
+                ["bun", "-e", "await import(" + json.dumps(helper) + ")"],
+                capture_output=True,
+                text=True,
+            )
             self.assertNotEqual(seed.returncode, 0)
-            self.assertIn("format.json", seed.stderr)
+            self.assertIn("launch.mjs", seed.stderr)
+
+class ExternalParts(unittest.TestCase):
+    def test_external_parts_copies_blob_embeds_manifest_and_refuses_tampering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ext = root / "external"
+            origin = root / "origin"
+            core = root / "core"
+            for d in (ext, origin, core):
+                d.mkdir(parents=True)
+            blob = b"fake-tar-gz-bytes"
+            digest = hashlib.sha256(blob).hexdigest()
+            (ext / f"{digest}.tar.gz").write_bytes(blob)
+            manifest = {"schema_version": 1, "target": "aarch64-apple-ios", "hosts": [{"id": "dev-device"}]}
+            (ext / "ios-dev-host.json").write_text(json.dumps({
+                "name": "ios-dev-host",
+                "hash": digest,
+                "archive_bytes": len(blob),
+                "manifest": manifest,
+            }))
+            parts, pins = pack.load_external_parts(ext, origin, core)
+            self.assertEqual(parts["ios-dev-host"], {"hash": digest, "archive_bytes": len(blob)})
+            self.assertEqual(pins["ios-dev-host"], {"sha256": digest, "archive_bytes": len(blob)})
+            self.assertTrue((origin / f"{digest}.tar.gz").is_file())
+            embedded = json.loads((core / "share/host-manifests/ios-dev-host.json").read_text())
+            self.assertEqual(embedded, manifest)
+
+            # Seeded tamper: mutating the archive bytes fails closed.
+            (ext / f"{digest}.tar.gz").write_bytes(b"tampered")
+            with self.assertRaisesRegex(SystemExit, "toolchain.external-part-invalid: .*mismatch"):
+                pack.load_external_parts(ext, origin, core)
+
+            # Seeded unknown part name fails closed.
+            (ext / f"{digest}.tar.gz").write_bytes(blob)
+            (ext / "ios-dev-host.json").write_text(json.dumps({
+                "name": "rogue-part",
+                "hash": digest,
+                "archive_bytes": len(blob),
+            }))
+            with self.assertRaisesRegex(SystemExit, "toolchain.external-part-invalid: .*rogue-part"):
+                pack.load_external_parts(ext, origin, core)
+
+    def test_parse_cli_version_label_validates_semver(self):
+        hourly, selected, ext, ver = pack.parse_cli(["/tmp/origin", "--version", "1.2.3-rc.1"])
+        self.assertFalse(hourly)
+        self.assertEqual(selected, "/tmp/origin")
+        self.assertIsNone(ext)
+        self.assertEqual(ver, "1.2.3-rc.1")
+        with self.assertRaisesRegex(SystemExit, "toolchain.version-invalid"):
+            pack.parse_cli(["/tmp/origin", "--version", "not-semver"])
 
 if __name__ == "__main__":
     unittest.main()

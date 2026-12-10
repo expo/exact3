@@ -71,6 +71,7 @@ pub fn build_recorded_embed(
         recording,
         ColdEntries::Full,
         drawing::Transport::Worker,
+        crate::Measure::ExactBrotli,
         &mut census,
     )
 }

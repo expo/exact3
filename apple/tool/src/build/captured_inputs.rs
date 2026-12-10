@@ -810,8 +810,7 @@ pub(super) fn emit_installers(
             let install = format!("{prefix}{name}(session)");
             if resident && name == "install_field_submit" {
                 format!(
-                    "(Bundle.main.object(forInfoDictionaryKey: \"{}\") as? Bool != true || {install})",
-                    super::FIELD_SUBMIT_KEY,
+                    "((((try? loadBundledPlan()).map {{ $0.withUnsafeBytes {{ exact_session_plan_flags($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }} }} ?? 0) & 32) == 0 || {install})",
                 )
             } else {
                 install

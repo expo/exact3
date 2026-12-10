@@ -1,7 +1,9 @@
+use super::index::{ChildItem, PlanIndex};
 use super::*;
 
 pub(super) struct Builder<'a> {
     pub(super) plan: &'a Plan,
+    pub(super) index: &'a PlanIndex,
     pub(super) eval: &'a EvalState,
     pub(super) ops: Vec<Op>,
     pub(super) next_id: ViewId,
@@ -16,9 +18,10 @@ pub(super) struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    pub(super) fn new(plan: &'a Plan, eval: &'a EvalState) -> Self {
+    pub(super) fn new(plan: &'a Plan, index: &'a PlanIndex, eval: &'a EvalState) -> Self {
         Self {
             plan,
+            index,
             eval,
             ops: Vec::new(),
             next_id: 1,
@@ -56,44 +59,20 @@ impl<'a> Builder<'a> {
         tuple: u32,
         use_id: Option<ComponentUsesId>,
     ) -> Vec<ViewId> {
-        enum Item {
-            Node(NodesId),
-            Region(RegionsId),
-            Use(ComponentUsesId),
-        }
-        let mut items: Vec<(u32, Item)> = Vec::new();
-        for (i, n) in self.plan.nodes.iter().enumerate() {
-            if n.parent == parent && (parent.is_some() || n.arm == arm) {
-                items.push((n.order, Item::Node(NodesId(i as u32))));
-            }
-        }
-        for (i, r) in self.plan.regions.iter().enumerate() {
-            if r.parent == parent
-                && (parent.is_some() || r.arm == arm)
-                && !self.plan.is_component_region(RegionsId(i as u32))
-            {
-                items.push((r.order, Item::Region(RegionsId(i as u32))));
-            }
-        }
-        for (i, u) in self.plan.component_uses.iter().enumerate() {
-            if u.parent == parent && (parent.is_some() || u.arm == arm) {
-                items.push((u.order, Item::Use(ComponentUsesId(i as u32))));
-            }
-        }
-        items.sort_by_key(|(order, _)| *order);
-
-        let mut out = Vec::new();
-        for (_, item) in items {
+        let items = self.index.children(parent, arm);
+        let mut out = Vec::with_capacity(items.len());
+        for &item in items {
             match item {
-                Item::Node(node_id) => {
+                ChildItem::Node(node_id) => {
                     out.push(self.emit_node(node_id, frames, tuple, use_id));
                 }
-                Item::Region(region_id) => {
+                ChildItem::Region(region_id) => {
                     self.emit_region(region_id, frames, tuple, use_id, &mut out);
                 }
-                Item::Use(cid) => {
+                ChildItem::Use(cid) => {
                     let u = self.plan.component_use(cid);
                     let def = self.plan.component_def(u.def);
+                    let carrier_region = self.plan.arm(def.arm).region.0;
                     let mut args = HashMap::new();
                     let mut values = HashMap::new();
                     for (arg_idx, arg_id) in u.args.iter().enumerate() {
@@ -106,20 +85,23 @@ impl<'a> Builder<'a> {
                         }
                     }
                     let mut local_slots = HashMap::new();
-                    frames.push(DevFrame::ComponentUse {
-                        args: args.clone(),
-                        values: values.clone(),
-                        slots: HashMap::new(),
-                    });
-                    for (si, s) in self.plan.slots.iter().enumerate() {
-                        if s.owner == Some(def.arm) && s.init.len > 0 {
+                    if let Some(owned_slots) = self.index.slots_by_owner.get(&def.arm) {
+                        frames.push(DevFrame::ComponentUse {
+                            carrier_region,
+                            args: args.clone(),
+                            values: values.clone(),
+                            slots: HashMap::new(),
+                        });
+                        for &sid in owned_slots {
+                            let s = self.plan.slot(sid);
                             if let Ok(v) = self.eval.eval_in(self.plan, s.init, frames) {
-                                local_slots.insert(si as u32, v);
+                                local_slots.insert(sid.0, v);
                             }
                         }
+                        frames.pop();
                     }
-                    frames.pop();
                     frames.push(DevFrame::ComponentUse {
+                        carrier_region,
                         args,
                         values,
                         slots: local_slots,
@@ -378,16 +360,12 @@ impl<'a> Builder<'a> {
         tuple: u32,
         use_id: Option<ComponentUsesId>,
     ) -> Vec<ViewId> {
-        let mut each_region = None;
-        for (i, r) in self.plan.regions.iter().enumerate() {
-            if r.parent == Some(node_id)
-                && r.kind == RegionKind::Each
-                && !self.plan.is_component_region(RegionsId(i as u32))
-            {
-                each_region = Some(RegionsId(i as u32));
-                break;
-            }
-        }
+        let each_region = self
+            .index
+            .each_by_parent
+            .get(node_id.0 as usize)
+            .copied()
+            .flatten();
         let Some(region_id) = each_region else {
             return self.collect_children(Some(node_id), arm, frames, tuple, use_id);
         };
