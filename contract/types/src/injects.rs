@@ -1,6 +1,6 @@
 //! Provider checks along component paths, bounded by emitted site depth.
 
-use super::{Ref, Scope, Ty, TypeError, Types, err, infer};
+use super::{err, infer, Ref, Scope, Ty, TypeError, Types};
 use crate::checks::can_unify;
 use contract_syntax::{Binding, File, Node};
 use std::collections::HashMap;

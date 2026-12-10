@@ -470,7 +470,8 @@ component App {
 "#;
     let compiled = contract::compile(source).expect("compile");
     let codec_js = {
-        // Verify via a real build that emits the client route codec JS on a live app.
+        // Verify via a real build (both default split and unsplit ColdEntries::Full) that emits
+        // the client route codec JS on a live app.
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path().join("app");
         let out = tmp.path().join("out");
@@ -481,7 +482,7 @@ component App {
         );
         write(&app, "app.contract", source);
         let env = build(&Build {
-            app,
+            app: app.clone(),
             out: out.clone(),
             development: false,
             fragment: None,
@@ -491,7 +492,28 @@ component App {
         assert!(out.join("articles/intro/index.html").exists());
         assert!(out.join("articles/guide/index.html").exists());
         assert!(!out.join("empty").exists());
-        let html = fs::read_to_string(out.join("index.html")).unwrap();
+        // Extract the self-contained inline codec script via ColdEntries::Full so Bun evaluates
+        // the exact emitted `routeRows`/`routeURL` block directly, while also asserting the
+        // default split build carries the same closed-pages guard.
+        if let Some(cont) = env.result["regions"]["continuation"].as_str() {
+            let cont_js = fs::read_to_string(out.join(cont.trim_start_matches('/'))).unwrap();
+            assert!(
+                cont_js.contains("r.pages.includes(segments[i])"),
+                "split runtime must enforce closed static pages"
+            );
+        }
+        let full_out = tmp.path().join("full");
+        let full_env = exact_static_web::build_with_cold_entries(
+            &Build {
+                app,
+                out: full_out.clone(),
+                development: false,
+                fragment: None,
+            },
+            exact_static_web::ColdEntries::Full,
+        );
+        assert_eq!(full_env.exit_code, 0, "{:?}", full_env.findings);
+        let html = fs::read_to_string(full_out.join("index.html")).unwrap();
         let start = html.rfind("<script>").expect("live route script") + "<script>".len();
         let end = html[start..].find("</script>").unwrap() + start;
         html[start..end].to_string()
