@@ -377,7 +377,15 @@ impl Placement {
                 let axes = item.definite;
                 match self.group {
                     0 => {
-                        self.phase = Phase::Mark(Candidate::new(axes.map(Option::unwrap)));
+                        let placed = axes.map(Option::unwrap);
+                        if self.queue[1].is_empty() && self.queue[2].is_empty() {
+                            // No auto-placed items will ever probe occupancy, so skip
+                            // cell-by-cell occupancy bitset marking for O(1) definite placement.
+                            self.items[index].start = placed;
+                            self.phase = Phase::Placed;
+                        } else {
+                            self.phase = Phase::Mark(Candidate::new(placed));
+                        }
                         return Ok(false);
                     }
                     1 => {

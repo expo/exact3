@@ -331,6 +331,25 @@ fn lower_grid_placement(
     }
 }
 
+fn lower_grid_placement_capped(
+    start: &GridPlacement<String>,
+    end: &GridPlacement<String>,
+    parent_names: Option<&[Vec<String>]>,
+    parent_limit: Option<u16>,
+) -> el::GridLine {
+    let lowered = lower_grid_placement(end, parent_names, true);
+    if let (Some(limit), GridPlacement::Line(s), el::GridLine::Span(span)) =
+        (parent_limit.filter(|&l| l > 10_000), start, lowered)
+    {
+        let start_line = i32::from(s.as_i16());
+        if start_line > 0 {
+            let max_span = (i32::from(limit) - (start_line - 1)).max(1) as u32;
+            return el::GridLine::Span(span.min(max_span));
+        }
+    }
+    lowered
+}
+
 pub(super) fn lower_box_style(
     style: &Style,
     parent_style: Option<&Style>,
@@ -594,11 +613,21 @@ pub(super) fn lower_box_style(
             placement: [
                 [
                     lower_grid_placement(&style.rare.grid_column.start, parent_col_names, false),
-                    lower_grid_placement(&style.rare.grid_column.end, parent_col_names, true),
+                    lower_grid_placement_capped(
+                        &style.rare.grid_column.start,
+                        &style.rare.grid_column.end,
+                        parent_col_names,
+                        parent_style.map(|p| p.rare.grid_line_limit),
+                    ),
                 ],
                 [
                     lower_grid_placement(&style.rare.grid_row.start, parent_row_names, false),
-                    lower_grid_placement(&style.rare.grid_row.end, parent_row_names, true),
+                    lower_grid_placement_capped(
+                        &style.rare.grid_row.start,
+                        &style.rare.grid_row.end,
+                        parent_row_names,
+                        parent_style.map(|p| p.rare.grid_line_limit),
+                    ),
                 ],
             ],
             justify_self: lower_grid_alignment(style.justify_self),

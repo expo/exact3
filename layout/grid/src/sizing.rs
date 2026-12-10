@@ -386,7 +386,11 @@ impl AxisSizing {
         }
         let key = (false, span.len());
         if let Some((_, g)) = self.span_groups.iter_mut().find(|(k, _)| *k == key) {
-            g.push((span, contribution));
+            if let Some((_, existing)) = g.iter_mut().rev().take(4).find(|(r, _)| *r == span) {
+                merge_single(existing, contribution);
+            } else {
+                g.push((span, contribution));
+            }
         } else {
             self.span_groups.push((key, vec![(span, contribution)]));
         }
