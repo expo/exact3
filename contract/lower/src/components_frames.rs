@@ -298,11 +298,18 @@ pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a 
         collect_stmt_idents(&a.body, names);
     }
     // Handler attributes on elements (e.g. `press=open(card.handle)`) and `Node::Use` args.
+    // Use `attribute_values` so style-name references like `class=unused` are never misread
+    // as value-prop reads (`a_class_name_is_not_a_read_of_the_same_named_prop`).
     for n in Node::walk(&c.view) {
         match n {
             Node::Element { attrs, .. } => {
                 for a in attrs {
-                    collect_expr_idents(&a.value, names);
+                    for value in contract_syntax::inline::attribute_values(a) {
+                        collect_expr_idents(value, names);
+                    }
+                    if contract_analyze::is_handler(&a.name, &a.value) {
+                        collect_expr_idents(&a.value, names);
+                    }
                 }
             }
             Node::Use { args, .. } => {
@@ -312,7 +319,9 @@ pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a 
             }
             Node::WithStyle { attrs, .. } => {
                 for a in attrs {
-                    collect_expr_idents(&a.value, names);
+                    for value in contract_syntax::inline::attribute_values(a) {
+                        collect_expr_idents(value, names);
+                    }
                 }
             }
             _ => {}

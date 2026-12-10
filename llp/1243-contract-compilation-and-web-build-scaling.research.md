@@ -282,9 +282,9 @@ Per `rules/RULES.md` (§Scope) and `rules/DEFERRED.md` (`LLP 1207` D8), every wo
 
 ## 6. Post-Implementation Measured Results (`1243.000`–`1243.003`)
 
-Measured with `--release` binaries (`target/release/contract`, `target/release/exact`) after landing `LLP 1243.000` (cold compiler scaling + `compile_cost` recovery), `LLP 1243.001` (web publication scaling + `data_split` + lazy finite derives), `LLP 1243.002` (Slices A1/A2 native Core + Web compiled-once components + Slice B wire foundation), and `LLP 1243.003` (`CompileSession` + Layer 1 content-addressed cache wired into `exact dev` & `exact dev-preflight`):
+Measured with `--release` binaries (`target/release/contract`, `target/release/exact`) and verified test suites across Wave 1 (`LLP 1243.000`–`1243.003` core foundation) and Wave 2 (Slice B framed component lowering + native `#![no_std]` Core execution + Web ES factories, W5 deletion of `engine/core-engine/src/uses.rs` [`-997` lines], and full `P12` retirement of all 13 legacy non-test compiler `thread_local!` statics):
 
-| Workload / Metric | Baseline (`origin/main` `42554ffa3c`) | After `LLP 1243.000`–`1243.003` | Speedup / Delta |
+| Workload / Metric | Baseline (`origin/main` `42554ffa3c`) | After `LLP 1243.000`–`1243.003` (Waves 1 + 2) | Speedup / Delta |
 |---|---|---|---|
 | `apps/hello` `.plan` / `index.html` / Brotli / Core symbols | `442 B` / `286 B` (`572 B` raw) / `118 B` / `0` | **`442 B` / `286 B` (`572 B` raw) / `118 B` / `0`** | Bit-identical (`P9`) |
 | `compile_cost`: `article.contract` (ceiling `52.7M`) | `65,632,785` (**+24.6% FAIL**) | **`40,879,437`** (**PASS**) | **-37.7%** instructions |
@@ -292,7 +292,8 @@ Measured with `--release` binaries (`target/release/contract`, `target/release/e
 | `compile_cost`: `caltrain/app.contract` (ceiling `823.8M`) | `690,645,419` (PASS) | **`479,146,083`** (**PASS**) | **-30.6%** instructions |
 | `compile_cost`: `duo-lab/app.contract` (ceiling `1,117.5M`) | `1,089,296,889` (PASS) | **`792,218,348`** (**PASS**) | **-27.3%** instructions |
 | Curve B2 (`2,560` static composed uses): `contract build` / `check` | `9,945.2 ms` / `9,284.5 ms` (`3.90×`/doubling) | **`237.3 ms` / `192.9 ms`** (**linear `1.73×`**, `7.65×` for 8× in `growth`) | **`41.9×` / `48.1×` faster** |
-| `apps/shop` `.plan` & compiled-once components | `72,548 B`, `0 / 7` defs (`0` uses) | **`71,133 B`, `4` defs (`BackIcon`, `Icon`, `Price$a11y`, `Skeleton`), `18` uses** (Core + Runner + Web) | **`-1,415 B`**, native Core + Web `_cN` |
+| Curve D (`depth=12` binary-branch `slot` wrappers, $2^{12} = 4,096$ virtual leaves) | `1,229,365 B` `.plan` ($O(2^D)$ blowup) | **`4,773 B` `.plan`** (`12` defs, `24` uses, `24` slots) / **`13,456 B` web JS** (`12/12` factories) | **`257.6×` smaller `.plan`**, linear in depth |
+| `apps/shop` `.plan` & compiled-once components | `72,548 B`, `0 / 7` defs (`0` uses) | **`Defs`: `71,133 B`, `4` defs (`18` uses); `Frames` (Web/Core): `5` defs (`BackIcon`, `ErrorState`, `Icon`, `Price$a11y`, `Spinner`, `24` uses, `5` framed action-prop uses)** | Native Core + Web `_cN`; `uses.rs` deleted (`-997` lines) |
 | `apps/shop` `--static-web build` (release, `ExactBrotli`) | `1,353–2,019 ms`, `5,207,334 B` raw (`1,039 KB` `index.html`) | **`833–862 ms`, `538,917 B` total raw (`22.4 KB` `index.html`, `177.6 KB` cold `/`, `38.1 KB` cold Brotli, 6 modules)** | **`1.6–2.3×` faster, `9.7×` smaller raw** |
 | `apps/shop` `--static-web build --dev` (`RawOnly`, `exact dev`) | `3,193 ms`, `7,237,727 B` | **`286.5 ms`** | **`11.1×` faster** |
 | Curve E1 (1,024 static `pages=` docs) release web build | `3,407 ms` (`1,730 ms` prepare) | **`1,202 ms`** (`750 ms` prepare) | **`2.8×` faster** |
@@ -300,5 +301,4 @@ Measured with `--release` binaries (`target/release/contract`, `target/release/e
 | Curve B1 (32 routes, shop-density live) release / `--dev` | `31,060 ms`, `23,339,608 B` | **`663.2 ms` release (`374.4 ms` dev), `4,242,328 B`** | **`46.8×` faster, `5.5×` smaller** |
 | Web component factory scaling (50 vs. 400 uses, `W10`) | Inlined (`> 400 B/use`) | **`42.71 B/use`** (`<= 96 B/use`), `8%` body-span (`<= 225%`), `0` closures $\ge 4$ KiB | Passes `W10` ratchets |
 | 128-screen 1-file warm edit (`CompileSession`, `1243.003`) | Re-parses all 129 files | **`file_misses == 1`, `file_hits == 128`**, byte-identical `.plan` | Exact Layer 1 reuse |
-
-Staged follow-up work explicitly recorded in `1243.002` and `1243.003`: full Slice B stateful/slot lowering (`ProductCard`, `MiniCard`, `ErrorState`, Curve B2/D `.plan` shrinkage, and retiring `engine/core-engine/src/uses.rs`) and retiring the 13 pre-existing legacy `thread_local!` statics across `contract/lower` and `contract/cli` with their ~50 cross-crate overlay call sites.
+| Non-test `thread_local!` statics across `contract/*/src` (`P12`) | `13` (`9` in `contract/lower`, `4` in `contract/cli`) | **`0`** (enforced by `zero_non_test_compiler_thread_locals`) | **`P12` closed** |
