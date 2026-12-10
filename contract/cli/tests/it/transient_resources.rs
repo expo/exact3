@@ -237,36 +237,50 @@ component App
     let err = contract::compile(mutating_post).unwrap_err();
     assert_eq!(err.id, "lower-resource-keep-method", "{err:?}");
 
-    let graphql_mutation = "shape Item
+    let graphql_mutation = "shape Item {
   id: string
+}
 
-source mutGql() as shape Item
-  method \"POST\"
+api g {
   url \"https://api.example/graphql\"
-  body \"graphql\"
-  document \"mutation M { createItem { id } }\"
+  method \"POST\"
+  body json
+  source mutGql(query: string) -> Item {
+    pointer \"/data\"
+  }
+}
 
-component App
-  resource item = mutGql() as shape Item else empty() keep
-  view
-    text item.id
+component App {
+  resource item = g.mutGql(\"mutation M { createItem { id } }\") else empty() keep
+  view {
+    text(item.id)
+  }
+}
 ";
     let err = contract::compile(graphql_mutation).unwrap_err();
     assert_eq!(err.id, "lower-resource-keep-method", "{err:?}");
 
-    let graphql_query = "shape Item
+    let graphql_query = "shape Item {
   id: string
+}
 
-source readGql() as shape Item
-  method \"POST\"
+api g {
   url \"https://api.example/graphql\"
-  body \"graphql\"
-  document \"query Q { item { id } }\"
+  method \"POST\"
+  body json
+  source readGql(query: string) -> Item {
+    pointer \"/data\"
+  }
+}
 
-component App
-  resource item = readGql() as shape Item else empty() keep
-  view
-    text item.id
+fn q(): string = \"query Q { item { id } }\"
+
+component App {
+  resource item = g.readGql(q()) else empty() keep
+  view {
+    text(item.id)
+  }
+}
 ";
     let plan = contract::compile(graphql_query).unwrap();
     assert!(plan.resources.iter().any(|r| r.keep));

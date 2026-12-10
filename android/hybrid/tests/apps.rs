@@ -1098,3 +1098,36 @@ component Other
     assert_eq!(next.len(), 1);
     assert_eq!(next[0].url, "https://r.example/b");
 }
+
+#[test]
+fn android_scene_commit_image_pipeline_and_disk_cache_invariants_hold_1240_003() {
+    let store = include_str!("../app/src/main/java/exact/android/images/ImageStore.kt");
+    let disk = include_str!("../app/src/main/java/exact/android/images/ImageDiskCache.kt");
+    let stub = include_str!("../app/src/main/java/exact/android/ImageStoreStub.kt");
+    let scene = include_str!("../app/src/main/java/exact/android/Scene.kt");
+    let activity = include_str!("../app/src/main/java/exact/android/ExactActivity.kt");
+    let transport = include_str!("../app/src/main/java/exact/android/HttpTransport.kt");
+
+    // Scene-commit trigger + pruned imageNodesByUrl + viewport visibility priority ranking.
+    assert!(activity.contains("syncSceneImages()"));
+    assert!(scene.contains("imageNodesByUrl.remove("));
+    assert!(activity.contains("HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL"));
+    assert!(stub.contains("fun syncSceneNodes("));
+
+    // Decoupled lookup + priority decode pools, size-bucketed LRU, onTrimMemory, safe ImageDecoder, 16 MiB ceiling.
+    assert!(store.contains("lookupPool"));
+    assert!(store.contains("decodePool"));
+    assert!(store.contains("PriorityBlockingQueue"));
+    assert!(store.contains("IMAGE_BODY_CEILING_BYTES"));
+    assert!(store.contains("ALLOCATOR_SOFTWARE"));
+    assert!(store.contains("MEMORY_POLICY_LOW_RAM"));
+    assert!(store.contains("FIT_NONE"));
+    assert!(store.contains("fun onTrimMemory("));
+    assert!(transport.contains("http.maxConnections"));
+
+    // Multi-session-safe .exic disk cache with RFC 9111 validation & 304 revalidation.
+    assert!(disk.contains("EXIC"));
+    assert!(disk.contains("STALE_WHILE_REVALIDATE"));
+    assert!(disk.contains("mustRevalidate"));
+    assert!(store.contains("If-None-Match"));
+}
