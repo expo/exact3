@@ -252,7 +252,7 @@ fn endpoint_ok(url: &str) -> bool {
     url_text_ok(url)
         && !authority.is_empty()
         && !authority.contains(['@', '*', '"', '\''])
-        && exact_runner::runner::request_origin(url).is_ok_and(|origin| {
+        && exact_grants::origin_of(url).is_ok_and(|origin| {
             origin.scheme == "https"
                 || (origin.scheme == "http"
                     && (matches!(host, "127.0.0.1" | "[::1]")

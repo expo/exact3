@@ -147,17 +147,18 @@ pub fn strings_tables(app_root: &Path) -> Result<Option<std::sync::Arc<Strings>>
             .join("\n")
     })
 }
+mod bake;
+pub use bake::BakeRunError;
 use contract_syntax::{File, Span};
-use exact_kernel::{Dimension, Kernel, NodeType, Offer, PropValue};
+use exact_kernel::{Dimension, NodeType, Offer, PropValue};
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{Plan, ResourcesId};
-use exact_runner::{Runner, RunnerError};
 use std::path::{Path, PathBuf};
-/// A refusal from `bake`: the runner's, or the layout lint's (LLP 1017 P1d).
+/// A refusal from `bake`: the build-time evaluator's, or the layout lint's (LLP 1017 P1d).
 #[derive(Debug)]
 pub enum BakeError {
-    /// The runner refused to boot or to settle.
-    Runner(RunnerError),
+    /// Build-time boot or settlement refused the plan.
+    Runner(BakeRunError),
     /// The first frame, laid out at [`LINT_VIEWPORT`], shows a layout that
     /// cannot be what the author meant.
     Lint {
@@ -177,7 +178,7 @@ impl std::fmt::Display for BakeError {
             // A source that reads storage at build receives the prelude's refusal on
             // native and web builds alike, so a native bake does not panic after a web
             // build passes.
-            BakeError::Runner(RunnerError::Data {
+            BakeError::Runner(BakeRunError::Data {
                 resource,
                 error: exact_data_seam::DataError::Unavailable(m),
             }) if m == "storage is unavailable during bake" => write!(
@@ -192,8 +193,8 @@ impl std::fmt::Display for BakeError {
     }
 }
 impl std::error::Error for BakeError {}
-impl From<RunnerError> for BakeError {
-    fn from(e: RunnerError) -> Self {
+impl From<BakeRunError> for BakeError {
+    fn from(e: BakeRunError) -> Self {
         BakeError::Runner(e)
     }
 }
@@ -1105,7 +1106,7 @@ pub fn bake_with_warnings<D: DataSource>(
     let sources = runner.resource_sources();
     plan.clear_account_initials(sources);
     let mut b = PlanBuilder::from_plan(plan);
-    let pending: Vec<String> = runner.pending().into_iter().map(|(n, _)| n).collect();
+    let pending: Vec<String> = runner.pending();
     let dated = runner.resources_reading_clock();
     // A resource over a list compiles nothing: its elements are the
     // launch's to ask (LLP 1017.000 P4c), and they follow the plan's rows.
@@ -1122,7 +1123,7 @@ pub fn bake_with_warnings<D: DataSource>(
         // construction, so what is compiled for it is the empty-store answer
         // — the fresh install's first frame, never a developer's session —
         // and the row says so (`reader`, LLP 1027 D4),
-        // so the runner treats that value as a placeholder: a kept answer
+        // so the host treats that value as a placeholder: a kept answer
         // from the device beats it, and a data source not ready at boot is
         // asked again at `data_ready`.
         if runner.resource_reads_store(&name) {
@@ -1155,7 +1156,7 @@ pub fn bake_with_warnings<D: DataSource>(
     }
     b.finish()
         .map(|plan| (plan, runner.bake_warnings().to_vec()))
-        .map_err(|e| BakeError::Runner(RunnerError::Plan(e)))
+        .map_err(|e| BakeError::Runner(BakeRunError::Plan(e)))
 }
 
 /// The bake's refusals for a build that does not bake — the web's JS target (LLP 1071), whose
@@ -1184,7 +1185,7 @@ pub fn check(plan: &Plan) -> Result<(), BakeError> {
     // Only the unanswered source is excused: a trap, a shape, a derive's type or anything
     // else the boot refuses fails here as a bake fails.
     match first_frame(plan, Unanswered, false) {
-        Err(BakeError::Runner(RunnerError::Data {
+        Err(BakeError::Runner(BakeRunError::Data {
             error: exact_data_seam::DataError::Unavailable(_),
             ..
         }))
@@ -1194,14 +1195,14 @@ pub fn check(plan: &Plan) -> Result<(), BakeError> {
 }
 
 /// The checks every build runs before it uses a plan, ending at the first
-/// frame laid out and linted: the runner, booted on `data`, for the bake.
+/// frame laid out and linted: the settled session, booted on `data`, for the bake.
 /// `answered` is false for [`check`]'s frame, whose placeholders say
 /// nothing about the content a layout verdict may rest on.
 fn first_frame<D: DataSource>(
     plan: &Plan,
     data: D,
     answered: bool,
-) -> Result<Runner<D>, BakeError> {
+) -> Result<bake::BakedSession, BakeError> {
     use exact_plan_analysis::{delivery, page, transport, viewport};
     fact_shape(
         plan,
@@ -1237,18 +1238,9 @@ fn first_frame<D: DataSource>(
         "bake-transport-field",
     )?;
     surface::shape(plan)?;
-    let mut runner = Runner::boot(
-        plan.clone(),
-        data,
-        Kernel::with_monospace(),
-        exact_plan_analysis::viewport::Viewport::sized(
-            LINT_VIEWPORT.0 as f64,
-            LINT_VIEWPORT.1 as f64,
-        ),
-        "/",
-    )?;
-    // A binding that traps on the baked answers fails the build, where the
-    // runner would unset its row and go on (LLP 1017.003 D3).
+    let mut runner = bake::BakedSession::boot(plan.clone(), data, bake::BootOptions::default())?;
+    // A binding that traps on the baked answers fails the build, where runtime
+    // would unset its row and go on (LLP 1017.003 D3).
     if let Some(line) = runner.journal().find(|l| l.contains(" trapped Trap(")) {
         let site = line
             .split("(site ")
@@ -1321,21 +1313,21 @@ fn fact_shape(
 /// placeholder is not given: an empty list's `scroll`, or a button whose
 /// label is a resource's empty zero. A zero-area pressable is still refused
 /// if its own `width` or `height` is explicitly zero.
-fn lint<D: DataSource>(runner: &mut Runner<D>, answered: bool) -> Result<(), BakeError> {
+fn lint(runner: &mut bake::BakedSession, answered: bool) -> Result<(), BakeError> {
     lint_at(runner, LINT_VIEWPORT, answered)
 }
 
-/// Lay out the runner's first frame at an explicit `(width, height)` viewport and run
+/// Lay out the session's first frame at an explicit `(width, height)` viewport and run
 /// the layout lint (`bake-layout`, `bake-scroll-unbounded`, `bake-zero-size`).
-pub(crate) fn lint_at<D: DataSource>(
-    runner: &mut Runner<D>,
+pub(crate) fn lint_at(
+    runner: &mut bake::BakedSession,
     viewport: (f32, f32),
     answered: bool,
 ) -> Result<(), BakeError> {
     let (w, h) = viewport;
     let roots = runner.roots();
     for root in &roots {
-        let site = runner.site_of(*root).map(|(site, _)| site);
+        let site = runner.site_of(*root);
         runner
             .kernel_mut()
             .compute_layout(*root, Offer::definite(w, h))
@@ -1391,7 +1383,7 @@ pub(crate) fn lint_at<D: DataSource>(
                 };
                 if extent > 0.0 && (node.frame.height - (extent + bottom_padding)).abs() < 0.5 {
                     return Err(BakeError::Lint {
-                        site: runner.site_of(node.id).map(|(site, _)| site),
+                        site: runner.site_of(node.id),
                         id: "bake-scroll-unbounded",
                         message: format!(
                             "{at} is exactly as tall as its children ({:.0} pt) at {w:.0}×{h:.0} and nothing bounds it, so it grows with its content and never scrolls — give it a `height`, `max-height`, or `flex`",
@@ -1426,7 +1418,7 @@ pub(crate) fn lint_at<D: DataSource>(
                 }
                 if !replaced {
                     return Err(BakeError::Lint {
-                        site: runner.site_of(node.id).map(|(site, _)| site),
+                        site: runner.site_of(node.id),
                         id: "bake-zero-size",
                         message: format!(
                             "{at} has zero area ({:.0}×{:.0}) at {w:.0}×{h:.0}, so nothing can press it — give it children or a size",

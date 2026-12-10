@@ -470,6 +470,7 @@ grow = [
   [454, "Implement pure no_std KeptAnswers (open_kept, take_kept, EXKP v1 encoding, SHA-256 request identity, Cache-Control: no-store exclusion, and hostless tests) in exact-core-data, exact-core-plan, and exact-core-engine with zero exact-runner dependency (LLP 1240.002 D4/S3)."],
   [726, "Add indexed PlanIndex/DevStyleSnapshot caching and primary-key lookup (style_snapshot/index.rs), native no_std component_defs/component_uses execution across core-eval, core-regions, core-plan, and core-link with decoupled DECODE_COMPONENTS/COMPONENTS links, and core-link components tests (LLP 1243.001 D3, 1243.002 D2)."],
   [110, "Add opt-in ssr test-harness hooks (style_snapshot/harness.rs, CONTROLS bit, deliver_answer_unlanded, queue stall helpers) to cut exact-static-web off exact-runner (LLP 1230 Wave 5C-3)."],
+  [200, "Account for tracked style_snapshot/harness.rs source lines after Wave 5C-3 merge (LLP 1230 Wave 5C-3)."],
 ]
 
 [[piece]]

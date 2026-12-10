@@ -4,21 +4,20 @@
 //! Previews emit `0 B` into shipped `Plan` binaries (`P9`). Under `--verify`, each
 //! `preview` block is compiled into a throwaway synthetic root component (with optional
 //! `provide { ... }` bindings and synthesized noop action stubs for omitted action props),
-//! booted on `exact_runner::Runner::boot` with `Kernel::with_monospace()`, configured for
+//! booted on `crate::bake::BakedSession` with `Kernel::with_monospace()`, configured for
 //! the preview's `(width, height)`, `scheme`, `text-scale`, `reduced-motion`, and
 //! deterministic `now` clock, laid out via [`crate::lint_at`], and checked for
 //! accessibility labels and overflows.
 
+use crate::bake::{BakedSession, BootOptions};
 use crate::CompileError;
 use contract_syntax::{
     Action, Attr, Component, Expr, File, Node, Param, PreviewDecl, Span, TypeExpr,
 };
 use contract_types::{Ty, Types};
+use exact_data_seam::{DataError, DataSource};
 use exact_kernel::{Kernel, NodeType, PropId, ViewId};
-use exact_runner::{
-    viewport::{Preferences, Viewport},
-    DataError, DataSource, Runner,
-};
+use exact_plan_analysis::viewport::{Preferences, Viewport};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -344,12 +343,14 @@ fn verify_one_preview(
         },
         ..Viewport::sized(opts.width as f64, opts.height as f64)
     };
-    let mut runner = match Runner::boot(
+    let mut runner = match BakedSession::boot(
         plan,
         InertPreviewData,
-        Kernel::with_monospace(),
-        viewport,
-        "/",
+        BootOptions {
+            viewport,
+            url: "/".into(),
+            ..BootOptions::default()
+        },
     ) {
         Ok(r) => r,
         Err(e) => {

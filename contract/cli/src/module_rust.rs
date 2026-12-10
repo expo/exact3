@@ -238,7 +238,7 @@ fn call(
     let (f, at) = (field_name(local), format!("{extension}.{declared}"));
     let request = |args: &str| {
         match owner {
-        Some(owner) => format!("::exact_runner::Request::native(::exact_data::modules::serde_json::json!({{\"extension\": {extension:?}, \"owner\": {owner:?}, {verb:?}: {declared:?}, \"args\": {args}}}).to_string().into_bytes())"),
+        Some(owner) => format!("::exact_data_seam::Request::native(::exact_data::modules::serde_json::json!({{\"extension\": {extension:?}, \"owner\": {owner:?}, {verb:?}: {declared:?}, \"args\": {args}}}).to_string().into_bytes())"),
         None => format!("::exact_data::modules::request({extension:?}, {verb:?}, {declared:?}, {args})"),
     }
     };
@@ -260,7 +260,7 @@ fn call(
                 out,
                 "\n    /// `{declared}` ({kind}): its request, with the keyword arguments `options` writes; an omitted one\n    \
                  /// stays the platform's. `TypeError` for a value an option cannot take.\n    \
-                 pub fn {f}(options: &{options}) -> ::core::result::Result<::exact_runner::Request, ::exact_data::modules::ModuleError> {{\n        \
+                 pub fn {f}(options: &{options}) -> ::core::result::Result<::exact_data_seam::Request, ::exact_data::modules::ModuleError> {{\n        \
                  let args = ::exact_data::modules::ModuleValue::encode(options).map_err(|e| ::exact_data::modules::ModuleError::new(\"TypeError\", format!(\"{at}: {{e}}\")))?;\n        \
                  Ok({request})\n    }}"
             )
@@ -271,7 +271,7 @@ fn call(
             writeln!(
                 out,
                 "\n    /// `{declared}` ({kind}): its request.\n    \
-             pub fn {f}() -> ::exact_runner::Request {{\n        \
+             pub fn {f}() -> ::exact_data_seam::Request {{\n        \
              {request}\n    }}"
             )
             .unwrap()
@@ -281,7 +281,7 @@ fn call(
         writeln!(
             out,
             "    /// The reply to [`{f}`]'s request: done, or the module's error.\n    \
-             pub fn {f}_reply(outcome: &::exact_runner::Outcome) -> ::core::result::Result<(), ::exact_data::modules::ModuleError> {{\n        \
+             pub fn {f}_reply(outcome: &::exact_data_seam::Outcome) -> ::core::result::Result<(), ::exact_data::modules::ModuleError> {{\n        \
              ::exact_data::modules::reply({at:?}, outcome).map(|_| ())\n    }}"
         )
         .unwrap();
@@ -290,7 +290,7 @@ fn call(
     writeln!(
         out,
         "    /// The reply to [`{f}`]'s request: its value, or the module's error.\n    \
-         pub fn {f}_reply(outcome: &::exact_runner::Outcome) -> ::core::result::Result<{answer}, ::exact_data::modules::ModuleError> {{\n        \
+         pub fn {f}_reply(outcome: &::exact_data_seam::Outcome) -> ::core::result::Result<{answer}, ::exact_data::modules::ModuleError> {{\n        \
          let json = ::exact_data::modules::reply({at:?}, outcome)?;\n        \
          <{answer} as ::exact_data::modules::ModuleValue>::decode(&json).map_err(|e| ::exact_data::modules::malformed({at:?}, e))\n    }}"
     )
