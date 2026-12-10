@@ -254,6 +254,15 @@ fn inspect(
                 );
             }
         }
+        if exact_core_link::plan_uses_material(plan) {
+            let message =
+                "plans combining Canvas and native glass/materials are not yet supported on Apple";
+            admission.push(message.into(), message.into());
+        }
+        if exact_core_link::plan_uses_video(plan) {
+            let message = "plans combining Canvas and <video> are not yet supported on Apple";
+            admission.push(message.into(), message.into());
+        }
     }
     let vector = exact_vector::bake(plan).unwrap_or_else(|error| {
         let message = format!("SVG bake refused: {error}");

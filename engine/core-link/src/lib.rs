@@ -400,6 +400,25 @@ pub fn plan_uses_images(p: &Plan) -> bool {
         .any(|n| n.node_type == exact_kernel_style::generated::NodeType::Image as u8)
 }
 
+/// Whether `p` declares any `backgroundMaterial`, `glassGroup`, `glassInteractive`,
+/// `-exact-glass-tint`, or `buttonStyle` binding (`LLP 1053.000`, `LLP 1069.011`).
+pub fn plan_uses_material(p: &Plan) -> bool {
+    use exact_kernel_style::generated::{PropId, StyleId};
+    use exact_plan::BindingKind;
+    p.bindings.iter().any(|b| match b.kind {
+        BindingKind::Prop => matches!(
+            PropId::from_wire(b.id),
+            Some(
+                PropId::BackgroundMaterial
+                    | PropId::GlassGroup
+                    | PropId::GlassInteractive
+                    | PropId::ButtonStyle
+            )
+        ),
+        BindingKind::Style => b.id == StyleId::GlassTint as u16,
+    })
+}
+
 /// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
 pub fn plan_uses_video(p: &Plan) -> bool {
     let video_type = exact_kernel_style::generated::NodeType::Video as u8;
@@ -947,6 +966,7 @@ fn style_entries(
                                 "accent_color(exact_core_plan::paint::AccentColor::Pair({p:?}))"
                             )
                         }
+                        (F::GlassTint, V::Pair(p)) => format!("glass_tint({p:?})"),
                         _ => unreachable!("a paint operand has its field's type"),
                     };
                     format!("Paint(exact_core_plan::paint::PaintOp::{constructor})")

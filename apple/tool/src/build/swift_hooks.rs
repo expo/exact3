@@ -238,6 +238,7 @@ pub(super) struct SwiftHooks {
     pub hrefs: bool,
     pub images: bool,
     pub video: bool,
+    pub material: bool,
     pub hover: bool,
     pub visual_effects: bool,
     pub document_head: bool,
@@ -967,6 +968,17 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func retireVideo(_ view: SessionView, _ child: UIView) { view.retireVideoView(child) }\n\
                  @MainActor @inline(__always) func disposeVideoViews(_ view: SessionView) { view.disposeAllVideoViews() }\n\
                  @MainActor @inline(__always) func resetRecycledVideo(_ view: SessionView, _ child: UIView) { view.resetRecycledVideoView(child) }\n",
+            );
+        }
+        if self.material {
+            out.push_str(
+                "@MainActor @inline(__always) func materialFace(_ view: SessionView, _ id: UInt32) { view.syncMaterialFace(id) }\n\
+                 @MainActor @inline(__always) func materialMountTargetHook(_ view: SessionView, _ child: UIView) -> UIView { view.materialMountTarget(for: child) }\n\
+                 @MainActor @inline(__always) func clipMaterialCornersHook(_ view: SessionView, _ id: UInt32, _ layer: CALayer?) { view.clipMaterialCorners(id, layer) }\n\
+                 @MainActor @inline(__always) func retireMaterial(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.retireMaterialView(id, child) }\n\
+                 @MainActor @inline(__always) func resetRecycledMaterial(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.retireMaterialView(id, child) }\n\
+                 @MainActor @inline(__always) func refreshMaterialAppearanceHook(_ view: SessionView) { view.refreshMaterialAppearance() }\n\
+                 @MainActor @inline(__always) func closeMaterialHost(_ view: SessionView) { view.detachMaterialHost() }\n",
             );
         }
         if self.fold_env {

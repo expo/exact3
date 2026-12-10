@@ -26,6 +26,7 @@ extension SessionView {
     resetRecycledGesture(view)
     resetRecycledGlyphText(view)
     resetRecycledVideo(self, view)
+    resetRecycledMaterial(self, id, view)
   }
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool {
     let vt = type(of: view)
@@ -162,3 +163,5 @@ extension SessionView {
 }
 @inline(__always)
 private func resetRecycledVideo<T: UIView>(_: T, _: UIView) {}
+@inline(__always)
+private func resetRecycledMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}

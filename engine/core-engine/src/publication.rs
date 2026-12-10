@@ -849,12 +849,36 @@ impl<const SELECT: u32> Sites<SELECT> {
         let tinted = kind == Kind::Image && paint.as_ref().is_some_and(|p| p.tint.is_some());
         #[cfg(not(exact_canvas_images))]
         let tinted = false;
+        #[cfg(exact_native)]
+        let has_material = SELECT & exact_core_plan::CARRIED != 0
+            && if let Some(mat) = crate::carried::material_row(
+                node,
+                kind,
+                &row.properties,
+                computed_style.as_deref(),
+                paint.as_ref().and_then(|p| p.glass_tint),
+            ) {
+                let isolates = mat.material != 0;
+                side(sides, mat);
+                isolates
+            } else {
+                false
+            };
+        #[cfg(not(exact_native))]
+        let has_material = SELECT & exact_core_plan::CARRIED != 0
+            && row.properties.carried().is_some_and(|c| {
+                matches!(
+                    c.get(exact_schema::PropId::BackgroundMaterial as u16),
+                    Some(exact_core::scene_delta::columns::Value::Str(s))
+                        if s.with_str(|w| exact_schema::MATERIALS.contains(&w))
+                )
+            });
         let button = SELECT & exact_core_plan::CARRIED != 0
             && kind == Kind::Button
             && site.node_type == NodeType::Control as u8
             && crate::carried::button_policy(&row.properties);
         if let Some((positioned, policy)) = row.paint_position_for(
-            tinted || button || kind == Kind::Canvas,
+            tinted || button || has_material || kind == Kind::Canvas,
             SELECT & exact_core_plan::PROPERTY_WORDS != 0,
         ) {
             let rank = i64::from(positioned || policy);

@@ -9,7 +9,9 @@ final class SceneButton: UIButton {
 }
 extension SessionView {
   func resetRecycledButton(_ view: UIView) {
-    guard let label = (view as? SceneButton)?.titleLabel else { return }
+    guard let button = view as? SceneButton else { return }
+    if button.configuration != nil { button.configuration = nil }
+    guard let label = button.titleLabel else { return }
     label.textAlignment = .natural
     label.numberOfLines = 1
     label.lineBreakMode = .byTruncatingMiddle

@@ -571,6 +571,21 @@ fn classify_plan(
             None,
         );
     }
+    if exact_core_link::plan_uses_material(plan)
+        && template.engine == "core"
+        && !template.supports_surface("exact/material", "material")
+    {
+        push(
+            reasons,
+            "material_unsupported",
+            format!(
+                "host `{}` does not yet link native glass/material views",
+                template.id
+            ),
+            Some("app.contract"),
+            None,
+        );
+    }
     for h in &plan.hatches {
         push(
             reasons,

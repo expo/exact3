@@ -13,8 +13,9 @@ pub(crate) mod no_std_prelude {
 }
 
 pub use exact_schema::{
+    material,
     metrics::{column_index, Column},
-    NodeType, Overflow, PropId, StyleId, WhiteSpace,
+    NodeType, Overflow, PropId, StyleId, WhiteSpace, MATERIALS,
 };
 
 pub fn list_row_inset(column: Column) -> Option<f32> {

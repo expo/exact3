@@ -135,6 +135,131 @@ pub(super) fn video_props(properties: &exact_core::scene_delta::Properties) -> O
     Some(VideoRow { flags, src })
 }
 
+/// Carried material / Liquid Glass / native button-style state (`LLP 1053.000`, `LLP 1069.011`).
+#[cfg(exact_native)]
+pub(super) fn material_row(
+    node: u32,
+    kind: exact_scene::Kind,
+    properties: &exact_core::scene_delta::Properties,
+    computed_style: Option<&exact_core::style_ir::ComputedStyle>,
+    glass_tint: Option<[u32; 2]>,
+) -> Option<exact_scene::Material> {
+    use exact_core::scene_delta::columns::Value;
+    use exact_core::style_ir::{FlexDirection, StyleValue};
+    use exact_core_plan::vocab::PropId;
+    let set = properties.carried();
+    let material = set
+        .as_ref()
+        .and_then(|s| s.get(PropId::BackgroundMaterial as u16))
+        .and_then(|v| match v {
+            Value::Str(w) => w.with_str(|name| {
+                if name.is_empty() || name == "none" {
+                    None
+                } else {
+                    exact_schema::MATERIALS
+                        .iter()
+                        .position(|&m| m == name)
+                        .map(|i| (i + 1) as u32)
+                }
+            }),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let resolve_auto_gap = || -> f32 {
+        let Some(style) = computed_style else {
+            return 0.0;
+        };
+        // `gap[0]` is row-gap (column main axis); `gap[1]` is column-gap (row main axis).
+        let raw = match style.flex_direction {
+            FlexDirection::Row => style.gap[1],
+            FlexDirection::Column => style.gap[0],
+        };
+        let px = match raw {
+            StyleValue::Length(units) => (units as f32) / 64.0,
+            StyleValue::Points(bits) => f32::from_bits(bits),
+            _ => 0.0,
+        };
+        if px.is_finite() {
+            px.clamp(0.0, 10000.0)
+        } else {
+            0.0
+        }
+    };
+    let (group, group_spacing) = match set.as_ref().and_then(|s| s.get(PropId::GlassGroup as u16)) {
+        Some(Value::Float(bits)) => {
+            let v = f64::from_bits(*bits);
+            if !v.is_finite() {
+                (0u32, 0.0f32)
+            } else if v < 0.0 {
+                (1u32, resolve_auto_gap())
+            } else {
+                (2u32, (v as f32).clamp(0.0, 10000.0))
+            }
+        }
+        Some(Value::Int(v)) => {
+            if *v < 0 {
+                (1u32, resolve_auto_gap())
+            } else {
+                (2u32, (*v as f32).clamp(0.0, 10000.0))
+            }
+        }
+        _ => (0u32, 0.0f32),
+    };
+    let button_style = if kind == exact_scene::Kind::Button {
+        set.as_ref()
+            .and_then(|s| s.get(PropId::ButtonStyle as u16))
+            .and_then(|v| match v {
+                Value::Str(w) => w.with_str(|name| {
+                    exact_schema::BUTTON_STYLES
+                        .iter()
+                        .position(|&s| s == name)
+                        .map(|i| (i + 1) as u32)
+                }),
+                _ => None,
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    // `-exact-glass-tint` and `glassInteractive` apply only while a glass material
+    // (`glass` = 21, `glass-clear` = 22) or glass button style (`9..=12`) is active.
+    let is_glass = matches!(material, 21 | 22) || matches!(button_style, 9..=12);
+    let interactive = if is_glass {
+        match set
+            .as_ref()
+            .and_then(|s| s.get(PropId::GlassInteractive as u16))
+        {
+            Some(Value::Bool(false)) => 1u32,
+            Some(Value::Bool(true)) => 2u32,
+            _ => 0u32,
+        }
+    } else {
+        0u32
+    };
+    let (tinted, tint_light, tint_dark) = if is_glass {
+        match glass_tint {
+            Some([l, d]) => (1u32, l, d),
+            None => (0u32, 0u32, 0u32),
+        }
+    } else {
+        (0u32, 0u32, 0u32)
+    };
+    if material == 0 && group == 0 && button_style == 0 {
+        return None;
+    }
+    Some(exact_scene::Material::new(
+        node,
+        material,
+        group,
+        group_spacing,
+        interactive,
+        tinted,
+        tint_light,
+        tint_dark,
+        button_style,
+    ))
+}
+
 /// Carried `PropId::Target` string on a link node (`LLP 1212.002` D3).
 pub(super) fn target_prop(properties: &exact_core::scene_delta::Properties) -> Option<String> {
     use exact_core::scene_delta::columns::Value;

@@ -87,6 +87,14 @@ pub(super) fn parse(
         };
         return Some(PaintOp::accent_color(accent));
     }
+    if f == PaintField::GlassTint {
+        let pair = match patch.rare.glass_tint.fallback() {
+            ColorValue::Fixed(c) => [c.0; 2],
+            ColorValue::LightDark(l, d) => [l.0, d.0],
+            _ => return None,
+        };
+        return Some(PaintOp::glass_tint(pair));
+    }
     if f == PaintField::Translate {
         return Some(PaintOp::translate([
             patch.translate.x.to_bits(),

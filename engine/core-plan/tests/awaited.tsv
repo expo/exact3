@@ -90,7 +90,6 @@ list.estimate-precision	The estimate falls between 1/64-point layout units or ex
 list.initial-count	The bootstrap size is computed or outside its integral range.	Give the list a literal initial row count from 1 through 64.
 list.reach-margin	The edge has a dynamic or unrecognized threshold.	Give one or two nonnegative px or percent lengths.
 list.edge-without-window	A reachend receiver has no virtualized owner to establish its end band.	Attach the handler to a virtualized list.
-prop.backgroundMaterial	A node sets `backgroundMaterial`: the current engine isolates the node in the paint order, and unsets the value `none`	Publish the material's paint order row.
 prop.value-grammar	A node sets a property whose value the current engine checks before it holds it and unsets otherwise: the kernel's attribute lengths (`x1`, `y1`, `x2`, `y2`, `fx`, `fy`, `fr`, `textX`, `textY`, `textDx`, `textDy`, `markerWidth`, `markerHeight`, `refX`, `refY`), `wakelock`, `orientationlock`, `decorations`, `atomFaces` and `keepMounted`; no app plan the core admits sets one	Check each value by the same grammar before the column takes it, and add the current engine's journal line for a value it unsets.
 prop.imageSource	An image's source outside the image catalogue: the default scene has no image rows	Select the image catalogue.
 value.prop.accessibilityRole	An initial nonempty role with no recognized token cannot publish a first scene. A later unknown word commits and both scene readers refuse its revision.	Supply a recognized role token.

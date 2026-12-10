@@ -645,6 +645,7 @@ extension SessionView {
       containerAccess.remove(ObjectIdentifier(view))
       detachGestureBridge(id)
       retireVideo(self, view)
+      retireMaterial(self, id, view)
       worked("removed", id)
     }
     #if SCROLL && VIEWPORT
@@ -823,6 +824,7 @@ extension SessionView {
     worldFace(id)
     glyphTextFace(id)
     videoFace(self, id)
+    materialFace(self, id)
     #if APPEARANCE
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
     #endif
@@ -856,7 +858,8 @@ extension SessionView {
       }
       at = snapshot.parent(at)
     }
-    return (parent ?? self, frame)
+    let resolved = parent.map { materialMountTargetHook(self, $0) } ?? self
+    return (resolved, frame)
   }
   func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {
     guard
@@ -1058,3 +1061,9 @@ private func videoFace<T: UIView>(_: T, _: UInt32) {}
 private func retireVideo<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always)
+private func materialFace<T: UIView>(_: T, _: UInt32) {}
+@inline(__always)
+private func materialMountTargetHook<T: UIView>(_: T, _ view: UIView) -> UIView { view }
+@inline(__always)
+private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView) {}

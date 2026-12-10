@@ -39,6 +39,7 @@ pub(super) fn can_change(plan: &exact_plan::Plan, site: Site) -> bool {
                     P::ImageSource,
                     P::Type,
                     P::ButtonStyle,
+                    P::BackgroundMaterial,
                     P::Disabled,
                 ]
                 .iter()
@@ -89,7 +90,15 @@ impl Inputs {
             || paint
                 .as_ref()
                 .is_some_and(|p| p.translate.is_some() || p.scale.is_some());
+        let has_material = row.properties.carried().is_some_and(|c| {
+            matches!(
+                c.get(exact_schema::PropId::BackgroundMaterial as u16),
+                Some(exact_core::scene_delta::columns::Value::Str(s))
+                    if s.with_str(|w| exact_schema::MATERIALS.contains(&w))
+            )
+        });
         let host_policy = button
+            || has_material
             || kind == Some(NodeType::Canvas)
             || kind == Some(NodeType::Image) && (tint || symbol);
         let outside = kind.is_some_and(|kind| kind.is_metadata() || kind.is_svg_element())

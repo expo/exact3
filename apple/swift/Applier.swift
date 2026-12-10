@@ -567,6 +567,7 @@ final class SessionView: UIView {
     closeRowRasterHost(self)
     closeFoldHost(self)
     disposeVideoViews(self)
+    closeMaterialHost(self)
     #if FIELD
       for (id, view) in views {
         if let field = view as? UITextField {
@@ -651,3 +652,5 @@ private func disposeAccess<T: UIView>(_: T) {}
 private func disposeTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always)
 private func disposeVideoViews<T: UIView>(_: T) {}
+@inline(__always)
+private func closeMaterialHost<T: UIView>(_: T) {}

@@ -73,6 +73,7 @@ pub struct PaintInputs<'a> {
     pub scale: Option<f32>,
     pub color_scheme: Option<u8>,
     pub accent_color: Option<AccentColor>,
+    pub glass_tint: Option<[u32; 2]>,
 }
 
 #[derive(Clone, Copy)]
@@ -316,6 +317,13 @@ impl PaintOp {
             apply,
         }
     }
+    pub fn glass_tint(pair: [u32; 2]) -> Self {
+        Self {
+            field: PaintField::GlassTint,
+            value: PaintValue::Pair(pair),
+            apply: |out, pair, _, _| out.glass_tint = Some(pair),
+        }
+    }
 }
 
 enum Op {
@@ -359,7 +367,8 @@ impl Op {
                     | PaintField::TranslateZ
                     | PaintField::Scale
                     | PaintField::ColorScheme
-                    | PaintField::AccentColor => 0,
+                    | PaintField::AccentColor
+                    | PaintField::GlassTint => 0,
                     PaintField::Border(i) | PaintField::Corner(i) if i < 4 => i,
                     _ => return None,
                 };

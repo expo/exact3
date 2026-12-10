@@ -170,6 +170,7 @@ fn swift_files_are_formatted() {
         "row-raster",
         "image-pipeline",
         "video",
+        "glass",
     ]
     .into_iter()
     .flat_map(|dir| fs::read_dir(root.join(dir)).unwrap());

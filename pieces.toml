@@ -193,6 +193,7 @@ ceiling = 2550
 grow = [
   [65, "Replace PlanFormatDigests with Format-7 PlanFormatContract (core digest, admitted_tables_mask, optional_table_digests) and per-plan table admission in apple/stamp (LLP 1248 Wave 4)."],
   [13, "Fail closed on prebuilt iOS hosts that do not link native video playback when a plan uses <video> (LLP 1042)."],
+  [15, "Fail closed on prebuilt iOS hosts that do not link native glass/material views when a plan uses backgroundMaterial, glassGroup, -exact-glass-tint, or buttonStyle (LLP 1053.000)."],
 ]
 
 [[piece]]
@@ -324,6 +325,7 @@ grow = [
   [294, "Add lock-bounded off-main ImageDiskCache lookup queue and direct off-main cache-miss dispatch, quiet-band-safe scroll image reprioritization + ImageDecodeScheduler.updatePriority, bounded ImageFailureBackoff, EXLS 0.7 preload priority & carrier timeouts, and Darwin runtime tests (LLP 1240.005 D1-D3)."],
   [1, "Switch apple/src/links.rs from decode_linked to Format-7 decode_admitted::<BASE_MASK> (LLP 1248 Wave 4)."],
   [379, "Add opt-in Apple AVFoundation SceneVideoView host (apple/video/VideoView.swift), Table::VideoMedia side-text lookup, zero-#if Links.swift hooks, conditional AVFoundation/CoreMedia linking, and P9 symbol checks (LLP 1042)."],
+  [531, "Add opt-in Apple Liquid Glass and system material presenter (apple/glass/GlassHost.swift) with UIGlassEffect, UIGlassContainerEffect, UIBlurEffect pre-iOS-26 fallback, UIButton.Configuration glass styles, zero-#if Links.swift hooks, and P9 symbol checks (LLP 1053.000, LLP 1069.011)."],
 ]
 
 [[piece]]
@@ -1389,6 +1391,7 @@ grow = [
   [483, "Replace eager scene acknowledgement in android/hybrid with explicit FlightState loan (flight_seq), UI-boundary settlement, single-retry whole-snapshot recovery, epoch-tagged three-way drain, bidirectional teardown-safe OwnerGate, and host-testable JniMeasure exception guard (LLP 1247.000)."],
   [286, "Pump Deadlines::live_clock / armed_deadline / post_deadline in android/hybrid with P9-gated DeadlineWake/DeadlineWakeStub, pause/resume generation fencing, and non-starving live-clock wake tests."],
   [189, "Add opt-in android/hybrid <video> EXVD delta tail, fail-closed unlinked guard, KIND_VIDEO punch-hole, TextureView + MediaPlayer ExactVideoHost/ExactVideoHostStub, and hostless tests (LLP 1042)."],
+  [113, "Add Android translucent fill and subtle hairline border fallback for Table::Material rows (android/hybrid/src/material.rs) and dynamic Liquid Glass integration tests (LLP 1053.000, LLP 1069.011)."],
 ]
 
 [[piece]]

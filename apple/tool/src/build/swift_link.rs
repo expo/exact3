@@ -35,6 +35,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub own: &'a core_product::Selected,
     pub images: bool,
     pub video: bool,
+    pub material: bool,
     pub vectors: bool,
     pub sdui: bool,
     pub canvas: bool,
@@ -540,6 +541,13 @@ fn link_and_finalize(
         .collect();
     if !ctx.video && !video_roots.is_empty() {
         return Err(format!("an app without video reaches {video_roots:?}; select VideoView.swift and AVFoundation only by use").into());
+    }
+    let material_roots: Vec<&str> = ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"]
+        .into_iter()
+        .filter(|name| symbols.contains(name))
+        .collect();
+    if !ctx.material && !material_roots.is_empty() {
+        return Err(format!("an app without glass/materials reaches {material_roots:?}; select GlassHost.swift only by use").into());
     }
     let sites_symbol = ctx.selected_inputs.map_or_else(
         || "exact_session_development_sites".to_owned(),

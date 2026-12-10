@@ -2564,6 +2564,83 @@
       }
     },
     {
+      "name": "Material",
+      "rows": "materials",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "material",
+          "u32",
+          [
+            0,
+            36
+          ],
+          "0 none, otherwise 1 + index in kernel MATERIALS"
+        ],
+        [
+          "group",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "0 none, 1 auto spacing, 2 explicit spacing in group_spacing"
+        ],
+        [
+          "group_spacing",
+          "f32"
+        ],
+        [
+          "interactive",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "0 auto (pressable && !disabled), 1 false, 2 true"
+        ],
+        [
+          "tinted",
+          "u32",
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          "tint_light",
+          "u32"
+        ],
+        [
+          "tint_dark",
+          "u32"
+        ],
+        [
+          "button_style",
+          "u32",
+          [
+            0,
+            12
+          ],
+          "0 default, otherwise 1 + index in kernel BUTTON_STYLES"
+        ]
+      ],
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
       "name": "DocumentTitle",
       "rows": "titles",
       "feature": "admission",
@@ -3175,8 +3252,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 25,
-  "admission_version": 26,
+  "native_version": 27,
+  "admission_version": 28,
   "field_traits": {
     "content": [
       [
@@ -3505,7 +3582,8 @@
     "opacity": "effects",
     "pointer_events": "effects",
     "scroll_snap_type": "snap",
-    "scroll_snap_align": "snap"
+    "scroll_snap_align": "snap",
+    "glass_tint": "material"
   },
   "appearance_sources": {
     "hit-testing": "https://developer.apple.com/documentation/uikit/uiview/hittest(_:with:)",
@@ -3552,8 +3630,8 @@
   },
   "vector_version": 107,
   "typography_vector_version": 108,
-  "native_vector_version": 111,
-  "admission_vector_version": 112,
+  "native_vector_version": 113,
+  "admission_vector_version": 114,
   "vector_kinds": [
     {
       "name": "Svg",

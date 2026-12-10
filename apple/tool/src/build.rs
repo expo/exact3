@@ -446,6 +446,7 @@ fn build_at(
     let (mut test_identifiers, mut accessibility_hidden, mut prompt_fields) = (false, false, false);
     let (mut vectors, mut delivery_json, mut sdui, mut auth) = (false, None, false, None);
     let mut video = false;
+    let mut material = false;
     let (mut field_policy, mut field_input, mut field_keys, mut hover) =
         (false, false, false, false);
     let mut field_change = false;
@@ -539,6 +540,17 @@ fn build_at(
         video = !canvas && (resident.is_some() || uses_video);
         if video {
             sources.push(root().join("apple/video/VideoView.swift"));
+        }
+        let uses_material = exact_core_link::plan_uses_material(&plan);
+        if canvas && uses_material {
+            return Err(
+                "plans combining Canvas and native glass/materials are not yet supported on Apple"
+                    .into(),
+            );
+        }
+        material = !canvas && (resident.is_some() || uses_material);
+        if material {
+            sources.push(root().join("apple/glass/GlassHost.swift"));
         }
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));
@@ -651,7 +663,8 @@ fn build_at(
             || field_policy
             || hover
             || gestures
-            || video;
+            || video
+            || material;
         if alerts {
             sources.push(root().join("apple/swift/Dialogs.swift"));
         }
@@ -678,8 +691,12 @@ fn build_at(
             &mut registry,
         )?;
         multiple_scenes = publication::supports_multiple_scenes(&plan);
-        appearance =
-            canvas || dynamic_core || colour_scopes || hover || crate::selection::appearance(&plan);
+        appearance = canvas
+            || dynamic_core
+            || colour_scopes
+            || hover
+            || material
+            || crate::selection::appearance(&plan);
         let plan_paints = crate::selection::emits_paint(&plan);
         box_paint = plan_paints || resident.is_some() || dynamic_core || notes_checks;
         routed_paint = navigation && (resident.is_some() || dynamic_core || plan_paints);
@@ -969,6 +986,7 @@ fn build_at(
             hrefs,
             images,
             video,
+            material,
             hover,
             visual_effects,
             document_head,
@@ -1171,6 +1189,7 @@ fn build_at(
             own: &own,
             images,
             video,
+            material,
             vectors,
             sdui,
             canvas,

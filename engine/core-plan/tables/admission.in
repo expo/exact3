@@ -28,7 +28,6 @@ admission! {
         Virtualized,
         InitialItemCount,
         ReachMargin,
-        BackgroundMaterial,
         Wakelock,
         Orientationlock,
         Decorations,

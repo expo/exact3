@@ -20,7 +20,7 @@ use exact_scene::{
     Table, Target, Text, TextColour,
 };
 #[cfg(exact_native)]
-use exact_scene::{Effect, FieldHints};
+use exact_scene::{Effect, FieldHints, Material};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::cell::RefCell;
@@ -37,6 +37,8 @@ pub mod http;
 #[cfg(target_os = "android")]
 mod jni;
 mod jni_measure;
+#[cfg(exact_native)]
+mod material;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -880,6 +882,10 @@ impl Session {
             for row in &rev.effects {
                 add_mask(row.node, MASK_TEXT_STYLE);
             }
+            #[cfg(exact_native)]
+            for row in &rev.materials {
+                add_mask(row.node, MASK_PAINT);
+            }
             #[cfg(exact_canvas_images)]
             for row in &rev.images {
                 add_mask(row.node, MASK_META_STR);
@@ -915,6 +921,8 @@ impl Session {
                     }
                     #[cfg(exact_native)]
                     t if t == Table::Effect as u32 => MASK_TEXT_STYLE,
+                    #[cfg(exact_native)]
+                    t if t == Table::Material as u32 => MASK_PAINT,
                     #[cfg(exact_canvas_images)]
                     t if t == Table::ImageStyle as u32 => MASK_TEXT_STYLE,
                     t if t == Table::ClipRect as u32 => MASK_CLIP,
@@ -1127,41 +1135,73 @@ impl Session {
             }
 
             if mask & MASK_PAINT != 0 {
-                if let Some((p, _)) = self.snapshot.row::<Paint>(id) {
-                    let bg = if dark {
-                        p.background_dark
-                    } else {
-                        p.background_light
-                    };
-                    let bt = if dark { p.top_dark } else { p.top_light };
-                    let br = if dark { p.right_dark } else { p.right_light };
-                    let bb = if dark { p.bottom_dark } else { p.bottom_light };
-                    let bl = if dark { p.left_dark } else { p.left_light };
-                    push_u32(&mut buf, rgba_to_argb(bg));
-                    push_f32(&mut buf, p.top);
-                    push_f32(&mut buf, p.right);
-                    push_f32(&mut buf, p.bottom);
-                    push_f32(&mut buf, p.left);
-                    push_u32(&mut buf, rgba_to_argb(bt));
-                    push_u32(&mut buf, rgba_to_argb(br));
-                    push_u32(&mut buf, rgba_to_argb(bb));
-                    push_u32(&mut buf, rgba_to_argb(bl));
-                    push_f32(&mut buf, p.top_left_x);
-                    push_f32(&mut buf, p.top_right_x);
-                    push_f32(&mut buf, p.bottom_right_x);
-                    push_f32(&mut buf, p.bottom_left_x);
+                #[allow(unused_mut)]
+                let (
+                    mut bg,
+                    mut top,
+                    mut right,
+                    mut bottom,
+                    mut left,
+                    mut bt,
+                    mut br,
+                    mut bb,
+                    mut bl,
+                    tl_x,
+                    tr_x,
+                    br_x,
+                    bl_x,
+                ) = if let Some((p, _)) = self.snapshot.row::<Paint>(id) {
+                    (
+                        if dark {
+                            p.background_dark
+                        } else {
+                            p.background_light
+                        },
+                        p.top,
+                        p.right,
+                        p.bottom,
+                        p.left,
+                        if dark { p.top_dark } else { p.top_light },
+                        if dark { p.right_dark } else { p.right_light },
+                        if dark { p.bottom_dark } else { p.bottom_light },
+                        if dark { p.left_dark } else { p.left_light },
+                        p.top_left_x,
+                        p.top_right_x,
+                        p.bottom_right_x,
+                        p.bottom_left_x,
+                    )
                 } else {
-                    push_u32(&mut buf, 0);
-                    for _ in 0..4 {
-                        push_f32(&mut buf, 0.0);
-                    }
-                    for _ in 0..4 {
-                        push_u32(&mut buf, 0);
-                    }
-                    for _ in 0..4 {
-                        push_f32(&mut buf, 0.0);
-                    }
+                    (0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0)
+                };
+                #[cfg(exact_native)]
+                if let Some((mat, _)) = self.snapshot.row::<Material>(id) {
+                    material::apply_material_fallback(
+                        mat,
+                        dark,
+                        &mut bg,
+                        &mut top,
+                        &mut right,
+                        &mut bottom,
+                        &mut left,
+                        &mut bt,
+                        &mut br,
+                        &mut bb,
+                        &mut bl,
+                    );
                 }
+                push_u32(&mut buf, rgba_to_argb(bg));
+                push_f32(&mut buf, top);
+                push_f32(&mut buf, right);
+                push_f32(&mut buf, bottom);
+                push_f32(&mut buf, left);
+                push_u32(&mut buf, rgba_to_argb(bt));
+                push_u32(&mut buf, rgba_to_argb(br));
+                push_u32(&mut buf, rgba_to_argb(bb));
+                push_u32(&mut buf, rgba_to_argb(bl));
+                push_f32(&mut buf, tl_x);
+                push_f32(&mut buf, tr_x);
+                push_f32(&mut buf, br_x);
+                push_f32(&mut buf, bl_x);
             }
 
             if mask & MASK_TEXT_STYLE != 0 {

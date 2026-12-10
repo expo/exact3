@@ -288,6 +288,7 @@ extension SessionView {
         (views[id] as? SceneImageView)?.clipCorners(from: nil)
       #endif
       clipVideoCornersHook(self, id, nil)
+      clipMaterialCornersHook(self, id, nil)
       clipBoxCorners(id, nil)
       return
     }
@@ -310,6 +311,7 @@ extension SessionView {
       }
       let bg = packedColour(p.background_light, p.background_dark).cgColor
       if view.layer.backgroundColor != bg { view.layer.backgroundColor = bg }
+      clipMaterialCornersHook(self, id, nil)
       clipBoxCorners(id, nil)
       return
     }
@@ -337,6 +339,7 @@ extension SessionView {
       (views[id] as? SceneImageView)?.clipCorners(from: layer)
     #endif
     clipVideoCornersHook(self, id, layer)
+    clipMaterialCornersHook(self, id, layer)
     clipBoxCorners(id, layer)
   }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
@@ -371,6 +374,7 @@ extension SessionView {
     defer { CATransaction.commit() }
     paintCache.removeAll(keepingCapacity: true)
     for id in Set(views.keys).union(layers.keys) { style(id) }
+    refreshMaterialAppearanceHook(self)
   }
   func paint(_ p: ExactScenePaint, _ size: CGSize, on layer: CALayer) {
     #if COLOUR_SCOPES
@@ -567,3 +571,7 @@ private func roundedBoxPath(
 private func clipVideoCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always)
 private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always)
+private func clipMaterialCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
+@inline(__always)
+private func refreshMaterialAppearanceHook<T: UIView>(_: T) {}

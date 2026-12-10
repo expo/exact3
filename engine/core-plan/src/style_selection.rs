@@ -94,8 +94,8 @@ pub(super) fn typography_style(b: &BindingsRow) -> bool {
 }
 
 pub(super) fn stacking_style(b: &BindingsRow) -> bool {
-    use crate::vocab::StyleId;
-    b.kind == BindingKind::Style
+    use crate::vocab::{PropId, StyleId};
+    (b.kind == BindingKind::Style
         && [
             StyleId::ZIndex,
             StyleId::Opacity,
@@ -103,7 +103,12 @@ pub(super) fn stacking_style(b: &BindingsRow) -> bool {
             StyleId::Scale,
         ]
         .iter()
-        .any(|&id| b.id == id as u16)
+        .any(|&id| b.id == id as u16))
+        || (b.kind == BindingKind::Prop
+            && matches!(
+                PropId::from_wire(b.id),
+                Some(PropId::BackgroundMaterial | PropId::ButtonStyle)
+            ))
 }
 
 pub(super) fn plain_button_colour(p: &Plan, _id: u32, node: &exact_plan::NodesRow) -> bool {
@@ -167,6 +172,8 @@ pub fn needs_paint_order(counts: &crate::Counts) -> bool {
         "style.opacity",
         "style.translate",
         "style.scale",
+        "prop.backgroundMaterial",
+        "prop.buttonStyle",
     ]
     .iter()
     .any(|key| counts.contains_key(*key))
