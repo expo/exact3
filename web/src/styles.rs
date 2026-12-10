@@ -567,7 +567,8 @@ pub(crate) fn value(
                 }
                 if !matches!(
                     shadow.color,
-                    exact_kernel_style::ColorValue::Fixed(_) | exact_kernel_style::ColorValue::LightDark(..)
+                    exact_kernel_style::ColorValue::Fixed(_)
+                        | exact_kernel_style::ColorValue::LightDark(..)
                 ) {
                     return Err("box-shadow: use a plain or light-dark colour".into());
                 }

@@ -1,6 +1,7 @@
 //! Every generated kind has a web disposition. The element's namespace is
 //! data in both the static markup and the live row (LLP 1172.011 E3).
-use exact_kernel::{NodeType, PropId, PropList};
+use exact_core_engine::{DevStyleSnapshot, SsrNode};
+use exact_kernel_style::{NodeType, PropId, PropList};
 use exact_plan::{EventKind, NodesRow};
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
@@ -69,15 +70,15 @@ pub(crate) fn is_void(tag: &str) -> bool {
 pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
     match (tag, written) {
         (_, true) => true,
-        ("option", false) => id != exact_kernel::StyleId::Display as u16,
+        ("option", false) => id != exact_kernel_style::StyleId::Display as u16,
         ("hr", false) => false,
         _ => true,
     }
 }
 
 /// Native control selection is a row, shared by cold and live projection.
-pub(crate) const fn control_row(kind: exact_kernel::ControlKind) -> Disposition {
-    use exact_kernel::ControlKind::*;
+pub(crate) const fn control_row(kind: exact_kernel_style::ControlKind) -> Disposition {
+    use exact_kernel_style::ControlKind::*;
     use Disposition::*;
     match kind {
         Button => Element("button", HTML),
@@ -121,7 +122,8 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &str), 
         return Ok(("svg", SVG));
     }
     if kind == NodeType::Control {
-        let control = exact_kernel::ControlKind::of(kind, props).expect("a control has its kind");
+        let control =
+            exact_kernel_style::control::control_kind(kind, props).expect("a control has its kind");
         return match control_row(control) {
             Disposition::Element(tag, ns) => Ok((tag, ns)),
             Disposition::Behaviour(why) | Disposition::NotYet(why) => {
@@ -517,7 +519,7 @@ pub(crate) fn plan_element(
         && node.bindings.iter().any(|id| {
             let b = plan.binding(id);
             b.kind == exact_plan::BindingKind::Style
-                && b.id == exact_kernel::StyleId::TintColor as u16
+                && b.id == exact_kernel_style::StyleId::TintColor as u16
         })
     {
         return Err(super::props::RASTER_TINT.into());
@@ -540,12 +542,9 @@ fn hook(text: &mut String, from: &str, to: &str, name: &str) -> Result<(), Strin
     Ok(())
 }
 
-pub(crate) fn extra_attributes(
-    node: exact_kernel::NodeRef<'_>,
-    kernel: &exact_kernel::Kernel,
-) -> String {
+pub(crate) fn extra_attributes(node: SsrNode<'_>, runner: &DevStyleSnapshot) -> String {
     node.parent
-        .and_then(|id| kernel.select_chosen(id))
+        .and_then(|id| runner.select_chosen(id))
         .filter(|c| c.view == node.id)
         .map_or(String::new(), |_| " selected".into())
 }
