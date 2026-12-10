@@ -10,12 +10,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
+#[path = "build/account_origin.rs"]
+mod account_origin;
+#[path = "build/check_code.rs"]
+mod check_code;
 #[path = "build/collection.rs"]
 mod collection;
 #[path = "build/digest.rs"]
 mod format_digest;
 #[path = "build/rows.rs"]
 mod rows_code;
+use account_origin::{generate_account_origin, AccountOrigin};
 
 const SCHEMA_PATH: &str = "tables/format.json";
 const LENT_TABLES: &[&str] = &["bindings", "nodes"];
@@ -960,9 +965,18 @@ fn main() {
 
     let _ = writeln!(w, "    fn format_digest(&self) -> u64 {{ if {self_frames} {{ FRAMES_FORMAT_DIGEST }} else if {self_components} {{ COMPONENTS_FORMAT_DIGEST }} else if !self.{extension}.is_empty() {{ EXTENDED_FORMAT_DIGEST }} else {{ FORMAT_DIGEST }} }}");
     let _ = writeln!(w, "    /// Whether this plan encodes with `COMPONENTS_FORMAT_DIGEST` or `FRAMES_FORMAT_DIGEST` (requires `ComponentPlanLink::LINKED` to decode).");
-    let _ = writeln!(w, "    pub fn uses_components_format(&self) -> bool {{ {self_components} || {self_frames} }}");
-    let _ = writeln!(w, "    /// Whether this plan uses the Slice-B `FRAMES_FORMAT_DIGEST` extension tables.");
-    let _ = writeln!(w, "    pub fn uses_frames_format(&self) -> bool {{ {self_frames} }}");
+    let _ = writeln!(
+        w,
+        "    pub fn uses_components_format(&self) -> bool {{ {self_components} || {self_frames} }}"
+    );
+    let _ = writeln!(
+        w,
+        "    /// Whether this plan uses the Slice-B `FRAMES_FORMAT_DIGEST` extension tables."
+    );
+    let _ = writeln!(
+        w,
+        "    pub fn uses_frames_format(&self) -> bool {{ {self_frames} }}"
+    );
 
     // encode
     let _ = writeln!(w, "    /// Canonical encoding: header, pools, then every table in declaration order with fixed-width fields. Deterministic for equal plans.");
@@ -1442,74 +1456,8 @@ fn main() {
     w.push_str(&component_validate);
     let _ = writeln!(w, "        self.validate_components() }}");
 
-    // check_code: framing + index operands
-    let _ = writeln!(w, "    /// Walk one code range: every byte is an opcode with well-framed operands, every index operand resolves, and the range ends with `Return`.");
-    let _ = writeln!(
-        w,
-        "    pub fn check_code(&self, c: Code) -> Result<(), CodeError> {{"
-    );
-    let _ = writeln!(
-        w,
-        "        let bytes = &self.code[c.offset as usize..(c.offset + c.len) as usize];"
-    );
-    let _ = writeln!(
-        w,
-        "        if bytes.is_empty() {{ return Err(CodeError::Empty); }}"
-    );
-    let _ = writeln!(
-        w,
-        "        let mut r = Reader::new(bytes); let mut last = None;"
-    );
-    let _ = writeln!(w, "        let mut boundaries: Vec<usize> = Vec::new(); let mut jumps: Vec<(usize, u32)> = Vec::new(); let mut bodies: Vec<(usize, usize)> = Vec::new();");
-    let _ = writeln!(w, "        while !r.is_empty() {{");
-    let _ = writeln!(w, "            let pc = r.position(); boundaries.push(pc); let b = r.u8().map_err(|_| CodeError::Truncated {{ pc }})?;");
-    let _ = writeln!(w, "            let op = Opcode::from_wire(b).ok_or(CodeError::UnknownOpcode {{ pc, byte: b }})?;");
-    let _ = writeln!(
-        w,
-        "            for operand in op.operands() {{ match operand {{"
-    );
-    let _ = writeln!(
-        w,
-        "                Operand::U8 => {{ r.u8().map_err(|_| CodeError::Truncated {{ pc }})?; }}"
-    );
-    let _ = writeln!(w, "                Operand::U16 => {{ r.u16().map_err(|_| CodeError::Truncated {{ pc }})?; }}");
-    let _ = writeln!(w, "                Operand::U32 => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if matches!(op, Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter) {{ jumps.push((pc, v)); }} if matches!(op, Opcode::Map | Opcode::Filter) {{ bodies.push((pc, v as usize)); }} }}");
-    let _ = writeln!(w, "                Operand::F64 => {{ let v = r.f64().map_err(|_| CodeError::Truncated {{ pc }})?; if !v.is_finite() {{ return Err(CodeError::NonFinite {{ pc }}); }} }}");
-    let _ = writeln!(w, "                Operand::Str => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if v as usize >= self.strings.len() {{ return Err(CodeError::BadIndex {{ pc, table: \"strings\", index: v }}); }} }}");
-    let _ = writeln!(w, "                Operand::Enum(name) => {{ let v = r.u8().map_err(|_| CodeError::Truncated {{ pc }})?; let ok = match *name {{");
-    for (name, _) in &all_enums {
-        let _ = writeln!(
-            w,
-            "                    \"{name}\" => {name}::from_wire(v).is_some(),"
-        );
-    }
-    let _ = writeln!(w, "                    _ => false }}; if !ok {{ return Err(CodeError::BadEnum {{ pc, name, value: v }}); }} }}");
-    let _ = writeln!(w, "                Operand::Idx(table) => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; let len = match *table {{");
-    for t in &schema.tables {
-        let _ = writeln!(
-            w,
-            "                    \"{}\" => self.{}.len(),",
-            t.name, t.name
-        );
-    }
-    let _ = writeln!(w, "                    _ => 0 }}; if v as usize >= len {{ return Err(CodeError::BadIndex {{ pc, table, index: v }}); }} }}");
-    let _ = writeln!(w, "            }} }}");
-    let _ = writeln!(w, "            last = Some(op);");
-    let _ = writeln!(w, "        }}");
-    let _ = writeln!(
-        w,
-        "        if last != Some(Opcode::Return) {{ return Err(CodeError::NoReturn); }}"
-    );
-    let _ = writeln!(w, "        // Control flow is forward-only and instruction-aligned, so a body always terminates; a callback body repeats once per item of a list (LLP 1017.003 D5).");
-    let _ = writeln!(w, "        boundaries.push(bytes.len());");
-    let _ = writeln!(w, "        for &(pc, target) in &jumps {{ let t = target as usize; if t <= pc || boundaries.binary_search(&t).is_err() {{ return Err(CodeError::BadJump {{ pc, target }}); }} }}");
-    // @ref LLP 1017.003 D5: a `Map`/`Filter` callback body runs from its
-    // opcode to its end once per item. No jump leaves a body, none lands
-    // inside one from outside (its end is fine: a branch around it), and
-    // bodies nest, so each run ends at its end.
-    let _ = writeln!(w, "        for &(b, end) in &bodies {{ for &(pc, target) in &jumps {{ let t = target as usize; let inside = b < pc && pc < end; if (inside && t > end) || (!inside && b < t && t < end) {{ return Err(CodeError::BadJump {{ pc, target }}); }} }} }}");
-    let _ = writeln!(w, "        Ok(())");
-    let _ = writeln!(w, "    }}");
+    let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
+    check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
     w.push_str("/// The compiled-component codec selected by a product.\n#[derive(Clone, Copy, Debug)] pub struct ComponentPlanLink(fn(&[u8]) -> Result<Plan, PlanError>);\n");
     w.push_str(
@@ -1517,41 +1465,4 @@ fn main() {
     );
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AccountOrigin {
-    account_origin_frame: [String; 3],
-    account_origin_policies: BTreeMap<String, u8>,
-    account_origin_part: Vec<Field>,
-}
-
-fn generate_account_origin(dir: &Path, table: AccountOrigin, digest: u64) {
-    let [header, blocks @ ..] = table.account_origin_frame.each_ref().map(String::as_str);
-    assert_eq!(header, "digest:u64");
-    let order = blocks.map(|block| match block {
-        "settings:bytes32" => 0,
-        "origin_envelope:bytes32" => 1,
-        _ => panic!("unknown account origin frame block {block}"),
-    });
-    assert_ne!(order[0], order[1]);
-    let policies = table.account_origin_policies;
-    assert_eq!(policies.len(), 1);
-    let mut out = format!(
-        "/// The digest of an account origin envelope.\n\
-         pub const ACCOUNT_ORIGIN_DIGEST: u64 = {digest:#018x};\n\
-         /// Seal an account's sole-copy rows at sign-out.\n\
-         pub const ACCOUNT_POLICY_KEEP_SEALED: u8 = {};\n\
-         const ACCOUNT_BLOCK_ORDER: [usize; 2] = {order:?};\n",
-        policies["keep_sealed"]
-    );
-    collection::write_codec(
-        &mut out,
-        "AccountPartition",
-        &table.account_origin_part,
-        &[],
-    );
-    std::fs::write(dir.join("account_collection.rs"), out)
-        .expect("write the account origin format");
 }

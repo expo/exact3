@@ -178,7 +178,8 @@ impl<D: DataSource> RunnerSelection<D> {
             return Err(exact_plan::PlanError::BadReference {
                 table: "component_def_frames",
                 row: 0,
-                field: "runner does not execute FRAMES_FORMAT_DIGEST; use CoreEngine or --static-web",
+                field:
+                    "runner does not execute FRAMES_FORMAT_DIGEST; use CoreEngine or --static-web",
             });
         }
         Ok(plan)

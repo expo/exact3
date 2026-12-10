@@ -4,9 +4,7 @@
 //! emit `dN(...)` calls without recursively unfolding the derive's entire DAG,
 //! while value-position derives unfold on demand to prove finite literal alternatives.
 
-use super::{
-    capture_thunk, lower_checked, Checked, Condition, Entry, Scope,
-};
+use super::{capture_thunk, lower_checked, Checked, Condition, Entry, Scope};
 use crate::plan::Plan;
 use exact_plan::bytecode::instructions;
 use exact_plan::{ArmsId, Code, Opcode, TypeKind, Value};
@@ -87,9 +85,7 @@ fn is_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [u8]) 
                 is_const = false;
                 break;
             }
-            Opcode::Call
-                if inst.args[0] as u32 == exact_plan::Stdlib::PerformanceNow as u32 =>
-            {
+            Opcode::Call if inst.args[0] as u32 == exact_plan::Stdlib::PerformanceNow as u32 => {
                 is_const = false;
                 break;
             }
@@ -187,8 +183,7 @@ pub(super) fn finite_lower(
                 cached.clone()
             } else {
                 let d = &cx.plan.derives[id as usize];
-                let mut u =
-                    lower_checked(cx.plan, d.body, &owner_scope, None, cx.traps, None)?;
+                let mut u = lower_checked(cx.plan, d.body, &owner_scope, None, cx.traps, None)?;
                 u.option = value.option;
                 cx.unfolded_cache.insert(cache_key, u.clone());
                 u
@@ -256,13 +251,22 @@ pub(super) fn lazy_derive_entry(
         .derive_facts
         .get_or_init(|| DeriveFacts::compute(plan));
     if (scope.dimension_strings || scope.finite_items)
-        && facts.const_derives.get(id as usize).copied().unwrap_or(false)
+        && facts
+            .const_derives
+            .get(id as usize)
+            .copied()
+            .unwrap_or(false)
     {
         return Ok(None);
     }
     let d = &plan.derives[id as usize];
     let js = crate::derive::call(plan, id, scope)?;
-    if facts.derive_traps.get(id as usize).copied().unwrap_or(false) {
+    if facts
+        .derive_traps
+        .get(id as usize)
+        .copied()
+        .unwrap_or(false)
+    {
         *traps = true;
     }
     Ok(Some(Entry {

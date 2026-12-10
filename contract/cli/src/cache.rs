@@ -146,7 +146,10 @@ impl SessionCache {
     }
 
     /// Parse a `.forma` design text using the content-addressed `ParsedDesignCache`.
-    pub fn parse_design(&mut self, text: &str) -> Result<Arc<forma::Design>, Vec<forma::Diagnostic>> {
+    pub fn parse_design(
+        &mut self,
+        text: &str,
+    ) -> Result<Arc<forma::Design>, Vec<forma::Diagnostic>> {
         let hash = sha256_bytes(text.as_bytes());
         if let Some(entry) = self.designs.get_mut(&hash) {
             self.tick = self.tick.wrapping_add(1);

@@ -186,7 +186,11 @@ component Lengths
         Ok(super::resource::quote(text))
     })
     .unwrap();
-    assert_eq!(values.len(), 2, "expected 2 reachable width alternatives, got {values:?}");
+    assert_eq!(
+        values.len(),
+        2,
+        "expected 2 reachable width alternatives, got {values:?}"
+    );
     assert!(js.contains("calc(10px + 1px + 2px)"), "{js}");
     assert!(js.contains("calc(10px + 0px + 0px)"), "{js}");
 }
@@ -195,9 +199,8 @@ component Lengths
 fn finite_condition_derives_stay_compact_and_refuse_eager_inlining_seed() {
     // LLP 1239.001 D2 W1: mirrors `apps/shop/product.contract:102-113` where a deep
     // derive DAG feeds a branch condition of a finite style attribute.
-    let mut source = String::from(
-        "component ShopStyle\n  state sel = \"a\"\n  state flag = true\n",
-    );
+    let mut source =
+        String::from("component ShopStyle\n  state sel = \"a\"\n  state flag = true\n");
     source.push_str("  derive d0 = flag ? sel + \"x\" : sel + \"y\"\n");
     for i in 1..=10 {
         source.push_str(&format!(

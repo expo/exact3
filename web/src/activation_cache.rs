@@ -149,11 +149,7 @@ impl ActivationCache {
             live_length: plan.facts.live_length,
             authored_tab_keys: plan.facts.authored_tab_keys.clone(),
             fragment_mode: census.fragment_mode.clone(),
-            unreachable_destructive: census
-                .unreachable_destructive
-                .iter()
-                .map(|n| n.0)
-                .collect(),
+            unreachable_destructive: census.unreachable_destructive.iter().map(|n| n.0).collect(),
             row_markup_present: census.row_markup.is_some(),
             viewport_bake_keys: plan
                 .facts
@@ -166,11 +162,7 @@ impl ActivationCache {
         }
     }
 
-    pub(crate) fn run(
-        plan: &Plan,
-        page: &mut Page,
-        census: &mut Census,
-    ) -> Result<(), String> {
+    pub(crate) fn run(plan: &Plan, page: &mut Page, census: &mut Census) -> Result<(), String> {
         if !Self::eligible(plan, census) {
             return crate::resource::script(plan, page, census);
         }
@@ -237,7 +229,9 @@ fn capture_output(
         mode_css,
         emitted: census.emitted.clone(),
         document_handlers: census.document_handlers.clone(),
-        emitted_handlers: census.emitted_handlers.saturating_sub(prev_emitted_handlers),
+        emitted_handlers: census
+            .emitted_handlers
+            .saturating_sub(prev_emitted_handlers),
         root_height: census.root_height,
         local_insets: census.local_insets,
         paired_paint: census.paired_paint,

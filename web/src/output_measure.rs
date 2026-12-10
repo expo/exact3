@@ -83,7 +83,9 @@ pub(crate) fn measure_brotli_parallel(
             });
         }
     });
-    let map = results.into_inner().expect("brotli worker mutex poisoned")?;
+    let map = results
+        .into_inner()
+        .expect("brotli worker mutex poisoned")?;
     Ok((map, total_bytes))
 }
 

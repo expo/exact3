@@ -10,7 +10,6 @@
 mod builder;
 mod helpers;
 mod index;
-pub use index::PlanIndex;
 use super::*;
 use builder::Builder;
 use exact_core_eval::{run, ResourcePart, Scope, Step, Trap};
@@ -22,6 +21,7 @@ use exact_plan::{
 };
 use exact_plan_kernel_helpers::bridge;
 use helpers::{row_keys_for, static_resources, viewport_record};
+pub use index::PlanIndex;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;

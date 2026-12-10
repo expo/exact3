@@ -72,7 +72,13 @@ pub(crate) fn publish(
     out: &Path,
     files: BTreeMap<String, Vec<u8>>,
 ) -> Result<Outcome, Box<Diagnostic>> {
-    publish_recorded(out, files, None, &mut Default::default(), Measure::ExactBrotli)
+    publish_recorded(
+        out,
+        files,
+        None,
+        &mut Default::default(),
+        Measure::ExactBrotli,
+    )
 }
 
 #[cfg(test)]
@@ -182,7 +188,9 @@ pub(crate) fn publish_recorded(
                 |asset| asset.digest.clone(),
             );
             if measure == Measure::ExactBrotli {
-                distinct_blobs.entry(revision.clone()).or_insert(bytes.as_slice());
+                distinct_blobs
+                    .entry(revision.clone())
+                    .or_insert(bytes.as_slice());
             }
             revisions.insert(name.as_str(), revision);
         }
@@ -348,7 +356,10 @@ mod tests {
         use super::{brotli_bytes, measure_brotli_parallel};
         let payloads: Vec<(String, Vec<u8>)> = (0..12)
             .map(|i| {
-                let text = format!("route-{i}: {}", "exact3 static web payload ".repeat(100 + i * 73));
+                let text = format!(
+                    "route-{i}: {}",
+                    "exact3 static web payload ".repeat(100 + i * 73)
+                );
                 (format!("rev-{i:02}"), text.into_bytes())
             })
             .collect();
@@ -363,11 +374,11 @@ mod tests {
                 .collect(),
         )
         .unwrap();
-        assert_eq!(par, seq, "parallel Brotli-11 must match sequential byte-for-byte");
         assert_eq!(
-            total,
-            payloads.iter().map(|(_, b)| b.len()).sum::<usize>()
+            par, seq,
+            "parallel Brotli-11 must match sequential byte-for-byte"
         );
+        assert_eq!(total, payloads.iter().map(|(_, b)| b.len()).sum::<usize>());
     }
 
     #[test]

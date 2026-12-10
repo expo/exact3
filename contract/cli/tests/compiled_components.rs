@@ -760,11 +760,13 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
     // (`FRAMES_FORMAT_DIGEST`) round-trips through `Plan::decode`, is validated for DAG
     // acyclicity and slot/action ownership, and is refused loudly by `runner/`.
     let mut framed = comp_plan.clone();
-    framed.component_def_frames.push(exact_plan::ComponentDefFramesRow {
-        def: exact_plan::ComponentDefsId(0),
-        slots: exact_plan::SlotsRange { start: 0, len: 0 },
-        action_props: exact_plan::ActionsRange { start: 0, len: 0 },
-    });
+    framed
+        .component_def_frames
+        .push(exact_plan::ComponentDefFramesRow {
+            def: exact_plan::ComponentDefsId(0),
+            slots: exact_plan::SlotsRange { start: 0, len: 0 },
+            action_props: exact_plan::ActionsRange { start: 0, len: 0 },
+        });
     assert!(framed.uses_frames_format());
     let framed_bytes = framed.encode();
     assert_eq!(

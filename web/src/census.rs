@@ -114,7 +114,8 @@ pub(crate) struct Census {
     pub(crate) row_tables: BTreeSet<u32>,
     pub events_multiple: bool,
     pub(crate) list_windows: crate::list_window::Selection,
-    pub(crate) activation_cache: Option<std::rc::Rc<std::cell::RefCell<crate::activation_cache::ActivationCache>>>,
+    pub(crate) activation_cache:
+        Option<std::rc::Rc<std::cell::RefCell<crate::activation_cache::ActivationCache>>>,
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
     /// Every document's activation runs as a route module its inline boot opens

@@ -983,15 +983,7 @@ fn share_view_props(
             return Err(error);
         }
         for children in node.child_lists_mut() {
-            share_view_props(
-                children,
-                derives,
-                shared,
-                actions,
-                c,
-                file,
-                component_index,
-            )?;
+            share_view_props(children, derives, shared, actions, c, file, component_index)?;
         }
     }
     Ok(())

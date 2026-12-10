@@ -917,9 +917,9 @@ fn lower_checked(
                     })
                 }
                 Opcode::LoadDerive
-                    if scope.component_def.is_some_and(|(_, start, len, _)| {
-                        id >= start && id < start + len
-                    }) =>
+                    if scope
+                        .component_def
+                        .is_some_and(|(_, start, len, _)| id >= start && id < start + len) =>
                 {
                     let (_, start, _, _) = scope.component_def.unwrap();
                     let prop_idx = id - start;

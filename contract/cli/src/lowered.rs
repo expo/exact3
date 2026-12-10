@@ -9,8 +9,7 @@ use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 
 type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), contract_lower::LowerError> + 'a;
 
-type TypedHoles =
-    std::collections::BTreeMap<(u32, u32, u32, u32), contract_types::HoleInfo>;
+type TypedHoles = std::collections::BTreeMap<(u32, u32, u32, u32), contract_types::HoleInfo>;
 
 pub(crate) fn compile_path_warned(
     path: &Path,
@@ -30,7 +29,10 @@ pub(crate) fn compile_path_warned_with_holes(
     surfaces: bool,
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
-) -> (Result<(Plan, Option<SourceMap>), Vec<CompileError>>, TypedHoles) {
+) -> (
+    Result<(Plan, Option<SourceMap>), Vec<CompileError>>,
+    TypedHoles,
+) {
     let mut holes = TypedHoles::new();
     let res = compile_path_lowered(
         path,
@@ -471,7 +473,15 @@ pub(crate) fn compile_file_lowered<'a>(
     warned: Option<&mut Vec<CompileError>>,
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
-    compile_file_lowered_with_holes(file, assets, strings, target, warned, finalize_account, None)
+    compile_file_lowered_with_holes(
+        file,
+        assets,
+        strings,
+        target,
+        warned,
+        finalize_account,
+        None,
+    )
 }
 
 fn compile_file_lowered_with_holes<'a>(

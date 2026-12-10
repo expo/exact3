@@ -323,7 +323,11 @@ fn detect_pk_find(plan: &Plan, code: Code, is_const_derive: &[bool]) -> Option<P
         return None;
     }
     let list_derive_id = ops[0].args[0] as u32;
-    if !is_const_derive.get(list_derive_id as usize).copied().unwrap_or(false) {
+    if !is_const_derive
+        .get(list_derive_id as usize)
+        .copied()
+        .unwrap_or(false)
+    {
         return None;
     }
     let filter_end_pc = ops[1].args[0] as usize;

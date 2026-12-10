@@ -78,7 +78,13 @@ pub(crate) fn ensure_factory(
     scope: &Scope,
     census: &mut Census,
     split: bool,
-    emit_body: impl FnOnce(&Plan, exact_plan::ArmsId, &mut Census, &Scope, bool) -> Result<String, String>,
+    emit_body: impl FnOnce(
+        &Plan,
+        exact_plan::ArmsId,
+        &mut Census,
+        &Scope,
+        bool,
+    ) -> Result<String, String>,
 ) -> Result<String, String> {
     let idx = def_id.0;
     let name = format!("_c{idx}");
@@ -117,13 +123,22 @@ pub(crate) fn emit_use_call(
     scope: &Scope,
     census: &mut Census,
     split: bool,
-    emit_body: impl FnOnce(&Plan, exact_plan::ArmsId, &mut Census, &Scope, bool) -> Result<String, String>,
+    emit_body: impl FnOnce(
+        &Plan,
+        exact_plan::ArmsId,
+        &mut Census,
+        &Scope,
+        bool,
+    ) -> Result<String, String>,
 ) -> Result<String, String> {
     let u = plan.component_use(use_id);
     let def = plan.component_def(u.def);
     let factory = ensure_factory(plan, u.def, scope, census, split, emit_body)?;
     let key_expr = if scope.qualified_keys {
-        format!("JSON.stringify([...JSON.parse(k||'[]'),['u',{}]])", use_id.0)
+        format!(
+            "JSON.stringify([...JSON.parse(k||'[]'),['u',{}]])",
+            use_id.0
+        )
     } else {
         format!("k+':u{}'", use_id.0)
     };
@@ -151,9 +166,13 @@ mod tests {
         let mut rest = html;
         while let Some(start) = rest.find("<script") {
             let after_open = &rest[start..];
-            let Some(gt) = after_open.find('>') else { break };
+            let Some(gt) = after_open.find('>') else {
+                break;
+            };
             let body = &after_open[gt + 1..];
-            let Some(end) = body.find("</script>") else { break };
+            let Some(end) = body.find("</script>") else {
+                break;
+            };
             out.push_str(&body[..end]);
             rest = &body[end + "</script>".len()..];
         }
@@ -164,12 +183,7 @@ mod tests {
         use oxc_ast::AstKind;
         use oxc_span::GetSpan;
         let allocator = oxc_allocator::Allocator::default();
-        let parsed = oxc_parser::Parser::new(
-            &allocator,
-            js,
-            oxc_span::SourceType::mjs(),
-        )
-        .parse();
+        let parsed = oxc_parser::Parser::new(&allocator, js, oxc_span::SourceType::mjs()).parse();
         assert!(
             parsed.diagnostics.is_empty(),
             "emitted web JS must parse cleanly: {:?}",
@@ -256,7 +270,11 @@ component Badge
         let app_json = r#"{"name":"badge-w10","id":"com.example.badgew10","app":{"id":"com.example.badgew10","name":"badge-w10"}}"#;
         std::fs::write(dir50.path().join("app.json"), app_json).unwrap();
         std::fs::write(dir400.path().join("app.json"), app_json).unwrap();
-        std::fs::write(dir50.path().join("app.contract"), repeated_component_app(50)).unwrap();
+        std::fs::write(
+            dir50.path().join("app.contract"),
+            repeated_component_app(50),
+        )
+        .unwrap();
         std::fs::write(
             dir400.path().join("app.contract"),
             repeated_component_app(400),

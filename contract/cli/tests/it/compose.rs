@@ -148,8 +148,7 @@ component App
         .code(derive_row.body)
         .windows(2)
         .filter(|w| {
-            w[0] == exact_plan::Opcode::Call as u8
-                && w[1] == exact_plan::Stdlib::ToString as u8
+            w[0] == exact_plan::Opcode::Call as u8 && w[1] == exact_plan::Stdlib::ToString as u8
         })
         .count();
     assert_eq!(

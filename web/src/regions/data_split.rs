@@ -74,7 +74,10 @@ const RUNTIME_NAMES: [&str; 5] = [
 
 /// Whether `regionPaths` carries a route module (used by `view-arms.rs` for inactive tabs).
 /// Check whether `name` is currently loaded in `regionLoaded` (always true when not in a split).
-pub(crate) fn tab_panel_active_expr(plan: &Plan, region_id: exact_plan::RegionsId) -> Option<String> {
+pub(crate) fn tab_panel_active_expr(
+    plan: &Plan,
+    region_id: exact_plan::RegionsId,
+) -> Option<String> {
     if !plan.routes.iter().any(|r| r.tab) {
         return None;
     }

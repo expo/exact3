@@ -44,7 +44,10 @@ fn prose_edits_at_every_depth_preserve_the_generated_digest() {
 #[test]
 fn all_four_format_6_digest_tiers_are_distinct_and_legacy_digests_stay_pinned() {
     assert_eq!(exact_plan::FORMAT_DIGEST, 0xfbb721f953ff9d87);
-    assert_ne!(exact_plan::FORMAT_DIGEST, exact_plan::EXTENDED_FORMAT_DIGEST);
+    assert_ne!(
+        exact_plan::FORMAT_DIGEST,
+        exact_plan::EXTENDED_FORMAT_DIGEST
+    );
     assert_ne!(
         exact_plan::EXTENDED_FORMAT_DIGEST,
         exact_plan::COMPONENTS_FORMAT_DIGEST

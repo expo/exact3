@@ -84,12 +84,7 @@ fn entry_error(path: &Path, id: &str, message: String) -> CompileError {
 }
 
 pub(super) fn held_contract_text(key: &Path) -> Option<String> {
-    super::CONTRACT_TEXT.with(|t| {
-        t.borrow()
-            .iter()
-            .find(|(p, _)| p == key)
-            .map(|(_, s)| s.clone())
-    })
+    super::overlays::held_contract_text(key)
 }
 
 fn utf8(path: &Path) -> io::Result<&str> {

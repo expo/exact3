@@ -32,7 +32,9 @@ impl<'a> InjectCache<'a> {
     fn scope(&mut self, target: usize, types: &Types, file: &File) -> Scope {
         self.scopes
             .entry(target)
-            .or_insert_with(|| types.component_scope(&file.components[target], &types.components[target]))
+            .or_insert_with(|| {
+                types.component_scope(&file.components[target], &types.components[target])
+            })
             .clone()
     }
 }

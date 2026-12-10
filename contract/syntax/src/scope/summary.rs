@@ -23,9 +23,15 @@ pub struct FileRefSummary {
 pub fn summary(file: &File) -> FileRefSummary {
     let mut out = FileRefSummary::default();
     for style in &file.styles {
-        out.bound.extend(style.params.iter().map(|p| p.name.clone()));
+        out.bound
+            .extend(style.params.iter().map(|p| p.name.clone()));
         collect_attrs(&style.attrs, false, &mut out.bound, &mut out.called);
-        collect_attrs(&style.reduced_motion, false, &mut out.bound, &mut out.called);
+        collect_attrs(
+            &style.reduced_motion,
+            false,
+            &mut out.bound,
+            &mut out.called,
+        );
     }
     for decoration in &file.decorations {
         collect_attrs(&decoration.attrs, false, &mut out.bound, &mut out.called);
@@ -73,13 +79,7 @@ pub fn summary(file: &File) -> FileRefSummary {
     }
     let vnext = file.names.vnext();
     for c in &file.components {
-        collect_component(
-            c,
-            vnext,
-            &mut out.bound,
-            &mut out.called,
-            &mut out.sources,
-        );
+        collect_component(c, vnext, &mut out.bound, &mut out.called, &mut out.sources);
     }
     if let Some(block) = &file.members {
         collect_component(

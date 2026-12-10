@@ -1,9 +1,7 @@
 //! A plan with the facts projection reads from all of it. Each expression
 //! lowered reads them, so each is computed once per plan, not once per read.
 
-use exact_core_engine::{
-    project_static_snapshot_indexed, DevStyleSnapshot, PlanIndex,
-};
+use exact_core_engine::{project_static_snapshot_indexed, DevStyleSnapshot, PlanIndex};
 use exact_core_route::Routes;
 use exact_plan::{HandlersId, HandlersRow, TimersRow};
 use std::{
@@ -292,10 +290,7 @@ impl<'p> Plan<'p> {
         }
     }
 
-    pub(crate) fn boot(
-        &self,
-        url: &str,
-    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+    pub(crate) fn boot(&self, url: &str) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
         let cache = self.router_cache.unwrap_or(&fresh);
         #[cfg(test)]

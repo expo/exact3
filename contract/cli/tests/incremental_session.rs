@@ -65,7 +65,10 @@ fn warm_session_parses_exactly_one_file_on_128_screen_edit_and_is_byte_identical
     let mut session = CompileSession::new();
     let cold_plan = session.compile_path(&entry).expect("cold compile");
     let cold_stats = session.cache_stats();
-    assert_eq!(cold_stats.file_misses, 129, "cold compile parses 128 screens + app.contract");
+    assert_eq!(
+        cold_stats.file_misses, 129,
+        "cold compile parses 128 screens + app.contract"
+    );
     assert_eq!(cold_stats.file_hits, 0);
 
     // Edit exactly 1 screen file (screen_42.contract) and rebuild in the same session.
@@ -140,7 +143,9 @@ fn warm_session_invalidates_honestly_across_theme_fn_collision_data_and_error_re
         "use tag from \"./helper.contract\"\ndata items: string[] from \"./items.json\"\ntheme\n  ink = #445566\ncomponent App\n  view\n    column\n      for it in items key=it\n        text tag(it) color=\"ink\"\n",
     )
     .unwrap();
-    let p2 = session.compile_path(&entry).expect("after inline theme edit");
+    let p2 = session
+        .compile_path(&entry)
+        .expect("after inline theme edit");
     let fresh2 = CompileSession::new().compile_path(&entry).unwrap();
     assert_eq!(p2.encode(), fresh2.encode());
     assert_ne!(p2.encode(), p1.encode());
@@ -154,7 +159,10 @@ fn warm_session_invalidates_honestly_across_theme_fn_collision_data_and_error_re
 
     // 4. Failure-to-repair edit: syntax error does not poison cache for subsequent repair.
     fs::write(&helper, "fn tag(s: string): string = `[\n").unwrap();
-    assert!(session.compile_path(&entry).is_err(), "broken syntax must fail");
+    assert!(
+        session.compile_path(&entry).is_err(),
+        "broken syntax must fail"
+    );
     fs::write(&helper, "fn tag(s: string): string = `(${s})`\n").unwrap();
     let p4 = session.compile_path(&entry).expect("after repair");
     let fresh4 = CompileSession::new().compile_path(&entry).unwrap();
@@ -172,7 +180,9 @@ fn warm_session_invalidates_honestly_across_theme_fn_collision_data_and_error_re
         "use tag from \"./helper.contract\"\ndata items: string[] from \"./items.json\"\nfn localHelper(): string = \"from-app\"\ncomponent App\n  view\n    column\n      text localHelper()\n      for it in items key=it\n        text tag(it)\n",
     )
     .unwrap();
-    let p5 = session.compile_path(&entry).expect("after cross-file fn collision");
+    let p5 = session
+        .compile_path(&entry)
+        .expect("after cross-file fn collision");
     let fresh5 = CompileSession::new().compile_path(&entry).unwrap();
     assert_eq!(p5.encode(), fresh5.encode());
 }
@@ -183,11 +193,7 @@ fn warm_session_invalidates_honestly_across_theme_fn_collision_data_and_error_re
 fn concurrent_sessions_with_conflicting_overlays_stay_strictly_isolated() {
     let tmp = TempDir::new("w10-128");
     let entry = tmp.path().join("app.contract");
-    fs::write(
-        &entry,
-        "component App\n  view\n    text \"disk\"\n",
-    )
-    .unwrap();
+    fs::write(&entry, "component App\n  view\n    text \"disk\"\n").unwrap();
 
     let expected_a = contract::compile("component App\n  view\n    text \"overlay-A\"\n")
         .unwrap()
@@ -201,10 +207,7 @@ fn concurrent_sessions_with_conflicting_overlays_stay_strictly_isolated() {
     let entry_b = entry.clone();
     let t1 = std::thread::spawn(move || {
         let mut s = CompileSession::new();
-        s.set_contract_overlay(
-            &entry_a,
-            "component App\n  view\n    text \"overlay-A\"\n",
-        );
+        s.set_contract_overlay(&entry_a, "component App\n  view\n    text \"overlay-A\"\n");
         for _ in 0..16 {
             let p = s.compile_path(&entry_a).unwrap();
             assert_eq!(p.encode(), expected_a);
@@ -212,10 +215,7 @@ fn concurrent_sessions_with_conflicting_overlays_stay_strictly_isolated() {
     });
     let t2 = std::thread::spawn(move || {
         let mut s = CompileSession::new();
-        s.set_contract_overlay(
-            &entry_b,
-            "component App\n  view\n    text \"overlay-B\"\n",
-        );
+        s.set_contract_overlay(&entry_b, "component App\n  view\n    text \"overlay-B\"\n");
         for _ in 0..16 {
             let p = s.compile_path(&entry_b).unwrap();
             assert_eq!(p.encode(), expected_b);

@@ -60,8 +60,7 @@ fn kept(p: &Plan) -> Vec<u32> {
     let keyed = |r: u32| p.regions[r as usize].kind == RegionKind::Each;
     let outer: Vec<u32> = (0..p.regions.len() as u32)
         .filter(|&r| {
-            p.regions[r as usize].arm.is_none()
-                && !p.is_component_region(exact_plan::RegionsId(r))
+            p.regions[r as usize].arm.is_none() && !p.is_component_region(exact_plan::RegionsId(r))
         })
         .collect();
     if p.component_uses.iter().any(|u| u.arm.is_none()) {

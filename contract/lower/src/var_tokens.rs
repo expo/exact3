@@ -112,7 +112,14 @@ impl Tokens {
             },
             None => (None, true),
         };
-        Self::from_parsed(design.is_some(), own.as_ref(), parsed, packages, theme, None)
+        Self::from_parsed(
+            design.is_some(),
+            own.as_ref(),
+            parsed,
+            packages,
+            theme,
+            None,
+        )
     }
 
     fn declares(&self, name: &str) -> bool {

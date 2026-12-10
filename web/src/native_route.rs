@@ -236,8 +236,8 @@ fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<Stri
         if timer.change {
             continue;
         }
-        let gate_ok = timer.gate.len == 0
-            || matches!(snap.eval_root(timer.gate), Ok(Value::Bool(true)));
+        let gate_ok =
+            timer.gate.len == 0 || matches!(snap.eval_root(timer.gate), Ok(Value::Bool(true)));
         if !gate_ok {
             continue;
         }
@@ -300,7 +300,13 @@ impl Scope for NavigateProbe<'_> {
             Err(Trap::BadParam { pc, index })
         }
     }
-    fn send(&mut self, _index: usize, _source: StrId, _args: Vec<Value>, _pc: usize) -> Result<(), Trap> {
+    fn send(
+        &mut self,
+        _index: usize,
+        _source: StrId,
+        _args: Vec<Value>,
+        _pc: usize,
+    ) -> Result<(), Trap> {
         self.sent = true;
         Ok(())
     }
@@ -404,7 +410,12 @@ pub(crate) fn prove(
     let initial_slots: Vec<Value> = plan
         .slots
         .iter()
-        .map(|s| runner.slot(plan.str(s.name)).cloned().unwrap_or(Value::Unit))
+        .map(|s| {
+            runner
+                .slot(plan.str(s.name))
+                .cloned()
+                .unwrap_or(Value::Unit)
+        })
         .collect();
     let initial = plan
         .slots

@@ -277,8 +277,7 @@ pub fn attrs() -> Vec<(&'static str, AttrTarget)> {
 }
 
 pub(crate) fn attrs_ref() -> &'static [(&'static str, AttrTarget)] {
-    static ATTRS: std::sync::OnceLock<Vec<(&'static str, AttrTarget)>> =
-        std::sync::OnceLock::new();
+    static ATTRS: std::sync::OnceLock<Vec<(&'static str, AttrTarget)>> = std::sync::OnceLock::new();
     ATTRS.get_or_init(|| {
         // A part's declaration (`::placeholder color`) is no attribute to write:
         // `contract vocab ::placeholder` describes the block. Nor is lowering's

@@ -106,47 +106,48 @@ fn parses(text: &str) -> bool {
 /// The schema's roles, as the crate checks a design against them.
 pub fn vocab() -> forma::Vocab {
     static VOCAB: std::sync::OnceLock<forma::Vocab> = std::sync::OnceLock::new();
-    VOCAB.get_or_init(|| {
-        let hex = |c: u32| format!("#{c:08x}");
-        let named_lengths = forma::Vocab::named_lengths(
-            exact_kernel_style::TEXT_STYLES
+    VOCAB
+        .get_or_init(|| {
+            let hex = |c: u32| format!("#{c:08x}");
+            let named_lengths = forma::Vocab::named_lengths(
+                exact_kernel_style::TEXT_STYLES
+                    .iter()
+                    .map(|s| (s.name, s.alias)),
+                exact_kernel_style::NAMED_LENGTHS
+                    .iter()
+                    .copied()
+                    .chain(exact_kernel_style::LENGTH_RAMPS.iter().map(|(n, _)| *n)),
+            );
+            let sizes = named_lengths
                 .iter()
-                .map(|s| (s.name, s.alias)),
-            exact_kernel_style::NAMED_LENGTHS
-                .iter()
-                .copied()
-                .chain(exact_kernel_style::LENGTH_RAMPS.iter().map(|(n, _)| *n)),
-        );
-        let sizes = named_lengths
-            .iter()
-            .filter_map(|name| {
-                use exact_kernel_style::style::relative::{parse, MEDIUM};
-                let (unit, n) = parse(name)?;
-                let px = f64::from(
-                    unit.basis(MEDIUM, MEDIUM, 1.0, &exact_kernel_style::Env::default()) * n,
-                );
-                Some((name.clone(), exact_num::Shortest(px).to_string()))
-            })
-            .chain(crate::scale::sizes())
-            .collect();
-        forma::Vocab {
-            roles: exact_kernel_style::COLOR_ROLES
-                .iter()
-                .map(|r| forma::Role {
-                    name: r.name.into(),
-                    system: roles::is_css_system(r),
-                    fallback: [hex(r.light), hex(r.dark)],
-                    accent: roles::web_accent(r),
+                .filter_map(|name| {
+                    use exact_kernel_style::style::relative::{parse, MEDIUM};
+                    let (unit, n) = parse(name)?;
+                    let px = f64::from(
+                        unit.basis(MEDIUM, MEDIUM, 1.0, &exact_kernel_style::Env::default()) * n,
+                    );
+                    Some((name.clone(), exact_num::Shortest(px).to_string()))
                 })
-                .collect(),
-            named_lengths,
-            bases: exact_kernel_style::style::scale::names()
-                .map(String::from)
-                .collect(),
-            sizes,
-        }
-    })
-    .clone()
+                .chain(crate::scale::sizes())
+                .collect();
+            forma::Vocab {
+                roles: exact_kernel_style::COLOR_ROLES
+                    .iter()
+                    .map(|r| forma::Role {
+                        name: r.name.into(),
+                        system: roles::is_css_system(r),
+                        fallback: [hex(r.light), hex(r.dark)],
+                        accent: roles::web_accent(r),
+                    })
+                    .collect(),
+                named_lengths,
+                bases: exact_kernel_style::style::scale::names()
+                    .map(String::from)
+                    .collect(),
+                sizes,
+            }
+        })
+        .clone()
 }
 
 pub(crate) fn vocab_ref() -> &'static forma::Vocab {

@@ -556,7 +556,8 @@ fn attr_is_literal(
     if let Some(a) = attrs.iter().rev().find(|a| a.name == name) {
         return matches!(&a.value, Expr::Str(s, _) if s == expected);
     }
-    let Some(Expr::Ident(class_name, _)) = attrs.iter().find(|a| a.name == "class").map(|a| &a.value)
+    let Some(Expr::Ident(class_name, _)) =
+        attrs.iter().find(|a| a.name == "class").map(|a| &a.value)
     else {
         return false;
     };
@@ -596,8 +597,10 @@ fn use_contexts<'a>(
             }
             Node::WithStyle { .. } => (plain, pop, merged, true),
             Node::Element { tag, attrs, .. } => {
-                let bad_button = tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
-                let bad_list = tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none");
+                let bad_button =
+                    tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
+                let bad_list =
+                    tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none");
                 let a11y_merge = attrs
                     .iter()
                     .any(|a| a.name == "a11y-merge" && matches!(a.value, Expr::Bool(true, _)));
@@ -642,7 +645,13 @@ pub(crate) fn prepare(
     capture_callers: bool,
     work: &mut AdmissionWork,
 ) -> Option<Prepared> {
-    prepare_with_expanded(checked.file, &checked.types, &checked.expanded, capture_callers, work)
+    prepare_with_expanded(
+        checked.file,
+        &checked.types,
+        &checked.expanded,
+        capture_callers,
+        work,
+    )
 }
 
 pub(crate) fn prepare_with_expanded(

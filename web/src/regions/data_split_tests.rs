@@ -887,7 +887,12 @@ fn shop_splits_into_authenticated_modules_and_stays_compact() {
         .collect();
     assert_eq!(reading.views, expected, "apps/shop route views");
     let regions = &result.result["regions"];
-    let runtime = out.join(regions["continuation"].as_str().unwrap().trim_start_matches('/'));
+    let runtime = out.join(
+        regions["continuation"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches('/'),
+    );
     let home = out.join(
         regions["templates"]["home"]
             .as_str()

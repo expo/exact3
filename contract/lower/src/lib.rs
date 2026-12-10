@@ -534,7 +534,11 @@ fn lower_with_sites(
 /// (an empty `Err` when only those stop it).
 fn lower_body<'a>(
     l: &mut Lowerer<'a>,
-    (file, types, full_ex): (&'a File, &'a contract_types::Types, &'a contract_syntax::Expanded),
+    (file, types, full_ex): (
+        &'a File,
+        &'a contract_types::Types,
+        &'a contract_syntax::Expanded,
+    ),
     ex: &'a contract_syntax::Expanded,
     compiled: Option<&'a components::Prepared>,
     (asset_root, targets): (Option<&Path>, Vec<icons::Target>),

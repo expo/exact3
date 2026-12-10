@@ -1112,7 +1112,10 @@ fn walk_strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
         | Expr::OutcomeIs { subject: a, .. }
         | Expr::ParseId { expr: a, .. }
         | Expr::Arrow { body: a, .. } => walk_strings(a, strict, out),
-        Expr::Binary(_, a, b, _) | Expr::Let { value: a, body: b, .. } => {
+        Expr::Binary(_, a, b, _)
+        | Expr::Let {
+            value: a, body: b, ..
+        } => {
             walk_strings(a, strict, out);
             walk_strings(b, strict, out);
         }

@@ -361,7 +361,9 @@ impl Lowerer<'_> {
                             continue;
                         }
                         let owner = match self.sharing.thunks[i].owner {
-                            Owner::Root | Owner::Instance => Some((None, self.sharing.root_scope.clone())),
+                            Owner::Root | Owner::Instance => {
+                                Some((None, self.sharing.root_scope.clone()))
+                            }
                             Owner::Arm { tag, arm } => self
                                 .arm_scopes
                                 .get(&(tag, arm))
@@ -396,7 +398,9 @@ impl Lowerer<'_> {
                         continue;
                     }
                     let Some((owner, own_scope)) = (match self.sharing.thunks[i].owner {
-                        Owner::Root | Owner::Instance => Some((None, self.sharing.root_scope.clone())),
+                        Owner::Root | Owner::Instance => {
+                            Some((None, self.sharing.root_scope.clone()))
+                        }
                         Owner::Arm { tag, arm } => self
                             .arm_scopes
                             .get(&(tag, arm))
@@ -648,10 +652,7 @@ mod svg_cost {
 mod tests {
     use super::*;
 
-    fn lower_metered(
-        source: &str,
-        mut meter: SharingMeter,
-    ) -> (exact_plan::Plan, SharingMeter) {
+    fn lower_metered(source: &str, mut meter: SharingMeter) -> (exact_plan::Plan, SharingMeter) {
         let file = contract_syntax::parse(source).unwrap();
         let checked = contract_types::check(&file, crate::tags::style).unwrap();
         contract_analyze::check(&checked).unwrap();

@@ -186,7 +186,8 @@ impl Scope for ComponentFrame<'_> {
                 if depth >= 64 {
                     return Err(Trap::CallDepth { pc });
                 }
-                let val = exact_core_eval::run_at_depth(&self.args[k], plan, self.outer, depth + 1)?;
+                let val =
+                    exact_core_eval::run_at_depth(&self.args[k], plan, self.outer, depth + 1)?;
                 self.cache[k] = Some(val.clone());
                 return Ok(Some(val));
             }

@@ -55,14 +55,16 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     slots(plan).binary_search(&id).map_err(|_| "derive slot")?,
                 ),
                 Opcode::LoadDerive
-                    if scope.component_def.is_some_and(|(_, start, len, _)| {
-                        id >= start && id < start + len
-                    }) =>
+                    if scope
+                        .component_def
+                        .is_some_and(|(_, start, len, _)| id >= start && id < start + len) =>
                 {
                     let (_, start, _, _) = scope.component_def.unwrap();
                     format!("$p[{}]", id - start)
                 }
-                Opcode::LoadDerive if !conditional && !lazy_input(plan, id) && scope.component_def.is_none() => {
+                Opcode::LoadDerive
+                    if !conditional && !lazy_input(plan, id) && scope.component_def.is_none() =>
+                {
                     call(plan, id, scope)?
                 }
                 Opcode::LoadDerive => {
