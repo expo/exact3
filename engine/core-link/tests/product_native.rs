@@ -91,3 +91,130 @@ fn shop_emits_native_tables_and_admits_with_zero_missing_constructs() {
         admission.missing
     );
 }
+
+#[test]
+fn plan_uses_material_distinguishes_static_none_from_active_and_dynamic_materials() {
+    let compile = |body: &str| {
+        let src = format!("component App\n{body}");
+        contract::compile(&src).unwrap_or_else(|e| panic!("compile failed for `{src}`: {e}"))
+    };
+
+    // Statically cleared material ("none") does not select native material support.
+    let explicit_none = compile(
+        r#"  view
+    column backgroundMaterial="none"
+      text "Plain"
+"#,
+    );
+    assert!(
+        !exact_core_link::plan_uses_material(&explicit_none),
+        "static backgroundMaterial=\"none\" must not select material support"
+    );
+
+    // Closed ternary whose every arm is "none" is also statically inactive.
+    let closed_all_none = compile(
+        r#"  state flag = false
+  view
+    column backgroundMaterial=(flag ? "none" : "none")
+      text "Plain"
+"#,
+    );
+    assert!(
+        !exact_core_link::plan_uses_material(&closed_all_none),
+        "closed backgroundMaterial with only \"none\" arms must not select material support"
+    );
+
+    // Active static material ("glass", "regular") selects material support.
+    for mat in ["glass", "regular", "thin"] {
+        let active = compile(&format!(
+            "  view\n    column backgroundMaterial=\"{mat}\"\n      text \"Mat\"\n"
+        ));
+        assert!(
+            exact_core_link::plan_uses_material(&active),
+            "backgroundMaterial=\"{mat}\" must select material support"
+        );
+    }
+
+    // Dynamic state-bound material (closed choice with one active arm, or open state) selects support.
+    let dynamic_choice = compile(
+        r#"  state on = false
+  view
+    column backgroundMaterial=(on ? "glass" : "none")
+      text "Toggle"
+"#,
+    );
+    assert!(
+        exact_core_link::plan_uses_material(&dynamic_choice),
+        "dynamic backgroundMaterial ternary with active arm must select material support"
+    );
+
+    let open_state = compile(
+        r#"  state mat = "none"
+  action setMat(v: string)
+    mat = v
+  view
+    column backgroundMaterial=mat
+      input value=mat input=setMat aria-label="Material"
+"#,
+    );
+    assert!(
+        exact_core_link::plan_uses_material(&open_state),
+        "open state-bound backgroundMaterial must conservatively select material support"
+    );
+
+    // Active glassGroup, buttonStyle, glassInteractive=true, and -exact-glass-tint select support.
+    let group_auto = compile(
+        r#"  view
+    row glassGroup="auto" gap=8
+      text "Group"
+"#,
+    );
+    assert!(exact_core_link::plan_uses_material(&group_auto));
+
+    let group_zero = compile(
+        r#"  view
+    row glassGroup=0
+      text "Group"
+"#,
+    );
+    assert!(exact_core_link::plan_uses_material(&group_zero));
+
+    let button_style = compile(
+        r#"  action go
+  view
+    button "Go" appearance="auto" buttonStyle="glass" press=go
+"#,
+    );
+    assert!(exact_core_link::plan_uses_material(&button_style));
+
+    // Static glassInteractive=false without any active material stays inactive; true selects support.
+    let inactive_interactive = compile(
+        r#"  view
+    box backgroundMaterial="none" glassInteractive=false
+      text "Inactive"
+"#,
+    );
+    assert!(
+        !exact_core_link::plan_uses_material(&inactive_interactive),
+        "backgroundMaterial=\"none\" + glassInteractive=false must stay inactive"
+    );
+
+    let active_interactive = compile(
+        r#"  view
+    box backgroundMaterial="none" glassInteractive=true
+      text "Active"
+"#,
+    );
+    assert!(
+        exact_core_link::plan_uses_material(&active_interactive),
+        "glassInteractive=true must select material support"
+    );
+
+    let tinted = compile(
+        r#"  view
+    box backgroundMaterial="glass" -exact-glass-tint="rgba(232, 192, 99, 0.9)"
+      text "Tint"
+"#,
+    );
+    assert!(exact_core_link::plan_uses_material(&tinted));
+}

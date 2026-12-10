@@ -323,6 +323,16 @@ fn build_at(
                 "this Canvas 2D catalogue has no Svg companion; separate those compositions".into(),
             );
         }
+        if has_canvas && exact_core_link::plan_uses_material(&compiled.0) {
+            refusals.push(
+                "plans combining Canvas and native glass/materials are not yet supported on Apple"
+                    .into(),
+            );
+        }
+        if has_canvas && exact_core_link::plan_uses_video(&compiled.0) {
+            refusals
+                .push("plans combining Canvas and <video> are not yet supported on Apple".into());
+        }
         let tier2_promotions = if resident.is_none() && !reference {
             crate::selection::tier2_text_promotions(&compiled.0)
         } else {

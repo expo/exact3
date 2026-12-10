@@ -3,17 +3,20 @@ import UIKit
 
 /// Native UIKit `<video>` player view (`LLP 1042`, `P9` opt-in link unit, `P12` session-scoped).
 ///
-/// Uses `AVPlayerLayer` as the view's backing `layerClass` so layer geometry tracks `bounds`
-/// directly, supports seamless looping via `AVQueuePlayer` + `AVPlayerLooper`, dynamic `src`
-/// switching, dynamic `paused` / `muted` / `loop` / `object-fit` updates, rounded-corner
-/// clipping from the painted layer, foreground resume, and clean teardown on retirement/disposal.
+/// Hosts an `AVPlayerLayer` sublayer clipped to the view's bounds so `object-fit` modes
+/// (`fill`, `contain`, `cover`, `none`, `scale-down`) size and clip the video accurately using
+/// the current item's `presentationSize`, supports seamless looping via `AVQueuePlayer` +
+/// `AVPlayerLooper`, dynamic `src` switching, dynamic `paused` / `muted` / `loop` / `object-fit`
+/// updates, rounded-corner clipping from the painted layer, foreground resume, and clean teardown
+/// on retirement/disposal.
 final class SceneVideoView: UIView {
-  override class var layerClass: AnyClass { AVPlayerLayer.self }
-
-  private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+  private let playerLayer = AVPlayerLayer()
   private var player: AVQueuePlayer?
   private var looper: AVPlayerLooper?
   private var foregroundObserver: NSObjectProtocol?
+  private var currentItemObserver: NSKeyValueObservation?
+  private var presentationSizeObserver: NSKeyValueObservation?
+  private var statusObserver: NSKeyValueObservation?
   private var source = ""
   private var isBundled = false
   private var isPaused = true
@@ -28,6 +31,8 @@ final class SceneVideoView: UIView {
     isUserInteractionEnabled = false
     clipsToBounds = true
     playerLayer.videoGravity = .resizeAspect
+    playerLayer.frame = bounds
+    layer.addSublayer(playerLayer)
   }
 
   @available(*, unavailable)
@@ -40,11 +45,19 @@ final class SceneVideoView: UIView {
     nil
   }
 
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    updateVideoLayout()
+  }
+
   deinit {
     if let obs = foregroundObserver {
       NotificationCenter.default.removeObserver(obs)
       foregroundObserver = nil
     }
+    clearItemObservers()
+    currentItemObserver?.invalidate()
+    currentItemObserver = nil
     looper?.disableLooping()
     looper = nil
     player?.pause()
@@ -70,7 +83,7 @@ final class SceneVideoView: UIView {
 
     if self.fit != fit {
       self.fit = fit
-      updateGravity()
+      updateVideoLayout()
     }
 
     let sourceChanged = self.source != source || self.isBundled != bundled
@@ -145,7 +158,7 @@ final class SceneVideoView: UIView {
     accessibilityLabel = nil
     isAccessibilityElement = false
     clipCorners(from: nil)
-    updateGravity()
+    updateVideoLayout()
   }
 
   func stop() {
@@ -153,6 +166,9 @@ final class SceneVideoView: UIView {
       NotificationCenter.default.removeObserver(obs)
       foregroundObserver = nil
     }
+    clearItemObservers()
+    currentItemObserver?.invalidate()
+    currentItemObserver = nil
     looper?.disableLooping()
     looper = nil
     player?.pause()
@@ -160,20 +176,88 @@ final class SceneVideoView: UIView {
     player = nil
     playerLayer.player = nil
     audioSessionActivated = false
+    updateVideoLayout()
   }
 
-  private func updateGravity() {
-    // SceneVideoMedia.fit is 0 for default, else kernel ObjectFit discriminant + 1
-    // (1 = fill, 2 = contain, 3 = cover, 4 = none, 5 = scale-down).
-    let gravity: AVLayerVideoGravity
+  private func clearItemObservers() {
+    presentationSizeObserver?.invalidate()
+    presentationSizeObserver = nil
+    statusObserver?.invalidate()
+    statusObserver = nil
+  }
+
+  private func observeItem(_ item: AVPlayerItem?) {
+    clearItemObservers()
+    guard let item else {
+      updateVideoLayout()
+      return
+    }
+    presentationSizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) {
+      [weak self] observed, _ in
+      DispatchQueue.main.async {
+        guard let self, self.player?.currentItem === observed else { return }
+        self.updateVideoLayout()
+      }
+    }
+    statusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+      DispatchQueue.main.async {
+        guard let self, self.player?.currentItem === observed else { return }
+        self.updateVideoLayout()
+      }
+    }
+    updateVideoLayout()
+  }
+
+  /// Compute the `AVPlayerLayer` frame and video gravity for `fit` given `bounds` and the item's
+  /// intrinsic `presentationSize`.
+  ///
+  /// Wire `fit` matches `SceneVideoMedia.fit`: 0 = default (`contain`), 1 = `fill`,
+  /// 2 = `contain`, 3 = `cover`, 4 = `none`, 5 = `scale-down`.
+  static func videoLayerLayout(
+    fit: UInt32, bounds: CGRect, presentationSize: CGSize
+  ) -> (frame: CGRect, gravity: AVLayerVideoGravity) {
+    let hasIntrinsic =
+      presentationSize.width > 0 && presentationSize.height > 0 && presentationSize.width.isFinite
+      && presentationSize.height.isFinite
+    let centeredIntrinsicFrame = CGRect(
+      x: bounds.midX - presentationSize.width * 0.5,
+      y: bounds.midY - presentationSize.height * 0.5,
+      width: presentationSize.width,
+      height: presentationSize.height)
     switch fit {
-    case 1: gravity = .resize
-    case 3: gravity = .resizeAspectFill
-    default: gravity = .resizeAspect
+    case 1:
+      return (bounds, .resize)
+    case 3:
+      return (bounds, .resizeAspectFill)
+    case 4:
+      if hasIntrinsic {
+        return (centeredIntrinsicFrame, .resize)
+      }
+      return (bounds, .resizeAspect)
+    case 5:
+      if hasIntrinsic && presentationSize.width <= bounds.width
+        && presentationSize.height <= bounds.height
+      {
+        return (centeredIntrinsicFrame, .resize)
+      }
+      return (bounds, .resizeAspect)
+    default:
+      return (bounds, .resizeAspect)
     }
-    if playerLayer.videoGravity != gravity {
-      playerLayer.videoGravity = gravity
+  }
+
+  private func updateVideoLayout() {
+    let intrinsic = player?.currentItem?.presentationSize ?? .zero
+    let layout = Self.videoLayerLayout(fit: fit, bounds: bounds, presentationSize: intrinsic)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if playerLayer.videoGravity != layout.gravity {
+      playerLayer.videoGravity = layout.gravity
     }
+    if playerLayer.frame != layout.frame {
+      playerLayer.frame = layout.frame
+    }
+    CATransaction.commit()
   }
 
   private func resolveURL() -> URL? {
@@ -242,6 +326,13 @@ final class SceneVideoView: UIView {
     }
     player = queuePlayer
     playerLayer.player = queuePlayer
+    currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
+      [weak self] player, _ in
+      DispatchQueue.main.async {
+        guard let self, self.player === player else { return }
+        self.observeItem(player.currentItem)
+      }
+    }
     installForegroundObserverIfNeeded()
     if let seekTo {
       queuePlayer.seek(to: seekTo, toleranceBefore: .zero, toleranceAfter: .zero)

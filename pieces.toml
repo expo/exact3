@@ -336,6 +336,7 @@ grow = [
   [37, "Parse and validate normalized URL hosts for Apple EXLS launch-sidecar cleartext admission instead of textual prefixes (LLP 1240.002 D3)."],
   [117, "Merge 304 response policy headers, enforce disk budget across short sessions, saturate cache duration arithmetic, and compute SWR deadlines independently from Age in Apple ImageDiskCache."],
   [3040, "Add Apple off-main CoreEngine worker (apple/inputs/worker.rs, apple/worker/CoreTextMeasure.swift), styled RowRaster with 100% pressable/PaintOrder/RTL admission, velocity-adaptive 1x motion rasterization, bucketed ImageIO thumbnail caching, SceneScroll focus pruning, and quiet-band/row-pairing fast paths (LLP 1250.000-1250.002)."],
+  [243, "Handle object-fit none and scale-down intrinsic sizing in SceneVideoView, refuse Canvas+material early in standalone build, and add resident preflight tests."],
 ]
 
 [[piece]]
@@ -523,6 +524,7 @@ grow = [
   [230, "Expose mounted virtualized list slot IDs in core-plan, opt-in RowPairConfig function-pointer hook and single-walk companion snapshot in core-engine/origin, list-wrapper hover declaration guard in submit.rs, and reconcile engine slack absorbed by main (LLP 1251.000)."],
   [284, "Add revision.replaces virtual-list row pairing, walk_native direct structural delta publishing, directional velocity-adaptive overscan + compact jump landing, and tail-coalesced scroll worker submission across engine/{api,worker,core-plan,core-engine} (LLP 1250.000-1250.003)."],
   [2, "Reuse shared PlanShapes memoization when preparing fetch request shapes in engine/core-fetch."],
+  [181, "Recognize statically inactive material bindings in plan_uses_material, select auto glass spacing by display (grid/block/flex), treat only -1 as auto spacing, and add material tests."],
 ]
 
 [[piece]]

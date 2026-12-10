@@ -478,24 +478,78 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     })
 }
 
-/// Whether `p` declares any `backgroundMaterial`, `glassGroup`, `glassInteractive`,
+/// Whether `p` declares any active `backgroundMaterial`, `glassGroup`, `glassInteractive`,
 /// `-exact-glass-tint`, or `buttonStyle` binding (`LLP 1053.000`, `LLP 1069.011`).
+///
+/// Bindings whose compile-time values are statically known to be inactive (such as
+/// `backgroundMaterial="none"` or `""`, or `glassInteractive=false` without an active
+/// material) do not require native material support. Dynamic bindings whose values cannot
+/// be proved statically inactive remain conservatively treated as active.
 pub fn plan_uses_material(p: &Plan) -> bool {
     use exact_kernel_style::generated::{PropId, StyleId};
     use exact_plan::BindingKind;
+    let is_active_material = |name: &str| exact_kernel_style::generated::material(name).is_some();
+    let is_active_button_style =
+        |name: &str| exact_kernel_style::generated::button_style(name).is_some();
+    let is_active_glass_tint = |text: &str| {
+        let t = text.trim();
+        !t.is_empty()
+            && !t.eq_ignore_ascii_case("none")
+            && !t.eq_ignore_ascii_case("unset")
+            && !t.eq_ignore_ascii_case("initial")
+    };
+    let is_literal_none = |b: &exact_plan::BindingsRow| {
+        p.code(b.expr)
+            == [
+                exact_plan::Opcode::None as u8,
+                exact_plan::Opcode::Return as u8,
+            ]
+    };
+    let word_binding_active = |b: &exact_plan::BindingsRow, pred: fn(&str) -> bool| -> bool {
+        if is_literal_none(b) {
+            return false;
+        }
+        if let Some(val) = exact_core_plan::literal_value(p, b) {
+            return val.as_str().is_some_and(pred);
+        }
+        let mut active = false;
+        let closed = exact_core_plan::closed_words(p, b, |w| active |= pred(w));
+        !closed || active
+    };
     p.bindings.iter().any(|b| match b.kind {
-        BindingKind::Prop => matches!(
-            PropId::from_wire(b.id),
-            Some(
-                PropId::BackgroundMaterial
-                    | PropId::GlassGroup
-                    | PropId::GlassInteractive
-                    | PropId::ButtonStyle
-            )
-        ),
-        BindingKind::Style => b.id == StyleId::GlassTint as u16,
+        BindingKind::Prop => match PropId::from_wire(b.id) {
+            Some(PropId::BackgroundMaterial) => word_binding_active(&b, is_active_material),
+            Some(PropId::GlassGroup) => {
+                if is_literal_none(&b) {
+                    false
+                } else {
+                    match exact_core_plan::literal_value(p, &b) {
+                        Some(Value::Number(n)) => n.is_finite(),
+                        Some(_) => false,
+                        None => true,
+                    }
+                }
+            }
+            Some(PropId::GlassInteractive) => {
+                if is_literal_none(&b) {
+                    false
+                } else {
+                    match exact_core_plan::literal_value(p, &b) {
+                        Some(Value::Bool(v)) => v,
+                        Some(_) => false,
+                        None => true,
+                    }
+                }
+            }
+            Some(PropId::ButtonStyle) => word_binding_active(&b, is_active_button_style),
+            _ => false,
+        },
+        BindingKind::Style => {
+            b.id == StyleId::GlassTint as u16 && word_binding_active(&b, is_active_glass_tint)
+        }
     })
 }
+
 
 /// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
 pub fn plan_uses_video(p: &Plan) -> bool {
