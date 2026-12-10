@@ -44,7 +44,6 @@ paths = [
     "semantics",
     "text/engine",
     "text/tables",
-    "textflow",
     "tools/browser/cargo.rs",
 ]
 reason = "Apply the same format-6 files and host script through the optimized adapter."

@@ -1,5 +1,5 @@
-use crate::support::prepare;
-use exact_textflow::{balanced_breaks, balanced_width, Options, BALANCE_MAX_LINES};
+use super::support::prepare;
+use exact_kernel::textflow::{balanced_breaks, balanced_width, Options, BALANCE_MAX_LINES};
 
 // Eight units a character: "aaaa bb cc dd" greedy at 88 is "aaaa bb cc " /
 // "dd"; balanced it is two lines of seven and five characters.

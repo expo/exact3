@@ -65,7 +65,6 @@ paths = [
     "semantics/difftest",
     "text/engine",
     "text/tables",
-    "textflow",
     "tools/browser/cargo.rs",
     # Workspace resolution opens these manifests without compiling their source.
     "agent/mcp/Cargo.toml",

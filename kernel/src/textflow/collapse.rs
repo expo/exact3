@@ -25,7 +25,7 @@
 //! collapsed text (what is shaped, selected and copied, as the browser copies
 //! it) and the source (what links, lists and the runner address).
 
-use crate::WhiteSpace;
+use super::WhiteSpace;
 
 /// A paragraph's runs after collapsing, with the map back to the source.
 #[derive(Clone, Debug, PartialEq, Eq)]

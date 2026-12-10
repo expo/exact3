@@ -123,7 +123,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "layout/unit",
             "text/engine",
             "text/tables",
-            "textflow",
         ],
     ),
     ("loop-core-checks", &["owners.toml"]),

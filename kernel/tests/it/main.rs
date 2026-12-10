@@ -57,6 +57,7 @@ mod role_keys;
 mod symbol;
 mod symbol_color;
 mod table;
+mod textflow_tests;
 mod support {
     pub mod reader;
 }

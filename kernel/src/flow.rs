@@ -19,7 +19,7 @@ use crate::arena::NodeArena;
 use crate::id::{Frame, IdMap};
 use crate::{AlignContent, Dimension, Display, Env, NodeKey, NodeType, PositionType, WrapFlow};
 use exact_kernel_style::shape::{BasicShape, ShapeLength, ShapeOutside, ShapeRadius};
-use exact_textflow::{meets, FlowShape};
+use crate::textflow::{meets, FlowShape};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default)]

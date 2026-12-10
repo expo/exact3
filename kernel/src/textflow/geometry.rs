@@ -1,6 +1,6 @@
 //! @ref LLP 1043.000 §3 D5, D6 — resolved, unscaled exclusion geometry.
 
-use crate::finite;
+use super::finite;
 use std::sync::Arc;
 
 /// An exclusion in paragraph coordinates; zero-area or invalid geometry is empty.
@@ -426,7 +426,7 @@ pub(crate) fn polygon_bands(
             }
         }
     }
-    crate::sort_by(&mut ys[..count], |a, b| a.total_cmp(b));
+    super::sort_by(&mut ys[..count], |a, b| a.total_cmp(b));
     #[derive(Clone, Copy, Default)]
     struct Crossing {
         mid: f64,
@@ -464,7 +464,7 @@ pub(crate) fn polygon_bands(
             };
             n += 1;
         }
-        crate::sort_by(&mut crossings[..n], |a, b| a.mid.total_cmp(&b.mid));
+        super::sort_by(&mut crossings[..n], |a, b| a.mid.total_cmp(&b.mid));
         let mut winding = 0i32;
         let mut start = (0., 0.);
         let mut i = 0;

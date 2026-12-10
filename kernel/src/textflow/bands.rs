@@ -1,5 +1,5 @@
 //! @ref LLP 1043.000 §3 D6 — subtract the union of filled projections in each band.
-use crate::FlowShape;
+use super::FlowShape;
 
 /// Clear `out` and return sorted free intervals in `[0,width)` for `[top,bottom)`.
 ///
@@ -60,7 +60,7 @@ pub(crate) fn append_intervals<T: Slot>(
     for s in shapes {
         let shape_start = out.len();
         let mut add = |a: f64, b: f64| {
-            let (mut a, mut b) = (crate::finite(a).max(0.0), crate::finite(b).min(width));
+            let (mut a, mut b) = (super::finite(a).max(0.0), super::finite(b).min(width));
             if a >= b {
                 return;
             }
@@ -80,7 +80,7 @@ pub(crate) fn append_intervals<T: Slot>(
             out.push(T::interval(a, b));
         };
         match s {
-            FlowShape::Polygon(p) | FlowShape::EvenOddPolygon(p) => crate::geometry::polygon_bands(
+            FlowShape::Polygon(p) | FlowShape::EvenOddPolygon(p) => super::geometry::polygon_bands(
                 p,
                 matches!(s, FlowShape::EvenOddPolygon(_)),
                 top as f64,
@@ -94,7 +94,7 @@ pub(crate) fn append_intervals<T: Slot>(
             }
         }
     }
-    crate::sort_by(&mut out[start..], |a, b| {
+    super::sort_by(&mut out[start..], |a, b| {
         a.edges().0.total_cmp(&b.edges().0)
     });
     let end = out.len();

@@ -45,7 +45,6 @@ paths = [
     "semantics",
     "text/engine",
     "text/tables",
-    "textflow",
     "tools/browser/cargo.rs",
 ]
 reason = "Check the native catalogue's census and host ledger. Each Cargo command is its own row, so each builds in a private target beside the others."

@@ -1,5 +1,5 @@
 //! @ref LLP 1043.000 §3 D6 — one band, multiple fragments, logical reading order.
-use crate::{
+use super::{
     bands::{append_intervals, Slot},
     finite,
     walker::FIT_EPSILON,

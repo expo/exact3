@@ -482,7 +482,7 @@ impl NodeArena {
     }
 
     /// Resolved exclusions in this leaf's border-box coordinates.
-    pub fn flow_shapes(&self, slot: u32) -> &[exact_textflow::FlowShape] {
+    pub fn flow_shapes(&self, slot: u32) -> &[crate::textflow::FlowShape] {
         self.flow.get(&slot).map_or(&[], |s| s.shapes.as_slice())
     }
 

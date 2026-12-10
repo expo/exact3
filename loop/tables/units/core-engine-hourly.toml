@@ -44,7 +44,6 @@ paths = [
     "semantics",
     "text/engine",
     "text/tables",
-    "textflow",
     "tools/browser/cargo.rs",
 ]
 reason = "Compare the adapter's applied scenes, journal and host outcomes with the current engine over every admitted oracle program."

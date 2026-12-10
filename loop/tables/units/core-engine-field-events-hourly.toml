@@ -47,7 +47,6 @@ paths = [
     "semantics",
     "text/engine",
     "text/tables",
-    "textflow",
     "tools/browser/cargo.rs",
 ]
 reason = "Check the field-event catalogue's census of app and declared fixture plans, then exercise captured field delivery and its reference dispatch in the development profile. Each Cargo command is its own row, so each builds in a private target beside the others."

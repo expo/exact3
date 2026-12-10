@@ -1,4 +1,4 @@
-use exact_textflow::{Cursor, LineRange, Options, Prepared};
+use exact_kernel::textflow::{Cursor, LineRange, Options, Prepared};
 
 pub fn advance(text: &str) -> f32 {
     text.chars()

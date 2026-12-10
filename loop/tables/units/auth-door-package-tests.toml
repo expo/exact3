@@ -94,7 +94,6 @@ paths = [
   "studio/api/Cargo.toml",
   "text/engine/Cargo.toml",
   "text/tables/Cargo.toml",
-  "textflow/Cargo.toml",
   "trust/Cargo.toml",
   "vector/Cargo.toml",
   "web/Cargo.toml",

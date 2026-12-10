@@ -192,7 +192,6 @@ members = [
     "text/engine",
     "text/tables",
     "text/typeset",
-    "textflow",
     "toolchain",
     "toolchain/api",
     "toolchain/web-bake",

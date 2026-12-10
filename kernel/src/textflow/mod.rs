@@ -6,8 +6,6 @@
 //! Direct programmatic polygons above 64 vertices use temporary geometry scratch.
 //! Geometry and line widths use the same units as the caller's advances.
 
-#![forbid(unsafe_code)]
-#![deny(missing_docs)]
 
 mod balance;
 pub use balance::{balanced_breaks, balanced_width, BALANCE_MAX_LINES};

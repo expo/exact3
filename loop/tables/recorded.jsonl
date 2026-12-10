@@ -200,7 +200,6 @@
 {"command":"cargo test -p exact-num","seconds":0.685361583,"build_seconds":0.277053833}
 {"command":"cargo test -p exact-color","seconds":0.652400208,"build_seconds":0.278473042}
 {"command":"cargo test -p exact-motion","seconds":0.888152875,"build_seconds":0.307771584}
-{"command":"cargo test -p exact-textflow","seconds":1.18582975,"build_seconds":0.313680708}
 {"command":"cargo test -p exact-kernel","seconds":15.771151208,"build_seconds":5.626632625}
 {"command":"cargo test --manifest-path vendor/taffy/Cargo.toml --target-dir target/taffy --features parse && cargo test -p exact-kernel","seconds":0.256465083,"build_seconds":0.082764833}
 {"command":"cargo test -p exact-kernel --lib style::scale","seconds":0.216499584,"build_seconds":0.225552167}

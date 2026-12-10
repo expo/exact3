@@ -276,7 +276,6 @@ paths = [
     "text/engine/tests",
     "text/tables/tests",
     "text/typeset/tests",
-    "textflow/tests",
     "toolchain/tests",
     "toolchain/web-bake/tests",
     "tools",

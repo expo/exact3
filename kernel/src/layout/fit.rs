@@ -15,7 +15,7 @@ pub(super) fn request<'a>(
     arena: &'a NodeArena,
     slot: u32,
     runs: &'a [TextRun<'a>],
-    exclusions: &'a [exact_textflow::FlowShape],
+    exclusions: &'a [crate::textflow::FlowShape],
     width: AxisOffer,
     height: AxisOffer,
 ) -> TextMeasureRequest<'a> {

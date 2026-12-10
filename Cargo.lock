@@ -2162,11 +2162,11 @@ dependencies = [
  "exact-schema",
  "exact-stdlib",
  "exact-svg-parse",
- "exact-textflow",
  "icu_properties",
  "serde",
  "serde_json",
  "smol_str",
+ "unicode-linebreak",
 ]
 
 [[package]]
@@ -3395,14 +3395,6 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-text",
-]
-
-[[package]]
-name = "exact-textflow"
-version = "0.1.0"
-dependencies = [
- "exact-num",
- "unicode-linebreak",
 ]
 
 [[package]]

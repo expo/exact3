@@ -17,7 +17,7 @@ pub(super) struct MeasureContext {
     // @ref LLP 1043.000 §8 — the shapes an admitted auto-height leaf is
     // measured around (border-box coordinates), written only by settle_flow;
     // changing them clears `measurements`, whose key does not include them.
-    pub(super) flow: Vec<exact_textflow::FlowShape>,
+    pub(super) flow: Vec<crate::textflow::FlowShape>,
     // A fitted paragraph's unscaled min-content width (`fit`), cleared with
     // `measurements`.
     pub(super) fit_natural: Option<f32>,
@@ -171,7 +171,7 @@ pub(super) fn paragraph<'a>(
     runs: &mut Vec<TextRun<'a>>,
     runs_slot: &mut Option<u32>,
     (width, height): (AxisOffer, AxisOffer),
-    flow: &[exact_textflow::FlowShape],
+    flow: &[crate::textflow::FlowShape],
     (left, top): (f32, f32),
 ) -> Option<TextMetrics> {
     let stamp = arena.paragraph_stamp(slot);

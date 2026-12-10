@@ -1,9 +1,9 @@
-use crate::support;
-use exact_textflow::{flow, FlowOptions, FlowShape, Options, OverflowWrap};
+use super::support;
+use exact_kernel::textflow::{flow, FlowOptions, FlowShape, Options, OverflowWrap};
 use support::{lines, prepare, CORPUS};
 fn opts(width: f32) -> FlowOptions {
     FlowOptions {
-        direction: exact_textflow::Direction::Ltr,
+        direction: exact_kernel::textflow::Direction::Ltr,
         width,
         line_height: 22.0,
         min_fragment: 16.0,
@@ -30,7 +30,7 @@ fn no_shapes_equals_plain_wrapping_for_the_whole_corpus() {
             let p = prepare(
                 text,
                 Options {
-                    white_space: exact_textflow::WhiteSpace::Normal,
+                    white_space: exact_kernel::textflow::WhiteSpace::Normal,
                     overflow_wrap: mode,
                     hyphen_advance: 8.0,
                 },
@@ -102,7 +102,7 @@ fn left_edge_full_width_obstruction_and_hard_break_ends_band() {
     let p = prepare(
         "a\nb c d e f g h",
         Options {
-            white_space: exact_textflow::WhiteSpace::PreWrap,
+            white_space: exact_kernel::textflow::WhiteSpace::PreWrap,
             ..Options::default()
         },
     );
@@ -128,7 +128,7 @@ fn skip_too_narrow_slots_then_overflow_only_when_clear() {
     let p = prepare(
         "abcdefgh tail",
         Options {
-            white_space: exact_textflow::WhiteSpace::Normal,
+            white_space: exact_kernel::textflow::WhiteSpace::Normal,
             overflow_wrap: OverflowWrap::Anywhere,
             ..Options::default()
         },
@@ -144,7 +144,7 @@ fn a_slot_takes_the_line_the_walker_fits_within_its_tolerance() {
     // "aa bb" is 12.5 wide; the walker fits it to an offer 0.005 narrower.
     let text = "aa bb";
     let mut measure = |r: std::ops::Range<usize>| text[r].chars().count() as f32 * 2.5;
-    let p = exact_textflow::Prepared::new(text, Options::default(), &mut measure);
+    let p = exact_kernel::textflow::Prepared::new(text, Options::default(), &mut measure);
     let mut out = Vec::new();
     let beside = |slot: f32| rect(slot, 0.0, 100.0 - slot, 66.0);
     let options = FlowOptions {
@@ -211,7 +211,7 @@ fn long_emergency_word_completes_and_reuses_output() {
     let p = prepare(
         &text,
         Options {
-            white_space: exact_textflow::WhiteSpace::Normal,
+            white_space: exact_kernel::textflow::WhiteSpace::Normal,
             overflow_wrap: OverflowWrap::Anywhere,
             ..Options::default()
         },
@@ -235,7 +235,7 @@ fn rtl_hebrew_and_arabic_start_in_the_right_interval() {
     ] {
         let p = prepare(&text, Options::default());
         let mut options = opts(400.0);
-        options.direction = exact_textflow::Direction::Rtl;
+        options.direction = exact_kernel::textflow::Direction::Rtl;
         let mut out = Vec::new();
         flow(&p, &[rect(140.0, 0.0, 120.0, 100.0)], &options, &mut out);
         assert_eq!(out[0].x, 260.0);

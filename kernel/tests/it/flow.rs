@@ -391,7 +391,7 @@ fn stretched_height_proof_survives_cache_hits_and_changed_parent_constraints() {
 }
 
 fn ratio_leaf_flow(display: &str, absolute: bool, nested_exclusion: bool) {
-    use exact_textflow::{FlowOptions, Fragment, Options, Prepared};
+    use exact_kernel::textflow::{FlowOptions, Fragment, Options, Prepared};
 
     let measurer = MonospaceMeasurer {
         advance_em: 1.,
@@ -489,15 +489,15 @@ fn ratio_leaf_flow(display: &str, absolute: bool, nested_exclusion: bool) {
             words[r].chars().map(|_| 10.).sum()
         });
         let mut fragments = Vec::new();
-        let result = exact_textflow::flow(
+        let result = exact_kernel::textflow::flow(
             &prepared,
             node.flow_shapes(),
             &FlowOptions {
                 width: node.frame.width,
                 line_height: 20.,
-                min_fragment: 10. * exact_textflow::MIN_FRAGMENT_EM,
+                min_fragment: 10. * exact_kernel::textflow::MIN_FRAGMENT_EM,
                 max_lines: 0,
-                direction: exact_textflow::Direction::Ltr,
+                direction: exact_kernel::textflow::Direction::Ltr,
             },
             &mut fragments,
         );

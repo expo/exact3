@@ -709,11 +709,6 @@ interface = "svg-parse/src/lib.rs"
 ceiling = 1250
 
 [[piece]]
-path = "textflow"
-exception = "copied"
-reason = "Changed in place against its oracle (copied/kernel.toml)."
-
-[[piece]]
 path = "tools"
 check = "cargo test -p exact-governs --test pieces"
 seeded = "cargo test -p exact-governs --test pieces seeded_"

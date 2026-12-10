@@ -39,19 +39,6 @@ package = "exact-motion"
 warm_seconds = 0.192
 
 [[copy]]
-path = "textflow"
-from = "exact2 9d95ed765:textflow"
-oracle = "Own shape, flow, balance and recorded Chrome/WebKit/Firefox line-break tests"
-check = "cargo test -p exact-textflow"
-gate = true
-budget_ms = 1200
-measured_ms = 597
-# Processor readings_ms = [597, 482, 541, 535, 538]
-package = "exact-textflow"
-paths = ["text/engine/tests/breaks.txt"]
-warm_seconds = 0.359
-
-[[copy]]
 path = "kernel"
 from = "exact2 9d95ed765:kernel"
 oracle = "Own tests, recorded Chrome geometry and paint order, bounded layout-equality and size-cache comparisons"
@@ -60,7 +47,7 @@ quiet = true
 gate = false
 gate_reason = "A kernel edit with the whole suite overran the 30 s gate in five of five runs; the library subset below blocks."
 package = "exact-kernel"
-paths = ["kernel"]
+paths = ["kernel", "text/engine/tests/breaks.txt"]
 warm_seconds = 14.681
 
 [[copy]]

@@ -56,10 +56,6 @@ path = "motion"
 owner = "kernel"
 
 [[owner]]
-path = "textflow"
-owner = "kernel"
-
-[[owner]]
 path = "kernel"
 owner = "kernel"
 

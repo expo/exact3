@@ -1,10 +1,10 @@
-use crate::support;
-use exact_textflow::{Cursor, Options, OverflowWrap, Prepared};
+use super::support;
+use exact_kernel::textflow::{Cursor, Options, OverflowWrap, Prepared};
 use support::{advance, lines, prepare, CORPUS};
 
 fn options(mode: OverflowWrap) -> Options {
     Options {
-        white_space: exact_textflow::WhiteSpace::Normal,
+        white_space: exact_kernel::textflow::WhiteSpace::Normal,
         overflow_wrap: mode,
         hyphen_advance: 8.0,
     }
@@ -39,7 +39,7 @@ fn hard_breaks_blank_lines_and_terminal_newline() {
     let p = prepare(
         "one\ntwo\u{2028}\nthree\r\n",
         Options {
-            white_space: exact_textflow::WhiteSpace::PreWrap,
+            white_space: exact_kernel::textflow::WhiteSpace::PreWrap,
             ..Options::default()
         },
     );
@@ -59,7 +59,7 @@ fn hard_breaks_blank_lines_and_terminal_newline() {
         prepare(
             "\n",
             Options {
-                white_space: exact_textflow::WhiteSpace::PreWrap,
+                white_space: exact_kernel::textflow::WhiteSpace::PreWrap,
                 ..Options::default()
             }
         )
@@ -417,11 +417,11 @@ fn css_normal_transforms_segment_breaks_and_collapses_runs() {
 
 #[test]
 fn form_feeds_and_unicode_breaks_are_text_where_white_space_collapses() {
-    use exact_textflow::WhiteSpace;
+    use exact_kernel::textflow::WhiteSpace;
     let text = "alpha\u{c}\u{c}\u{85}\u{2028}\u{2029} beta";
     for white_space in [WhiteSpace::Normal, WhiteSpace::Nowrap, WhiteSpace::PreLine] {
         // The shape path keeps all five, so the flowed line measures each.
-        let shaped = exact_textflow::collapse(&[text], white_space);
+        let shaped = exact_kernel::textflow::collapse(&[text], white_space);
         assert!(shaped.is_none(), "{white_space:?}: {shaped:?}");
         let p = Prepared::new(
             text,
@@ -449,7 +449,7 @@ fn pre_wrap_preserves_spaces_tabs_and_hangs_trailing_space() {
     let p = Prepared::new(
         text,
         Options {
-            white_space: exact_textflow::WhiteSpace::PreWrap,
+            white_space: exact_kernel::textflow::WhiteSpace::PreWrap,
             ..Options::default()
         },
         &mut |r: std::ops::Range<usize>| {
@@ -468,7 +468,7 @@ fn pre_wrap_preserves_spaces_tabs_and_hangs_trailing_space() {
     let hanging = prepare(
         "A    B",
         Options {
-            white_space: exact_textflow::WhiteSpace::PreWrap,
+            white_space: exact_kernel::textflow::WhiteSpace::PreWrap,
             ..Options::default()
         },
     );
@@ -484,7 +484,7 @@ fn pre_line_keeps_line_feeds_and_collapses_the_rest_as_chrome_renders() {
     // under `white-space: pre-line` (a monospace face; `None` is max-content,
     // a width is in characters), whitespace runs shown collapsed.
     let pre_line = Options {
-        white_space: exact_textflow::WhiteSpace::PreLine,
+        white_space: exact_kernel::textflow::WhiteSpace::PreLine,
         ..options(OverflowWrap::Normal)
     };
     for (text, width, chrome) in [
@@ -532,7 +532,7 @@ fn nowrap_collapses_whitespace_and_never_soft_wraps() {
     let p = prepare(
         text,
         Options {
-            white_space: exact_textflow::WhiteSpace::Nowrap,
+            white_space: exact_kernel::textflow::WhiteSpace::Nowrap,
             overflow_wrap: OverflowWrap::Anywhere,
             hyphen_advance: 8.0,
         },
@@ -558,7 +558,7 @@ fn pre_preserves_and_breaks_only_where_forced() {
     let p = prepare(
         text,
         Options {
-            white_space: exact_textflow::WhiteSpace::Pre,
+            white_space: exact_kernel::textflow::WhiteSpace::Pre,
             overflow_wrap: OverflowWrap::Anywhere,
             hyphen_advance: 8.0,
         },
@@ -655,11 +655,11 @@ fn fast_path_agrees_with_streaming_walker_on_fuzz() {
             .collect::<Vec<_>>()
             .join("");
         for ws in [
-            exact_textflow::WhiteSpace::Normal,
-            exact_textflow::WhiteSpace::PreWrap,
-            exact_textflow::WhiteSpace::Nowrap,
-            exact_textflow::WhiteSpace::PreLine,
-            exact_textflow::WhiteSpace::Pre,
+            exact_kernel::textflow::WhiteSpace::Normal,
+            exact_kernel::textflow::WhiteSpace::PreWrap,
+            exact_kernel::textflow::WhiteSpace::Nowrap,
+            exact_kernel::textflow::WhiteSpace::PreLine,
+            exact_kernel::textflow::WhiteSpace::Pre,
         ] {
             for mode in [
                 OverflowWrap::Normal,
@@ -693,14 +693,14 @@ fn fast_path_agrees_with_streaming_walker_on_fuzz() {
 #[test]
 fn a_break_before_no_break_glue_after_a_space_stays() {
     let text = "hello \u{a0}world";
-    assert_eq!(exact_textflow::line_breaks(text, &[]), [6, text.len()]);
-    assert_eq!(exact_textflow::line_breaks("a\u{a0}b c", &[]), [5, 6]);
+    assert_eq!(exact_kernel::textflow::line_breaks(text, &[]), [6, text.len()]);
+    assert_eq!(exact_kernel::textflow::line_breaks("a\u{a0}b c", &[]), [5, 6]);
 }
 
 /// `|` in `marked` must be an opportunity, `/` must not.
 fn assert_marked_breaks(marked: &str) {
     let text: String = marked.chars().filter(|c| !matches!(c, '|' | '/')).collect();
-    let found = exact_textflow::line_breaks(&text, &[]);
+    let found = exact_kernel::textflow::line_breaks(&text, &[]);
     let mut at = 0;
     for ch in marked.chars() {
         match ch {
@@ -800,7 +800,7 @@ fn decomposed_text_breaks_as_composed() {
     let marks = |c: &char| matches!(c, '\u{301}' | '\u{3099}');
     // Each break as the number of base characters before it.
     let bases = |text: &str| -> Vec<usize> {
-        let found = exact_textflow::line_breaks(text, &[]);
+        let found = exact_kernel::textflow::line_breaks(text, &[]);
         found
             .iter()
             .map(|&at| text[..at].chars().filter(|c| !marks(c)).count())
@@ -829,11 +829,11 @@ fn decomposed_text_breaks_as_composed() {
 fn a_long_combining_mark_run_breaks_in_linear_time() {
     let started = std::time::Instant::now();
     let plain = format!("a{}", "\u{301}".repeat(50_000));
-    assert_eq!(exact_textflow::line_breaks(&plain, &[]), [plain.len()]);
+    assert_eq!(exact_kernel::textflow::line_breaks(&plain, &[]), [plain.len()]);
     let quoted = format!("本{}“本", "\u{3099}".repeat(50_000));
     let quote = quoted.len() - "“本".len();
     assert_eq!(
-        exact_textflow::line_breaks(&quoted, &[]),
+        exact_kernel::textflow::line_breaks(&quoted, &[]),
         [quote, quoted.len()]
     );
     let elapsed = started.elapsed();
@@ -849,8 +849,8 @@ fn a_long_combining_mark_run_breaks_in_linear_time() {
 #[test]
 fn preserved_text_breaks_only_at_line_feeds_as_chrome_renders() {
     for white_space in [
-        exact_textflow::WhiteSpace::PreWrap,
-        exact_textflow::WhiteSpace::Pre,
+        exact_kernel::textflow::WhiteSpace::PreWrap,
+        exact_kernel::textflow::WhiteSpace::Pre,
     ] {
         let count = |s: &str| {
             lines(
@@ -884,7 +884,7 @@ fn preserved_text_breaks_only_at_line_feeds_as_chrome_renders() {
 #[test]
 fn preserved_controls_a_line_wraps_after_are_measured_and_painted() {
     let options = Options {
-        white_space: exact_textflow::WhiteSpace::PreWrap,
+        white_space: exact_kernel::textflow::WhiteSpace::PreWrap,
         ..Options::default()
     };
     for control in ['\u{000C}', '\u{0085}', '\u{2028}', '\u{2029}'] {
@@ -921,7 +921,7 @@ fn preserved_controls_a_line_wraps_after_are_measured_and_painted() {
 fn a_preserved_carriage_return_hangs_with_the_spaces_after_it() {
     let text = "a\r b";
     let options = Options {
-        white_space: exact_textflow::WhiteSpace::PreWrap,
+        white_space: exact_kernel::textflow::WhiteSpace::PreWrap,
         ..Options::default()
     };
     // Every character, CR included, advances 8px.

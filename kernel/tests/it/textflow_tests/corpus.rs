@@ -6,16 +6,16 @@
 //! and Myanmar word boundaries that engine's `Intl.Segmenter` found, as the web
 //! host would be, so each column is the web host's in that browser.
 //! @ref LLP 1043 §4 C — agreement with the browser is the parity obligation.
-use exact_textflow::{Cursor, Options, Prepared};
+use exact_kernel::textflow::{Cursor, Options, Prepared};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-const BREAKS: &str = include_str!("../../../text/engine/tests/breaks.txt");
+const BREAKS: &str = include_str!("../../../../text/engine/tests/breaks.txt");
 const ENGINES: [&str; 3] = ["chrome", "webkit", "firefox"];
 
 // Exact missing/extra opportunities, keyed by corpus, engine, paragraph (zero
 // based) and UTF-8 byte offset. Counts alone would accept a moved breakpoint.
-const DIFFERENCES: &str = include_str!("../corpus/break-differences.txt");
+const DIFFERENCES: &str = include_str!("../textflow_corpus/break-differences.txt");
 
 struct Corpus<'a> {
     id: &'a str,

@@ -1,6 +1,6 @@
 //! @ref LLP 1043.000 §3 D6 — Greedy line walking over cached host advances.
 
-use crate::{chrome, finite};
+use super::{chrome, finite};
 use std::{borrow::Cow, ops::Range};
 use unicode_linebreak::{break_property, linebreaks, BreakClass};
 
@@ -42,7 +42,7 @@ pub enum OverflowWrap {
 pub enum WhiteSpace {
     /// Collapse spaces, tabs, carriage returns and line feeds to one hanging
     /// space. Form feeds and the other Unicode breaks are text, as
-    /// [`crate::collapse`] keeps them.
+    /// [`super::collapse`] keeps them.
     #[default]
     Normal,
     /// Preserve spaces/tabs and break at segment breaks; trailing spaces hang.
@@ -61,7 +61,7 @@ pub enum WhiteSpace {
 }
 impl WhiteSpace {
     /// `white-space-collapse: preserve`: spaces and segment breaks are kept;
-    /// otherwise they collapse ([`crate::collapse`] on native engines).
+    /// otherwise they collapse ([`super::collapse`] on native engines).
     pub fn preserves(self) -> bool {
         matches!(self, WhiteSpace::PreWrap | WhiteSpace::Pre)
     }
@@ -980,7 +980,7 @@ fn space(ch: char) -> bool {
     matches!(ch, ' ' | '\t')
 }
 /// What CSS collapses outside `pre` and `pre-wrap`: the set
-/// [`crate::collapse`] removes before shaping.
+/// [`super::collapse`] removes before shaping.
 fn collapsible(ch: char) -> bool {
     matches!(ch, ' ' | '\t' | '\n' | '\r')
 }

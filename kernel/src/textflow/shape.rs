@@ -1,6 +1,6 @@
 //! @ref LLP 1043.000 §3 D1 — the restricted CSS Shapes value vocabulary.
 
-use crate::{finite, FlowShape};
+use super::{finite, FlowShape};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

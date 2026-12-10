@@ -49,7 +49,6 @@ paths = [
     "semantics/difftest",
     "text/engine",
     "text/tables",
-    "textflow",
     "tools/browser/cargo.rs",
 ]
 reason = "Run eight seeds of 300 turns per action mode and continuation pair, list plan and Notes sequence. Check all admitted sends through refusal, retry and drain, compare retained and published state, and bound work on every list turn and take."

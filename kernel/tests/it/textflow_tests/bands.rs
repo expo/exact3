@@ -1,4 +1,4 @@
-use exact_textflow::{intervals, FlowShape};
+use exact_kernel::textflow::{intervals, FlowShape};
 use std::sync::Arc;
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> FlowShape {
@@ -291,12 +291,12 @@ fn extreme_and_invalid_geometry_never_emits_nan() {
 
 #[test]
 fn concave_polygon_keeps_its_center_gap_and_honors_fill_rule() {
-    use exact_textflow::ShapeOutside;
+    use exact_kernel::textflow::ShapeOutside;
     let shape = ShapeOutside::parse("polygon(0 0,20 0,20 80,80 80,80 0,100 0,100 100,0 100)")
         .unwrap()
         .resolve(100., 100.);
     let mut free = Vec::new();
-    exact_textflow::intervals(&[shape], 40., 50., 100., 0., &mut free);
+    exact_kernel::textflow::intervals(&[shape], 40., 50., 100., 0., &mut free);
     assert_eq!(free, vec![(20., 80.)]);
     // Same square traced twice: nonzero fills it, evenodd cancels it, including
     // a band that crosses the whole shape rather than just its middle.
@@ -307,7 +307,7 @@ fn concave_polygon_keeps_its_center_gap_and_honors_fill_rule() {
         .unwrap();
         let roundtrip = ShapeOutside::parse(&shape.css()).unwrap();
         assert_eq!(shape, roundtrip);
-        exact_textflow::intervals(&[shape.resolve(100., 100.)], -1., 101., 100., 0., &mut free);
+        exact_kernel::textflow::intervals(&[shape.resolve(100., 100.)], -1., 101., 100., 0., &mut free);
         assert_eq!(free, expected, "{rule}");
     }
 }

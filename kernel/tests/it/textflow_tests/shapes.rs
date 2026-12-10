@@ -1,4 +1,4 @@
-use exact_textflow::{meets, FlowShape, ShapeOutside};
+use exact_kernel::textflow::{meets, FlowShape, ShapeOutside};
 use std::sync::Arc;
 
 fn resolve(css: &str, w: f32, h: f32) -> FlowShape {
