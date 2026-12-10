@@ -94,6 +94,7 @@ pub(crate) fn script(
         .binding_graph
         .set(bindings || crate::resource::sources::platforms(plan) || crate::mode::retained(plan));
     let instances = crate::bindings::scoped(plan)
+        || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
         || authored.map_or_else(
             || {
                 plan.slots
@@ -1319,7 +1320,9 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
 
 #[path = "mutation_gates.rs"]
 mod gates;
-pub(crate) use gates::{can_cycle_gates, guard_gates, guarded, keyed_gate, resource_gate};
+pub(crate) use gates::{
+    can_cycle_gates, guard_gates, guarded, keyed_gate, resource_gate, unread_router,
+};
 
 fn late_checkpoint(template: &str, late: bool) -> Checked<String> {
     let (save, restore) = if late {
@@ -1409,26 +1412,6 @@ mod host;
 #[cfg(test)]
 use host::host_reply;
 use host::host_runtime;
-
-fn unread_router(plan: &Plan, router: exact_plan::SlotsId) -> bool {
-    let mut codes = crate::regions::codes(plan);
-    codes.extend(
-        plan.slots
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != router.0 as usize)
-            .map(|(_, slot)| slot.init),
-    );
-    codes.extend(
-        plan.derives
-            .iter()
-            .filter(|derive| derive.owner.is_none())
-            .map(|derive| derive.body),
-    );
-    !crate::active::walk(plan, codes).iter().any(|i| {
-        matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot) && i.args[0] == u64::from(router.0)
-    })
-}
 
 fn reply_recovery(template: &str, reply_source: bool, reply_cause: bool) -> Checked<String> {
     let recovery = "turn(apply({failure:['error',turn.error.message,'']}))";

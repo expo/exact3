@@ -124,7 +124,13 @@ pub(crate) fn compile_in(
         &root,
         file,
         sources,
-        (mapped.into(), false, profile, false, false),
+        (
+            mapped.into(),
+            false,
+            profile,
+            false,
+            contract_lower::ComponentTier::Defs,
+        ),
         Some(&mut warnings),
     )
     .map(crate::lowered::ordinary);

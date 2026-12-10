@@ -76,7 +76,13 @@ pub(super) fn visit_codes<'a>(
             })();
             answer.is_none_or(|yes| yes == (region.arms.iter().next() == Some(arm)))
         };
-        let (mut codes, _) = super::codes_where(plan, Some(node), plan.node(node).arm, &selected);
+        let (mut codes, _) = super::codes_where(
+            plan,
+            Some(node),
+            plan.node(node).arm,
+            &selected,
+            &mut std::collections::BTreeSet::new(),
+        );
         codes.extend(super::node_inputs(plan, node));
         (name, codes)
     })

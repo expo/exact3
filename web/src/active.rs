@@ -902,6 +902,15 @@ pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
             .iter()
             .flat_map(|u| u.args.iter().map(|a| plan.arg(a).expr)),
     );
+    codes.extend(plan.component_use_actions.iter().flat_map(|ua| {
+        std::iter::once(plan.action(ua.target).body)
+            .chain(ua.curried.iter().map(|a| plan.arg(a).expr))
+    }));
+    reached.extend(
+        plan.component_def_frames
+            .iter()
+            .flat_map(|df| df.slots.iter().map(|s| s.0)),
+    );
     codes.extend(
         plan.view_nodes()
             .flat_map(|(_, n)| crate::drawing::codes(plan, &n)),
@@ -959,10 +968,12 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
 }
 fn written(plan: &Plan) -> BTreeSet<u32> {
     plan.view_handlers()
-        .flat_map(|h| {
+        .map(|h| h.action)
+        .chain(plan.component_use_actions.iter().map(|ua| ua.target))
+        .flat_map(|action| {
             access(
                 plan,
-                plan.action(h.action).body,
+                plan.action(action).body,
                 exact_plan::Opcode::StoreSlot,
             )
         })

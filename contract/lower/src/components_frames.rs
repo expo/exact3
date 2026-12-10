@@ -404,3 +404,72 @@ pub(crate) fn reachable_component_use_counts<'a>(
     }
     counts
 }
+
+/// Project `full_root`'s checked [`ComponentTypes`] onto selectively-expanded `root` by
+/// declaration name when removing lifted states/derives/actions of Slice-B framed components
+/// shifts positional indices in `ex.root`.
+pub(crate) fn maybe_project_root_types(
+    full_root: &Component,
+    full_types: &ComponentTypes,
+    root: &Component,
+) -> Option<ComponentTypes> {
+    if root.states.len() == full_root.states.len()
+        && root.derives.len() == full_root.derives.len()
+        && root.actions.len() == full_root.actions.len()
+    {
+        return None;
+    }
+    let slot_by_name: BTreeMap<&str, &Ty> = full_root
+        .states
+        .iter()
+        .zip(&full_types.slots)
+        .map(|(s, t)| (s.name.as_str(), t))
+        .collect();
+    let derive_by_name: BTreeMap<&str, &Ty> = full_root
+        .derives
+        .iter()
+        .zip(&full_types.derives)
+        .map(|(d, t)| (d.name.as_str(), t))
+        .collect();
+    let action_by_name: BTreeMap<&str, &Vec<Ty>> = full_root
+        .actions
+        .iter()
+        .zip(&full_types.actions)
+        .map(|(a, ts)| (a.name.as_str(), ts))
+        .collect();
+    let mut projected = full_types.clone();
+    projected.slots = root
+        .states
+        .iter()
+        .map(|s| {
+            slot_by_name
+                .get(s.name.as_str())
+                .copied()
+                .cloned()
+                .unwrap_or(Ty::Unknown)
+        })
+        .collect();
+    projected.derives = root
+        .derives
+        .iter()
+        .map(|d| {
+            derive_by_name
+                .get(d.name.as_str())
+                .copied()
+                .cloned()
+                .unwrap_or(Ty::Unknown)
+        })
+        .collect();
+    projected.actions = root
+        .actions
+        .iter()
+        .map(|a| {
+            action_by_name
+                .get(a.name.as_str())
+                .copied()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+    Some(projected)
+}

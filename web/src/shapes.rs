@@ -103,11 +103,16 @@ impl ViewFunctions {
 
 pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String> {
     if let Some((_, _, len, _)) = scope.component_def {
-        let mut env = if len > 0 {
-            vec!["$p".into()]
-        } else {
-            Vec::new()
-        };
+        let mut env = Vec::new();
+        if len > 0 {
+            env.push("$p".into());
+        }
+        if scope.component_def_has_actions {
+            env.push("$f".into());
+        }
+        if scope.component_def_has_slot {
+            env.push("$s".into());
+        }
         if crate::routes::joined(plan) {
             if scope.values_len() > 1 {
                 env.push("items".into());

@@ -566,7 +566,8 @@ pub(crate) fn codes(
     parent: Option<NodesId>,
     arm: Option<ArmsId>,
 ) -> (Vec<Code>, bool) {
-    codes_where(plan, parent, arm, &|_| true)
+    let mut visited_defs = BTreeSet::new();
+    codes_where(plan, parent, arm, &|_| true, &mut visited_defs)
 }
 
 fn codes_where(
@@ -574,6 +575,7 @@ fn codes_where(
     parent: Option<NodesId>,
     arm: Option<ArmsId>,
     selected: &impl Fn(ArmsId) -> bool,
+    visited_defs: &mut BTreeSet<u32>,
 ) -> (Vec<Code>, bool) {
     let mut all = vec![];
     let mut navigation = false;
@@ -587,7 +589,7 @@ fn codes_where(
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == exact_kernel::PropId::NavigationKey as u16
         });
-        let (child, nav) = codes_where(plan, Some(NodesId(id as u32)), arm, selected);
+        let (child, nav) = codes_where(plan, Some(NodesId(id as u32)), arm, selected, visited_defs);
         all.extend(child);
         navigation |= nav;
     }
@@ -597,19 +599,33 @@ fn codes_where(
     {
         all.extend([r.subject, r.key]);
         for arm in r.arms.iter().filter(|arm| selected(*arm)) {
-            let (child, nav) = codes_where(plan, None, Some(arm), selected);
+            let (child, nav) = codes_where(plan, None, Some(arm), selected, visited_defs);
             all.extend(child);
             navigation |= nav;
         }
     }
-    for (_, u) in plan.uses_at(parent, arm) {
+    for (use_idx, u) in plan.uses_at(parent, arm) {
         for arg_id in u.args.iter() {
             all.push(plan.arg(arg_id).expr);
         }
-        let def = plan.component_def(u.def);
-        let (child, nav) = codes_where(plan, None, Some(def.arm), selected);
-        all.extend(child);
-        navigation |= nav;
+        if let Some(uf) = plan.use_frame(exact_plan::ComponentUsesId(use_idx as u32)) {
+            for act_id in uf.action_args.iter() {
+                for curried in plan.component_use_action(act_id).curried.iter() {
+                    all.push(plan.arg(curried).expr);
+                }
+            }
+            if let Some(slot_arm) = uf.slot_arm {
+                let (child, nav) = codes_where(plan, None, Some(slot_arm), selected, visited_defs);
+                all.extend(child);
+                navigation |= nav;
+            }
+        }
+        if visited_defs.insert(u.def.0) {
+            let def = plan.component_def(u.def);
+            let (child, nav) = codes_where(plan, None, Some(def.arm), selected, visited_defs);
+            all.extend(child);
+            navigation |= nav;
+        }
     }
     (all, navigation)
 }

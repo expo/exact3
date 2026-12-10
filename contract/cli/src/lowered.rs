@@ -103,7 +103,17 @@ fn compile_path_lowered(
     let mut own = Vec::new();
     let compiled = loaded.and_then(|(file, sources)| {
         let warned = warned.is_some().then_some(&mut own);
-        let target = (capture, surfaces, profile, false, inline);
+        let target = (
+            capture,
+            surfaces,
+            profile,
+            false,
+            if inline {
+                ComponentTier::Inline
+            } else {
+                ComponentTier::Defs
+            },
+        );
         compile_loaded_lowered_with_holes(
             cx,
             path,
@@ -197,9 +207,15 @@ pub(crate) fn compile_publication_in(
     let mut own = Vec::new();
     let collect = warned.is_some().then_some(&mut own);
     let compiled = loaded.and_then(|(file, sources)| {
-        // Web publications now execute Format-6 `component_defs`/`component_uses` directly via
-        // top-level ES component factories (`LLP 1243.002` D3), so `inline` is no longer forced.
-        let options = (capture, true, contract_lower::Profile::Web, port, false);
+        // Web publications execute compiled-once framed components directly via top-level ES
+        // component factories (`LLP 1243.002` D3); non-web targets stay on `ComponentTier::Defs`
+        // until every target runtime adopts `FRAMES_FORMAT_DIGEST`.
+        let tier = if target == Some("web") && !port {
+            ComponentTier::Frames
+        } else {
+            ComponentTier::Defs
+        };
+        let options = (capture, true, contract_lower::Profile::Web, port, tier);
         compile_loaded_lowered(cx, path, &root, file, sources, options, collect)
     });
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
@@ -220,13 +236,19 @@ pub(crate) fn compile_loaded(
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
-    let target = (capture, surfaces, profile, false, false);
+    let target = (capture, surfaces, profile, false, ComponentTier::Defs);
     compile_loaded_lowered(&mut cx, path, app_root, file, sources, target, warned).map(ordinary)
 }
 
 /// What a compile is for: its sites' capture, whether surface arguments are checked, its
-/// profile, whether its target carries the collection port, and whether components inline.
-type Target = (CaptureSites, bool, contract_lower::Profile, bool, bool);
+/// profile, whether its target carries the collection port, and its component lowering tier.
+type Target = (
+    CaptureSites,
+    bool,
+    contract_lower::Profile,
+    bool,
+    ComponentTier,
+);
 
 pub(crate) fn compile_loaded_lowered(
     cx: &mut CompileCx<'_>,
@@ -247,7 +269,7 @@ fn compile_loaded_lowered_with_holes(
     app_root: &Path,
     file: File,
     mut sources: sources::Sources,
-    (capture, surfaces, profile, port, inline): Target,
+    (capture, surfaces, profile, port, tier): Target,
     warned: Option<&mut Vec<CompileError>>,
     holes_out: Option<&mut TypedHoles>,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
@@ -281,7 +303,7 @@ fn compile_loaded_lowered_with_holes(
             &file,
             (Some(app_root), None),
             strings,
-            (capture, profile, false, false),
+            (capture, profile, false, ComponentTier::Defs),
             None,
             None,
             None,
@@ -360,7 +382,7 @@ fn compile_loaded_lowered_with_holes(
             }
         })
     };
-    let target = (capture, profile, port, inline);
+    let target = (capture, profile, port, tier);
     let json = if manifest.declared {
         &manifest.json
     } else {
@@ -500,7 +522,7 @@ pub(crate) fn compile_file_once(
         file,
         (asset_root, None),
         strings,
-        (capture, profile, false, false),
+        (capture, profile, false, ComponentTier::Defs),
         warned,
         None,
     )
@@ -518,7 +540,7 @@ pub(crate) fn compile_file_inline(
         file,
         (asset_root, None),
         strings,
-        (capture, profile, false, true),
+        (capture, profile, false, ComponentTier::Inline),
         None,
         None,
     )
@@ -531,7 +553,7 @@ pub(crate) fn compile_file_lowered<'a>(
     file: &File,
     assets: (Option<&Path>, Option<&serde_json::Value>),
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
-    target: (CaptureSites, contract_lower::Profile, bool, bool),
+    target: (CaptureSites, contract_lower::Profile, bool, ComponentTier),
     warned: Option<&mut Vec<CompileError>>,
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
@@ -555,7 +577,7 @@ fn compile_file_lowered_with_holes<'a>(
     file: &File,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
-    (capture, profile, port, inline): (CaptureSites, contract_lower::Profile, bool, bool),
+    (capture, profile, port, tier): (CaptureSites, contract_lower::Profile, bool, ComponentTier),
     warned: Option<&mut Vec<CompileError>>,
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
     holes_out: Option<&mut TypedHoles>,
@@ -654,11 +676,6 @@ fn compile_file_lowered_with_holes<'a>(
         .retention
         .is_some()
         .then(contract_lower::LowerCapture::default);
-    let tier = if inline {
-        ComponentTier::Inline
-    } else {
-        ComponentTier::Defs
-    };
     let result = match analysis {
         Ok(analysis) => {
             vnext::eval_asserts(&checked)?;
@@ -679,8 +696,8 @@ fn compile_file_lowered_with_holes<'a>(
             } else {
                 &checked
             };
-            match (asset_root.zip(manifest), port, inline, finalize_account) {
-                (Some(assets), _, _, finalize) => contract_lower::lower_admitted_with_options(
+            match (asset_root.zip(manifest), port, finalize_account) {
+                (Some(assets), _, finalize) => contract_lower::lower_admitted_with_options(
                     lower_ref,
                     assets,
                     capture,
@@ -692,15 +709,15 @@ fn compile_file_lowered_with_holes<'a>(
                     lower_options,
                     capture_slot.as_mut(),
                 ),
-                (None, true, _, Some(finalize)) => {
+                (None, true, Some(finalize)) => {
                     contract_lower::lower_with_collection_port_finalizing_account(
                         lower_ref, &analysis, asset_root, capture, finalize,
                     )
                 }
-                (None, true, _, None) => contract_lower::lower_with_collection_port_captured(
+                (None, true, None) => contract_lower::lower_with_collection_port_captured(
                     lower_ref, &analysis, asset_root, capture,
                 ),
-                (None, false, _, _) => contract_lower::lower_all_with_options(
+                (None, false, _) => contract_lower::lower_all_with_options(
                     lower_ref,
                     &analysis,
                     asset_root,

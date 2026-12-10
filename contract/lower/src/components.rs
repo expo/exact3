@@ -845,12 +845,16 @@ pub(crate) fn prepare_with_expanded_tier(
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(&ex.root.view, &style_map, allow_frames);
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
+        let mut body_sites: BTreeSet<(&str, Span)> = BTreeSet::new();
         if allow_frames {
             for c in called.iter().skip(1) {
                 if keep.contains(&c.name) {
                     let body_ctxs = use_contexts(&c.view, &style_map, true);
                     for (name, list) in body_ctxs {
                         body_called.insert(name);
+                        for &(sp, _) in &list {
+                            body_sites.insert((name, sp));
+                        }
                         let own = contexts.entry(name).or_default();
                         own.extend(list);
                     }
@@ -934,8 +938,10 @@ pub(crate) fn prepare_with_expanded_tier(
             site_contexts.retain(|(name, _), _| next_keep.contains(name));
         }
         let all_retained = contexts.iter().all(|(name, list)| {
-            list.iter()
-                .all(|(sp, _)| next_sites.contains(&((*name).to_owned(), *sp)))
+            list.iter().all(|(sp, _)| {
+                body_sites.contains(&(*name, *sp))
+                    || next_sites.contains(&((*name).to_owned(), *sp))
+            })
         });
         if next_keep == keep && all_retained {
             let full = &expanded.root;

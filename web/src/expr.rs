@@ -181,8 +181,11 @@ pub(crate) struct Scope {
     authored_data: dataset::Scope,
     pub(crate) guarded_resource: bool,
     /// Active compiled-once component def `(def_id, props_start, props_len, carrier_region)`
-    /// while lowering inside `_c<def_id>(k, $p)` (`LLP 1243.002` D3).
+    /// while lowering inside `_c<def_id>(k, $p, $a, $s)` (`LLP 1243.002` D3).
     pub(crate) component_def: Option<(u32, u32, u32, u32)>,
+    /// Whether the active compiled-once component def receives `$a` (action props) or `$s` (slot).
+    pub(crate) component_def_has_actions: bool,
+    pub(crate) component_def_has_slot: bool,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
@@ -257,7 +260,9 @@ impl Scope {
         })
     }
     pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
-        if self.instances && plan.slots[id as usize].owner.is_some() {
+        if (self.instances || self.component_def.is_some())
+            && plan.slots[id as usize].owner.is_some()
+        {
             format!("(routeLocal({index},k).value)")
         } else {
             format!("s{index}")
@@ -1310,7 +1315,9 @@ fn lower_checked(
                         return Err("resource action has several writes".into());
                     }
                     let store = match transactional {
-                        _ if scope.instances && slot.owner.is_some() => {
+                        _ if (scope.instances || scope.component_def.is_some())
+                            && slot.owner.is_some() =>
+                        {
                             format!("routeWrite({},k,{value});", state()?)
                         }
                         false => format!("s{}={value};", state()?),

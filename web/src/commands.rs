@@ -102,6 +102,11 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             plan.view_handlers()
                 .map(|h| plan.action(h.action).body)
                 .chain(
+                    plan.component_use_actions
+                        .iter()
+                        .map(|ua| plan.action(ua.target).body),
+                )
+                .chain(
                     plan.mutations
                         .iter()
                         .filter_map(|m| m.then.map(|a| plan.action(a).body)),
@@ -133,6 +138,11 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 )
             })
             .map(|h| plan.action(h.action).body)
+            .chain(
+                plan.component_use_actions
+                    .iter()
+                    .map(|ua| plan.action(ua.target).body),
+            )
             .collect();
         seen.activation_gated_handler = reached(plan, sync_handler_codes).any(|name| {
             !matches!(

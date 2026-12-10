@@ -137,6 +137,7 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool) -> bool {
         instances
     } else {
         crate::bindings::scoped(plan)
+            || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
             || plan
                 .slots
                 .iter()
@@ -680,7 +681,16 @@ fn nested(
             let mut action_scope = scope.clone();
             action_scope.gesture = gesture;
             let (mut body, captures_row) =
-                crate::commands::handler_body(plan, census, &action_scope, &h, node_site, &site);
+                if let Some((_def_id, action_idx)) = plan.component_action_prop(h.action) {
+                    let count = plan.action(h.action).params.len;
+                    let pass = (0..count)
+                        .map(|i| format!("p{i}"))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    (format!("$f[{action_idx}]({pass});"), false)
+                } else {
+                    crate::commands::handler_body(plan, census, &action_scope, &h, node_site, &site)
+                };
             use exact_plan::EventKind::{Intersect, Reachstart};
             let in_window = match h.event {
                 Reachstart => crate::list_window::pitch(plan, node_site).is_some(),
@@ -1201,6 +1211,9 @@ fn nested(
         )?;
         rows.push((u.order, call));
     }
+    for (_, sl) in plan.slots_at(parent, arm) {
+        rows.push((sl.order, "...($s?$s():[])".into()));
+    }
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();
     let rows = rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",");
@@ -1210,7 +1223,11 @@ fn nested(
             .slots
             .iter()
             .any(|s| s.owner == Some(owner) && sources::delayed(plan, s));
-        if dynamic || scope.instances {
+        let framed_owner = plan
+            .component_def_frames
+            .iter()
+            .any(|df| df.slots.len > 0 && plan.component_def(df.def).arm == owner);
+        if dynamic || scope.instances || framed_owner {
             for (i, id) in slots(plan).iter().enumerate() {
                 let slot = &plan.slots[*id as usize];
                 if slot.owner == Some(owner) {
