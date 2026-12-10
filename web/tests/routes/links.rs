@@ -63,7 +63,7 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
         Answered, Engine, Event, Measurement, Metrics, Platform, Question, StyledPlatform, Verdict,
         DEFAULT_VIEWPORT,
     };
-    use exact_kernel::PropId;
+    use exact_kernel_style::PropId;
 
     struct MonoPlatform;
     impl Platform for MonoPlatform {
@@ -91,7 +91,7 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
         HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(MonoPlatform),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
         false,
     )
@@ -140,7 +140,7 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
             .map(|e| (e.id, e.url.clone()))
             .collect();
         fn read(
-            node: exact_kernel::NodeRef<'_>,
+            node: exact_core_engine::SsrNode<'_>,
             plan: &exact_plan::Plan,
             texts: &mut std::collections::BTreeSet<String>,
             links: &mut std::collections::BTreeMap<String, String>,
@@ -162,13 +162,8 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
         }
         let mut texts = Default::default();
         let mut links = Default::default();
-        for root in snap.kernel().roots() {
-            read(
-                snap.kernel().node(root).unwrap(),
-                &plan,
-                &mut texts,
-                &mut links,
-            );
+        for root in snap.roots() {
+            read(snap.view_node(root).unwrap(), &plan, &mut texts, &mut links);
         }
         frames.push(
             json!({"url":url,"visits":visits,"painted":texts,"links":links,"verdict":verdict}),

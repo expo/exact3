@@ -1,8 +1,8 @@
 //! A native document is proved from a cold SSR snapshot and navigate action probe.
 use crate::plan::Plan;
-use exact_core_engine::DevStyleSnapshot;
+use exact_core_engine::{DevStyleSnapshot, SsrViewId};
 use exact_core_eval::{lower as lower_eval, run as eval_run, Scope, Step, Trap};
-use exact_kernel::{PropId, ViewId};
+use exact_kernel_style::PropId;
 use exact_plan::{EventKind, Opcode, RenderPolicy, SlotsId, StrId, Value};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -420,19 +420,14 @@ fn check_expr_reason_inner(
     None
 }
 
-fn visible(plan: &Plan, runner: &DevStyleSnapshot) -> Vec<ViewId> {
+fn visible(plan: &Plan, runner: &DevStyleSnapshot) -> Vec<SsrViewId> {
     let list = crate::routes::split::selected(plan)
         .then(|| crate::routes::split::cold_root(plan, runner))
         .flatten();
-    let mut pending: Vec<_> = runner
-        .kernel()
-        .roots()
-        .iter()
-        .map(|&id| (id, false))
-        .collect();
+    let mut pending: Vec<_> = runner.roots().into_iter().map(|id| (id, false)).collect();
     let mut out = vec![];
     while let Some((id, in_list)) = pending.pop() {
-        if let Some(node) = runner.kernel().node(id) {
+        if let Some(node) = runner.view_node(id) {
             let in_list = in_list
                 || list.as_deref().is_some_and(|key| {
                     node.props.str(PropId::NavigationKey) == Some(key)
@@ -637,7 +632,7 @@ pub(crate) fn prove(
     for id in visible_nodes {
         let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
-        let node = runner.kernel().node(id).unwrap();
+        let node = runner.view_node(id).unwrap();
         let arm = crate::projection::enclosing_arm(plan, site);
         for binding in row.bindings.iter().map(|b| plan.binding(b)) {
             if let Some(reason) = check_expr_reason(

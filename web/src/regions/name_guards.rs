@@ -187,7 +187,6 @@ pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32,
             }
             let subject = plan.regions[id as usize].subject;
             let value = runner
-                .kernel()
                 .roots()
                 .first()
                 .and_then(|&view| runner.eval_at_view(view, subject).ok())

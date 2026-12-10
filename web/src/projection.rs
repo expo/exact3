@@ -2,9 +2,9 @@ use crate::{
     diagnostic::{refusal, STATIC},
     provenance,
 };
-use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep};
+use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
 use exact_diag::{Diagnostic, Range};
-use exact_kernel::{NodeRef, NodeType, PropId, StyleId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, NodesId};
 use std::{collections::BTreeMap, path::Path};
 #[cfg(test)]
@@ -312,10 +312,10 @@ pub(crate) fn project_plan<'p>(
         })
         .collect();
     if style_candidate {
-        plan.facts.live_shadow =
-            runner.kernel().roots().iter().any(|root| {
-                mounted_live_shadow(runner.kernel().node(*root).unwrap(), runner, &plan)
-            });
+        plan.facts.live_shadow = runner
+            .roots()
+            .iter()
+            .any(|root| mounted_live_shadow(runner.view_node(*root).unwrap(), runner, &plan));
         plan.facts.live_length = crate::bindings::reachable_length(&plan);
     }
     census.live_style |= plan.facts.local_style_turn();
@@ -377,11 +377,10 @@ pub(crate) fn project_plan<'p>(
             .flatten(),
         outlet: ColdOutlet::Absent,
         ids: runner
-            .kernel()
             .roots()
             .iter()
             .flat_map(|id| {
-                fn ids(node: NodeRef<'_>, out: &mut Vec<String>) {
+                fn ids(node: SsrNode<'_>, out: &mut Vec<String>) {
                     if let Some(id) = node.props.str(PropId::Id) {
                         out.push(id.into());
                     }
@@ -390,13 +389,13 @@ pub(crate) fn project_plan<'p>(
                     }
                 }
                 let mut out = Vec::new();
-                ids(runner.kernel().node(*id).unwrap(), &mut out);
+                ids(runner.view_node(*id).unwrap(), &mut out);
                 out
             })
             .collect(),
     };
-    for (index, root) in runner.kernel().roots().iter().enumerate() {
-        let node = runner.kernel().node(*root).expect("A kernel root exists");
+    for (index, root) in runner.roots().iter().enumerate() {
+        let node = runner.view_node(*root).expect("A snapshot root exists");
         let key = node.props.str(PropId::NavigationKey);
         context.outlet = match key
             .filter(|_| (covers || split) && node.props.str(PropId::NavigationBack).is_some())
@@ -588,7 +587,7 @@ fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) 
 }
 
 fn mounted_live_shadow(
-    node: NodeRef<'_>,
+    node: SsrNode<'_>,
     runner: &DevStyleSnapshot,
     plan: &crate::plan::Plan,
 ) -> bool {
@@ -609,7 +608,7 @@ fn mounted_live_shadow(
 }
 
 fn emit(
-    node: NodeRef<'_>,
+    node: SsrNode<'_>,
     path: &str,
     runner: &DevStyleSnapshot,
     page: &mut Page,
@@ -636,8 +635,7 @@ fn emit(
                     .unwrap_or(&d.message);
                 context.census.refuse(format!("node:{site}"), message);
             } else {
-                let parent =
-                    |node: &NodeRef<'_>| node.parent.and_then(|id| runner.kernel().node(id));
+                let parent = |node: &SsrNode<'_>| node.parent.and_then(|id| runner.view_node(id));
                 let site = std::iter::successors(parent(&node), parent)
                     .find_map(|ancestor| runner.view_site(ancestor.id));
                 context.census.refuse_unmapped_node(site, *d);
@@ -659,7 +657,7 @@ fn emit(
 }
 
 fn emit_checked(
-    node: NodeRef<'_>,
+    node: SsrNode<'_>,
     path: &str,
     runner: &DevStyleSnapshot,
     page: &mut Page,
@@ -924,7 +922,7 @@ fn emit_checked(
     if stepped_range {
         attrs.push_str(&format!(
             " min=\"{}\"",
-            exact_kernel::Range::of(node.props).min
+            exact_kernel_style::Range::of(node.props).min
         ));
     }
     if *split && namespace == nodes::HTML && crate::resource::navigation_shell(plan, site) {
@@ -1217,7 +1215,7 @@ fn emit_checked(
     {
         attrs.push_str(&format!(" data-{}=\"{}\"", props::ACTIVE_SITE_WORD, site.0));
     }
-    attrs.push_str(&nodes::extra_attributes(node, runner.kernel()));
+    attrs.push_str(&nodes::extra_attributes(node, runner));
     if window.is_some() && node.props.str(PropId::AccessibilityRole).is_none() {
         attrs.push_str(" role=\"list\"");
     }
@@ -1271,7 +1269,7 @@ fn emit_checked(
         page.html.push_str(&format!(
             "<option data-k=\"b{}\" data-control-blank role=\"none\" hidden disabled{}></option>",
             site.0,
-            if runner.kernel().select_chosen(node.id).is_none() {
+            if runner.select_chosen(node.id).is_none() {
                 " selected"
             } else {
                 ""
@@ -1316,8 +1314,7 @@ fn emit_checked(
             page.window_baked = true;
             let index = row.index;
             let child = runner
-                .kernel()
-                .node(row.root)
+                .view_node(row.root)
                 .ok_or_else(|| unsupported("A baked row needs its authored root"))?;
             let item = runner
                 .view_site_path(child.id)
@@ -1408,7 +1405,7 @@ pub(crate) const RESET: &str = "background:none;border:0;padding:0;font:inherit;
 pub(crate) use styles::STYLES;
 
 fn styles(
-    node: &NodeRef<'_>,
+    node: &SsrNode<'_>,
     site: u32,
     plan: &crate::plan::Plan,
     census: &mut crate::census::Census,
@@ -1483,7 +1480,7 @@ pub(crate) fn boot(
         .map_err(|e| unsupported(format!("Static settlement failed: {e}")).into())
 }
 
-pub(crate) fn heading_tag(props: &exact_kernel::PropList) -> Result<Option<String>, String> {
+pub(crate) fn heading_tag(props: &exact_kernel_style::PropList) -> Result<Option<String>, String> {
     let level = props.heading();
     if level.is_some_and(|n| !(1..=6).contains(&n)) {
         return Err("Heading level must be 1 to 6".into());

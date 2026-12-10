@@ -306,17 +306,20 @@ pub fn expand_selective_sites(
             )
         })
         .collect();
-    for c in called.components.iter_mut().skip(1) {
-        if compiled.contains(&c.name) {
-            calls::hygiene(&mut c.actions, &records);
-            ascribe_use_args(&mut c.view, &prop_tys);
-        }
-    }
+    let body_errors = vnext::inline_non_compiled_body_uses(
+        &mut called,
+        compiled,
+        sites,
+        &prop_tys,
+        &records,
+        capture_callers,
+    );
     let (mut expanded, mut errors) =
         expand_prepared(&called, capture_callers, false, Some(compiled), sites);
     ascribe_use_args(&mut expanded.root.view, &prop_tys);
     hygiene(&mut expanded, &called);
     let mut all = called_errors;
+    all.extend(body_errors);
     all.append(&mut errors);
     (expanded, called.components, all)
 }

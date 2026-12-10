@@ -721,8 +721,9 @@ console.log('NODE_SLICE_B_OK');
             .expect("Curve D depth-12 chunk must satisfy hoisting ratchets");
 
         // 3. Real app (`apps/shop`): verify Slice B admits ErrorState (5 framed action-prop uses),
-        //    ProductCard (2 framed action-prop uses + nested Price), alongside BackIcon, Icon,
-        //    Price$a11y, and Skeleton.
+        //    ProductCard (2 framed action-prop uses + nested Price$a11y), alongside BackIcon,
+        //    Price$a11y, Skeleton, and Spinner (6 defs, 29 uses; conditional `<svg>` `Icon` stays
+        //    inline for build-time vector baking).
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let (shop_plan, _) = contract::compile_path_mapped_with_omissions(
             &root.join("apps/shop/app.contract"),
@@ -741,13 +742,24 @@ console.log('NODE_SLICE_B_OK');
             shop_plan.component_use_frames.len(),
             shop_plan.component_use_actions.len(),
         );
+        for expected in [
+            "BackIcon",
+            "ErrorState",
+            "Price$a11y",
+            "ProductCard",
+            "Skeleton",
+            "Spinner",
+        ] {
+            assert!(
+                def_names.contains(&expected),
+                "expected apps/shop to compile `{expected}` under Slice B, got {def_names:?}"
+            );
+        }
         assert!(
-            shop_plan.component_defs.len() >= 5,
-            "expected apps/shop to compile >= 5 component_defs under Slice B, got {def_names:?}"
-        );
-        assert!(
-            !shop_plan.component_def_frames.is_empty() && !shop_plan.component_use_actions.is_empty(),
-            "expected apps/shop framed action props to compile into component_def_frames/component_use_actions"
+            shop_plan.component_def_frames.len() >= 2 && shop_plan.component_use_actions.len() >= 7,
+            "expected apps/shop ErrorState + ProductCard framed action props to compile into component_def_frames/component_use_actions, got defs={} actions={}",
+            shop_plan.component_def_frames.len(),
+            shop_plan.component_use_actions.len(),
         );
     }
 }

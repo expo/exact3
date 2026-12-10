@@ -5,7 +5,8 @@ use exact_engine_api::{
     Answered, Engine, Event, Measurement, Metrics, Platform, Question, Reply, StyledPlatform,
     Verdict, DEFAULT_VIEWPORT,
 };
-use exact_kernel::{NodeType, PropId, ViewId};
+use exact_core_engine::SsrViewId as ViewId;
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{
     bytecode::instructions, BindingKind, Code, EventKind, NodesId, NodesRow, Opcode, Plan,
     RegionKind, RegionsId, Stdlib, StrId, Value as Vm,
@@ -37,7 +38,7 @@ fn open_engine(plan: &Plan, url: &str) -> Result<CoreEngine, String> {
         HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(MonoPlatform),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
         false,
     )?;

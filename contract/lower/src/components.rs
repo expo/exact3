@@ -97,7 +97,7 @@ pub(crate) struct CompiledDef<'a> {
     /// Whether this def emitted a `component_def_frames` row or uses Slice-B features.
     framed: bool,
     derives: Vec<usize>,
-    component: &'a Component,
+    pub(crate) component: &'a Component,
 }
 
 /// The name tables an expression of one declaration compiles against.
@@ -252,50 +252,7 @@ fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usize>) {
     (names, order)
 }
 
-fn style_results(value: &Expr) -> impl Iterator<Item = &Expr> {
-    let mut pending = vec![value];
-    std::iter::from_fn(move || {
-        while let Some(value) = pending.pop() {
-            match value {
-                Expr::Ternary(_, yes, no, _)
-                | Expr::Match {
-                    some: yes,
-                    none: no,
-                    ..
-                } => {
-                    pending.push(no);
-                    pending.push(yes);
-                }
-                Expr::Let { body, .. } => pending.push(body),
-                _ => return Some(value),
-            }
-        }
-        None
-    })
-}
-
-fn style_prop_reads<'a>(value: &'a Expr, derives: &BTreeMap<&str, &'a Expr>) -> BTreeSet<&'a str> {
-    let mut names = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        for result in style_results(value) {
-            for operand in result.walk() {
-                let Expr::Ident(name, _) = operand else {
-                    continue;
-                };
-                if let Some(&derive) = derives.get(name.as_str()) {
-                    if seen.insert(name.as_str()) {
-                        pending.push(derive);
-                    }
-                } else {
-                    names.insert(name.as_str());
-                }
-            }
-        }
-    }
-    names
-}
+use crate::components_frames::{bundled_family, style_prop_reads, style_results};
 
 /// Each candidate's style attribute: its component, its rows, and whether it is a shorthand,
 /// whose only admission check is a colour chosen by the system's scheme.
@@ -343,7 +300,15 @@ fn literal_inputs<'a>(
         if positional.first().is_some_and(|value| {
             tags::tag(tag)
                 .and_then(|tag| tag.positional)
-                .is_some_and(|prop| values::prop_syntax(tag, prop) != values::PropSyntax::Value)
+                .is_some_and(|prop| match values::prop_syntax(tag, prop) {
+                    values::PropSyntax::Value => false,
+                    values::PropSyntax::Symbol => {
+                        !crate::components_frames::is_non_literal_symbol_expr(
+                            value, &props, &derives,
+                        )
+                    }
+                    _ => true,
+                })
                 && reads_input(value)
         }) {
             return true;
@@ -382,10 +347,19 @@ fn literal_inputs<'a>(
                 AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand => {}
                 _ => continue,
             }
-            if values::style_syntax(&target) != values::StyleSyntax::Value
+            let syntax = values::style_syntax(&target);
+            if syntax != values::StyleSyntax::Value
                 && operands().any(|e| matches!(e, Expr::Ident(..)))
             {
-                return true;
+                let numeric_sides = syntax == values::StyleSyntax::Sides
+                    && crate::components_frames::is_numeric_only_sides_expr(
+                        &a.value,
+                        &props,
+                        &style_prop_reads(&a.value, &derives),
+                    );
+                if !numeric_sides {
+                    return true;
+                }
             }
             if !props.is_empty() && operands().any(|e| matches!(e, Expr::Ident(..))) {
                 let read = style_prop_reads(&a.value, &derives);
@@ -422,51 +396,6 @@ fn literal_inputs<'a>(
         }
     }
     false
-}
-
-fn bundled_family(
-    file: &contract_syntax::File,
-    family_tokens: &BTreeMap<String, Vec<String>>,
-    attrs: &[Attr],
-) -> bool {
-    let class = if attrs.iter().any(|attr| attr.name == "font-family") {
-        None
-    } else {
-        let style = |name: &str| {
-            file.styles
-                .iter()
-                .rfind(|style| style.name == name)
-                .map(|style| style.attrs.as_slice())
-        };
-        match crate::class::rows(attrs, &style, &[]) {
-            Ok(class) => class,
-            Err(_) => return true,
-        }
-    };
-    let attrs = class.as_ref().map_or(attrs, |(_, rows)| rows.as_slice());
-    if attrs
-        .iter()
-        .find(|attr| attr.name == "font-family")
-        .is_some_and(|family| !Lowerer::literal_family_arms(&family.value))
-    {
-        return true;
-    }
-    crate::fonts::font_uses(
-        attrs,
-        |name| {
-            family_tokens
-                .get(name.trim())
-                .cloned()
-                .map(|stacks| (exact_forma::Kind::Family, stacks))
-        },
-        |name| {
-            file.fonts
-                .iter()
-                .any(|font| font.name.eq_ignore_ascii_case(name))
-                .then_some(())
-        },
-    )
-    .map_or(true, |fonts| !fonts.is_empty())
 }
 
 fn expanded_style_refusals<'a>(

@@ -11,7 +11,10 @@
 
 extern crate alloc;
 
-pub use exact_schema::{bars, confirmation, Icon};
+pub use exact_schema::{
+    apple_symbol_name, bars, confirmation, symbol_path, symbol_path_in, ControlKind, Icon,
+    SymbolPath, SymbolSet,
+};
 
 /// Grouped-list row box predicates re-exported from `exact-schema`.
 pub mod grouped {
@@ -24,6 +27,7 @@ pub mod time {
 }
 
 pub mod clip;
+pub mod control;
 pub mod corner;
 pub mod decorations;
 pub mod error;
@@ -39,6 +43,7 @@ pub mod svg;
 pub mod timeline;
 pub mod wire;
 
+pub use control::{Choice, Progress, Range};
 pub use error::{DecodeError, StyleDomainError, StyleValueError};
 pub use generated::*;
 pub use props::{PropList, PropValue};
