@@ -1,7 +1,7 @@
 # LLP 1241: Scaling Contract compilation and static web builds for large multi-file apps
 
 **Type:** Research
-**Status:** Draft, 2026-12-09
+**Status:** Completed (RFCs `1241.000`–`1241.003` implemented and verified), 2026-12-09
 **Systems:** `contract/syntax/`, `contract/types/`, `contract/analyze/`, `contract/lower/`, `contract/cli/`, `plan/`, `engine/core-plan/`, `engine/core-link/`, `engine/core-engine/`, `web/`, `semantics/`
 **Related:** LLP 0000, LLP 1172 (P1, P9, P11, P12, P13, P15, P17, P18, P19), LLP 1172.010, LLP 1172.011, LLP 1172.013 (E1, E6, E9, E13, §2.4 C4, §4 step 16), LLP 1177, LLP 1177.010 (W1–W10), LLP 1191 (D1, D2), LLP 1206, LLP 1207 (D8), LLP 1223, LLP 1230, LLP 1234, LLP 1235
 
@@ -277,3 +277,28 @@ Per `rules/RULES.md` (§Scope) and `rules/DEFERRED.md` (`LLP 1207` D8), every wo
    - Beyond fixing `sharing.rs` and the wasted clones in `lowered.rs`/`entry.rs`/`sources.rs` (Tier 1), what is the smallest, cleanest incremental caching architecture (e.g. content-addressed per-file parsed AST + per-component lowered `Plan` fragment cache with zero `thread_local!`s) that makes 1-line edits in 5,000+ line multi-file apps rebuild in `< 100 ms` with byte-identical output and zero stale-cache bugs?
 5. **Sequencing into concrete sub-LLP RFCs:**
    - What is the cleanest decomposition into 3–4 focused, independently verifiable sub-LLP RFCs (`1241.000`, `1241.001`, ...) so each slice lands cleanly, proves its speedup/byte reduction on real apps + scaling benchmarks, and respects `RULES.md` / `DEFERRED.md`?
+
+---
+
+## 6. Post-Implementation Measured Results (`1241.000`–`1241.003`)
+
+Measured with `--release` binaries (`target/release/contract`, `target/release/exact`) after landing `LLP 1241.000` (cold compiler scaling + `compile_cost` recovery), `LLP 1241.001` (web publication scaling + `data_split` + lazy finite derives), `LLP 1241.002` (Slices A1/A2 native Core + Web compiled-once components + Slice B wire foundation), and `LLP 1241.003` (`CompileSession` + Layer 1 content-addressed cache wired into `exact dev` & `exact dev-preflight`):
+
+| Workload / Metric | Baseline (`origin/main` `42554ffa3c`) | After `LLP 1241.000`–`1241.003` | Speedup / Delta |
+|---|---|---|---|
+| `apps/hello` `.plan` / `index.html` / Brotli / Core symbols | `442 B` / `286 B` (`572 B` raw) / `118 B` / `0` | **`442 B` / `286 B` (`572 B` raw) / `118 B` / `0`** | Bit-identical (`P9`) |
+| `compile_cost`: `article.contract` (ceiling `52.7M`) | `65,632,785` (**+24.6% FAIL**) | **`40,879,437`** (**PASS**) | **-37.7%** instructions |
+| `compile_cost`: `notes/app.contract` (ceiling `33.8M`) | `44,786,018` (**+32.6% FAIL**) | **`30,507,920`** (**PASS**) | **-31.9%** instructions |
+| `compile_cost`: `caltrain/app.contract` (ceiling `823.8M`) | `690,645,419` (PASS) | **`479,146,083`** (**PASS**) | **-30.6%** instructions |
+| `compile_cost`: `duo-lab/app.contract` (ceiling `1,117.5M`) | `1,089,296,889` (PASS) | **`792,218,348`** (**PASS**) | **-27.3%** instructions |
+| Curve B2 (`2,560` static composed uses): `contract build` / `check` | `9,945.2 ms` / `9,284.5 ms` (`3.90×`/doubling) | **`237.3 ms` / `192.9 ms`** (**linear `1.73×`**, `7.65×` for 8× in `growth`) | **`41.9×` / `48.1×` faster** |
+| `apps/shop` `.plan` & compiled-once components | `72,548 B`, `0 / 7` defs (`0` uses) | **`71,133 B`, `4` defs (`BackIcon`, `Icon`, `Price$a11y`, `Skeleton`), `18` uses** (Core + Runner + Web) | **`-1,415 B`**, native Core + Web `_cN` |
+| `apps/shop` `--static-web build` (release, `ExactBrotli`) | `1,353–2,019 ms`, `5,207,334 B` raw (`1,039 KB` `index.html`) | **`833–862 ms`, `538,917 B` total raw (`22.4 KB` `index.html`, `177.6 KB` cold `/`, `38.1 KB` cold Brotli, 6 modules)** | **`1.6–2.3×` faster, `9.7×` smaller raw** |
+| `apps/shop` `--static-web build --dev` (`RawOnly`, `exact dev`) | `3,193 ms`, `7,237,727 B` | **`286.5 ms`** | **`11.1×` faster** |
+| Curve E1 (1,024 static `pages=` docs) release web build | `3,407 ms` (`1,730 ms` prepare) | **`1,202 ms`** (`750 ms` prepare) | **`2.8×` faster** |
+| Curve E2 (256 interactive `pages=` docs) release web build | `15,319 ms`, `15,510,000 B` | **`171.6 ms`, `491,990 B`** (2 shared modules) | **`89.3×` faster, `31.5×` smaller** |
+| Curve B1 (32 routes, shop-density live) release / `--dev` | `31,060 ms`, `23,339,608 B` | **`663.2 ms` release (`374.4 ms` dev), `4,242,328 B`** | **`46.8×` faster, `5.5×` smaller** |
+| Web component factory scaling (50 vs. 400 uses, `W10`) | Inlined (`> 400 B/use`) | **`42.71 B/use`** (`<= 96 B/use`), `8%` body-span (`<= 225%`), `0` closures $\ge 4$ KiB | Passes `W10` ratchets |
+| 128-screen 1-file warm edit (`CompileSession`, `1241.003`) | Re-parses all 129 files | **`file_misses == 1`, `file_hits == 128`**, byte-identical `.plan` | Exact Layer 1 reuse |
+
+Staged follow-up work explicitly recorded in `1241.002` and `1241.003`: full Slice B stateful/slot lowering (`ProductCard`, `MiniCard`, `ErrorState`, Curve B2/D `.plan` shrinkage, and retiring `engine/core-engine/src/uses.rs`) and retiring the 13 pre-existing legacy `thread_local!` statics across `contract/lower` and `contract/cli` with their ~50 cross-crate overlay call sites.
