@@ -39,7 +39,7 @@ function routeMove(op,live,raw,d,arrival){
     /*tab-contexts{*/if(!d.ctx)/*}else{*//*}tab-contexts*/for(let row=/*fallback{*/d.row.notfound?/*}else{*//*}fallback*/
       /*tabs{*//*fallback{*//*fallback.root*/:/*}else{*//*}fallback*/
       /*}else{*//*fallback{*/routeRoot:/*}else{*//*}fallback*//*}tabs*/routeRows[d.row.parent];row;row=routeRows[row.parent])
-      chain.push(/*ancestor{*/routeAncestor(row,d.params)/*}else{*/{row,/*visit-params{*/params:Object.create(null),/*}else{*//*}visit-params*/url:routePathname(row)}/*}ancestor*/);
+      /*ancestor{*/{const anc=routeAncestor(row,d.params);if(anc)chain.push(anc);}/*}else{*/chain.push({row,/*visit-params{*/params:Object.create(null),/*}else{*//*}visit-params*/url:routePathname(row)});/*}ancestor*/
     /*tabs{*/chain.reverse();if(op==='open'/*reset{*/||op==='reset'/*}else{*//*}reset*/)out.tab=chain[0].row.name;const previous=out.stack;/*}else{*//*}tabs*/
     out.stack=chain/*tabs{*//*}else{*/.reverse()/*}tabs*/.map(({row,/*visit-params{*/params,/*}else{*//*}visit-params*/url,fragment},i)=>
       /*tabs{*/previous/*}else{*/stack/*}tabs*/[i]?.[2]===url?/*tabs{*/previous/*}else{*/stack/*}tabs*/[i]:mint(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,fragment||''));
@@ -66,6 +66,7 @@ function routeMove(op,live,raw,d,arrival){
     const name=p.slice(1);
     return urlEncode(params[name]=leaf[name]);
   }).join('/');
+  if(row.parts.some(p=>p.startsWith(':'))){try{if(routeURL(url).row!==row)return null;}catch{return null;}}
   return {row,params,url};
 }/*}else{*//*}ancestor*/
 /*development{*/let routeEntry;/*}else{*//*}development*/

@@ -10,6 +10,8 @@ use contract_syntax::Hidden;
 #[derive(Debug, Default)]
 pub(crate) struct Refused {
     pub(crate) errors: Vec<CompileError>,
+    /// Refusals from the independent check for undeclared data words.
+    pub(crate) data_words: Vec<CompileError>,
     /// With the source each was refused in.
     pub(crate) hidden: Vec<(u32, Hidden)>,
     /// A source whose declarations could not all be told apart: nothing after
@@ -18,24 +20,29 @@ pub(crate) struct Refused {
 }
 
 impl Refused {
-    /// `result`, after the syntax refusals when there are any: then a later
-    /// pass's refusal is kept unless a refused declaration's absence caused
-    /// it, or it is `type-cannot-infer`, since what completed a type may be in what was
-    /// refused (an action that wrote `selected = some(1)`).
+    /// Undeclared data words (collected once loading yields a merged `File`)
+    /// lead the report in discovery order. Whole-file parser refusals and
+    /// loader errors before `compile_loaded` have no checked `File`, so no
+    /// word check runs there. Syntax refusals follow, then later passes in
+    /// their usual order; during syntax recovery, omit consequences of missing
+    /// declarations and `type-cannot-infer`, since a refused statement may
+    /// determine the type.
     pub(crate) fn join<T>(
         &self,
         result: Result<T, Vec<CompileError>>,
     ) -> Result<T, Vec<CompileError>> {
-        if self.errors.is_empty() {
+        let recovering = !self.errors.is_empty();
+        if !recovering && self.data_words.is_empty() {
             return result;
         }
-        let mut all = self.errors.clone();
+        let mut all = Vec::with_capacity(self.data_words.len() + self.errors.len());
+        all.extend(self.data_words.iter().chain(&self.errors).cloned());
         if !self.whole {
             let later = result.err().unwrap_or_default();
             all.extend(
                 later
                     .into_iter()
-                    .filter(|e| !self.hides(e) && e.id != "type-cannot-infer"),
+                    .filter(|e| !recovering || (!self.hides(e) && e.id != "type-cannot-infer")),
             );
         }
         let mut seen = std::collections::HashSet::new();

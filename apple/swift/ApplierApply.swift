@@ -90,9 +90,10 @@ extension SessionView {
         }
       #endif
       #if HOVER
-        let shapeFlags = SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.nativeHover
+        let shapeFlags =
+          SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.nativeHover | SceneFlag.fieldMultiline
       #else
-        let shapeFlags = SceneFlag.pressable | SceneFlag.scrolls
+        let shapeFlags = SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.fieldMultiline
       #endif
       let shape =
         old == nil || old!.tier != n.tier || old!.kind != n.kind || old!.generation != n.generation
@@ -420,8 +421,10 @@ extension SessionView {
     for id in mountOrder(ordered + tailOrdered + frames)
     where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
       #if SCROLL || NOTES
-        if views[id] is UIScrollView { scrolls.insert(id) }
-        if let scroll = views[id]?.superview as? UIScrollView { scrolls.insert(UInt32(scroll.tag)) }
+        if views[id] is UIScrollView && !(views[id] is UITextView) { scrolls.insert(id) }
+        if let scroll = views[id]?.superview as? UIScrollView, !(scroll is UITextView) {
+          scrolls.insert(UInt32(scroll.tag))
+        }
       #endif
       #if NAVIGATION && NATIVE_HINTS
         if !whole && (orderSet.contains(id) || tailSet.contains(id)),
@@ -441,7 +444,7 @@ extension SessionView {
         projectHidden(id, nil)
       #endif
       #if SCROLL || NOTES
-        if let scroll = mountedTarget as? UIScrollView {
+        if let scroll = mountedTarget as? UIScrollView, !(scroll is UITextView) {
           scrolls.insert(UInt32(scroll.tag))
         } else if let scroll = scrollAncestor(id) {
           scrolls.insert(scroll)
@@ -533,6 +536,7 @@ extension SessionView {
           if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }
         }
       #endif
+      applyTextAreaGate(self, view, enabled: enabled, node: n)
       let inertValue = effectiveInert(id)
       #if ACCESSIBILITY_HIDDEN
         projectHidden(id, effectiveInert)
@@ -629,6 +633,7 @@ extension SessionView {
         adoptedPromptFields.remove(id)
       #endif
       if let field = views[id] as? UITextField { retireField(id, field) }
+      if let view = views[id] { retireTextArea(self, id, view) }
     #endif
     #if ACCESSIBILITY
       accessObjects.removeValue(forKey: id)
@@ -736,7 +741,11 @@ extension SessionView {
       #endif
       #if FIELD
         if n.kind == SceneKind.field.rawValue {
-          type = (views[id] as? UITextField).map { Swift.type(of: $0) } ?? UITextField.self
+          if n.flags & SceneFlag.fieldMultiline != 0, let areaType = textAreaViewType(self) {
+            type = areaType
+          } else {
+            type = (views[id] as? UITextField).map { Swift.type(of: $0) } ?? UITextField.self
+          }
         }
       #endif
       #if BUTTON
@@ -781,6 +790,7 @@ extension SessionView {
         }
         #if FIELD
           if let field = view as? UITextField { installField(field) }
+          installTextAreaView(self, view)
         #endif
         #if APPEARANCE
           (view as? SceneScroll)?.host = self
@@ -789,7 +799,7 @@ extension SessionView {
           if !(view is UILabel) && !(view is UIImageView) { view.contentMode = .redraw }
         #endif
         #if REPORTS || SNAP
-          (view as? UIScrollView)?.delegate = self
+          if !(view is UITextView) { (view as? UIScrollView)?.delegate = self }
         #endif
         if let label = view as? UILabel { (label.numberOfLines, label.textColor) = (0, .label) }
         worked("created", id)
@@ -1025,3 +1035,13 @@ private func prepareRowRasterApply<T: UIView>(
 ) -> (Set<UInt32>, [UInt32]) { ([], []) }
 @inline(__always)
 private func finishRowRasterApply<T: UIView>(_: T, _: Snapshot) {}
+// Opt-in multiline textarea hooks (`LLP 1245.000` S2, `P9`); concrete `Links.swift`
+// overloads outrank these only when the plan contains a `textarea`.
+@inline(__always)
+private func textAreaViewType<T: UIView>(_: T) -> UIView.Type? { nil }
+@inline(__always)
+private func installTextAreaView<T: UIView>(_: T, _: UIView) {}
+@inline(__always)
+private func retireTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
+@inline(__always)
+private func applyTextAreaGate<T: UIView>(_: T, _: UIView, enabled: Bool, node: ExactSceneNode) {}

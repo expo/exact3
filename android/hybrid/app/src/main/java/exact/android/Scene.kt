@@ -29,6 +29,7 @@ const val FLAG_FIELD_CHANGE = 1 shl 11
 const val FLAG_FIELD_FOCUS = 1 shl 12
 const val FLAG_FIELD_BLUR = 1 shl 13
 const val FLAG_FIELD_SUBMIT = 1 shl 16
+const val FLAG_FIELD_MULTILINE = 1 shl 19
 const val FLAG_AX_SELECTED = 1 shl 20
 const val FLAG_AX_CHECKED = 1 shl 21
 const val FLAG_AX_PRESSED = 1 shl 22
@@ -190,6 +191,7 @@ class SceneNode(var id: Int) {
     val listensFieldFocus: Boolean get() = (flags and FLAG_FIELD_FOCUS) != 0
     val listensFieldBlur: Boolean get() = (flags and FLAG_FIELD_BLUR) != 0
     val acceptsSubmit: Boolean get() = (flags and FLAG_FIELD_SUBMIT) != 0
+    val isFieldMultiline: Boolean get() = (flags and FLAG_FIELD_MULTILINE) != 0
     val isAxSelected: Boolean get() = (flags and FLAG_AX_SELECTED) != 0
     val isAxChecked: Boolean get() = (flags and FLAG_AX_CHECKED) != 0
     val isAxPressed: Boolean get() = (flags and FLAG_AX_PRESSED) != 0

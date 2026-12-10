@@ -571,13 +571,13 @@ async fn tailored_from(
             } else {
                 line_break_class(after)
             };
-            let uax = tokens.get(i).is_some_and(|&(pos, t)| {
-                pos == byte
-                    && state.allows(
-                        t,
-                        tokens.get(i + 1).map(|p| p.1),
-                        tokens.get(i + 2).map(|p| p.1),
-                    )
+            let right = tokens.get(i).filter(|&&(pos, _)| pos == byte).map(|p| p.1);
+            let uax = right.is_some_and(|t| {
+                state.allows(
+                    t,
+                    tokens.get(i + 1).map(|p| p.1),
+                    tokens.get(i + 2).map(|p| p.1),
+                )
             });
             let word = |c| matches!(c, AL | AI | HL | NU | ID | CJ | JL | JV | JT | H2 | H3 | SA);
             let soft = if mandatory(b) {
@@ -602,47 +602,13 @@ async fn tailored_from(
                 && word(b)
             {
                 true
-            } else if config.line_break != LineBreak::Auto {
-                let cjk = !before.is_ascii()
-                    && matches!(
-                        exact_text_tables::script(before),
-                        exact_text_tables::Script::Han
-                            | exact_text_tables::Script::Hiragana
-                            | exact_text_tables::Script::Katakana
-                    );
-                let loose = config.line_break == LineBreak::Loose;
-                let specific = match after {
-                    '〜' | '゠' => Some(cjk && !matches!(config.line_break, LineBreak::Strict)),
-                    '‐' | '–' => Some(
-                        loose && (a == ID || config.word_break == WordBreak::BreakAll && word(a)),
-                    ),
-                    '々' | '〻' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ' => Some(loose),
-                    '・' | '：' | '；' | '･' | '‼' | '⁇' | '⁈' | '⁉' | '！' | '？' => {
-                        Some(loose && cjk)
-                    }
-                    _ if a == IN && b == IN => Some(loose),
-                    _ if b == PO
-                        && !after.is_ascii()
-                        && matches!(east_asian_width(after), Width::A | Width::W | Width::F) =>
-                    {
-                        Some(loose && cjk)
-                    }
-                    _ => None,
-                };
-                if let Some(allow) = specific {
-                    allow
-                } else if before == '/' && after.is_ascii_alphanumeric()
-                    || before.is_ascii_punctuation() && after == '>'
-                {
-                    false
-                } else if before == '-' && after.is_ascii_digit() {
-                    text[..byte - 1]
-                        .chars()
-                        .next_back()
-                        .is_some_and(|c| c.is_ascii_alphanumeric())
-                } else {
-                    uax
-                }
+            } else if matches!(state.last.map(|t| t.class), Some(HY | HH))
+                && state.before.is_some_and(|t| t.ch == '\t')
+                && right.is_some_and(|t| matches!(t.class, AL | HL))
+            {
+                false
+            } else if let Some(allow) = css_line_break_override(config, before, after, a, b, word) {
+                allow
             } else if before == '/' && after.is_ascii_alphanumeric()
                 || before.is_ascii_punctuation() && after == '>'
             {
@@ -688,5 +654,44 @@ async fn tailored_from(
         out_sync
     } else {
         out_parts.gather(work).await
+    }
+}
+
+fn css_line_break_override(
+    config: CssLineBreakConfig,
+    before: char,
+    after: char,
+    a: C,
+    b: C,
+    word: impl Fn(C) -> bool,
+) -> Option<bool> {
+    if config.line_break == LineBreak::Auto {
+        return None;
+    }
+    let cjk = !before.is_ascii()
+        && matches!(
+            exact_text_tables::script(before),
+            exact_text_tables::Script::Han
+                | exact_text_tables::Script::Hiragana
+                | exact_text_tables::Script::Katakana
+        );
+    let loose = config.line_break == LineBreak::Loose;
+    match after {
+        '〜' | '゠' => Some(cjk && !matches!(config.line_break, LineBreak::Strict)),
+        '‐' | '–' => {
+            Some(loose && (a == ID || config.word_break == WordBreak::BreakAll && word(a)))
+        }
+        '々' | '〻' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ' => Some(loose),
+        '・' | '：' | '；' | '･' | '‼' | '⁇' | '⁈' | '⁉' | '！' | '？' => {
+            Some(loose && cjk)
+        }
+        _ if a == IN && b == IN => Some(loose),
+        _ if b == PO
+            && !after.is_ascii()
+            && matches!(east_asian_width(after), Width::A | Width::W | Width::F) =>
+        {
+            Some(loose && cjk)
+        }
+        _ => None,
     }
 }

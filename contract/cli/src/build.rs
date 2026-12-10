@@ -265,12 +265,16 @@ fn report_all(
         let all: Vec<String> = errors.iter().chain(warnings).map(|e| e.to_json()).collect();
         println!("[{}]", all.join(","));
     } else {
-        for error in errors {
-            eprintln!("{error}{}", session.excerpt(error));
-        }
+        print_errors(session, errors);
         print_warnings(session, warnings);
     }
     ExitCode::from(code)
+}
+
+fn print_errors(session: &contract::CompileSession, errors: &[contract::CompileError]) {
+    for error in errors {
+        eprintln!("{error}{}", session.excerpt(error));
+    }
 }
 
 /// The warnings as text, in their rank's order (`contract::warning_rank`),
@@ -387,6 +391,22 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
             .cloned()
             .collect(),
     };
+    let mut words = 0;
+    if let Err(errors) = &compiled {
+        // Undeclared `data-*` words lead `compiled` (`Refused::join`) and stay
+        // outside `MAX_DIAGNOSTICS`, so text and JSON prepend them to what the
+        // build reports once those words are declared.
+        words = errors
+            .iter()
+            .take_while(|e| e.id == "bake-undeclared-data")
+            .count();
+        debug_assert!(errors[words..]
+            .iter()
+            .all(|e| e.id != "bake-undeclared-data"));
+        if !json {
+            print_errors(session, &errors[..words]);
+        }
+    }
     if !json && !errors_only {
         for finding in &clocks {
             eprintln!("{}", crate::warning(finding.clone()));
@@ -419,14 +439,22 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
         Ok(_) if !refused.is_empty() => return report_all(session, &refused, &warnings, json, 1),
         Ok(compiled) => compiled,
         Err(mut errors) => {
+            let compile_refused = errors.len() > words;
+            let leading: Vec<_> = errors.drain(..words).collect();
             errors.extend(refused);
-            if !errors
-                .iter()
-                .any(|e| contract_syntax::migrate::is_retired(&e.id))
+            if compile_refused
+                && !errors
+                    .iter()
+                    .any(|e| contract_syntax::migrate::is_retired(&e.id))
             {
                 errors = contract::cap_diagnostics(errors);
             }
-            return report_all(session, &errors, &warnings, json, 1);
+            if json {
+                let mut all = leading;
+                all.extend(errors);
+                return report_all(session, &all, &warnings, true, 1);
+            }
+            return report_all(session, &errors, &warnings, false, 1);
         }
     };
     if let Some(errors) = target.and_then(|target| {
