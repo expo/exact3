@@ -52,8 +52,10 @@ pub fn assemble_autosave<S: DurableStore>(
     validate_prefix(prefix)?;
     let mut valid: Vec<(RootImage, BTreeMap<u64, Vec<u8>>)> = Vec::new();
     for slot in [0u8, 1u8] {
-        if let Ok(Some(pair)) = load_and_validate_root(store, prefix, slot) {
-            valid.push(pair);
+        match load_and_validate_root(store, prefix, slot) {
+            Ok(Some(pair)) => valid.push(pair),
+            Ok(None) | Err(AutosaveError::Corrupt(_) | AutosaveError::Decode(_)) => {}
+            Err(err) => return Err(err),
         }
     }
     valid.sort_by_key(|(r, _)| r.generation);

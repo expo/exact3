@@ -951,6 +951,7 @@ grow = [
     [-471, "Extract game/fixtures/chronobounce into its own pieces.toml row."],
     [624, "Add AssetBakeSpec::compute_shaders in game/bake and native-only compute-culled DrawIndexedIndirect ambient firefly/pollen FrameOverlay in game/fixtures/plant-life."],
     [349, "Add vector-swarm-contract-web sibling WASM entry (SwarmSession compute+painter+WebCanvas2D overlay, ContractTold hud_json bridge, and schema/page/HTML)."],
+    [32, "Enforce foresight page-copy budget in release builds and preserve expired JSONL waiter slots across timeouts in game/dev."],
 ]
 
 [[piece]]
@@ -961,6 +962,7 @@ interface = "game/core/src/lib.rs"
 ceiling = 18840
 grow = [
   [83, "Resolve Cargo 1.100 fine-grained build/<pkg>/<hash>/{out,fingerprint} rlib and dependency paths in development_items_have_no_release_exports."],
+  [15, "Propagate storage read refusals in autosave recovery without rolling back committed generations, and expose Sim::pages_copied in release."],
 ]
 
 [[piece]]
@@ -969,6 +971,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-store"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-store seeded_"
 interface = "game/store/src/lib.rs"
 ceiling = 7446
+grow = [
+  [7, "Expose Store::pages_copied counter in release builds for foresight page-copy budget enforcement."],
+]
 
 [[piece]]
 path = "game/render-core"

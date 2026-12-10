@@ -432,15 +432,11 @@ pub(super) fn read_span_from_delta(
 
 pub(super) type LoadedRoot = (RootImage, BTreeMap<u64, Vec<u8>>);
 
-pub(super) fn load_and_validate_root<S: DurableStore>(
+pub(super) fn validate_root<S: DurableStore>(
     store: &S,
     prefix: &str,
-    slot: u8,
-) -> Result<Option<LoadedRoot>, AutosaveError> {
-    let Some(bytes) = store.get(&root_name(prefix, slot))? else {
-        return Ok(None);
-    };
-    let root = RootImage::decode_blob(&bytes)?;
+    root: RootImage,
+) -> Result<LoadedRoot, AutosaveError> {
     let mut blobs = BTreeMap::new();
     for attempt in root.referenced_attempts() {
         let Some(blob) = store.get(&delta_name(prefix, attempt))? else {
@@ -473,5 +469,17 @@ pub(super) fn load_and_validate_root<S: DurableStore>(
             read_span_from_delta(blob, *offset, *len, *span_hash)?;
         }
     }
-    Ok(Some((root, blobs)))
+    Ok((root, blobs))
+}
+
+pub(super) fn load_and_validate_root<S: DurableStore>(
+    store: &S,
+    prefix: &str,
+    slot: u8,
+) -> Result<Option<LoadedRoot>, AutosaveError> {
+    let Some(bytes) = store.get(&root_name(prefix, slot))? else {
+        return Ok(None);
+    };
+    let root = RootImage::decode_blob(&bytes)?;
+    validate_root(store, prefix, root).map(Some)
 }

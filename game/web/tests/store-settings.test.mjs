@@ -115,6 +115,36 @@ test('a save written by the page reopens with its world and settings', async () 
   assert.deepEqual(read.settings(), { keys: { KeyD: 'right' }, volumes: { master: 725 } });
 });
 
+async function rebindSnapshot(make = page) {
+  const h = await host(make), c = await h.launch();
+  const submitted = { KeyB: 'jump' };
+  const rebound = c.rebind(submitted);
+  submitted.KeyB = 'duck';
+  await rebound;
+  assert.deepEqual(c.settings().keys, { KeyB: 'jump' }, 'active settings keep the submitted bindings');
+  assert.deepEqual((await h.launch()).settings().keys, { KeyB: 'jump' }, 'persisted settings keep the submitted bindings');
+
+  // Queued behind an earlier update: volume runs first, rebind keeps its snapshot and merges that volume.
+  const second = { KeyC: 'dash' };
+  const volDone = c.volume('music', 600);
+  const rebindDone = c.rebind(second);
+  second.KeyC = 'crawl';
+  await Promise.all([volDone, rebindDone]);
+  assert.deepEqual(c.settings(), { keys: { KeyC: 'dash' }, volumes: { music: 600 } });
+  assert.deepEqual((await h.launch()).settings(), { keys: { KeyC: 'dash' }, volumes: { music: 600 } });
+}
+
+test('mutating the caller key map after rebind keeps the submitted bindings active and durable',
+  () => rebindSnapshot());
+
+test('seeded rebinding that copies its key map inside the queue callback is refused', async () => {
+  const make = await mutated(
+    'rebind: (value, nextKeys = plain(value) ? { ...value } : null) => enqueue(async () => {\n          const next = { ...settings(), keys: nextKeys };',
+    'rebind: value => enqueue(async () => {\n          const next = { ...settings(), keys: plain(value) ? { ...value } : null };',
+  );
+  await assert.rejects(rebindSnapshot(make), /submitted bindings/);
+});
+
 async function mutated(before, after) {
   const source = await readFile(new URL('../store.mjs', import.meta.url), 'utf8');
   assert(source.includes(before), 'the seed changes the implementation');

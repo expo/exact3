@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { cargoArtifact } from '../../scripts/artifact.mjs';
@@ -355,6 +355,112 @@ describe('Slice 4 resident game dev loop (LLP 1183.009 & LLP 1229)', () => {
       { type: 'keyup', code: 'ArrowLeft', timeStamp: 3 },
     ]);
     expect(out).toEqual([{ type: 'keydown', code: 'ArrowRight', timeStamp: 2 }]);
+  });
+
+  test('timed-out JSONL call discards its late reply so the next call and recovery resume receive their own reply', async () => {
+    const dir = makeTemp('exact-loop-timeout-');
+    const logFile = join(dir, 'ops.log');
+    const stubBin = join(dir, 'delayed-o14.sh');
+    const stubScript = join(dir, 'delayed-o14.mjs');
+    writeFileSync(
+      stubScript,
+      `import { appendFileSync } from 'node:fs';
+const logPath = process.env.STUB_LOG;
+const delayOp = process.env.DELAY_OP ?? '';
+const delayMs = Number(process.env.DELAY_MS ?? '0');
+let buf = '';
+for await (const chunk of Bun.stdin.stream()) {
+  buf += new TextDecoder().decode(chunk);
+  let nl;
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const req = JSON.parse(line);
+    if (logPath) appendFileSync(logPath, req.op + '\\n');
+    if (req.op === delayOp && delayMs > 0) await Bun.sleep(delayMs);
+    if (req.op === 'warm') process.stdout.write(JSON.stringify({ ok: true, op: 'warm', surface: false }) + '\\n');
+    else if (req.op === 'start') process.stdout.write(JSON.stringify({ ok: true, op: 'start', tick: 0, hash: 'h0' }) + '\\n');
+    else if (req.op === 'hold') process.stdout.write(JSON.stringify({ ok: true, op: 'hold', tick: 7, hash: 'h7', seq: 1 }) + '\\n');
+    else if (req.op === 'resume') process.stdout.write(JSON.stringify({ ok: true, op: 'resume', tick: 7, hash: 'h7', seq: 2 }) + '\\n');
+    else if (req.op === 'end') {
+      process.stdout.write(JSON.stringify({ ok: true, op: 'end' }) + '\\n');
+      process.exit(0);
+    } else {
+      process.stdout.write(JSON.stringify({ ok: true, op: req.op, tag: req.tag ?? req.op }) + '\\n');
+    }
+  }
+}
+`,
+    );
+    writeFileSync(stubBin, `#!/bin/sh\nexec "${process.execPath}" "${stubScript}" "$@"\n`);
+    chmodSync(stubBin, 0o755);
+
+    // 1. Direct JSONL client check: delayed `old` times out; immediate `new` must receive `new`, not `old`.
+    const direct = spawnNativeInstance(stubBin, {
+      env: { ...process.env, DELAY_OP: 'old', DELAY_MS: '120' },
+    });
+    try {
+      await expect(direct.call('old', { tag: 'first' }, { timeoutMs: 30 })).rejects.toThrow(/timed out/);
+      const reply = await direct.call('new', { tag: 'second' }, { timeoutMs: 1_000 });
+      expect(reply.op).toBe('new');
+      expect(reply.tag).toBe('second');
+    } finally {
+      await direct.end();
+    }
+
+    // 2. Actual reload recovery sequence: `hold` times out on old instance, recovery sends `resume`,
+    //    and `resume` must wait for `resume`'s own reply (not resolve early on `hold`'s late reply).
+    const game = makeFakeGame();
+    const cacheRoot = makeTemp('exact-loop-timeout-recovery-');
+    const seenReplies = [];
+    const loop = createLoopController({
+      game,
+      cacheRoot,
+      holdBudgetMs: 40,
+      build: async ({ genDir }) => {
+        const artifact = join(genDir, 'game.bin');
+        writeFileSync(artifact, 'bin');
+        return { ok: true, compileMs: 1, artifact };
+      },
+      spawnInstance: ({ gen }) => {
+        const inst = spawnNativeInstance(stubBin, {
+          env: {
+            ...process.env,
+            STUB_LOG: gen === 1 ? logFile : '',
+            DELAY_OP: gen === 1 ? 'hold' : '',
+            DELAY_MS: gen === 1 ? '70' : '0',
+          },
+        });
+        if (gen !== 1) return inst;
+        return {
+          ...inst,
+          async call(op, payload, opts) {
+            // Give recovery `resume` ample time to finish after the delayed `hold` completes.
+            const effOpts = op === 'resume' ? { ...opts, timeoutMs: 1_000 } : opts;
+            const res = await inst.call(op, payload, effOpts);
+            seenReplies.push({ op, replyOp: res.op, seq: res.seq });
+            return res;
+          },
+        };
+      },
+    });
+    try {
+      const started = await loop.start();
+      expect(started.ok).toBe(true);
+      const abandoned = await loop.notifyChange();
+      expect(abandoned.ok).toBe(false);
+      expect(abandoned.outcome).toBe('abandoned');
+      expect(abandoned.stage).toBe('hold');
+      expect(abandoned.message).toContain('timed out');
+      expect(seenReplies.find(r => r.op === 'resume')).toEqual({ op: 'resume', replyOp: 'resume', seq: 2 });
+      const ping = await loop.active.instance.call('ping', { tag: 'after-recovery' }, { timeoutMs: 1_000 });
+      expect(ping.op).toBe('ping');
+      expect(ping.tag).toBe('after-recovery');
+      expect(readFileSync(logFile, 'utf8').trim().split('\n')).toEqual(['warm', 'start', 'hold', 'resume', 'ping']);
+    } finally {
+      await loop.close();
+    }
   });
 
   test('real compiled Rust game (`exact-game-starter-2d`) runs end-to-end live O14 reload, witness, restart, and back', async () => {

@@ -74,7 +74,7 @@ export function spawnNativeInstance(binaryPath, { env = process.env, cwd } = {})
           buf = buf.slice(nl + 1);
           if (!line) continue;
           const waiter = waiters.shift();
-          if (waiter) {
+          if (waiter && !waiter.expired) {
             clearTimeout(waiter.timer);
             try {
               waiter.resolve(JSON.parse(line));
@@ -90,8 +90,10 @@ export function spawnNativeInstance(binaryPath, { env = process.env, cwd } = {})
       closed = true;
       while (waiters.length) {
         const waiter = waiters.shift();
-        clearTimeout(waiter.timer);
-        waiter.reject(new Error(closeReason ?? 'instance stdout closed before reply'));
+        if (!waiter.expired) {
+          clearTimeout(waiter.timer);
+          waiter.reject(new Error(closeReason ?? 'instance stdout closed before reply'));
+        }
       }
     }
   })();
@@ -99,13 +101,9 @@ export function spawnNativeInstance(binaryPath, { env = process.env, cwd } = {})
   const call = (op, payload = {}, { timeoutMs = 5_000 } = {}) => {
     if (closed) return Promise.reject(new Error('instance already closed'));
     return new Promise((resolveCall, rejectCall) => {
-      const timer = setTimeout(() => {
-        const idx = waiters.findIndex(w => w.timer === timer);
-        if (idx >= 0) waiters.splice(idx, 1);
-        rejectCall(new Error(`O14 op "${op}" timed out after ${timeoutMs} ms`));
-      }, timeoutMs);
-      waiters.push({
-        timer,
+      const waiter = {
+        expired: false,
+        timer: null,
         resolve: msg => {
           if (!msg || msg.ok !== true) {
             rejectCall(new Error(msg?.error ?? `O14 op "${op}" refused`));
@@ -114,7 +112,12 @@ export function spawnNativeInstance(binaryPath, { env = process.env, cwd } = {})
           }
         },
         reject: rejectCall,
-      });
+      };
+      waiter.timer = setTimeout(() => {
+        waiter.expired = true;
+        rejectCall(new Error(`O14 op "${op}" timed out after ${timeoutMs} ms`));
+      }, timeoutMs);
+      waiters.push(waiter);
       const line = `${JSON.stringify({ op, ...payload })}\n`;
       proc.stdin.write(line);
       proc.stdin.flush?.();

@@ -789,6 +789,11 @@ impl Sim {
         self.world.store.work().counters()
     }
 
+    /// CoW pages copied in this simulation's store, counted in release builds as well as debug.
+    pub fn pages_copied(&self) -> u64 {
+        self.world.store.pages_copied()
+    }
+
     pub fn reset_counters(&self) {
         self.world.store.work().reset();
         self.world.store.reset_column_counters();

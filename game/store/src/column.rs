@@ -21,6 +21,8 @@ mod marks;
 #[derive(Default)]
 pub(crate) struct Shared {
     pub revision: Cell<u64>,
+    /// CoW pages copied in this store (counted in both debug and release for budget enforcement).
+    pub pages_copied: Cell<u64>,
     /// The revision of the last presentation's watermark: a page's recent bits
     /// turn over at its first write after it.
     pub watermark: Cell<u64>,
@@ -380,6 +382,9 @@ impl Column {
             let copy = self.shared.changing("copying a page of", kind.name, copy);
             self.table.slots[page].set(copy);
             self.retired.borrow_mut().push(slot);
+            self.shared
+                .pages_copied
+                .set(self.shared.pages_copied.get() + 1);
             self.work().add(Count::PagesCopied, 1);
             self.work()
                 .add(Count::BytesCopied, self.table.kind.page_bytes());

@@ -103,10 +103,7 @@ pub fn rollout_branches(
         let mut samples = Vec::new();
         let mut branch_truncated = false;
 
-        #[cfg(debug_assertions)]
-        let before_pages = child.counters().pages_copied();
-        #[cfg(not(debug_assertions))]
-        let before_pages = 0u64;
+        let before_pages = child.pages_copied();
 
         for step in 0..budget.horizon_ticks {
             if total_samples >= budget.max_trace_samples || pages_copied >= budget.max_pages_copied
@@ -126,23 +123,16 @@ pub fn rollout_branches(
                 samples.push((child.tick(), pos));
                 total_samples += 1;
             }
-            #[cfg(debug_assertions)]
-            {
-                let copied_now = child.counters().pages_copied().saturating_sub(before_pages);
-                if pages_copied.saturating_add(copied_now) > budget.max_pages_copied {
-                    branch_truncated = true;
-                    any_truncated = true;
-                    break;
-                }
+            let copied_now = child.pages_copied().saturating_sub(before_pages);
+            if pages_copied.saturating_add(copied_now) > budget.max_pages_copied {
+                branch_truncated = true;
+                any_truncated = true;
+                break;
             }
         }
 
-        #[cfg(debug_assertions)]
-        {
-            pages_copied = pages_copied
-                .saturating_add(child.counters().pages_copied().saturating_sub(before_pages));
-        }
-        let _ = before_pages;
+        pages_copied =
+            pages_copied.saturating_add(child.pages_copied().saturating_sub(before_pages));
 
         branches.push(BranchTrace {
             branch_index,
@@ -219,17 +209,10 @@ pub fn rollout_branches_parallel<G: Game>(
                         let mut samples = Vec::new();
                         let mut branch_truncated = false;
 
-                        #[cfg(debug_assertions)]
-                        let before_pages = child.counters().pages_copied();
-                        #[cfg(not(debug_assertions))]
-                        let before_pages = 0u64;
+                        let before_pages = child.pages_copied();
 
                         for step in 0..budget.horizon_ticks {
-                            #[cfg(debug_assertions)]
-                            let copied_before =
-                                child.counters().pages_copied().saturating_sub(before_pages);
-                            #[cfg(not(debug_assertions))]
-                            let copied_before = 0u64;
+                            let copied_before = child.pages_copied().saturating_sub(before_pages);
 
                             if samples.len() >= sample_cap || copied_before >= page_cap {
                                 branch_truncated = true;
@@ -245,22 +228,14 @@ pub fn rollout_branches_parallel<G: Game>(
                             if let Some(pos) = sample_pos(&child.world()) {
                                 samples.push((child.tick(), pos));
                             }
-                            #[cfg(debug_assertions)]
-                            {
-                                let copied_now =
-                                    child.counters().pages_copied().saturating_sub(before_pages);
-                                if copied_now > page_cap {
-                                    branch_truncated = true;
-                                    break;
-                                }
+                            let copied_now = child.pages_copied().saturating_sub(before_pages);
+                            if copied_now > page_cap {
+                                branch_truncated = true;
+                                break;
                             }
                         }
 
-                        #[cfg(debug_assertions)]
-                        let branch_pages =
-                            child.counters().pages_copied().saturating_sub(before_pages);
-                        #[cfg(not(debug_assertions))]
-                        let branch_pages = before_pages;
+                        let branch_pages = child.pages_copied().saturating_sub(before_pages);
 
                         out.push((
                             BranchTrace {
@@ -532,5 +507,68 @@ mod tests {
         assert!(report.truncated);
         assert_eq!(report.total_samples, 10);
         assert_eq!(sim.hash(), before);
+    }
+
+    #[test]
+    fn rollout_enforces_page_copy_budget_sequential_and_parallel() {
+        let mut sim = Sim::new::<LineGame>((), 1, Identity::default()).unwrap();
+        let before = sim.hash();
+        let candidates = vec![vec![], vec![], vec![]];
+        let budget = ForesightBudget {
+            branches: 3,
+            horizon_ticks: 12,
+            max_pages_copied: 1,
+            ..ForesightBudget::default()
+        };
+        let sample = |r: &Read<'_>| {
+            r.query::<&Mover>()
+                .iter()
+                .next()
+                .map(|(_, m)| Vec3::new(m.x, 0.0, 0.0))
+        };
+
+        // Sequential rollout: branch 0 copies the shared Mover page on tick 1 and completes
+        // its 12 ticks (1 page copied); branches 1 and 2 stop immediately because the
+        // accumulated page-copy budget of 1 is exhausted.
+        let seq = rollout_branches(&mut sim, &candidates, budget, sample).unwrap();
+        assert!(seq.truncated);
+        assert_eq!(seq.pages_copied, 1);
+        assert_eq!(seq.total_samples, 12);
+        assert_eq!(seq.branches.len(), 3);
+        assert!(!seq.branches[0].truncated);
+        assert_eq!(seq.branches[0].samples.len(), 12);
+        assert!(seq.branches[1].truncated);
+        assert_eq!(seq.branches[1].samples.len(), 0);
+        assert!(seq.branches[2].truncated);
+        assert_eq!(seq.branches[2].samples.len(), 0);
+        assert_eq!(sim.hash(), before);
+
+        // Parallel rollout: branch 0 gets page_cap = 1 (copies its shared Mover page on tick 1
+        // and stops before tick 2 because copied_before >= page_cap); branches 1 and 2 get
+        // page_cap = 0 and truncate immediately with 0 samples.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let snapshot = sim.freeze();
+            for threads in [1, 2, 4] {
+                let par = rollout_branches_parallel::<LineGame>(
+                    &snapshot,
+                    &candidates,
+                    budget,
+                    threads,
+                    &sample,
+                )
+                .unwrap();
+                assert!(par.truncated);
+                assert_eq!(par.pages_copied, 1);
+                assert_eq!(par.total_samples, 1);
+                assert_eq!(par.branches.len(), 3);
+                assert!(par.branches[0].truncated);
+                assert_eq!(par.branches[0].samples.len(), 1);
+                assert!(par.branches[1].truncated);
+                assert_eq!(par.branches[1].samples.len(), 0);
+                assert!(par.branches[2].truncated);
+                assert_eq!(par.branches[2].samples.len(), 0);
+            }
+        }
     }
 }

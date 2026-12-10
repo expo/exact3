@@ -817,6 +817,11 @@ impl Store {
         &self.shared.work
     }
 
+    /// Total CoW pages copied by this store in both development and release builds.
+    pub fn pages_copied(&self) -> u64 {
+        self.shared.pages_copied.get()
+    }
+
     /// Per-column occupancy and CoW copy statistics (LLP 1183.020 P1).
     pub fn column_stats(&self) -> Vec<ColumnStats> {
         self.shared.whole();

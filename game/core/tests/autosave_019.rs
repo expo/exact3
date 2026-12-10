@@ -3,12 +3,13 @@
 //! and crash-recovery matrix over `FaultStore`.
 
 use exact_game_core::{
-    assemble_autosave, components, AutosaveTracker, Data, Game, Identity, Input, Registration, Sim,
-    World,
+    assemble_autosave, components, AutosaveError, AutosaveTracker, Data, Game, Identity, Input,
+    Registration, Sim, World,
 };
 #[cfg(debug_assertions)]
 use exact_game_durable::Seeded;
-use exact_game_durable::{FaultStore, Step, Store};
+use exact_game_durable::{FaultStore, Refusal, Step, Store};
+use std::cell::RefCell;
 
 mod autosave_world {
     use super::*;
@@ -345,4 +346,172 @@ fn incremental_autosave_crash_matrix() {
             Sim::load::<WorldGame<64>>(&assemble_autosave(&store, "crash").unwrap()).unwrap();
         assert_eq!(fallback.hash(), hash_0);
     }
+}
+
+struct ReadRefusalStore {
+    inner: FaultStore,
+    refuse_once: RefCell<Option<String>>,
+    refusal: Refusal,
+}
+
+impl ReadRefusalStore {
+    fn new(inner: FaultStore, target: String, refusal: Refusal) -> Self {
+        Self {
+            inner,
+            refuse_once: RefCell::new(Some(target)),
+            refusal,
+        }
+    }
+
+    fn arm(&self, target: String) {
+        *self.refuse_once.borrow_mut() = Some(target);
+    }
+}
+
+impl Store for ReadRefusalStore {
+    fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), Refusal> {
+        self.inner.put(name, bytes)
+    }
+
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Refusal> {
+        let mut target = self.refuse_once.borrow_mut();
+        if target.as_deref() == Some(name) {
+            *target = None;
+            return Err(self.refusal.clone());
+        }
+        drop(target);
+        self.inner.get(name)
+    }
+
+    fn drop(&mut self, name: &str) -> Result<(), Refusal> {
+        self.inner.drop(name)
+    }
+
+    fn names(&self) -> Result<Vec<String>, Refusal> {
+        self.inner.names()
+    }
+}
+
+#[test]
+fn autosave_read_refusal_surfaces_without_rollback_or_reclamation() {
+    use autosave_world::*;
+    let mut sim = Sim::new::<WorldGame<64>>(
+        Args {
+            total: 256,
+            movers: 16,
+        },
+        61,
+        Identity {
+            logic: 0x019D,
+            content: 1,
+        },
+    )
+    .unwrap();
+    let mut base = FaultStore::default();
+    let mut tracker = AutosaveTracker::new("refuse").unwrap();
+
+    // Commit generation 1.
+    let d1 = tracker.capture_delta(&sim);
+    let s1 = tracker.commit(&mut base, d1).unwrap();
+    let hash_1 = sim.hash();
+
+    // Commit generation 2 so both slots hold valid generations with distinct delta blobs.
+    sim.step(4);
+    let d2 = tracker.capture_delta(&sim);
+    let s2 = tracker.commit(&mut base, d2).unwrap();
+    let hash_2 = sim.hash();
+    assert_ne!(hash_1, hash_2);
+    assert_ne!(s1.attempt, s2.attempt);
+
+    let latest_delta = format!("refuse-d-{:016x}", s2.attempt);
+    let expected_blobs: Vec<(String, Vec<u8>)> = base
+        .names()
+        .unwrap()
+        .into_iter()
+        .map(|n| {
+            let b = base.get(&n).unwrap().unwrap();
+            (n, b)
+        })
+        .collect();
+    assert!(
+        expected_blobs.iter().any(|(n, _)| n == &latest_delta),
+        "latest delta blob must exist in store"
+    );
+
+    let snapshot_blobs = |s: &FaultStore| -> Vec<(String, Vec<u8>)> {
+        s.names()
+            .unwrap()
+            .into_iter()
+            .map(|n| {
+                let b = s.get(&n).unwrap().unwrap();
+                (n, b)
+            })
+            .collect()
+    };
+
+    // 1. Reader refuses instead of rolling back to generation 1; retry recovers generation 2.
+    let store = ReadRefusalStore::new(base.reopen(), latest_delta.clone(), Refusal::Unavailable);
+    assert_eq!(
+        assemble_autosave(&store, "refuse"),
+        Err(AutosaveError::Store(Refusal::Unavailable))
+    );
+    assert_eq!(snapshot_blobs(&store.inner), expected_blobs);
+    let recovered =
+        Sim::load::<WorldGame<64>>(&assemble_autosave(&store, "refuse").unwrap()).unwrap();
+    assert_eq!(recovered.hash(), hash_2);
+
+    // 2. Writer open refuses instead of adopting generation 1; retry opens generation 2 cleanly.
+    store.arm(latest_delta.clone());
+    assert_eq!(
+        AutosaveTracker::open("refuse", &store).err(),
+        Some(AutosaveError::Store(Refusal::Unavailable))
+    );
+    assert_eq!(snapshot_blobs(&store.inner), expected_blobs);
+    let mut reopened = AutosaveTracker::open("refuse", &store).unwrap();
+    assert!(reopened.adopt_loaded_sim(&recovered));
+
+    // 3. Uncertain writer recovery during commit refuses without writing or reclaiming blobs;
+    //    subsequent retry recovers generation 2 and advances to generation 3.
+    let mut failing_write = base.reopen().stopping_on_call(Step::TemporaryWrite, 0);
+    sim.step(2);
+    let hash_3 = sim.hash();
+    let d3 = reopened.capture_delta(&sim);
+    assert!(reopened.commit(&mut failing_write, d3.clone()).is_err());
+    assert!(reopened.is_uncertain());
+
+    let mut commit_store =
+        ReadRefusalStore::new(base.reopen(), latest_delta.clone(), Refusal::Unavailable);
+    assert_eq!(
+        reopened.commit(&mut commit_store, d3.clone()),
+        Err(AutosaveError::Store(Refusal::Unavailable))
+    );
+    assert!(reopened.is_uncertain());
+    assert_eq!(snapshot_blobs(&commit_store.inner), expected_blobs);
+
+    // Retry succeeds and advances cleanly from generation 2 to generation 3.
+    let s3 = reopened.commit(&mut commit_store, d3).unwrap();
+    assert_eq!(s3.generation, s2.generation + 1);
+    let final_sim =
+        Sim::load::<WorldGame<64>>(&assemble_autosave(&commit_store, "refuse").unwrap()).unwrap();
+    assert_eq!(final_sim.hash(), hash_3);
+
+    // 4. Root-slot read refusal also surfaces as Store error rather than NoCommittedRoot.
+    let root_refuse = ReadRefusalStore::new(
+        base.reopen(),
+        "refuse-r-a".to_string(),
+        Refusal::Unavailable,
+    );
+    assert_eq!(
+        assemble_autosave(&root_refuse, "refuse"),
+        Err(AutosaveError::Store(Refusal::Unavailable))
+    );
+    let root_refuse_both = ReadRefusalStore::new(
+        FaultStore::default(),
+        "refuse-r-a".to_string(),
+        Refusal::Unavailable,
+    );
+    assert_eq!(
+        assemble_autosave(&root_refuse_both, "refuse"),
+        Err(AutosaveError::Store(Refusal::Unavailable))
+    );
 }

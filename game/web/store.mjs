@@ -142,8 +142,8 @@ export async function page(keys, config, supplied) {
         forget,
         refused: () => enqueue(() => storage.refused(config.save)),
         forgetRefused: () => enqueue(() => storage.dropRefused(config.save)),
-        rebind: value => enqueue(async () => {
-          const next = { ...settings(), keys: plain(value) ? { ...value } : null };
+        rebind: (value, nextKeys = plain(value) ? { ...value } : null) => enqueue(async () => {
+          const next = { ...settings(), keys: nextKeys };
           if (!settingsValid(next)) throw Error('invalid bindings; fix: map codes to actions');
           await write(stored, next);
           release();

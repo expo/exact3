@@ -14,8 +14,8 @@ mod format;
 
 pub use assemble::assemble_autosave;
 use format::{
-    load_and_validate_root, read_span_from_delta, ColumnIndex, DeltaWriter, ResourceIndex,
-    ResourceRef, RootImage, SpanRef,
+    read_span_from_delta, validate_root, ColumnIndex, DeltaWriter, ResourceIndex, ResourceRef,
+    RootImage, SpanRef,
 };
 
 const MAGIC_DELTA: &[u8; 4] = b"E3DL";
@@ -272,14 +272,17 @@ impl AutosaveTracker {
         }
         let mut valid_roots: Vec<(u8, RootImage)> = Vec::new();
         for slot in [0u8, 1u8] {
-            if let Some(bytes) = store.get(&root_name(&self.prefix, slot))? {
-                if let Ok(raw_root) = RootImage::decode_blob(&bytes) {
-                    max_attempt = max_attempt.max(raw_root.attempt);
-                }
-            }
-            if let Ok(Some((root, _))) = load_and_validate_root(store, &self.prefix, slot) {
-                max_attempt = max_attempt.max(root.attempt);
-                valid_roots.push((slot, root));
+            let Some(bytes) = store.get(&root_name(&self.prefix, slot))? else {
+                continue;
+            };
+            let Ok(raw_root) = RootImage::decode_blob(&bytes) else {
+                continue;
+            };
+            max_attempt = max_attempt.max(raw_root.attempt);
+            match validate_root(store, &self.prefix, raw_root) {
+                Ok((root, _)) => valid_roots.push((slot, root)),
+                Err(AutosaveError::Corrupt(_) | AutosaveError::Decode(_)) => {}
+                Err(err) => return Err(err),
             }
         }
         valid_roots.sort_by_key(|(_, r)| r.generation);
