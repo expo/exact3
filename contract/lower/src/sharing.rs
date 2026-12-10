@@ -657,7 +657,8 @@ mod tests {
 
     fn lower_metered(source: &str, mut meter: SharingMeter) -> (exact_plan::Plan, SharingMeter) {
         let file = contract_syntax::parse(source).unwrap();
-        let checked = contract_types::check(&file, crate::tags::style).unwrap();
+        let checked =
+            contract_types::check_all_expanded(&file, false, crate::tags::style, None).unwrap();
         contract_analyze::check(&checked).unwrap();
         let mut cx = crate::cx::LowerCx::default();
         let (plan, _) = crate::lower_with_sites(
