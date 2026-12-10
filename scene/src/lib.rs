@@ -43,10 +43,6 @@ pub const EXGL_KOTLIN: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.k
 
 #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
 pub mod access;
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-mod canonical;
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-pub use canonical::CanonicalProducer;
 #[cfg(test)]
 #[path = "apply_work_tests.rs"]
 mod apply_work;
@@ -178,14 +174,6 @@ mod paint {
 
 #[cfg(all(feature = "kernel", not(exact_core_no_std), any(exact_apple_canvas, test)))]
 pub mod canvas_colour;
-
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-mod live_input;
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-#[doc(hidden)]
-pub use live_input::{live_guard_target, navigation_coverage};
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-pub use live_input::{live_target, AdmissionCheck, InputBindings, LiveCoverage, LiveInput};
 
 mod record_layout;
 #[doc(hidden)]
