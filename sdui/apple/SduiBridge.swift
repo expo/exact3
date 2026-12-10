@@ -92,6 +92,13 @@ public final class ExactSduiSessionBridge {
     self.raw = exact_sdui_host_create(sessionId, envelopeDigest, Float(viewportHeight))
   }
 
+  public func setQuarantinePath(_ path: String) -> Int32 {
+    guard let raw else { return Self.errInvalidArg }
+    return withUtf8Bytes(path) { ptr, count in
+      exact_sdui_set_quarantine_path(raw, ptr, count)
+    }
+  }
+
   deinit {
     detachArtifactWebView()
     if let raw { exact_sdui_host_destroy(raw) }

@@ -8,7 +8,9 @@
 //! Single-owner serial-queue confined (no concurrent calls on the same `ExactSduiHost*`).
 
 use crate::remote_runtime::RemoteRegion;
-use crate::runtime::{bump_revision, WidgetHost, WidgetRegion, WidgetRenderState};
+use crate::runtime::{
+    bump_revision, FilePoisonLedger, WidgetHost, WidgetRegion, WidgetRenderState,
+};
 use crate::scene_project::ProjectedScene;
 use exact_core::sub_arena::{SubArenaId, SubArenaProfile, SubArenaQuota};
 use exact_pkg_webview::artifact_jail::{ArtifactSessionController, SheetDetent};
@@ -41,8 +43,16 @@ pub struct ExactSduiHost {
 
 impl ExactSduiHost {
     fn new(session_id: u64, envelope_digest: u64, viewport_height_px: f32) -> Self {
+        Self::with_host(
+            WidgetHost::new(session_id),
+            envelope_digest,
+            viewport_height_px,
+        )
+    }
+
+    fn with_host(host: WidgetHost, envelope_digest: u64, viewport_height_px: f32) -> Self {
         Self {
-            host: WidgetHost::new(session_id),
+            host,
             envelope_digest,
             registered_components: BTreeSet::new(),
             allowed_actions: BTreeSet::new(),
@@ -54,6 +64,14 @@ impl ExactSduiHost {
             projected_scenes: BTreeMap::new(),
             last_arena_id: None,
         }
+    }
+
+    /// Attach a durable write-ahead widget quarantine ledger file to this session host
+    /// (`LLP 1210.000` D2.3, `P12`). Preloads any prior unacknowledged crash attempts.
+    pub fn set_quarantine_path(&mut self, path: impl Into<std::path::PathBuf>) {
+        self.host
+            .arenas
+            .set_poison_ledger(Box::new(FilePoisonLedger::new(path)));
     }
 
     fn record_projection(&mut self, arena_id: u32, texts: &[String], scene: &ProjectedScene) {
@@ -134,6 +152,33 @@ pub extern "C" fn exact_sdui_host_create(
         )))
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// Configure a session-owned durable quarantine ledger file path on an `ExactSduiHost`
+/// (`LLP 1210.000` D2.3, `P12`). Call before mounting `X3WD` widgets so prior unacknowledged
+/// crash attempts survive process restarts.
+///
+/// # Safety
+/// `host` must be valid; `path_ptr..path_ptr+path_len` must be readable non-empty UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_sdui_set_quarantine_path(
+    host: *mut ExactSduiHost,
+    path_ptr: *const u8,
+    path_len: usize,
+) -> i32 {
+    ffi_guard_i32(|| {
+        let Some(h) = (unsafe { host.as_mut() }) else {
+            return SDUI_ERR_INVALID_ARG;
+        };
+        let Some(path) = (unsafe { read_str(path_ptr, path_len) }) else {
+            return SDUI_ERR_INVALID_ARG;
+        };
+        if path.is_empty() {
+            return SDUI_ERR_INVALID_ARG;
+        }
+        h.set_quarantine_path(path);
+        SDUI_OK
+    })
 }
 
 /// Destroy an `ExactSduiHost` created by `exact_sdui_host_create`. Null is a safe no-op.
@@ -646,8 +691,9 @@ pub unsafe extern "C" fn exact_sdui_deliver_x3rs_stream(
 }
 
 /// Begin a new persistent binary `X3RS` push connection for `arena_id` (`LLP 1222.001` D3–D4).
-/// Refuses non-monotonic `stream_id <= active_stream_gen`, resets `PushStreamDecoder`, and stages
-/// `epoch` without overwriting the committed `push_epoch` until a cold sync or delta commits.
+/// Refuses non-monotonic `stream_id <= active_stream_gen` or already-cancelled stream IDs,
+/// resets `PushStreamDecoder`, and stages `epoch` without overwriting the committed `push_epoch`
+/// until a cold sync or delta commits.
 ///
 /// # Safety
 /// `host` must be a valid `ExactSduiHost` pointer.

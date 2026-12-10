@@ -1437,6 +1437,7 @@ grow = [
   [25, "Take the store's file locks through flock(2) on every Unix host, because std's file locks report Unsupported on Android, per LLP 1172.014."],
   [19, "Bound quarantine-*.json reads with read_bounded and reuse unchanged embedded assets during OTA blob staging (LLP 1245 Wave 1)."],
   [76, "Add Format-7 PlanFormatContract / PlanTableRequirements fail-closed OTA table-set and optional-table-digest admission in delivery/src/{evolution,lib}.rs (LLP 1248 Wave 4)."],
+  [30, "Preserve closed boot stage across HostSession suspend/resume without mutating state before crash-marker checks."],
 ]
 
 [[piece]]

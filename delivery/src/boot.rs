@@ -304,6 +304,24 @@ impl Delivery {
             BootStage::PostFirstPixel { first_pixel_ms, .. } => Some(first_pixel_ms),
             BootStage::Closed => return Err(Error::BootStage),
         };
+        self.open_crash_marker_file(id, first_pixel_ms)
+    }
+
+    pub(crate) fn open_crash_marker_if_open(&self, id: BootId) -> Result<Option<CrashMarker>> {
+        let (_lock, mut boot, _) = self.lock_boot(None)?;
+        let first_pixel_ms = match self.owned_attempt(&mut boot, id)?.stage {
+            BootStage::PreFirstPixel { .. } => None,
+            BootStage::PostFirstPixel { first_pixel_ms, .. } => Some(first_pixel_ms),
+            BootStage::Closed => return Ok(None),
+        };
+        self.open_crash_marker_file(id, first_pixel_ms).map(Some)
+    }
+
+    fn open_crash_marker_file(
+        &self,
+        id: BootId,
+        first_pixel_ms: Option<u64>,
+    ) -> Result<CrashMarker> {
         let path = self.root.join("crash");
         if self.marker(id)?.is_none() {
             let mut bytes = [0; 17];

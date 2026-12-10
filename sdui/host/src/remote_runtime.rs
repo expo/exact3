@@ -45,6 +45,7 @@ pub struct DispatchedServerAction {
 
 #[derive(Clone, Debug)]
 struct StagedColdSync {
+    stream_id: u64,
     skeleton_id: u64,
     skeleton_version: u32,
     skeleton_bytes: Vec<u8>,
@@ -77,6 +78,7 @@ pub struct RemoteRegion {
     pub push_epoch: u64,
     pub active_stream_id: u64,
     pub active_stream_gen: u64,
+    closed_stream_gen: u64,
     rejected_stream_gen: Option<u64>,
     pending_push_epoch: u64,
     pending_cold_sync: Option<StagedColdSync>,
@@ -118,6 +120,7 @@ impl RemoteRegion {
             push_epoch: 0,
             active_stream_id: 1,
             active_stream_gen: 0,
+            closed_stream_gen: 0,
             rejected_stream_gen: None,
             pending_push_epoch: 0,
             pending_cold_sync: None,
@@ -137,11 +140,13 @@ impl RemoteRegion {
     }
 
     /// Begin a new persistent push connection on `stream_id` with server incarnation `epoch`
-    /// (`LLP 1222.001` D3). Refuses non-monotonic `stream_id <= active_stream_gen`, resets
-    /// `PushStreamDecoder`, discards any incomplete cold-sync transaction, and stages `epoch`
-    /// without overwriting the committed `push_epoch` until state commits.
+    /// (`LLP 1222.001` D3). Refuses non-monotonic `stream_id <= active_stream_gen` or already
+    /// cancelled `stream_id <= closed_stream_gen`, resets `PushStreamDecoder`, discards any
+    /// incomplete cold-sync transaction, and stages `epoch` without overwriting the committed
+    /// `push_epoch` until state commits.
     pub fn begin_push_connection(&mut self, stream_id: u64, epoch: u64) -> Result<(), WireError> {
-        if stream_id == 0 || stream_id <= self.active_stream_gen {
+        let floor = self.active_stream_gen.max(self.closed_stream_gen);
+        if stream_id == 0 || stream_id <= floor {
             return Err(WireError::InvalidTag);
         }
         self.active_stream_gen = stream_id;
@@ -166,17 +171,24 @@ impl RemoteRegion {
         self
     }
 
-    /// Advance the monotonic stream generation fence (`P14`), dropping any future frames on
-    /// `<= stream_id` in O(1) with zero unbounded set growth.
+    /// Advance the monotonic closed-stream fence (`P14`), dropping any future frames on
+    /// `<= stream_id` in O(1) without rejecting consecutive reconnect ID `stream_id + 1` or
+    /// discarding a cold-sync snapshot staged by a newer active stream.
     pub fn cancel_stream(&mut self, stream_id: u64) {
-        let next = stream_id.saturating_add(1);
-        if next > self.active_stream_gen {
-            self.active_stream_gen = next;
+        if stream_id > self.closed_stream_gen {
+            self.closed_stream_gen = stream_id;
         }
+        let next = stream_id.saturating_add(1);
         if self.active_stream_id <= stream_id {
             self.active_stream_id = next;
         }
-        self.pending_cold_sync = None;
+        if self
+            .pending_cold_sync
+            .as_ref()
+            .is_some_and(|staged| staged.stream_id <= stream_id)
+        {
+            self.pending_cold_sync = None;
+        }
     }
 
     /// Mutate local state inside a mounted Client `ComponentDef` island (must survive server refresh).
@@ -269,7 +281,7 @@ impl RemoteRegion {
         if self.rejected_stream_gen == Some(stream_id) {
             return Err(WireError::ProfileMismatch);
         }
-        if stream_id < self.active_stream_gen {
+        if stream_id <= self.closed_stream_gen || stream_id < self.active_stream_gen {
             return Ok(self.visible_texts());
         }
         let mut dec = StreamDecoder::new(Profile::FirstParty);
@@ -448,6 +460,9 @@ impl RemoteRegion {
         if self.rejected_stream_gen == Some(stream_id) {
             return Err(WireError::ProfileMismatch);
         }
+        if stream_id <= self.closed_stream_gen {
+            return Ok(());
+        }
         if self.active_stream_gen == 0 && stream_id > 0 {
             self.active_stream_gen = stream_id;
             self.active_stream_id = stream_id;
@@ -491,6 +506,7 @@ impl RemoteRegion {
                     }
                     let style_presets = decode_optional_spt1(&style_ir)?;
                     self.pending_cold_sync = Some(StagedColdSync {
+                        stream_id,
                         skeleton_id,
                         skeleton_version: version,
                         skeleton_bytes: raw,
@@ -660,7 +676,7 @@ impl RemoteRegion {
         if self.rejected_stream_gen == Some(stream_id) {
             return Err(WireError::ProfileMismatch);
         }
-        if stream_id < self.active_stream_gen {
+        if stream_id <= self.closed_stream_gen || stream_id < self.active_stream_gen {
             return Ok((self.visible_texts(), false));
         }
         match frame {

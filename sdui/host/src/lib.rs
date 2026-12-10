@@ -26,7 +26,9 @@ pub use leaf_scene::{
 pub use remote_runtime::{
     ClientIslandInstance, DispatchedServerAction, KeepSnapshot, RemoteRegion,
 };
-pub use runtime::{WidgetHost, WidgetRegion, WidgetRenderState, WidgetStepOutcome};
+pub use runtime::{
+    FilePoisonLedger, WidgetHost, WidgetRegion, WidgetRenderState, WidgetStepOutcome,
+};
 pub use scene_project::{
     role_for_kind, semantic_tag, ProjectedAction, ProjectedChartSpec, ProjectedNode,
     ProjectedScene, ROLE_BUTTON, ROLE_COMBOBOX, ROLE_IMG, ROLE_REGION, ROLE_SLIDER, ROLE_SWITCH,

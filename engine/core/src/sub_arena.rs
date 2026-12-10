@@ -2,7 +2,7 @@
 //! (`LLP 1210.000` D1–D2, `LLP 1222.000` D1). Adds zero bytes to `CoreSession` when unused (`P9`).
 
 use crate::{CoreFault, CoreSession, CoreVerdict, SlotId, Turn};
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
 
 /// Stable identity of an isolated sub-arena anchored inside a host `CoreSession`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -56,9 +56,18 @@ pub struct PoisonState {
     pub quarantined: bool,
 }
 
+/// Optional session-scoped persistence seam for write-ahead widget quarantine marks
+/// (`LLP 1210.000` D2.3, `P12`). Implementations persist attempt counts durably before
+/// widget decode/mount and clear/bless them after post-frame acknowledgement.
+pub trait PoisonLedger {
+    fn load(&self) -> Vec<((u64, u64), PoisonState)>;
+    fn save(&mut self, entries: &[((u64, u64), PoisonState)]) -> Result<(), CoreFault>;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SlotUsage {
     owner: SubArenaId,
+    slot_pos: usize,
     lengths: [u32; LIVE_BYTE_FIELDS],
 }
 
@@ -127,9 +136,45 @@ pub struct SubArenaTable {
     quarantined: Vec<QuarantinedBatch>,
     aggregate_sandboxed_slots: u32,
     poison: BTreeMap<(u64, u64), PoisonState>,
+    poison_ledger: Option<Box<dyn PoisonLedger>>,
+    #[cfg(test)]
+    slot_vec_probes: usize,
 }
 
 impl SubArenaTable {
+    /// Construct a `SubArenaTable` backed by a durable session-scoped [`PoisonLedger`]
+    /// (`LLP 1210.000` D2.3, `P12`), preloading any unacknowledged or quarantined marks.
+    pub fn with_poison_ledger(ledger: Box<dyn PoisonLedger>) -> Self {
+        let mut table = Self::default();
+        table.set_poison_ledger(ledger);
+        table
+    }
+
+    /// Attach a session-scoped [`PoisonLedger`] and merge any persisted poison marks
+    /// into this table.
+    pub fn set_poison_ledger(&mut self, ledger: Box<dyn PoisonLedger>) {
+        for (key, persisted) in ledger.load() {
+            self.ensure_poison_capacity(key);
+            let entry = self.poison.entry(key).or_default();
+            entry.unblessed_attempts = entry.unblessed_attempts.max(persisted.unblessed_attempts);
+            entry.quarantined |= persisted.quarantined;
+        }
+        self.poison_ledger = Some(ledger);
+    }
+
+    fn sync_poison_ledger(&mut self) -> Result<(), CoreFault> {
+        let Some(ledger) = self.poison_ledger.as_mut() else {
+            return Ok(());
+        };
+        let entries: Vec<((u64, u64), PoisonState)> = self
+            .poison
+            .iter()
+            .filter(|(_, st)| st.quarantined || st.unblessed_attempts > 0)
+            .map(|(&k, &v)| (k, v))
+            .collect();
+        ledger.save(&entries)
+    }
+
     pub fn register(
         &mut self,
         id: SubArenaId,
@@ -231,39 +276,71 @@ impl SubArenaTable {
     }
 
     /// Write-ahead attempt mark persisted before decode/mount (`LLP 1210.000` D2.3).
-    /// Returns `Err(CoreFault::StaleScope)` if already quarantined.
+    /// Returns `Err(CoreFault::StaleScope)` if already quarantined, or `Err(CoreFault)` if
+    /// durable persistence fails.
     pub fn begin_widget_attempt(
         &mut self,
         message_id: u64,
         widget_hash: u64,
     ) -> Result<PoisonState, CoreFault> {
-        self.ensure_poison_capacity((message_id, widget_hash));
-        let entry = self.poison.entry((message_id, widget_hash)).or_default();
-        if entry.quarantined {
+        let key = (message_id, widget_hash);
+        if self.is_quarantined(message_id, widget_hash) {
+            if let Some(entry) = self.poison.get_mut(&key) {
+                if !entry.quarantined {
+                    entry.quarantined = true;
+                    let _ = self.sync_poison_ledger();
+                }
+            }
             return Err(CoreFault::StaleScope);
         }
-        entry.unblessed_attempts = entry.unblessed_attempts.saturating_add(1);
-        if entry.unblessed_attempts > POISON_PILL_MAX_UNBLESSED {
-            entry.quarantined = true;
-            return Err(CoreFault::StaleScope);
+        self.ensure_poison_capacity(key);
+        let prev = self.poison.get(&key).copied();
+        let next = {
+            let entry = self.poison.entry(key).or_default();
+            entry.unblessed_attempts = entry.unblessed_attempts.saturating_add(1);
+            *entry
+        };
+        if let Err(err) = self.sync_poison_ledger() {
+            match prev {
+                Some(old) => {
+                    self.poison.insert(key, old);
+                }
+                None => {
+                    self.poison.remove(&key);
+                }
+            }
+            return Err(err);
         }
-        Ok(*entry)
+        Ok(next)
     }
 
     /// Bless a widget after post-frame `acknowledge`, resetting its failure streak.
     pub fn bless_widget(&mut self, message_id: u64, widget_hash: u64) {
-        if let Some(entry) = self.poison.get_mut(&(message_id, widget_hash)) {
-            if !entry.quarantined {
+        let key = (message_id, widget_hash);
+        let changed = if let Some(entry) = self.poison.get_mut(&key) {
+            if !entry.quarantined && entry.unblessed_attempts > 0 {
                 entry.unblessed_attempts = 0;
+                true
+            } else {
+                false
             }
+        } else {
+            false
+        };
+        if changed {
+            let _ = self.sync_poison_ledger();
         }
     }
 
     /// Immediately quarantine a widget after a caught decode/quota/layout refusal.
     pub fn quarantine_widget(&mut self, message_id: u64, widget_hash: u64) {
-        self.ensure_poison_capacity((message_id, widget_hash));
-        let entry = self.poison.entry((message_id, widget_hash)).or_default();
-        entry.quarantined = true;
+        let key = (message_id, widget_hash);
+        self.ensure_poison_capacity(key);
+        let entry = self.poison.entry(key).or_default();
+        if !entry.quarantined {
+            entry.quarantined = true;
+            let _ = self.sync_poison_ledger();
+        }
     }
 
     pub fn is_quarantined(&self, message_id: u64, widget_hash: u64) -> bool {
@@ -365,7 +442,7 @@ impl SubArenaTable {
             return Ok(());
         }
         self.run_turn(session, arena, expected_profile, |t| {
-            for id in ids {
+            for id in ids.into_iter().rev() {
                 t.remove(id)?;
             }
             Ok(())
@@ -374,16 +451,51 @@ impl SubArenaTable {
         Ok(())
     }
 
+    fn detach_slot_at(
+        slot_usage: &mut BTreeMap<(u32, u32), SlotUsage>,
+        slots: &mut Vec<SlotId>,
+        pos: usize,
+    ) -> usize {
+        if pos >= slots.len() {
+            return 0;
+        }
+        slots.swap_remove(pos);
+        if let Some(&moved) = slots.get(pos) {
+            if let Some(moved_usage) = slot_usage.get_mut(&(moved.slot, moved.generation)) {
+                moved_usage.slot_pos = pos;
+            }
+        }
+        1
+    }
+
+    #[cfg(test)]
+    fn slot_index_consistent(&self, arena: SubArenaId) -> bool {
+        let Some(entry) = self.arenas.get(&arena) else {
+            return true;
+        };
+        entry.slots.iter().enumerate().all(|(pos, &slot)| {
+            self.slot_usage
+                .get(&(slot.slot, slot.generation))
+                .is_some_and(|u| u.owner == arena && u.slot_pos == pos)
+        })
+    }
+
     fn rollback(&mut self, mut undo: Vec<SubArenaUndo>) {
         while let Some(step) = undo.pop() {
             match step {
                 SubArenaUndo::SlotAllocated { arena, slot, bytes } => {
-                    self.slot_usage.remove(&(slot.slot, slot.generation));
+                    let removed = self.slot_usage.remove(&(slot.slot, slot.generation));
                     if let Some(entry) = self.arenas.get_mut(&arena) {
                         entry.live_slots = entry.live_slots.saturating_sub(1);
                         entry.bytes_used = entry.bytes_used.saturating_sub(bytes);
-                        if let Some(pos) = entry.slots.iter().rposition(|&s| s == slot) {
-                            entry.slots.swap_remove(pos);
+                        if let Some(pos) = removed.map(|u| u.slot_pos) {
+                            let probes =
+                                Self::detach_slot_at(&mut self.slot_usage, &mut entry.slots, pos);
+                            #[cfg(test)]
+                            {
+                                self.slot_vec_probes += probes;
+                            }
+                            let _ = probes;
                         }
                         if entry.profile == SubArenaProfile::Sandboxed {
                             self.aggregate_sandboxed_slots =
@@ -412,15 +524,30 @@ impl SubArenaTable {
                     arena,
                     incarnation,
                     slot,
-                    usage,
+                    mut usage,
                     quarantined_epoch,
                 } => {
                     let restored_bytes = usage.total_bytes();
-                    self.slot_usage.insert((slot.slot, slot.generation), usage);
                     if let Some(entry) = self.arenas.get_mut(&arena) {
+                        let restore_pos = usage.slot_pos;
+                        if restore_pos < entry.slots.len() {
+                            let moved = entry.slots[restore_pos];
+                            entry.slots.push(moved);
+                            entry.slots[restore_pos] = slot;
+                            let moved_pos = entry.slots.len() - 1;
+                            if let Some(moved_usage) =
+                                self.slot_usage.get_mut(&(moved.slot, moved.generation))
+                            {
+                                moved_usage.slot_pos = moved_pos;
+                            }
+                            usage.slot_pos = restore_pos;
+                        } else {
+                            usage.slot_pos = entry.slots.len();
+                            entry.slots.push(slot);
+                        }
+                        self.slot_usage.insert((slot.slot, slot.generation), usage);
                         entry.live_slots = entry.live_slots.saturating_add(1);
                         entry.bytes_used = entry.bytes_used.saturating_add(restored_bytes);
-                        entry.slots.push(slot);
                         if let Some(epoch) = quarantined_epoch {
                             entry.quarantined_slots = entry.quarantined_slots.saturating_sub(1);
                             if let Some(pos) = self.quarantined.iter().rposition(|b| {
@@ -434,6 +561,8 @@ impl SubArenaTable {
                             self.aggregate_sandboxed_slots =
                                 self.aggregate_sandboxed_slots.saturating_add(1);
                         }
+                    } else {
+                        self.slot_usage.insert((slot.slot, slot.generation), usage);
                     }
                 }
                 SubArenaUndo::QuotaChanged { arena, prev_quota } => {
@@ -457,6 +586,14 @@ impl SubArenaTable {
                     .sum();
                 debug_assert_eq!(entry.bytes_used, sum);
                 debug_assert_eq!(entry.live_slots as usize, entry.slots.len());
+                for (pos, &slot) in entry.slots.iter().enumerate() {
+                    let usage = self
+                        .slot_usage
+                        .get(&(slot.slot, slot.generation))
+                        .expect("live slot must have SlotUsage");
+                    debug_assert_eq!(usage.owner, arena);
+                    debug_assert_eq!(usage.slot_pos, pos);
+                }
             }
         }
     }
@@ -584,6 +721,7 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
             .ok_or(CoreFault::StaleScope)?;
         entry.live_slots += 1;
         entry.bytes_used += bytes;
+        let slot_pos = entry.slots.len();
         entry.slots.push(id);
         if entry.profile == SubArenaProfile::Sandboxed {
             self.table.aggregate_sandboxed_slots += 1;
@@ -594,6 +732,7 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
             (id.slot, id.generation),
             SlotUsage {
                 owner: self.arena,
+                slot_pos,
                 lengths,
             },
         );
@@ -667,9 +806,16 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
             incarnation = entry.incarnation;
             entry.live_slots = entry.live_slots.saturating_sub(1);
             entry.bytes_used = entry.bytes_used.saturating_sub(refunded_bytes);
-            if let Some(pos) = entry.slots.iter().rposition(|&s| s == id) {
-                entry.slots.swap_remove(pos);
+            let probes = SubArenaTable::detach_slot_at(
+                &mut self.table.slot_usage,
+                &mut entry.slots,
+                usage.slot_pos,
+            );
+            #[cfg(test)]
+            {
+                self.table.slot_vec_probes += probes;
             }
+            let _ = probes;
             if let Some(epoch) = quarantined_epoch {
                 entry.quarantined_slots += 1;
                 self.table.quarantined.push(QuarantinedBatch {
@@ -692,5 +838,138 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
             quarantined_epoch,
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CoreSession, RefusalCause};
+
+    #[test]
+    fn bulk_eviction_and_refused_turn_preserve_slot_positions() {
+        let mut session = CoreSession::new(900);
+        let mut table = SubArenaTable::default();
+        let fp = SubArenaId(1);
+        let sb = SubArenaId(2);
+        table
+            .register(
+                fp,
+                SubArenaProfile::FirstParty,
+                SubArenaQuota::FIRST_PARTY_DEFAULT,
+            )
+            .unwrap();
+        table
+            .register(
+                sb,
+                SubArenaProfile::Sandboxed,
+                SubArenaQuota::SANDBOXED_DEFAULT,
+            )
+            .unwrap();
+
+        let mut fp_slots = Vec::new();
+        for i in 0..32usize {
+            let s1 = table
+                .run_turn(&mut session, fp, SubArenaProfile::FirstParty, |t| {
+                    t.create_text("fp")
+                })
+                .unwrap();
+            fp_slots.push(s1);
+            if i % 2 == 0 {
+                table
+                    .run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
+                        t.create_text("sb")
+                    })
+                    .unwrap();
+            }
+        }
+        assert!(table.slot_index_consistent(fp));
+        assert!(table.slot_index_consistent(sb));
+
+        // Remove interior slots then fail the turn -> rollback must restore every slot_pos.
+        let err = table
+            .run_turn(&mut session, fp, SubArenaProfile::FirstParty, |t| {
+                t.remove(fp_slots[0])?;
+                t.remove(fp_slots[5])?;
+                t.remove(fp_slots[17])?;
+                let tmp = t.create_text("ephemeral")?;
+                t.remove(tmp)?;
+                Err::<(), _>(CoreFault::BudgetExceeded)
+            })
+            .unwrap_err();
+        assert_eq!(
+            err,
+            CoreVerdict::Refused(RefusalCause::Fault(CoreFault::BudgetExceeded))
+        );
+        assert!(table.slot_index_consistent(fp));
+        assert_eq!(table.live_slots(fp), 32);
+        for &slot in &fp_slots {
+            assert_eq!(table.owner_of(slot), Some(fp));
+        }
+
+        table.slot_vec_probes = 0;
+        table
+            .evict_checked(&mut session, fp, SubArenaProfile::FirstParty)
+            .unwrap();
+        assert_eq!(
+            table.slot_vec_probes, 32,
+            "bulk eviction must perform exactly one O(1) indexed removal per slot"
+        );
+        assert!(table.slot_index_consistent(fp));
+        assert_eq!(table.live_slots(fp), 0);
+        assert!(table.slot_index_consistent(sb));
+        assert_eq!(table.live_slots(sb), 16);
+    }
+
+    #[test]
+    fn bulk_eviction_slot_probes_scale_linearly_from_512_to_2048() {
+        let measure_probes = |n: usize| -> usize {
+            let mut session = CoreSession::new(901);
+            let mut table = SubArenaTable::default();
+            let fp = SubArenaId(1);
+            let other = SubArenaId(2);
+            table
+                .register(
+                    fp,
+                    SubArenaProfile::FirstParty,
+                    SubArenaQuota::FIRST_PARTY_DEFAULT,
+                )
+                .unwrap();
+            table
+                .register(
+                    other,
+                    SubArenaProfile::FirstParty,
+                    SubArenaQuota::FIRST_PARTY_DEFAULT,
+                )
+                .unwrap();
+            for i in 0..n {
+                table
+                    .run_turn(&mut session, fp, SubArenaProfile::FirstParty, |t| {
+                        t.create_text("a")
+                    })
+                    .unwrap();
+                if i % 8 == 0 {
+                    table
+                        .run_turn(&mut session, other, SubArenaProfile::FirstParty, |t| {
+                            t.create_text("b")
+                        })
+                        .unwrap();
+                }
+            }
+            table.slot_vec_probes = 0;
+            table
+                .evict_checked(&mut session, fp, SubArenaProfile::FirstParty)
+                .unwrap();
+            assert_eq!(table.live_slots(fp), 0);
+            assert!(table.slot_index_consistent(fp));
+            assert!(table.slot_index_consistent(other));
+            table.slot_vec_probes
+        };
+
+        let probes_512 = measure_probes(512);
+        let probes_2048 = measure_probes(2048);
+        assert_eq!(probes_512, 512);
+        assert_eq!(probes_2048, 2048);
+        assert_eq!(probes_2048, probes_512 * 4);
     }
 }

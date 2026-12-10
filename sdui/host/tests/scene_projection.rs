@@ -9,18 +9,19 @@ use exact_core::{CoreFault, CoreVerdict, RefusalCause};
 use exact_sdui_host::ffi::{
     exact_sdui_copy_arena_projected_scene_json, exact_sdui_deliver_x3rs_stream,
     exact_sdui_host_create, exact_sdui_host_destroy, exact_sdui_mount_x3wd_widget,
-    exact_sdui_register_action, exact_sdui_widget_set_bool_cell, exact_sdui_widget_set_string_cell,
-    SDUI_ERR_BUDGET_EXCEEDED, SDUI_ERR_BUFFER_TOO_SMALL, SDUI_OK,
+    exact_sdui_register_action, exact_sdui_set_quarantine_path, exact_sdui_widget_set_bool_cell,
+    exact_sdui_widget_set_string_cell, SDUI_ERR_BUDGET_EXCEEDED, SDUI_ERR_BUFFER_TOO_SMALL,
+    SDUI_ERR_QUARANTINED, SDUI_OK,
 };
 use exact_sdui_host::scene_project::commit_projected_scene;
 use exact_sdui_host::{
-    RemoteRegion, WidgetHost, WidgetRegion, ROLE_BUTTON, ROLE_IMG, ROLE_REGION, ROLE_SLIDER,
-    ROLE_TEXT,
+    RemoteRegion, WidgetHost, WidgetRegion, WidgetRenderState, ROLE_BUTTON, ROLE_IMG, ROLE_REGION,
+    ROLE_SLIDER, ROLE_TEXT,
 };
 use exact_sdui_wire::{
-    compute_skeleton_id, encode_frame, encode_stream, BinaryOp, CalcDef, CellDef, FormulaExpr,
-    Frame, NodeAction, NodeAttr, NodeKind, NumFmt, Profile, ScalarValue, SeriesDef, StylePreset,
-    StylePresetTable, WireError, WireNode,
+    compute_skeleton_id, encode_frame, encode_stream, encode_stream_frame, BinaryOp, CalcDef,
+    CellDef, FormulaExpr, Frame, NodeAction, NodeAttr, NodeKind, NumFmt, Profile, ScalarValue,
+    SeriesDef, StylePreset, StylePresetTable, WireError, WireNode,
 };
 use std::collections::BTreeMap;
 
@@ -1154,4 +1155,207 @@ fn seeded_prj1_binary_projection_delta_and_refusals_hold() {
 
         exact_sdui_host_destroy(host);
     }
+}
+
+#[test]
+fn seeded_widget_quarantine_persists_across_independent_hosts_and_clears_after_bless() {
+    let dir =
+        std::env::temp_dir().join(format!("exact-sdui-quarantine-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ledger_path = dir.join("widget_quarantine.bin");
+
+    let valid_frame = build_hand_encoded_x3wd_mortgage();
+    let corrupt_frame = b"not-valid-x3wd-bytes";
+    let msg_id = 9001u64;
+    let widget_hash = 0xDEAD_BEEF_7701u64;
+
+    // Restart 1: mount persists attempt #1, then host exits without acknowledging.
+    {
+        let mut host1 = WidgetHost::with_quarantine_path(1, &ledger_path);
+        let mut w1 = WidgetRegion::new(SubArenaId(1), msg_id, widget_hash, "Static fallback");
+        w1.mount_skeleton_frame(&mut host1, &valid_frame, SubArenaQuota::SANDBOXED_DEFAULT)
+            .unwrap();
+        assert!(matches!(w1.state, WidgetRenderState::Mounted { .. }));
+    }
+
+    // Restart 2: independent host observes attempt #1, persists attempt #2, exits unblessed.
+    {
+        let mut host2 = WidgetHost::with_quarantine_path(2, &ledger_path);
+        assert!(!host2.arenas.is_quarantined(msg_id, widget_hash));
+        let mut w2 = WidgetRegion::new(SubArenaId(1), msg_id, widget_hash, "Static fallback");
+        w2.mount_skeleton_frame(&mut host2, &valid_frame, SubArenaQuota::SANDBOXED_DEFAULT)
+            .unwrap();
+        assert!(matches!(w2.state, WidgetRenderState::Mounted { .. }));
+    }
+
+    // Restart 3: third independent host chooses static fallback BEFORE decoding the frame.
+    {
+        let mut host3 = WidgetHost::with_quarantine_path(3, &ledger_path);
+        assert!(host3.arenas.is_quarantined(msg_id, widget_hash));
+        let mut w3 = WidgetRegion::new(SubArenaId(1), msg_id, widget_hash, "Static fallback");
+        let out = w3
+            .mount_skeleton_frame(&mut host3, corrupt_frame, SubArenaQuota::SANDBOXED_DEFAULT)
+            .expect("quarantined widget must return fallback before decoding bytes");
+        assert_eq!(out.rendered_texts, vec!["Static fallback"]);
+        assert!(matches!(
+            w3.state,
+            WidgetRenderState::FallbackQuarantined { .. }
+        ));
+    }
+
+    // FFI host configured with the same ledger path also refuses before decoding.
+    unsafe {
+        let ffi_host = exact_sdui_host_create(4, 0, 800.0);
+        assert!(!ffi_host.is_null());
+        let path_str = ledger_path.to_str().unwrap();
+        assert_eq!(
+            exact_sdui_set_quarantine_path(ffi_host, path_str.as_ptr(), path_str.len()),
+            SDUI_OK
+        );
+        assert_eq!(
+            exact_sdui_mount_x3wd_widget(
+                ffi_host,
+                1,
+                msg_id,
+                widget_hash,
+                corrupt_frame.as_ptr(),
+                corrupt_frame.len(),
+                b"Static fallback".as_ptr(),
+                15,
+            ),
+            SDUI_ERR_QUARANTINED
+        );
+        exact_sdui_host_destroy(ffi_host);
+    }
+
+    // Healthy widget: acknowledged + blessed boots clear persisted attempts across restarts.
+    let healthy_msg = 9002u64;
+    let healthy_hash = 0xCAFE_7702u64;
+    for session_id in 10..14u64 {
+        let mut host = WidgetHost::with_quarantine_path(session_id, &ledger_path);
+        let mut w = WidgetRegion::new(SubArenaId(2), healthy_msg, healthy_hash, "Fallback");
+        w.mount_skeleton_frame(&mut host, &valid_frame, SubArenaQuota::SANDBOXED_DEFAULT)
+            .unwrap();
+        assert!(matches!(w.state, WidgetRenderState::Mounted { .. }));
+        host.acknowledge_and_bless(healthy_msg, healthy_hash);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn seeded_stream_cancel_allows_consecutive_reconnect_and_preserves_newer_cold_sync() {
+    let digest = 0x1222_FACE_CAFEu64;
+    let build_screen = |skel_id: u64, label: &str| -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let init = encode_stream_frame(&encode_frame(
+            Profile::FirstParty,
+            &Frame::Init {
+                id: "stream-cancel".into(),
+                title: "Stream Cancel".into(),
+                envelope_digest: digest,
+            },
+        ));
+        let skel = encode_stream_frame(&encode_frame(
+            Profile::FirstParty,
+            &Frame::Skeleton {
+                skeleton_id: skel_id,
+                version: 1,
+                cells: vec![],
+                tables: vec![],
+                calcs: vec![],
+                series: vec![],
+                nodes: vec![
+                    WireNode {
+                        parent: u16::MAX,
+                        kind: NodeKind::Column,
+                        template_id: 1,
+                        style_rule: 0,
+                        attrs: vec![],
+                        action: NodeAction::None,
+                    },
+                    WireNode {
+                        parent: 0,
+                        kind: NodeKind::Text,
+                        template_id: 2,
+                        style_rule: 0,
+                        attrs: vec![NodeAttr::TextSink {
+                            sink: 0,
+                            expr: FormulaExpr::Lit(ScalarValue::Str(label.into())),
+                        }],
+                        action: NodeAction::None,
+                    },
+                ],
+                style_ir: vec![],
+            },
+        ));
+        let done = encode_stream_frame(&encode_frame(
+            Profile::FirstParty,
+            &Frame::Done {
+                skeleton_id: skel_id,
+            },
+        ));
+        (init, skel, done)
+    };
+
+    let mut host = WidgetHost::new(1222_500);
+    let mut remote = RemoteRegion::new(SubArenaId(50), digest, [], []);
+
+    // 1. Consecutive reconnect after cancelling stream 1 admits stream 2 and rejects <= 1.
+    remote.begin_push_connection(1, 1).unwrap();
+    let (init1, skel1, done1) = build_screen(100, "v1");
+    let stream1_bytes: Vec<u8> = [init1, skel1, done1].concat();
+    let (applied1, _) = remote
+        .feed_push_chunk(&mut host.session, &mut host.arenas, 1, &stream1_bytes)
+        .unwrap();
+    assert_eq!(applied1, 1);
+    assert_eq!(remote.visible_texts(), vec!["v1"]);
+
+    remote.cancel_stream(1);
+    assert_eq!(
+        remote.begin_push_connection(1, 1),
+        Err(WireError::InvalidTag),
+        "cancelled stream ID 1 must remain rejected"
+    );
+    remote
+        .begin_push_connection(2, 2)
+        .expect("consecutive reconnect ID 2 must succeed after cancel_stream(1)");
+
+    // 2. Late stale cancel_stream(1) between stream 2's staged cold-sync Skeleton and Done
+    // does not erase stream 2's staged snapshot.
+    let (init2, skel2, done2) = build_screen(200, "v2-fresh");
+    let partial2: Vec<u8> = [init2, skel2].concat();
+    let (applied_stage, _) = remote
+        .feed_push_chunk(&mut host.session, &mut host.arenas, 2, &partial2)
+        .unwrap();
+    assert_eq!(applied_stage, 0);
+    assert_eq!(remote.visible_texts(), vec!["v1"]);
+
+    remote.cancel_stream(1);
+
+    let (applied_done, _) = remote
+        .feed_push_chunk(&mut host.session, &mut host.arenas, 2, &done2)
+        .expect("stale cancel_stream(1) must not discard stream 2's staged cold sync");
+    assert_eq!(applied_done, 1);
+    assert_eq!(remote.visible_texts(), vec!["v2-fresh"]);
+    assert_eq!(remote.resume_cursor(), (true, 2, 200, 0));
+
+    // 3. Cancelling active stream 3 discards its staged cold sync and drops its late frames,
+    // while consecutive stream 4 is accepted.
+    remote.begin_push_connection(3, 3).unwrap();
+    let (init3, skel3, done3) = build_screen(300, "v3-cancelled");
+    let partial3: Vec<u8> = [init3, skel3].concat();
+    remote
+        .feed_push_chunk(&mut host.session, &mut host.arenas, 3, &partial3)
+        .unwrap();
+    remote.cancel_stream(3);
+    let (applied_late3, _) = remote
+        .feed_push_chunk(&mut host.session, &mut host.arenas, 3, &done3)
+        .unwrap();
+    assert_eq!(applied_late3, 0);
+    assert_eq!(remote.visible_texts(), vec!["v2-fresh"]);
+
+    remote
+        .begin_push_connection(4, 4)
+        .expect("consecutive reconnect ID 4 must succeed after cancel_stream(3)");
 }

@@ -375,10 +375,26 @@ impl HostSession {
         let suspended = self.suspended.take().ok_or(Error::StaleRelease)?;
         match self.store.resume(&suspended, self.schema_version) {
             Ok(generation) => {
+                let marker = match self.launch.boot_id {
+                    Some(id) if !self.healthy => match self.store.open_crash_marker_if_open(id) {
+                        Ok(marker) => marker,
+                        Err(err) => {
+                            // Restore suspended state if arming the marker fails before committing.
+                            match self.store.suspend(&self.launch, generation) {
+                                Ok(resuspended) => self.suspended = Some(resuspended),
+                                Err(suspend_err) => {
+                                    self.store
+                                        .abandon_launch(&self.launch, suspend_err.generation);
+                                    self.suspended = Some(suspended);
+                                }
+                            }
+                            return Err(err);
+                        }
+                    },
+                    _ => None,
+                };
                 self.generation = Some(generation);
-                if let Some(id) = self.launch.boot_id {
-                    self.marker.set(Some(self.store.crash_marker(id)?));
-                }
+                self.marker.set(marker);
                 Ok(())
             }
             Err(err) => {

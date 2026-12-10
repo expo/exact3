@@ -175,7 +175,8 @@ fn seeded_reorder_drop_cancel_transport_and_profile_isolation_hold() {
         .unwrap();
     assert!(t3.contains(&"v5".to_string()));
 
-    // Cancel stream 1 -> late frame on stream 1 is dropped cleanly without updating state.
+    // Cancel stream 1 -> late frame on stream 1 is dropped cleanly without updating state,
+    // while consecutive reconnect on stream 2 is accepted.
     let d6 =
         ScreenBuilder::encode_slot_delta(skel_id, 6, vec![(slot, ScalarValue::Str("v6".into()))]);
     region.cancel_stream(1);
@@ -183,6 +184,13 @@ fn seeded_reorder_drop_cancel_transport_and_profile_isolation_hold() {
         .deliver_frame(&mut session, &mut arenas, 1, &d6)
         .unwrap();
     assert!(after_cancel.contains(&"v5".to_string()));
+    assert_eq!(
+        region.begin_push_connection(1, 1),
+        Err(WireError::InvalidTag)
+    );
+    region
+        .begin_push_connection(2, 1)
+        .expect("consecutive push reconnect ID 2 must succeed after cancel_stream(1)");
 
     // Seeded tampered envelope_digest on Server Action must be refused.
     region.local_envelope_digest = digest ^ 0xFF;

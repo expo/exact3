@@ -1,10 +1,13 @@
 use exact_core::{
     style_ir::{Selector, StyleIr, StyleOperand, StylePropId, StyleRule, StyleValue},
     sub_arena::{
-        SubArenaId, SubArenaProfile, SubArenaQuota, SubArenaTable, SANDBOXED_AGGREGATE_MAX_SLOTS,
+        PoisonLedger, PoisonState, SubArenaId, SubArenaProfile, SubArenaQuota, SubArenaTable,
+        SANDBOXED_AGGREGATE_MAX_SLOTS,
     },
     CoreFault, CoreSession, CoreVerdict, RefusalCause,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
 #[test]
 fn seeded_sandboxed_slot_quota_and_rollback_hold() {
@@ -435,4 +438,133 @@ fn seeded_unpublished_slot_remove_and_quota_tighten_and_poison_bound_hold() {
         table.is_quarantined(999_999, 0xDEAD),
         "active quarantined identity must survive blessed-entry pruning"
     );
+}
+
+#[derive(Clone, Default)]
+struct SharedMemoryLedger(Rc<RefCell<Vec<((u64, u64), PoisonState)>>>);
+
+impl PoisonLedger for SharedMemoryLedger {
+    fn load(&self) -> Vec<((u64, u64), PoisonState)> {
+        self.0.borrow().clone()
+    }
+
+    fn save(&mut self, entries: &[((u64, u64), PoisonState)]) -> Result<(), CoreFault> {
+        *self.0.borrow_mut() = entries.to_vec();
+        Ok(())
+    }
+}
+
+#[test]
+fn seeded_poison_ledger_persists_across_restarted_tables_and_clears_on_bless() {
+    let store = SharedMemoryLedger::default();
+
+    // Restart 1: attempt recorded before crash (unblessed).
+    let mut table1 = SubArenaTable::with_poison_ledger(Box::new(store.clone()));
+    let s1 = table1.begin_widget_attempt(700, 0xBEEF).unwrap();
+    assert_eq!(s1.unblessed_attempts, 1);
+    assert!(!table1.is_quarantined(700, 0xBEEF));
+    drop(table1);
+
+    // Restart 2: second unblessed attempt reaches threshold.
+    let mut table2 = SubArenaTable::with_poison_ledger(Box::new(store.clone()));
+    assert!(!table2.is_quarantined(700, 0xBEEF));
+    let s2 = table2.begin_widget_attempt(700, 0xBEEF).unwrap();
+    assert_eq!(s2.unblessed_attempts, 2);
+    assert!(table2.is_quarantined(700, 0xBEEF));
+    drop(table2);
+
+    // Restart 3: third independent table sees quarantine immediately before any attempt/decode.
+    let mut table3 = SubArenaTable::with_poison_ledger(Box::new(store.clone()));
+    assert!(table3.is_quarantined(700, 0xBEEF));
+    assert_eq!(
+        table3.begin_widget_attempt(700, 0xBEEF),
+        Err(CoreFault::StaleScope)
+    );
+
+    // A healthy widget blessed before restart clears its persisted mark cleanly.
+    table3.begin_widget_attempt(701, 0xCAFE).unwrap();
+    table3.bless_widget(701, 0xCAFE);
+    drop(table3);
+
+    let mut table4 = SubArenaTable::with_poison_ledger(Box::new(store.clone()));
+    assert!(!table4.is_quarantined(701, 0xCAFE));
+    let next = table4.begin_widget_attempt(701, 0xCAFE).unwrap();
+    assert_eq!(next.unblessed_attempts, 1);
+    assert!(table4.is_quarantined(700, 0xBEEF));
+}
+
+#[test]
+fn seeded_large_bulk_eviction_and_refused_removal_preserve_ownership() {
+    let mut session = CoreSession::new(505);
+    let mut table = SubArenaTable::default();
+    let fp = SubArenaId(1);
+    let other = SubArenaId(2);
+    table
+        .register(
+            fp,
+            SubArenaProfile::FirstParty,
+            SubArenaQuota::FIRST_PARTY_DEFAULT,
+        )
+        .unwrap();
+    table
+        .register(
+            other,
+            SubArenaProfile::Sandboxed,
+            SubArenaQuota::SANDBOXED_DEFAULT,
+        )
+        .unwrap();
+
+    let mut fp_slots = Vec::with_capacity(2_048);
+    let mut other_slots = Vec::with_capacity(256);
+    table
+        .run_turn(&mut session, fp, SubArenaProfile::FirstParty, |t| {
+            for i in 0..2_048usize {
+                fp_slots.push(t.create_text(if i % 2 == 0 { "even" } else { "odd" })?);
+            }
+            Ok(())
+        })
+        .unwrap();
+    table
+        .run_turn(&mut session, other, SubArenaProfile::Sandboxed, |t| {
+            for _ in 0..256usize {
+                other_slots.push(t.create_text("sb")?);
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    // Remove scattered slots then refuse the turn -> rollback must preserve ownership and counts.
+    let bytes_before = table.bytes_used(fp);
+    let err = table
+        .run_turn(&mut session, fp, SubArenaProfile::FirstParty, |t| {
+            t.remove(fp_slots[0])?;
+            t.remove(fp_slots[127])?;
+            t.remove(fp_slots[1_024])?;
+            t.remove(fp_slots[2_047])?;
+            Err::<(), _>(CoreFault::BudgetExceeded)
+        })
+        .unwrap_err();
+    assert_eq!(
+        err,
+        CoreVerdict::Refused(RefusalCause::Fault(CoreFault::BudgetExceeded))
+    );
+    assert_eq!(table.live_slots(fp), 2_048);
+    assert_eq!(table.bytes_used(fp), bytes_before);
+    for &slot in &fp_slots {
+        assert_eq!(table.owner_of(slot), Some(fp));
+    }
+
+    // Bulk eviction removes all 2,048 first-party slots cleanly while leaving `other` intact.
+    table
+        .evict_checked(&mut session, fp, SubArenaProfile::FirstParty)
+        .unwrap();
+    assert_eq!(table.live_slots(fp), 0);
+    assert_eq!(table.bytes_used(fp), 0);
+    for &slot in &fp_slots {
+        assert_eq!(table.owner_of(slot), None);
+    }
+    assert_eq!(table.live_slots(other), 256);
+    for &slot in &other_slots {
+        assert_eq!(table.owner_of(slot), Some(other));
+    }
 }

@@ -5,14 +5,20 @@
 
 use crate::chart::{lower_chart, ChartMark, ChartVectorLowering};
 use crate::scene_project::{build_widget_nodes, commit_projected_scene, ProjectedScene};
-use exact_core::sub_arena::{SubArenaId, SubArenaProfile, SubArenaQuota, SubArenaTable};
-use exact_core::{CoreSession, SlotId};
+use exact_core::sub_arena::{
+    PoisonLedger, PoisonState, SubArenaId, SubArenaProfile, SubArenaQuota, SubArenaTable,
+    MAX_POISON_ENTRIES,
+};
+use exact_core::{CoreFault, CoreSession, SlotId};
 use exact_engine_wire::DecodeBudget;
 use exact_sdui_wire::{
     decode_x3wd, encode_widget_event_json, Frame, NodeAction, NodeAttr, NumFmt, ScalarValue,
     StylePresetTable, WidgetCellGraph, WireError, WireNode, MAX_STRING_BYTES,
 };
 use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WidgetRenderState {
@@ -26,6 +32,124 @@ pub struct WidgetStepOutcome {
     pub rendered_texts: Vec<String>,
     pub projected: ProjectedScene,
     pub emitted_event: Option<(String, String)>,
+}
+
+/// File-backed, session-scoped write-ahead quarantine ledger (`LLP 1210.000` D2.3, `P12`).
+///
+/// Format: `[b"X3QP"][version: u8 = 1][count: u32 LE][entries...]`, where each 18-byte entry is
+/// `[message_id: u64 LE][widget_hash: u64 LE][unblessed_attempts: u8][quarantined: u8]`.
+/// Writes go to a sibling temporary file, fsync, atomic rename, and parent-directory fsync so
+/// an unblessed attempt mark survives a fatal process crash before decode/mount.
+pub struct FilePoisonLedger {
+    path: PathBuf,
+    write_seq: u64,
+}
+
+const POISON_LEDGER_MAGIC: [u8; 4] = *b"X3QP";
+const POISON_LEDGER_VERSION: u8 = 1;
+const POISON_LEDGER_HEADER: usize = 9;
+const POISON_LEDGER_ENTRY: usize = 18;
+const POISON_LEDGER_MAX_BYTES: usize =
+    POISON_LEDGER_HEADER + MAX_POISON_ENTRIES * POISON_LEDGER_ENTRY;
+
+impl FilePoisonLedger {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            write_seq: 0,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl PoisonLedger for FilePoisonLedger {
+    fn load(&self) -> Vec<((u64, u64), PoisonState)> {
+        let Ok(bytes) = fs::read(&self.path) else {
+            return Vec::new();
+        };
+        if bytes.len() < POISON_LEDGER_HEADER
+            || bytes.len() > POISON_LEDGER_MAX_BYTES
+            || bytes[..4] != POISON_LEDGER_MAGIC
+            || bytes[4] != POISON_LEDGER_VERSION
+        {
+            return Vec::new();
+        }
+        let count = u32::from_le_bytes(bytes[5..9].try_into().unwrap()) as usize;
+        if count > MAX_POISON_ENTRIES
+            || bytes.len() != POISON_LEDGER_HEADER + count * POISON_LEDGER_ENTRY
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(count);
+        for chunk in bytes[POISON_LEDGER_HEADER..].chunks_exact(POISON_LEDGER_ENTRY) {
+            let message_id = u64::from_le_bytes(chunk[0..8].try_into().unwrap());
+            let widget_hash = u64::from_le_bytes(chunk[8..16].try_into().unwrap());
+            let unblessed_attempts = chunk[16];
+            let quarantined = chunk[17] != 0;
+            out.push((
+                (message_id, widget_hash),
+                PoisonState {
+                    unblessed_attempts,
+                    quarantined,
+                },
+            ));
+        }
+        out
+    }
+
+    fn save(&mut self, entries: &[((u64, u64), PoisonState)]) -> Result<(), CoreFault> {
+        let count = entries.len().min(MAX_POISON_ENTRIES);
+        let mut buf = Vec::with_capacity(POISON_LEDGER_HEADER + count * POISON_LEDGER_ENTRY);
+        buf.extend_from_slice(&POISON_LEDGER_MAGIC);
+        buf.push(POISON_LEDGER_VERSION);
+        buf.extend_from_slice(&(count as u32).to_le_bytes());
+        for &((message_id, widget_hash), st) in entries.iter().take(count) {
+            buf.extend_from_slice(&message_id.to_le_bytes());
+            buf.extend_from_slice(&widget_hash.to_le_bytes());
+            buf.push(st.unblessed_attempts);
+            buf.push(u8::from(st.quarantined));
+        }
+        let parent = self
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent).map_err(|_| CoreFault::AllocationRefused)?;
+        self.write_seq = self.write_seq.wrapping_add(1);
+        let file_name = self
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("widget_quarantine");
+        let tmp_path = parent.join(format!(
+            ".{file_name}.tmp-{}-{:p}-{}",
+            std::process::id(),
+            self as *const Self,
+            self.write_seq
+        ));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp_path)
+            .map_err(|_| CoreFault::AllocationRefused)?;
+        if file.write_all(&buf).is_err() || file.sync_all().is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(CoreFault::AllocationRefused);
+        }
+        drop(file);
+        if fs::rename(&tmp_path, &self.path).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(CoreFault::AllocationRefused);
+        }
+        if let Ok(dir) = File::open(parent) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    }
 }
 
 /// Host container anchoring multiple isolated `WidgetRegion`s and `RemoteRegion`s inside
@@ -51,6 +175,22 @@ impl WidgetHost {
             arenas: SubArenaTable::default(),
             next_revision: 0,
         }
+    }
+
+    /// Construct a `WidgetHost` backed by a durable session-scoped [`PoisonLedger`]
+    /// (`LLP 1210.000` D2.3, `P12`).
+    pub fn with_poison_ledger(session_id: u64, ledger: Box<dyn PoisonLedger>) -> Self {
+        Self {
+            session: CoreSession::new(session_id),
+            arenas: SubArenaTable::with_poison_ledger(ledger),
+            next_revision: 0,
+        }
+    }
+
+    /// Construct a `WidgetHost` whose write-ahead widget quarantine marks persist to `path`
+    /// across process restarts (`LLP 1210.000` D2.3, `P12`).
+    pub fn with_quarantine_path(session_id: u64, path: impl Into<PathBuf>) -> Self {
+        Self::with_poison_ledger(session_id, Box::new(FilePoisonLedger::new(path)))
     }
 
     /// Issue the next strictly monotonic nonzero projection revision (`1..=u32::MAX`, skipping `0`).

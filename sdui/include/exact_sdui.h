@@ -29,6 +29,8 @@ enum {
 
 ExactSduiHost *exact_sdui_host_create(uint64_t session_id, uint64_t envelope_digest,
                                       float viewport_height_px);
+int32_t exact_sdui_set_quarantine_path(ExactSduiHost *host, const uint8_t *path_ptr,
+                                       size_t path_len);
 void exact_sdui_host_destroy(ExactSduiHost *host);
 
 int32_t exact_sdui_register_component(ExactSduiHost *host, const uint8_t *name_ptr,

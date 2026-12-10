@@ -271,6 +271,49 @@ mod host_session {
     }
 
     #[test]
+    fn healthy_staged_release_resumes_across_suspend_cycles_with_marker_disarmed() {
+        let fixture = Fixture::new();
+        let mut session = launch(&fixture);
+        let id = stage(&mut session, &fixture, 1, b"v1");
+        session.activate(id, || Some(NOW)).unwrap();
+        drop(session);
+
+        let mut session = launch(&fixture);
+        assert_eq!(session.active_release(), ActiveRelease::Staged(id));
+        assert_eq!(asset(&session), b"v1");
+        let slot = session.crash_marker_slot();
+        assert!(slot.is_armed());
+
+        session.mark_first_pixel(1_000).unwrap();
+        session.mark_healthy(31_000).unwrap();
+        assert!(!slot.is_armed());
+
+        for cycle in 1..=2 {
+            session.suspend().unwrap();
+            assert!(!slot.is_armed());
+            assert!(
+                matches!(session.open_asset("main.plan"), Err(Error::StaleRelease)),
+                "suspended session must not serve assets on cycle {cycle}"
+            );
+            session
+                .resume()
+                .expect("healthy staged release must resume cleanly");
+            assert!(
+                !slot.is_armed() && !slot.mark(32_000),
+                "healthy resumed release must keep crash marker disarmed on cycle {cycle}"
+            );
+            assert_eq!(asset(&session), b"v1");
+        }
+
+        // Resuming an already-resumed session fails cleanly without disturbing active assets.
+        assert!(matches!(session.resume(), Err(Error::StaleRelease)));
+        assert_eq!(asset(&session), b"v1");
+
+        drop(session);
+        assert_eq!(launch(&fixture).active_release(), ActiveRelease::Staged(id));
+    }
+
+    #[test]
     fn crash_marker_slot_outlives_its_session_and_follows_its_arming() {
         let fixture = Fixture::new();
         let mut session = launch(&fixture);
