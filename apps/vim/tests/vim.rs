@@ -327,3 +327,87 @@ fn vim_resize_reprojects_viewport_and_preserves_unclipped_status_bar() {
         "resized 14-row viewport places unclipped status bar on row 12:\n{resized}"
     );
 }
+
+#[test]
+fn vim_failed_alternate_write_and_undo_redo_save_point_quit_semantics() {
+    let plan = contract::compile_path_terminal(&terminal_contract_path())
+        .unwrap_or_else(|errs| panic!("compile apps/vim/terminal.contract failed: {errs:?}"));
+
+    let dir = std::env::temp_dir().join(format!(
+        "exact_vim_ex_regress_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let orig_path = dir.join("orig.txt");
+    std::fs::write(&orig_path, "original\n").unwrap();
+
+    // 1. Failed `:w missing-directory/out` must preserve original path so `:w` saves to orig_path.
+    let vim = VimHost::open_file(&orig_path, 80, 20).expect("open orig");
+    let mut host =
+        terminal_links::boot(plan.clone(), "/", vim, (), Mode::Fullscreen, 80, 20).expect("boot");
+    type_str(&mut host, "iA");
+    host.handle_key(Key::Named("Escape")).expect("esc");
+    assert!(host.calls_mut().buffer.dirty);
+
+    let missing_path = dir.join("missing-directory").join("out.txt");
+    type_str(&mut host, &format!(":w {}", missing_path.display()));
+    host.handle_key(Key::Named("Enter")).expect("failed :w");
+    assert_eq!(
+        host.calls_mut().buffer.path.as_deref(),
+        Some(orig_path.as_path()),
+        "failed alternate :w must not overwrite buffer path"
+    );
+    assert!(host.calls_mut().buffer.dirty);
+
+    type_str(&mut host, ":w");
+    host.handle_key(Key::Named("Enter")).expect("save orig");
+    assert_eq!(
+        std::fs::read_to_string(&orig_path).unwrap(),
+        "Aoriginal\n",
+        "ordinary :w after failed alternate write must write to original file"
+    );
+    assert!(!host.calls_mut().buffer.dirty);
+
+    // 2. Edit -> undo returns to clean save point and `:q` succeeds.
+    type_str(&mut host, "x");
+    assert!(host.calls_mut().buffer.dirty);
+    type_str(&mut host, "u");
+    assert!(!host.calls_mut().buffer.dirty);
+    type_str(&mut host, ":q");
+    let after = host
+        .handle_key(Key::Named("Enter"))
+        .expect(":q after undo to saved state");
+    assert_eq!(after, After::Quit);
+
+    // 3. Edit -> save -> undo (dirty, `:q` refused) -> redo (clean, `:q` succeeds).
+    let vim2 = VimHost::open_file(&orig_path, 80, 20).expect("reopen orig");
+    let mut host2 =
+        terminal_links::boot(plan, "/", vim2, (), Mode::Fullscreen, 80, 20).expect("boot 2");
+    type_str(&mut host2, "iB");
+    host2.handle_key(Key::Named("Escape")).expect("esc");
+    type_str(&mut host2, ":w");
+    host2.handle_key(Key::Named("Enter")).expect("save v2");
+    assert!(!host2.calls_mut().buffer.dirty);
+
+    type_str(&mut host2, "u");
+    assert!(host2.calls_mut().buffer.dirty);
+    type_str(&mut host2, ":q");
+    let after = host2
+        .handle_key(Key::Named("Enter"))
+        .expect(":q while undone");
+    assert_eq!(after, After::Continue, ":q must refuse while undone");
+
+    host2.handle_key(Key::Ctrl('r')).expect("redo to saved");
+    assert!(!host2.calls_mut().buffer.dirty);
+    type_str(&mut host2, ":q");
+    let after = host2
+        .handle_key(Key::Named("Enter"))
+        .expect(":q after redo to saved");
+    assert_eq!(after, After::Quit);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

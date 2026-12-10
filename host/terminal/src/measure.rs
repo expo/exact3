@@ -128,7 +128,10 @@ pub fn wrap_text(text: &str, max_cols: Option<usize>, preserve_ws: bool) -> Vec<
             let mut next = end;
             if end < clusters.len() {
                 if let Some(sp) = last_space {
-                    if sp > i {
+                    if preserve_ws {
+                        end = sp + 1;
+                        next = sp + 1;
+                    } else if sp > i {
                         end = sp;
                         next = sp + 1;
                     }
@@ -204,5 +207,66 @@ mod tests {
         assert_eq!(wide.len(), 2);
         assert_eq!(wide[0].cols(), 4);
         assert_eq!(wide[1].cols(), 2);
+    }
+
+    #[test]
+    fn pre_wrap_retains_breaking_space_glyph_span_and_columns() {
+        let lines = wrap_text("ab cd", Some(4), true);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].cols(), 3);
+        assert_eq!(lines[1].cols(), 2);
+        assert_eq!(
+            lines[0]
+                .glyphs
+                .iter()
+                .map(|g| (g.text.as_str(), g.cols, g.byte_start, g.byte_end))
+                .collect::<Vec<_>>(),
+            vec![("a", 1, 0, 1), ("b", 1, 1, 2), (" ", 1, 2, 3)]
+        );
+        assert_eq!(
+            lines[1]
+                .glyphs
+                .iter()
+                .map(|g| (g.text.as_str(), g.cols, g.byte_start, g.byte_end))
+                .collect::<Vec<_>>(),
+            vec![("c", 1, 3, 4), ("d", 1, 4, 5)]
+        );
+
+        let joined: String = lines
+            .iter()
+            .flat_map(|line| line.glyphs.iter().map(|g| g.text.as_str()))
+            .collect();
+        assert_eq!(joined, "ab cd");
+
+        // Leading space at index 0 with a narrow wrap still preserves the space and makes progress.
+        let leading = wrap_text(" ab", Some(2), true);
+        assert_eq!(leading.len(), 2);
+        assert_eq!(
+            leading[0]
+                .glyphs
+                .iter()
+                .map(|g| (g.text.as_str(), g.byte_start, g.byte_end))
+                .collect::<Vec<_>>(),
+            vec![(" ", 0, 1)]
+        );
+        assert_eq!(
+            leading[1]
+                .glyphs
+                .iter()
+                .map(|g| (g.text.as_str(), g.byte_start, g.byte_end))
+                .collect::<Vec<_>>(),
+            vec![("a", 1, 2), ("b", 2, 3)]
+        );
+
+        // Normal wrapping still collapses the breaking space.
+        let normal = wrap_text("ab cd", Some(4), false);
+        assert_eq!(normal.len(), 2);
+        assert_eq!(normal[0].cols(), 2);
+        assert_eq!(normal[1].cols(), 2);
+        let normal_joined: String = normal
+            .iter()
+            .flat_map(|line| line.glyphs.iter().map(|g| g.text.as_str()))
+            .collect();
+        assert_eq!(normal_joined, "abcd");
     }
 }

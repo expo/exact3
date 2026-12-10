@@ -949,3 +949,120 @@ fn paint_field(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_scene::Snapshot;
+
+    #[test]
+    fn paint_text_preserves_breaking_space_cell_in_pre_wrap_mode() {
+        let mut out = Painted {
+            grid: Grid::new(4, 2),
+            hits: Vec::new(),
+            scrollers: Vec::new(),
+            images: Vec::new(),
+            layer: None,
+            runs: Vec::new(),
+            shown: Vec::new(),
+        };
+        let snapshot = Snapshot::default();
+        let companion = TerminalCompanion::default();
+        let scroll = HashMap::new();
+        let images = Images::default();
+        let override_text = HashMap::new();
+        let ctx = PaintContext {
+            snapshot: &snapshot,
+            companion: &companion,
+            focus: None,
+            scroll: &scroll,
+            caret: 0,
+            dark: true,
+            colors: ColorDepth::TrueColor,
+            images: &images,
+            surfaces: None,
+            cell_px: (8, 16),
+            center_modals: true,
+            override_text: &override_text,
+            cursor_override: None,
+            #[cfg(feature = "kernel-override")]
+            raster_override: None,
+        };
+        let rect = CellRect {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 2,
+        };
+        let highlight = Rgb(10, 20, 30);
+        let pre_wrap_meta = TerminalNodeMeta {
+            white_space: 3,
+            ..TerminalNodeMeta::default()
+        };
+
+        paint_text(
+            &ctx,
+            &mut out,
+            1,
+            "ab cd",
+            rect,
+            rect,
+            None,
+            Some(highlight),
+            false,
+            false,
+            Some(&pre_wrap_meta),
+        );
+
+        assert_eq!(out.grid.cell(0, 0).text, "a");
+        assert_eq!(out.grid.cell(1, 0).text, "b");
+        assert_eq!(out.grid.cell(2, 0).text, " ");
+        assert_eq!(
+            out.grid.cell(2, 0).style.bg,
+            Some(highlight),
+            "breaking space cell must be painted in pre-wrap mode"
+        );
+        assert_eq!(
+            out.grid.cell(3, 0).style.bg,
+            None,
+            "trailing unused column after breaking space must remain unpainted"
+        );
+        assert_eq!(out.grid.cell(0, 1).text, "c");
+        assert_eq!(out.grid.cell(1, 1).text, "d");
+        assert_eq!(out.grid.cell(0, 1).style.bg, Some(highlight));
+        assert_eq!(out.grid.cell(1, 1).style.bg, Some(highlight));
+
+        // Contrast with normal wrapping: breaking space is dropped and cell (2, 0) is not painted.
+        let mut normal_out = Painted {
+            grid: Grid::new(4, 2),
+            hits: Vec::new(),
+            scrollers: Vec::new(),
+            images: Vec::new(),
+            layer: None,
+            runs: Vec::new(),
+            shown: Vec::new(),
+        };
+        paint_text(
+            &ctx,
+            &mut normal_out,
+            1,
+            "ab cd",
+            rect,
+            rect,
+            None,
+            Some(highlight),
+            false,
+            false,
+            None,
+        );
+        assert_eq!(normal_out.grid.cell(0, 0).text, "a");
+        assert_eq!(normal_out.grid.cell(1, 0).text, "b");
+        assert_eq!(
+            normal_out.grid.cell(2, 0).style.bg,
+            None,
+            "normal wrap drops the breaking space"
+        );
+        assert_eq!(normal_out.grid.cell(0, 1).text, "c");
+        assert_eq!(normal_out.grid.cell(1, 1).text, "d");
+    }
+}
