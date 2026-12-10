@@ -143,12 +143,32 @@ impl Lowerer<'_> {
             }
             self.check_kept_keys(keep, children, scope)?;
         }
-        if let Some(reorder) = attrs.iter().find(|a| a.name == "reorderdrop") {
+        let reorder = literal(attrs, "reorderdrop");
+        if let Some(reorder) = reorder {
             if !virtualized {
                 return err("lower-reorder-collection", format!("`reorderdrop` reorders a virtualized list's rows, and every host drags only those: write `list virtualized=true` with one `for`, and give each row a handle with `reorderFor` naming the list's `id`; on {} it would never fire", if tag == "list" { "a list that is not virtualized".to_string() } else { format!("`{tag}`") }), reorder.span);
             }
         }
         self.check_group(virtualized, attrs, children, scope)?;
+        if virtualized && reorder.is_some() {
+            if let [Node::Each {
+                var,
+                index,
+                list,
+                key,
+                ..
+            }] = children
+            {
+                let shapes = &self.types.shapes;
+                let item = match contract_types::infer(list, scope, shapes) {
+                    Ok(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
+                    _ => Ty::Unknown,
+                };
+                let mut inner = scope.clone();
+                inner.push_each(var, index.as_deref(), item);
+                self.check_reorder_key(key, &inner)?;
+            }
+        }
         let Some(opt) = attrs.iter().find(|a| a.name == "virtualized") else {
             return Ok(());
         };
@@ -206,6 +226,19 @@ impl Lowerer<'_> {
             expanded.extend(rows);
         }
         self.collection_flow(&expanded, None)
+    }
+
+    /// `reorderdrop`'s action takes the dragged row's key and the key it
+    /// lands before as strings, and a host lifts no row keyed otherwise.
+    fn check_reorder_key(&self, key: &Expr, scope: &Scope) -> Result<(), LowerError> {
+        match contract_types::infer(key, scope, &self.types.shapes) {
+            Ok(ty) if !ty.is_string() && ty.is_complete() => err(
+                "lower-reorder-key",
+                format!("`reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `{ty}`"),
+                key.span(),
+            ),
+            _ => Ok(()),
+        }
     }
 
     /// `reorderGroup` (@ref LLP 1094 D1): lists that share one exchange rows,
@@ -420,11 +453,29 @@ impl Lowerer<'_> {
                         if let Some(reorder) = attrs.iter().find(|a| a.name == "reorderdrop") {
                             return err("lower-collection-reorder", "reordering is not built for a virtualized list in another's row (LLP 1070 §4.7)", reorder.span);
                         }
-                        let bounded = attrs.iter().any(|a| {
-                            matches!(a.name.as_str(), "height" | "max-height")
-                                && numeric_literal(&a.value).is_some_and(|n| n > 0.0)
-                        });
-                        if !row_list(attrs) && !bounded {
+                        // Resolve `class=` before checking axis and literal bounds so inline overrides win.
+                        let expanded = match self.class_rows(attrs).ok().flatten() {
+                            Some((_, mut rows)) => {
+                                rows.extend(attrs.iter().filter(|a| a.name != "class").cloned());
+                                std::borrow::Cow::Owned(rows)
+                            }
+                            None => std::borrow::Cow::Borrowed(attrs.as_slice()),
+                        };
+                        let resolved_bound = |name: &str| {
+                            expanded
+                                .iter()
+                                .rev()
+                                .find(|a| a.name == name)
+                                .is_some_and(|a| numeric_literal(&a.value).is_some_and(|n| n > 0.0))
+                        };
+                        let bounded = resolved_bound("height") || resolved_bound("max-height");
+                        let row = expanded
+                            .iter()
+                            .rev()
+                            .find(|a| a.name == "display")
+                            .and_then(string)
+                            == Some("flex");
+                        if !row && !bounded {
                             return err("lower-collection-unbounded", "a virtualized list in a virtualized list's row needs a literal `height` or `max-height`: the row's height is its content's, so `flex` bounds nothing there", *span);
                         }
                         self.check_nested(children, true)?;

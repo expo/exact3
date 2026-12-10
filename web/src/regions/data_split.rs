@@ -33,14 +33,18 @@ const SCRIPT_END: &str = "})();</script>";
 fn runtime(library: Option<&str>) -> String {
     format!(
         concat!(
-            "{library}const regionLoaded=new Map(),regionLoads=new Map();",
+            "{library}const regionLoaded=globalThis.__exactLoaded=new Map(),regionLoads=new Map();",
             "function regionModule(name){{let load=regionLoads.get(name);if(!load){{",
             "load=import(regionPaths[name]).then(m=>{{regionLoaded.set(name,m);return m}},",
             "e=>{{regionLoads.delete(name);throw e}});regionLoads.set(name,load);}}return load}}",
             "let regionOpening=null;",
             "export default function(regionScript,routes,door){{",
-            "const stack=(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router?.stack;",
+            "const rs=(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router;",
+            "const stack=rs?.stack;",
             "if(Array.isArray(stack))for(const e of stack)",
+            "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1]);",
+            "if(Array.isArray(rs?.tabs))for(const t of rs.tabs)",
+            "if(t?.[0]===rs.tab&&Array.isArray(t?.[1]))for(const e of t[1])",
             "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1]);",
             "return regionOpening??=Promise.all(routes.map(regionModule)).then(([m])=>{{",
             "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling,",
@@ -67,6 +71,27 @@ const RUNTIME_NAMES: [&str; 5] = [
     "regionLoads",
     "regionModule",
 ];
+
+/// Whether `regionPaths` carries a route module (used by `view-arms.rs` for inactive tabs).
+/// Check whether `name` is currently loaded in `regionLoaded` (always true when not in a split).
+pub(crate) fn tab_panel_active_expr(
+    plan: &Plan,
+    region_id: exact_plan::RegionsId,
+) -> Option<String> {
+    if !plan.routes.iter().any(|r| r.tab) {
+        return None;
+    }
+    let _tab_region = crate::route_scroll::entry_tabs(plan, region_id).flatten()?;
+    // Inside `for tab in nav.tabs`, `items[0]` is `[tabName, stack]` (joined frames).
+    // Only render the tab's stack rows when this tab is the active tab (`nav[0]===tab[0]`)
+    // OR any entry's route in this tab is already loaded (`regionLoaded.has(entry[1])`),
+    // so cold `/` fetches only the active tab's module while keeping `<div role="tabpanel" hidden>`
+    // mounted (`LLP 1243.001` D4).
+    Some(
+        "typeof globalThis.__exactLoaded==='undefined'||nav[0]===items[0][0]||items[0][1].some(e=>globalThis.__exactLoaded.has(e[1]))"
+            .to_owned(),
+    )
+}
 
 /// The inline boot, around the runtime's address and the document's routes, each with its
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
@@ -126,22 +151,38 @@ pub(crate) fn admitted(
     shares(plan, documents, written) && super::data_eligible(plan)
 }
 
-/// Whether documents serve more than one authored route. Concrete entries of one route are
-/// documents of that route, and the `notfound` route the compiler wrote when `written`
-/// (LLP 1116.009 D2) is no route of the author's.
+/// Whether documents serve more than one authored route, or at least two concrete
+/// documents of a `pages="@static"` route (`LLP 1243.001` D4). Concrete entries of a
+/// non-`pages=` route remain unsplit, and a compiler-written `notfound` route when
+/// `written` (LLP 1116.009 D2) is not counted as an authored route.
 fn shares(plan: &Plan, documents: &[(String, String)], written: bool) -> bool {
     #[cfg(test)]
     if plan.facts.publication_work.count_data_documents {
         return documents.len() > 1;
     }
     let fallback = plan.route_index().fallback();
-    let mut routes = documents
-        .iter()
-        .filter_map(|(url, _)| plan.route_pattern(url).or(fallback))
-        .filter(|&route| !(written && plan.routes[route].notfound));
-    routes
-        .next()
-        .is_some_and(|first| routes.any(|route| route != first))
+    let mut static_pages_docs = 0usize;
+    let mut first_route = None;
+    for (url, _) in documents {
+        let Some(route) = plan.route_pattern(url).or(fallback) else {
+            continue;
+        };
+        if written && plan.routes[route].notfound {
+            continue;
+        }
+        if crate::static_pages::is_static_pages_route(plan, &plan.routes[route]) {
+            static_pages_docs += 1;
+            if static_pages_docs >= 2 {
+                return true;
+            }
+        }
+        match first_route {
+            None => first_route = Some(route),
+            Some(first) if route != first => return true,
+            Some(_) => {}
+        }
+    }
+    false
 }
 
 /// The module form of an emitted activation: its body, run with the boot that opens it.
@@ -184,6 +225,12 @@ pub(crate) fn split(
         let route = plan.str(plan.routes[index].name);
         let activation =
             std::str::from_utf8(&files[file][range.clone()]).map_err(|e| e.to_string())?;
+        if !activation.starts_with(crate::expr::SCRIPT_START) {
+            return Err(format!(
+                "A data split activation for {file} (route {route}) does not start with script wrapper: {:?}",
+                &activation[..activation.len().min(80)]
+            ));
+        }
         let mut module = route_module(activation, census)?;
         if crate::sdui::publish::plan_uses_sdui(plan) {
             module = crate::sdui::publish::rewrite_dynamic_styles_to_cssom(&module);

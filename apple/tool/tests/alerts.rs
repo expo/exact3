@@ -46,7 +46,6 @@ fn run(development: bool) -> Result<()> {
             "alert-press-before-dismissal",
             "alert-keeps-action-update",
             "disabled-update",
-            "disabled-update-accepted",
             "retired-alert-handler",
         ];
         let seeds = if development {
@@ -61,14 +60,8 @@ fn run(development: bool) -> Result<()> {
         for &seed in seeds {
             let report = device.documents(&product)?.join("alerts.json");
             let _ = fs::remove_file(&report);
-            let disabled = seed.starts_with("disabled-update");
-            let applier_seed = if seed == "disabled-update" {
-                "control"
-            } else if seed == "disabled-update-accepted" {
-                "alert-keeps-action-update"
-            } else {
-                seed
-            };
+            let disabled = seed == "disabled-update";
+            let applier_seed = if disabled { "control" } else { seed };
             let mut args = vec!["--alerts-suite", "--applier-seed", applier_seed];
             if disabled {
                 args.push("--alerts-disabled-update");
@@ -90,10 +83,7 @@ fn run(development: bool) -> Result<()> {
                         .any(|failure| failure == "stage 11 hittable Open alert"),
                     "{seed} escaped: {row}"
                 );
-            } else if matches!(
-                seed,
-                "alert-keeps-action-update" | "disabled-update-accepted"
-            ) {
+            } else if seed == "alert-keeps-action-update" {
                 assert!(
                     failures.iter().any(|failure| failure.as_str()
                         == Some("stage 14 live action update refused by name, got no refusal")),

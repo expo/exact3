@@ -73,8 +73,8 @@ fn row_kind(row: StyleId) -> StyleSyntax {
 /// `var(--card-min-width)` as the name), as a browser substitutes `var()` before
 /// it parses the tracks (CSS Variables 1 §3). Only a token with one value in
 /// every app mode is written in; the kernel's track parser refuses any other.
-pub(crate) fn grid_tokens(a: &Attr) -> Option<Attr> {
-    fn write(e: &mut Expr, changed: &mut bool) {
+pub(crate) fn grid_tokens(cx: &crate::cx::LowerCx, a: &Attr) -> Option<Attr> {
+    fn write(cx: &crate::cx::LowerCx, e: &mut Expr, changed: &mut bool) {
         match e {
             Expr::Str(text, _) => {
                 let mut out = String::with_capacity(text.len());
@@ -89,7 +89,7 @@ pub(crate) fn grid_tokens(a: &Attr) -> Option<Attr> {
                     // A word that follows a digit is the number's unit (`1fr`, `9.5rem`).
                     let unit = before.ends_with(|c: char| c.is_ascii_digit() || c == '.');
                     out.push_str(before);
-                    match crate::theme::measure_written(&word[..end]).filter(|_| !unit) {
+                    match crate::theme::measure_written(cx, &word[..end]).filter(|_| !unit) {
                         Some((exact_forma::Kind::Length, values)) if values.len() == 1 => {
                             out.push_str(&values[0]);
                             *changed = true;
@@ -107,15 +107,15 @@ pub(crate) fn grid_tokens(a: &Attr) -> Option<Attr> {
                 none: no,
                 ..
             } => {
-                write(yes, changed);
-                write(no, changed);
+                write(cx, yes, changed);
+                write(cx, no, changed);
             }
-            Expr::Let { body, .. } => write(body, changed),
+            Expr::Let { body, .. } => write(cx, body, changed),
             _ => {}
         }
     }
     let mut out = a.clone();
     let mut changed = false;
-    write(&mut out.value, &mut changed);
+    write(cx, &mut out.value, &mut changed);
     changed.then_some(out)
 }

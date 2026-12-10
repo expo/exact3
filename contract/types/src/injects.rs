@@ -3,11 +3,116 @@
 use super::{err, infer, Ref, Scope, Ty, TypeError, Types};
 use crate::checks::can_unify;
 use contract_syntax::{Binding, File, Node};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+struct InjectCache<'a> {
+    component_index: HashMap<&'a str, usize>,
+    scopes: HashMap<usize, Scope>,
+    /// For non-`slot` components, the minimum `(depth, site_depth)` that has already
+    /// succeeded under a given `(component_index, providers_signature)`. A subsequent
+    /// visit with the same signature and `depth <= min_depth && site_depth <= min_site_depth`
+    /// is guaranteed to stay within both depth bounds and check identical injects.
+    checked: HashMap<(usize, u64), (u32, usize)>,
+}
+
+/// Incremental provider scope: O(1) lookup by name and O(1) signature hash,
+/// avoiding O(P) linear scans and O(P log P) hashing at every `Node::Use`.
+struct ProvideEnv<'a> {
+    stack: Vec<Provider<'a>>,
+    by_name: HashMap<&'a str, Vec<usize>>,
+    /// Incremental generation counter per distinct provider-frame stack shape.
+    /// Two sibling uses at the same provider frame share the exact same `sig` in O(1).
+    sig: u64,
+    sig_stack: Vec<u64>,
+}
+
+impl<'a> ProvideEnv<'a> {
+    fn from_vec(items: Vec<Provider<'a>>) -> Self {
+        let mut env = Self {
+            stack: Vec::with_capacity(items.len()),
+            by_name: HashMap::with_capacity(items.len()),
+            sig: 0,
+            sig_stack: Vec::new(),
+        };
+        for p in items {
+            env.push(p);
+        }
+        env
+    }
+
+    fn snapshot(&self) -> Vec<Provider<'a>> {
+        self.stack.clone()
+    }
+
+    fn len(&self) -> usize {
+        self.stack.len()
+    }
+
+    fn push(&mut self, p: Provider<'a>) {
+        let idx = self.stack.len();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.sig.hash(&mut h);
+        p.binding.name.hash(&mut h);
+        p.computed_action.hash(&mut h);
+        p.binding.span.hash(&mut h);
+        p.ty_hash.hash(&mut h);
+        self.sig_stack.push(self.sig);
+        self.sig = h.finish();
+        self.by_name
+            .entry(p.binding.name.as_str())
+            .or_default()
+            .push(idx);
+        self.stack.push(p);
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while self.stack.len() > len {
+            let p = self.stack.pop().unwrap();
+            self.sig = self.sig_stack.pop().unwrap_or(0);
+            if let Some(indices) = self.by_name.get_mut(p.binding.name.as_str()) {
+                indices.pop();
+                if indices.is_empty() {
+                    self.by_name.remove(p.binding.name.as_str());
+                }
+            }
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&Provider<'a>> {
+        let idx = *self.by_name.get(name)?.last()?;
+        Some(&self.stack[idx])
+    }
+}
+
+impl<'a> InjectCache<'a> {
+    fn new(file: &'a File) -> Self {
+        let mut component_index = HashMap::with_capacity(file.components.len());
+        for (idx, c) in file.components.iter().enumerate() {
+            component_index.entry(c.name.as_str()).or_insert(idx);
+        }
+        Self {
+            component_index,
+            scopes: HashMap::new(),
+            checked: HashMap::new(),
+        }
+    }
+
+    fn scope(&mut self, target: usize, types: &Types, file: &File) -> Scope {
+        self.scopes
+            .entry(target)
+            .or_insert_with(|| {
+                types.component_scope(&file.components[target], &types.components[target])
+            })
+            .clone()
+    }
+}
 
 #[derive(Clone)]
 struct Provider<'a> {
     binding: &'a Binding,
     ty: Ty,
+    ty_hash: u64,
     computed_action: bool,
 }
 
@@ -18,9 +123,13 @@ impl<'a> Provider<'a> {
         types: &Types,
         file: &File,
     ) -> Result<Self, TypeError> {
+        let ty = infer(&binding.expr, scope, &types.shapes)?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!("{ty:?}").hash(&mut h);
         Ok(Self {
             binding,
-            ty: infer(&binding.expr, scope, &types.shapes)?,
+            ty,
+            ty_hash: h.finish(),
             computed_action: super::uses::computed_action(&binding.expr, scope, types, file),
         })
     }
@@ -46,11 +155,13 @@ pub(super) fn check_injects<'a>(
     types: &Types,
     file: &'a File,
 ) -> Result<(), TypeError> {
-    let mut provided = Vec::new();
+    let mut provided = Vec::with_capacity(provides.len());
     for b in provides {
         provided.push(Provider::new(b, scope, types, file)?);
     }
-    check_inject_nodes(nodes, scope, types, file, &mut provided, None, 0, 0)
+    let mut env = ProvideEnv::from_vec(provided);
+    let mut cache = InjectCache::new(file);
+    check_inject_nodes(nodes, scope, types, file, &mut env, None, 0, 0, &mut cache)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -59,10 +170,11 @@ fn check_inject_nodes<'a>(
     scope: &Scope,
     types: &Types,
     file: &'a File,
-    provides: &mut Vec<Provider<'a>>,
+    provides: &mut ProvideEnv<'a>,
     fill: Option<&Fill<'a>>,
     depth: u32,
     site_depth: usize,
+    cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
     for node in nodes {
         let is_site = !matches!(node, Node::Use { .. } | Node::Children { .. });
@@ -85,6 +197,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::Use {
@@ -94,27 +207,20 @@ fn check_inject_nodes<'a>(
                 ..
             } => {
                 // A use of an unknown component was refused and never expanded.
-                let Some(target) = file
-                    .components
-                    .iter()
-                    .position(|component| &component.name == name)
-                else {
+                let Some(&target) = cache.component_index.get(name.as_str()) else {
                     continue;
                 };
                 let target_c = &file.components[target];
                 let target_t = &types.components[target];
                 for (j, inject) in target_c.injects.iter().enumerate() {
-                    let Some(provider) = provides
-                        .iter()
-                        .rev()
-                        .find(|p| p.binding.name == inject.name)
-                    else {
+                    let Some(provider) = provides.get(&inject.name) else {
                         continue;
                     };
                     let Provider {
                         binding,
                         ty: got,
                         computed_action,
+                        ..
                     } = provider;
                     let want = &target_t.props[target_c.props.len() + j];
                     if matches!(want, Ty::Action(_)) {
@@ -144,11 +250,23 @@ fn check_inject_nodes<'a>(
                         *span,
                     );
                 }
-                let target_scope = types.component_scope(target_c, target_t);
+                // Only memoize components that do not declare a `slot`: a `slot`
+                // component's view renders the caller's particular `fill` in its
+                // captured caller context, so a valid first use must never suppress
+                // a refusal inside a later use's fill (`LLP 1243.000` D2.8).
+                let memo_key = (!target_c.slot).then_some((target, provides.sig));
+                if let Some(key) = memo_key {
+                    if let Some(&(ok_depth, ok_site_depth)) = cache.checked.get(&key) {
+                        if depth <= ok_depth && next_site_depth <= ok_site_depth {
+                            continue;
+                        }
+                    }
+                }
+                let target_scope = cache.scope(target, types, file);
                 let child_fill = target_c.slot.then(|| Fill {
                     nodes: children,
                     scope: scope.clone(),
-                    provides: provides.clone(),
+                    provides: provides.snapshot(),
                     outer: fill.cloned().map(Box::new),
                 });
                 let outer = provides.len();
@@ -164,21 +282,29 @@ fn check_inject_nodes<'a>(
                     child_fill.as_ref(),
                     depth + 1,
                     next_site_depth,
+                    cache,
                 );
                 provides.truncate(outer);
                 checked?;
+                if let Some(key) = memo_key {
+                    let entry = cache.checked.entry(key).or_insert((depth, next_site_depth));
+                    entry.0 = entry.0.max(depth);
+                    entry.1 = entry.1.max(next_site_depth);
+                }
             }
             Node::Children { .. } => {
                 if let Some(fill) = fill {
+                    let mut fill_env = ProvideEnv::from_vec(fill.provides.clone());
                     check_inject_nodes(
                         fill.nodes,
                         &fill.scope,
                         types,
                         file,
-                        &mut fill.provides.clone(),
+                        &mut fill_env,
                         fill.outer.as_deref(),
                         depth,
                         next_site_depth,
+                        cache,
                     )?;
                 }
             }
@@ -194,6 +320,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
                 check_inject_nodes(
                     otherwise,
@@ -204,6 +331,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::Each {
@@ -232,6 +360,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::Match {
@@ -259,6 +388,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
                 let mut none_scope = scope.clone();
                 none_scope.push_region(None);
@@ -271,6 +401,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::MatchArms {
@@ -289,6 +420,7 @@ fn check_inject_nodes<'a>(
                 fill,
                 depth,
                 next_site_depth,
+                cache,
             )?,
             Node::Let {
                 name, value, body, ..
@@ -303,6 +435,7 @@ fn check_inject_nodes<'a>(
                 fill,
                 depth,
                 next_site_depth,
+                cache,
             )?,
             Node::WithStyle { body, .. } | Node::Section { body, .. } => {
                 check_inject_nodes(
@@ -314,6 +447,7 @@ fn check_inject_nodes<'a>(
                     fill,
                     depth,
                     next_site_depth,
+                    cache,
                 )?;
             }
             Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
@@ -331,10 +465,11 @@ fn check_inject_match_arms<'a>(
     scope: &Scope,
     types: &Types,
     file: &'a File,
-    provides: &mut Vec<Provider<'a>>,
+    provides: &mut ProvideEnv<'a>,
     fill: Option<&Fill<'a>>,
     depth: u32,
     next_site_depth: usize,
+    cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
     let kind = crate::match_arms::classify(subject, outcome, scope, &types.shapes)?;
     for arm in arms {
@@ -359,6 +494,7 @@ fn check_inject_match_arms<'a>(
             fill,
             depth,
             next_site_depth,
+            cache,
         )?;
     }
     Ok(())
@@ -373,10 +509,11 @@ fn check_inject_let<'a>(
     scope: &Scope,
     types: &Types,
     file: &'a File,
-    provides: &mut Vec<Provider<'a>>,
+    provides: &mut ProvideEnv<'a>,
     fill: Option<&Fill<'a>>,
     depth: u32,
     next_site_depth: usize,
+    cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
     let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
     let mut inner = scope.clone();
@@ -390,5 +527,6 @@ fn check_inject_let<'a>(
         fill,
         depth,
         next_site_depth,
+        cache,
     )
 }

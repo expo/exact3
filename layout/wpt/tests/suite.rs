@@ -14,6 +14,9 @@ use std::{
 fn ledger_path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ledger.tsv")
 }
+fn browser_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("browser.tsv")
+}
 const BROWSER: &str = include_str!("../browser.tsv");
 const BROWSER_HEADER: &str = "file\tbrowser\tharness-tests\tcalls\n";
 const HEADER: &str =
@@ -45,7 +48,41 @@ fn css_path(path: &Path) -> Option<(&str, &str)> {
 
 /// Checks the browser record against the converter's candidates and returns
 /// the candidates whose reading the browser computes differently.
-fn browser_record<'a>(candidates: &[(&'a str, &crate::Run)], files: &Files) -> BTreeSet<&'a str> {
+fn browser_record<'a>(
+    candidates: &[(&'a str, &crate::Run)],
+    files: &Files,
+    refresh: bool,
+) -> BTreeSet<&'a str> {
+    if refresh {
+        let browser = browser().expect("EXACT_WPT_BROWSER");
+        let pages: Vec<_> = candidates
+            .iter()
+            .map(|(path, run)| (*path, run.html.as_deref().expect("admitted reading")))
+            .collect();
+        let record = replay(&browser, files, &pages);
+        let mut refused = BTreeSet::new();
+        for line in record
+            .strip_prefix(BROWSER_HEADER)
+            .expect("browser replay header")
+            .lines()
+        {
+            let cols: Vec<_> = line.split('\t').collect();
+            let status = cols.get(1).copied().unwrap_or("");
+            assert!(
+                matches!(status, "pass" | "reading-differs" | "fails"),
+                "browser replay unexpected status on {}: {line}",
+                cols.first().copied().unwrap_or("?")
+            );
+            if status != "pass" {
+                if let Some((path, _)) = candidates.iter().find(|(p, _)| *p == cols[0]) {
+                    refused.insert(*path);
+                }
+            }
+        }
+        std::fs::write(browser_path(), &record).expect("write layout/wpt/browser.tsv");
+        println!("browser-passed\t{}", candidates.len() - refused.len());
+        return refused;
+    }
     let rows: Vec<Vec<&str>> = BROWSER
         .strip_prefix(BROWSER_HEADER)
         .expect("browser record header")
@@ -61,13 +98,13 @@ fn browser_record<'a>(candidates: &[(&'a str, &crate::Run)], files: &Files) -> B
         let status = match row {
             Some(row)
                 if row.first() == Some(path)
-                    && matches!(row.get(1), Some(&("pass" | "reading-differs"))) =>
+                    && matches!(row.get(1), Some(&("pass" | "reading-differs" | "fails"))) =>
             {
                 row[1]
             }
             _ => "?",
         };
-        if status == "reading-differs" {
+        if status != "pass" {
             refused.insert(*path);
         }
         writeln!(
@@ -169,7 +206,7 @@ fn held_out_geometry_ledger() {
         .filter(|(_, _, run)| run.outcome.state() <= 1)
         .map(|(path, _, run)| (*path, run))
         .collect();
-    let refused = browser_record(&candidates, &files);
+    let refused = browser_record(&candidates, &files, refresh);
     for (path, directory, mut run) in runs {
         if refused.contains(path) {
             run.outcome = Outcome::Unsupported("browser reading differs".into());

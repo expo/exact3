@@ -1,7 +1,7 @@
 //! Cold scalar regions and route templates share the existing emitted session.
 use crate::{active, census::Census, plan::Plan, projection, resource};
-use exact_plan::{Code, Opcode, RegionKind, Stdlib, Value};
 use exact_core_engine::DevStyleSnapshot;
+use exact_plan::{Code, Opcode, RegionKind, Stdlib, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "region_cold.rs"]
 mod cold;
@@ -72,6 +72,7 @@ impl Draft {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Edit {
     range: std::ops::Range<usize>,
     source: String,
@@ -672,6 +673,18 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
                 codes.push(region.subject);
             }
             codes.push(region.key);
+        }
+    }
+    for (use_idx, u) in plan.component_uses.iter().enumerate() {
+        if included(plan, u.parent, u.arm) {
+            codes.extend(u.args.iter().map(|a| plan.arg(a).expr));
+            if let Some(uf) = plan.use_frame(exact_plan::ComponentUsesId(use_idx as u32)) {
+                for act_id in uf.action_args.iter() {
+                    let ua = plan.component_use_action(act_id);
+                    codes.push(plan.action(ua.target).body);
+                    codes.extend(ua.curried.iter().map(|a| plan.arg(a).expr));
+                }
+            }
         }
     }
     codes

@@ -163,13 +163,17 @@ pub(super) fn apply(timers: &mut [TimerSlot], updates: Vec<TimerUpdate>) {
     }
 }
 
-pub(super) fn due(timers: &[TimerSlot]) -> Option<(f64, usize)> {
+pub(super) fn due(timers: &[TimerSlot], plan: &Plan) -> Option<(f64, usize)> {
     timers
         .iter()
         .enumerate()
         .filter(|(_, t)| t.armed && t.next_ms.is_finite())
         .map(|(i, t)| (t.next_ms, i))
-        .min_by(|(a, ia), (b, ib)| a.total_cmp(b).then(ia.cmp(ib)))
+        .min_by(|(a, ia), (b, ib)| {
+            a.total_cmp(b)
+                .then((plan.timers[*ia].wait == 4).cmp(&(plan.timers[*ib].wait == 4)))
+                .then(ia.cmp(ib))
+        })
 }
 
 /// The first beat of a timer's phase (`beat + k * interval`) strictly after `t` and `beat`.
@@ -338,6 +342,9 @@ mod tests {
             "rescheduled={rescheduled}, expected={}",
             nominal + 2.0 * FRAME_MS
         );
-        assert_eq!(due(&state.timers[..1]), Some((rescheduled, 0)));
+        assert_eq!(
+            due(&state.timers[..1], &session.plan),
+            Some((rescheduled, 0))
+        );
     }
 }

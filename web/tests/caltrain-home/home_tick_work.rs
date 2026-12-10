@@ -1,39 +1,44 @@
 //! Count visits to the clock predicate in the compiled board derives.
 
 use super::{boot, fixture_plan, oracle};
-use exact_plan::{Opcode, Plan, Value};
-use exact_runner::vm::{self, Demand, Env, Outcome, Read, Strings, Trap};
+use exact_core_eval::{lower, run, Scope, Step, Trap};
+use exact_plan::{Plan, SlotsId, Value};
 use std::{cell::Cell, fs, rc::Rc, time::Instant};
 
 struct Visits<'a> {
     input: &'a Value,
     day: u32,
-    clock: usize,
+    clock: SlotsId,
     reads: Cell<usize>,
 }
 
-impl Demand for Visits<'_> {
-    fn derive(&self, index: u32, _: &Env<'_>, _: usize) -> Result<Outcome, Trap> {
-        assert_eq!(index, self.day);
-        Ok(Outcome {
-            value: self.input.clone(),
-            ..Outcome::default()
-        })
-    }
-
-    fn read(&self, (op, index): Read, _: &Env<'_>) {
-        if op == Opcode::LoadSlot && index as usize == self.clock {
+impl Scope for Visits<'_> {
+    fn slot(&mut self, id: SlotsId, _: usize) -> Result<Value, Trap> {
+        if id == self.clock {
             self.reads.set(self.reads.get() + 1);
+            return Ok(Value::Number(0.0));
         }
+        Ok(Value::Unit)
+    }
+    fn derive(&mut self, id: u32, _: usize) -> Result<Value, Trap> {
+        assert_eq!(id, self.day);
+        Ok(self.input.clone())
+    }
+    fn executable(&self, _: u32) -> Option<Rc<[Step]>> {
+        None
+    }
+    fn cut(&self, _: Option<u32>) -> Option<u16> {
+        None
     }
 }
 
 fn visits(plan: &Plan, board: &str, day: &str, departure: &Value, size: usize) -> (usize, u128) {
-    let clock = plan
-        .slots
-        .iter()
-        .position(|s| plan.str(s.name) == "nowMs")
-        .unwrap();
+    let clock = SlotsId(
+        plan.slots
+            .iter()
+            .position(|s| plan.str(s.name) == "nowMs")
+            .unwrap() as u32,
+    );
     let day = plan
         .derives
         .iter()
@@ -45,43 +50,19 @@ fn visits(plan: &Plan, board: &str, day: &str, departure: &Value, size: usize) -
         .find(|d| plan.str(d.name) == board)
         .unwrap()
         .body;
+    let steps: Vec<Step> = lower(plan.code(body)).unwrap();
     let input = Value::list(vec![departure.clone(); size]);
-    let count = Visits {
+    let mut scope = Visits {
         input: &input,
         day,
         clock,
         reads: Cell::new(0),
     };
-    let mut slots = vec![Value::Unit; plan.slots.len()];
-    slots[clock] = Value::Number(0.0);
-    let env = Env {
-        demand: Some(&count),
-        plan,
-        strings: &Strings::new(plan),
-        router: None,
-        lists: None,
-        format: None,
-        geometry: None,
-        slots: &slots,
-        derives: &[],
-        resources: (&[][..]).into(),
-        params: &[],
-        frames: &[],
-        now_ms: 0.0,
-        pending_resources: (&[][..]).into(),
-        current_resources: (&[][..]).into(),
-        failed_resources: (&[][..]).into(),
-        failed_why: (&[][..]).into(),
-        pending_mutations: &[],
-        failed_mutations: &[],
-        store_dependent_derives: &[],
-        store_dependent_resources: (&[][..]).into(),
-    };
     let start = Instant::now();
-    let result = vm::eval(plan.code(body), &env, &[]).unwrap();
+    let result = run(&steps, plan, &mut scope).unwrap();
     let nanos = start.elapsed().as_nanos();
-    assert_eq!(result.value, input);
-    (count.reads.get(), nanos)
+    assert_eq!(result, input);
+    (scope.reads.get(), nanos)
 }
 
 #[test]

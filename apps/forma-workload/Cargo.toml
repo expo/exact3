@@ -12,7 +12,7 @@ exact-core-plan = { path = "../../engine/core-plan" }
 exact-data-seam = { path = "../../data/seam" }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-carrier = { path = "../../engine/carrier" }
-exact-kernel = { path = "../../kernel" }
+exact-schema = { path = "../../kernel/schema" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
 serde_json = "1"

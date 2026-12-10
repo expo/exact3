@@ -1392,6 +1392,50 @@ impl PlanBuilder {
         ComponentUsesId(self.plan.component_uses.len() as u32 - 1)
     }
 
+    /// Closed-interface frame descriptor for a compiled component def (`LLP 1243.002` D1).
+    pub fn component_def_frame(
+        &mut self,
+        def: ComponentDefsId,
+        slots: SlotsRange,
+        action_props: ActionsRange,
+    ) -> ComponentDefFramesId {
+        self.plan.component_def_frames.push(ComponentDefFramesRow {
+            def,
+            slots,
+            action_props,
+        });
+        ComponentDefFramesId(self.plan.component_def_frames.len() as u32 - 1)
+    }
+
+    /// Per-use-site action-prop bindings and optional slot arm (`LLP 1243.002` D1).
+    pub fn component_use_frame(
+        &mut self,
+        use_id: ComponentUsesId,
+        actions: &[(ActionsId, &[Code])],
+        slot_arm: Option<ArmsId>,
+    ) -> ComponentUseFramesId {
+        let start = self.plan.component_use_actions.len() as u32;
+        for &(target, curried) in actions {
+            let curried = self.args(curried);
+            self.plan
+                .component_use_actions
+                .push(ComponentUseActionsRow { target, curried });
+        }
+        let len = self.plan.component_use_actions.len() as u32 - start;
+        self.plan.component_use_frames.push(ComponentUseFramesRow {
+            use_id,
+            action_args: ComponentUseActionsRange { start, len },
+            slot_arm,
+        });
+        ComponentUseFramesId(self.plan.component_use_frames.len() as u32 - 1)
+    }
+
+    /// One slot yield site inside a compiled component body (`LLP 1243.002` D1).
+    pub fn component_slot(&mut self, row: ComponentSlotsRow) -> ComponentSlotsId {
+        self.plan.component_slots.push(row);
+        ComponentSlotsId(self.plan.component_slots.len() as u32 - 1)
+    }
+
     /// The plan, validated.
     pub fn finish(mut self) -> Result<Plan, PlanError> {
         for (at, text) in std::mem::take(&mut self.values) {

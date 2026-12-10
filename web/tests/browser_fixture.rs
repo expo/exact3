@@ -16,8 +16,10 @@ mod saves;
 mod saves_product;
 mod support;
 
-use exact_kernel::{Kernel, Offer, TextMeasureRequest, TextMeasurer, TextMetrics};
-use exact_runner::{Runner, Viewport};
+use exact_kernel::{Offer, TextMeasureRequest, TextMeasurer, TextMetrics};
+use exact_plan_analysis::viewport::Viewport;
+#[path = "support/core_engine.rs"]
+mod core_engine;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -62,28 +64,50 @@ fn oracle(path: &str) -> Vec<u8> {
         .collect();
     let [width, height, advance, line]: [f32; 4] = values.try_into().unwrap();
     let plan = contract::compile_path(&support::hello().join("app.contract")).unwrap();
-    let kernel = Kernel::new(Box::new(ChromeText {
+    let snap = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
+    let mut kernel = exact_kernel::Kernel::new(Box::new(ChromeText {
         width: advance,
         height: line,
     }));
-    let mut runner = Runner::boot(
-        plan,
-        (),
-        kernel,
-        Viewport {
-            width: width.into(),
-            height: height.into(),
-            ..Default::default()
-        },
-        "/",
-    )
-    .unwrap();
-    let root = runner.kernel().roots()[0];
-    runner
-        .kernel_mut()
-        .compute_layout(root, Offer::definite(width, height))
+    let snap_kernel = snap.kernel();
+    let snap_root = snap_kernel.roots()[0];
+    fn clone_ops(
+        src: &exact_kernel::Kernel,
+        id: exact_kernel::ViewId,
+        ops: &mut Vec<exact_kernel::Op>,
+    ) {
+        let node = src.node(id).unwrap();
+        ops.push(exact_kernel::Op::CreateView {
+            id,
+            node_type: node.node_type,
+        });
+        for (prop, val) in node.props.iter() {
+            ops.push(exact_kernel::Op::SetProp {
+                id,
+                prop,
+                value: val.clone(),
+            });
+        }
+        ops.push(exact_kernel::Op::SetStyle {
+            id,
+            patch: Box::new(node.style.clone()),
+        });
+        let children = node.children().to_vec();
+        for &child in &children {
+            clone_ops(src, child, ops);
+        }
+        if !children.is_empty() {
+            ops.push(exact_kernel::Op::SetChildren { id, children });
+        }
+    }
+    let mut ops = Vec::new();
+    clone_ops(snap_kernel, snap_root, &mut ops);
+    ops.push(exact_kernel::Op::AttachRoot { id: snap_root });
+    kernel.apply(snap_root, 1, &ops).unwrap();
+    kernel
+        .compute_layout(snap_root, Offer::definite(width, height))
         .unwrap();
-    let frame = runner.kernel().node(root).unwrap().frame;
+    let frame = kernel.node(snap_root).unwrap().frame;
     serde_json::to_vec(
         &serde_json::json!({"x":frame.x,"y":frame.y,"width":frame.width,"height":frame.height}),
     )
@@ -96,10 +120,9 @@ fn layout_defaults_site(site: &std::path::Path) {
         .join("layout-defaults");
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
     let frames = [("/", true), ("/rebuilt", false)].map(|(route, change)| {
-        let mut runner = Runner::boot(
+        let mut runner = core_engine::TestRunner::boot(
             plan.clone(),
             (),
-            Kernel::with_monospace(),
             Viewport {
                 width: 800.into(),
                 height: 600.into(),
@@ -108,7 +131,7 @@ fn layout_defaults_site(site: &std::path::Path) {
             route,
         )
         .unwrap();
-        let node = |runner: &Runner<()>, name| {
+        let node = |runner: &core_engine::TestRunner<()>, name| {
             let key = runner.kernel().find_first_by_test_id(name).unwrap();
             runner.kernel().node_by_key(key).unwrap().id
         };
@@ -118,7 +141,7 @@ fn layout_defaults_site(site: &std::path::Path) {
             runner
                 .dispatch(
                     node(&runner, "change"),
-                    exact_runner::Event::Input("After".into()),
+                    core_engine::TestEvent::Input("After".into()),
                 )
                 .unwrap();
         }
@@ -245,20 +268,16 @@ fn std_site() {
     let output = support::options(&nested, &site.join("nested"));
     assert_eq!(exact_static_web::build(&output).exit_code, 0);
     let plan = contract::compile_path(&nested.join("app.contract")).unwrap();
-    let mut engine = Runner::boot(
-        plan,
-        (),
-        Kernel::with_monospace(),
-        Default::default(),
-        "/counter",
-    )
-    .unwrap();
+    let mut engine =
+        core_engine::TestRunner::boot(plan, (), Default::default(), "/counter").unwrap();
     let button = engine
         .kernel()
         .find_first_by_test_id("counter-increment")
         .unwrap();
     let button = engine.kernel().node_by_key(button).unwrap().id;
-    engine.dispatch(button, exact_runner::Event::Press).unwrap();
+    engine
+        .dispatch(button, core_engine::TestEvent::Press)
+        .unwrap();
     let count = engine
         .kernel()
         .find_first_by_test_id("counter-value")

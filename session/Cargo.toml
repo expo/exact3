@@ -37,7 +37,7 @@ exact-partition-writer = { path = "../engine/partition-writer" }
 exact-origin-start = { path = "../engine/origin-start" }
 exact-store-api = { path = "../store/api" }
 exact-store-file-host = { path = "../store/file-host" }
-getrandom = "0.3"
+getrandom = "0.4"
 rustix = { version = "1", features = ["fs"] }
 serde_json = "1"
 tempfile = "3"
@@ -45,9 +45,8 @@ tempfile = "3"
 [dev-dependencies]
 caltrain-data = { path = "../apps/caltrain/data" }
 exact-data-seam = { path = "../data/seam" }
-exact-kernel = { path = "../kernel" }
 exact-engine-slice = { path = "../engine/slice" }
-exact-session-host-interim = { path = "host/interim" }
+exact-session-host-engine = { path = "host/engine" }
 exact-session-web = { path = "web" }
 exact-store-sqlite = { path = "../store/sqlite" }
 

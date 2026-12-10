@@ -168,15 +168,6 @@ fn drive_scoping_and_app_group_sharing_isolate_secrets_cleanly() {
     );
     // Fresh drive sees none of drive A's module secrets (E13).
     assert_eq!(drive_b.read_secret("oauth").unwrap(), None);
-    #[cfg(feature = "broker")]
-    {
-        assert_eq!(
-            Backend::read(&drive_a, "oauth").unwrap().as_deref(),
-            Some("tok-a")
-        );
-        Backend::write(&drive_a, "oauth", Some("tok-a2")).unwrap();
-        assert_eq!(Backend::read(&drive_b, "oauth").unwrap(), None);
-    }
 
     // App Group sharing lets main app and extension read the same group-scoped secret.
     let ext = scoped(None, Some("group.com.example.shared"));

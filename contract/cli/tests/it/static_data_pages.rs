@@ -1,9 +1,9 @@
 //! W1 seeded-failure and end-to-end tests for LLP 1234 (build-time typed static `data`)
 //! and LLP 1235 (pure compile-time `pages=<expr>`).
 
+use crate::exact_runner::Runner;
 use exact_kernel::Kernel;
 use exact_plan::Opcode;
-use exact_runner::Runner;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -286,7 +286,7 @@ component App {
             "root slot `{}` must never be promoted to late",
             plan.str(slot.name)
         );
-        let ops: Vec<_> = exact_runner::vm::instructions(plan.code(slot.init))
+        let ops: Vec<_> = crate::exact_runner::vm::instructions(plan.code(slot.init))
             .map(Result::unwrap)
             .collect();
         assert!(

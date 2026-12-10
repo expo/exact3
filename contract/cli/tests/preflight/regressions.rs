@@ -357,7 +357,7 @@ fn a_host_command_does_not_reach_a_same_named_module_operation() {
         .actions
         .iter()
         .find_map(|action| {
-            exact_runner::vm::instructions(plan.code(action.body))
+            exact_plan::bytecode::instructions(plan.code(action.body))
                 .flatten()
                 .find_map(|instruction| {
                     if instruction.op != exact_plan::Opcode::Command {

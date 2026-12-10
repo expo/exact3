@@ -15,6 +15,14 @@ pub(crate) enum Seed {
     RememberStored,
     LoseOversizedInvalidation,
     StoreOnlyDelivered,
+    NoCoalesce,
+    CoalesceForced,
+    CacheNon2xx,
+    IgnoreAge,
+    IgnoreMustRevalidate,
+    NoVaryStar,
+    UnboundedStore,
+    Stale304Age,
 }
 
 #[derive(Default)]
@@ -28,6 +36,18 @@ pub(super) struct Stub {
 }
 impl Stub {
     pub(super) fn ask(&mut self, method: &str, forced: bool) {
+        self.ask_url(method, "https://notes.example/a", forced);
+    }
+    pub(super) fn ask_url(&mut self, method: &str, url: &str, forced: bool) {
+        self.ask_with_headers(method, url, vec![], forced);
+    }
+    pub(super) fn ask_with_headers(
+        &mut self,
+        method: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        forced: bool,
+    ) {
         self.next += 1;
         self.work.push(Work {
             capability: CapabilityInfo {
@@ -39,11 +59,14 @@ impl Stub {
             },
             target: "notes".into(),
             method: method.into(),
-            url: "https://notes.example/a".into(),
-            headers: vec![],
+            url: url.into(),
+            headers,
             body: vec![],
             forced,
         });
+    }
+    pub(super) fn cancel_ticket(&mut self, ticket: Ticket) {
+        self.cancelled.push(ticket);
     }
 }
 impl Engine for Stub {
@@ -166,7 +189,7 @@ fn notes_slice() {
                     font: 17.,
                 },
                 platform: Box::new(Mono),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             },
         )
         .unwrap()
@@ -430,7 +453,7 @@ fn parked_answers_reorder_forced_is_distinct_and_drop_fails_all() {
     e.ask("GET", false);
     l.pump(&mut e, &mut f, 0);
     let parked = f.take_started().pop().unwrap().capability;
-    e.ask("GET", false);
+    e.ask_url("GET", "https://notes.example/b", false);
     l.pump(&mut e, &mut f, 0);
     let other = f.take_started().pop().unwrap().capability;
     drop(l);
@@ -983,7 +1006,7 @@ fn typed_failures(seed: bool) {
                     font: 17.,
                 },
                 platform: Box::new(Fixed),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             },
         )
         .unwrap();
@@ -1032,27 +1055,21 @@ impl exact_engine_api::StyledPlatform for Fixed {
 struct Mono;
 impl exact_engine_api::StyledPlatform for Mono {
     fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
-        use exact_kernel::{
-            AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun, TextStyle,
-        };
-        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
         let size = r.runs[0].style.font_size;
-        let runs = [TextRun::new(
-            &text,
-            TextStyle {
-                font_size: size,
-                ..TextStyle::from_style(&Default::default())
-            },
-        )];
-        let m = exact_kernel::MonospaceMeasurer::default().measure(&TextMeasureRequest {
-            runs: &runs,
-            paragraph: exact_kernel::text::Paragraph::from_style(&Default::default()),
-            width: r.width,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        });
-        exact_engine_api::Metrics::new(m.width, m.height, m.first_baseline.unwrap_or(0.))
+        let advance = size * 0.6;
+        let max_w = chars as f32 * advance;
+        let (width, lines) = match r.width {
+            exact_schema::AxisOffer::Definite(w) if w > 0. && max_w > w => {
+                let per_line = (w / advance).floor().max(1.0);
+                let lines = (chars as f32 / per_line).ceil().max(1.0);
+                (w.min(max_w), lines)
+            }
+            exact_schema::AxisOffer::MinContent => (advance.min(max_w), chars.max(1) as f32),
+            _ => (max_w, 1.0),
+        };
+        let line_h = size * 1.2;
+        exact_engine_api::Metrics::new(width, line_h * lines, size * 0.8)
     }
 }
 #[test]
@@ -1099,7 +1116,7 @@ fn seeded_interrupted_notes_edit_preserves_the_repository() {
                     font: 17.,
                 },
                 platform: Box::new(Mono),
-                column: exact_kernel::style::metrics::column(),
+                column: exact_kernel_style::style::metrics::column(),
             },
         )
         .unwrap();

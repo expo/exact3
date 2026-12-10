@@ -195,6 +195,7 @@ pub(super) fn launch_identity(root: &Component, fns: &[FnDecl], out: &mut Vec<Lo
 /// its place, one moved from before another changes the source's
 /// parameters too.
 fn message(r: &ResourceDecl, identity: &[Expr], k: usize) -> String {
+    let name = authored(&r.name);
     let said = written(&identity[k]);
     let rest: Vec<String> = identity
         .iter()
@@ -206,8 +207,7 @@ fn message(r: &ResourceDecl, identity: &[Expr], k: usize) -> String {
         .chain(r.args[identity.len()..].iter().map(written))
         .collect();
     let declaration = format!(
-        "resource {} = {}({}) with {}",
-        r.name,
+        "resource {name} = {}({}) with {}",
         r.source,
         rest.join(", "),
         context.join(", ")
@@ -222,8 +222,13 @@ fn message(r: &ResourceDecl, identity: &[Expr], k: usize) -> String {
     };
     format!(
         "`{name}`'s kept answer is never shown at launch because `{said}` changes every launch: a store-reading resource's first frame shows the answer kept at the last launch only when its identifying arguments match (LLP 1027 D4). Pass it after `with` (`{declaration}`), which still reaches the source but is not counted; {order}",
-        name = r.name,
     )
+}
+
+/// A lifted or hoisted identifier without its inliner suffix (`#hash`, `@Component`).
+fn authored(name: &str) -> &str {
+    let name = contract_syntax::inline::calls::shown(name);
+    name.split('@').next().unwrap_or(name)
 }
 
 /// An argument as written, for the declaration the warning suggests:
@@ -231,12 +236,13 @@ fn message(r: &ResourceDecl, identity: &[Expr], k: usize) -> String {
 fn written(e: &Expr) -> String {
     match e {
         Expr::Member(inner, field, _) => format!("{}.{field}", written(inner)),
-        Expr::Ident(n, _) => n.clone(),
+        Expr::Ident(n, _) => authored(n).into(),
         Expr::Number(n, _) => n.to_string(),
         Expr::Str(s, _) => format!("{s:?}"),
         Expr::Bool(b, _) => b.to_string(),
         Expr::Call(name, args, _) => format!(
-            "{name}({})",
+            "{}({})",
+            authored(name),
             args.iter().map(written).collect::<Vec<_>>().join(", ")
         ),
         Expr::Typed(inner, _, _) => written(inner),

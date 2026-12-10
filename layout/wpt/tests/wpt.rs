@@ -9,10 +9,14 @@ mod findings;
 mod floor;
 mod input;
 mod model;
+mod model_names;
+mod mutations;
 #[path = "../../parity/tests/suite/style.rs"]
 mod parity;
 mod reading;
+mod replaced;
 mod replay;
+mod runner;
 mod suite;
 mod values;
 
@@ -78,10 +82,17 @@ fn evaluate(
         let html = Html::parse_document(source);
         document::encoding(source, &html)?;
         let doc = Document::parse(&html, path, files)?;
-        let case = model::convert(&doc, font)?;
+        if !doc.actions.is_empty() {
+            let (outcome, reading, a, html_r) =
+                runner::evaluate_scripted(&doc, path, files, font, select)?;
+            area = Some(a);
+            html_reading = Some(html_r);
+            return Ok::<_, String>((outcome, reading));
+        }
+        let case = model::convert(&doc, path, files, font)?;
         let checks = Checks::new(&doc, &case)?;
         area = Some(case.area);
-        html_reading = Some(reading::html(&doc, &case.reading));
+        html_reading = Some(reading::html(&doc, &case.reading, &case.before_reading));
         let nodes = case.nodes.clone();
         let hidden = case.hidden.clone();
         let rtl = case.rtl;
@@ -268,7 +279,7 @@ mod seeds {
             );
         }
         for line in ['\n', '\r', '\u{2028}', '\u{2029}'] {
-            let script = format!("<script>// comment{line}document.body.style.width='0';\ncheckLayout('#t')</script>");
+            let script = format!("<script>// comment{line}document.body.unknownMethod('0');\ncheckLayout('#t')</script>");
             refuse(
                 r#"<meta charset="utf-8"><div id="t" data-expected-height="0"></div>"#,
                 &script,
@@ -295,9 +306,7 @@ mod seeds {
 
     #[test]
     fn seeded_tree_and_font_admission() {
-        for tag in [
-            "datalist", "dir", "frameset", "noframes", "nobr", "img", "li",
-        ] {
+        for tag in ["datalist", "dir", "frameset", "noframes", "nobr", "li"] {
             let doc = format!(r#"<{tag} id="t" data-expected-display="inline"></{tag}>"#);
             refuse(&doc, CHECK, &format!("element {tag}"));
         }
@@ -391,7 +400,7 @@ A<br>AB<br>B
 </div>"#;
         admit(source, ready);
         refuse(
-            &source.replace("<br>", "<br clear=left>"),
+            &source.replace("<br>", "<br data-x=1>"),
             ready,
             "br attributes",
         );
@@ -467,7 +476,7 @@ A<br>AB<br>B
 
     #[test]
     fn seeded_unmatched_rules_do_not_supply_declarations() {
-        let source = r#"<style>.unused{writing-mode:vertical-rl;justify-items:right}</style>
+        let source = r#"<style>.unused{writing-mode:sideways-rl;justify-items:right}</style>
             <div id="t" data-expected-height="0"></div>"#;
         admit(source, CHECK);
         refuse(&source.replace(".unused", "#t"), CHECK, "writing mode");
@@ -566,8 +575,8 @@ A<br>AB<br>B
             .replace("});</script>", "};</script>");
         admit(&assigned, "");
         for effect in [
-            "document.body.offsetHeight;",
-            "document.body.style.width='1px';",
+            "document.body.unknownSideEffect();",
+            "for (let i = 0; i < 1; i++) {}",
         ] {
             refuse(
                 &page.replace("checkLayout", &format!("{effect}checkLayout")),

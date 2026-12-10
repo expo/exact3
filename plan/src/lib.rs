@@ -32,6 +32,7 @@
 extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
+mod components;
 
 pub mod asm;
 #[cfg(not(exact_core_no_std))]
@@ -790,70 +791,27 @@ impl Plan {
         self.validate_acyclic_types()
     }
 
-    /// Whether `region` is a synthetic arm carrier for a component def.
-    pub fn is_component_region(&self, region: RegionsId) -> bool {
-        self.component_defs
-            .iter()
-            .any(|d| self.arm(d.arm).region == region)
-    }
-
-    /// If `derive` is a value-prop placeholder of a compiled component def, return `(def, index)`.
-    pub fn component_prop(&self, derive: u32) -> Option<(ComponentDefsId, u32)> {
-        self.component_defs.iter().enumerate().find_map(|(i, d)| {
-            let k = derive.checked_sub(d.props.start)?;
-            (k < d.props.len).then_some((ComponentDefsId(i as u32), k))
-        })
-    }
-
-    fn validate_components(&self) -> Result<(), PlanError> {
-        let bad = |table, row, field| PlanError::BadReference {
-            table,
-            row: row as u32,
-            field,
-        };
-        for (i, d) in self.component_defs.iter().enumerate() {
-            if d.props
-                .iter()
-                .any(|p| !self.derive(p).unsettled || self.derive(p).owner != Some(d.arm))
-            {
-                return Err(bad("component_defs", i, "props"));
-            }
-        }
-        // A body holds no use, and a definition's region sits at the root: following a
-        // use to its definition never leads to another use, so no cycle and depth one.
-        // The site depth check before this bounds each walk up.
-        let body = |region: RegionsId| self.is_component_region(region);
-        for (i, d) in self.component_defs.iter().enumerate() {
-            let region = self.region(self.arm(d.arm).region);
-            if region.parent.is_some() || region.arm.is_some() {
-                return Err(bad("component_defs", i, "arm"));
-            }
-        }
-        for (i, u) in self.component_uses.iter().enumerate() {
-            if u.args.len != self.component_def(u.def).props.len {
-                return Err(bad("component_uses", i, "args"));
-            }
-            let (mut node, mut arm) = (u.parent, u.arm);
-            loop {
-                if let Some(n) = node {
-                    (node, arm) = (self.node(n).parent, self.node(n).arm);
-                } else if let Some(a) = arm {
-                    let region = self.arm(a).region;
-                    if body(region) {
-                        return Err(bad("component_uses", i, "arm"));
-                    }
-                    (node, arm) = (self.region(region).parent, self.region(region).arm);
-                } else {
-                    break;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Every node and region sits at most [`MAX_SITE_DEPTH`] levels below
     /// the root, following node parents and arm regions (no recursion here).
+    /// A site with a parent is in its parent's arm, so a walk out through
+    /// arms (`frame_cut`) follows these same edges and ends too.
     fn validate_site_depth(&self) -> Result<(), PlanError> {
+        let sites = self.nodes.iter().map(|n| ("nodes", n.parent, n.arm));
+        let sites = sites.zip(0..).chain(
+            self.regions
+                .iter()
+                .map(|r| ("regions", r.parent, r.arm))
+                .zip(0..),
+        );
+        for ((table, parent, arm), row) in sites {
+            if parent.is_some_and(|p| self.node(p).arm != arm) {
+                return Err(PlanError::BadReference {
+                    table,
+                    row,
+                    field: "arm",
+                });
+            }
+        }
         // Sites: nodes first, then regions. 0 = unknown, u32::MAX = on the path.
         let first_region = self.nodes.len();
         let mut depth = vec![0u32; first_region + self.regions.len()];

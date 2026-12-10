@@ -4,7 +4,7 @@ import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import {createServer} from 'node:http';
 import {join, resolve} from 'node:path';
 import {checkHexRegion} from './route-loading/hex-region.mjs';
-import {serveBuildTree, serveStatic} from '../../host/web/serve.mjs';
+import {serveStatic} from '../serve/serve.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {codeRequestsFail, routeCodeRequests} from './bar-driver.mjs';
 import {assertControlPublication, doorGuard, literalDoorGuard, publicationBytes} from './route-loading/publication-bytes.mjs';
@@ -152,11 +152,11 @@ test('the static file handler serves hashed templates as immutable', async () =>
   }
 });
 
-test('the renderer command serves a pressed template as immutable JavaScript', async () => {
+test('the static server command serves a pressed template as immutable JavaScript', async () => {
   const site = publish(fixture, 'renderer-command');
   const template = site.regions.templates.item;
   writeFileSync(join(site.out, 'regions', 'preview.js'), 'preview');
-  const child = Bun.spawn([process.execPath, 'host/web-js/render.mjs', site.out, '--serve', '--port', '0'],
+  const child = Bun.spawn([process.execPath, 'web/serve/serve.mjs', site.out, '--port', '0', '--loopback'],
     {cwd: root, stdout: 'pipe', stderr: 'pipe'});
   const lines = child.stdout.getReader();
   const errors = new Response(child.stderr).text();
@@ -165,7 +165,7 @@ test('the renderer command serves a pressed template as immutable JavaScript', a
     let origin;
     while (!origin) {
       const {done, value} = await lines.read();
-      if (done) assert.fail('the renderer exited before listening: ' + await errors);
+      if (done) assert.fail('the static server exited before listening: ' + await errors);
       output += new TextDecoder().decode(value);
       origin = output.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
     }
@@ -186,8 +186,7 @@ test('the renderer command serves a pressed template as immutable JavaScript', a
     await page.mouse.up();
     await page.getByTestId('item').waitFor({timeout: 4000});
     const preview = await page.request.get(new URL('/regions/preview.js', origin).href);
-    assert.equal(preview.status(), 200);
-    assert.equal(preview.headers()['cache-control'], 'no-cache');
+    assert.equal(preview.status(), 404);
     await checkRegionRepair(site, origin.slice(0, -1));
   } finally {
     if (browser) await browser.close();
@@ -196,18 +195,6 @@ test('the renderer command serves a pressed template as immutable JavaScript', a
     lines.releaseLock();
   }
 }, 15000);
-
-test('the uncompressed build server validates a region name before caching it', async () => {
-  const site = publish(fixture, 'development-host');
-  const server = createServer((request, response) =>
-    serveBuildTree(site.out, request, response).catch(error => response.destroy(error)));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  try {
-    await checkRegionRepair(site, 'http://127.0.0.1:' + server.address().port);
-  } finally {
-    await new Promise(resolve => server.close(resolve));
-  }
-});
 
 const policies = {
   immutable: 'public, max-age=31536000, immutable',

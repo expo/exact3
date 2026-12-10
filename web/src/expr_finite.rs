@@ -1,0 +1,281 @@
+//! Lazy derive unfolding for `expr::finite()` (`LLP 1243.001` D2).
+//!
+//! When `derive_cache` is enabled, branch-condition derives inside `expr::finite()`
+//! emit `dN(...)` calls without recursively unfolding the derive's entire DAG,
+//! while value-position derives unfold on demand to prove finite literal alternatives.
+
+use super::{capture_thunk, lower_checked, Checked, Condition, Entry, Scope};
+use crate::plan::Plan;
+use exact_plan::bytecode::instructions;
+use exact_plan::{ArmsId, Code, Opcode, TypeKind, Value};
+use std::collections::{BTreeMap, HashMap};
+
+/// Precomputed per-plan derive facts used by `expr::finite()` lazy unfolding.
+#[derive(Default)]
+pub(crate) struct DeriveFacts {
+    pub(crate) const_derives: Vec<bool>,
+    pub(crate) derive_traps: Vec<bool>,
+}
+
+impl DeriveFacts {
+    pub(crate) fn compute(plan: &Plan) -> Self {
+        let n = plan.derives.len();
+        let mut const_derives = vec![false; n];
+        let mut visiting = vec![0u8; n]; // 0 = unvisited, 1 = visiting, 2 = done
+        for i in 0..n {
+            is_const_derive(plan, i, &mut const_derives, &mut visiting);
+        }
+        let mut derive_traps = vec![false; n];
+        for i in 0..n {
+            let d = &plan.derives[i];
+            let mut traps = crate::derive::read_may_refuse(plan, i as u32);
+            if !traps && !capture_thunk(plan, d) && crate::resource::guarded(plan, None) {
+                let t = plan.type_(d.ty);
+                let ty = t
+                    .elem
+                    .filter(|_| t.kind == TypeKind::Option)
+                    .unwrap_or(d.ty);
+                traps |= plan.type_(ty).kind == TypeKind::Number;
+            }
+            derive_traps[i] = traps;
+        }
+        Self {
+            const_derives,
+            derive_traps,
+        }
+    }
+}
+
+fn is_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [u8]) -> bool {
+    if state[id] == 2 {
+        return memo[id];
+    }
+    if state[id] == 1 {
+        return false;
+    }
+    state[id] = 1;
+    let d = &plan.derives[id];
+    if d.owner.is_some() {
+        memo[id] = false;
+        state[id] = 2;
+        return false;
+    }
+    let mut is_const = true;
+    for op in instructions(plan.code(d.body)) {
+        let Ok(inst) = op else {
+            is_const = false;
+            break;
+        };
+        match inst.op {
+            Opcode::LoadSlot
+            | Opcode::LoadResource
+            | Opcode::PendingResource
+            | Opcode::FailedResource
+            | Opcode::FailureResource
+            | Opcode::CurrentResource
+            | Opcode::PendingMutation
+            | Opcode::FailedMutation
+            | Opcode::FailureMutation
+            | Opcode::LoadItem
+            | Opcode::LoadIndex
+            | Opcode::LoadBound
+            | Opcode::LoadParam
+            | Opcode::Command
+            | Opcode::NativeProps => {
+                is_const = false;
+                break;
+            }
+            Opcode::Call if inst.args[0] as u32 == exact_plan::Stdlib::PerformanceNow as u32 => {
+                is_const = false;
+                break;
+            }
+            Opcode::LoadDerive => {
+                let child = inst.args[0] as usize;
+                if child >= memo.len() || !is_const_derive(plan, child, memo, state) {
+                    is_const = false;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    memo[id] = is_const;
+    state[id] = 2;
+    is_const
+}
+
+/// Unfold a lazy derive entry on demand when it is consumed in a value position
+/// (`Concat` under `dimension_strings`, `Field`, `Unwrap`, or a leaf of `finite::visit`).
+pub(super) fn unfold_lazy_entry(
+    plan: &Plan,
+    entry: &Entry,
+    scope: &Scope,
+    traps: &mut bool,
+) -> Checked<Option<Entry>> {
+    let Some((id, owner)) = entry.lazy_derive else {
+        return Ok(None);
+    };
+    let d = &plan.derives[id as usize];
+    let owner_scope = scope.owner(plan, owner)?;
+    let mut unfolded = lower_checked(plan, d.body, &owner_scope, None, traps, None)?;
+    unfolded.js = entry.js.clone();
+    if scope.dimension_strings && unfolded.condition_key.is_none() {
+        unfolded.condition_key = Some(entry.js.clone());
+    }
+    unfolded.option = entry.option;
+    Ok(Some(unfolded))
+}
+
+/// Evaluate `expr::finite()` with on-demand lazy derive unfolding for value leaves
+/// while keeping branch conditions as short `dN(...)` calls.
+pub(super) fn finite_lower(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+    map: &mut impl FnMut(&Value) -> Checked<String>,
+) -> Checked<(String, bool)> {
+    if scope.dimension_strings {
+        if let Some(value) = crate::bindings::fixed_value(plan, code) {
+            return Ok((map(&value)?, false));
+        }
+    }
+    struct VisitCx<'a, 'p> {
+        plan: &'a Plan<'p>,
+        scope: &'a Scope,
+        traps: &'a mut bool,
+        unfolded_cache: HashMap<(u32, u32), Entry>,
+    }
+
+    fn visit<'a>(
+        value: &Entry,
+        dimension: bool,
+        path: &mut BTreeMap<String, bool>,
+        cx: &mut VisitCx<'_, '_>,
+        map: &mut impl FnMut(&Value) -> Checked<String>,
+    ) -> Checked<String> {
+        if let Some((condition, yes, no)) = value.choice.as_deref() {
+            let cond_key = condition.key().to_owned();
+            if let Some(taken) = condition.taken {
+                let chosen = visit(if taken { yes } else { no }, dimension, path, cx, map)?;
+                return Ok(format!("({},{chosen})", condition.js));
+            }
+            if dimension {
+                if let Some(&test) = path.get(&cond_key) {
+                    return visit(if test { yes } else { no }, dimension, path, cx, map);
+                }
+                path.insert(cond_key.clone(), true);
+            }
+            let yes = visit(yes, dimension, path, cx, map)?;
+            if dimension {
+                path.insert(cond_key.clone(), false);
+            }
+            let no = visit(no, dimension, path, cx, map)?;
+            if dimension {
+                path.remove(&cond_key);
+            }
+            Ok(format!("({}?{yes}:{no})", condition.js))
+        } else if let Some(value) = &value.value {
+            map(value)
+        } else if let Some((id, owner)) = value.lazy_derive {
+            let owner_scope = cx.scope.owner(cx.plan, owner)?;
+            let cache_key = (id, owner_scope.shift());
+            let unfolded = if let Some(cached) = cx.unfolded_cache.get(&cache_key) {
+                cached.clone()
+            } else {
+                let d = &cx.plan.derives[id as usize];
+                let mut u = lower_checked(cx.plan, d.body, &owner_scope, None, cx.traps, None)?;
+                u.option = value.option;
+                cx.unfolded_cache.insert(cache_key, u.clone());
+                u
+            };
+            visit(&unfolded, dimension, path, cx, map)
+        } else {
+            Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
+        }
+    }
+
+    let mut scope = scope.clone();
+    scope.alternatives = true;
+    #[cfg(test)]
+    let use_lazy = !plan.facts.inline_finite_conditions_seed.get();
+    #[cfg(not(test))]
+    let use_lazy = true;
+    scope.lazy_conditions = use_lazy;
+    let mut traps = false;
+    let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
+    let mut cx = VisitCx {
+        plan,
+        scope: &scope,
+        traps: &mut traps,
+        unfolded_cache: HashMap::new(),
+    };
+    if scope.dimension_strings {
+        let mut checked = BTreeMap::<String, String>::new();
+        let js = visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
+            let Some(text) = value.as_str() else {
+                return map(value);
+            };
+            if let Some(css) = checked.get(text) {
+                return Ok(css.clone());
+            }
+            let css = map(value)?;
+            checked.insert(text.into(), css.clone());
+            Ok(css)
+        })?;
+        Ok((js, traps))
+    } else {
+        let js = visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?;
+        Ok((js, traps))
+    }
+}
+
+/// Helper for `LoadDerive` under `scope.lazy_conditions`: returns a lazy `Entry` that calls
+/// `dN(...)` without recursing into `d.body` when the derive is not required to be eagerly
+/// unfolded as a compile-time constant.
+pub(super) fn lazy_derive_entry(
+    plan: &Plan,
+    id: u32,
+    scope: &Scope,
+    traps: &mut bool,
+    option: bool,
+) -> Checked<Option<Entry>> {
+    if !scope.lazy_conditions
+        || !plan.facts.derive_cache.get()
+        || scope.component_def.is_some()
+        || capture_thunk(plan, &plan.derives[id as usize])
+    {
+        return Ok(None);
+    }
+    let facts = plan
+        .facts
+        .derive_facts
+        .get_or_init(|| DeriveFacts::compute(plan));
+    if (scope.dimension_strings || scope.finite_items)
+        && facts
+            .const_derives
+            .get(id as usize)
+            .copied()
+            .unwrap_or(false)
+    {
+        return Ok(None);
+    }
+    let d = &plan.derives[id as usize];
+    let js = crate::derive::call(plan, id, scope)?;
+    if facts
+        .derive_traps
+        .get(id as usize)
+        .copied()
+        .unwrap_or(false)
+    {
+        *traps = true;
+    }
+    Ok(Some(Entry {
+        condition_key: scope.dimension_strings.then(|| js.clone()),
+        option,
+        lazy_derive: Some((id, d.owner)),
+        ..super::entry(js, false)
+    }))
+}
+
+#[allow(dead_code)]
+pub(super) fn _keep_arms_import(_: Option<ArmsId>, _: &Condition) {}

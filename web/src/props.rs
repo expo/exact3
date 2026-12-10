@@ -229,11 +229,14 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::MenuPlacement => Inert("desktop menu placement retains the ordinary button on the web"),
         P::RetainFocus => Attribute("data-exact-retain-focus", Printer::Presence, Target::HtmlButton),
         P::HeightDragFor => Inert("the validated target site supplies the drag attachment"),
+        P::TransformDragFor => Attribute("data-transformdragfor", Printer::String, Target::Any),
+        P::ReorderFor => Attribute("data-reorderfor", Printer::String, Target::Any),
+        P::ReorderGroup => Attribute("data-reordergroup", Printer::String, Target::Any),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable |
         P::ScrollLocked | P::NativeViewModuleName | P::NativeViewProps | P::ScrollTop |
         P::ScrollFollowEnd | P::KeyboardDismissMode |
         P::SwipeIndicator | P::ScrollLeft | P::NavigationPresentation | P::EmojiPicker | P::NavigationSource |
-        P::NavigationDetent | P::TransformDragFor | P::ReorderFor |
+        P::NavigationDetent |
         P::ListItemKey | P::EstimatedItemWidth | P::InitialItemCount |
         P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Poster |
         P::Autoplay | P::Controls | P::Loop | P::Muted | P::Preload |
@@ -252,7 +255,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::TargetX | P::TargetY | P::PreserveAlpha | P::SurfaceScale | P::DiffuseConstant |
         P::SpecularConstant | P::SpecularExponent | P::Azimuth | P::Elevation | P::LightX |
         P::LightY | P::LightZ | P::PointsAtX | P::PointsAtY | P::PointsAtZ |
-        P::LimitingConeAngle | P::GlassGroup | P::SymbolEffectValue | P::SharedElement | P::ReorderGroup |
+        P::LimitingConeAngle | P::GlassGroup | P::SymbolEffectValue | P::SharedElement |
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::IntersectMargin | P::ListRows |
@@ -309,7 +312,9 @@ const DATA_MARKERS: &[&str] = &[
     "control-blank",
     "control-press",
     "exact-app",
+    "exact-gesture",
     "exact-inst",
+    "exact-world",
     "gesture-slot",
     "head",
     "k",
@@ -548,7 +553,11 @@ pub(crate) fn attribute(
         .map_err(|_| "dataset needs a record of text values")?;
         let mut out = String::new();
         for (word, value) in data {
-            let name = data_name(&word)?;
+            let name = if word == "exact-gesture" {
+                "data-exact-gesture".into()
+            } else {
+                data_name(&word)?
+            };
             if value.contains('\0') {
                 return Err(format!("{name} needs text without NUL"));
             }

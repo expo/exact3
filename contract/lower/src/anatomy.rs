@@ -555,7 +555,7 @@ impl Lowerer<'_> {
             // reads.
             if library {
                 let controls = library::control(c);
-                for e in library::literal(c, file)
+                for e in library::literal(&self.cx, c, file)
                     .into_iter()
                     .chain(controls.refused)
                 {
@@ -572,11 +572,12 @@ impl Lowerer<'_> {
                     crate::scale::ranged(v)
                         .map(|cols| cols.into_iter().map(|(_, n)| crate::scale::px(n)).collect())
                 };
+                let cx = &self.cx;
                 let fold = |name: &str| -> Option<Vec<String>> {
                     // The design's own token first (a base name it sets
                     // among them); a base name it leaves unset, or an
                     // expression over one, in every column.
-                    let Some((_, values)) = crate::theme::measure_written(name) else {
+                    let Some((_, values)) = crate::theme::measure_written(cx, name) else {
                         return columns(name);
                     };
                     Some(

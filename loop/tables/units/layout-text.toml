@@ -72,7 +72,7 @@ paths = [
     "kernel/tests/it/layout_equality.rs",
     "kernel/tests/it/layout_equality",
     "kernel/tests/it/support/reader.rs",
-    "textflow/tests/corpus/breaks.txt",
+    "text/engine/tests/breaks.txt",
 ]
 
 reason = "A bounded suite links the layout and text libraries and exercises solver and host refusals, counted line paint, process-state checks and the parity comparator."

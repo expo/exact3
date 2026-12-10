@@ -4,8 +4,8 @@
 //! their `pointer-events` and `visibility` (CSS inheritance follows the
 //! tree, not the top layer).
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, Offer};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 

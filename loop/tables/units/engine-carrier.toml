@@ -6,6 +6,6 @@ gate = true
 
 package = "exact-engine-carrier"
 
-paths = ["engine/carrier", "engine/api", "apps/caltrain/data", "runner"]
+paths = ["engine/carrier", "engine/api", "apps/caltrain/data"]
 
 reason = "The carrier's pipe, with this test binary as a carrier process: calls answered in order, a failure and a panic named by their source, an answer after output the app did not end, a carrier's death heard once, and the seed that writes an answer after that output. The cold build of Caltrain's carrier runs hourly."

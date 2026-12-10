@@ -1,0 +1,32 @@
+[package]
+name = "exact-apple-stamp"
+description = "Portable checkout-free iOS development-host classifier, plist writer, and unsigned bundle stamper (LLP 1242 D3/D4)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+contract = { path = "../../contract/cli" }
+exact-core-link = { path = "../../engine/core-link" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-schema = { path = "../../kernel/schema" }
+exact-module-schema = { path = "../../modules/schema" }
+exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene" }
+exact-scene-images = { path = "../../scene/images" }
+exact-session-host = { path = "../../session/host" }
+exact-toolchain-api = { path = "../../toolchain/api" }
+exact-vector = { path = "../../vector" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
+
+[build-dependencies]
+serde_json = "1"
+sha2 = "0.10"

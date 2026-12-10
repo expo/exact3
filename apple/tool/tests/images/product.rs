@@ -147,7 +147,7 @@ fn presented_image_scanlines(path: &std::path::Path) -> Result<usize> {
     let mut decoder = png::Decoder::new(BufReader::new(file));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
-    let mut pixels = vec![0; reader.output_buffer_size()];
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader
         .next_frame(&mut pixels)
         .map_err(|error| error.to_string())?;

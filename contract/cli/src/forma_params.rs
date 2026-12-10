@@ -19,19 +19,35 @@ pub fn edit_design_token(
     value: &str,
     publish: impl FnOnce(crate::Plan, crate::SourceMap) -> Result<(), String>,
 ) -> Result<exact_forma::FileEdit, String> {
-    let path = crate::design_path(app)
+    let mut cx = crate::cx::CompileCx::empty();
+    edit_design_token_in(&mut cx, app, name, value, publish)
+}
+
+pub(crate) fn edit_design_token_in(
+    cx: &mut crate::cx::CompileCx<'_>,
+    app: &Path,
+    name: &str,
+    value: &str,
+    publish: impl FnOnce(crate::Plan, crate::SourceMap) -> Result<(), String>,
+) -> Result<exact_forma::FileEdit, String> {
+    let path = crate::sources::design_path_in(cx, app)
         .ok_or("The app has no design. Add app.forma or select a design in app.json.")?;
-    let params = params_of(app);
+    let params = params_of_in(cx, app);
     if params.failed {
         return Err("the app did not load; repair it before editing its design".into());
     }
     let vocab = contract_lower::forma_vocab();
     let folds = params.folds(&path.to_string_lossy());
-    let checked = |text: &str| {
-        crate::with_design_text(&path, text.into(), || crate::compile_path_mapped(app))
-            .map_err(|error| error.to_string())
+    let key = crate::cx::design_key(&path);
+    let check_with = |cx: &mut crate::cx::CompileCx<'_>, text: &str| {
+        let prev = cx
+            .design_overlay
+            .replace((key.clone(), std::sync::Arc::<str>::from(text)));
+        let res = crate::compile_path_mapped_in(cx, app).map_err(|error| error.to_string());
+        cx.design_overlay = prev;
+        res
     };
-    if let Some(before) = crate::sources::design_text(&path) {
+    if let Some(before) = cx.design_text(&path) {
         let op = exact_forma::Op::SetToken {
             name: name.into(),
             value: value.into(),
@@ -41,16 +57,16 @@ pub fn edit_design_token(
         };
         let edited = exact_forma::apply_all_with(&before, &[op], &vocab, &folds)
             .map_err(|errors| format!("{errors:?}"))?;
-        let (plan, map) = checked(&edited.text)?;
+        let (plan, map) = check_with(cx, &edited.text)?;
         publish(plan, map)?;
-        crate::sources::advance_design_text(&path, edited.text.clone());
+        cx.advance_design_text(&path, edited.text.clone());
         return Ok(exact_forma::FileEdit {
             edited,
             diff: String::new(),
         });
     }
     exact_forma::set_token_file_with(&path, name, value, &vocab, &folds, |before, edit| {
-        let (plan, map) = checked(&edit.edited.text)?;
+        let (plan, map) = check_with(cx, &edit.edited.text)?;
         exact_forma::write_file(&path, before, &edit.edited.text)?;
         if let Err(error) = publish(plan, map) {
             exact_forma::write_file(&path, &edit.edited.text, before)
@@ -130,9 +146,15 @@ impl AppParams {
 /// The app's params, loaded from `app_contract`; none when it has no
 /// Contract, or it does not load (the build says why).
 pub fn params_of(app_contract: &Path) -> AppParams {
+    let mut cx = crate::cx::CompileCx::empty();
+    params_of_in(&mut cx, app_contract)
+}
+
+pub(crate) fn params_of_in(cx: &mut crate::cx::CompileCx<'_>, app_contract: &Path) -> AppParams {
     // None when it has no Contract; one there that can't be read is a load that failed (its
     // packages unknown: the server writes no package-looking file, LLP 1121 D11).
-    let src = match crate::sources::contract_text(app_contract)
+    let src = match cx
+        .contract_text(app_contract)
         .map_or_else(|| std::fs::read_to_string(app_contract), Ok)
     {
         Ok(src) => src,
@@ -152,7 +174,7 @@ pub fn params_of(app_contract: &Path) -> AppParams {
     };
     let dir = app_contract.parent().unwrap_or(Path::new("."));
     let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    match crate::sources::load(app_contract, &src, &root) {
+    match crate::sources::load_in(cx, app_contract, &src, &root) {
         Ok((file, sources)) => AppParams {
             tokens: params::tokens(&file),
             identities: params::identities(&file),
@@ -176,7 +198,7 @@ pub fn params_of(app_contract: &Path) -> AppParams {
                 .collect(),
             packages: file.package_designs.clone(),
             inline: file.theme.is_some(),
-            package_roots: crate::sources::packages::packages(&sources)
+            package_roots: crate::sources::packages::packages(cx.policy.as_mut(), &sources)
                 .0
                 .into_iter()
                 .filter_map(|p| p.root.canonicalize().ok())

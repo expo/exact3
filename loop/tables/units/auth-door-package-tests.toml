@@ -9,7 +9,6 @@ package = "exact-auth-door"
 
 paths = [
   "contract/tests/fixtures/account",
-  "runner/Cargo.toml",
   "engine/origin/Cargo.toml",
   "engine/origin-start/Cargo.toml",
   "session/Cargo.toml",
@@ -33,7 +32,6 @@ paths = [
   "contract/lower/Cargo.toml",
   "contract/syntax/Cargo.toml",
   "contract/types/Cargo.toml",
-  "data/Cargo.toml",
   "delivery/Cargo.toml",
   "diag/Cargo.toml",
   "engine/api/Cargo.toml",

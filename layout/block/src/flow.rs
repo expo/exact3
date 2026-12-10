@@ -67,26 +67,9 @@ pub(crate) struct Alignment {
 pub(crate) static ALIGNMENT: Alignment = Alignment {
     block: block_justify,
     positioned: |child, parent, width| {
-        // The browser applies a positioned box's own `align-self` in the
-        // block axis, which no block frame implements.
-        if !matches!(
-            child.grid_item.align_self,
-            GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch)
-        ) {
-            return Err(LayoutRefusal::UnlinkedSolver("positioned block alignment"));
-        }
         let Some(align) = positioned_justify(child, parent) else {
             return Ok(None);
         };
-        let own = !matches!(
-            child.grid_item.justify_self,
-            GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch)
-        );
-        if own && child.inset[1] != LengthValue::Auto && child.inset[3] != LengthValue::Auto {
-            return Err(LayoutRefusal::UnlinkedSolver(
-                "positioned alignment between insets",
-            ));
-        }
         Ok(Some(StaticPositionRect {
             size: LayoutSize { width, height: Z },
             align: [align, StaticAlignment::Near],
@@ -127,14 +110,16 @@ fn block_justify(child: &BoxStyle, parent: &BoxStyle) -> Option<(Justify, bool)>
 fn resolve_justify(child: &BoxStyle, parent: &BoxStyle) -> Option<(Justify, bool)> {
     use GridAlignment as G;
     let alignment = resolved_alignment(child, parent);
-    let same = child.writing.direction == parent.writing.direction;
-    let rtl = parent.writing.direction == Direction::Rtl;
+    let physical = usize::from(parent.writing.mode.is_vertical());
+    let parent_rev = parent.writing.reversed_physical_axes()[physical];
+    let child_rev = child.writing.reversed_physical_axes()[physical];
+    let same = parent_rev == child_rev;
     let flip = |edge: bool| if edge { Justify::Start } else { Justify::End };
     Some(match alignment {
         G::Standard(a) | G::Safe(a) => (
             match a {
                 AlignSelf::Start | AlignSelf::FlexStart | AlignSelf::Baseline => Justify::Start,
-                AlignSelf::End | AlignSelf::FlexEnd => Justify::End,
+                AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => Justify::End,
                 AlignSelf::Center => Justify::Center,
                 _ => return None,
             },
@@ -142,8 +127,8 @@ fn resolve_justify(child: &BoxStyle, parent: &BoxStyle) -> Option<(Justify, bool
         ),
         G::SelfStart { safe } => (flip(same), safe),
         G::SelfEnd { safe } => (flip(!same), safe),
-        G::Left { safe } => (flip(!rtl), safe),
-        G::Right { safe } => (flip(rtl), safe),
+        G::Left { safe } => (flip(!parent_rev), safe),
+        G::Right { safe } => (flip(parent_rev), safe),
     })
 }
 /// The physical inline alignment of an absolutely positioned box in its
@@ -214,27 +199,30 @@ impl Child {
     ) -> Result<Self, UnitDiagnostic> {
         let s = ctx.tree.style(node);
         let mut space = f.child_space(ctx, node);
+        let parent_style = ctx.tree.style(ctx.node);
+        let parent_writing = parent_style.writing;
         let m = sides(s.margin, space.percent_basis[0], ctx.tree.calc_table())?;
+        let lm = logical::LogicalMargins::from_physical(parent_writing, m);
         let float = s.float != FloatSide::None;
         let strut = if float {
             MarginStrut::default()
         } else {
-            margin(f.pending, m.top)
+            margin(f.pending, lm.block_start)
         };
         let adjoins = f.adjoins && !float;
         let base = f.cursor();
         let y = if adjoins { base } else { base + sum(strut) };
-        let justify = f
-            .justify
-            .and_then(|rules| (rules.block)(s, ctx.tree.style(ctx.node)));
-        // Replaced elements and measured controls have an independent flow box.
+        let justify = f.justify.and_then(|rules| (rules.block)(s, parent_style));
+        let orthogonal = logical::is_orthogonal(parent_writing, s.writing);
+        // Replaced elements, orthogonal flows, and measured controls have an independent flow box.
         let bfc = separate(s)
+            || orthogonal
             || ctx.tree.has_measured_leaf(node)
             || !f.applies(BlockRule::AlignedBlockMargins)
                 && aligned(s, ctx.tree.text_style(node), justify);
         space.new_formatting_context = bfc;
         let need_metrics = float || justify.is_some() || !f.rects().is_empty();
-        let (required, preferred, inline_limits, probe_height) = if need_metrics {
+        let (required, preferred, inline_limits, probe_height) = if need_metrics && !orthogonal {
             let mut measure = space.clone();
             measure.available[0] = Available::MaxContent;
             let metrics = Metrics::new(s, &measure, ctx.tree.calc_table())?;
@@ -289,16 +277,19 @@ impl Child {
     /// inline-start edge, the right one when its direction is rtl.
     fn inline_offset(&self, f: &MeasuredBlockFrame, ctx: &StepContext<'_>, width: U) -> U {
         let s = ctx.tree.style(self.node);
-        let rtl = ctx.tree.style(ctx.node).writing.direction == Direction::Rtl
+        let parent_writing = ctx.tree.style(ctx.node).writing;
+        let rtl = parent_writing.direction == Direction::Rtl
             && f.applies(BlockRule::RightToLeftPlacement);
         if f.metrics.inner(0).is_none() {
             return self.x;
         }
+        let [[lo_idx, hi_idx], _] = logical::axis_side_indices(parent_writing);
+        let lm = logical::LogicalMargins::from_physical(parent_writing, self.m);
         let auto = |i: usize| s.margin[i] == LengthValue::Auto;
         let (start, end, start_auto, end_auto) = if rtl {
-            (self.m.right, self.m.left, auto(1), auto(3))
+            (lm.inline_high, lm.inline_low, auto(hi_idx), auto(lo_idx))
         } else {
-            (self.m.left, self.m.right, auto(3), auto(1))
+            (lm.inline_low, lm.inline_high, auto(lo_idx), auto(hi_idx))
         };
         let spare = self.r - self.l - width - start - end;
         let start = match (start_auto, end_auto, self.justify) {
@@ -350,14 +341,17 @@ impl Child {
             )
         });
         let style = ctx.tree.style(self.node);
+        let parent_writing = ctx.tree.style(ctx.node).writing;
+        let lm = logical::LogicalMargins::from_physical(parent_writing, self.m);
+        let [child_inline, child_block] = logical::logical_size(parent_writing, frag_size);
         let has_rects = !f.rects().is_empty();
-        if self.bfc && frag_size.height > self.probe_height && has_rects {
+        if self.bfc && child_block > self.probe_height && has_rects {
             let origin = f.origin();
-            let y = origin.y + self.y - if self.float { self.m.top } else { Z };
+            let y = origin.y + self.y - if self.float { lm.block_start } else { Z };
             let outer_height = if self.float {
-                frag_size.height + self.m.top + self.m.bottom
+                child_block + lm.block_start + lm.block_end
             } else {
-                frag_size.height
+                child_block
             };
             let bottom = y + outer_height.max(U::from_raw(1));
             #[cfg(debug_assertions)]
@@ -380,7 +374,7 @@ impl Child {
             if let Some(r) = br {
                 new_r = new_r.min(r - origin.x);
             }
-            self.probe_height = frag_size.height;
+            self.probe_height = child_block;
             if new_l != self.l || new_r != self.r {
                 self.reset_band(f);
                 return FrameStep::Continue;
@@ -388,16 +382,16 @@ impl Child {
             if bl.is_some() || br.is_some() {
                 self.next = bands
                     .next_bottom(y)
-                    .map(|end| end - origin.y + if self.float { self.m.top } else { Z });
+                    .map(|end| end - origin.y + if self.float { lm.block_start } else { Z });
             }
         }
         // CSS 2 §9.5: an independent formatting context's used border box
         // fits beside the floats or moves below them; a leaf may answer
         // wider than its minimum, so the band is checked again.
-        let band = (self.r - self.l - self.m.left - self.m.right).max(Z);
-        if self.bfc && !self.float && frag_size.width > band && has_rects {
+        let band = (self.r - self.l - lm.inline_low - lm.inline_high).max(Z);
+        if self.bfc && !self.float && child_inline > band && has_rects {
             if let Some(next) = self.next {
-                self.required = self.required.max(frag_size.width);
+                self.required = self.required.max(child_inline);
                 self.y = next;
                 self.reset_band(f);
                 return FrameStep::Continue;
@@ -452,52 +446,53 @@ impl Child {
         let x = if self.float {
             self.x
         } else {
-            self.inline_offset(f, ctx, frag_size.width)
+            self.inline_offset(f, ctx, child_inline)
         };
         let p = point(x, offset);
         let mut visual = p;
         if style.position == Position::Relative {
-            let basis = self.space.percent_basis;
+            let basis = f.child_percent_basis();
             let calc = ctx.tree.calc_table();
-            let shift =
-                match relative_offset(style.inset, basis, ctx.tree.style(ctx.node).writing, calc) {
-                    Ok(shift) => shift,
-                    Err(error) => return error.into(),
-                };
-            visual = translate(p, shift);
+            let shift = match relative_offset(style.inset, basis, parent_writing, calc) {
+                Ok(shift) => shift,
+                Err(error) => return error.into(),
+            };
+            visual = translate(p, logical::physical_shift_to_logical(parent_writing, shift));
         }
         f.place(ctx, id, visual);
         let parent_padding = f.metrics.padding;
-        if let Some(scroll) = f.scroll_content_mut() {
-            let margin = if frag_self_collapsing && !self.float {
-                LayoutSides {
-                    top: Z,
-                    bottom: Z,
-                    ..self.m
-                }
-            } else {
-                self.m
-            };
-            scroll.include_flow(
-                p,
-                frag_size,
-                margin,
-                parent_padding,
-                ctx.tree.style(ctx.node).writing.reversed_physical_axes(),
-            );
+        if !parent_writing.mode.is_vertical() {
+            if let Some(scroll) = f.scroll_content_mut() {
+                let margin = if frag_self_collapsing && !self.float {
+                    LayoutSides {
+                        top: Z,
+                        bottom: Z,
+                        ..self.m
+                    }
+                } else {
+                    self.m
+                };
+                scroll.include_flow(
+                    p,
+                    frag_size,
+                    margin,
+                    parent_padding,
+                    parent_writing.reversed_physical_axes(),
+                );
+            }
         }
         f.width = f
             .width
-            .max(self.x + frag_size.width + self.m.right - f.metrics.start.x);
+            .max(self.x + child_inline + lm.inline_high - f.metrics.start.x);
         if self.float {
             let rect = LayoutRect {
-                x: origin.x + p.x - self.m.left,
-                y: origin.y + p.y - self.m.top,
-                width: (frag_size.width + self.m.left + self.m.right).max(Z),
-                height: (frag_size.height + self.m.top + self.m.bottom).max(Z),
+                x: origin.x + p.x - lm.inline_low,
+                y: origin.y + p.y - lm.block_start,
+                width: (child_inline + lm.inline_low + lm.inline_high).max(Z),
+                height: (child_block + lm.block_start + lm.block_end).max(Z),
             };
             let ex = f.extras();
-            let side = if left(style.float, style.writing.direction) {
+            let side = if left(style.float, parent_writing.direction) {
                 FloatSide::Left
             } else {
                 FloatSide::Right
@@ -520,13 +515,15 @@ impl Child {
             }
             f.measured &= frag_proof != HeightProof::Unproved;
             let last = super::alignment_baseline(style.display, frag_baselines);
-            f.baseline(frag_baselines.first, last, visual.y);
+            if !logical::is_orthogonal(parent_writing, style.writing) {
+                f.baseline(frag_baselines.first, last, visual.y);
+            }
             // A self-collapsing box that clears a float, moved or not, ends
             // the collapse at its border edge (the pinned browser's margins
             // seeds 10142 and 10374).
             let cleared = self.clearance.is_some() || self.clears;
             if frag_self_collapsing && !cleared {
-                f.pending = margin(join(self.strut, frag_end_margin_strut), self.m.bottom);
+                f.pending = margin(join(self.strut, frag_end_margin_strut), lm.block_end);
                 if self.adjoins {
                     f.leading = f.pending;
                     f.resolved_leading = sum(f.leading);
@@ -547,13 +544,13 @@ impl Child {
                 f.cursor = f
                     .cursor
                     .add_unit(offset - self.base)
-                    .add_unit(frag_size.height)
+                    .add_unit(child_block)
                     .sub_unit(if f.cleared_end_margin {
                         sum(frag_end_margin_strut)
                     } else {
                         Z
                     });
-                f.pending = margin(frag_end_margin_strut, self.m.bottom);
+                f.pending = margin(frag_end_margin_strut, lm.block_end);
             }
             if !self.bfc && frag_exclusions_out != self.space.exclusions {
                 if let Some(e) = frag_exclusions_out {
@@ -574,17 +571,33 @@ impl Child {
     }
     pub fn step(&mut self, f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>) -> FrameStep {
         let s = ctx.tree.style(self.node);
+        let parent_writing = ctx.tree.style(ctx.node).writing;
+        let orthogonal = logical::is_orthogonal(parent_writing, s.writing);
+        let lm = logical::LogicalMargins::from_physical(parent_writing, self.m);
         let origin = f.origin();
         match self.stage {
             Stage::Clear => {
                 if !self.float && self.justify.is_none() && f.rects().is_empty() {
                     self.l = f.metrics.start.x;
                     self.r = self.l + f.metrics.inner(0).unwrap_or(U::MAX);
-                    let available = (self.r - self.l - self.m.left - self.m.right).max(Z);
-                    if matches!(self.space.available[0], Available::Definite(_)) {
+                    let available = (self.r - self.l - lm.inline_low - lm.inline_high).max(Z);
+                    if !orthogonal && matches!(self.space.available[0], Available::Definite(_)) {
                         self.space.available[0] = Available::Definite(available);
+                    } else if orthogonal
+                        && matches!(
+                            resolved_alignment(s, ctx.tree.style(ctx.node)),
+                            GridAlignment::Standard(AlignSelf::Stretch)
+                        )
+                        && s.size[1] == LengthValue::Auto
+                    {
+                        let [[lo_idx, hi_idx], _] = logical::axis_side_indices(parent_writing);
+                        if s.margin[lo_idx] != LengthValue::Auto
+                            && s.margin[hi_idx] != LengthValue::Auto
+                        {
+                            self.space.fixed[1] = Some((available, Definite(true)));
+                        }
                     }
-                    self.x = self.l + self.m.left;
+                    self.x = self.l + lm.inline_low;
                     if !self.bfc {
                         self.space.exclusions = f.exclusion_id(ctx);
                         self.space.clearance_floor = f.space.clearance_floor;
@@ -595,8 +608,8 @@ impl Child {
                 }
                 if s.clear != ClearSide::None {
                     if let Some(ex) = f.extras.as_deref() {
-                        let clear_left = clears(s.clear, true, s.writing.direction);
-                        let clear_right = clears(s.clear, false, s.writing.direction);
+                        let clear_left = clears(s.clear, true, parent_writing.direction);
+                        let clear_right = clears(s.clear, false, parent_writing.direction);
                         for (want, max_bottom) in [
                             (clear_left, ex.clear_bottom[0]),
                             (clear_right, ex.clear_bottom[1]),
@@ -623,20 +636,30 @@ impl Child {
                     self.y = (self.base + if f.adjoins { Z } else { sum(f.pending) })
                         .max(self.clearance.unwrap_or(U::MIN))
                         .max(float_top.unwrap_or(U::MIN))
-                        + self.m.top;
+                        + lm.block_start;
                 }
                 // A normal in-flow box takes the free band's width. Its
                 // own used border box decides whether it has to move down.
                 // A float and an aligned box fit their content.
-                if (self.float || self.justify.is_some()) && self.preferred.is_none() {
+                if (self.float || self.justify.is_some()) && self.preferred.is_none() && !orthogonal
+                {
                     self.stage = Stage::Intrinsic;
                     return f.ask_intrinsic(ctx, self.node);
                 }
                 self.reset_band(f);
             }
             Stage::Intrinsic => {
-                let FrameAnswer::Intrinsic(v) = ctx.child.unwrap().unwrap() else {
-                    unreachable!()
+                let v = match ctx.child.unwrap().unwrap() {
+                    FrameAnswer::Intrinsic(v) => v,
+                    FrameAnswer::Layout(id) => {
+                        let inline_sz = ctx.arena.with(id, |frag| {
+                            logical::logical_size(parent_writing, frag.size)[0]
+                        });
+                        MinMaxSizes {
+                            min_content: inline_sz,
+                            max_content: inline_sz,
+                        }
+                    }
                 };
                 let [min, max] = self.inline_limits;
                 self.required = v.min_content.clamp(min, max);
@@ -648,9 +671,9 @@ impl Child {
                     // One query of the interval index: the innermost float
                     // edges over the box's block extent, and the next float
                     // bottom below its top when a float narrows the band.
-                    let y = origin.y + self.y - if self.float { self.m.top } else { Z };
+                    let y = origin.y + self.y - if self.float { lm.block_start } else { Z };
                     let outer_height = if self.float {
-                        self.probe_height + self.m.top + self.m.bottom
+                        self.probe_height + lm.block_start + lm.block_end
                     } else {
                         self.probe_height
                     };
@@ -679,12 +702,12 @@ impl Child {
                         self.r = self.r.min(r - origin.x);
                     }
                     if l.is_some() || r.is_some() {
-                        self.next = bands
-                            .next_bottom(y)
-                            .map(|end| end - origin.y + if self.float { self.m.top } else { Z });
+                        self.next = bands.next_bottom(y).map(|end| {
+                            end - origin.y + if self.float { lm.block_start } else { Z }
+                        });
                     }
                 }
-                let available = (self.r - self.l - self.m.left - self.m.right).max(Z);
+                let available = (self.r - self.l - lm.inline_low - lm.inline_high).max(Z);
                 if self.required > available {
                     if let Some(next) = self.next {
                         self.y = next;
@@ -692,8 +715,11 @@ impl Child {
                         return FrameStep::Continue;
                     }
                 }
+                let has_kw = s.size[0].is_intrinsic_keyword()
+                    || s.min_size[0].is_intrinsic_keyword()
+                    || s.max_size[0].is_intrinsic_keyword();
                 let fits = self.float || self.justify.is_some();
-                let width = if fits {
+                let width = if fits && !has_kw && !orthogonal {
                     self.preferred
                         .unwrap_or(Z)
                         .min(available)
@@ -701,23 +727,39 @@ impl Child {
                 } else {
                     available
                 };
-                if fits && s.size[0] == LengthValue::Auto {
+                if !orthogonal && fits && s.size[0] == LengthValue::Auto && !has_kw {
                     self.space.fixed[0] = Some((width, Definite(true)))
                 }
-                if self.float || matches!(self.space.available[0], Available::Definite(_)) {
+                if orthogonal
+                    && matches!(
+                        resolved_alignment(s, ctx.tree.style(ctx.node)),
+                        GridAlignment::Standard(AlignSelf::Stretch)
+                    )
+                    && s.size[1] == LengthValue::Auto
+                {
+                    let [[lo_idx, hi_idx], _] = logical::axis_side_indices(parent_writing);
+                    if s.margin[lo_idx] != LengthValue::Auto
+                        && s.margin[hi_idx] != LengthValue::Auto
+                    {
+                        self.space.fixed[1] = Some((available, Definite(true)));
+                    }
+                }
+                if !orthogonal
+                    && (self.float || matches!(self.space.available[0], Available::Definite(_)))
+                {
                     self.space.available[0] = Available::Definite(width);
                 }
-                let right_float = self.float && !left(s.float, s.writing.direction);
+                let right_float = self.float && !left(s.float, parent_writing.direction);
                 self.x = if right_float {
                     self.r
-                        - self.m.right
+                        - lm.inline_high
                         - self
                             .preferred
                             .unwrap_or(width)
                             .min(width)
                             .max(self.required)
                 } else {
-                    self.l + self.m.left
+                    self.l + lm.inline_low
                 };
                 if !self.bfc {
                     let empty_leaf = !f.rects().is_empty()
@@ -735,7 +777,7 @@ impl Child {
                         f.space.clearance_floor
                     };
                     self.space.margin_strut = if self.clearance.is_some() {
-                        margin(MarginStrut::default(), self.m.top)
+                        margin(MarginStrut::default(), lm.block_start)
                     } else {
                         self.strut
                     };

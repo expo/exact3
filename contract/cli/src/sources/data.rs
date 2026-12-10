@@ -7,7 +7,7 @@
 use super::{Loader, Package};
 #[cfg(feature = "ts-imports")]
 use crate::resolve::lexical;
-use crate::resolve::{resolve_view, resolve_within, Origin, Resolved};
+use crate::resolve::{resolve_view_in, resolve_within_in, Origin, Resolved};
 use contract_syntax::Span;
 #[cfg(feature = "ts-imports")]
 use oxc_ast::ast::{
@@ -19,16 +19,21 @@ use oxc_ast_visit::{walk, Visit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     /// Reserve data calls before implicit module declarations take their names.
-    pub(super) fn data_sources(&self) -> BTreeSet<String> {
-        self.units
+    pub(super) fn data_sources_from(
+        &self,
+        summaries: &[contract_syntax::scope::FileRefSummary],
+    ) -> BTreeSet<String> {
+        summaries
             .iter()
             .enumerate()
-            .flat_map(|(index, unit)| {
-                contract_syntax::scope::sources(&mut unit.file.clone())
-                    .into_iter()
+            .flat_map(|(index, summary)| {
+                summary
+                    .sources
+                    .iter()
                     .filter(move |name| !self.names_module(index, name))
+                    .cloned()
             })
             .collect()
     }
@@ -97,7 +102,14 @@ impl Loader<'_> {
         let mut selected = BTreeMap::new();
         let bounded = self.declaration_files.boundary.is_some();
         let views = crate::package_views::declared_with(app, |name| {
-            let resolved = resolve_view(name, app, &mut self.sources.consulted, bounded).ok()?;
+            let resolved = resolve_view_in(
+                self.cx.policy.as_mut(),
+                name,
+                app,
+                &mut self.sources.consulted,
+                bounded,
+            )
+            .ok()?;
             let Origin::Package { root, .. } = &resolved.origin else {
                 return None;
             };
@@ -152,7 +164,8 @@ impl Loader<'_> {
         for ((directory, name), imported) in names {
             let depth = self.active.len();
             let mut consulted = Vec::new();
-            let resolved = match resolve_within(
+            let resolved = match resolve_within_in(
+                self.cx.policy.as_mut(),
                 &name,
                 &directory,
                 &Origin::App,
@@ -175,7 +188,8 @@ impl Loader<'_> {
                 // refused when an installation beyond it is an Exact
                 // declaration; any other module is TypeScript's alone.
                 Err((id @ "contract-use-package", message))
-                    if resolve_within(
+                    if resolve_within_in(
+                        self.cx.policy.as_mut(),
                         &name,
                         &directory,
                         &Origin::App,

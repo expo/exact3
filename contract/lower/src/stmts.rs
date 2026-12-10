@@ -175,7 +175,7 @@ impl Lowerer<'_> {
                 // Said beside the rest, not in their place: a design's own
                 // refusal (an axis declared twice) comes first.
                 if name == "setMode" {
-                    if let Err(e) = crate::theme::set_mode_args(args, *span) {
+                    if let Err(e) = crate::theme::set_mode_args(&self.cx, args, *span) {
                         self.push(e);
                     }
                 }

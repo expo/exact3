@@ -5,8 +5,6 @@ use exact_session_host::selection::{Place, SourceIdentity};
 use exact_session_host::StyleChange;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
-    io::{self, Write},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -733,10 +731,12 @@ pub(crate) fn check_target<'a>(
     value: impl Into<StyleChange<&'a str>>,
     host: Option<&str>,
 ) -> Result<Edit, Refusal> {
-    let edit = locate_in_with(app, target, property, value, &[], host)?;
+    let edit = locate_in_with(app, target, property, value, &[], None, host)?;
     edit.entry_only()?;
     compile(&edit, false, |entry, texts| {
-        contract::with_contract_texts(texts, || contract::compile_path(entry))
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlays(texts);
+        session.compile_path(entry)
     })
     .map_err(|error| compile_refusal(error, app, host))?;
     Ok(edit)
@@ -752,7 +752,7 @@ pub(crate) fn locate<'a>(
     let timing = in_place
         .then(exact_session_host::edit_timing::start)
         .flatten();
-    let edit = locate_in_with(app, target, property, value, &[], None)?;
+    let edit = locate_in_with(app, target, property, value, &[], None, None)?;
     if timing.is_some() {
         exact_session_host::edit_timing::finish(
             timing,
@@ -771,7 +771,29 @@ pub fn locate_in<'a>(
     value: impl Into<StyleChange<&'a str>>,
     overlays: &[(PathBuf, String)],
 ) -> Result<Edit, Refusal> {
-    locate_in_with(app, test_id.into(), property, value, overlays, None)
+    locate_in_with(app, test_id.into(), property, value, overlays, None, None)
+}
+
+/// Locate a style target in a host's private source directory, optionally using an overlaid
+/// design text when compiling a candidate before editing.
+pub fn locate_in_capture_with_design<'a>(
+    app: &Path,
+    host: &str,
+    test_id: &str,
+    property: &str,
+    value: impl Into<StyleChange<&'a str>>,
+    overlays: &[(PathBuf, String)],
+    design: Option<(&Path, &str)>,
+) -> Result<Edit, Refusal> {
+    locate_in_with(
+        app,
+        test_id.into(),
+        property,
+        value,
+        overlays,
+        design,
+        Some(host),
+    )
 }
 
 /// Locate a style target in a host's private source directory.
@@ -783,7 +805,48 @@ pub fn locate_in_capture<'a>(
     value: impl Into<StyleChange<&'a str>>,
     overlays: &[(PathBuf, String)],
 ) -> Result<Edit, Refusal> {
-    locate_in_with(app, test_id.into(), property, value, overlays, Some(host))
+    locate_in_with(
+        app,
+        test_id.into(),
+        property,
+        value,
+        overlays,
+        None,
+        Some(host),
+    )
+}
+
+/// Resolve one authored element in the same graph the compiler loads, with an optional design overlay.
+pub fn locate_in_with_design<'a>(
+    app: &Path,
+    test_id: &str,
+    property: &str,
+    value: impl Into<StyleChange<&'a str>>,
+    overlays: &[(PathBuf, String)],
+    design: Option<(&Path, &str)>,
+) -> Result<Edit, Refusal> {
+    locate_in_with(app, test_id.into(), property, value, overlays, design, None)
+}
+
+/// Replay a style edit at the declaration already admitted by the session, with an optional design overlay.
+pub fn locate_at_with_design<'a>(
+    app: &Path,
+    place: &Place,
+    test_id: &str,
+    property: &str,
+    value: impl Into<StyleChange<&'a str>>,
+    overlays: &[(PathBuf, String)],
+    design: Option<(&Path, &str)>,
+) -> Result<Edit, Refusal> {
+    let target = StyleTarget {
+        test_id,
+        place: Some(place),
+        expect: None,
+        revision: None,
+        component: None,
+        call: None,
+    };
+    locate_in_with(app, target, property, value, overlays, design, None)
 }
 
 /// Replay a style edit at the declaration already admitted by the session.
@@ -803,7 +866,7 @@ pub fn locate_at<'a>(
         component: None,
         call: None,
     };
-    locate_in_with(app, target, property, value, overlays, None)
+    locate_in_with(app, target, property, value, overlays, None, None)
 }
 
 fn locate_in_with<'a>(
@@ -812,6 +875,7 @@ fn locate_in_with<'a>(
     property: &str,
     value: impl Into<StyleChange<&'a str>>,
     overlays: &[(PathBuf, String)],
+    design: Option<(&Path, &str)>,
     host: Option<&str>,
 ) -> Result<Edit, Refusal> {
     let StyleTarget {
@@ -871,12 +935,14 @@ fn locate_in_with<'a>(
             .expect("an authored source has a public name")
     };
     let compile_before = || {
-        let texts = files
-            .iter()
-            .map(|(path, (text, _))| (path.clone(), text.to_string()))
-            .collect();
-        contract::with_contract_texts(texts, || contract::compile_path_mapped(&entry))
-            .map_err(compile_error)
+        let mut session = contract::CompileSession::new();
+        for (path, (text, _)) in &files {
+            session.set_contract_overlay(path.clone(), *text);
+        }
+        if let Some((path, text)) = design {
+            session.set_design_overlay(Some((path.to_path_buf(), text.into())));
+        }
+        session.compile_path_mapped(&entry).map_err(compile_error)
     };
     let mut before_build = None;
     let calls = std::cell::OnceCell::new();
@@ -1174,11 +1240,40 @@ fn compile<T>(
     compiled
 }
 
+/// Compile the candidate at the app's original entry, with the selected file overlaid
+/// and an optional staged `.forma` design overlay.
+pub fn mapped_with_design(
+    edit: &Edit,
+    design: Option<(&Path, &str)>,
+) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
+    compile(edit, true, |entry, texts| {
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlays(texts);
+        if let Some((path, text)) = design {
+            session.set_design_overlay(Some((path.to_path_buf(), text.into())));
+        }
+        mapped_source_in(&mut session, entry, edit.path.clone())
+    })
+}
+
 /// Compile the candidate at the app's original entry, with the selected file overlaid.
 pub fn mapped(edit: &Edit) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
-    compile(edit, true, |entry, texts| {
-        mapped_source(entry, edit.path.clone(), texts)
-    })
+    mapped_with_design(edit, None)
+}
+
+/// Compile mapped source against held `.contract` overlays and an optional `.forma` design overlay.
+pub fn mapped_source_with_design(
+    entry: &Path,
+    path: PathBuf,
+    texts: Vec<(PathBuf, String)>,
+    design: Option<(&Path, &str)>,
+) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlays(texts);
+    if let Some((design_path, design_text)) = design {
+        session.set_design_overlay(Some((design_path.to_path_buf(), design_text.into())));
+    }
+    mapped_source_in(&mut session, entry, path)
 }
 
 /// Compile mapped source against the publication's held source overlays.
@@ -1187,15 +1282,24 @@ pub fn mapped_source(
     path: PathBuf,
     texts: Vec<(PathBuf, String)>,
 ) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
-    let plan = contract::with_contract_texts(texts, || {
-        contract::compile_path_mapped_with_omissions(entry, true)
-    })
-    .map_err(|errors| {
-        errors
-            .into_iter()
-            .next()
-            .expect("compiler refused with a diagnostic")
-    })?;
+    mapped_source_with_design(entry, path, texts, None)
+}
+
+/// Compile mapped source inside an explicit [`contract::CompileSession`] (which may hold a
+/// staged design overlay in addition to `.contract` overlays).
+pub fn mapped_source_in(
+    session: &mut contract::CompileSession,
+    entry: &Path,
+    path: PathBuf,
+) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
+    let plan = session
+        .compile_path_mapped_with_omissions(entry, true)
+        .map_err(|errors| {
+            errors
+                .into_iter()
+                .next()
+                .expect("compiler refused with a diagnostic")
+        })?;
     Ok(exact_session_host::CompiledStyle::new(path, plan))
 }
 
@@ -1314,135 +1418,13 @@ pub fn input_refusal(app: &Path, host: Option<&str>, path: &Path, reason: &str) 
     ))
 }
 
+#[path = "edit_stage.rs"]
+mod stage_file;
+pub(crate) use stage_file::{stage, stage_text_for, Staged, WriteError};
+
 /// Publish the checked bytes atomically. One writer can stage beside a source at a time.
 pub(crate) fn commit(edit: &Edit) -> Result<(), String> {
     stage(edit)?.commit().map_err(Into::into)
-}
-
-#[derive(Debug)]
-pub(crate) enum WriteError {
-    Moved(String),
-    Failed(String),
-}
-
-impl From<WriteError> for String {
-    fn from(error: WriteError) -> Self {
-        match error {
-            WriteError::Moved(message) | WriteError::Failed(message) => message,
-        }
-    }
-}
-
-pub(crate) struct Staged {
-    path: PathBuf,
-    before: String,
-    temporary: PathBuf,
-    committed: bool,
-    claim: Option<exact_session_host::lease::Claim>,
-}
-
-impl Staged {
-    pub fn commit(mut self) -> Result<(), WriteError> {
-        self.check_preimage()?;
-        fs::rename(&self.temporary, &self.path)
-            .map_err(|error| WriteError::Failed(file_error(&self.path, error)))?;
-        self.committed = true;
-        drop(self.claim.take());
-        Ok(())
-    }
-
-    fn check_preimage(&self) -> Result<(), WriteError> {
-        let bytes = fs::read(&self.path).map_err(|error| source_write_error(&self.path, error))?;
-        if bytes != self.before.as_bytes() {
-            return Err(WriteError::Moved(file_error(
-                &self.path,
-                io::Error::other("the source changed since this edit was checked"),
-            )));
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Staged {
-    fn drop(&mut self) {
-        if !self.committed {
-            let _ = fs::remove_file(&self.temporary);
-        }
-    }
-}
-
-pub(crate) fn stage(edit: &Edit) -> Result<Staged, String> {
-    stage_text(&edit.path, &edit.before, &edit.after)
-}
-
-pub(crate) fn stage_text(path: &Path, before: &str, after: &str) -> Result<Staged, String> {
-    let session = format!("writer-{}", std::process::id());
-    let holder = exact_session_host::lease::Holder::current(&session, path)?;
-    stage_text_for(path, before, after, holder).map_err(Into::into)
-}
-
-pub(crate) fn stage_text_for(
-    path: &Path,
-    before: &str,
-    after: &str,
-    holder: exact_session_host::lease::Holder,
-) -> Result<Staged, WriteError> {
-    let failed = |error| WriteError::Failed(file_error(path, error));
-    let source_error = |error| source_write_error(path, error);
-    let metadata = fs::symlink_metadata(path).map_err(source_error)?;
-    if !metadata.is_file() {
-        return Err(failed(io::Error::other(
-            "the source must be a regular file",
-        )));
-    }
-    OpenOptions::new()
-        .write(true)
-        .open(path)
-        .map_err(source_error)?;
-    let temporary = path.with_added_extension("edit");
-    let canonical = path.canonicalize().map_err(source_error)?;
-    let registry = exact_session_host::lease::Registry::machine().map_err(WriteError::Failed)?;
-    let claim = registry
-        .claim(&format!("edit:{}", canonical.display()), holder, None)
-        .map_err(WriteError::Failed)?;
-    match fs::remove_file(&temporary) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(WriteError::Failed(file_error(&temporary, error))),
-    }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(failed)?;
-    let staged = Staged {
-        path: path.into(),
-        before: before.into(),
-        temporary,
-        committed: false,
-        claim: Some(claim),
-    };
-    file.set_permissions(metadata.permissions())
-        .map_err(failed)?;
-    file.write_all(after.as_bytes()).map_err(failed)?;
-    file.sync_all().map_err(failed)?;
-    staged.check_preimage()?;
-    Ok(staged)
-}
-
-fn source_write_error(path: &Path, error: io::Error) -> WriteError {
-    if error.kind() == io::ErrorKind::NotFound {
-        WriteError::Moved(file_error(path, error))
-    } else {
-        WriteError::Failed(file_error(path, error))
-    }
-}
-
-fn file_error(path: &Path, error: io::Error) -> String {
-    format!(
-        "{}: {error}. Restore write access or read the current source and retry.",
-        path.display()
-    )
 }
 
 #[cfg(test)]

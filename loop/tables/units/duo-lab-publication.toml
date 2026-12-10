@@ -17,7 +17,7 @@ budget_ms = 500
 gate = false
 
 package = "exact-static-web"
-paths = ["apps/duo-lab", "web/src", "web/tests/duo_lab_publication.rs", "toolchain/web-bake", "apps/caltrain", "bun.lock", "contract", "engine", "kernel", "location", "model", "package.json", "plan", "route", "runner", "tools/browser"]
+paths = ["apps/duo-lab", "web/src", "web/tests/duo_lab_publication.rs", "toolchain/web-bake", "apps/caltrain", "bun.lock", "contract", "engine", "kernel", "location", "model", "package.json", "plan", "route", "tools/browser"]
 
 builds = "Preparation builds the Wasm evaluator and records both publication censuses."
 exclusive = ["build-directory"]

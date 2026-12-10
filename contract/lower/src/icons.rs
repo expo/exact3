@@ -10,10 +10,10 @@
 mod confined;
 pub use confined::{read as read_confined, Unread};
 
+use crate::cx::LowerCx;
 use crate::LowerError;
 use contract_syntax::{DesignSource, Span};
 use exact_forma as forma;
-use std::cell::RefCell;
 use std::path::Path;
 
 /// An icon as the build resolved it.
@@ -40,27 +40,15 @@ impl Resolved {
     }
 }
 
-thread_local! {
-    /// The design's icons while its views are lowered, and the targets the
-    /// app ships.
-    static ICONS: RefCell<(Vec<Resolved>, Vec<Target>)> = const { RefCell::new((Vec::new(), Vec::new())) };
-    /// The icons a literal named, and whether a source was computed (then
-    /// every icon is kept).
-    static USED: RefCell<(Vec<String>, bool)> = const { RefCell::new((Vec::new(), false)) };
-    /// The icons the design declares that were refused (their own error
-    /// said why), so a use of one is not refused again as no role.
-    static REFUSED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
 /// Mark icons refused: a use of one says nothing more.
-pub(crate) fn mark_refused(names: impl IntoIterator<Item = String>) {
-    REFUSED.with(|r| r.borrow_mut().extend(names));
+pub(crate) fn mark_refused(cx: &mut LowerCx, names: impl IntoIterator<Item = String>) {
+    cx.icons_refused.extend(names);
 }
 
 /// Whether `name` (after `symbol:`) is an icon the design declares and the
 /// build refused.
-pub(crate) fn is_refused(name: &str) -> bool {
-    REFUSED.with(|r| r.borrow().iter().any(|n| n == name))
+pub(crate) fn is_refused(cx: &LowerCx, name: &str) -> bool {
+    cx.icons_refused.iter().any(|n| n == name)
 }
 
 /// The SVG subset drawn as a tinted path ([`crate::icon_svg`]'s template).
@@ -311,12 +299,13 @@ pub(crate) fn targets(root: Option<&Path>, admitted: Option<&serde_json::Value>)
 /// icon's line. Independent declarations must have distinct sources.
 /// `exported`: whether an icon is kept for code outside the views (D7).
 pub(crate) fn declare<'a>(
+    cx: &mut LowerCx,
     icons: &[forma::Icon],
     home: &dyn Fn(&forma::Icon) -> Home<'a>,
     span: &dyn Fn(u32, u32) -> Span,
     exported: &dyn Fn(&str) -> bool,
 ) -> Vec<LowerError> {
-    let targets = ICONS.with(|i| i.borrow().1.clone());
+    let targets = cx.targets.clone();
     let (mut out, mut errors) = (Vec::new(), Vec::new());
     let mut sources = std::collections::HashMap::new();
     for icon in icons {
@@ -420,6 +409,7 @@ pub(crate) fn declare<'a>(
     }
     // One whose SVG was refused is out of the table; its uses say no more.
     mark_refused(
+        cx,
         icons
             .iter()
             .filter(|i| !out.iter().any(|r: &Resolved| r.name == i.name))
@@ -430,73 +420,72 @@ pub(crate) fn declare<'a>(
         .map(|r| r.name.clone())
         .filter(|n| exported(n))
         .collect();
-    ICONS.with(|i| *i.borrow_mut() = (out, targets));
-    USED.with(|u| *u.borrow_mut() = (kept, false));
+    cx.icons = out;
+    cx.targets = targets;
+    cx.icons_used = kept;
+    cx.icons_computed = false;
     errors
 }
 
 /// Forget the last design's icons, and read the targets the app at `root`
 /// ships, which a bare `symbol:sf/…` is linted against with or without one.
-pub(crate) fn clear(targets: Vec<Target>) {
-    ICONS.with(|i| *i.borrow_mut() = (Vec::new(), targets));
-    REFUSED.with(|r| r.borrow_mut().clear());
-    USED.with(|u| *u.borrow_mut() = (Vec::new(), false));
+pub(crate) fn clear(cx: &mut LowerCx, targets: Vec<Target>) {
+    cx.icons.clear();
+    cx.targets = targets;
+    cx.icons_refused.clear();
+    cx.icons_used.clear();
+    cx.icons_computed = false;
 }
 
 /// The icon a name after `symbol:` means: `icon.reply` by its name, or
 /// `sf/<name>` by its `sf`.
-pub(crate) fn named(name: &str) -> Option<Resolved> {
-    ICONS.with(|i| {
-        let (icons, _) = &*i.borrow();
-        match name.strip_prefix("sf/") {
-            Some(sf) => icons.iter().find(|r| !sf.is_empty() && r.sf == sf).cloned(),
-            None => icons.iter().find(|r| r.name == name).cloned(),
-        }
-    })
+pub(crate) fn named(cx: &LowerCx, name: &str) -> Option<Resolved> {
+    match name.strip_prefix("sf/") {
+        Some(sf) => cx
+            .icons
+            .iter()
+            .find(|r| !sf.is_empty() && r.sf == sf)
+            .cloned(),
+        None => cx.icons.iter().find(|r| r.name == name).cloned(),
+    }
 }
 
 /// The role a grouped row's trailing symbol is: by any spelling, or an icon
 /// token's accessory by its SF Symbol as Apple draws it (a disclosure, a
 /// checkmark, an info button).
-pub(crate) fn role_or_accessory(name: &str) -> Option<&'static str> {
+pub(crate) fn role_or_accessory(cx: &LowerCx, name: &str) -> Option<&'static str> {
     if let Some(role) = exact_kernel_style::generated::symbol_role(name) {
         return Some(role);
     }
-    let sf = named(name)?.sf;
+    let sf = named(cx, name)?.sf;
     exact_kernel_style::generated::symbol_role(&sf)
         .filter(|r| ["forward-chevron", "checkmark", "info"].contains(r))
 }
 
 /// A literal named `icon`, which the plan keeps.
-pub(crate) fn used(icon: &str) {
-    USED.with(|u| {
-        let (names, _) = &mut *u.borrow_mut();
-        if !names.iter().any(|n| n == icon) {
-            names.push(icon.to_string());
-        }
-    });
+pub(crate) fn used(cx: &mut LowerCx, icon: &str) {
+    if !cx.icons_used.iter().any(|n| n == icon) {
+        cx.icons_used.push(icon.to_string());
+    }
 }
 
 /// A `symbol:` source was computed: a value may name any icon.
-pub(crate) fn computed() {
-    USED.with(|u| u.borrow_mut().1 = true);
+pub(crate) fn computed(cx: &mut LowerCx) {
+    cx.icons_computed = true;
 }
 
 /// The targets the app ships, as the last design's lowering read them.
-pub(crate) fn shipped() -> Vec<Target> {
-    ICONS.with(|i| i.borrow().1.clone())
+pub(crate) fn shipped(cx: &LowerCx) -> Vec<Target> {
+    cx.targets.clone()
 }
 
 /// The targets the app ships that are not Apple's, which draw no SF Symbol.
-pub(crate) fn non_apple_targets() -> Vec<Target> {
-    ICONS.with(|i| {
-        let targets = &i.borrow().1;
-        targets
-            .iter()
-            .filter(|t| !apple(&t.name))
-            .cloned()
-            .collect()
-    })
+pub(crate) fn non_apple_targets(cx: &LowerCx) -> Vec<Target> {
+    cx.targets
+        .iter()
+        .filter(|t| !apple(&t.name))
+        .cloned()
+        .collect()
 }
 
 /// How the app stops shipping `target`, when one step does: the Linux
@@ -509,14 +498,10 @@ pub(crate) fn without(target: &str) -> Option<String> {
 
 /// The icons the plan keeps: those a literal named or `exports` keeps,
 /// and every one when a source is computed.
-pub(crate) fn kept() -> Vec<Resolved> {
-    let (names, any) = USED.with(|u| u.borrow().clone());
-    ICONS.with(|i| {
-        i.borrow()
-            .0
-            .iter()
-            .filter(|r| any || names.contains(&r.name))
-            .cloned()
-            .collect()
-    })
+pub(crate) fn kept(cx: &LowerCx) -> Vec<Resolved> {
+    cx.icons
+        .iter()
+        .filter(|r| cx.icons_computed || cx.icons_used.contains(&r.name))
+        .cloned()
+        .collect()
 }

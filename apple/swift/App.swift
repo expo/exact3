@@ -227,7 +227,7 @@ final class ScreenController: LaunchScreen {
         do { listener = try ResidentListener(first, path) } catch {
           first.refuse(String(describing: error))
         }
-      } else if let first = sessions.first, CommandLine.arguments.contains("--interactive") {
+      } else if let first = sessions.first {
         first.openInteractive(location)
       }
     #endif
@@ -255,7 +255,7 @@ final class ScreenController: LaunchScreen {
   #if VIEWPORT
     func fitViewport(_ session: SessionView, cover: Bool) {
       let raw = cover ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
-      let area = cover ? raw : keyboardAdjustedArea(raw)
+      let area = keyboardAdjustedArea(raw)
       let idx = sessions.firstIndex(where: { $0 === session }) ?? 0
       _ = session.resize(slot(idx, of: area))
     }

@@ -8,12 +8,10 @@ publish = false
 [lib]
 crate-type = ["rlib", "cdylib"]
 
-[dependencies]
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 exact-collection = { path = "../collection" }
 exact-collection-api = { path = "../collection-api" }
 exact-store-api = { path = "../api" }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
 exact-store-files = { path = "../files" }
 exact-store-web = { path = "../web" }
 
@@ -21,6 +19,9 @@ exact-store-web = { path = "../web" }
 exact-collection-api = { path = "../collection-api" }
 
 [dev-dependencies]
+exact-collection = { path = "../collection" }
+exact-collection-api = { path = "../collection-api" }
+exact-store-api = { path = "../api" }
 exact-store-memory = { path = "../memory" }
 
 [[example]]

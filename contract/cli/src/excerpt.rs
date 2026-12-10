@@ -6,6 +6,13 @@ use crate::CompileError;
 /// The line `error` names, then a caret under its columns, each line led by
 /// a newline; empty when it names no line or its file cannot be read.
 pub fn excerpt(error: &CompileError) -> String {
+    excerpt_with(error, |_| None)
+}
+
+pub(crate) fn excerpt_with(
+    error: &CompileError,
+    overlay: impl FnOnce(&std::path::Path) -> Option<String>,
+) -> String {
     let (Some(file), line) = (&error.file, error.span.line) else {
         return String::new();
     };
@@ -13,8 +20,7 @@ pub fn excerpt(error: &CompileError) -> String {
         return String::new();
     };
     // An unsaved text held for the file (`build --stdin`) is the one quoted.
-    let read =
-        crate::sources::contract_text(file).map_or_else(|| std::fs::read_to_string(file), Ok);
+    let read = overlay(file).map_or_else(|| std::fs::read_to_string(file), Ok);
     let Ok(text) = read else {
         return String::new();
     };
@@ -66,17 +72,31 @@ fn quoted(source: &str, line: u32, col: u32, end: u32) -> String {
     )
 }
 
-/// Keep the ordinary diagnostic cap without hiding read-after-write or typed-hole sites.
+/// Keep each distinct diagnostic once in first-occurrence order up to the ordinary cap,
+/// without hiding read-after-write or typed-hole sites.
 pub fn cap_diagnostics(all: Vec<CompileError>) -> Vec<CompileError> {
-    all.into_iter()
-        .enumerate()
-        .filter(|(i, e)| {
-            *i < crate::MAX_DIAGNOSTICS
-                || e.id == "analyze-read-after-assign"
-                || e.id == "type-hole"
-        })
-        .map(|(_, e)| e)
-        .collect()
+    let mut seen = std::collections::HashSet::new();
+    let mut kept = 0usize;
+    let mut out = Vec::new();
+    for e in all {
+        let key = (
+            e.id.clone(),
+            e.file.clone(),
+            e.span.source_id,
+            e.span.line,
+            e.span.col,
+            e.message.clone(),
+        );
+        if !seen.insert(key) {
+            continue;
+        }
+        let exempt = e.id == "analyze-read-after-assign" || e.id == "type-hole";
+        if kept < crate::MAX_DIAGNOSTICS || exempt {
+            out.push(e);
+            kept += 1;
+        }
+    }
+    out
 }
 
 #[cfg(test)]

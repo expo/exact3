@@ -3,7 +3,7 @@
 //! component bound, and spliced into the component at its line.
 
 use super::{name_error, Loader};
-use crate::resolve::resolve_within;
+use crate::resolve::resolve_within_in;
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::members::{declared, splice};
 use contract_syntax::{File, Span};
@@ -29,7 +29,7 @@ impl super::Unit {
     }
 }
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     /// Load the file each `members` line of unit `index` names (D1).
     pub(super) fn link_members(
         &mut self,
@@ -74,7 +74,8 @@ impl Loader<'_> {
             return Err(vec![name_error("contract-use-path", message, span)]);
         }
         let consulted = &mut self.sources.consulted;
-        let resolved = resolve_within(
+        let resolved = resolve_within_in(
+            self.cx.policy.as_mut(),
             &written,
             dir,
             from,
@@ -262,24 +263,12 @@ impl Loader<'_> {
     /// its block, which join the listing file's once pasted in. Neither counts
     /// the names `prepare_members` copied across from the component's other
     /// files: each is bound where it is declared.
-    pub(super) fn bindings_by_file(&self) -> (Vec<HashSet<String>>, Vec<HashSet<String>>) {
-        let unshared = |c: &mut contract_syntax::Component| {
-            c.members.props.clear();
-            c.members.outer.clear();
-        };
-        let mut own = Vec::new();
-        let mut blocks = Vec::new();
-        for unit in &self.units {
-            let mut file = unit.file.clone();
-            let mut block = File {
-                members: file.members.take(),
-                ..File::default()
-            };
-            file.components.iter_mut().for_each(unshared);
-            block.members.iter_mut().for_each(unshared);
-            own.push(contract_syntax::scope::bindings(&mut file));
-            blocks.push(contract_syntax::scope::bindings(&mut block));
-        }
+    pub(super) fn bindings_by_file_from<'a>(
+        &self,
+        summaries: &'a [contract_syntax::scope::FileRefSummary],
+    ) -> (Vec<&'a HashSet<String>>, Vec<&'a HashSet<String>>) {
+        let own = summaries.iter().map(|s| &s.bound).collect();
+        let blocks = summaries.iter().map(|s| &s.members_bound).collect();
         (own, blocks)
     }
 

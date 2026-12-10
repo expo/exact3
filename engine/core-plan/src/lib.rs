@@ -61,16 +61,17 @@ mod columns;
 mod links;
 pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
 pub use exact_core_data::host_facts;
+pub use exact_core_data::kept;
 pub use exact_core_data::terminal_surface;
 pub(crate) use links::{forest, held};
 pub use links::{
     keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan, KeptLinks,
     LaunchRoute, PlanRef, Product, RegionOccurrence, RegionOccurrences, RegionRender, RegionShape,
     Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink, BORDERS, BOUND_STYLE,
-    CALL_SENDS, CARRIED, CLIPS, GUARD_CALLS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED,
-    LISTS, MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER, PROPERTY_WORDS, READS, REGIONS, ROUTES,
-    SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL, STYLED, TABS, THEME, TIMERS, UNREAD_ROWS,
-    WINDOWS,
+    CALL_SENDS, CARRIED, CLIPS, COMPONENTS, CONTROLS, DECODE_COMPONENTS, GUARD_CALLS, HTTP_SENDS,
+    IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, MOUNTED_STYLE, NATIVE_BAR, PAINT_ORDER,
+    PROPERTY_WORDS, READS, REGIONS, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SOURCES, STATEFUL,
+    STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, WINDOWS,
 };
 pub use regions::RegionLinks;
 pub use theme::FULL_THEME;
@@ -129,6 +130,17 @@ pub fn needs_property_words(p: &Plan) -> bool {
 }
 
 impl Links {
+    /// The Format-6 component-extension wire decoder for this product (`LLP 1243.002` D2).
+    /// Linked whenever `DECODE_COMPONENTS` is set on `property_mask` (typed routes OR
+    /// compiled components), independently of `COMPONENTS` execution linking.
+    pub const fn component_decoder(&self) -> Option<exact_plan::ComponentPlanLink> {
+        if self.property_mask & DECODE_COMPONENTS != 0 {
+            Some(exact_plan::ComponentPlanLink::LINKED)
+        } else {
+            None
+        }
+    }
+
     pub const fn selection(&self) -> u32 {
         (match self.styles {
             None => 0,
@@ -154,12 +166,15 @@ impl Links {
                     | WINDOWS
                     | IMAGES
                     | TIMERS
+                    | CONTROLS
                     | UNREAD_ROWS
                     | DELIVERED
                     | GUARD_CALLS
                     | NATIVE_BAR
                     | PAINT_ORDER
-                    | TABS))
+                    | TABS
+                    | DECODE_COMPONENTS
+                    | COMPONENTS))
             | (if matches!(self.data, Some(d) if d.schedule) {
                 SCHEDULED
             } else {
@@ -335,6 +350,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         host_facts: DATA && host_facts.is_some(),
         accounts: DATA && links.data.is_some_and(|d| d.accounts),
         routed: p.router.is_some(),
+        hostless: links.property_mask & CONTROLS != 0,
     };
     let mut mapped = |key: String, n| rows.count(key, n);
     if (!DATA || links.data.is_none()) && needs_data(p) {
@@ -448,7 +464,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             if let Some(f) = i.function {
                 mapped(format!("stdlib.{}", f.name()), 1);
             }
-            if i.op == exact_plan::Opcode::Command {
+            if i.op == exact_plan::Opcode::Command && (links.property_mask & CONTROLS == 0) {
                 mapped(format!("command.{}", p.str(i.string.unwrap())), 1);
             }
             if DATA
@@ -523,7 +539,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             let kind = sources.kind(p.str(r.source));
             mapped(format!("resource.{kind}"), 1);
             mapped(format!("completion.{kind}"), 1);
-            if p.str(p.type_(r.ty).name) == "Entry" {
+            if p.str(p.type_(r.ty).name) == "Entry" && (links.property_mask & CONTROLS == 0) {
                 mapped("resources.entry".into(), 1);
             }
         }
@@ -593,11 +609,17 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     if code::derive_order::<DATA>(p, false).is_err() {
         mapped("derives.cycle".into(), 1);
     }
-    if !p.regions.is_empty() {
+    if !p.component_defs.is_empty()
+        && (SELECT & COMPONENTS == 0 || links.property_mask & COMPONENTS == 0)
+    {
+        mapped("components.unlinked".into(), p.component_defs.len());
+    }
+    if !p.regions.is_empty() || !p.component_uses.is_empty() {
         if links.regions.is_some_and(|r| r.kept.is_none())
-            && p.regions
-                .iter()
-                .any(|r| r.kind == exact_plan::RegionKind::Each)
+            && p.regions.iter().enumerate().any(|(i, r)| {
+                !p.is_component_region(exact_plan::RegionsId(i as u32))
+                    && r.kind == exact_plan::RegionKind::Each
+            })
         {
             mapped("regions.kept-unlinked".into(), 1);
         }
@@ -773,8 +795,11 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
                     if !computed_style
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
-                        && !(matches!(rule, Lower::ControlType | Lower::Metadata)
-                            && theme::contextual(links))
+                        && !(matches!(rule, Lower::Metadata)
+                            && b.kind == BindingKind::Style
+                            && (theme::contextual(links)
+                                || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
+                        && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
                         && exact_core_eval::supported_opcode(op)
                     {
                         mapped(
@@ -949,7 +974,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         let progress = sites::progress(p, &n).is_some();
         sites::timed_progress(p, &n, &mut mapped);
         let button_box = sites::button_box(p, &n);
-        if name == Some("Control") && !button && !progress {
+        if name == Some("Control") && !button && !progress && (links.property_mask & CONTROLS == 0)
+        {
             mapped("layout.control-metrics".into(), 1);
         }
         for h in n.handlers.iter().map(|id| p.handler(id)) {

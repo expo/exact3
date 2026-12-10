@@ -55,7 +55,14 @@ fn publish(source: &str, cold: ColdEntries, work: PublicationWork) -> (Envelope,
         development: false,
         fragment: None,
     };
-    let result = build_for(&build, None, cold, drawing::Transport::Worker, &mut census);
+    let result = build_for(
+        &build,
+        None,
+        cold,
+        drawing::Transport::Worker,
+        crate::Measure::ExactBrotli,
+        &mut census,
+    );
     let shell = std::fs::read_to_string(out.join("routes/1.html")).unwrap_or_default();
     (result, shell)
 }

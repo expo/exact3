@@ -90,6 +90,9 @@ fn simple_child_ok(
         || !plain_align(cs.grid_item.justify_self)
         || info.has_text
         || cs.margin.iter().any(|m| *m == LengthValue::Auto)
+        || cs.size[0].is_intrinsic_keyword()
+        || cs.min_size[0].is_intrinsic_keyword()
+        || cs.max_size[0].is_intrinsic_keyword()
         || info.deps.nan_lengths != 0
     {
         return false;
@@ -191,6 +194,9 @@ fn try_answer_cold_block_inner(
         || s.writing != Writing::default()
         || s.aspect_ratio.is_some()
         || s.columns.is_some()
+        || s.size[0].is_intrinsic_keyword()
+        || s.min_size[0].is_intrinsic_keyword()
+        || s.max_size[0].is_intrinsic_keyword()
         || s.is_scroll_container()
         || !matches!(s.overflow[0], Overflow::Visible | Overflow::Clip)
         || !matches!(s.overflow[1], Overflow::Visible | Overflow::Clip)

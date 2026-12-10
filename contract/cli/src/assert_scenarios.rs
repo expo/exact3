@@ -2,7 +2,7 @@
 //!
 //! Executes `assert Component(prop=expr, ...) { do act(...); expect ... }` through
 //! canonical wrapper-root synthesis → `contract_types` → `contract_analyze` →
-//! `contract_lower` → `exact_runner::Runner::boot`, checking `Action.requires`
+//! `contract_lower` → `exact_core_eval`, checking `Action.requires`
 //! preconditions before each `do` turn, finiteness and `where` refinements after
 //! each turn, and `expect` assertions via canonical `exact_core_eval::equal`.
 //! Emits `0 B` into the shipped `Plan` (`P9`).
@@ -16,10 +16,10 @@ use contract_syntax::{
     Action, Binding, Component, Expr, File, Node, Param, Span, Stmt, TemplatePart, TypeExpr,
 };
 use contract_types::{Checked, Ty};
-use exact_kernel::Kernel;
-use exact_plan::{Plan, Value};
-use exact_runner::{DataError, DataSource, Runner};
+use exact_core_eval::{lower, run, Scope, Step, Trap};
+use exact_plan::{Plan, SlotsId, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// Hard turn cap per build-time state-transition assertion scenario (`LLP 1223.002` D2).
 const MAX_ASSERT_TURNS: usize = 64;
@@ -28,13 +28,217 @@ const NAV_VERBS: &[&str] = &[
     "go", "back", "select", "replace", "push", "pop", "reset", "open",
 ];
 
-struct InertDataSource;
+/// Pure hostless state-transition executor over `exact_core_eval` for compile-time
+/// `assert` scenarios (zero `exact-runner` or `exact-kernel` dependency).
+struct PureScenario {
+    plan: Plan,
+    slots: Vec<Value>,
+    derives: Vec<Option<Rc<[Step]>>>,
+    cached_derives: Vec<Option<Value>>,
+}
 
-impl DataSource for InertDataSource {
-    fn query(&mut self, source: &str, _args: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::Unavailable(format!(
-            "pure component `assert` cannot query data source `{source}`"
-        )))
+struct PureScope<'a> {
+    slots: &'a mut [Value],
+    derives: &'a [Option<Rc<[Step]>>],
+    cached_derives: &'a mut [Option<Value>],
+    params: &'a [Value],
+    allowed_writes: Option<&'a [SlotsId]>,
+}
+
+impl Scope for PureScope<'_> {
+    fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
+        self.slots
+            .get(slot.0 as usize)
+            .cloned()
+            .ok_or(Trap::Malformed { pc })
+    }
+
+    fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
+        let i = index as usize;
+        if let Some(Some(v)) = self.cached_derives.get(i) {
+            return Ok(v.clone());
+        }
+        Err(Trap::Malformed { pc })
+    }
+
+    fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
+        self.derives.get(id as usize).and_then(|s| s.clone())
+    }
+
+    fn cut(&self, region: Option<u32>) -> Option<u16> {
+        region.is_none().then_some(0)
+    }
+
+    fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
+        self.params
+            .get(index as usize)
+            .cloned()
+            .ok_or(Trap::BadParam { pc, index })
+    }
+
+    fn store(&mut self, slot: SlotsId, val: Value, pc: usize) -> Result<(), Trap> {
+        if let Some(allowed) = self.allowed_writes {
+            if !allowed.contains(&slot) {
+                return Err(Trap::WriteNotDeclared { pc, slot: slot.0 });
+            }
+        }
+        let target = self
+            .slots
+            .get_mut(slot.0 as usize)
+            .ok_or(Trap::Malformed { pc })?;
+        *target = val;
+        Ok(())
+    }
+}
+
+impl PureScenario {
+    fn boot(plan: Plan) -> Result<Self, String> {
+        let derives: Vec<Option<Rc<[Step]>>> = plan
+            .derives
+            .iter()
+            .map(|d| lower(plan.code(d.body)).ok().map(Rc::from))
+            .collect();
+        let mut slots = vec![Value::Unit; plan.slots.len()];
+        let mut cached_derives = vec![None; plan.derives.len()];
+        for (i, slot) in plan.slots.iter().enumerate() {
+            if slot.init.len > 0 {
+                let steps = lower(plan.code(slot.init))?;
+                let mut scope = PureScope {
+                    slots: &mut slots,
+                    derives: &derives,
+                    cached_derives: &mut cached_derives,
+                    params: &[],
+                    allowed_writes: None,
+                };
+                let val = run(&steps, &plan, &mut scope).map_err(|t| format!("{t:?}"))?;
+                if !val.conforms(&plan, slot.ty) {
+                    return Err(format!(
+                        "slot `{}` initial value does not conform to its declared type",
+                        plan.str(slot.name)
+                    ));
+                }
+                slots[i] = val;
+            }
+        }
+        let mut scenario = Self {
+            plan,
+            slots,
+            derives,
+            cached_derives,
+        };
+        scenario.recompute_derives()?;
+        Ok(scenario)
+    }
+
+    fn recompute_derives(&mut self) -> Result<(), String> {
+        self.cached_derives.fill(None);
+        for i in 0..self.plan.derives.len() {
+            let d = &self.plan.derives[i];
+            if d.owner.is_some() {
+                continue;
+            }
+            let Some(steps) = self.derives[i].clone() else {
+                continue;
+            };
+            let mut scope = PureScope {
+                slots: &mut self.slots,
+                derives: &self.derives,
+                cached_derives: &mut self.cached_derives,
+                params: &[],
+                allowed_writes: None,
+            };
+            let val = run(&steps, &self.plan, &mut scope).map_err(|t| format!("{t:?}"))?;
+            if !val.conforms(&self.plan, d.ty) {
+                return Err(format!(
+                    "derive `{}` value does not conform to its declared type",
+                    self.plan.str(d.name)
+                ));
+            }
+            self.cached_derives[i] = Some(val);
+        }
+        Ok(())
+    }
+
+    fn slot(&self, name: &str) -> Option<&Value> {
+        let idx = self
+            .plan
+            .slots
+            .iter()
+            .position(|s| s.owner.is_none() && self.plan.str(s.name) == name)?;
+        self.slots.get(idx)
+    }
+
+    fn derive(&self, name: &str) -> Option<&Value> {
+        let idx = self
+            .plan
+            .derives
+            .iter()
+            .position(|d| d.owner.is_none() && self.plan.str(d.name) == name)?;
+        self.cached_derives.get(idx).and_then(|v| v.as_ref())
+    }
+
+    fn act(&mut self, name: &str, params: Vec<Value>) -> Result<(), String> {
+        let action_idx = self
+            .plan
+            .actions
+            .iter()
+            .position(|a| self.plan.str(a.name) == name)
+            .ok_or_else(|| format!("unknown action `{name}`"))?;
+        let action = &self.plan.actions[action_idx];
+        let expected = action.params.len as usize;
+        if params.len() != expected {
+            return Err(format!(
+                "action `{name}` expects {expected} arguments, got {}",
+                params.len()
+            ));
+        }
+        for (p_id, val) in action.params.iter().zip(params.iter()) {
+            let ty = self.plan.param(p_id).ty;
+            if !val.conforms(&self.plan, ty) {
+                return Err(format!(
+                    "argument to action `{name}` does not conform to its declared type"
+                ));
+            }
+        }
+        let allowed_writes: Vec<SlotsId> = action
+            .writes
+            .iter()
+            .map(|w| self.plan.write(w).slot)
+            .collect();
+        let steps = lower(self.plan.code(action.body))?;
+        let saved = self.slots.clone();
+        let mut next_slots = self.slots.clone();
+        let res = {
+            let mut scope = PureScope {
+                slots: &mut next_slots,
+                derives: &self.derives,
+                cached_derives: &mut self.cached_derives,
+                params: &params,
+                allowed_writes: Some(&allowed_writes),
+            };
+            run(&steps, &self.plan, &mut scope)
+        };
+        if let Err(trap) = res {
+            self.slots = saved;
+            return Err(format!("{trap:?}"));
+        }
+        for &sid in &allowed_writes {
+            let slot = &self.plan.slots[sid.0 as usize];
+            if !next_slots[sid.0 as usize].conforms(&self.plan, slot.ty) {
+                self.slots = saved;
+                return Err(format!(
+                    "slot `{}` write does not conform to its declared type",
+                    self.plan.str(slot.name)
+                ));
+            }
+        }
+        self.slots = next_slots;
+        if let Err(e) = self.recompute_derives() {
+            self.slots = saved;
+            let _ = self.recompute_derives();
+            return Err(e);
+        }
+        Ok(())
     }
 }
 
@@ -130,18 +334,11 @@ fn eval_one(checked: &Checked<'_>, sc: &AssertScenarioDecl) -> Result<(), Compil
         )
     })?;
 
-    // 3. Boot canonical `Runner` and collect lifted target state slot names.
-    let mut runner = Runner::boot(
-        plan.clone(),
-        InertDataSource,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .map_err(|e| {
+    // 3. Boot pure `exact_core_eval` scenario executor and collect lifted target state slot names.
+    let mut runner = PureScenario::boot(plan.clone()).map_err(|e| {
         assert_err(
             "assert-eval",
-            format!("failed to boot `assert {}` scenario: {e:?}", sc.component),
+            format!("failed to boot `assert {}` scenario: {e}", sc.component),
             sc.span,
         )
     })?;
@@ -1009,10 +1206,7 @@ fn find_lifted_action(plan: &Plan, orig: &str) -> Option<String> {
         .map(|a| plan.str(a.name).to_string())
 }
 
-fn snapshot_slots<D: DataSource>(
-    runner: &Runner<D>,
-    slot_pairs: &[(String, String)],
-) -> Vec<(String, Value)> {
+fn snapshot_slots(runner: &PureScenario, slot_pairs: &[(String, String)]) -> Vec<(String, Value)> {
     slot_pairs
         .iter()
         .filter_map(|(authored, lifted)| {

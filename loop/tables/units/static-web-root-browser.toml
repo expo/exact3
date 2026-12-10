@@ -9,6 +9,6 @@ platform = "linux"
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture", "runner", "tools/browser/launch.mjs"]
+paths = ["web", "apps/web-fixture", "tools/browser/launch.mjs"]
 
 reason = "Chrome compares finite alternatives and root sizing across three viewport sizes and two mounts, document and root scrolling, footer pinning, safe-area insets and viewport resizing; emitted geometry and excess-work seeds must refuse."

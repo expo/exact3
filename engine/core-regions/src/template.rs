@@ -28,6 +28,8 @@ pub struct Forest {
     tree: Topology,
     nodes: Declarations<(BindingsId, Body)>,
     regions: Vec<Region>,
+    /// Lowered argument expressions per `component_uses` row (`LLP 1243.002` D2).
+    use_args: Vec<Vec<Body>>,
     initializers: Vec<Vec<(SlotsId, Body)>>,
     scoped: bool,
 }
@@ -95,6 +97,100 @@ pub struct Occurrences {
     pub keyed: Vec<(usize, Keyed)>,
     pub runs: Option<Vec<(usize, usize, usize)>>,
 }
+/// Slot-fill binding carried down a framed component invocation (`LLP 1243.002` D1/D2):
+/// remembers the caller's `slot_arm`, `Context`, and enclosing slot chain so `Site::Slot`
+/// renders the caller's children in the caller's lexical context.
+pub(crate) struct SlotLink<'a> {
+    pub(crate) def: u32,
+    pub(crate) slot_arm: Option<u32>,
+    pub(crate) caller_context: Context<Value>,
+    pub(crate) up: Option<&'a SlotLink<'a>>,
+}
+
+/// Restores a caller's [`Context`] while delegating global/root reads to `base` when rendering
+/// a `slot` fill inside a framed component body (`LLP 1243.002` D1/D2).
+pub(crate) struct CallerScope<'a> {
+    pub(crate) context: &'a Context<Value>,
+    pub(crate) base: &'a mut dyn Scope,
+}
+
+impl Scope for CallerScope<'_> {
+    fn component_prop(
+        &mut self,
+        plan: &Plan,
+        derive: u32,
+        pc: usize,
+        depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        if let Some(v) = self.context.component_prop(derive) {
+            return Ok(Some(v.clone()));
+        }
+        self.base.component_prop(plan, derive, pc, depth)
+    }
+    fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
+        if let Some((_, v)) = self.context.owner_slot(id.0) {
+            return Ok(v.clone());
+        }
+        self.base.slot(id, pc)
+    }
+    fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {
+        self.base.derive(id, pc)
+    }
+    fn resource(
+        &mut self,
+        index: u32,
+        part: exact_core_eval::ResourcePart,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        self.base.resource(index, part, pc)
+    }
+    fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
+        self.base.mutation(index, failed, pc)
+    }
+    fn resource_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
+        self.base.resource_failure(index, pc)
+    }
+    fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
+        self.base.mutation_failure(index, pc)
+    }
+    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
+        self.base.executable(id)
+    }
+    fn cut(&self, region: Option<u32>) -> Option<u16> {
+        self.context.cut(region)
+    }
+    fn clock(&mut self) -> Option<f64> {
+        self.base.clock()
+    }
+    fn routes(&self) -> Option<&exact_core_eval::routes::Routes> {
+        self.base.routes()
+    }
+    fn refuse(&mut self, intent: &str, message: &str) {
+        self.base.refuse(intent, message)
+    }
+    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        self.context
+            .bound(depth)
+            .cloned()
+            .ok_or(Trap::BadScope { pc, depth })
+    }
+    fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        self.context
+            .item(depth)
+            .map(|(v, _)| v.clone())
+            .ok_or(Trap::BadScope { pc, depth })
+    }
+    fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        self.context
+            .item(depth)
+            .map(|(_, i)| Value::Number(i as f64))
+            .ok_or(Trap::BadScope { pc, depth })
+    }
+    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
+        self.base.reads()
+    }
+}
+
 /// The frame of an enclosing arm: its region, item, index and lexical context.
 #[derive(Clone)]
 pub struct Enclosing {
@@ -250,26 +346,49 @@ pub struct Rendered {
     pub bytes: usize,
 }
 /// The single keyed collection occupies this interval among its parent's children.
+/// Synthetic `component_defs` carrier regions are excluded, while static `component_uses`
+/// (`u.arm.is_none()`) enter the common interval so component-only and mixed plans mount
+/// through the same keyed forest (`LLP 1243.002` D2).
 pub fn interval(p: &Plan) -> Option<exact_core::keyed::schedule::Interval<NodesId>> {
-    exact_core::keyed::schedule::Interval::common(
-        p.regions
-            .iter()
-            .filter(|r| r.arm.is_none())
-            .map(|r| (r.parent, r.order)),
-        |id| {
-            let n = p.node(id);
-            (n.parent, n.order)
-        },
-    )
+    let regions = p
+        .regions
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| {
+            r.arm.is_none() && !p.is_component_region(exact_plan::RegionsId(*i as u32))
+        })
+        .map(|(_, r)| (r.parent, r.order));
+    let uses = p
+        .component_uses
+        .iter()
+        .filter(|u| u.arm.is_none())
+        .map(|u| (u.parent, u.order));
+    exact_core::keyed::schedule::Interval::common(regions.chain(uses), |id| {
+        let n = p.node(id);
+        (n.parent, n.order)
+    })
 }
 
 /// The layout parent of a declaration. An arm root contributes children
-/// directly to the enclosing region's parent.
+/// directly to the enclosing region's parent. For a node inside a compiled-once
+/// component def carrier arm, returns the parent of the first use site (or `None`).
 pub fn layout_parent(p: &Plan, n: &exact_plan::NodesRow) -> Option<NodesId> {
     let mut arm = n.arm;
     let mut parent = n.parent;
     while parent.is_none() {
-        let region = p.region(p.arm(arm?).region);
+        let arm_id = arm?;
+        let region_id = p.arm(arm_id).region;
+        if p.is_component_region(region_id) {
+            let def_idx = p.component_defs.iter().position(|d| d.arm == arm_id)?;
+            let u = p
+                .component_uses
+                .iter()
+                .find(|u| u.def.0 as usize == def_idx)?;
+            parent = u.parent;
+            arm = u.arm;
+            continue;
+        }
+        let region = p.region(region_id);
         parent = region.parent;
         arm = region.arm;
     }
@@ -322,19 +441,53 @@ impl Template {
                 order: r.order,
             })
             .collect::<Vec<_>>();
-        let tree = Topology::new(span, &places, &regions)?;
-        if p.regions.iter().any(|r| {
-            !matches!(
-                (r.kind, r.arms.len),
-                (RegionKind::When, 1 | 2) | (RegionKind::Match, 2) | (RegionKind::Each, 1)
-            )
+        let skip_regions = (0..p.regions.len())
+            .map(|i| p.is_component_region(exact_plan::RegionsId(i as u32)))
+            .collect::<Vec<_>>();
+        let uses = p
+            .component_uses
+            .iter()
+            .map(|u| Place {
+                arm: u.arm.map(|id| id.0),
+                parent: u.parent.map(|id| id.0),
+                order: u.order,
+            })
+            .collect::<Vec<_>>();
+        let slots = p
+            .component_slots
+            .iter()
+            .map(|sl| Place {
+                arm: sl.arm.map(|id| id.0),
+                parent: sl.parent.map(|id| id.0),
+                order: sl.order,
+            })
+            .collect::<Vec<_>>();
+        let tree = Topology::with_uses(span, &places, &regions, &uses, &slots, &skip_regions)?;
+        if p.regions.iter().enumerate().any(|(i, r)| {
+            !skip_regions[i]
+                && !matches!(
+                    (r.kind, r.arms.len),
+                    (RegionKind::When, 1 | 2) | (RegionKind::Match, 2) | (RegionKind::Each, 1)
+                )
         }) {
             return Err("regions.arm-shape");
         }
-        let sites = tree.descendants(|i| {
-            let a = p.regions[i as usize].arms;
-            a.start..a.start + a.len
-        })?;
+        let sites = tree.descendants_with_uses(
+            |i| {
+                let a = p.regions[i as usize].arms;
+                a.start..a.start + a.len
+            },
+            |use_idx| {
+                let Some(u) = p.component_uses.get(use_idx as usize) else {
+                    return (None, None);
+                };
+                let def_arm = Some(p.component_def(u.def).arm.0);
+                let slot_arm = p
+                    .use_frame(exact_plan::ComponentUsesId(use_idx))
+                    .and_then(|uf| uf.slot_arm.map(|a| a.0));
+                (def_arm, slot_arm)
+            },
+        )?;
         let nodes = Declarations::new(sites, |id| {
             let n = p.node(NodesId(id));
             let kind = kind(&n).ok_or("regions.arm-shape")?;
@@ -381,6 +534,16 @@ impl Template {
                 initializers[arm.0 as usize].push((SlotsId(i as u32), lower(p.code(s.init))?));
             }
         }
+        let use_args = p
+            .component_uses
+            .iter()
+            .map(|u| {
+                u.args
+                    .iter()
+                    .map(|arg_id| lower(p.code(p.arg(arg_id).expr)))
+                    .collect::<Result<Vec<_>, String>>()
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let scoped = initializers.iter().any(|v| !v.is_empty())
             || p.nodes
                 .iter()
@@ -389,6 +552,7 @@ impl Template {
             tree: self.tree,
             nodes,
             regions,
+            use_args,
             initializers,
             scoped,
         })
@@ -419,11 +583,13 @@ impl Forest {
             &mut budget,
             hook,
             None,
+            None,
         )?;
         Ok((rows, live))
     }
     /// One branch of a region at `path`, keyed `key`, in its frame: the arm's state and
     /// its nodes, appended to `rows`.
+    #[allow(clippy::too_many_arguments)]
     fn arm(
         &self,
         at: Arm<'_>,
@@ -437,6 +603,7 @@ impl Forest {
         budget: &mut Budget,
         hook: &mut Hook<'_>,
         chain: Option<&Link<'_>>,
+        slot_chain: Option<&SlotLink<'_>>,
     ) -> Result<(), Trap> {
         frame.track_owned = hook.as_deref().is_some_and(Sole::tracks_owned);
         let i = at.region as usize;
@@ -498,6 +665,7 @@ impl Forest {
             budget,
             hook,
             link.as_ref(),
+            slot_chain,
         )
     }
 
@@ -597,6 +765,7 @@ impl Forest {
                 &mut budget,
                 hook,
                 None,
+                None,
             )
         })();
         let reads = match (scope.reads(), earlier) {
@@ -615,6 +784,7 @@ impl Forest {
             bytes: budget.0 + keyed.bytes,
         })
     }
+    #[allow(clippy::too_many_arguments)]
     fn append(
         &self,
         at: Group,
@@ -629,6 +799,7 @@ impl Forest {
         budget: &mut Budget,
         hook: &mut Hook<'_>,
         chain: Option<&Link<'_>>,
+        slot_chain: Option<&SlotLink<'_>>,
     ) -> Result<(), Trap> {
         for (position, (_, site)) in self.tree.children(at).iter().enumerate() {
             let mut path = String::with_capacity(prefix.len() + 4);
@@ -708,6 +879,7 @@ impl Forest {
                             budget,
                             hook,
                             chain,
+                            slot_chain,
                         )?,
                     }
                     rows.push(node);
@@ -728,11 +900,137 @@ impl Forest {
                             };
                             self.arm(
                                 at, p, frame, context, previous, writes, live, rows, budget, hook,
-                                chain,
+                                chain, slot_chain,
                             )
                         },
                     )
                     .map_err(|e| e.at(ReadSite::Region(*i)))?,
+                Site::Use(use_idx) => {
+                    let u = &p.component_uses[*use_idx as usize];
+                    let def = p.component_def(u.def);
+                    let carrier_region = p.arm(def.arm).region.0;
+                    let args = &self.use_args[*use_idx as usize];
+                    let use_tag = format!("u{use_idx}");
+                    let use_path = format!("{path}:{}:{use_tag}", use_tag.len());
+                    let use_frame = p.use_frame(exact_plan::ComponentUsesId(*use_idx));
+                    let def_frame = p.def_frame(u.def);
+                    let framed = def_frame.is_some() || use_frame.is_some();
+                    // For framed uses, eagerly evaluate value props so they can be captured on the
+                    // `Context` frame for event/action dispatch and slot-fill restoration.
+                    let (cache, prop_vals) = if framed {
+                        let mut vals = Vec::with_capacity(args.len());
+                        let mut cached = Vec::with_capacity(args.len());
+                        for body in args {
+                            let v = exact_core_eval::run(body, p, scope)?;
+                            vals.push(v.clone());
+                            cached.push(Some(v));
+                        }
+                        (cached, alloc::rc::Rc::<[Value]>::from(vals))
+                    } else {
+                        (
+                            vec![None; args.len()],
+                            alloc::rc::Rc::<[Value]>::from(&[][..]),
+                        )
+                    };
+                    let mut frame = super::ComponentFrame {
+                        carrier_region,
+                        props_start: def.props.start,
+                        args,
+                        cache,
+                        context: context.clone(),
+                        initializing: alloc::collections::BTreeMap::new(),
+                        outer: scope,
+                    };
+                    let next_context = if framed {
+                        let initializers = &self.initializers[def.arm.0 as usize];
+                        let entered = live.enter_component(
+                            previous,
+                            writes,
+                            context,
+                            use_path.clone(),
+                            carrier_region,
+                            *use_idx,
+                            def.props.start,
+                            prop_vals,
+                            || {
+                                for (slot, body) in initializers {
+                                    let value = exact_core_eval::run(body, p, &mut frame)?;
+                                    let ty = p.slot(*slot).ty;
+                                    if !value.conforms(p, ty) {
+                                        return Err(Trap::SlotValue {
+                                            slot: slot.0 as usize,
+                                            typed: value.typed(p, ty),
+                                        });
+                                    }
+                                    frame.initializing.insert(slot.0, value);
+                                }
+                                Ok(core::mem::take(&mut frame.initializing))
+                            },
+                        )?;
+                        frame.context = entered.clone();
+                        entered
+                    } else {
+                        context.clone()
+                    };
+                    let next_slot = SlotLink {
+                        def: u.def.0,
+                        slot_arm: use_frame.and_then(|uf| uf.slot_arm.map(|a| a.0)),
+                        caller_context: context.clone(),
+                        up: slot_chain,
+                    };
+                    self.append(
+                        Group::Arm(def.arm.0),
+                        &use_path,
+                        p,
+                        &mut frame,
+                        &next_context,
+                        previous,
+                        writes,
+                        live,
+                        rows,
+                        budget,
+                        hook,
+                        chain,
+                        Some(&next_slot),
+                    )?;
+                }
+                Site::Slot(slot_idx) => {
+                    let sl = &p.component_slots[*slot_idx as usize];
+                    // Find the innermost enclosing `SlotLink` matching `sl.def`.
+                    let mut cur = slot_chain;
+                    let found = loop {
+                        match cur {
+                            Some(link) if link.def == sl.def.0 => break Some(link),
+                            Some(link) => cur = link.up,
+                            None => break None,
+                        }
+                    };
+                    if let Some(link) = found {
+                        if let Some(fill_arm) = link.slot_arm {
+                            let slot_tag = format!("s{slot_idx}");
+                            let slot_path = format!("{path}:{}:{slot_tag}", slot_tag.len());
+                            let mut caller = CallerScope {
+                                context: &link.caller_context,
+                                base: scope,
+                            };
+                            self.append(
+                                Group::Arm(fill_arm),
+                                &slot_path,
+                                p,
+                                &mut caller,
+                                &link.caller_context,
+                                previous,
+                                writes,
+                                live,
+                                rows,
+                                budget,
+                                hook,
+                                chain,
+                                link.up,
+                            )?;
+                        }
+                    }
+                }
             }
         }
         Ok(())

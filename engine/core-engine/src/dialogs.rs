@@ -37,15 +37,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    /// Select native dialog command presentation (`showModal` / `close`) when the plan uses it.
+    /// Select native dialog command presentation (`showModal` / `close`) when the plan uses it,
+    /// and enable `navigationBack` guard dispatch whenever the plan declares back guards.
     pub fn select_dialog_commands(&mut self) -> Result<bool, String> {
         let required = exact_core_plan::dialog_commands_required(&self.plan);
         self.view.dialogs.selected = required;
+        let back = exact_core_plan::back_guards_required(&self.plan);
+        self.view.dialogs.back = back;
+        if back {
+            self.view.sites.back_guards = true;
+        }
         if required {
-            self.view.dialogs.back = exact_core_plan::back_guards_required(&self.plan);
-            if self.view.dialogs.back {
-                self.view.sites.back_guards = true;
-            }
             if let Some(session) = self.session.as_mut() {
                 session.set_validate_dialog_commands(true);
             }

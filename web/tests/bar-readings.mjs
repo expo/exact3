@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { withLock } from '../../host/web/build-lock.mjs';
+import { withLock } from '../serve/build-lock.mjs';
 
 export const barPath = fileURLToPath(new URL('../../apps/web-fixture/bar.toml', import.meta.url));
 export const readingsPath = fileURLToPath(new URL('../../apps/web-fixture/bar-readings.toml', import.meta.url));

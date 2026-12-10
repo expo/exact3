@@ -719,7 +719,6 @@ fn restored_blocking_checks_select_their_inputs() {
         ("semantics/difftest/tests/recorded_gate.rs", "semantic-recorded-gate"),
         ("tools/browser/cargo.rs", "semantic-recorded-gate"),
         ("kernel/src/lib.rs", "semantic-recorded-gate"),
-        ("runner/src/runner/gates.rs", "semantic-recorded-gate"),
         ("contract/cli/src/main.rs", "semantic-recorded-gate"),
         ("contract/lib/content.contract", "semantic-recorded-gate"),
         ("contract/corpus/branch.contract", "semantic-recorded-gate"),
@@ -952,9 +951,6 @@ fn real_table_policy_uses_one_discovery() {
             units.units.iter().filter(|u| u.builds.is_some()).count(),
             undeclared.len()
         );
-        let sqlite =
-            units.units.iter().find(|u| u.package.as_deref() == Some("exact-raw-sqlite")).unwrap();
-        assert_eq!(sqlite.id, "store-raw-sqlite");
     }
     {
         // real table budget distribution.

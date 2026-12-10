@@ -1,10 +1,11 @@
-use exact_kernel::Kernel;
-use exact_runner::{ControlValue, Event, Outcome, Response, Runner, RunnerLinks, Viewport};
+use exact_data_seam::{Outcome, Response};
+use exact_plan_analysis::viewport::Viewport;
 use serde_json::json;
 
 #[allow(dead_code)]
 #[path = "support/core_engine.rs"]
 mod core_engine;
+use core_engine::{ControlValue, TestEvent as Event, TestRunner as Runner};
 #[allow(dead_code)]
 #[path = "support/differential.rs"]
 mod differential;
@@ -12,17 +13,9 @@ mod differential;
 const SOURCE: &str = include_str!("../../apps/web-fixture/requests/reuse.contract");
 
 fn boot() -> Runner<()> {
-    Runner::boot_with_delivery_linked(
-        RunnerLinks {
-            router: Some(core_engine::checked_router),
-            ..RunnerLinks::ALL
-        },
+    Runner::boot(
         contract::compile(SOURCE).unwrap(),
         (),
-        Kernel::with_monospace(),
-        None,
-        vec![],
-        Default::default(),
         Viewport::default(),
         "/",
     )
@@ -97,12 +90,11 @@ fn settling_a_detail_then_going_back_reasks_on_return() {
     let first = ask(&mut runner, "https://reuse.example/read/one", true);
     answer(&mut runner, first);
 
-    let route = core_engine::checked_router(runner.plan()).unwrap().unwrap();
-    let nav = route.read(runner.slot("nav").unwrap()).unwrap();
+    let nav = runner.committed_router().unwrap();
     let detail = exact_route::top(&nav).unwrap();
     assert_eq!(detail.location(), "/detail/one");
     assert_eq!(runner.location_behind().as_deref(), Some("/"));
-    assert!(runner.host_back(detail.id).unwrap().is_some());
+    assert!(runner.host_back().unwrap().is_some());
     assert!(runner.take_requests().is_empty());
     dispatch(&mut runner, "open-detail", Event::Press);
     let second = ask(&mut runner, "https://reuse.example/read/one", true);

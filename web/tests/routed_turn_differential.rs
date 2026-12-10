@@ -1,10 +1,16 @@
 //! The browser supplies host inputs. The runner owns accepted turns and projections.
 
-use exact_kernel::{ControlKind, Kernel, NodeRef, NodeType, PropId};
-use exact_runner::{ControlValue, Event, Outcome, Response, Runner, RunnerLinks, Viewport};
+use exact_data_seam::{Outcome, Response};
+use exact_kernel::{ControlKind, NodeRef, NodeType, PropId};
+use exact_plan_analysis::viewport::Viewport;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
+
+#[allow(dead_code)]
+#[path = "support/core_engine.rs"]
+mod core_engine;
+use core_engine::{ControlValue, TestEvent as Event, TestRunner as Runner};
 
 #[allow(dead_code)]
 #[path = "support/differential.rs"]
@@ -146,25 +152,10 @@ fn boot(
     plan: &exact_plan::Plan,
     viewport: Viewport,
     url: &str,
-    carried: Option<&exact_runner::Carried>,
+    carried: Option<exact_route::Router>,
 ) -> Runner<()> {
-    #[path = "support/core_engine.rs"]
-    mod core_engine;
-    Runner::boot_with_delivery_linked(
-        RunnerLinks {
-            router: Some(core_engine::checked_router),
-            ..RunnerLinks::ALL
-        },
-        plan.clone(),
-        (),
-        Kernel::with_monospace(),
-        carried,
-        vec![],
-        Default::default(),
-        viewport,
-        url,
-    )
-    .unwrap_or_else(|error| panic!("{url}: {error:?}"))
+    Runner::boot_carrying(plan.clone(), (), viewport, url, carried)
+        .unwrap_or_else(|error| panic!("{url}: {error:?}"))
 }
 
 fn visible<'a>(runner: &'a Runner<()>, test_id: &str) -> Option<NodeRef<'a>> {
@@ -214,7 +205,7 @@ fn home_actions(fixture: &Fixture) -> Value {
             }
             trial
                 .take_router_change()
-                .is_some_and(|change| !change.url.eq("/") && fixture.entries.contains(&change.url))
+                .is_some_and(|(_, url)| url != "/" && fixture.entries.contains(&url))
         })
         .collect();
     assert!(
@@ -232,16 +223,13 @@ fn replay(
     reply: &[u8],
 ) -> Vec<Value> {
     let mut runner = boot(plan, viewport, &journey.entry, None);
-    #[path = "support/core_engine.rs"]
-    mod core_engine;
-    let route = core_engine::checked_router(plan).unwrap().unwrap();
     let mut requests = Vec::new();
     let mut asked = 0;
     let mut committed = 0;
     let mut frames = Vec::new();
 
     for step in std::iter::once(None).chain(journey.steps.iter().map(Some)) {
-        let before = route.read(runner.slot("nav").unwrap()).unwrap();
+        let before = runner.committed_router().unwrap();
         let top = exact_route::top(&before).unwrap();
         let mut input = None;
         let mut offered = None;
@@ -270,17 +258,14 @@ fn replay(
                 input = Some("browser-back");
                 match (target.as_deref(), runner.location_behind()) {
                     (None, _) => None,
-                    (Some(target), Some(behind)) if target == behind => {
-                        Some(runner.host_back(top.id))
-                    }
+                    (Some(target), Some(behind)) if target == behind => Some(runner.host_back()),
                     (Some(target), _) => Some(runner.host_go(target)),
                 }
             }
             Some(Step::BrowserForward { target }) => target.as_ref().map(|target| {
                 input = Some("browser-forward");
                 if runner.location_ahead().as_ref() == Some(target) {
-                    let root = runner.roots()[0];
-                    runner.host_forward(root)
+                    runner.host_forward()
                 } else {
                     runner.host_go(target)
                 }
@@ -300,11 +285,8 @@ fn replay(
                 ))
             }
             Some(Step::Reload) => {
-                let carried = exact_runner::Carried {
-                    router: runner.carry().router,
-                    ..Default::default()
-                };
-                runner = boot(plan, viewport, &top.location(), Some(&carried));
+                let carried = runner.committed_router();
+                runner = boot(plan, viewport, &top.location(), carried);
                 requests.clear();
                 reload = true;
                 None
@@ -319,7 +301,7 @@ fn replay(
             requests.push(request.ticket);
             asked += 1;
         }
-        let router = route.read(runner.slot("nav").unwrap()).unwrap();
+        let router = runner.committed_router().unwrap();
         let mut frame = snapshot(&runner, &router);
         let transition = frames.last().is_some_and(|previous: &Value| {
             previous["url"] != frame["url"] || previous["state"] != frame["state"]
@@ -332,9 +314,9 @@ fn replay(
         frame["work"] = json!(asked);
         frame["commits"] = json!(committed);
         frame["reloaded"] = json!(reload);
-        for command in runner.take_commands() {
-            if command.name == "showModal"
-                && command.args.first().and_then(|value| value.as_str()) == Some("visit-target")
+        for (name, args) in runner.take_commands() {
+            if name == "showModal"
+                && args.first().and_then(|value| value.as_str()) == Some("visit-target")
                 && visible(&runner, "visit-field")
                     .is_some_and(|node| node.props.bool(PropId::Autofocus) == Some(true))
             {
@@ -401,7 +383,7 @@ fn snapshot(runner: &Runner<()>, router: &exact_route::Router) -> Value {
         "url":top.location(), "router": {"tab":router.tab,"tabs":stacks,"next":router.next},
         "nodes":dom.nodes, "state":state,"lists":dom.lists,"sections":dom.sections,"mounted":dom.mounted,
         "visibleVisits":dom.visible_visits,
-        "answerReady": runner.carry().resources.iter().any(|(name, ..)| name == "answers"),
+        "answerReady": runner.resource_ready("answers"),
     })
 }
 

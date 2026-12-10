@@ -644,9 +644,7 @@ fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
         );
         let edit =
             edit::prepare_style(&source, &record, None, Some((&design, held)), None).unwrap();
-        contract::with_design_text(&design, held.into(), || {
-            exact_session::edit::mapped(&edit).unwrap();
-        });
+        exact_session::edit::mapped_with_design(&edit, Some((&design, held))).unwrap();
         assert!(edit.after.contains("row-gap=16"));
         fs::write(missing, before).unwrap();
     }
@@ -663,9 +661,7 @@ fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
     fs::remove_file(app.join("app.json")).unwrap();
     let beside = source.with_extension("forma");
     let edit = edit::prepare_style(&source, &record, None, Some((&beside, &held)), None).unwrap();
-    contract::with_design_text(&beside, held, || {
-        exact_session::edit::mapped(&edit).unwrap();
-    });
+    exact_session::edit::mapped_with_design(&edit, Some((&beside, &held))).unwrap();
 }
 
 #[test]

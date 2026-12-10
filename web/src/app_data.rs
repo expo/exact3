@@ -1,11 +1,11 @@
 //! Publication-time app sources (LLP 1177.023 §5.4 and §6).
 use crate::{diagnostic, lowering, plan::Plan, provenance};
+use exact_data_seam::{DataError, DataSource};
 use exact_diag::Diagnostic;
 use exact_plan::bytecode::instructions;
 use exact_plan::{
     asm::Asm, builder::PlanBuilder, DerivesId, Opcode, Operand, TypeKind, TypesId, Value,
 };
-use exact_data_seam::{DataError, DataSource};
 use std::{fs::File, io::Read, path::Path};
 
 #[path = "app_data_rust.rs"]

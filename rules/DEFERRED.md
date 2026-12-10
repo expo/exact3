@@ -39,21 +39,29 @@ Without one of the two, a reviewer refuses the change.
 
 ## Substrates
 
-- **A second shipping UI engine.** One `Engine` implementation ships. Exact 3 is moving forward with
-  `engine/core` (LLP 1190) and its coupled `layout/`/`text/` solvers (LLP 1186) as that single
-  engine (LLP 1207 D2, Q1). Add no new long-term substrate investment to `engine/interim`, which
-  stays only until `engine/core` finishes its cutover checklist and deletes `engine/interim`, copied
-  `runner/`, `kernel/`, and `vendor/taffy/`.
+- **A second shipping UI engine.** One `Engine` implementation ships. Exact 3 ships `engine/core`
+  (LLP 1190) and its coupled `layout/`/`text/` solvers (LLP 1186) as that single engine (LLP 1207
+  D2, Q1). `engine/interim`, `engine/calls`, `engine/images` (last commit: `3b1af2b9c~1`), and
+  copied `runner/` (`exact-runner`, last commit: `2f5908b85~1`, LLP 1230) are deleted; copied
+  `kernel/` and `vendor/taffy/` remain only until their final test and compiler cutovers finish.
+- **A second shipping Web host.** `web/` (`exact-static-web`) is the single shipping Web compiler
+  and runtime (`LLP 1241`). Last commit holding the retired copied exact2 web stack (`host/web-js/`,
+  `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
+  scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
+  `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
 - **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
   QuickJS-NG runtime (`js/runtime`). Retired in favor of `ibex3` (D3). Last commit holding the
   retired `js/` VM prototype and `js/runtime` code: `7970ef605`.
 - **A new unlinked speculative crate** outside the committed shipping paths (`engine/core` +
-  `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`).
+  `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`). Last commit holding the
+  retired copied `data/` (`exact-data`) composer crate and unused `secrets/broker` feature:
+  `72d12feec` (live `data/crypto/`, `data/actor-api/`, `data/seam/`, and `data/storage.d.ts` remain).
 - **SQLite in an app.** `store/sqlite` is the yardstick Exact's store is measured against and an arm
   of the power-cut rig. No app links it (D4). Exact's own store at SQLite-comparable binary size
-  (~800–880 KB) is accepted without a separate beta size-cut track.
+  (~800–880 KB) is accepted without a separate beta size-cut track. Last commit holding the retired
+  unlinked `store/raw-sqlite` crate: `72d12feec`.
 - **Sync server expansion** (`sync/`), until an in-tree app uses a collection end to end on a phone
   (D4). Last commit holding the retired `sync/` code: `93d82574383cf89da8879e1b4608c3a7ebb53dd3`.
 - **Secondary orders and counted prefixes in the collection engine.** `store/collection` holds one
@@ -140,6 +148,31 @@ Without one of the two, a reviewer refuses the change.
   compile-time `pages=` static-web prerendering with closed-domain routing parity and `--previous`
   URL continuity (`0 B` Plan/web cost when unused, `apps/hello == 442 B`, bit-identical Plan format
   digests).
+- **Metal bounded `DrawIndexedIndirect`, `gpu/painter` Slice 2 (EXGL glyph atlas + GPU Gaussian blur), and Vector Swarm trial game**
+  ([LLP 1239](../llp/1239-metal-indexed-indirect-painter-slice2-and-trial-game.rfc.md) D1–D3;
+  owner waiver 2026-12-09, amending LLP 1207 D9): adds safe MSL-clamped `DrawIndexedIndirect` in
+  `gpu/metal`, opt-in `EXGL` v1–v3 dual-atlas glyph cache and tiled two-pass separable Gaussian blur
+  in `gpu/painter` (`<= 12 MiB` real `MetalMemory`, zero WGSL under `--cfg exact_baked_shaders`),
+  and the in-tree `apps/vector-swarm` / `game/fixtures/vector-swarm` hardware trial consumer (`0 B`
+  in `apps/hello`, `gpu/` leaf boundary preserved).
+- **Prebuilt stampable iOS development hosts, portable unsigned stamping, and signed release catalog**
+  ([LLP 1242](../llp/1242-prebuilt-stampable-ios-hosts-and-release-catalog.rfc.md) D1–D6, waived
+  2026-12-06): target-neutral `ios-dev-host` / `ios-sim-host` parts, clean-Linux/macOS development-flavor
+  unsigned stamping (`LocalStampPrebuiltHost`, amending `LLP 1209.002` D1) with an explicit `P9`
+  development-preview exception for Ad Hoc / AppDrop tester previews (keeping all `--release` builds on
+  per-app Mac catalogue linking), a thin Tier-1 + `URLSession` `dev-device` walking skeleton on
+  `engine/core`, and an immutable per-head hash-chained signed release catalog (`trust/catalog.txt`)
+  verified in `toolchain/src/catalog.rs`.
+- **Session-scoped OS-font `GlyphRasterizer` bridge (`exact-game-os-text`) and WPT CSS Layout `O4` solver expansion**
+  ([LLP 1244](../llp/1244-os-glyph-bridge-and-wpt-o4-layout-solvers.rfc.md) D1–D2; owner waiver
+  2026-12-09): adds zero-root-dep Apple CoreText/CoreGraphics and Android `TextRunShaper`/`Canvas`
+  OS glyph shaping & rasterization (`Alpha8` + premultiplied `Rgba8` color emoji) into
+  `gpu/painter` Slice 2 for `apps/vector-swarm` (`0 B` in `apps/hello` and non-text worlds, `P12`
+  session-scoped caches), and expands production `layout/{api,block,flex,grid}` solvers with
+  vertical writing modes (`vertical-rl`/`vertical-lr`), orthogonal items, native `min-content`/
+  `max-content`/`fit-content`/`stretch`, `LastBaseline`, clearing `<br>`, `display: flow-root`,
+  multi-occurrence/unknown named grid lines, and abspos self-alignment (`49 -> 345 / 1,056` WPT
+  matches, `0` differs against pinned `HeadlessChrome/156.0.8078.4`).
 
 ## Named debt carried past M2
 
@@ -152,6 +185,3 @@ decision record.
   (LLP 1177 section 5; `explore-engine/findings.toml`).
 - Durable carriers: reload with pending durable work, and restore from a durable checkpoint
   (LLP 1177 section 5).
-- The two copied-code costs in `engine/interim`: a list reply applied by walking every row, and one
-  changed row re-solving the list's flex container. They are retired when `engine/core` replaces
-  `engine/interim` (LLP 1207 D2).

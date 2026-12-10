@@ -10,6 +10,7 @@ name = "exact-apple-tool"
 path = "src/main.rs"
 
 [dependencies]
+exact-apple-stamp = { path = "../stamp" }
 exact-vector = { path = "../../vector" }
 exact-canvas = { path = "../../canvas" }
 exact-schema = { path = "../../kernel/schema" }
@@ -25,6 +26,7 @@ exact-op = { path = "../../cli/op" }
 exact-session-host = { path = "../../session/host" }
 exact-diag = { path = "../../diag" }
 exact-delivery = { path = "../../delivery" }
+exact-loader = { path = "../../loader" }
 exact-scene = { path = "../../scene", features = ["native_headers"] }
 exact-plan = { path = "../../plan" }
 serde = { version = "1", features = ["derive"] }
@@ -43,11 +45,10 @@ exact-core-layout = { path = "../../engine/core-layout" }
 exact-apple-session = { path = ".." }
 exact-apple-images = { path = "../images" }
 exact-apple-images-shown = { path = "../images-shown" }
-png = "0.17"
+png = "0.18"
 ring = "0.17"
 tempfile = "3"
 exact-engine-slice = { path = "../../engine/slice" }
-exact-loader = { path = "../../loader" }
 exact-auth-test-idp = { path = "../../auth/test-idp" }
 
 [lints.rust]

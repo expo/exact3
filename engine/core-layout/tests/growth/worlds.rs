@@ -232,7 +232,7 @@ fn depth(n: usize, refused: bool) -> World {
     let leaf = measured(&mut t, row);
     if refused {
         let mut style = block();
-        style.writing.mode = WritingMode::VerticalRl;
+        style.writing.mode = WritingMode::SidewaysRl;
         t.set_style(leaf, style);
     }
     World {
@@ -248,7 +248,7 @@ fn refused(n: usize) -> World {
     let mut t = world.tree;
     let last = *t.children(world.roots[0]).last().unwrap();
     let mut style = sized(3., 4.);
-    style.writing.mode = WritingMode::VerticalRl;
+    style.writing.mode = WritingMode::SidewaysRl;
     t.set_style(last, style);
     World { tree: t, ..world }
 }

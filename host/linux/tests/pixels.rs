@@ -46,8 +46,10 @@ fn directory() -> PathBuf {
 /// exact2's image of `page` at one device pixel a point, as `0xFFRRGGBB` pixels.
 fn image(page: &str) -> (u32, u32, Vec<u32>) {
     let file = std::fs::File::open(directory().join(format!("{page}-1x.png"))).unwrap();
-    let mut reader = png::Decoder::new(file).read_info().unwrap();
-    let mut bytes = vec![0; reader.output_buffer_size()];
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .unwrap();
+    let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut bytes).unwrap();
     assert_eq!(info.color_type, png::ColorType::Rgba);
     let pixel =

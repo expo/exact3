@@ -16,15 +16,15 @@
 //!   arguments by the action's parameter types.
 //!
 //! The driver reads each view's declaration from the app's packages and
-//! sets it here for the lowering that follows ([`DeclaredViews::set`]); a
-//! prop it declares is held to its type (`contract-view-prop`).
+//! passes it in [`crate::LowerOptions::declared_views`]; a prop it declares
+//! is held to its type (`contract-view-prop`).
 
+use crate::cx::LowerCx;
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr};
 use contract_types::Ty;
 use exact_plan::{ActionsId, Code, EventKind};
 use serde_json::{json, Value as Json};
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 /// What marks a declared event's handler: its bound argument's prefix.
@@ -43,55 +43,29 @@ pub struct DeclaredView {
     pub events: BTreeMap<String, Vec<String>>,
 }
 
-thread_local! {
-    static DECLARED: RefCell<BTreeMap<String, DeclaredView>> = RefCell::default();
+pub(crate) fn declared(cx: &LowerCx, tag: &str) -> Option<DeclaredView> {
+    cx.declared_views.get(tag).cloned()
 }
 
-/// The views the app's packages declare, by tag, for the lowering on this
-/// thread until it is dropped.
-pub struct DeclaredViews(());
-
-impl DeclaredViews {
-    /// Declare `views` until the guard is dropped.
-    pub fn set(views: BTreeMap<String, DeclaredView>) -> Self {
-        DECLARED.with(|d| *d.borrow_mut() = views);
-        DeclaredViews(())
-    }
-}
-
-impl Drop for DeclaredViews {
-    fn drop(&mut self) {
-        DECLARED.with(|d| d.borrow_mut().clear());
-    }
-}
-
-pub(crate) fn declared(tag: &str) -> Option<DeclaredView> {
-    DECLARED.with(|d| d.borrow().get(tag).cloned())
-}
-
-pub(crate) fn declarations() -> BTreeMap<String, DeclaredView> {
-    DECLARED.with(|d| d.borrow().clone())
+pub(crate) fn declarations(cx: &LowerCx) -> BTreeMap<String, DeclaredView> {
+    cx.declared_views.clone()
 }
 
 pub(crate) fn used_extensions(
+    cx: &LowerCx,
     nodes: &[contract_syntax::Node],
 ) -> std::collections::BTreeSet<String> {
-    DECLARED.with(|d| {
-        let d = d.borrow();
-        crate::native::module_tags_in(nodes)
-            .iter()
-            .filter_map(|(tag, _)| d.get(tag).map(|v| v.extension.clone()))
-            .collect()
-    })
+    crate::native::module_tags_in(nodes)
+        .iter()
+        .filter_map(|(tag, _)| cx.declared_views.get(tag).map(|v| v.extension.clone()))
+        .collect()
 }
 
 /// Whether the package view `tag` declares a prop named `name`.
-pub(crate) fn declares_prop(tag: &str, name: &str) -> bool {
-    DECLARED.with(|d| {
-        d.borrow()
-            .get(tag)
-            .is_some_and(|v| v.props.contains_key(name))
-    })
+pub(crate) fn declares_prop(cx: &LowerCx, tag: &str, name: &str) -> bool {
+    cx.declared_views
+        .get(tag)
+        .is_some_and(|v| v.props.contains_key(name))
 }
 
 /// Whether string literal `value` is one of the cases enum declaration `decl` (or its option) names: a literal

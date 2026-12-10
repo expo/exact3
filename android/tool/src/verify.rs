@@ -174,6 +174,7 @@ fn measure(bytes: &[u8], product: Product, delivery: bool) -> Result<Sizes> {
 pub(crate) struct Entry<'a> {
     pub(crate) name: &'a str,
     pub(crate) method: u16,
+    pub(crate) uncompressed_len: usize,
     pub(crate) data: &'a [u8],
 }
 
@@ -227,9 +228,10 @@ pub(crate) fn entry<'a>(
     let flags = half(central, 8);
     let name = central.get(46..name_end)?;
     let len = word(central, 20) as usize;
+    let uncompressed_len = word(central, 24) as usize;
     if flags & 1 != 0
         || !matches!(method, 0 | 8)
-        || method == 0 && len != word(central, 24) as usize
+        || method == 0 && len != uncompressed_len
         || half(local, 6) != flags
         || half(local, 8) != method
         || local[14..26] != central[16..28]
@@ -243,6 +245,7 @@ pub(crate) fn entry<'a>(
         Entry {
             name: std::str::from_utf8(name).ok()?,
             method,
+            uncompressed_len,
             data: local.get(start..start.checked_add(len)?)?,
         },
         next,

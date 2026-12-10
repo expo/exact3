@@ -234,10 +234,18 @@ final class AlertChecks {
         CommandLine.arguments.contains("--alerts-disabled-update")
           ? "Disable action" : "Widen actions")
     case 14:
-      let refusal = host.failure?.text
-      check(
-        refusal?.contains("open alert action list changed") == true,
-        "live action update refused by name, got \(refusal ?? "no refusal")")
+      if CommandLine.arguments.contains("--alerts-disabled-update") {
+        let remove = alert()?.actions.first { $0.title == "Remove" }
+        check(
+          host.failure == nil && alert()?.presentingViewController != nil
+            && remove?.isEnabled == false,
+          "live disabled toggle updates UIAlertAction.isEnabled in place without refusing")
+      } else {
+        let refusal = host.failure?.text
+        check(
+          refusal?.contains("open alert action list changed") == true,
+          "live action update refused by name, got \(refusal ?? "no refusal")")
+      }
       finish()
       return
     default:

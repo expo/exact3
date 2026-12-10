@@ -10,6 +10,18 @@ pub fn prepare(
     name: &str,
     value: &str,
 ) -> Result<(String, Option<Vec<u8>>, Option<BuildInput>), String> {
+    let mut session = contract::CompileSession::new();
+    prepare_in(&mut session, bundle, source, current, name, value)
+}
+
+pub fn prepare_in(
+    session: &mut contract::CompileSession,
+    bundle: &Path,
+    source: &Path,
+    current: Option<&str>,
+    name: &str,
+    value: &str,
+) -> Result<(String, Option<Vec<u8>>, Option<BuildInput>), String> {
     let missing = || format!("set-token {name}: add app.forma or select a design in app.json.");
     let design = contract::design_path(source).ok_or_else(missing)?;
     let before = match current {
@@ -21,9 +33,9 @@ pub fn prepare(
                 .to_owned()
         })?,
     };
-    let params = contract::forma_params::params_of(source);
+    let params = session.params_of(source);
     if params.failed {
-        if let Err(error) = contract::compile_path(source) {
+        if let Err(error) = session.compile_path(source) {
             let app = source.parent().expect("private app directory");
             return Err(
                 exact_session::edit::compile_refusal(error, app, Some("iOS"))

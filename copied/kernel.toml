@@ -61,6 +61,7 @@ budget_ms = 1200
 measured_ms = 597
 # Processor readings_ms = [597, 482, 541, 535, 538]
 package = "exact-textflow"
+paths = ["text/engine/tests/breaks.txt"]
 warm_seconds = 0.359
 
 [[copy]]

@@ -10,6 +10,7 @@
 //! token's name is that token wherever it stands in the shorthand. A word
 //! inside quotes, or touching a template's `${…}`, is left as written.
 
+use crate::var_tokens;
 use contract_syntax::{Attr, Expr, File, Node, Span, TemplatePart};
 use exact_forma as forma;
 
@@ -67,32 +68,87 @@ pub fn tokens(
     params: &[crate::params::ParamToken],
     components: &[String],
 ) -> Vec<(String, String)> {
-    let design = match design {
+    tokens_and_var_tokens(design, packages, params, components, None).0
+}
+
+/// Compute both motion tokens and `var()` tokens in a single Forma parse and fold when
+/// their effective inputs match (no params and no inline theme overriding an absent design),
+/// eliminating redundant per-compile Forma parsing and folding (`LLP 1243.000` D3.1).
+pub fn tokens_and_var_tokens(
+    design: Option<&str>,
+    packages: &[contract_syntax::DesignSource],
+    params: &[crate::params::ParamToken],
+    components: &[String],
+    theme: Option<&contract_syntax::ThemeDecl>,
+) -> (Vec<(String, String)>, crate::var_tokens::Tokens) {
+    let (parsed_design, design_parsed) = match design {
         Some(text) => match forma::parse(text) {
-            Ok(d) => Some(d),
-            Err(_) => return Vec::new(),
+            Ok(d) => (Some(d), true),
+            Err(_) => (None, false),
         },
-        None => None,
+        None => (None, true),
     };
-    let design = crate::theme::packages::merge(design, packages).0;
-    let mut design = match design {
-        Some(d) => d,
-        None if params.is_empty() => return Vec::new(),
-        None => forma::Design::default(),
+    let merged = if design.is_some() && !design_parsed {
+        None
+    } else {
+        crate::theme::packages::merge(parsed_design.clone(), packages).0
     };
-    // A component's duration and easing params are written in as its rows
-    // read them (LLP 1121 D15), the app's value (its `params` line) if set.
-    crate::params::add_to(&mut design, params, components);
-    crate::theme::stand_in_profiles(&mut design);
-    let Ok(folding) = forma::check_design(design, &crate::theme::vocab()) else {
-        return Vec::new();
+    let mut folded_for_motion: Option<forma::Folding> = None;
+    let motion_tokens = if design.is_some() && !design_parsed {
+        Vec::new()
+    } else {
+        match merged {
+            Some(mut d) => {
+                crate::params::add_to(&mut d, params, components);
+                crate::theme::stand_in_profiles(&mut d);
+                if let Ok(folding) = forma::check_design(d, crate::theme::vocab_ref()) {
+                    let tokens = folding
+                        .tokens
+                        .iter()
+                        .filter(|t| matches!(t.kind, forma::Kind::Duration | forma::Kind::Easing))
+                        .filter_map(|t| Some((t.name.clone(), t.values.first()?.css())))
+                        .collect();
+                    folded_for_motion = Some(folding);
+                    tokens
+                } else {
+                    Vec::new()
+                }
+            }
+            None if params.is_empty() => Vec::new(),
+            None => {
+                let mut d = forma::Design::default();
+                crate::params::add_to(&mut d, params, components);
+                crate::theme::stand_in_profiles(&mut d);
+                forma::check_design(d, crate::theme::vocab_ref())
+                    .map(|folding| {
+                        folding
+                            .tokens
+                            .iter()
+                            .filter(|t| {
+                                matches!(t.kind, forma::Kind::Duration | forma::Kind::Easing)
+                            })
+                            .filter_map(|t| Some((t.name.clone(), t.values.first()?.css())))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+        }
     };
-    folding
-        .tokens
-        .iter()
-        .filter(|t| matches!(t.kind, forma::Kind::Duration | forma::Kind::Easing))
-        .filter_map(|t| Some((t.name.clone(), t.values.first()?.css())))
-        .collect()
+    // Reuse the motion fold directly for `var_tokens::Tokens` when the effective design
+    // is identical (app design or packages without an overriding inline theme and no params
+    // that could perturb token checking).
+    let reusable = folded_for_motion
+        .as_ref()
+        .filter(|_| params.is_empty() && (design.is_some() || theme.is_none()));
+    let var_tokens = crate::var_tokens::Tokens::from_parsed(
+        design.is_some(),
+        parsed_design.as_ref(),
+        design_parsed,
+        packages,
+        theme,
+        reusable,
+    );
+    (motion_tokens, var_tokens)
 }
 
 /// `text` with each motion token it names written as its value, and the
@@ -263,7 +319,11 @@ pub(crate) fn attrs(list: &[Attr], tokens: &[(String, String)]) -> Option<Vec<At
 /// styles, keyframes and views, and give back the sites: those rows'
 /// literals, and the component arguments whose literals name a token (an
 /// expansion writes those in, [`attrs`]).
-pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
+pub fn substitute(
+    file: &mut File,
+    tokens: &[(String, String)],
+    vars: Option<&var_tokens::Tokens>,
+) -> Vec<Site> {
     let mut sites = Vec::new();
     if tokens.is_empty() {
         return sites;
@@ -293,6 +353,7 @@ pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
     fn nodes(
         list: &mut [Node],
         tokens: &[(String, String)],
+        vars: Option<&var_tokens::Tokens>,
         rows: &mut dyn FnMut(&mut Vec<Attr>, &mut Vec<Site>),
         sites: &mut Vec<Site>,
     ) {
@@ -302,7 +363,7 @@ pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
                     attrs: a, children, ..
                 } => {
                     rows(a, sites);
-                    nodes(children, tokens, rows, sites);
+                    nodes(children, tokens, vars, rows, sites);
                 }
                 Node::Use {
                     name,
@@ -313,6 +374,9 @@ pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
                     // Read, not written: the argument may be no motion row's.
                     for a in args.iter() {
                         let mut value = a.value.clone();
+                        if let Some(vars) = vars {
+                            var_tokens::write_names(&mut value, vars);
+                        }
                         let mut found = Vec::new();
                         rewrite(&mut value, tokens, &mut found);
                         sites.extend(found.into_iter().map(|(span, tokens)| Site {
@@ -322,18 +386,18 @@ pub fn substitute(file: &mut File, tokens: &[(String, String)]) -> Vec<Site> {
                             tokens,
                         }));
                     }
-                    nodes(children, tokens, rows, sites);
+                    nodes(children, tokens, vars, rows, sites);
                 }
                 node => {
                     for list in node.child_lists_mut() {
-                        nodes(list, tokens, rows, sites);
+                        nodes(list, tokens, vars, rows, sites);
                     }
                 }
             }
         }
     }
     for c in &mut file.components {
-        nodes(&mut c.view, tokens, &mut rows, &mut sites);
+        nodes(&mut c.view, tokens, vars, &mut rows, &mut sites);
     }
     sites
 }

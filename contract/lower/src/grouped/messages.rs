@@ -2,6 +2,7 @@
 
 use super::{is, Stray};
 use contract_syntax::{Attr, Expr, Node};
+use std::collections::HashSet;
 
 /// LLP 1116.014 D1: the edit that puts a `header` or `footer` where UIKit
 /// draws one. Its words may change (`text (on ? "A" : "B")`); what comes and
@@ -65,21 +66,28 @@ pub(super) fn label(tag: &str, children: &[Node]) -> String {
     }
 }
 
+/// Whether a label's children are the one text UIKit draws: a `text`, or,
+/// after [`fold_label`], a chain of texts kept as written because an arm
+/// owns a declaration, which shows one text at a time.
+pub(super) fn text_label(children: &[Node]) -> bool {
+    matches!(children, [only] if is(only, "text") || fold(only).is_some())
+}
+
 /// Whether `c` is a `header` or `footer` lowering folds into one text
 /// ([`fold_label`]) when it labels a grouped list's section: the design
 /// server's write check leaves its rows to the build (`theme::scan`).
-pub(crate) fn folds(c: &Node) -> bool {
-    matches!(c, Node::Element { tag, .. } if tag == "header" || tag == "footer")
-        && fold_label(c).is_some()
+pub(crate) fn folds(c: &Node, declaration_arms: &HashSet<(u32, u8)>) -> bool {
+    fold_label(c, declaration_arms).is_some()
 }
 
 /// LLP 1116.017 D3: a `header` or `footer` whose one child is an `if` /
 /// `else if` / `else` chain, every arm one `text` with the same literal
 /// attributes, is that one `text` with its words chosen by the same
 /// conditions in order. A `match` among them is read as an `if` is, its
-/// words chosen by a `match` expression. `None` leaves the label to its
-/// refusal.
-pub(super) fn fold_label(label: &Node) -> Option<Node> {
+/// words chosen by a `match` expression. `None` leaves the label as
+/// written. A chain is not folded away when one of its arms owns a
+/// declaration (`declaration_arms`): what the arm owns would go with it.
+pub(super) fn fold_label(label: &Node, declaration_arms: &HashSet<(u32, u8)>) -> Option<Node> {
     let Node::Element {
         tag,
         positional,
@@ -91,9 +99,22 @@ pub(super) fn fold_label(label: &Node) -> Option<Node> {
     else {
         return None;
     };
-    let [chain] = children.as_slice() else {
+    if !matches!(tag.as_str(), "header" | "footer") {
+        return None;
+    }
+    let [chain @ (Node::When { .. } | Node::Match { .. })] = children.as_slice() else {
         return None;
     };
+    if !declaration_arms.is_empty()
+        && Node::walk(children).any(|node| match node {
+            Node::When { tag, .. } | Node::Match { tag, .. } => {
+                declaration_arms.contains(&(*tag, 0)) || declaration_arms.contains(&(*tag, 1))
+            }
+            _ => false,
+        })
+    {
+        return None;
+    }
     let (words, text_attrs, text_span) = fold(chain)?;
     Some(Node::Element {
         tag: tag.clone(),
@@ -130,6 +151,23 @@ fn fold(node: &Node) -> Option<(Expr, Vec<Attr>, contract_syntax::Span)> {
             _ => None,
         }
     };
+    // A constant `if` with one live arm around an owning arm is that arm.
+    if let Node::When {
+        cond: Expr::Bool(on, _),
+        then,
+        otherwise,
+        ..
+    } = node
+    {
+        let (live, dead) = if *on {
+            (then, otherwise)
+        } else {
+            (otherwise, then)
+        };
+        if dead.is_empty() {
+            return arm(live);
+        }
+    }
     let (first, second) = match node {
         Node::When {
             then, otherwise, ..

@@ -9,7 +9,7 @@ exact --static-web build . --out dist
 Choose an output directory that does not exist. Exact publishes it after the build succeeds.
 
 Open `dist/index.html` in your browser to see the first page. To follow links between pages with literal paths, serve the output directory with any static file server. Configure the server to return `404.html` with HTTP status 404 for unknown paths.
-From an Exact checkout, run `exact --static-web build APP --out dist --json > dist.json` and `bun host/web/serve.mjs --publication dist` to serve the publication with its recorded per-document Content Security Policy. The server requires a valid build envelope adjacent to the publication directory.
+From an Exact checkout, run `exact --static-web build APP --out dist --json > dist.json` and `bun web/serve/serve.mjs --publication dist` to serve the publication with its recorded per-document Content Security Policy. The server requires a valid build envelope adjacent to the publication directory.
 
 If you are building Exact from source, see the [checkout instructions](README.md).
 

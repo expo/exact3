@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 exact-delivery = { path = "../../delivery" }
+exact-loader = { path = "../../loader" }
 exact-module-schema = { path = "../../modules/schema" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -17,5 +18,4 @@ toml = "1"
 
 [dev-dependencies]
 ring = "0.17"
-exact-piece-table = { path = "../../piece-table" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }

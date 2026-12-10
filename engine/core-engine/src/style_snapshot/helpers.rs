@@ -83,7 +83,11 @@ fn parse_core_row_keys(address: &str) -> Option<Vec<String>> {
         let length: usize = length.parse().ok()?;
         let (identity, after) = (identity.get(..length)?, identity.get(length..)?);
         rest = after;
-        if digits(identity) == identity.len() {
+        if digits(identity) == identity.len()
+            || identity
+                .strip_prefix('u')
+                .is_some_and(|u| !u.is_empty() && digits(u) == u.len())
+        {
             continue;
         }
         keys.push(format_core_key(identity));

@@ -2011,3 +2011,87 @@ Repaired, by its machine-applicable fix:
   }
   $ exact fmt --check app.contract
 ```
+
+<a id="build.release-requires-catalogue-link"></a>
+## `build.release-requires-catalogue-link`
+
+Release iOS builds require per-app catalogue linking. finding, error; emitted by cli.
+
+```text
+Prebuilt iOS development hosts (`ios-dev-host`, `ios-sim-host`) serve
+development-flavor builds only (`LLP 1242` §1, D3). Every `--release` build
+across all five E7 distribution profiles uses per-app dead-stripped catalogue
+linking on macOS with Xcode or a configured remote iOS host.
+
+Failing input:
+  --- app.contract
+  component Hello
+    view
+      text "Hello"
+  --- app.json
+  {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}
+  $ exact build ios --release --unsigned
+
+Its record:
+  error[build.release-requires-catalogue-link] finding: Release iOS builds require per-app catalogue linking
+    release iOS builds cannot stamp prebuilt development hosts; use per-app catalogue linking on macOS with Xcode or configure EXACT_REMOTE_IOS_HOST
+    lost      No release iOS bundle was built.
+    fix       Inspect release build requirements with --plan: exact build ios --release --plan --json [a step to complete]
+    doc       diag/REFERENCE.md#build.release-requires-catalogue-link
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="build.signing-unavailable"></a>
+## `build.signing-unavailable`
+
+Code signing is unavailable on this host. environment, error; emitted by cli.
+
+```text
+Apple `/usr/bin/codesign` is available on macOS only (`LLP 1242` D3). Pass
+`--unsigned` on Linux or non-Mac hosts to emit a deterministic unsigned `.app`
+bundle and `entitlements.plist` for external signing.
+
+Failing input:
+  --- signing-unavailable
+  x86_64-unknown-linux-gnu
+
+Its record:
+  error[build.signing-unavailable] environment: Code signing is unavailable on this host
+    Apple codesign is unavailable on `x86_64-unknown-linux-gnu`; pass `--unsigned` to emit an unsigned .app bundle and entitlements.plist
+    lost      No iOS app bundle was produced.
+    fix       Stamp an unsigned development .app bundle: exact build ios --unsigned [possibly wrong: read it first]
+    doc       diag/REFERENCE.md#build.signing-unavailable
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="build.stamp-refused"></a>
+## `build.stamp-refused`
+
+The app cannot be stamped onto the prebuilt iOS development host. finding, error; emitted by cli.
+
+```text
+Prebuilt development-host stamping refused the app because it requires a
+per-app native iOS binary, failed Contract/ABI admission, or lacked a valid
+host pack (`LLP 1242` D3/D4). Run `exact build ios --plan --json` to inspect
+each blocker.
+
+Failing input:
+  --- app.contract
+  component Hello
+    view
+      text "Hello"
+  --- app.json
+  {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"},"worlds":{"w":"exact-world"}}
+  $ exact build ios --unsigned
+
+Its record:
+  error[build.stamp-refused] finding: The app cannot be stamped onto the prebuilt iOS development host
+    app is not stampable onto prebuilt iOS development host: manifest_native_binary: `worlds` requires a native iOS binary
+    lost      No iOS development bundle was stamped.
+    fix       Inspect structured blockers with --plan --json: exact build ios --plan --json [a step to complete]
+    doc       diag/REFERENCE.md#build.stamp-refused
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```

@@ -188,9 +188,7 @@ pub fn census<'a>(
 }
 
 fn out_of_scope(path: &str) -> bool {
-    ["vendor/", "trials/", "game/trials/", "js/vm/", "js/vm-api/", "js/vm-fixtures/", "js/test262/"]
-        .iter()
-        .any(|prefix| path.starts_with(prefix))
+    ["vendor/", "game/trials/", "js/test262/"].iter().any(|prefix| path.starts_with(prefix))
 }
 
 fn test_directory(path: &str) -> Option<&str> {

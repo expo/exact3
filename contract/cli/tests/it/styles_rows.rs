@@ -2,9 +2,9 @@
 //! keywords and `currentcolor`, and `position-area`, proven on the kernel's
 //! rows after boot. Split from styles.rs.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Color, Kernel};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 #[derive(Default)]
 struct NoData;

@@ -1,9 +1,11 @@
 //! Inline archives preserve one paragraph and an optional image, not box layout.
 use super::{refusal, CompileError};
+use crate::bake::{BakedSession, BootOptions};
 use contract_syntax::Span;
-use exact_kernel::{Display, Kernel, NodeType, PropId};
-use exact_plan::Plan;
-use exact_runner::{DataError, DataSource, Runner, Value, Viewport};
+use exact_data_seam::{DataError, DataSource};
+use exact_kernel::{Display, NodeType, PropId};
+use exact_plan::{Plan, Value};
+use exact_plan_analysis::viewport::Viewport;
 
 struct NoData;
 impl DataSource for NoData {
@@ -23,12 +25,13 @@ pub(super) fn check(plan: &Plan, families: &[String], span: Span) -> Result<(), 
             vec![refusal("snapshot-inline", format!(
             "widget {} accessoryInline at {width} × {height}: {why}; emit exactly one `text` or `time` leaf plus at most one optional image, using `snapshot_viewport` to keep other families' layout", plan.snapshot_entry), span)]
         };
-        let runner = Runner::boot(
+        let runner = BakedSession::boot(
             plan.clone(),
             NoData,
-            Kernel::with_monospace(),
-            Viewport::sized(width, height),
-            "/",
+            BootOptions {
+                viewport: Viewport::sized(width, height),
+                ..BootOptions::default()
+            },
         )
         .map_err(|e| fail(format!("preview evaluation failed: {e:?}")))?;
         let kernel = runner.kernel();

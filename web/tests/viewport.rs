@@ -57,7 +57,7 @@ fn publish(
 #[test]
 fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
     let declarations = include_str!("fixtures/viewport/unprovided.contract");
-    for field in exact_runner::viewport::FIELDS.iter().filter(|f| {
+    for field in exact_plan_analysis::viewport::FIELDS.iter().filter(|f| {
         !["width", "height", "pointer"].contains(f)
             && !TOPOLOGY_FIELDS.iter().any(|(field, ..)| field == *f)
     }) {
@@ -663,7 +663,7 @@ fn viewport_gate_without_facts_keeps_the_guard_bytes() {
 #[test]
 fn viewport_topology_comparisons() {
     use exact_plan::Opcode::{self, Eq, Ge, Gt, Le, Lt, Ne};
-    use exact_runner::{
+    use exact_plan_analysis::{
         viewport::{Posture, Viewport},
         viewport_reads::{Comparison, Constant},
     };

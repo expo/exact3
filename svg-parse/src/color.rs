@@ -141,16 +141,15 @@ impl SvgPaint {
             let inner = t[4..close].trim().trim_matches(|c| c == '"' || c == '\'');
             let id = inner.strip_prefix('#').filter(|id| !id.is_empty())?;
             let rest = t[close + 1..].trim();
-            if !rest.is_empty()
-                && !matches!(
-                    SvgPaint::parse(rest),
-                    Some(SvgPaint::None | SvgPaint::CurrentColor | SvgPaint::Color(_))
-                )
-            {
+            if !rest.is_empty() && Self::parse_non_url(rest).is_none() {
                 return None;
             }
             return Some(SvgPaint::Url(id.into()));
         }
+        Self::parse_non_url(t)
+    }
+
+    fn parse_non_url(t: &str) -> Option<SvgPaint> {
         if t.eq_ignore_ascii_case("none") {
             return Some(SvgPaint::None);
         }

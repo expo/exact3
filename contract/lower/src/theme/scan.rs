@@ -7,7 +7,7 @@ use super::role_named;
 use contract_syntax::{Attr, Component, Expr, File, Node, Span, Stmt, TemplatePart};
 use exact_forma::Design;
 use exact_kernel_style::{StyleCodec, StyleId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// CSS's colour functions: an expression over a token is one of them.
 const COLOUR_FNS: &[&str] = &[
@@ -281,6 +281,76 @@ fn prepared(
 }
 
 impl Read {
+    /// Lightweight scan used by ordinary builds (outside `with_design_scan`) where the
+    /// design server's row-check map (`rows`/`left`) is never read. Collects the exact same
+    /// `literals`, `computed`, `computed_measure`, and `folded` sets as [`Read::of`].
+    pub(crate) fn of_lite(file: &File, root: &Component) -> Read {
+        let mut literals: Vec<(String, Span, bool)> = Vec::new();
+        let mut computed = false;
+        let mut computed_measure = false;
+        let mut attrs = |attrs: &[Attr]| {
+            for a in attrs {
+                let colour = colour_attr(&a.name);
+                computed |= colour && !literal(&a.value);
+                computed |= a.name == "atomFaces";
+                computed_measure |=
+                    measure_attr(&a.name) && !literal(&a.value) && !number(&a.value);
+                if colour {
+                    values(&a.value, &mut literals);
+                }
+                walk_strings(&a.value, false, &mut literals);
+            }
+        };
+        for s in &file.styles {
+            attrs(&s.attrs);
+        }
+        for node in Node::walk(&root.view) {
+            match node {
+                Node::Element { attrs: a, .. }
+                | Node::WithStyle { attrs: a, .. }
+                | Node::Section { attrs: a, .. } => attrs(a),
+                _ => {}
+            }
+        }
+        let mut folded = BTreeSet::new();
+        for a in file
+            .keyframes
+            .iter()
+            .flat_map(|k| &k.frames)
+            .flat_map(|f| &f.attrs)
+        {
+            if colour_attr(&a.name) {
+                if let Some(text) = crate::keyframes::constant(&a.value, &file.fns) {
+                    folded.extend(words(&text).map(str::to_string));
+                    literals.push((text, a.span, true));
+                }
+            }
+        }
+        let mut loose = |e: &Expr| walk_strings(e, false, &mut literals);
+        let bindings = root.derives.iter().chain(&root.states);
+        for e in file
+            .fns
+            .iter()
+            .map(|f| &f.body)
+            .chain(bindings.map(|b| &b.expr))
+        {
+            loose(e);
+        }
+        for a in &root.actions {
+            stmts(&a.body, &mut loose);
+        }
+        let mut seen = std::collections::HashSet::new();
+        literals.retain(|(text, _, strict)| seen.insert((text.clone(), *strict)));
+        Read {
+            literals,
+            computed,
+            computed_measure,
+            folded,
+            rows: Vec::new(),
+            left: super::rows::Left::default(),
+        }
+    }
+
     /// What `file`'s styles, `root`'s view and the `fn`s, states, derives and
     /// actions they read say about token uses.
     /// `declared`: the app's fonts, which a font row is judged with;
@@ -288,10 +358,12 @@ impl Read {
     /// judge a computed row as lowering does; a `for` or `match` arm's
     /// typing pushes its names on it as lowering does.
     pub(crate) fn of(
+        cx: &crate::cx::LowerCx,
         file: &File,
         root: &Component,
         declared: &std::sync::Arc<super::rows::Declared>,
         typing: &super::rows::Typing,
+        declaration_arms: &HashSet<(u32, u8)>,
     ) -> Read {
         let mut literals: Vec<(String, Span, bool)> = Vec::new();
         let mut computed = false;
@@ -466,7 +538,7 @@ impl Read {
                         !left
                             && !(tag == "audio" && r.name == "display")
                             && !(yields && crate::row_look::look(r))
-                            && crate::native::refused(tag, r).is_none()
+                            && crate::native::refused(cx, tag, r).is_none()
                     }) {
                         let computed = match super::rows::kept(r) {
                             Some(false) => None,
@@ -572,7 +644,7 @@ impl Read {
                         .flat_map(|(_, rows)| rows)
                         .enumerate()
                     {
-                        if crate::native::refused(tag, r).is_some() {
+                        if crate::native::refused(cx, tag, r).is_some() {
                             unjudged.insert(r.span);
                             continue;
                         }
@@ -616,7 +688,9 @@ impl Read {
                     style_judged.extend(pushed.iter().copied());
                     style_left.extend(tried.into_iter().filter(|s| !pushed.contains(s)));
                     let inside = svg || tag == "svg";
-                    let left = left || (parent == Some("section") && crate::grouped::folds(node));
+                    let left = left
+                        || (grouped == Grouped::Row
+                            && crate::grouped::folds(node, declaration_arms));
                     // A grouped list's sections, and a section's body there
                     // (`grouped::style`, `grouped::sections`).
                     let grouped = match grouped {
@@ -1016,6 +1090,69 @@ fn strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
     }
 }
 
+/// Direct recursive string-literal collector avoiding `Expr::walk()` heap-stack allocations.
+fn walk_strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
+    match e {
+        Expr::Str(text, span) => out.push((text.clone(), *span, strict)),
+        Expr::Template(parts, span) => {
+            for p in parts {
+                match p {
+                    TemplatePart::Text(text) => out.push((text.clone(), *span, strict)),
+                    TemplatePart::Expr(inner) => walk_strings(inner, strict, out),
+                }
+            }
+        }
+        Expr::Number(..) | Expr::Bool(..) | Expr::None(_) | Expr::Hole(_) | Expr::Ident(..) => {}
+        Expr::List(items, _) | Expr::Call(_, items, _) | Expr::EnumVariant { args: items, .. } => {
+            for item in items {
+                walk_strings(item, strict, out);
+            }
+        }
+        Expr::Some(a, _)
+        | Expr::Member(a, _, _)
+        | Expr::NamedArg(_, a, _)
+        | Expr::Unary(_, a, _)
+        | Expr::Typed(a, _, _)
+        | Expr::OutcomeIs { subject: a, .. }
+        | Expr::ParseId { expr: a, .. }
+        | Expr::Arrow { body: a, .. } => walk_strings(a, strict, out),
+        Expr::Binary(_, a, b, _)
+        | Expr::Let {
+            value: a, body: b, ..
+        } => {
+            walk_strings(a, strict, out);
+            walk_strings(b, strict, out);
+        }
+        Expr::Ternary(a, b, c, _)
+        | Expr::Match {
+            subject: a,
+            some: b,
+            none: c,
+            ..
+        } => {
+            walk_strings(a, strict, out);
+            walk_strings(b, strict, out);
+            walk_strings(c, strict, out);
+        }
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            ..
+        } => {
+            walk_strings(subject, strict, out);
+            if let Some(o) = outcome {
+                if let Some(g) = &o.gate {
+                    walk_strings(g, strict, out);
+                }
+            }
+            for arm in arms {
+                walk_strings(&arm.body, strict, out);
+            }
+        }
+    }
+}
+
 /// Every expression an action's statements hold.
 pub(crate) fn stmts(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
     for s in body {
@@ -1119,6 +1256,7 @@ pub(crate) fn dotted_name(word: &str) -> bool {
 /// don't read, pointing to a shadow token. `None` otherwise: the kernel's
 /// refusal stands.
 pub(crate) fn literal_word(
+    cx: &crate::cx::LowerCx,
     attr: &str,
     text: &str,
     rows: &[StyleId],
@@ -1137,8 +1275,8 @@ pub(crate) fn literal_word(
         .split(|c: char| c.is_whitespace() || matches!(c, ',' | '(' | ')' | '/'))
         .filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
     for word in words {
-        let length =
-            scale::is_base(word) || super::measure_named(word) == Some(exact_forma::Kind::Length);
+        let length = scale::is_base(word)
+            || super::measure_named(cx, word) == Some(exact_forma::Kind::Length);
         let (id, message) = match shadow {
             Some(kind) if length => (
                 "forma-kind",

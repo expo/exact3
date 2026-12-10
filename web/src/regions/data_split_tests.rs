@@ -35,7 +35,14 @@ fn publish_at(
         development: false,
         fragment: None,
     };
-    let result = build_for(&build, None, cold, drawing::Transport::Worker, &mut census);
+    let result = build_for(
+        &build,
+        None,
+        cold,
+        drawing::Transport::Worker,
+        crate::Measure::ExactBrotli,
+        &mut census,
+    );
     assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
     (result, temp)
 }
@@ -861,4 +868,157 @@ fn the_check_refuses_each_seed() {
         );
         println!("seed refused: {}", failures.join("; "));
     }
+}
+
+/// `apps/shop` (tabbed app with `showModal("cart-alert")` in an async reply turn) splits cleanly
+/// into authenticated shared modules (`LLP 1243.001` D2/D4), with every tab route drawing its
+/// view from its own module and cold `/` well under 350 KB raw.
+#[test]
+fn shop_splits_into_authenticated_modules_and_stays_compact() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = site(&temp);
+    let result = crate::build_unmeasured(&Build {
+        app: Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("apps/shop"),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let reading = data_split_failures(&result, &out)
+        .unwrap_or_else(|failures| panic!("apps/shop: {}", failures.join("\n")));
+    assert_eq!(reading.documents, 5, "apps/shop: {reading:?}");
+    assert_eq!(reading.modules, 6, "apps/shop: {reading:?}");
+    let expected: BTreeSet<String> = ["home", "collection", "product", "search", "cart"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(reading.views, expected, "apps/shop route views");
+    let regions = &result.result["regions"];
+    let runtime = out.join(
+        regions["continuation"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches('/'),
+    );
+    let home = out.join(
+        regions["templates"]["home"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches('/'),
+    );
+    let cold_bytes = std::fs::metadata(out.join("index.html")).unwrap().len()
+        + std::fs::metadata(&runtime).unwrap().len()
+        + std::fs::metadata(&home).unwrap().len();
+    assert!(
+        cold_bytes <= 350 * 1024,
+        "apps/shop cold / exceeded 350 KB: {cold_bytes} B"
+    );
+    // Also verify `apps/shop` emits compiled-once `_cN` factories and passes chunk ratchets.
+    let mut all_js = String::new();
+    for entry in std::fs::read_dir(out.join("regions")).unwrap().flatten() {
+        let p = entry.path();
+        if matches!(p.extension().and_then(|e| e.to_str()), Some("mjs" | "js")) {
+            let text = std::fs::read_to_string(&p).unwrap();
+            let spans = crate::component_factories::tests::collect_function_spans(&text);
+            crate::chunk_api::check_chunk_ratchets(text.len(), &spans)
+                .unwrap_or_else(|e| panic!("ratchet failed on {}: {e:?}", p.display()));
+            all_js.push_str(&text);
+        }
+    }
+    let factory_count = (0..10)
+        .filter(|i| all_js.contains(&format!("function _c{i}(")))
+        .count();
+    assert!(
+        factory_count >= 1,
+        "expected compiled-once component factories (_cN) in apps/shop modules"
+    );
+}
+
+/// Interactive `pages="@static"` apps share a single content-addressed module across all
+/// concrete documents, keeping strict CSP/SRI without duplicating runtime+data per page
+/// (`LLP 1243.001` D4).
+#[test]
+fn interactive_static_pages_share_one_authenticated_module() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("blog");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Blog","app":{"id":"dev.exact.web.blog","name":"Blog"}}"#,
+    )
+    .unwrap();
+    let articles: Vec<serde_json::Value> = (0..16)
+        .map(|i| {
+            serde_json::json!({
+                "slug": format!("post-{i:02}"),
+                "title": format!("Post {i}"),
+                "body": format!("Body text for post {i}.")
+            })
+        })
+        .collect();
+    std::fs::write(
+        app.join("articles.json"),
+        serde_json::to_string(&articles).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"shape Article {
+  slug: string
+  title: string
+  body: string
+}
+data articles: Article[] from "./articles.json"
+routes nav {
+  home "/" render=build
+  article "/articles/:slug" render=build pages=articles.map(a => a.slug)
+  notfound render=build
+}
+component App {
+  state likes = 0
+  action like { likes = likes + 1 }
+  provide { likes = likes; like = like }
+  view {
+    column {
+      if top(nav).name == "home" { h1("Home") }
+      if top(nav).name == "article" { ArticlePage(slug=top(nav).params.slug) }
+      if top(nav).name == "notfound" { h1("Not found") }
+    }
+  }
+}
+component ArticlePage(slug: string) {
+  inject { likes: number; like: action }
+  derive article = articles.find(a => a.slug == slug)
+  view {
+    match article {
+      case some(a) {
+        article {
+          h1(a.title)
+          text(a.body)
+          button(press=like) { text(`Likes: ${likes}`) }
+        }
+      }
+      case none { main { h1("Missing") } }
+    }
+  }
+}
+"#,
+    )
+    .unwrap();
+    let (result, out_temp) = publish_at(&app, ColdEntries::Automatic, Default::default());
+    let regions = &result.result["regions"];
+    assert_eq!(regions["data"], Value::Bool(true), "{regions}");
+    let entries = regions["entries"].as_object().unwrap();
+    assert_eq!(entries.len(), 16, "all 16 interactive articles split");
+    let templates = regions["templates"].as_object().unwrap();
+    assert_eq!(templates.len(), 1, "one shared module for all 16 articles");
+    let total = publication_bytes(&site(&out_temp));
+    let (_, whole_temp) = publish_at(&app, ColdEntries::Full, Default::default());
+    let whole = publication_bytes(&site(&whole_temp));
+    assert!(
+        total * 2 < whole,
+        "shared module publication ({total} B) must be < half of monolithic ({whole} B)"
+    );
 }

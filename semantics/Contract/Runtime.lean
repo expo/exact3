@@ -1016,6 +1016,10 @@ def runAction (p : Program) (o : Oracle) (c : Config) (name : String) (args : Li
       let queued := c.queued ++ split.2
       if split.2.any (fun s => (queued.filter (·.1 == s.1)).length > queueBound) then
         refuse (.refused "a queue is full") else
+      -- Check write types/finiteness before asking sends so refused actions never query the oracle.
+      if !((fx.writes ++ fx.rowWrites).all fun (x, v) => conforms p v (slotTy p x)) then
+        refuse (unfit ((fx.writes ++ fx.rowWrites).all fun (x, v) => typed p v (slotTy p x))
+          "a write of a number that is not finite" "a write of the wrong type") else
       -- Sends ask their source now; an answer lands in the mutation's slot.
       let answered : Result (List (String × Value)) := split.1.mapM fun (m, src, vs) => do
         let v ← o.ask src vs
@@ -1025,9 +1029,6 @@ def runAction (p : Program) (o : Oracle) (c : Config) (name : String) (args : Li
       match answered with
       | .error e => refuse e
       | .ok answered =>
-        if !((fx.writes ++ fx.rowWrites).all fun (x, v) => conforms p v (slotTy p x)) then
-          refuse (unfit ((fx.writes ++ fx.rowWrites).all fun (x, v) => typed p v (slotTy p x))
-            "a write of a number that is not finite" "a write of the wrong type") else
         let slots := (answered ++ fx.writes).foldl (fun s (x, v) => setSlot s x v) c.slots
         -- The router slot must hold a valid router after every commit (the
         -- runner's `router_change`): a forged value is refused.

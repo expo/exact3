@@ -1,7 +1,7 @@
 # Contract semantics
 
-The Lean 4 semantics specifies the part of Contract that the copied runner,
-compiler and web JS target are checked against (LLP 1177 §2–3;
+The Lean 4 semantics specifies the part of Contract that the copied runner
+and compiler are checked against (LLP 1177 §2–3;
 LLP 1172.024 Summary and §6.4). It is copied from exact2 at `9d95ed765`.
 The definitions and proofs retain their meaning. The copy's checks, input
 sets and measured wall times are recorded in `copied/semantics.toml`.
@@ -27,7 +27,6 @@ cargo test -p contract-difftest
 cargo run -p contract-difftest -- gate
 cargo run -p contract-difftest -- quick
 sh semantics/vm-extract/check.sh
-cargo run -p contract-difftest -- corpus --js
 ```
 
 `quick` compares the affected corpus, 40 seeded random programs and the
@@ -46,9 +45,7 @@ it fails if the committed recording differs in any byte and never replaces it.
 `gate --refresh` explicitly regenerates the recording and its SHA-256 digest;
 commit both with intentional input changes. See `gate/README.md`.
 
-Install the declared local packages with `bun install --frozen-lockfile`
-at the repository root before running the JS corpus. Also run
-`(cd semantics && bun install --frozen-lockfile)` before the complete suite
+Run `(cd semantics && bun install --frozen-lockfile)` before the complete suite
 or corpus. The local `@fixture/location` and `@fixture/motion` interfaces
 under `fixtures/` declare just the module behaviour these tests exercise;
 they do not require the standard packages.
@@ -58,10 +55,8 @@ proofs. It requires the pinned Charon and Aeneas installations described in
 `vm-extract/README.md`. Exit 77 means unavailable and names the missing
 configuration or tool. It is not a successful proof check.
 
-`quick` compares the runner with Lean. The separate `corpus --js` command
-also builds the web target and runs its Bun driver; `--js-only` compares
-just the runner and JS. A build or driver error fails the command. A
-construct the target refuses is reported as `OUTSIDE-JS`, with its reason.
+`quick` compares the runner with Lean. Web differential parity for `exact-static-web`
+runs against `CoreEngine` and real Chromium under `web/tests/` (LLP 1239 D5).
 
 More focused commands:
 
@@ -223,7 +218,6 @@ in LLP 1172.024 §6.4. These copied checks do not claim them.
 
 ```
 cargo run -p contract-difftest -- verify <file.contract> --types
-cargo run -p contract-difftest -- verify <file.contract> --js
 cargo run -p contract-difftest -- verify <file.contract> --prove <Module>
 ```
 

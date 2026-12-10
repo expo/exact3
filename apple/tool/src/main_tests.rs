@@ -71,6 +71,10 @@ fn a_phone_command_without_its_arguments_is_usage() {
         &["launch", "device", "core", "org.example.a", "org.example.a"],
         &["launch", "device", "core", "org.example.a", "a phone"],
         &["launch", "device", "core", "org.example.a", "/a/path.app"],
+        &["pack-dev-sim"],
+        &["pack-dev-sim", "out", "--commit"],
+        &["pack-dev-device"],
+        &["pack-dev-device", "out", "--commit"],
     ] {
         assert_eq!(class(args), Usage, "{args:?}");
     }

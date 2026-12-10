@@ -218,6 +218,10 @@ pub(crate) struct State<E: Engine> {
     pub(super) authored: Option<Result<crate::authored::Sources, String>>,
     source_shifts: Vec<(usize, crate::authored::Shift)>,
     edit_serial: u64,
+    /// Hook invoked during replay just before compiling a fresh engine (used by tests to
+    /// simulate an external file mutation racing replay).
+    #[cfg(test)]
+    pub(super) before_replay: Option<Box<dyn Fn()>>,
     #[cfg(test)]
     ignore_cursor: bool,
     #[cfg(test)]
@@ -288,6 +292,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             authored: app.map(crate::authored::Sources::read),
             source_shifts: vec![],
             edit_serial: 0,
+            #[cfg(test)]
+            before_replay: None,
             #[cfg(test)]
             ignore_cursor: false,
             #[cfg(test)]
@@ -1031,13 +1037,25 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         restore: Option<&str>,
         commit: Option<(crate::edit::Staged, bool)>,
     ) -> Result<Answer, Refused> {
+        self.rebuild_with_session(n, cursor, restore, commit, None)
+    }
+
+    pub(super) fn rebuild_with_session(
+        &mut self,
+        n: usize,
+        cursor: usize,
+        restore: Option<&str>,
+        commit: Option<(crate::edit::Staged, bool)>,
+        compile_session: Option<&mut contract::CompileSession>,
+    ) -> Result<Answer, Refused> {
         let not = |message: String| Refused::new(Code::NotReproduced, message);
         let replay_design = commit
             .as_ref()
             .is_none_or(|(_, replay_design)| *replay_design);
         let was = self.engine.turns(0);
-        let (mut fresh, mut books, mut seen, mounts) =
-            self.replay(n, cursor, replay_design, &was).map_err(not)?;
+        let (mut fresh, mut books, mut seen, mounts) = self
+            .replay(n, cursor, replay_design, &was, compile_session)
+            .map_err(not)?;
         let now = fresh.turns(0);
         let (prefix, suffix) = was.split_at(n.min(was.len()));
         let changed = "; the app or the engine changed since";
@@ -1151,6 +1169,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         cursor: usize,
         replay_design: bool,
         original_turns: &[Turn],
+        mut compile_session: Option<&mut contract::CompileSession>,
     ) -> Result<(E, Books<E::Capability>, Revisions, Vec<Mounts>), String> {
         #[cfg(test)]
         let cursor = if self.ignore_cursor {
@@ -1158,8 +1177,22 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         } else {
             cursor
         };
-        let (mut engine, mut books, mut seen) =
-            ((self.make)()?, Books::new(), Revisions::default());
+        #[cfg(test)]
+        if let Some(hook) = &self.before_replay {
+            hook();
+        }
+        let made = match (compile_session.as_deref_mut(), self.app.as_deref()) {
+            (Some(session), Some(app)) => self.engine.from_session(session, app),
+            _ => None,
+        };
+        let (mut engine, mut books, mut seen) = (
+            match made {
+                Some(res) => res?,
+                None => (self.make)()?,
+            },
+            Books::new(),
+            Revisions::default(),
+        );
         if let Some(generation) = self.engine.scene_generation() {
             engine.restore_scene_generation(generation);
         }
@@ -1220,6 +1253,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         }
                     }
                     Op::Sync(edit) if replay_design => {
+                        if let (
+                            exact_engine_api::Question::SetToken { name, value },
+                            Some(session),
+                        ) = (edit, compile_session.as_deref_mut())
+                        {
+                            if let Some(res) = engine.replay_design_token(session, name, value) {
+                                res.map_err(|v| format!("an edit replays as {v:?}"))?;
+                                books.take(&mut engine, None);
+                                continue;
+                            }
+                        }
                         engine
                             .sync(edit.clone())
                             .map_err(|v| format!("an edit replays as {v:?}"))?;

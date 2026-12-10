@@ -25,6 +25,7 @@ pub mod anatomy;
 mod asserts;
 pub use asserts::{compile_assert_plan, compile_route_pages_plan, AssertItem, RoutePagesItem};
 mod atoms;
+mod attrs;
 mod box_transform;
 mod bundled;
 pub use bundled::image_svg_paths;
@@ -34,12 +35,15 @@ mod chrome;
 mod class;
 mod collection;
 mod components;
+mod components_frames;
 pub use collection::check_collection_port;
 mod color_profile;
 mod contain;
 mod containment;
 mod control_roles;
 pub mod controls;
+pub mod cx;
+pub use cx::{LowerCapture, LowerOptions, StopMode};
 pub mod dataset;
 mod decorations;
 mod disabled_look;
@@ -47,9 +51,10 @@ pub mod editor_grammar;
 mod edits;
 mod entry;
 pub use entry::{
-    lower, lower_admitted, lower_all, lower_all_inline, lower_inline, lower_with_collection_port,
+    lower, lower_admitted, lower_admitted_with_options, lower_all, lower_all_inline,
+    lower_all_with_options, lower_at_tier, lower_inline, lower_with_collection_port,
     lower_with_collection_port_captured, lower_with_collection_port_finalizing_account,
-    lower_with_collection_port_mapped, LoweredPlan,
+    lower_with_collection_port_mapped, ComponentTier, LoweredPlan,
 };
 mod error;
 pub mod expr;
@@ -130,10 +135,10 @@ pub(crate) use error::{err, err_one, next_local, operand};
 pub use error::{LowerError, OPERAND_LIMIT};
 pub use fields::Profile;
 pub use identity::compiler_identity;
-pub use lint::{lint, lint_unused};
-use lint::{unknown_attr, unknown_tag};
+use lint::unknown_tag;
+pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views};
 pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
-pub use native_typed::{DeclaredView, DeclaredViews, EVENT_MARKER};
+pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{ButtonSite, CaptureSites, Declared, NodeSite, Origin, Sites, Written};
 pub use states::PRESS_OPACITY_TO;
@@ -184,16 +189,12 @@ pub use termination::{
 /// `line N` in a band as its file's line (LLP 1121 D11).
 pub use theme::packages::{banded as package_band_line, unband as package_unband};
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
-pub use theme::retained::{
-    before_view, first_refusal, offer_design_scan, retention_only, take_design_scan,
-    with_design_scan, DesignScan,
-};
+pub use theme::retained::DesignScan;
 pub use theme::rows;
-pub use theme::{retention, synthetic_candidates};
 pub use warnings::{warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
-use contract_types::{Checked, Ref, Scope, Ty, Types};
+use contract_types::{Ref, Scope, Ty, Types};
 use exact_kernel_style::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
@@ -284,6 +285,10 @@ pub(crate) struct Lowerer<'a> {
     /// index, with the scope in force inside it: what a lifted child state
     /// owned by that arm is initialized in (LLP 1017 P4c).
     pub arm_scopes: BTreeMap<(u32, u8), (exact_plan::ArmsId, Scope)>,
+    /// The arms that own a lifted state, resource or mutation (`grouped::declaration_arms`).
+    declaration_arms: std::collections::HashSet<(u32, u8)>,
+    /// Rows `var_tokens::carry` rewrote by this design's token names.
+    carried_rows: &'a [Attr],
     /// Every generic and declared family name to its stack id.
     pub font_stacks: BTreeMap<String, StacksId>,
     /// Declared families, for the literal weight/style synthesis diagnostic.
@@ -356,6 +361,7 @@ pub(crate) struct Lowerer<'a> {
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
     pub(crate) components: components::Compiled<'a>,
+    pub(crate) cx: cx::LowerCx,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -383,25 +389,23 @@ impl From<LowerError> for Vec<LowerError> {
 }
 
 #[rustfmt::skip] // Keep cfg-only hooks from moving linked panic locations.
+#[allow(clippy::too_many_arguments)]
 fn lower_with_sites(
-    checked: &Checked<'_>,
+    file: &File,
+    types: &contract_types::Types,
+    full_ex: &contract_syntax::Expanded,
+    carried_rows: &[Attr],
     (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
     capture: CaptureSites,
     profile: Profile,
     text_styles: Option<&mut warnings::TextStyles>,
     origin: Option<&mut origin::Origin<'_>>,
     selective: Option<&components::Prepared>,
+    cx: &mut cx::LowerCx,
     #[cfg(test)] svg_meter: Option<&mut sharing::SvgFold>,
+    #[cfg(test)] sharing_meter: Option<&mut sharing::SharingMeter>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
-    // An earlier compile's targets and roles go first: lowering may stop
-    // before the design is read, and the warnings still run.
-    control_roles::unlowered();
-    let Checked {
-        file,
-        types,
-        expanded: full_ex,
-    } = checked;
-    let ex = selective.map_or(full_ex, |(ex, _, _)| ex);
+    let ex = selective.map_or(full_ex, |p| &p.expanded);
     let root = &ex.root;
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);
     let shared: Vec<Expr> = file
@@ -471,6 +475,8 @@ fn lower_with_sites(
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
         arm_scopes: BTreeMap::new(),
+        declaration_arms: grouped::declaration_arms(ex),
+        carried_rows,
         font_stacks: BTreeMap::new(),
         declared_fonts: BTreeMap::new(),
         font_files: Vec::new(),
@@ -485,19 +491,26 @@ fn lower_with_sites(
         part_names: Vec::new(),
         library_nodes: Vec::new(),
         components: components::Compiled::default(),
+        cx: std::mem::take(cx),
     };
     // A refusal that stops lowering is said after those collected before it
     // (a refused token, then a statement no plan can hold), never in their
     // place.
     #[cfg(test)] if let Some(meter) = &svg_meter { l.sharing.svg_fold.clone_seed = meter.clone_seed; }
+    #[cfg(test)] if let Some(meter) = &sharing_meter {
+        l.sharing.meter.global_bucket_seed = meter.global_bucket_seed;
+        l.sharing.meter.wrong_sibling_seed = meter.wrong_sibling_seed;
+    }
     let lowered = lower_body(
         &mut l,
-        checked,
+        (file, types, full_ex),
         ex,
-        selective.map(|(_, c, e)| (c.as_slice(), e)),
+        selective,
         (asset_root, targets),
     );
     #[cfg(test)] if let Some(meter) = svg_meter { *meter = std::mem::take(&mut l.sharing.svg_fold); }
+    #[cfg(test)] if let Some(meter) = sharing_meter { *meter = std::mem::take(&mut l.sharing.meter); }
+    *cx = std::mem::take(&mut l.cx);
     match lowered {
         Ok(()) => {
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
@@ -529,18 +542,27 @@ fn lower_with_sites(
 /// (an empty `Err` when only those stop it).
 fn lower_body<'a>(
     l: &mut Lowerer<'a>,
-    checked: &'a Checked<'a>,
+    (file, types, full_ex): (
+        &'a File,
+        &'a contract_types::Types,
+        &'a contract_syntax::Expanded,
+    ),
     ex: &'a contract_syntax::Expanded,
-    compiled: Option<(&'a [contract_syntax::Component], &BTreeMap<String, bool>)>,
+    compiled: Option<&'a components::Prepared>,
     (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
 ) -> Result<(), Vec<LowerError>> {
-    let Checked {
-        file,
-        types,
-        expanded: full_ex,
-    } = checked;
     let root = &ex.root;
-    let root_types = &types.components[0];
+    let aligned_root_types = compiled
+        .is_some()
+        .then(|| {
+            crate::components_frames::maybe_project_root_types(
+                &full_ex.root,
+                &types.components[0],
+                root,
+            )
+        })
+        .flatten();
+    let root_types = aligned_root_types.as_ref().unwrap_or(&types.components[0]);
     l.declare_fonts(file, asset_root)?;
     l.declare_sounds(file, asset_root)?;
     // Bound before any style is parsed, the profiles first: an entry may be
@@ -553,11 +575,11 @@ fn lower_body<'a>(
         asset_root,
         targets,
     );
-    // The design server's build: what it reads is known (`retention_only`).
-    if theme::retained::stops_at_retention() {
+    // The design server's build: what it reads is known (`StopMode::RetentionOnly`).
+    if l.cx.stops_at_retention() {
         return Err(Vec::new());
     }
-    if theme::retained::stops_at_refusal() && !l.errors.is_empty() {
+    if l.cx.stops_at_refusal() && !l.errors.is_empty() {
         return Err(Vec::new());
     }
     l.declare_decorations(file)?;
@@ -783,12 +805,12 @@ fn lower_body<'a>(
             root_view[0].span(),
         ));
     }
-    if theme::retained::stops_before_view() {
+    if l.cx.stops_before_view() {
         return Err(Vec::new());
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
-    if let Some((called_comps, eligible)) = compiled {
-        l.declare_component_defs(called_comps, eligible, &ex.instances)?;
+    if let Some(prep) = compiled {
+        l.declare_component_defs(&prep.called, &prep.defs, &prep.site_contexts, &ex.instances)?;
     }
     l.nodes(view, None, None, &scope, 0, None)?;
     if !l.errors.is_empty() {
@@ -841,7 +863,7 @@ fn lower_body<'a>(
         return Err(Vec::new());
     }
     // @ref LLP 1121 D10 — the icons a computed source may name.
-    for icon in icons::kept() {
+    for icon in icons::kept(&l.cx) {
         l.b.icon(&icon.name, &icon.sf, &icon.view_box, &icon.path, &icon.svg);
     }
     Ok(())
@@ -996,13 +1018,14 @@ impl<'a> Lowerer<'a> {
                 lowered
             }
             Node::Use {
-                name, args, span, ..
-            } => self.lower_component_use(name, args, *span, parent, arm, order, scope, locals),
-            Node::Children { span } => err(
-                "lower-uninlined-use",
-                "`children` is inlined away before lowering",
-                *span,
+                name,
+                args,
+                children,
+                span,
+            } => self.lower_component_use(
+                name, args, children, *span, parent, arm, order, scope, locals, parent_tag,
             ),
+            Node::Children { span } => self.lower_component_slot(*span, parent, arm, order),
             Node::When {
                 tag,
                 cond,
@@ -1150,345 +1173,5 @@ impl<'a> Lowerer<'a> {
                 *span,
             ),
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn attr(
-        &mut self,
-        tag: &str,
-        control: Option<&str>,
-        a: &Attr,
-        scope: &Scope,
-        locals: u16,
-        bindings: &mut Vec<BindingsRow>,
-        handlers: &mut Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)>,
-        surface: &mut Option<exact_plan::SurfacesId>,
-        surface_instance: Option<u32>,
-        font: &[FontUse],
-    ) -> Result<(), LowerError> {
-        match a.name.as_str() {
-            "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
-            "atoms" => return self.bind_atoms(a, scope, locals, bindings),
-            "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
-            "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
-            "window" if tag == "link" => {
-                let sentinel = match &a.value {
-                    Expr::Str(s, _) if s == "auto" => "_exact_auto",
-                    Expr::Str(s, _) if s == "reuse" => "_exact_reuse",
-                    Expr::Str(s, _) if s == "new" => "_exact_new",
-                    _ => {
-                        return err(
-                            "lower-attr-value",
-                            "`window` on `link` accepts \"auto\", \"reuse\", or \"new\"",
-                            a.span,
-                        );
-                    }
-                };
-                let (code, _) =
-                    self.typed_code(&Expr::Str(sentinel.into(), a.span), scope, locals)?;
-                bindings.push(prop_row(
-                    exact_kernel_style::PropId::Target,
-                    code,
-                    a.written,
-                ));
-                return Ok(());
-            }
-            _ => {}
-        }
-        let Some(mut target) = tags::attr_valued(&a.name, &a.value) else {
-            return Err(unknown_attr(tag, a));
-        };
-        // A reset that writes no row (`tags::attr_valued`).
-        if matches!(target, tags::AttrTarget::Styles([])) {
-            return Ok(());
-        }
-        if self.inherited_attr(a) {
-            return Ok(());
-        }
-        crate::var_tokens::carried(a)?;
-        // @ref LLP 1021 §5.3, LLP 1133.025 D11 item 4 — stable menu ids,
-        // never localized titles.
-        if a.name == "-exact-menu" {
-            menus::check_menu_placement(tag, a)?;
-        }
-        // HTML's global `title` on any element but `head`: advisory text, the platform's
-        // tooltip; `head`'s is the document's.
-        if a.name == "title" && tag != "head" {
-            target = tags::AttrTarget::Prop(exact_kernel_style::PropId::Title);
-        }
-        // @ref LLP 1024 D1 — `load` and `message` are a module's too.
-        let module = native::is_module_tag(tag) && a.name != "sandbox";
-        if (tag != "iframe"
-            && matches!(a.name.as_str(), "sandbox" | "load" | "message")
-            && !(tag == "canvas" && a.name == "message")
-            && !(tag == "image" && a.name == "load")
-            && !module)
-            || (!matches!(tag, "iframe" | "video" | "audio") && a.name == "src")
-        {
-            // HTML's `img src`: an `image`'s source is its argument.
-            if tag == "image" && a.name == "src" {
-                return err(
-                    "lower-attr-tag",
-                    "write the source as the image's first argument, `image url`: an `image` takes no `src`",
-                    a.span,
-                );
-            }
-            return err(
-                "lower-attr-tag",
-                format!(
-                    "`{}` belongs to {}, not `{tag}`",
-                    a.name,
-                    match a.name.as_str() {
-                        "message" => "`iframe` or `canvas`",
-                        "load" => "`iframe`, `image` or a native module",
-                        _ => "`iframe`",
-                    }
-                ),
-                a.span,
-            );
-        }
-        // An SVG element's own attribute (a filter primitive's `mode`, `in`,
-        // `values`…) does nothing on a box: refused by name rather than kept
-        // as a prop no host reads.
-        let svg_tag = svg::is_element(tag) || matches!(tag, "svg" | "text" | "tspan");
-        if !svg_tag && !module && svg::svg_only_prop(&a.name) {
-            return err(
-                "lower-attr-tag",
-                format!(
-                    "`{}` is an SVG element's attribute; it does nothing on `{tag}`{}",
-                    a.name,
-                    lint::react_native(&a.name).unwrap_or_default()
-                ),
-                a.span,
-            );
-        }
-        if let Some(why) = shorthands::text_box_trim_refusal(&a.name, tag, module)
-            .or_else(|| fields::placeholder_refusal(&a.name, tag, control))
-        {
-            return err("lower-attr-tag", why, a.span);
-        }
-        if a.name == "alt" && tag != "image" {
-            return err(
-                "lower-attr-tag",
-                format!("`alt` belongs to `image`, not `{tag}`; another element's accessible name is `aria-label`"),
-                a.span,
-            );
-        }
-        if !svg_tag && !module && a.name == "mask" {
-            return err(
-                "lower-attr-tag",
-                "`mask` masks SVG elements so far; a box takes `mask-image` (a gradient)",
-                a.span,
-            );
-        }
-        // @ref LLP 1048.003 D1 — a document's metadata, and nothing else.
-        let head_field =
-            tags::HEAD_FIELDS.contains(&a.name.as_str()) && !(a.name == "title" && tag != "head");
-        if head_field != (tag == "head") {
-            return err(
-                "lower-attr-tag",
-                if head_field {
-                    format!("`{}` belongs to `head`, not `{tag}`", a.name)
-                } else {
-                    format!(
-                        "`head` takes only {}; `{}` is not one",
-                        tags::HEAD_FIELDS.join(", "),
-                        a.name
-                    )
-                },
-                a.span,
-            );
-        }
-        if a.name == "document" && tag != "scroll" {
-            return err(
-                "lower-attr-tag",
-                format!("`document` belongs to `scroll`, not `{tag}`"),
-                a.span,
-            );
-        }
-        // The page's HTTP status, known at compile time: a not-found view's
-        // 404 or 410, or a view of failed data's 503 (LLP 1048.003 D1, LLP
-        // 1048.000 D11).
-        if a.name == "status"
-            && !matches!(a.value, Expr::Number(n, _) if n == 404.0 || n == 410.0 || n == 503.0)
-        {
-            return err(
-                "lower-attr-value",
-                "`status` is 404, 410 or 503, as a literal: the page answers with it",
-                a.span,
-            );
-        }
-        // @ref LLP 1064 D6 — a native field shows its value as typed.
-        if a.name == "text-transform" && matches!(tag, "input" | "textarea") {
-            return err(
-                "lower-attr-tag",
-                format!("`text-transform` does not apply to `{tag}`: a field shows what was typed on every host (the web's form controls reset it too); transform the value instead"),
-                a.span,
-            );
-        }
-        if !tags::paragraph(tag)
-            && !matches!(tag, "input" | "textarea")
-            && a.name == "selectionchange"
-        {
-            return err(
-                "lower-attr-tag",
-                format!("`selectionchange` belongs to `text`: it reports the part of the reader's text selection inside one paragraph, not `{tag}`"),
-                a.span,
-            );
-        }
-        // @ref LLP 1045 D3 — `none` or `markdown`, styling a `text`'s or a
-        // `textarea`'s own string; another word did nothing.
-        if a.name == "markup" {
-            if !tags::paragraph(tag) && tag != "textarea" {
-                let message = format!("`markup` belongs to `text` (the reader) or `textarea` (the editor), not `{tag}`");
-                return err("lower-attr-tag", message, a.span);
-            }
-        }
-        match target {
-            tags::AttrTarget::Shorthand => self.bind_shorthand(a, scope, locals, font, bindings)?,
-            tags::AttrTarget::Flex => {
-                for (index, row) in [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let value = values::flex_component(&a.value, index)?;
-                    let component = Attr { value, ..a.clone() };
-                    let (code, ty) = self.typed_code(&component.value, scope, locals)?;
-                    if index < 2 && ty.is_string() {
-                        return err("lower-attr-type", "a computed `flex` must be a number, a literal CSS shorthand or a choice of literal shorthands; for a computed basis write the longhands, as in `flex-grow=1 flex-shrink=1 flex-basis=w`", a.span);
-                    }
-                    self.check_style(&component, &[row], &ty, font, scope)?;
-                    bindings.push(style_row(row, code, a.written));
-                }
-            }
-            tags::AttrTarget::Styles(rows) => {
-                use values::StyleSyntax;
-                let syntax = values::style_syntax(&target);
-                if syntax == StyleSyntax::FontFamily {
-                    if self.family_token(a, scope, locals, bindings)? {
-                        return Ok(());
-                    }
-                    let stacks = self.family_stacks(&a.value)?;
-                    let (code, ty) = self.typed_code(&stacks, scope, locals)?;
-                    // Validated literal choices contain stack ids or string clears.
-                    let literal = Self::literal_family_arms(&a.value);
-                    if ty != Ty::String
-                        && !(literal && matches!(ty, Ty::Number | Ty::Unknown))
-                        && !matches!(ty, Ty::Option(ref inner) if **inner == Ty::String)
-                    {
-                        return err("lower-attr-type", "`font-family` needs a string", a.span);
-                    }
-                    bindings.push(style_row(StyleId::FontFamily, code, a.written));
-                    return Ok(());
-                }
-                // CSS's one-to-four-value box shorthands: a binding a side.
-                if syntax == StyleSyntax::Sides {
-                    let fns = &self.fns;
-                    shorthands::computed_list(&a.name, &a.value, &|f| fns.get(f).map(|(_, b)| *b))?;
-                    if let Some(sides) = shorthands::sides(&a.name, &a.value)? {
-                        for (&row, value) in rows.iter().zip(sides) {
-                            let (code, ty) = self.typed_code(&value, scope, locals)?;
-                            let side = Attr { value, ..a.clone() };
-                            self.check_style(&side, &[row], &ty, font, scope)?;
-                            bindings.push(style_row(row, code, a.written));
-                        }
-                        return Ok(());
-                    }
-                }
-                // @ref LLP 1121 D3 — a duration or easing token is written into its `transition` or
-                // `animation` before the codec reads it (the loader wrote a literal's in; this is an
-                // expansion's), and a length token into grid tracks.
-                let written = match syntax {
-                    StyleSyntax::Motion => crate::motion::attrs(
-                        std::slice::from_ref(a),
-                        &crate::theme::motion_tokens(),
-                    ),
-                    StyleSyntax::Grid => values::grid_tokens(a).map(|g| vec![g]),
-                    _ => None,
-                };
-                let a = written.as_ref().map_or(a, |m| &m[0]);
-                let code = if syntax == StyleSyntax::IntrinsicHeight {
-                    let ty = contract_types::infer(&a.value, scope, &self.types.shapes)
-                        .unwrap_or(Ty::Unknown);
-                    self.check_style(a, rows, &ty, font, scope)?;
-                    let wire_value = crate::containment::contain_intrinsic_height_wire(
-                        &a.value, &a.name, a.span,
-                    )?;
-                    self.typed_code(&wire_value, scope, locals)?.0
-                } else {
-                    let (code, ty) = self.typed_code(&a.value, scope, locals)?;
-                    self.check_style(a, rows, &ty, font, scope)?;
-                    code
-                };
-                for &row in rows {
-                    bindings.push(style_row(row, code, a.written));
-                }
-            }
-            tags::AttrTarget::InvertedBoolProp(prop) => {
-                // `not value`, compiled from the value itself.
-                let (mut asm, mut depth) = (Asm::new(), locals);
-                let ty = expr::compile(self, &mut asm, &a.value, scope, &mut depth)?;
-                asm.simple(exact_plan::Opcode::Not);
-                let code = self.b.code(asm);
-                values::check_prop_value(&a.name, &a.value, a.span, prop, &ty)?;
-                bindings.push(prop_row(prop, code, a.written));
-            }
-            tags::AttrTarget::Prop(prop) => {
-                use values::PropSyntax;
-                let rewritten = match values::prop_syntax(&a.name, prop) {
-                    PropSyntax::GlassGroup => Some(values::glass_group(&a.value)?),
-                    PropSyntax::IntersectMargin => {
-                        Some(crate::intersect::margin(&a.value, a.span)?)
-                    }
-                    PropSyntax::SplitWidth => values::split_width(&a.value),
-                    PropSyntax::Symbol => symbols::roles(&a.value),
-                    PropSyntax::AriaBool => values::aria_bool_literal(&a.value),
-                    _ => None,
-                };
-                let value = rewritten.as_ref().unwrap_or(&a.value);
-                let (mut asm, mut depth) = (Asm::new(), locals);
-                let mut ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
-                // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
-                if prop == exact_kernel_style::PropId::MidiInputs
-                    && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
-                {
-                    asm.str(self.b.str("\n"));
-                    asm.call(exact_plan::Stdlib::Join);
-                    ty = Ty::String;
-                }
-                values::check_prop_value(&a.name, value, a.span, prop, &ty)?;
-                // ARIA's word-valued states; a bool is written as `true`/`false`.
-                if values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))
-                    && ty == Ty::Bool
-                {
-                    asm.call(exact_plan::Stdlib::ToString);
-                }
-                // An enumerated attribute whose IDL attribute is a bool takes one, as its
-                // words.
-                if let (Ty::Bool, Some((yes, no))) = (&ty, values::bool_words(prop)) {
-                    let word = |w: &str| Box::new(Expr::Str(w.into(), a.span));
-                    let words = Expr::Ternary(Box::new(value.clone()), word(yes), word(no), a.span);
-                    (asm, depth) = (Asm::new(), locals);
-                    expr::compile(self, &mut asm, &words, scope, &mut depth)?;
-                }
-                let code = self.b.code(asm);
-                bindings.push(prop_row(prop, code, a.written));
-            }
-            tags::AttrTarget::Surface => {
-                if tag != "canvas" {
-                    return err(
-                        "lower-surface-tag",
-                        format!("`surface` belongs to `canvas`, not `{tag}`"),
-                        a.span,
-                    );
-                }
-                *surface = Some(self.surface(&a.value, scope, locals, a.span, surface_instance)?);
-            }
-            tags::AttrTarget::Handler(event) => {
-                self.handler(tag, event, control, a, scope, locals, handlers)?;
-            }
-            tags::AttrTarget::MediaMetadata => self.media_metadata(a, scope, locals, bindings)?,
-        }
-        Ok(())
     }
 }

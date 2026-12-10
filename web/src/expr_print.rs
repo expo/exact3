@@ -1,9 +1,9 @@
-use super::{Checked, Disposition, Entry, Helper, entry, function, function_helper, known, opcode};
+use super::{entry, function, function_helper, known, opcode, Checked, Disposition, Entry, Helper};
 use crate::plan::Plan;
 use crate::resource::{guarded, quote};
 use exact_plan::bytecode::{
-    Instruction, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES, js_binary_operator,
-    js_number_literal, stdlib_returns_option,
+    js_binary_operator, js_number_literal, stdlib_returns_option, Instruction, MAX_VALUE_BYTES,
+    MAX_VALUE_DEPTH, MAX_VALUE_NODES,
 };
 use exact_plan::{Opcode, Stdlib, Value};
 

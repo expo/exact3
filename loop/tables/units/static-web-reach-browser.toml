@@ -10,7 +10,7 @@ platform = "linux"
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/reach", "engine", "runner", "plan", "tools/browser/launch.mjs", "package.json", "bun.lock"]
+paths = ["web", "apps/web-fixture/reach", "engine", "plan", "tools/browser/launch.mjs", "package.json", "bun.lock"]
 
 requires = ["command -v bun"]
 

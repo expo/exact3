@@ -8,7 +8,7 @@ exclusive = ["build-directory", "browser", "bun-install"]
 gate = false
 daily = true
 
-paths = ["web/tests/routed-turn-differential-browser.test.mjs", "web/tests/routed-turn-differential", "web/tests/routed_turn_differential.rs", "web/tests/routes/model/session.mjs", "web/tests/support/differential.mjs", "web/tests/support/differential.rs", "web/tests/routes-publication.mjs", "apps/web-fixture/turn-shop/back-members", "apps/hello/app.json", "web/src", "runner/src", "route/src", "kernel/src", "contract", "tools/browser/launch.mjs", "package.json", "bun.lock"]
+paths = ["web/tests/routed-turn-differential-browser.test.mjs", "web/tests/routed-turn-differential", "web/tests/routed_turn_differential.rs", "web/tests/routes/model/session.mjs", "web/tests/support/differential.mjs", "web/tests/support/differential.rs", "web/tests/routes-publication.mjs", "apps/web-fixture/turn-shop/back-members", "apps/hello/app.json", "web/src", "route/src", "kernel/src", "contract", "tools/browser/launch.mjs", "package.json", "bun.lock"]
 
 requires = ["command -v bun"]
 

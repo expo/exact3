@@ -4,21 +4,20 @@
 //! Previews emit `0 B` into shipped `Plan` binaries (`P9`). Under `--verify`, each
 //! `preview` block is compiled into a throwaway synthetic root component (with optional
 //! `provide { ... }` bindings and synthesized noop action stubs for omitted action props),
-//! booted on `exact_runner::Runner::boot` with `Kernel::with_monospace()`, configured for
+//! booted on `crate::bake::BakedSession` with `Kernel::with_monospace()`, configured for
 //! the preview's `(width, height)`, `scheme`, `text-scale`, `reduced-motion`, and
 //! deterministic `now` clock, laid out via [`crate::lint_at`], and checked for
 //! accessibility labels and overflows.
 
+use crate::bake::{BakedSession, BootOptions};
 use crate::CompileError;
 use contract_syntax::{
     Action, Attr, Component, Expr, File, Node, Param, PreviewDecl, Span, TypeExpr,
 };
 use contract_types::{Ty, Types};
+use exact_data_seam::{DataError, DataSource};
 use exact_kernel::{Kernel, NodeType, PropId, ViewId};
-use exact_runner::{
-    viewport::{Preferences, Viewport},
-    DataError, DataSource, Runner,
-};
+use exact_plan_analysis::viewport::{Preferences, Viewport};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -184,20 +183,18 @@ fn load_multifile(
         Vec::new()
     };
 
-    let run = || {
-        let mut refused = crate::sources::Refused::default();
-        let (file, srcs) = crate::sources::load_partial(path, &src, &app_root, &mut refused)?;
-        if !refused.errors.is_empty() {
-            return Err(refused.errors);
-        }
-        Ok((file, srcs, app_root.clone()))
-    };
-
-    if overlays.is_empty() {
-        run()
-    } else {
-        crate::sources::with_contract_texts(overlays, run)
+    let mut cx = crate::cx::CompileCx::empty();
+    for (p, t) in overlays {
+        cx.contract_overlays
+            .insert(p, std::sync::Arc::<str>::from(t));
     }
+    let mut refused = crate::sources::Refused::default();
+    let (file, srcs) =
+        crate::sources::load_partial_in(&mut cx, path, &src, &app_root, &mut refused)?;
+    if !refused.errors.is_empty() {
+        return Err(refused.errors);
+    }
+    Ok((file, srcs, app_root))
 }
 
 fn file_for_span(srcs: &crate::sources::Sources, app_root: &Path, span: Span) -> String {
@@ -344,12 +341,14 @@ fn verify_one_preview(
         },
         ..Viewport::sized(opts.width as f64, opts.height as f64)
     };
-    let mut runner = match Runner::boot(
+    let mut runner = match BakedSession::boot(
         plan,
         InertPreviewData,
-        Kernel::with_monospace(),
-        viewport,
-        "/",
+        BootOptions {
+            viewport,
+            url: "/".into(),
+            ..BootOptions::default()
+        },
     ) {
         Ok(r) => r,
         Err(e) => {

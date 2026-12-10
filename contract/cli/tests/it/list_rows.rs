@@ -2,8 +2,8 @@
 //! which lists, once (`contract/lower/src/cells.rs`), and marks each with
 //! `listRows`, the prop every host reads; these hold the rule.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, Offer, PropId};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {

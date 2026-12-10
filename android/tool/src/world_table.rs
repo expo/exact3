@@ -206,6 +206,27 @@ fn discover_world_packages(workspace: &Path, app_dir: &Path) -> Result<BTreeMap<
 ///
 /// Returns `Ok(None)` when `app.json` declares no worlds (UI-only app).
 
+fn world_uses_capabilities(package_dir: &Path, package: &str) -> Result<bool> {
+    let manifest = package_dir.join("Cargo.toml");
+    let text = fs::read_to_string(&manifest)
+        .map_err(|e| format!("read {} for {package}: {e}", manifest.display()))?;
+    let doc: toml::Value = toml::from_str(&text)
+        .map_err(|e| format!("parse {} for {package}: {e}", manifest.display()))?;
+    match doc
+        .get("package")
+        .and_then(|p| p.get("metadata"))
+        .and_then(|m| m.get("exact"))
+        .and_then(|e| e.get("world"))
+        .and_then(|w| w.get("capabilities"))
+    {
+        None => Ok(false),
+        Some(toml::Value::Boolean(b)) => Ok(*b),
+        Some(other) => Err(format!(
+            "world {package} has invalid [package.metadata.exact.world].capabilities = {other}; expected boolean"
+        )),
+    }
+}
+
 fn world_requires_assets(package_dir: &Path, package: &str) -> Result<bool> {
     let manifest = package_dir.join("Cargo.toml");
     let text = fs::read_to_string(&manifest)
@@ -301,7 +322,8 @@ panic = "unwind"
     );
 
     let requires_assets = world_requires_assets(&package_dir, &spec.package)?;
-    let hosted_with_assets_expr = if requires_assets {
+    let uses_capabilities = world_uses_capabilities(&package_dir, &spec.package)?;
+    let hosted_with_assets_expr = if requires_assets || uses_capabilities {
         format!("Some({crate_ident}::hosted_world_with_assets)")
     } else {
         "None".to_string()

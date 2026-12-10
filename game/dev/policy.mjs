@@ -9,10 +9,7 @@ import { join, relative, resolve } from 'node:path';
  * Exact verified allowlist for OS-libc `bun:ffi` `dlopen` calls (e.g. `flock`, `renamex_np`,
  * `renameat2`). Each entry is still verified to load ONLY OS libc names, never user libraries.
  */
-export const OS_LIBC_DLOPEN_ALLOWLIST = new Set([
-  'host/web/build-lock.mjs',
-  'host/web/serve.mjs',
-]);
+export const OS_LIBC_DLOPEN_ALLOWLIST = new Set();
 
 const ALLOWED_OS_LIBC_NAMES = /(?:libSystem\.B\.dylib|libc\.so\.6|kernel32\.dll|process\.platform)/;
 const SCAN_DIRS = ['host', 'data', 'cli', 'game'];

@@ -1,5 +1,6 @@
 //! The row declaration fixes which reader can name it.
 use std::{
+    collections::{BTreeSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -17,23 +18,146 @@ struct Library {
 fn libraries(deps: &Path, name: &str) -> Vec<Library> {
     let prefix = format!("lib{name}-");
     let mut found = Vec::new();
-    for entry in fs::read_dir(deps).unwrap() {
-        let path = entry.unwrap().path();
-        let file = path.file_name().unwrap().to_string_lossy().into_owned();
-        if let Some(hash) = file
-            .strip_prefix(&prefix)
-            .and_then(|rest| rest.strip_suffix(".rlib"))
-        {
-            let written = path.metadata().unwrap().modified().unwrap();
-            let hash = hash.to_string();
-            found.push(Library {
-                path,
-                hash,
-                written,
-            });
+    let mut scan = |dir: &Path| {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            if let Some(hash) = file
+                .strip_prefix(&prefix)
+                .and_then(|rest| rest.strip_suffix(".rlib"))
+            {
+                let written = path.metadata().unwrap().modified().unwrap();
+                let hash = hash.to_string();
+                found.push(Library {
+                    path,
+                    hash,
+                    written,
+                });
+            }
         }
+    };
+    if deps.ends_with("out")
+        && deps
+            .ancestors()
+            .nth(3)
+            .is_some_and(|p| p.ends_with("build"))
+    {
+        let pkg = deps
+            .ancestors()
+            .nth(3)
+            .unwrap()
+            .join(name.replace('_', "-"));
+        for unit in fs::read_dir(pkg).into_iter().flatten().flatten() {
+            scan(&unit.path().join("out"));
+        }
+    } else {
+        scan(deps);
     }
     found
+}
+
+fn fingerprint_deps(json: &str) -> Vec<(String, String)> {
+    let Some(rest) = json.split("\"deps\":[").nth(1) else {
+        return Vec::new();
+    };
+    let mut depth = 1usize;
+    let end = rest
+        .char_indices()
+        .find_map(|(i, c)| {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+            None
+        })
+        .unwrap_or(0);
+    rest[..end]
+        .split("],[")
+        .filter_map(|item| {
+            let mut parts = item.trim_matches(|c| c == '[' || c == ']').split(',');
+            let _ = parts.next()?;
+            let name = parts.next()?.trim().trim_matches('"').to_string();
+            let _ = parts.next()?;
+            let hash: u64 = parts.next()?.trim().parse().ok()?;
+            let hex: String = hash
+                .to_le_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            Some((name, hex))
+        })
+        .collect()
+}
+
+fn dependency_dirs(roots: &[(&str, &Path)]) -> Vec<PathBuf> {
+    let mut dirs = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    let mut build_root: Option<PathBuf> = None;
+    for &(name, library) in roots {
+        let out = library.parent().unwrap();
+        dirs.insert(out.to_path_buf());
+        if out.ends_with("out") && out.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
+            build_root.get_or_insert_with(|| out.ancestors().nth(3).unwrap().to_path_buf());
+            let unit = out.parent().unwrap().to_path_buf();
+            if seen.insert(unit.clone()) {
+                queue.push_back((unit, name.to_string()));
+            }
+        }
+    }
+    let Some(build) = build_root else {
+        return dirs.into_iter().collect();
+    };
+    while let Some((cur, name)) = queue.pop_front() {
+        let Ok(json) = fs::read_to_string(cur.join("fingerprint").join(format!("lib-{name}.json")))
+        else {
+            continue;
+        };
+        for (dep, wanted) in fingerprint_deps(&json) {
+            if dep == "build_script_build" {
+                continue;
+            }
+            let hyphen = dep.replace('_', "-");
+            let mut candidates = Vec::new();
+            for cand in [build.join(&dep), build.join(&hyphen)] {
+                if cand.is_dir() && !candidates.contains(&cand) {
+                    candidates.push(cand);
+                }
+            }
+            let mut find_in = |pkgs: &[PathBuf]| -> Option<PathBuf> {
+                pkgs.iter().find_map(|pkg| {
+                    fs::read_dir(pkg).ok()?.flatten().find_map(|e| {
+                        let u = e.path();
+                        fs::read_to_string(u.join("fingerprint").join(format!("lib-{dep}")))
+                            .is_ok_and(|h| h.trim() == wanted)
+                            .then_some(u)
+                    })
+                })
+            };
+            let matched = find_in(&candidates).or_else(|| {
+                let all: Vec<PathBuf> = fs::read_dir(&build)
+                    .ok()?
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect();
+                find_in(&all)
+            });
+            if let Some(dep_unit) = matched {
+                dirs.insert(dep_unit.join("out"));
+                if seen.insert(dep_unit.clone()) {
+                    queue.push_back((dep_unit, dep));
+                }
+            }
+        }
+    }
+    dirs.into_iter().collect()
 }
 
 /// The cores beside a scene library whose file hash the scene's bytes name, found in
@@ -141,9 +265,15 @@ authored! {{ Listed {{ params: [], tables: [{table}], looks: [{look}] }} }}
         .args(["--crate-type=lib", "--edition=2021", "--emit=metadata"])
         .arg(&source)
         .arg("--out-dir")
-        .arg(&deps)
-        .arg("-L")
-        .arg(format!("dependency={}", deps.display()));
+        .arg(&deps);
+    for dep_dir in dependency_dirs(&[
+        ("exact_game_scene", pair[0].as_path()),
+        ("exact_game_core", pair[1].as_path()),
+    ]) {
+        command
+            .arg("-L")
+            .arg(format!("dependency={}", dep_dir.display()));
+    }
     for (name, library) in ["exact_game_scene", "exact_game_core"].iter().zip(pair) {
         command
             .arg("--extern")

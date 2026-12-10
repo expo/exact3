@@ -133,7 +133,7 @@ const CLIPS: [(i32, i32); 4] = [(256, 0), (128, 128), (0, 256), (192, 64)];
 /// The colour an inset left side paints whatever its own colour: a solid side in this
 /// colour paints the same widths and colours.
 pub fn inset_shade() -> u32 {
-    use exact_kernel::{BorderStyle, ColorValue, StyleProps};
+    use exact_kernel_style::{BorderStyle, ColorValue, StyleProps};
     let mut props = StyleProps::default();
     props.border_style_left = BorderStyle::Inset;
     match props.border_colors(ColorValue::Role(1))[3] {

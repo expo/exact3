@@ -12,17 +12,18 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.method.KeyListener
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.inputmethod.BaseInputConnection
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import exact.android.images.ImageDemandSpec
+import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
@@ -30,6 +31,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -37,11 +39,18 @@ import kotlin.math.roundToInt
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
 class ExactActivity : Activity() {
+    private data class PreloadKey(
+        val method: String,
+        val url: String,
+        val headers: List<String>,
+        val bodyHash: Int,
+    )
+
     private val owner = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ExactOwner").apply { priority = Thread.NORM_PRIORITY + 1 }
     }
-    private val httpPool = Executors.newFixedThreadPool(4)
-    private val preloads = ConcurrentHashMap<String, CompletableFuture<HttpAnswer>>()
+    private lateinit var httpTransport: HttpTransport
+    private val preloads = ConcurrentHashMap<PreloadKey, CompletableFuture<HttpReply>>()
     private val pendingHttp = AtomicInteger(0)
     private val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
@@ -81,9 +90,7 @@ class ExactActivity : Activity() {
     private var suppressFieldWatch = false
     private var darkMode = false
 
-    private data class HttpAnswer(val status: Int, val body: ByteArray?)
-
-    private class FieldBinding(val view: EditText) {
+    private class FieldBinding(val view: EditText, val defaultKeyListener: KeyListener?) {
         var leftPx: Int = Int.MIN_VALUE
         var topPx: Int = Int.MIN_VALUE
         var widthPx: Int = -1
@@ -97,6 +104,9 @@ class ExactActivity : Activity() {
         var hint: String = ""
         var contentDesc: String = ""
         var testId: String = ""
+        var readOnly: Boolean = false
+        var disabled: Boolean = false
+        var lastDispatchedText: String? = null
     }
 
     private val flushImagesRunnable = Runnable {
@@ -106,6 +116,10 @@ class ExactActivity : Activity() {
         for (i in 0 until readyImageUrls.size) {
             val ids = scene.imageNodesByUrl[readyImageUrls[i]] ?: continue
             for (id in ids) {
+                scene.nodes[id]?.let { n ->
+                    n.cachedShader = null
+                    n.cachedShaderBmp = null
+                }
                 scene.markEnclosingRowDirty(id)
                 anyDirty = true
             }
@@ -137,13 +151,13 @@ class ExactActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) {
             val metrics = windowManager.currentWindowMetrics
             val bounds = metrics.bounds
-            val bars = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
+            val safe = metrics.windowInsets.getInsetsIgnoringVisibility(SAFE_AREA_INSET_TYPES)
             initW = bounds.width() / density
             initH = bounds.height() / density
-            insetTopDp = bars.top / density
-            insetRightDp = bars.right / density
-            insetBottomDp = bars.bottom / density
-            insetLeftDp = bars.left / density
+            insetTopDp = safe.top / density
+            insetRightDp = safe.right / density
+            insetBottomDp = safe.bottom / density
+            insetLeftDp = safe.left / density
         } else {
             initW = dm.widthPixels / density
             initH = dm.heightPixels / density
@@ -160,11 +174,10 @@ class ExactActivity : Activity() {
         val bootLeft = insetLeftDp
         val bootDark = darkMode
         val appHost = application as? ExactAppHost
-        isPrimaryWindow = savedInstanceState?.getBoolean("exact_primary")
-            ?: !intent.getBooleanExtra("exact_rooted", false)
-        isRootedWindow = savedInstanceState?.getBoolean("exact_rooted")
-            ?: intent.getBooleanExtra("exact_rooted", false)
-        val initialUrl = intent.getStringExtra("exact_url") ?: "/"
+        val launchSpec = resolveLaunchIntent(intent, savedInstanceState, appHost)
+        isPrimaryWindow = launchSpec.isPrimary
+        isRootedWindow = launchSpec.isRooted
+        val initialUrl = launchSpec.initialUrl
         val savedNav = savedInstanceState?.getByteArray("exact_nav")
         if (appHost != null) {
             windowSessionId = appHost.nextSessionId()
@@ -184,17 +197,78 @@ class ExactActivity : Activity() {
             }
         }
 
+        httpTransport = if (appHost != null) {
+            HttpTransport({ appHost.sharedHttpBackend() ?: HttpTransport.createBackend(this) }, ownsBackend = false)
+        } else {
+            HttpTransport({ HttpTransport.createBackend(this) }, ownsBackend = true)
+        }
+
+        // Fire route-independent, guard-safe launch requests from baked `assets/launch.exls`
+        // BEFORE `Native.ensureLoaded()` runs `System.loadLibrary` (`LLP 1240.002` D3).
+        // Decode & dispatch on a background worker so `onCreate()` never blocks UI display on
+        // asset I/O or `HttpEngine` initialization.
+        val exlsFuture = CompletableFuture<ExlsReader.Manifest?>()
+        keptIo.execute {
+            val manifest = try {
+                assets.open("launch.exls").use { input ->
+                    ExlsReader.decode(input.readBytes(), allowCleartextHttp = originRewrite != null)
+                }
+            } catch (_: Throwable) {
+                null
+            }
+            if (manifest != null) {
+                for (r in manifest.preUrlRows) {
+                    val key = preloadKey(r.method, r.url, r.headers, r.body)
+                    preloads.computeIfAbsent(key) {
+                        val future = CompletableFuture<HttpReply>()
+                        httpTransport.execute(
+                            id = 0L,
+                            method = r.method,
+                            url = rewriteOrigin(r.url),
+                            headers = r.headers,
+                            body = r.body,
+                            maxBytes = API_BODY_CEILING_BYTES,
+                            priority = HTTP_PRIORITY_NORMAL,
+                        ) { reply -> future.complete(reply) }
+                        future
+                    }
+                }
+            }
+            exlsFuture.complete(manifest)
+        }
+
         owner.execute {
             Native.ensureLoaded()
             val plan = assets.open("app.plan").use { it.readBytes() }
-            val urls = Native.launchUrls(plan, initialUrl)
-            for (url in urls) {
-                preloads.computeIfAbsent(url) {
-                    CompletableFuture.supplyAsync({ fetchHttp("GET", url, emptyList(), ByteArray(0)) }, httpPool)
+            val exlsManifest = try { exlsFuture.get() } catch (_: Throwable) { null }
+            if (exlsManifest == null || exlsManifest.hasRouteDependent) {
+                val launchFrame = try {
+                    Native.launchRequests(plan, initialUrl)
+                } catch (_: UnsatisfiedLinkError) {
+                    null
+                }
+                if (launchFrame != null) {
+                    for (r in decodeHttpRequests(launchFrame)) {
+                        val key = preloadKey(r.method, r.url, r.headers, r.body)
+                        preloads.computeIfAbsent(key) {
+                            val future = CompletableFuture<HttpReply>()
+                            httpTransport.execute(
+                                id = 0L,
+                                method = r.method,
+                                url = rewriteOrigin(r.url),
+                                headers = r.headers,
+                                body = r.body,
+                                maxBytes = API_BODY_CEILING_BYTES,
+                                priority = HTTP_PRIORITY_NORMAL,
+                            ) { reply -> future.complete(reply) }
+                            future
+                        }
+                    }
                 }
             }
             val sharedApp = appHost?.sharedAppHandle(plan) ?: 0L
             appHandle = sharedApp
+            val keptBytes = if (primaryArg && !rootedArg) readKeptFile() else null
             val h = if (sharedApp != 0L) {
                 try {
                     Native.createInApp(
@@ -204,6 +278,7 @@ class ExactActivity : Activity() {
                         rootedArg,
                         initialUrl,
                         savedNav,
+                        keptBytes,
                         initW,
                         initH,
                         16f,
@@ -221,7 +296,15 @@ class ExactActivity : Activity() {
                 0L
             }.let { created ->
                 if (created != 0L) created
-                else Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+                else if (keptBytes != null) {
+                    try {
+                        Native.createWithKept(plan, keptBytes, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+                    } catch (_: UnsatisfiedLinkError) {
+                        Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+                    }
+                } else {
+                    Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
+                }
             }
             if (h != 0L) {
                 sized[0] = initW
@@ -247,7 +330,7 @@ class ExactActivity : Activity() {
             }
         }
 
-        images = ImageStore(::rewriteOrigin) {
+        images = ImageStore(this, assets, httpTransport, ::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
 
@@ -298,7 +381,10 @@ class ExactActivity : Activity() {
                     }
                 }
             },
-            onLocalScroll = { syncNativeFields() },
+            onLocalScroll = {
+                syncNativeFields()
+                syncSceneImages()
+            },
         )
         canvasView.isDarkMode = darkMode
         worldHost.attach(
@@ -364,21 +450,26 @@ class ExactActivity : Activity() {
 
         rootLayout.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                insetTopDp = bars.top / density
-                insetRightDp = bars.right / density
-                insetBottomDp = bars.bottom / density
-                insetLeftDp = bars.left / density
+                val safe = insets.getInsets(LIVE_INSET_TYPES)
+                insetTopDp = safe.top / density
+                insetRightDp = safe.right / density
+                insetBottomDp = safe.bottom / density
+                insetLeftDp = safe.left / density
             } else {
-                // API 29 has no inset types; the system window insets are the bars.
+                // API 29: union system window insets (bars + IME) with display cutout safe insets.
                 @Suppress("DEPRECATION")
-                insetTopDp = insets.systemWindowInsetTop / density
+                val sysT = insets.systemWindowInsetTop
                 @Suppress("DEPRECATION")
-                insetRightDp = insets.systemWindowInsetRight / density
+                val sysR = insets.systemWindowInsetRight
                 @Suppress("DEPRECATION")
-                insetBottomDp = insets.systemWindowInsetBottom / density
+                val sysB = insets.systemWindowInsetBottom
                 @Suppress("DEPRECATION")
-                insetLeftDp = insets.systemWindowInsetLeft / density
+                val sysL = insets.systemWindowInsetLeft
+                val cutout = insets.displayCutout
+                insetTopDp = unionInsetPx(sysT, cutout?.safeInsetTop ?: 0) / density
+                insetRightDp = unionInsetPx(sysR, cutout?.safeInsetRight ?: 0) / density
+                insetBottomDp = unionInsetPx(sysB, cutout?.safeInsetBottom ?: 0) / density
+                insetLeftDp = unionInsetPx(sysL, cutout?.safeInsetLeft ?: 0) / density
             }
             if (safeAreaPadded) padSafeArea()
             if (v.width > 0 && v.height > 0) {
@@ -424,6 +515,9 @@ class ExactActivity : Activity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (::images.isInitialized) {
+            images.onTrimMemory(level)
+        }
         worldHost.onTrimMemory(level)
     }
 
@@ -434,7 +528,8 @@ class ExactActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val url = intent.getStringExtra("exact_url") ?: return
+        val appHost = application as? ExactAppHost
+        val url = resolveNewIntentUrl(intent, appHost) ?: return
         deliverReuseUrl(url)
     }
 
@@ -550,9 +645,12 @@ class ExactActivity : Activity() {
     }
 
     private fun launchSecondaryWindow(url: String) {
+        val appHost = application as? ExactAppHost ?: return
+        val token = appHost.mintInternalLaunchToken() ?: return
         val launch = Intent(this, ExactActivity::class.java).apply {
-            putExtra("exact_url", url)
-            putExtra("exact_rooted", true)
+            putExtra(EXTRA_INTERNAL_TOKEN, token)
+            putExtra(EXTRA_EXACT_URL, url)
+            putExtra(EXTRA_EXACT_ROOTED, true)
             var flags = Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
             if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) {
                 flags = flags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
@@ -614,7 +712,14 @@ class ExactActivity : Activity() {
     }
 
     @Deprecated("Back fallback for API < 33")
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        // Pre-API 33 devices rely on onBackPressed(); only intercept when the active stack can
+        // actually pop or dismiss a modal, otherwise delegate to super so users exit cleanly.
+        if (!shouldInterceptBack(scene.predictiveBackEnabled())) {
+            super.onBackPressed()
+            return
+        }
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
@@ -714,6 +819,20 @@ class ExactActivity : Activity() {
         if (err.isNotEmpty()) {
             android.util.Log.w("Exact", "session error: $err")
         }
+        val aborted = try {
+            Native.takeAbortedHttp(h)
+        } catch (_: UnsatisfiedLinkError) {
+            null
+        }
+        if (aborted != null) {
+            val abuf = ByteBuffer.wrap(aborted).order(ByteOrder.LITTLE_ENDIAN)
+            if (abuf.remaining() >= 4) {
+                val n = abuf.int
+                repeat(n.coerceAtMost(abuf.remaining() / 8)) {
+                    httpTransport.cancel(abuf.long)
+                }
+            }
+        }
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
             sawInitialHttp = true
@@ -723,6 +842,16 @@ class ExactActivity : Activity() {
             Native.takeWindowIntents(h)
         } catch (_: UnsatisfiedLinkError) {
             null
+        }
+        if (isPrimaryWindow && !isRootedWindow) {
+            val kept = try {
+                Native.takeKept(h)
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            }
+            if (kept != null && kept.isNotEmpty()) {
+                writeKeptFileAsync(kept)
+            }
         }
         if (intents != null) {
             handleWindowIntents(intents)
@@ -789,10 +918,11 @@ class ExactActivity : Activity() {
             }
         }
         if (delta != null && syncViewportFit(h)) owner.execute { drainOwner() }
+        val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
         if (delta != null) {
-            val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
             runOnUiThread {
                 scene.applyDelta(delta)
+                syncSceneImages()
                 if (scene.entriesChanged) {
                     scene.entriesChanged = false
                     syncBackCallback()
@@ -816,6 +946,20 @@ class ExactActivity : Activity() {
                 }
             }
             return true
+        } else if (settled && !reportedFullyDrawn) {
+            // Kept commit-0 hydrated scene may match the live refresh identically (no scene delta
+            // on refresh); still reportFullyDrawn() once initial HTTP finishes (`LLP 1240.002` D4).
+            runOnUiThread {
+                if (!reportedFullyDrawn && scene.roots.isNotEmpty()) {
+                    reportedFullyDrawn = true
+                    canvasView.postOnAnimation {
+                        try {
+                            reportFullyDrawn()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
         }
         return false
     }
@@ -873,11 +1017,66 @@ class ExactActivity : Activity() {
         return if (url.startsWith(rewrite.first)) rewrite.second + url.substring(rewrite.first.length) else url
     }
 
-    // A preload is a bare GET; it stands in only for a GET whose one header is the Accept
-    // every request sends (`preload_stands_in`, the rule `launch_urls` preloads by).
-    private fun preloadStandsIn(method: String, headers: List<Pair<String, String>>): Boolean =
-        method.equals("GET", ignoreCase = true) &&
-            headers.all { (name, value) -> name.equals("Accept", ignoreCase = true) && value == "application/json" }
+    private fun syncSceneImages() {
+        if (scene.imageNodesByUrl.isEmpty()) {
+            images.syncSceneNodes(emptyList())
+            return
+        }
+        val density = resources.displayMetrics.density
+        val vpW = if (lastViewportW > 0f) lastViewportW else resources.displayMetrics.widthPixels / density
+        val vpH = if (lastViewportH > 0f) lastViewportH else resources.displayMetrics.heightPixels / density
+        val specs = ArrayList<ImageDemandSpec>(scene.imageNodesByUrl.size)
+        for ((url, ids) in scene.imageNodesByUrl) {
+            if (url.isEmpty() || url.startsWith("exact-vec:")) continue
+            for (id in ids) {
+                val n = scene.nodes[id] ?: continue
+                if (n.inert || n.width <= 0f || n.height <= 0f) continue
+                var absX = n.x + (scene.columnOf(id)?.colX ?: 0f)
+                var absY = n.y
+                var hidden = false
+                var pid = n.parentId
+                var depth = 0
+                while (pid != 0 && depth < 64) {
+                    val p = scene.nodes[pid]
+                    if (p == null || p.inert || p.opacity <= 0f) {
+                        hidden = true
+                        break
+                    }
+                    absX += p.x + (scene.columnOf(pid)?.colX ?: 0f)
+                    absY += p.y - if (p.isScrollable) p.scrollY else 0f
+                    pid = p.parentId
+                    depth++
+                }
+                if (hidden) continue
+                // Visible viewport (plus 40 dp edge margin) gets HIGH priority; mounted lookahead
+                // rows outside the viewport get NORMAL priority (`LLP 1240.003` D2/S3).
+                val visible = absX + n.width >= -40f && absX <= vpW + 40f &&
+                    absY + n.height >= -40f && absY <= vpH + 40f
+                specs.add(
+                    ImageDemandSpec(
+                        url = url,
+                        widthPx = ceil(n.width * density).toInt(),
+                        heightPx = ceil(n.height * density).toInt(),
+                        fit = n.objectFit,
+                        priority = if (visible) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
+                    ),
+                )
+            }
+        }
+        images.syncSceneNodes(specs)
+    }
+
+    private fun preloadKey(
+        method: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        body: ByteArray,
+    ): PreloadKey = PreloadKey(
+        method = method.uppercase(),
+        url = url,
+        headers = headers.map { "${it.first.lowercase()}:${it.second.trim()}" }.sorted(),
+        bodyHash = body.contentHashCode(),
+    )
 
     private fun dispatchHttp(
         id: Long,
@@ -887,20 +1086,22 @@ class ExactActivity : Activity() {
         body: ByteArray,
     ) {
         pendingHttp.incrementAndGet()
-        val preloaded = if (preloadStandsIn(method, headers)) preloads.remove(url) else null
-        val future = preloaded ?: CompletableFuture.supplyAsync({ fetchHttp(method, url, headers, body) }, httpPool)
-        future.whenComplete { answer, err ->
+        val key = preloadKey(method, url, headers, body)
+        val preloaded = preloads.remove(key)
+        val deliverReply: (HttpReply) -> Unit = { reply ->
             owner.execute {
                 try {
                     val h = sessionHandle
                     if (h == 0L) return@execute
-                    if (err != null || answer?.body == null) {
-                        android.util.Log.w("Exact", "http fail id=$id url=$url err=$err")
-                        Native.failHttp(h, id, nowMs())
+                    if (!reply.ok || reply.body == null) {
+                        val msg = reply.failureMessage ?: "network error"
+                        android.util.Log.w("Exact", "http fail id=$id url=$url kind=${reply.failureKind} msg=$msg")
+                        Native.failHttp(h, id, reply.failureKind, msg, nowMs())
                     } else {
-                        val ok = Native.completeHttp(h, id, answer.status, answer.body, nowMs())
+                        val hdrFrame = HttpTransport.encodeHeadersFrame(reply.headers)
+                        val ok = Native.completeHttp(h, id, reply.status, hdrFrame, reply.body, nowMs())
                         if (!ok) {
-                            android.util.Log.w("Exact", "completeHttp rejected id=$id status=${answer.status} bytes=${answer.body.size}")
+                            android.util.Log.w("Exact", "completeHttp rejected id=$id status=${reply.status} bytes=${reply.body.size}")
                         }
                     }
                 } finally {
@@ -909,44 +1110,32 @@ class ExactActivity : Activity() {
                 drainOwner()
             }
         }
-    }
-
-    private fun fetchHttp(
-        method: String,
-        url: String,
-        headers: List<Pair<String, String>>,
-        body: ByteArray,
-    ): HttpAnswer {
-        return try {
-            val conn = URL(rewriteOrigin(url)).openConnection() as HttpURLConnection
-            conn.requestMethod = method
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
-            conn.setRequestProperty("Accept", "application/json")
-            for ((name, value) in headers) conn.setRequestProperty(name, value)
-            if (body.isNotEmpty()) {
-                conn.doOutput = true
-                conn.setFixedLengthStreamingMode(body.size)
-                conn.outputStream.use { it.write(body) }
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-            val bytes = stream?.use { input ->
-                val out = ByteArrayOutputStream(32 * 1024)
-                val tmp = ByteArray(16 * 1024)
-                while (true) {
-                    val n = input.read(tmp)
-                    if (n <= 0) break
-                    out.write(tmp, 0, n)
+        if (preloaded != null) {
+            preloaded.whenComplete { answer, err ->
+                val reply = if (err != null || answer == null) {
+                    HttpReply(0, emptyList(), null, HTTP_FAIL_NETWORK, err?.message ?: "preload failed")
+                } else {
+                    answer
                 }
-                out.toByteArray()
-            } ?: ByteArray(0)
-            conn.disconnect()
-            HttpAnswer(code, bytes)
-        } catch (t: Throwable) {
-            android.util.Log.w("Exact", "fetchHttp exception url=$url: $t")
-            HttpAnswer(0, null)
+                deliverReply(reply)
+            }
+            return
         }
+        val priority = if (method.equals("GET", true) || method.equals("HEAD", true)) {
+            HTTP_PRIORITY_NORMAL
+        } else {
+            HTTP_PRIORITY_HIGH
+        }
+        httpTransport.execute(
+            id = id,
+            method = method,
+            url = rewriteOrigin(url),
+            headers = headers,
+            body = body,
+            maxBytes = API_BODY_CEILING_BYTES,
+            priority = priority,
+            onDone = deliverReply,
+        )
     }
 
     /**
@@ -997,13 +1186,54 @@ class ExactActivity : Activity() {
                     isSingleLine = true
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding((10 * density).roundToInt(), 0, (10 * density).roundToInt(), 0)
+                    setOnFocusChangeListener { view, hasFocus ->
+                        val target = scene.nodes[id] ?: return@setOnFocusChangeListener
+                        if (target.inert || target.isDisabled) return@setOnFocusChangeListener
+                        val bindingNow = fieldBindings[id]
+                        if (!hasFocus && bindingNow != null && view is EditText) {
+                            val live = view.text?.toString() ?: ""
+                            if (!target.isFieldReadonly && live != bindingNow.lastDispatchedText) {
+                                bindingNow.lastDispatchedText = live
+                                val revNow = scene.revision
+                                val genNow = target.generation
+                                owner.execute {
+                                    val h = sessionHandle
+                                    if (h != 0L) {
+                                        Native.text(h, revNow, id, genNow, live, nowMs())
+                                        drainOwner()
+                                    }
+                                }
+                            }
+                        }
+                        val shouldSend = !target.hasFieldPolicy ||
+                            (if (hasFocus) target.listensFieldFocus else target.listensFieldBlur)
+                        if (shouldSend) {
+                            val wireKind = if (hasFocus) NATIVE_EVENT_FOCUS else NATIVE_EVENT_BLUR
+                            val revNow = scene.revision
+                            val genNow = target.generation
+                            owner.execute {
+                                val h = sessionHandle
+                                if (h != 0L) {
+                                    Native.nativeEvent(h, revNow, id, genNow, wireKind, "", nowMs())
+                                    drainOwner()
+                                }
+                            }
+                        }
+                    }
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                         override fun afterTextChanged(s: Editable?) {
                             if (suppressFieldWatch) return
+                            val composing = s != null && BaseInputConnection.getComposingSpanStart(s) >= 0
                             val value = s?.toString() ?: ""
                             val target = scene.nodes[id] ?: return
+                            if (target.inert || target.isDisabled || target.isFieldReadonly) return
+                            val curBinding = fieldBindings[id]
+                            if (!shouldDispatchFieldEdit(composing, value, curBinding?.lastDispatchedText)) {
+                                return
+                            }
+                            curBinding?.lastDispatchedText = value
                             val rev = scene.revision
                             val gen = target.generation
                             owner.execute {
@@ -1017,7 +1247,7 @@ class ExactActivity : Activity() {
                     })
                 }
                 rootLayout.addView(edit)
-                FieldBinding(edit)
+                FieldBinding(edit, edit.keyListener)
             }
 
             val edit = binding.view
@@ -1039,6 +1269,16 @@ class ExactActivity : Activity() {
                 edit.layoutParams = lp
             }
 
+            if (binding.disabled != node.isDisabled) {
+                binding.disabled = node.isDisabled
+                edit.isEnabled = !node.isDisabled
+            }
+            if (binding.readOnly != node.isFieldReadonly) {
+                binding.readOnly = node.isFieldReadonly
+                edit.keyListener = if (node.isFieldReadonly) null else binding.defaultKeyListener
+                edit.isCursorVisible = !node.isFieldReadonly
+                edit.showSoftInputOnFocus = !node.isFieldReadonly
+            }
             if (binding.hint != node.placeholder) {
                 binding.hint = node.placeholder
                 edit.hint = node.placeholder
@@ -1079,8 +1319,12 @@ class ExactActivity : Activity() {
                     if (bPx > 0) setStroke(bPx, bColor)
                 }
             }
-            if (!edit.hasFocus() && edit.text.toString() != node.text) {
+            val editable = edit.text
+            val composing = editable != null && BaseInputConnection.getComposingSpanStart(editable) >= 0
+            val currentText = editable?.toString() ?: ""
+            if (shouldSyncFieldText(edit.hasFocus(), composing, currentText, node.text)) {
                 suppressFieldWatch = true
+                binding.lastDispatchedText = node.text
                 edit.setText(node.text)
                 suppressFieldWatch = false
             }
@@ -1092,6 +1336,42 @@ class ExactActivity : Activity() {
             if (!live.contains(entry.key)) {
                 rootLayout.removeView(entry.value.view)
                 it.remove()
+            }
+        }
+    }
+
+    private val keptWriteSeq = AtomicInteger(0)
+    private val keptIo = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "exact-kept-io").apply { isDaemon = true }
+    }
+
+    private fun readKeptFile(): ByteArray? {
+        val file = java.io.File(cacheDir, "exact-kept.bin")
+        if (!file.isFile || file.length() <= 0L || file.length() > 512L * 1024L) return null
+        return try {
+            file.readBytes()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun writeKeptFileAsync(bytes: ByteArray) {
+        val seq = keptWriteSeq.incrementAndGet()
+        val pid = android.os.Process.myPid()
+        val sid = windowSessionId
+        val target = java.io.File(cacheDir, "exact-kept.bin")
+        keptIo.execute {
+            val tmp = java.io.File(cacheDir, "exact-kept.$pid.$sid.$seq.tmp")
+            try {
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(target)) {
+                    target.delete()
+                    if (!tmp.renameTo(target)) {
+                        tmp.delete()
+                    }
+                }
+            } catch (_: Throwable) {
+                tmp.delete()
             }
         }
     }
@@ -1114,8 +1394,105 @@ class ExactActivity : Activity() {
         sessionHandle = 0L
         if (h != 0L) owner.execute { Native.destroy(h) }
         owner.shutdown()
-        httpPool.shutdownNow()
-        images.shutdown()
+        keptIo.shutdown()
+        if (::httpTransport.isInitialized) httpTransport.shutdown()
+        if (::images.isInitialized) images.shutdown()
         super.onDestroy()
+    }
+
+    internal data class LaunchSpec(
+        val isPrimary: Boolean,
+        val isRooted: Boolean,
+        val initialUrl: String,
+    )
+
+    internal companion object {
+        const val EXTRA_EXACT_URL = "exact_url"
+        const val EXTRA_EXACT_ROOTED = "exact_rooted"
+        const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"
+        const val NATIVE_EVENT_FOCUS = 4
+        const val NATIVE_EVENT_BLUR = 5
+        val SAFE_AREA_INSET_TYPES: Int
+            get() = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        val LIVE_INSET_TYPES: Int
+            get() = SAFE_AREA_INSET_TYPES or WindowInsets.Type.ime()
+
+        fun unionInsetPx(systemPx: Int, cutoutPx: Int): Int = maxOf(systemPx, cutoutPx)
+
+        /**
+         * Validate launch Intent extras on an exported Activity (`LLP 1241`).
+         *
+         * Internal multi-window extras (`exact_url`, `exact_rooted`) are honored ONLY when the
+         * Intent carries a single-use random token minted by this process's [ExactAppHost].
+         * External callers cannot spoof rooted mode or arbitrary internal extras; they may only
+         * supply a sanctioned `ACTION_VIEW` deep-link URI whose path/query is normalized for the
+         * app's route table.
+         */
+        fun resolveLaunchIntent(
+            intent: Intent?,
+            savedInstanceState: Bundle?,
+            appHost: ExactAppHost?,
+        ): LaunchSpec {
+            val savedPrimary = savedInstanceState != null && savedInstanceState.containsKey("exact_primary")
+            val savedRooted = savedInstanceState != null && savedInstanceState.containsKey("exact_rooted")
+            val trustedInternal = intent != null &&
+                appHost?.consumeInternalLaunchToken(intent.getStringExtra(EXTRA_INTERNAL_TOKEN)) == true
+            val rooted = when {
+                savedRooted -> savedInstanceState.getBoolean("exact_rooted")
+                trustedInternal -> intent.getBooleanExtra(EXTRA_EXACT_ROOTED, false)
+                else -> false
+            }
+            val primary = when {
+                savedPrimary -> savedInstanceState.getBoolean("exact_primary")
+                else -> !rooted
+            }
+            val url = when {
+                trustedInternal -> sanitizeInternalUrl(intent.getStringExtra(EXTRA_EXACT_URL)) ?: "/"
+                else -> extractActionViewRouteUrl(intent) ?: "/"
+            }
+            return LaunchSpec(isPrimary = primary, isRooted = rooted, initialUrl = url)
+        }
+
+        /**
+         * Validate `onNewIntent` delivery: accept `exact_url` only with a valid internal launch
+         * token, or fall back to an external `ACTION_VIEW` deep-link URI.
+         */
+        fun resolveNewIntentUrl(intent: Intent?, appHost: ExactAppHost?): String? {
+            if (intent == null) return null
+            if (appHost?.consumeInternalLaunchToken(intent.getStringExtra(EXTRA_INTERNAL_TOKEN)) == true) {
+                return sanitizeInternalUrl(intent.getStringExtra(EXTRA_EXACT_URL))
+            }
+            return extractActionViewRouteUrl(intent)
+        }
+
+        private fun sanitizeInternalUrl(raw: String?): String? {
+            if (raw.isNullOrEmpty()) return null
+            return if (raw.startsWith('/')) raw else null
+        }
+
+        private fun extractActionViewRouteUrl(intent: Intent?): String? {
+            if (intent == null || intent.action != Intent.ACTION_VIEW) return null
+            val uri = intent.data ?: return null
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme != "https" && scheme != "http") return null
+            val path = uri.encodedPath?.takeIf { it.startsWith('/') } ?: "/"
+            val query = uri.encodedQuery
+            return if (query.isNullOrEmpty()) path else "$path?$query"
+        }
+
+        fun shouldInterceptBack(predictiveBackEnabled: Boolean): Boolean = predictiveBackEnabled
+
+        fun shouldDispatchFieldEdit(
+            composing: Boolean,
+            value: String,
+            lastDispatched: String?,
+        ): Boolean = !composing && value != lastDispatched
+
+        fun shouldSyncFieldText(
+            hasFocus: Boolean,
+            composing: Boolean,
+            currentText: String,
+            nodeText: String,
+        ): Boolean = !hasFocus && !composing && currentText != nodeText
     }
 }

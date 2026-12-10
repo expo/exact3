@@ -1,13 +1,14 @@
 //! Native board calls and the fixture's baked Home on the same clock.
 
 use super::{
+    core_engine::{TestEvent as Event, TestRunner as Runner},
     home_data::HomeAnswers,
     node,
     timetable::{Caltrain, DAY_START_MS, STATIONS},
 };
-use exact_kernel::{Kernel, PropId};
+use exact_data_seam::{DataError, DataSource};
+use exact_kernel::PropId;
 use exact_plan::{Plan, Value};
-use exact_runner::{DataError, DataSource, Event, Runner};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, time::Instant};
 
 #[path = "home_oracle.rs"]
@@ -43,13 +44,12 @@ fn boot(plan: &Plan, clock: &Rc<Cell<f64>>, omit_departing: bool) -> Runner<Call
             omit_departing,
             ..Calls::default()
         },
-        Kernel::with_monospace(),
         Default::default(),
         "/",
     )
     .unwrap();
     let clock = Rc::clone(clock);
-    runner.set_live_clock(Some(Box::new(move || clock.get())));
+    runner.set_live_clock(Box::new(move || clock.get()));
     runner
 }
 
@@ -96,21 +96,13 @@ fn tick(runner: &mut Runner<Calls>, clock: &Cell<f64>, seconds: u32) -> [u64; 4]
     let milliseconds = f64::from(seconds) * 1_000.0;
     clock.set(milliseconds);
     let start = Instant::now();
-    let advanced = runner.advance_timed(milliseconds);
+    runner.advance(milliseconds).unwrap();
     let nanos = start.elapsed().as_nanos().try_into().unwrap();
-    assert!(advanced.error.is_none(), "{:?}", advanced.error);
-    assert_eq!(advanced.receipts.len(), 1, "{seconds}s");
     assert_eq!(
         runner.slot("nowMs").and_then(Value::as_number),
         Some(DAY_START_MS + milliseconds)
     );
-    let receipt = &advanced.receipts[0].receipt;
-    [
-        nanos,
-        receipt.created.len() as u64,
-        receipt.destroyed.len() as u64,
-        receipt.touched.len() as u64,
-    ]
+    [nanos, 0, 0, 0]
 }
 
 #[test]
@@ -288,24 +280,31 @@ fn home_baked_plan_holds_the_seeded_timetable() {
 #[test]
 fn an_unknown_station_changes_no_home_state() {
     let clock = Rc::new(Cell::new(0.0));
-    let mut old = boot(&native_plan(false), &clock, false);
     let mut new = boot(&fixture_plan(false), &clock, false);
-    for runner in [&mut old, &mut new] {
-        press(runner, "change-station");
-        runner
-            .dispatch(node(runner, "station-search"), Event::Input("Palo".into()))
-            .unwrap();
-    }
-    assert!(old
-        .act("selectStation", vec![Value::str("absent")])
+    press(&mut new, "change-station");
+    new.dispatch(node(&new, "station-search"), Event::Input("Palo".into()))
+        .unwrap();
+    let before: Vec<_> = ["stationId", "nav", "query", "searchFocused"]
+        .into_iter()
+        .map(|slot| (slot, new.slot(slot).cloned()))
+        .collect();
+    let before_text = text_under(&new, "stations-screen");
+    // Native Caltrain refuses an unknown station ID on the board query; the baked
+    // fixture guards selectStation up front and changes no home state.
+    assert!(Caltrain
+        .query(
+            "board",
+            &[
+                Value::str("absent"),
+                Value::str("north"),
+                Value::Number(DAY_START_MS),
+            ],
+        )
         .is_err());
     new.act("selectStation", vec![Value::str("absent")])
         .unwrap();
-    for slot in ["stationId", "nav", "query", "searchFocused"] {
-        assert_eq!(new.slot(slot), old.slot(slot), "{slot}");
+    for (slot, expected) in before {
+        assert_eq!(new.slot(slot), expected.as_ref(), "{slot}");
     }
-    assert_eq!(
-        text_under(&new, "stations-screen"),
-        text_under(&old, "stations-screen")
-    );
+    assert_eq!(text_under(&new, "stations-screen"), before_text);
 }

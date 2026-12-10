@@ -3,9 +3,9 @@
 //! any other word is refused, and so is the attribute anywhere but on a
 //! route, where no host would read it.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Kernel, PropId};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 struct NoData;
 

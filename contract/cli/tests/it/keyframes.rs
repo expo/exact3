@@ -4,10 +4,10 @@
 //! keyframes, computed times and `for` positions — proven on the rows the
 //! runner resolves after boot, and on what the compiler refuses.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel::{Kernel, StyleId};
 use exact_motion::{Animations, Direction, Easing, FillMode, Property, Value};
 use exact_plan::{Plan, Value as PlanValue};
-use exact_runner::{DataError, DataSource, Event, Runner};
 use std::path::Path;
 
 struct NoData;

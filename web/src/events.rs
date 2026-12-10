@@ -13,6 +13,11 @@ pub(crate) enum Carried {
     Intersection,
     Location,
     HeightRelease,
+    DetentRelease,
+    TransformRelease,
+    TransformGeometry,
+    PanRelease,
+    ReorderDrop,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attachment {
@@ -25,6 +30,8 @@ pub(crate) enum Attachment {
     Navigation,
     Form,
     HeightDrag,
+    Gesture,
+    Reorder,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Lowered {
@@ -53,14 +60,14 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Load => Disposition::Refused("load needs its own web delivery mechanism"),
         E::Message => Disposition::Refused("message needs its own web delivery mechanism"),
         E::Contextmenu => Disposition::Refused("contextmenu needs its own web delivery mechanism"),
-        E::Dblclick => Disposition::Refused("dblclick needs its own web delivery mechanism"),
-        E::Swiperight => Disposition::Refused("swiperight needs its own web delivery mechanism"),
+        E::Dblclick => Disposition::Lowered(Lowered { dom: "dblclick", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
+        E::Swiperight => Disposition::Lowered(Lowered { dom: "swiperight", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
         E::Scroll => Disposition::Lowered(Lowered { dom: "scroll", inline: false, carried: Carried::Scroll, attachment: Attachment::Frame }),
         E::Navigate => Disposition::Lowered(Lowered { dom: "navigate", inline: false, carried: Carried::Location, attachment: Attachment::Navigation }),
         E::Heightrelease => Disposition::Lowered(Lowered { dom: "heightrelease", inline: false, carried: Carried::HeightRelease, attachment: Attachment::HeightDrag }),
-        E::Transformgeometry => Disposition::Refused("transformgeometry needs its own web delivery mechanism"),
-        E::Transformrelease => Disposition::Refused("transformrelease needs its own web delivery mechanism"),
-        E::Reorderdrop => Disposition::Refused("reorderdrop needs its own web delivery mechanism"),
+        E::Transformgeometry => Disposition::Lowered(Lowered { dom: "transformgeometry", inline: false, carried: Carried::TransformGeometry, attachment: Attachment::Gesture }),
+        E::Transformrelease => Disposition::Lowered(Lowered { dom: "transformrelease", inline: false, carried: Carried::TransformRelease, attachment: Attachment::Gesture }),
+        E::Reorderdrop => Disposition::Lowered(Lowered { dom: "reorderdrop", inline: false, carried: Carried::ReorderDrop, attachment: Attachment::Reorder }),
         E::Reachstart => Disposition::Lowered(Lowered { dom: "reachstart", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
         E::Reachend => Disposition::Lowered(Lowered { dom: "reachend", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
         E::Loadedmetadata => Disposition::Refused("loadedmetadata needs its own web delivery mechanism"),
@@ -77,12 +84,12 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Volumechange => Disposition::Refused("volumechange needs its own web delivery mechanism"),
         E::Error => Disposition::Refused("error needs its own web delivery mechanism"),
         E::Canplay => Disposition::Refused("canplay needs its own web delivery mechanism"),
-        E::Pan => Disposition::Refused("pan needs its own web delivery mechanism"),
+        E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::PanRelease, attachment: Attachment::Gesture }),
         E::Select => Disposition::Refused("select needs its own web delivery mechanism"),
         E::Refresh => Disposition::Refused("refresh needs its own web delivery mechanism"),
         E::Input => Disposition::Lowered(Lowered { dom: "input", inline: true, carried: Carried::Text, attachment: Attachment::Listener }),
         E::Cancel => Disposition::Refused("cancel needs its own web delivery mechanism"),
-        E::Panrelease => Disposition::Refused("panrelease needs its own web delivery mechanism"),
+        E::Panrelease => Disposition::Lowered(Lowered { dom: "panrelease", inline: false, carried: Carried::PanRelease, attachment: Attachment::Gesture }),
         E::Pointerdown => Disposition::Refused("pointerdown needs its own web delivery mechanism"),
         E::Pointerup => Disposition::Refused("pointerup needs its own web delivery mechanism"),
         E::Pointermove => Disposition::Refused("pointermove needs its own web delivery mechanism"),
@@ -125,11 +132,11 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Leavepictureinpicture => Disposition::Refused("leavepictureinpicture needs its own web delivery mechanism"),
         E::Pictureinpictureerror => Disposition::Refused("pictureinpictureerror needs its own web delivery mechanism"),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
-        E::Swipeleft => Disposition::Refused("swipeleft needs its own web delivery mechanism"),
+        E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
         E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
         E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
-        E::Detentrelease => Disposition::Refused("detentrelease needs its own web delivery mechanism"),
-        E::Longpress => Disposition::Refused("longpress needs its own web delivery mechanism"),
+        E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::DetentRelease, attachment: Attachment::Gesture }),
+        E::Longpress => Disposition::Lowered(Lowered { dom: "longpress", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
     }
 }
 pub(crate) fn admit(kind: EventKind) -> Result<Lowered, String> {
@@ -198,6 +205,18 @@ pub(crate) fn arguments(
         Carried::Hover => &["e.type==='pointerenter'"],
         Carried::Intersection => &["[e.isIntersecting,e.intersectionRatio]"],
         Carried::HeightRelease => &["e.height", "e.velocity"],
+        Carried::DetentRelease => &["e.target", "e.velocity"],
+        Carried::TransformRelease => &[
+            "e.detail[0]",
+            "e.detail[1]",
+            "e.detail[2]",
+            "e.detail[3]",
+            "e.detail[4]",
+            "e.detail[5]",
+        ],
+        Carried::TransformGeometry => &["e.detail[0]", "e.detail[1]", "e.detail[2]", "e.detail[3]"],
+        Carried::PanRelease => &["e.detail[0]", "e.detail[1]"],
+        Carried::ReorderDrop => &["e.item", "e.before", "[e.from,e.to]"],
         Carried::Scroll if window && count == 3 => &[
             "e.target.scrollLeft",
             "e.target.scrollTop",
@@ -471,7 +490,15 @@ fn runtime_for(
     }
     if kinds.contains(&EventKind::Heightrelease) {
         removal.push_str(include_str!("height-drag.js"));
-        out.push_str("if(row.event[1]==='HeightDrag'){attachHeightDrag(n,run);return;}");
+        out.push_str("if(row.event[1]==='HeightDrag'){if(n.dataset.exactGesture!==undefined){n.$heightrelease=(h,v)=>run({stopPropagation(){},height:h,velocity:v});return;}attachHeightDrag(n,run);return;}");
+    }
+    if rows
+        .iter()
+        .any(|r| matches!(r.attachment, Attachment::Gesture | Attachment::Reorder))
+    {
+        out.push_str(
+            "if(row.event[1]==='Gesture'){const k=row.event[0];const h=(...a)=>run({stopPropagation(){},detail:a,target:a[0],velocity:a[1],height:a[0]});if(k==='swiperight')n.$swipe=h;else if(k==='swipeleft')n.$swipeleft=h;else if(k==='detentrelease')n.$detentrelease=h;else if(k==='transformrelease')n.$trelease=h;else if(k==='dblclick')n.$dblclick=h;else if(k==='longpress')n.$longpress=h;else if(k==='panrelease')n.$panrelease=h;else if(k==='heightrelease')n.$heightrelease=h;return;}if(row.event[1]==='Reorder'){n.$reorderdrop=(item,before,ev)=>run({stopPropagation(){},item,before,from:ev?.from??'',to:ev?.to??''});return;}",
+        );
     }
     out.push_str(if hooks.text_input {
         "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"

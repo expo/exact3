@@ -44,10 +44,44 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Stream-hash a publication's emitted files in canonical order without allocating a
+/// concatenated buffer (`LLP 1243.001` D3).
+pub fn canonical_artifact_digest(files: &BTreeMap<String, Vec<u8>>) -> String {
+    let mut hasher = Sha256::new();
+    for (name, bytes) in files {
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Build a Stage 3 lowering witness for `plan` bound to `files` (stream-hashed) and `recipe_digest`.
+pub fn build_witness_for_files(
+    plan: &exact_plan::Plan,
+    files: &BTreeMap<String, Vec<u8>>,
+    recipe_digest: &str,
+) -> LoweringWitness {
+    build_witness_with_digest(plan, canonical_artifact_digest(files), recipe_digest)
+}
+
 /// Build a Stage 3 lowering witness for `plan` bound to `final_artifact_bytes` and `recipe_digest`.
 pub fn build_witness(
     plan: &exact_plan::Plan,
     final_artifact_bytes: &[u8],
+    recipe_digest: &str,
+) -> LoweringWitness {
+    build_witness_with_digest(plan, sha256_hex(final_artifact_bytes), recipe_digest)
+}
+
+fn build_witness_with_digest(
+    plan: &exact_plan::Plan,
+    artifact_sha256: String,
     recipe_digest: &str,
 ) -> LoweringWitness {
     let wrapped = Plan::new(plan);
@@ -92,7 +126,7 @@ pub fn build_witness(
     }
 
     LoweringWitness {
-        artifact_sha256: sha256_hex(final_artifact_bytes),
+        artifact_sha256,
         build_recipe_sha256: recipe_digest.to_string(),
         bodies,
         unvalidated,

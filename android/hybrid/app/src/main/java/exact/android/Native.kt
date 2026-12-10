@@ -22,6 +22,7 @@ object Native {
     }
 
     @JvmStatic external fun launchUrls(planBytes: ByteArray, url: String): Array<String>
+    @JvmStatic external fun launchRequests(planBytes: ByteArray, url: String): ByteArray?
 
     @JvmStatic external fun create(
         planBytes: ByteArray,
@@ -34,12 +35,39 @@ object Native {
         insetLeft: Float,
         measurer: TextMeasurer,
     ): Long
+    @JvmStatic external fun createWithKept(
+        planBytes: ByteArray,
+        keptBytes: ByteArray?,
+        width: Float,
+        height: Float,
+        font: Float,
+        insetTop: Float,
+        insetRight: Float,
+        insetBottom: Float,
+        insetLeft: Float,
+        measurer: TextMeasurer,
+    ): Long
+    @JvmStatic external fun takeKept(handle: Long): ByteArray?
 
     @JvmStatic external fun takeDelta(handle: Long): ByteArray?
     @JvmStatic external fun takeHttpRequests(handle: Long): ByteArray?
+    @JvmStatic external fun takeAbortedHttp(handle: Long): ByteArray?
     @JvmStatic external fun viewportCover(handle: Long): Boolean
-    @JvmStatic external fun completeHttp(handle: Long, id: Long, status: Int, body: ByteArray, nowMs: Long): Boolean
-    @JvmStatic external fun failHttp(handle: Long, id: Long, nowMs: Long): Boolean
+    @JvmStatic external fun completeHttp(
+        handle: Long,
+        id: Long,
+        status: Int,
+        headersFrame: ByteArray,
+        body: ByteArray,
+        nowMs: Long,
+    ): Boolean
+    @JvmStatic external fun failHttp(
+        handle: Long,
+        id: Long,
+        kind: Int,
+        message: String,
+        nowMs: Long,
+    ): Boolean
     @JvmStatic external fun press(handle: Long, revision: Long, node: Int, generation: Int, nowMs: Long): Boolean
     @JvmStatic external fun text(handle: Long, revision: Long, node: Int, generation: Int, value: String, nowMs: Long): Boolean
     @JvmStatic external fun nativeEvent(handle: Long, revision: Long, node: Int, generation: Int, wireKind: Int, value: String, nowMs: Long): Boolean
@@ -118,6 +146,7 @@ object Native {
         rooted: Boolean,
         initialUrl: String,
         savedNav: ByteArray?,
+        keptBytes: ByteArray?,
         width: Float,
         height: Float,
         font: Float,

@@ -155,7 +155,14 @@ fn sheet(pictures: &[(Vec<u8>, [u32; 2])]) -> Check {
         }
     }
     let target = std::env::current_exe().unwrap();
-    let target = target.ancestors().nth(3).unwrap().join("metal-window");
+    let dir = target.parent().unwrap();
+    let profile =
+        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
+            dir.ancestors().nth(4).unwrap()
+        } else {
+            dir.parent().unwrap()
+        };
+    let target = profile.parent().unwrap().join("metal-window");
     std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
     let path = target.join("wharf.png");
     let png = exact_game_native::held::png(&sheet, [sheet_width, h], false);

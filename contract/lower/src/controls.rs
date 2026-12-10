@@ -1148,7 +1148,7 @@ fn face_counts(
                                     || {
                                         exact_kernel_style::generated::symbol_role(r).is_some()
                                             || r.starts_with("icon|")
-                                            || crate::icons::named(r).is_some()
+                                            || crate::icons::named(&lower.cx, r).is_some()
                                     },
                                     |name| !name.is_empty(),
                                 )

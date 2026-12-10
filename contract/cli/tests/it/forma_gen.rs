@@ -1,27 +1,17 @@
 //! `contract forma gen` (LLP 1121 D12, stage 5, commit 4): every language's
 //! generated names over the one table, from the design's IR.
 
-use exact_kernel::{ColorValue, Kernel};
-use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Place, Runner};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// What `contract forma gen rust` writes for [`DESIGN`], kept as the test's
 /// own file (an app's never is): it compiles here, and the generator still
 /// writes it byte for byte.
+#[allow(dead_code)]
 #[path = "forma_gen_golden.rs"]
 mod golden;
 
 const DESIGN: &str = "forma shelf\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  brand = #c8102e\n  surface.card = light-dark(#ffffff, #000000)\n    when dark-style=dim: light-dark(#ffffff, #161e27)\n  CanvasText = #101010\n";
-
-struct NoData;
-
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
 
 fn app(name: &str, design: &str, view: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("exact3-gen-{name}-{}", std::process::id()));
@@ -71,46 +61,6 @@ fn the_generated_files_are_byte_stable_in_the_apps_exact_directory() {
         ts
     );
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// The Rust constants compile (the golden module above) and resolve through
-/// the session's binding core, as the design and the place say.
-#[test]
-fn the_rust_constants_resolve_through_the_binding_core() {
-    let dir = app(
-        "rust",
-        DESIGN,
-        "component App\n  view\n    column background-color=\"surface.card\"\n      text \"a\" color=\"brand\"\n      column -exact-mode=\"dark-style=dim\" background-color=\"surface.card\" testId=\"dim\"\n",
-    );
-    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-    let mut r = Runner::boot(
-        contract::bake(plan, NoData).unwrap(),
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let dim = {
-        let k = r.kernel();
-        Place::Node(k.node_by_key(k.find_by_test_id("dim")[0]).unwrap().id)
-    };
-    let parsed = |t: &str| {
-        ColorValue::parse_light_dark(t)
-            .or_else(|| exact_kernel::Color::parse(t).map(ColorValue::Fixed))
-    };
-    let mut t = r.forma();
-    assert_eq!(t.get(golden::BRAND, Place::Root), parsed("#c8102e"));
-    assert_eq!(
-        t.get(golden::SURFACE_CARD, Place::Root),
-        parsed("light-dark(#ffffff, #000000)")
-    );
-    assert_eq!(
-        t.get(golden::SURFACE_CARD, dim),
-        parsed("light-dark(#ffffff, #161e27)")
-    );
-    assert_eq!(t.get(golden::CANVAS_TEXT, Place::Root), parsed("#101010"));
 }
 
 /// Names that collide after mapping are refused, naming both; a reserved
@@ -182,29 +132,11 @@ fn roles_are_generated_as_they_resolve_and_read_outside_exact() {
         "an Exact role is no CSS value: {css}"
     );
     assert!(css.contains("--canvasText:#101010ff;"), "{css}");
-    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
-    let mut r = Runner::boot(
-        contract::bake(plan, NoData).unwrap(),
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let spelled = r.forma().color("-exact-secondary-label", Place::Root);
-    assert_eq!(
-        spelled,
-        Some(ColorValue::Fixed(
-            exact_kernel::Color::parse("#202020").unwrap()
-        ))
-    );
-    assert_eq!(r.forma().color("secondary-label", Place::Root), spelled);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The tint's override (`AccentColor`, the one tint role a theme may
-/// replace), which a row keeps as the role: its constant resolves to the
-/// role, which the host resolves with the session's override.
+/// replace), which a row keeps as the role.
 #[test]
 fn the_tints_override_resolves_to_the_role() {
     let dir = app(
@@ -224,21 +156,7 @@ fn the_tints_override_resolves_to_the_role() {
         rust.contains(r#"pub const ACCENT_COLOR: Token<Color> = Token::new("AccentColor");"#),
         "{rust}"
     );
-    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    let mut r = Runner::boot(
-        contract::bake(plan, NoData).unwrap(),
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let accent = exact_kernel::style::roles::accent();
-    assert_eq!(
-        r.forma().color("AccentColor", Place::Root),
-        Some(ColorValue::Role(accent))
-    );
 }
 
 /// The generated directory is the app's, wherever its design file is.

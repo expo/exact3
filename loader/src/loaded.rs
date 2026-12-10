@@ -49,6 +49,17 @@ impl<E: Engine, C> Loaded<E, C> {
             already_reported,
         )
     }
+    /// Advance the live monotonic clock used by `deliver`, `take_work`, and `take_cancelled`
+    /// without ever moving backwards past an explicit `settle(now)` timestamp (`LLP 1240.001` D3).
+    pub fn set_now(&mut self, now: Time) {
+        if now > self.now {
+            self.now = now;
+        }
+    }
+    /// Current monotonic clock timestamp held by this loaded session.
+    pub fn now(&self) -> Time {
+        self.now
+    }
     pub fn settle(&mut self, now: Time) -> faults::Settled {
         self.now = now;
         let mut held = 0;
@@ -172,6 +183,16 @@ impl<E: Engine, C: CountTurns<E>> Engine for Loaded<E, C> {
     fn forget_turns(&mut self, before: u64) {
         let earlier = self.refusals_before(before);
         self.engine.forget_turns(before - earlier as u64);
+    }
+}
+
+impl<E: KeptAnswers, C: CountTurns<E>> KeptAnswers for Loaded<E, C> {
+    fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal> {
+        self.engine.open_kept(url, kept)
+    }
+
+    fn take_kept(&mut self) -> Option<Vec<u8>> {
+        self.engine.take_kept()
     }
 }
 

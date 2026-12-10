@@ -12,7 +12,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "engine", "runner", "scene", "apps/hello", "toolchain/device"]
+paths = ["apple", "engine", "scene", "apps/hello", "toolchain/device"]
 
 requires = ["xcrun --sdk iphoneos --show-sdk-path"]
 

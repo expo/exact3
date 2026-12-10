@@ -2,7 +2,7 @@ const retry = new URL(import.meta.url).searchParams.get('r');
 const [{snapshot, wireView}, {compileSlabLayout, decodeSlabUtf8, encodeSlabObjects, TypedSlabView}] =
   await Promise.all([
     import(retry ? `./view-frame.mjs?r=${retry}` : './view-frame.mjs'),
-    import(retry ? `../../host/web-js/typed-slab.js?r=${retry}` : '../../host/web-js/typed-slab.js'),
+    import(retry ? `./typed-slab.js?r=${retry}` : './typed-slab.js'),
   ]);
 
 const bindingBytes = 16;

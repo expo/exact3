@@ -18,6 +18,9 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     func setTestIdentifier(_ node: UInt32, _ identifier: String?) {
       identifierActions[node]?.accessibilityIdentifier = identifier
     }
+    private func clearIdentifierActions() { identifierActions.removeAll() }
+  #else
+    @inline(__always) private func clearIdentifierActions() {}
   #endif
   var actionShapes: [UInt32: [String]] = [:]
   var pending: (UInt64, UInt32)?
@@ -28,6 +31,22 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
   private var presentedSeq: [UInt32: UInt64] = [:]
   private var nextSeq: UInt64 = 0
   private var controllerIDs: [ObjectIdentifier: UInt32] = [:]
+  private var pendingShows: [UInt32: (invoker: UInt32?, generation: UInt32)] = [:]
+  private func actionInertDisabled(_ node: UInt32, in s: Snapshot, host: SessionView) -> Bool {
+    #if AUTHORED_INERT
+      #if RESIDENT && !CANVAS
+        let projectsInert = host.authoredInert == true
+      #else
+        let projectsInert = true
+      #endif
+      if projectsInert && s.inert(node) { return true }
+    #endif
+    return false
+  }
+  private func actionEnabled(_ node: UInt32, in s: Snapshot, host: SessionView) -> Bool {
+    guard s.node(node).map({ $0.flags & SceneFlag.disabled == 0 }) == true else { return false }
+    return !actionInertDisabled(node, in: s, host: host)
+  }
   private func setController(_ id: UInt32, _ vc: UIViewController?) {
     if let old = controllers[id] { controllerIDs.removeValue(forKey: ObjectIdentifier(old)) }
     controllers[id] = vc
@@ -291,17 +310,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         let action = UIAlertAction(title: s.name(part.node), style: style) { [weak self] _ in
           handler { target, close in self?.deliverAlert(target, then: close) == true }
         }
-        action.isEnabled = s.node(part.node).map { $0.flags & SceneFlag.disabled == 0 } ?? false
-        #if AUTHORED_INERT
-          #if RESIDENT && !CANVAS
-            let projectsInert = host.authoredInert == true
-          #else
-            let projectsInert = true
-          #endif
-          if projectsInert && s.inert(part.node) {
-            action.isEnabled = false
-          }
-        #endif
+        action.isEnabled = actionEnabled(part.node, in: s, host: host)
         #if TEST_IDENTIFIERS
           identifierActions[part.node] = action
           setTestIdentifier(part.node, host.testIdentifier(part.node))
@@ -406,6 +415,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         flushRetirements()
       }
       let controller = removeController(id)!
+      pendingShows.removeValue(forKey: id)
       dropPresented(id)
       host.worked("dialog-retirement", id)
       if closing[id] != nil { auditDialogDetached(host) }
@@ -426,6 +436,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         flushRetirements()
       }
       let controller = removeController(id)!
+      pendingShows.removeValue(forKey: id)
       let target = takePresented(id)
       if target != nil { noteRetiredPresentation() }
       host.worked("dialog-retirement", id)
@@ -434,10 +445,13 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       actionShapes[id] = nil
     }
     for id in ids {
-      let shape = (row(id)?.kind == 0 || row(id)?.kind == 2 ? parts(id) : []).filter {
+      let actionParts = (row(id)?.kind == 0 || row(id)?.kind == 2 ? parts(id) : []).filter {
         $0.part == 4
-      }.map {
-        "\($0.node):\(s.node($0.node)?.generation ?? 0):\(s.node($0.node)?.flags ?? 0):\($0.style):\(s.name($0.node))"
+      }
+      let shape = actionParts.map {
+        let structuralFlags = (s.node($0.node)?.flags ?? 0) & ~SceneFlag.disabled
+        return
+          "\($0.node):\(s.node($0.node)?.generation ?? 0):\(structuralFlags):\($0.style):\(s.name($0.node))"
       }
       if let old = actionShapes[id], old != shape {
         if controllers[id]?.presentingViewController != nil {
@@ -474,10 +488,46 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         alert.message = parts(id).filter {
           $0.part == 2 && s.node($0.node)?.kind == SceneKind.text.rawValue
         }.map { s.text($0.node) }.filter { !$0.isEmpty }.joined(separator: "\n")
+        if alert.actions.count == actionParts.count {
+          for (action, part) in zip(alert.actions, actionParts) {
+            let enabled = actionEnabled(part.node, in: s, host: host)
+            if action.isEnabled != enabled { action.isEnabled = enabled }
+          }
+        }
       } else if row(id)?.kind == 1 {
         controllers[id]?.viewIfLoaded?.accessibilityLabel = s.name(id)
       }
       if fresh && row(id)?.commanded == 0 { show(id) }
+    }
+  }
+  private func scheduleShowRetry(
+    _ id: UInt32, invoker: UInt32?, generation: UInt32, owner: UIViewController,
+    controller: UIViewController
+  ) {
+    let alreadyQueued = pendingShows[id]?.generation == generation
+    pendingShows[id] = (invoker: invoker, generation: generation)
+    guard !alreadyQueued else { return }
+    let retry: () -> Void = { [weak self] in
+      guard let self, let queued = self.pendingShows.removeValue(forKey: id),
+        self.host?.snapshot?.node(id)?.generation == queued.generation
+      else { return }
+      self.show(id, invoker: queued.invoker)
+    }
+    let presented = owner.presentedViewController
+    let coordinator =
+      owner.transitionCoordinator ?? presented?.transitionCoordinator
+      ?? controller.transitionCoordinator
+    if let coordinator,
+      coordinator.animate(
+        alongsideTransition: nil, completion: { _ in DispatchQueue.main.async { retry() } })
+    {
+      return
+    }
+    let moving = [owner, presented, controller].contains {
+      $0?.isBeingPresented == true || $0?.isBeingDismissed == true
+    }
+    if coordinator != nil || moving {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { retry() }
     }
   }
   func show(_ id: UInt32, invoker: UInt32? = nil) {
@@ -488,6 +538,16 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       publishRetiredStack()
       return
     }
+    let ownerReady =
+      owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
+      && owner.presentedViewController == nil
+    guard ownerReady else {
+      scheduleShowRetry(
+        id, invoker: invoker, generation: presentedTarget.target.generation, owner: owner,
+        controller: controller)
+      return
+    }
+    pendingShows.removeValue(forKey: id)
     if controller is UIAlertController, let replacement = make(id) {
       setController(id, replacement)
       controller = replacement
@@ -516,6 +576,10 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       presented[id] = presentedTarget
       presentedSeq[id] = nextSeq
       reportStack()
+    } else {
+      scheduleShowRetry(
+        id, invoker: invoker, generation: presentedTarget.target.generation, owner: owner,
+        controller: controller)
     }
     if !(controller is UIAlertController) { controller.presentationController?.delegate = self }
   }
@@ -669,10 +733,27 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
   func resetRequests() {
     pending = nil
     pendingCascaded = nil
+    pendingShows.removeAll()
     deferredRetirements.removeAll()
     #if DIALOG_COMMANDS
       retiredPresentation = false
     #endif
+  }
+  func dispose() {
+    resetRequests()
+    handlers.removeAll()
+    actionShapes.removeAll()
+    presented.removeAll()
+    presentedSeq.removeAll()
+    sheetInvokers.removeAll()
+    clearIdentifierActions()
+    let active = Array(controllers.values)
+    controllers.removeAll()
+    controllerIDs.removeAll()
+    for controller in active
+    where controller.presentingViewController != nil && !controller.isBeingDismissed {
+      controller.presentingViewController?.dismiss(animated: false)
+    }
   }
   private func completeRequest(_ completed: UInt64) {
     guard let pending, pending.0 == completed else { return }

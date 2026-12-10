@@ -8,7 +8,7 @@ use exact_text::{
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const CAPTURES: &str = include_str!("../../../textflow/tests/corpus/breaks.txt");
+const CAPTURES: &str = include_str!("breaks.txt");
 
 struct CountingAlloc;
 

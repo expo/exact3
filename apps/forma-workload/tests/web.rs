@@ -1,7 +1,7 @@
 mod support;
 use exact_core_engine::CoreEngine;
 use exact_engine_api::Engine;
-use exact_kernel::PropId;
+use exact_schema::PropId;
 use support::*;
 
 fn navigate(e: &mut CoreEngine, url: &str) {

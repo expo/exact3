@@ -40,13 +40,14 @@ exact-filesystem = { path = "../../filesystem" }
 # `contract forma`: the design's own check, eval and IR (LLP 1121 D2).
 exact-forma = { path = "../../forma" }
 exact-core-eval = { path = "../../engine/core-eval" }
+exact-core-route = { path = "../../engine/core-route" }
 exact-data-seam = { path = "../../data/seam" }
+exact-grants = { path = "../../grants" }
 exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
 exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }
 exact-route = { path = "../../route" }
-exact-runner = { path = "../../runner" }
 icu_casemap = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The app manifest, diagnostics and source maps as JSON; plan digests.
@@ -73,7 +74,12 @@ libc = "0.2"
 exact-plan = { path = "../../plan", features = ["account-work"] }
 serde = { version = "1.0", features = ["derive"] }
 toml = "1"
-# A Rust source's crypto, baked (LLP 1069.005 D5).
-exact-data = { path = "../../data" }
+# Pure SHA-2 and UUID helpers for Rust source entropy tests (LLP 1069.005 D5).
+exact-data-crypto = { path = "../../data/crypto" }
 exact-motion = { path = "../../motion" }
-exact-runner = { path = "../../runner", features = ["dev-authority"] }
+exact-core-engine = { path = "../../engine/core-engine", features = ["ssr"] }
+exact-core-link = { path = "../../engine/core-link" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-engine-api = { path = "../../engine/api", features = ["kernel"] }
+exact-origin-state = { path = "../../engine/origin-state" }
+exact-plan-observe = { path = "../../plan/observe" }

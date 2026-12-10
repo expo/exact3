@@ -137,6 +137,26 @@ pub(crate) fn keyed_gate(gates: &[String]) -> String {
     }
 }
 
+pub(crate) fn unread_router(plan: &Plan, router: exact_plan::SlotsId) -> bool {
+    let mut codes = crate::regions::codes(plan);
+    codes.extend(
+        plan.slots
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != router.0 as usize)
+            .map(|(_, slot)| slot.init),
+    );
+    codes.extend(
+        plan.derives
+            .iter()
+            .filter(|derive| derive.owner.is_none())
+            .map(|derive| derive.body),
+    );
+    !crate::active::walk(plan, codes).iter().any(|i| {
+        matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot) && i.args[0] == u64::from(router.0)
+    })
+}
+
 #[cfg(test)]
 mod resource_gate_tests {
     use super::resource_gate;

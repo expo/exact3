@@ -16,12 +16,12 @@ use super::{Case, Digest, Outcome};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-/// Project just the limit row with the kernel web host. Display and overflow
+/// Project just the line-clamp CSS row matching the web host. Display and overflow
 /// decide whether it can be emitted and retain their own declaration positions.
 pub(super) fn web_limit(css: &str, value: &str) -> String {
-    use exact_kernel::{StyleId, StyleProps, StyleValue};
-    let mut context = StyleProps::default();
-    for (name, value) in css.split(';').filter_map(|row| row.split_once(':')) {
+    use exact_kernel::{Display, Overflow, StyleId, StyleProps, StyleValue};
+    let mut row = StyleProps::default();
+    for (name, val) in css.split(';').filter_map(|decl| decl.split_once(':')) {
         let ids: &[StyleId] = match name {
             "display" => &[StyleId::Display],
             "overflow" => &[StyleId::OverflowX, StyleId::OverflowY],
@@ -30,21 +30,26 @@ pub(super) fn web_limit(css: &str, value: &str) -> String {
             _ => continue,
         };
         for &id in ids {
-            context
-                .set_dynamic(id, &StyleValue::Text(value.into()))
-                .unwrap();
+            row.set_dynamic(id, &StyleValue::Text(val.into())).unwrap();
         }
     }
-    let mut row = StyleProps::default();
-    row.display = context.display;
-    row.overflow_x = context.overflow_x;
-    row.overflow_y = context.overflow_y;
     row.set_dynamic(
         StyleId::LineClamp,
         &StyleValue::Number(value.parse().unwrap()),
     )
     .unwrap();
-    exact_web::css::css_text(&row, &[]).0
+    if row.line_clamp == 0
+        || row.display != Display::Block
+        || matches!(row.overflow_x, Overflow::Scroll | Overflow::Auto)
+        || matches!(row.overflow_y, Overflow::Scroll | Overflow::Auto)
+    {
+        String::new()
+    } else {
+        format!(
+            "display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:{};overflow:hidden;",
+            row.line_clamp
+        )
+    }
 }
 
 /// The authored root is the page body's only child. The browser viewport

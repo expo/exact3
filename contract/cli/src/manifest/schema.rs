@@ -4,11 +4,17 @@ use crate::preflight::{segment, Issues};
 use serde_json::{Number, Value};
 use std::cmp::Ordering;
 
-pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
-    let schema: Value =
+fn app_schema() -> &'static Value {
+    static SCHEMA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| {
         serde_json::from_str(include_str!("../../../../tools/browser/app.schema.json"))
-            .expect("the app manifest schema is JSON");
-    validate(value, &schema, &schema, "", issues);
+            .expect("the app manifest schema is JSON")
+    })
+}
+
+pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
+    let schema = app_schema();
+    validate(value, schema, schema, "", issues);
 }
 
 fn validate(value: &Value, node: &Value, root: &Value, at: &str, issues: &mut Issues<'_>) {

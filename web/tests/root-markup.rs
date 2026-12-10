@@ -43,14 +43,7 @@ fn constant_markdown_lowers_to_existing_rows() {
         include_str!("root-markup.contract"),
     )
     .unwrap();
-    let runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let runner = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
     let key = runner.kernel().find_by_test_id("markup")[0];
     let text = runner
         .kernel()

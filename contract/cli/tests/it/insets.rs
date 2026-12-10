@@ -3,9 +3,9 @@
 //! the `viewportFit` prop and `Dimension::Env` rows, and the insets the host
 //! sets move the content (LLP 1001 §2, LLP 1006 §2).
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Dimension, Edge, Env, Kernel, Offer, PropId};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 use std::path::Path;
 
 #[derive(Default)]
@@ -116,7 +116,8 @@ fn dismiss_reaches_the_host_as_a_blur_command() {
     .unwrap();
     let dismiss = r.kernel().find_by_test_id("dismiss")[0];
     let dismiss = r.kernel().node_by_key(dismiss).unwrap().id;
-    r.dispatch(dismiss, exact_runner::Event::Press).unwrap();
+    r.dispatch(dismiss, crate::exact_runner::Event::Press)
+        .unwrap();
     let commands: Vec<(String, usize)> = r
         .take_commands()
         .into_iter()

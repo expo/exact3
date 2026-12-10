@@ -84,18 +84,18 @@ const MIX_WORDS: [&str; 21] = [
 /// length (`-exact-hairline`); a `color-mix`, `light-dark` or `calc`-family
 /// function whose every length and colour is one; or is the zero length or
 /// a keyword every library may write.
-fn named(text: &str) -> bool {
+fn named(cx: &crate::cx::LowerCx, text: &str) -> bool {
     let t = text.trim();
     // A function is judged by its arguments, though the theme binds its
     // whole text as an entry too.
-    if let Some(over) = computed(t) {
+    if let Some(over) = computed(cx, t) {
         return over;
     }
     t.is_empty()
         || zero(t)
         || KEYWORDS.iter().any(|k| t.eq_ignore_ascii_case(k))
         || exact_kernel_style::style::theme::names(t)
-        || crate::theme::measure_values(t).is_some()
+        || crate::theme::measure_values(cx, t).is_some()
         || crate::theme::role_named(t).is_some()
         || exact_kernel_style::style::scale::is_base(t)
         || exact_kernel_style::style::relative::named_length(t).is_some()
@@ -114,14 +114,14 @@ fn zero(t: &str) -> bool {
 /// argument word a knob, a number or percentage (a factor or a mix's share,
 /// no length), an operator, a parenthesized group of those, or a word of
 /// the mix's syntax; and one knob at least (`calc(50%)` is a literal).
-fn computed(t: &str) -> Option<bool> {
-    let (ok, knob) = function(t)?;
+fn computed(cx: &crate::cx::LowerCx, t: &str) -> Option<bool> {
+    let (ok, knob) = function(cx, t)?;
     Some(ok && knob)
 }
 
 /// For a function of [`FUNCTIONS`], [`over`] its arguments: a nested one
 /// needs no knob of its own (`calc(space.md * calc(1 + 2))`).
-fn function(t: &str) -> Option<(bool, bool)> {
+fn function(cx: &crate::cx::LowerCx, t: &str) -> Option<(bool, bool)> {
     let (name, rest) = t.split_once('(')?;
     let args = rest.strip_suffix(')')?;
     if !FUNCTIONS
@@ -130,13 +130,17 @@ fn function(t: &str) -> Option<(bool, bool)> {
     {
         return None;
     }
-    Some(over(args, name.trim().eq_ignore_ascii_case("color-mix")))
+    Some(over(
+        cx,
+        args,
+        name.trim().eq_ignore_ascii_case("color-mix"),
+    ))
 }
 
 /// Whether `args` are all a function over knobs takes, and whether one is
 /// a knob ([`computed`]). A percentage is a colour mix's share (`mix`);
 /// in `calc` and its kin it is a length, a literal.
-fn over(args: &str, mix: bool) -> (bool, bool) {
+fn over(cx: &crate::cx::LowerCx, args: &str, mix: bool) -> (bool, bool) {
     let mut depth = 0;
     let words = args.split(|c: char| {
         match c {
@@ -151,8 +155,8 @@ fn over(args: &str, mix: bool) -> (bool, bool) {
         let inner = w
             .strip_prefix('(')
             .and_then(|w| w.strip_suffix(')'))
-            .map(|inner| over(inner, mix))
-            .or_else(|| function(w));
+            .map(|inner| over(cx, inner, mix))
+            .or_else(|| function(cx, w));
         if let Some((ok, k)) = inner {
             if !ok {
                 return (false, knob);
@@ -169,7 +173,7 @@ fn over(args: &str, mix: bool) -> (bool, bool) {
         if syntax {
             continue;
         }
-        if !named(w) {
+        if !named(cx, w) {
             return (false, knob);
         }
         knob |= !zero(w) && !KEYWORDS.iter().any(|k| w.eq_ignore_ascii_case(k));
@@ -179,20 +183,20 @@ fn over(args: &str, mix: bool) -> (bool, bool) {
 
 /// The literal a knob row's value writes, each leaf of a `?:`, `match` or
 /// `let` (a computation is data, no literal).
-fn literals(value: &Expr) -> Vec<String> {
+fn literals(cx: &crate::cx::LowerCx, value: &Expr) -> Vec<String> {
     let mut leaves = Vec::new();
     crate::theme::leaves(value, &mut Vec::new(), &mut leaves);
     leaves
         .into_iter()
         .filter_map(|l| match l {
-            Expr::Str(s, _) if !named(s) => Some(s.clone()),
+            Expr::Str(s, _) if !named(cx, s) => Some(s.clone()),
             Expr::Number(n, _) if *n != 0.0 => Some(exact_num::Shortest(*n).to_string()),
             // `-12`, and a template no value fills, are literals as written.
             Expr::Unary(_, n, _) => match &**n {
                 Expr::Number(n, _) if *n != 0.0 => Some(format!("-{}", exact_num::Shortest(*n))),
                 _ => None,
             },
-            Expr::Template(..) => whole(l).filter(|t| !named(t)),
+            Expr::Template(..) => whole(l).filter(|t| !named(cx, t)),
             _ => None,
         })
         .collect()
@@ -201,7 +205,7 @@ fn literals(value: &Expr) -> Vec<String> {
 /// Each literal knob of library component `c` (`lower-library-literal`):
 /// a spacing, corner or colour row of its view or of a style its view
 /// applies, and a param default, that names no token, role or base name.
-pub(crate) fn literal(c: &Component, file: &File) -> Vec<LowerError> {
+pub(crate) fn literal(cx: &crate::cx::LowerCx, c: &Component, file: &File) -> Vec<LowerError> {
     let mut out = Vec::new();
     let comp = &c.name;
     let refuse = |what: String, span: Span| {
@@ -222,7 +226,7 @@ pub(crate) fn literal(c: &Component, file: &File) -> Vec<LowerError> {
         .collect();
     for p in &c.params.list {
         let default = p.default.trim();
-        if !named(default)
+        if !named(cx, default)
             && !designed.iter().any(|d| d == default)
             && !default.starts_with(crate::params::PREFIX)
         {
@@ -244,7 +248,7 @@ pub(crate) fn literal(c: &Component, file: &File) -> Vec<LowerError> {
     for (a, style) in rows {
         let mut said: Vec<String> = Vec::new();
         for value in knob_values(a) {
-            for lit in literals(&value) {
+            for lit in literals(cx, &value) {
                 if !said.contains(&lit) {
                     said.push(lit);
                 }

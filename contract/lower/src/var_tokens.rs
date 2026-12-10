@@ -24,6 +24,7 @@
 
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, DesignSource, Expr, File, Node, Span, TemplatePart, ThemeDecl};
+use contract_types::Checked;
 use exact_forma as forma;
 
 /// The tokens an app declares, as a `var()` may name them.
@@ -41,32 +42,47 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    /// The tokens of the app's design (`app.forma`'s text), its packages'
-    /// designs and an inline `theme`.
-    pub fn of(
-        design: Option<&str>,
+    /// Build `Tokens` from an already-parsed app design and optional pre-folded result,
+    /// avoiding redundant Forma parses and folds during `sources::Loader::finish`.
+    pub fn from_parsed(
+        design_present: bool,
+        parsed_design: Option<&forma::Design>,
+        design_parsed: bool,
         packages: &[DesignSource],
         theme: Option<&ThemeDecl>,
+        pre_folded: Option<&forma::Folding>,
     ) -> Tokens {
-        let (own, parsed) = match design {
-            Some(text) => match forma::parse(text) {
-                Ok(d) => (Some(d), true),
-                Err(_) => (None, false),
-            },
-            None => (theme.map(crate::theme::inline_design), true),
+        let designed = design_present || theme.is_some() || !packages.is_empty();
+        if let Some(folding) = pre_folded {
+            let names = folding
+                .design
+                .tokens
+                .iter()
+                .zip(&folding.tokens)
+                .filter(|(decl, _)| !decl.name.value.starts_with(crate::params::PREFIX))
+                .map(|(decl, tok)| (decl.name.value.clone(), Some(tok.kind)))
+                .collect();
+            return Tokens {
+                names,
+                designed,
+                parsed: design_parsed,
+            };
+        }
+        let own = if design_present {
+            parsed_design.cloned()
+        } else {
+            theme.map(crate::theme::inline_design)
         };
-        let designed = design.is_some() || theme.is_some() || !packages.is_empty();
         let Some(mut merged) = crate::theme::packages::merge(own, packages).0 else {
             return Tokens {
                 names: Vec::new(),
                 designed,
-                parsed,
+                parsed: design_parsed,
             };
         };
         let names: Vec<String> = merged.tokens.iter().map(|t| t.name.value.clone()).collect();
         crate::theme::stand_in_profiles(&mut merged);
-        // A folding's tokens are the design's, in its order.
-        let kinds = forma::check_design(merged, &crate::theme::vocab())
+        let kinds = forma::check_design(merged, crate::theme::vocab_ref())
             .ok()
             .map(|f| f.tokens.into_iter().map(|t| t.kind).collect::<Vec<_>>())
             .filter(|kinds| kinds.len() == names.len());
@@ -79,8 +95,32 @@ impl Tokens {
         Tokens {
             names,
             designed,
-            parsed,
+            parsed: design_parsed,
         }
+    }
+
+    /// The tokens of the app's design (`app.forma`'s text), its packages'
+    /// designs and an inline `theme`.
+    pub fn of(
+        design: Option<&str>,
+        packages: &[DesignSource],
+        theme: Option<&ThemeDecl>,
+    ) -> Tokens {
+        let (own, parsed) = match design {
+            Some(text) => match forma::parse(text) {
+                Ok(d) => (Some(d), true),
+                Err(_) => (None, false),
+            },
+            None => (None, true),
+        };
+        Self::from_parsed(
+            design.is_some(),
+            own.as_ref(),
+            parsed,
+            packages,
+            theme,
+            None,
+        )
     }
 
     fn declares(&self, name: &str) -> bool {
@@ -133,64 +173,235 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
 }
 
 /// An app's design as [`Tokens::of`] reads it: `app.forma`'s text, its
-/// packages' designs and an inline `theme`.
-type Noted = (Option<String>, Vec<DesignSource>, Option<ThemeDecl>);
-
-thread_local! {
-    /// The design a `var()` may name while the app's styles are lowered,
-    /// read into [`Tokens`] only when a row needs them ([`carried`]).
-    static DESIGN: std::cell::RefCell<Option<Noted>> = const { std::cell::RefCell::new(None) };
+/// packages' designs and an inline `theme`, plus lazily computed [`Tokens`]
+/// so [`carried`] never re-parses/re-folds the design per `var(` attribute.
+pub(crate) struct Noted {
+    design: Option<String>,
+    packages: Vec<DesignSource>,
+    theme: Option<ThemeDecl>,
+    tokens: Option<Tokens>,
 }
 
 /// Note `file`'s design for the rows [`carried`] checks, as lowering starts.
-pub(crate) fn note(file: &File) {
+pub(crate) fn note(cx: &mut crate::cx::LowerCx, file: &File) {
     let design = file.design.as_ref().map(|d| d.text.clone());
-    let noted = (design, file.package_designs.clone(), file.theme.clone());
-    DESIGN.with(|d| *d.borrow_mut() = Some(noted));
+    cx.var_design = Some(Noted {
+        design,
+        packages: file.package_designs.clone(),
+        theme: file.theme.clone(),
+        tokens: None,
+    });
+}
+
+/// A file's `var()` tokens and carried-row tracking for one lowering pass.
+pub(crate) struct FileTokens<'a> {
+    file: &'a File,
+    tokens: std::cell::OnceCell<Tokens>,
+    own: std::cell::OnceCell<std::collections::BTreeSet<Span>>,
+    carried_rows: Vec<Attr>,
+}
+
+impl<'a> FileTokens<'a> {
+    pub(crate) fn new(file: &'a File) -> Self {
+        Self {
+            file,
+            tokens: std::cell::OnceCell::new(),
+            own: std::cell::OnceCell::new(),
+            carried_rows: Vec::new(),
+        }
+    }
+
+    pub(crate) fn carried_rows(&self) -> &[Attr] {
+        &self.carried_rows
+    }
+
+    fn get(&self) -> &Tokens {
+        self.tokens.get_or_init(|| {
+            Tokens::of(
+                self.file.design.as_ref().map(|d| d.text.as_str()),
+                &self.file.package_designs,
+                self.file.theme.as_ref(),
+            )
+        })
+    }
+
+    fn own_literals(&self) -> &std::collections::BTreeSet<Span> {
+        self.own.get_or_init(|| {
+            let literal = |e: &&Expr| matches!(e, Expr::Str(..) | Expr::Template(..));
+            self.file
+                .components
+                .iter()
+                .chain(&self.file.members)
+                .flat_map(|c| {
+                    Node::walk(&c.view).flat_map(|node| match node {
+                        Node::Element { attrs, .. } => attrs.as_slice(),
+                        _ => &[],
+                    })
+                })
+                .filter(|a| tags::style(&a.name))
+                .flat_map(|a| a.value.walk().filter(literal).map(Expr::span))
+                .collect()
+        })
+    }
+}
+
+fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut [Attr])) {
+    for node in nodes {
+        if let Node::Element { attrs, .. } = node {
+            write_attrs(attrs.as_mut_slice());
+        }
+        for list in node.child_lists_mut() {
+            rewrite_element_attrs(list, write_attrs);
+        }
+    }
+}
+
+fn mentions(e: &Expr, at: &impl Fn(Span) -> bool) -> bool {
+    let named = |s: &str, span| {
+        s.as_bytes()
+            .windows(4)
+            .any(|w| w.eq_ignore_ascii_case(b"var("))
+            && at(span)
+    };
+    match e {
+        Expr::Str(s, span) => named(s, *span),
+        Expr::Template(parts, span) => parts.iter().any(|p| match p {
+            TemplatePart::Text(t) => named(t, *span),
+            TemplatePart::Expr(e) => mentions(e, at),
+        }),
+        Expr::Ternary(_, l, r, _)
+        | Expr::Match {
+            some: l, none: r, ..
+        }
+        | Expr::Let {
+            value: l, body: r, ..
+        } => mentions(l, at) || mentions(r, at),
+        Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => mentions(l, at) || mentions(r, at),
+        Expr::Typed(inner, ..) => mentions(inner, at),
+        _ => false,
+    }
+}
+
+/// Whether `a` is a style row carrying a foreign `var()` outside a `let` value.
+fn is_carried_candidate(a: &Attr, own: &std::collections::BTreeSet<Span>) -> bool {
+    let foreign = |span| !own.contains(&span);
+    tags::style(&a.name)
+        && mentions(&a.value, &foreign)
+        && !a
+            .value
+            .walk()
+            .any(|e| matches!(e, Expr::Let { value, .. } if mentions(value, &foreign)))
+}
+
+/// Rewrite carried `var(--token)` calls on an already-expanded view in place
+/// (used for selective expansion after `components::prepare_with_expanded_tier`).
+pub(crate) fn carry_view(view: &mut [Node], file: &FileTokens<'_>) {
+    let own = file.own_literals();
+    let has_candidate = Node::walk(view).any(|node| match node {
+        Node::Element { attrs, .. } => attrs.iter().any(|a| is_carried_candidate(a, own)),
+        _ => false,
+    });
+    if !has_candidate {
+        return;
+    }
+    let tokens = file.get();
+    rewrite_element_attrs(view, &mut |attrs| {
+        for a in attrs.iter_mut().filter(|a| is_carried_candidate(a, own)) {
+            let mut written = a.value.clone();
+            let (mut out, mut refused) = (Rewritten::default(), None);
+            value(&mut written, tokens, Mode::Row, &mut out, &mut refused);
+            if refused.is_none() && written != a.value {
+                a.value = written;
+            }
+        }
+    });
+}
+
+/// Rewrite `var(--token)` calls that component expansion carried into style rows
+/// (including composite values like `"1px solid var(--ink)"`). Rows that fail
+/// token resolution or bind a carried `var()` in `let` stay as written so
+/// `carried` refuses unknown tokens with their authored words and `let`-bound
+/// derives keep text semantics.
+pub(crate) fn carry<'a>(
+    checked: &Checked<'a>,
+    file: &mut FileTokens<'_>,
+) -> (Option<Checked<'a>>, Vec<(Span, String)>) {
+    let own = file.own_literals();
+    let has_candidate = Node::walk(&checked.expanded.root.view).any(|node| match node {
+        Node::Element { attrs, .. } => attrs.iter().any(|a| is_carried_candidate(a, own)),
+        _ => false,
+    });
+    if !has_candidate {
+        return (None, Vec::new());
+    }
+    let mut next = Checked {
+        file: checked.file,
+        types: checked.types.clone(),
+        expanded: checked.expanded.clone(),
+    };
+    let (mut carried_rows, mut fallbacks) = (Vec::new(), Vec::new());
+    let mut said: Vec<Span> = Vec::new();
+    let (tokens, own) = (file.get(), file.own_literals());
+    rewrite_element_attrs(&mut next.expanded.root.view, &mut |attrs| {
+        for a in attrs.iter_mut().filter(|a| is_carried_candidate(a, own)) {
+            let mut written = a.value.clone();
+            let (mut out, mut refused) = (Rewritten::default(), None);
+            value(&mut written, tokens, Mode::Row, &mut out, &mut refused);
+            if refused.is_some() {
+                continue;
+            }
+            if written != a.value {
+                a.value = written;
+                carried_rows.push(a.clone());
+            }
+            let fresh: Vec<_> = out
+                .fallbacks
+                .into_iter()
+                .filter(|(span, _)| !own.contains(span) && !said.contains(span))
+                .collect();
+            said.extend(fresh.iter().map(|(span, _)| *span));
+            fallbacks.extend(fresh);
+        }
+    });
+    let changed = !carried_rows.is_empty();
+    file.carried_rows = carried_rows;
+    (changed.then_some(next), fallbacks)
+}
+
+/// Rewrite each declared `var(--token)` inside `e` as its token name, leaving
+/// literals that fail validation unchanged (used for `forma uses` motion sites).
+pub(crate) fn write_names(e: &mut Expr, tokens: &Tokens) {
+    value(e, tokens, Mode::Row, &mut Rewritten::default(), &mut None);
 }
 
 /// A style row's `var()` that reached it through a component's argument,
 /// which the loader writes only when the argument is one `var()` naming a
 /// token: one naming no token is refused as the loader refuses it in a row,
-/// naming the tokens the row takes. A `var()` among other words of an
-/// argument, naming a token, is left for the row's own check.
-pub(crate) fn carried(a: &Attr) -> Result<(), LowerError> {
-    fn mentions(e: &Expr) -> bool {
-        let named = |s: &str| {
-            s.as_bytes()
-                .windows(4)
-                .any(|w| w.eq_ignore_ascii_case(b"var("))
-        };
-        match e {
-            Expr::Str(s, _) => named(s),
-            Expr::Template(parts, _) => parts.iter().any(|p| match p {
-                TemplatePart::Text(t) => named(t),
-                TemplatePart::Expr(e) => mentions(e),
-            }),
-            Expr::Ternary(_, yes, no, _) => mentions(yes) || mentions(no),
-            Expr::Match { some, none, .. } => mentions(some) || mentions(none),
-            Expr::Let { value, body, .. } => mentions(value) || mentions(body),
-            Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => mentions(l) || mentions(r),
-            _ => false,
-        }
-    }
-    if !tags::style(&a.name) || !mentions(&a.value) {
+/// naming the tokens the row takes.
+pub(crate) fn carried(cx: &mut crate::cx::LowerCx, a: &Attr) -> Result<(), LowerError> {
+    if !tags::style(&a.name) || !mentions(&a.value, &|_| true) {
         return Ok(());
     }
-    let Some((design, packages, theme)) = DESIGN.with(|d| d.borrow().clone()) else {
+    let Some(noted) = cx.var_design.as_mut() else {
         return Ok(());
     };
-    let tokens = Tokens::of(design.as_deref(), &packages, theme.as_ref());
+    let tokens = noted.tokens.get_or_insert_with(|| {
+        Tokens::of(
+            noted.design.as_deref(),
+            &noted.packages,
+            noted.theme.as_ref(),
+        )
+    });
     let (mut out, mut refused) = (Rewritten::default(), None);
     value(
         &mut a.value.clone(),
-        &tokens,
+        tokens,
         Mode::Row,
         &mut out,
         &mut refused,
     );
     match refused {
-        Some((why, literal, span)) => Err(refusal(a, why, &literal, span, &tokens)),
+        Some((why, literal, span)) => Err(refusal(a, why, &literal, span, tokens)),
         None => Ok(()),
     }
 }
@@ -315,21 +526,29 @@ fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused
             let n = parts.len();
             for i in 0..n {
                 let hole = i + 1 < n && matches!(parts[i + 1], TemplatePart::Expr(_));
-                match &mut parts[i] {
-                    TemplatePart::Text(s) => match text(s, tokens, hole, &mut quote) {
-                        Ok(Some((next, fallbacks))) => {
-                            out.fallbacks
-                                .extend(fallbacks.into_iter().map(|f| (*span, f)));
-                            *s = next;
+                // A literal in a hole (an argument, once expanded) is more of the
+                // template's CSS: a string it opens or closes is the template's.
+                let (s, at) = match &mut parts[i] {
+                    TemplatePart::Text(s) => (s, *span),
+                    TemplatePart::Expr(Expr::Str(s, own)) => (s, *own),
+                    TemplatePart::Expr(e) => {
+                        if quote.is_none() {
+                            value(e, tokens, mode, out, refused);
                         }
-                        Ok(None) => {}
-                        Err(why) => {
-                            if refused.is_none() {
-                                *refused = Some((why, s.clone(), *span));
-                            }
+                        continue;
+                    }
+                };
+                match text(s, tokens, hole, &mut quote) {
+                    Ok(Some((next, fallbacks))) => {
+                        out.fallbacks.extend(fallbacks.into_iter().map(|f| (at, f)));
+                        *s = next;
+                    }
+                    Ok(None) => {}
+                    Err(why) => {
+                        if refused.is_none() {
+                            *refused = Some((why, s.clone(), at));
                         }
-                    },
-                    TemplatePart::Expr(e) => value(e, tokens, mode, out, refused),
+                    }
                 }
             }
         }
@@ -348,6 +567,14 @@ fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused
         Expr::Binary(contract_syntax::BinOp::Add, left, right, _) => {
             value(left, tokens, mode, out, refused);
             value(right, tokens, mode, out, refused);
+        }
+        Expr::Typed(inner, ..) => {
+            let authored = inner.clone();
+            value(inner, tokens, mode, out, refused);
+            if *inner != authored {
+                // Its type admitted the argument as written, which the row no longer holds.
+                *e = (**inner).clone();
+            }
         }
         _ => {}
     }

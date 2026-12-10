@@ -75,7 +75,9 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::TABS
         | exact_core_plan::PAINT_ORDER
         | exact_core_plan::TIMERS
-        | exact_core_plan::IMAGES,
+        | exact_core_plan::IMAGES
+        | exact_core_plan::DECODE_COMPONENTS
+        | exact_core_plan::COMPONENTS,
     style_column: None,
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
@@ -317,6 +319,25 @@ pub fn boot_at(
     exact_core_plan::boot_selected(plan, inputs, space, location, now, dynamic(column))
 }
 
+/// Boot with explicit location, monotonic clock, style column, and optional host-owned facts.
+pub fn boot_at_with_facts(
+    plan: impl exact_core_plan::IntoPlan,
+    session_id: u64,
+    space: Constraints,
+    location: &str,
+    now: f64,
+    column: StyleColumn,
+    host_facts: Option<exact_core_plan::host_facts::HostFacts>,
+) -> Result<Session, String> {
+    let index = exact_kernel_style::style::relative::column_index(column);
+    let inputs = exact_core::layout_seam::SessionInputs::with_column(session_id, index)
+        .ok_or("the column names no text style column")?;
+    let mut links = dynamic(column);
+    links.property_mask |= exact_core_plan::CONTROLS;
+    let admitted = exact_core_plan::Admitted::<true, { u32::MAX }>::new(plan, links)?;
+    admitted.boot_with_facts(inputs, space, location, now, host_facts)
+}
+
 /// The layout driver a plan's product links, as the path the generated links name.
 /// Each solver is linked where a display form names it: a literal's keyword, or a
 /// closed alternative of a computed binding. An open domain names them all.
@@ -542,7 +563,13 @@ fn emit_for(
     let delivered = exact_core_plan::delivered_regions(p);
     let resources: BTreeSet<_> = delivered.iter().map(|fed| fed.1.to_string()).collect();
     let delivers = !delivered.is_empty();
-    let regions = if p.regions.is_empty() {
+    let has_non_component_regions = p
+        .regions
+        .iter()
+        .enumerate()
+        .any(|(i, _)| !p.is_component_region(exact_plan::RegionsId(i as u32)));
+    let has_components = !p.component_defs.is_empty();
+    let regions = if !has_non_component_regions && !has_components {
         None
     } else if panels {
         Some(if windows {
@@ -550,11 +577,10 @@ fn emit_for(
         } else {
             "tab_regions_without_windows"
         })
-    } else if p
-        .regions
-        .iter()
-        .any(|r| r.kind == exact_plan::RegionKind::Each)
-    {
+    } else if p.regions.iter().enumerate().any(|(i, r)| {
+        !p.is_component_region(exact_plan::RegionsId(i as u32))
+            && r.kind == exact_plan::RegionKind::Each
+    }) {
         Some("keyed_regions_with")
     } else {
         Some("regions_with")
@@ -693,6 +719,12 @@ fn emit_for(
     }
     if !p.timers.is_empty() {
         property_mask |= exact_core_plan::TIMERS;
+    }
+    if p.uses_components_format() {
+        property_mask |= exact_core_plan::DECODE_COMPONENTS;
+    }
+    if has_components {
+        property_mask |= exact_core_plan::COMPONENTS;
     }
     writeln!(
         out,

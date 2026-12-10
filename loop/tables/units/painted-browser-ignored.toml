@@ -9,6 +9,6 @@ gate = false
 
 package = "exact-painted"
 
-paths = ["painted", "scene", "kernel", "host/web", "host/web-js", "tools/browser/launch.mjs"]
+paths = ["painted", "scene", "kernel", "web/src", "tools/browser/launch.mjs"]
 
 reason = "Chromium checks the web fixture's client padding box against scene ClipRect at the layout corpus tolerance."

@@ -21,11 +21,19 @@
 //!   VM drop on containment fault (`live_vm_count() == 0`).
 
 pub mod actor;
+pub mod capsec;
+pub mod capsec_carriers;
 pub mod carrier;
 pub use actor::{ActorState, IbexActorRuntime, ScheduledTimer};
+pub use capsec::{
+    BudgetDebit, BudgetLease, CapSecResolver, CapSecSession, DenialReason, DenialRecord,
+    DenialSink, RevocationReport,
+};
 pub use carrier::{IbexAppCarrier, IbexCarrierWorker};
 mod host;
+mod runtime;
 mod turn_host;
+pub use runtime::{signatures_from_plan, IbexRuntime};
 pub use turn_host::{TurnCall, TurnHost, PUMP_FUEL, TURN_HOST_GLOBAL};
 #[cfg(feature = "intl")]
 pub mod intl;
@@ -41,13 +49,11 @@ use crate::wire::{
     decode_plan_bytes_args_to_vm, encode_js_reply_to_plan_bytes, encode_plan_args_to_vm,
     ReplyDecodeErr,
 };
-use exact_engine_api::{Call, Reply};
 use exact_js_api::{
     BytecodeFormat, CallOutcome, CallSignature, CompiledModule, EngineConfig, JsEngine,
-    RuntimeFault, StatelessDispatcher,
+    RuntimeFault,
 };
-use exact_js_value::Shape;
-use exact_plan::{Plan, Value as PlanValue};
+use exact_plan::Value as PlanValue;
 use ibex_bc::verify_module_header;
 use ibex_heap::{CellHeader, CellKind, PromiseCell};
 use ibex_seam::direct::{BufferOwnership, DetachedBufferScope};
@@ -60,7 +66,6 @@ use ibex_vm::promise::{PROMISE_FULFILLED, PROMISE_PENDING, PROMISE_REJECTED};
 use ibex_vm::realm_template::RealmTemplate;
 use ibex_vm::{Vm, VmConfig, VmError};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -194,6 +199,7 @@ pub struct IbexEngine {
     last_charged_bytes: usize,
     fixed_now_ms: Option<i64>,
     runtime_profile: RuntimeProfile,
+    install_policy: Option<Box<dyn Fn(&mut Vm) + Send>>,
     turn_host: Option<turn_host::HostBinding>,
     web_events: bool,
     last_pumps: u64,
@@ -223,6 +229,7 @@ impl IbexEngine {
             last_charged_bytes: 0,
             fixed_now_ms: None,
             runtime_profile: RuntimeProfile::CORE,
+            install_policy: None,
             turn_host: None,
             web_events: true,
             last_pumps: 0,
@@ -233,6 +240,17 @@ impl IbexEngine {
             #[cfg(test)]
             turn_fuel_override: None,
         })
+    }
+
+    /// Install the session policy before evaluating any more app bytecode. A policy-bearing
+    /// module may issue host calls at top level, so it is evaluated once in its live VM.
+    pub fn set_capability_resolver(&mut self, resolver: CapSecResolver) {
+        self.cached = None;
+        self.pooled_vm = None;
+        self.install_policy = Some(Box::new(move |vm| {
+            vm.set_cap_resolver(Box::new(resolver.clone()));
+            vm.lockdown_intrinsics_with_options(true);
+        }));
     }
 
     /// Pin a deterministic Unix-epoch host clock (`Date.now()` / `new Date()`) across calls.
@@ -596,7 +614,9 @@ impl IbexEngine {
         module: &CompiledModule,
         host_state: Rc<RefCell<CallHostState>>,
     ) -> Result<(JsValue, bool), RuntimeFault> {
-        self.ensure_module_cache(module)?;
+        if self.install_policy.is_none() {
+            self.ensure_module_cache(module)?;
+        }
         let use_template = matches!(
             self.cached.as_ref().map(|e| &e.module),
             Some(CachedModule::Template { .. })
@@ -689,7 +709,9 @@ impl IbexEngine {
             turn_host::install(&mut vm, binding.cap())
                 .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
         }
-        if self.config.freeze_intrinsics {
+        if let Some(install) = &self.install_policy {
+            install(&mut vm);
+        } else if self.config.freeze_intrinsics {
             vm.lockdown_intrinsics();
         }
         vm.set_deadline(self.deadline());
@@ -1373,106 +1395,6 @@ impl JsEngine for IbexEngine {
 
     fn live_vm_count(&self) -> usize {
         usize::from(self.pooled_vm.is_some())
-    }
-}
-
-/// Extracts typed [`CallSignature`]s for every declared source in `plan`.
-pub fn signatures_from_plan(plan: &Plan) -> Result<BTreeMap<String, CallSignature>, RuntimeFault> {
-    let mut out = BTreeMap::new();
-    for source in &plan.sources {
-        let name = plan.str(source.name);
-        if name.starts_with("exact") {
-            continue;
-        }
-        let mut args = Vec::with_capacity(source.params.len as usize);
-        for param_id in source.params.iter() {
-            let ty = plan.source_param(param_id).ty;
-            let shape =
-                Shape::from_plan(plan, ty).map_err(|detail| RuntimeFault::RuntimeError {
-                    detail: format!("{name}: param shape: {detail}"),
-                })?;
-            args.push(shape);
-        }
-        let result =
-            Shape::from_plan(plan, source.ty).map_err(|detail| RuntimeFault::RuntimeError {
-                detail: format!("{name}: return shape: {detail}"),
-            })?;
-        out.insert(
-            name.to_string(),
-            CallSignature {
-                args,
-                result: Some(result),
-            },
-        );
-    }
-    Ok(out)
-}
-
-type IbexFactory = fn(&EngineConfig) -> Result<IbexEngine, RuntimeFault>;
-
-fn make_ibex_engine(cfg: &EngineConfig) -> Result<IbexEngine, RuntimeFault> {
-    IbexEngine::new(cfg.clone())
-}
-
-/// High-level runtime-only `ibex3` dispatcher over precompiled `.ibc` bytecode.
-pub struct IbexRuntime {
-    dispatcher: StatelessDispatcher<IbexEngine, IbexFactory>,
-    bytecode: Vec<u8>,
-}
-
-impl IbexRuntime {
-    /// Boots directly from precompiled `.ibc` bytecode with zero parse/compile cost.
-    pub fn from_bytecode(
-        name: &str,
-        bytes: Vec<u8>,
-        signatures: BTreeMap<String, CallSignature>,
-        config: EngineConfig,
-    ) -> Result<Self, RuntimeFault> {
-        verify_ibc_bytes(&bytes)?;
-        let module = CompiledModule {
-            name: name.to_string(),
-            format: BytecodeFormat::Ibex,
-            bytes: bytes.clone(),
-        };
-        let dispatcher =
-            StatelessDispatcher::new(config, make_ibex_engine as IbexFactory, module, signatures)?;
-        Ok(Self {
-            dispatcher,
-            bytecode: bytes,
-        })
-    }
-
-    /// Raw verified `BytecodeFormat::Ibex` (`.ibc`) bytes.
-    pub fn bytecode(&self) -> &[u8] {
-        &self.bytecode
-    }
-
-    /// Answers an [`exact_engine_api::Call`] directly on `ibex3` without double conversion.
-    pub fn answer<C>(&mut self, call: &Call<C>) -> Reply {
-        self.dispatcher.answer(call)
-    }
-
-    /// Invokes exported function `source` with typed `exact_plan::Value` arguments.
-    pub fn call(&mut self, source: &str, args: &[PlanValue]) -> Result<PlanValue, RuntimeFault> {
-        let call = Call {
-            capability: (),
-            target: source.to_string(),
-            source: source.to_string(),
-            args: PlanValue::list(args.to_vec()).to_bytes(),
-        };
-        match self.dispatcher.answer(&call) {
-            Reply::Called(Ok(bytes)) => {
-                PlanValue::from_bytes(&bytes).map_err(|e| RuntimeFault::RuntimeError {
-                    detail: format!("decode answer for `{source}`: {e:?}"),
-                })
-            }
-            Reply::Called(Err(failure)) => Err(RuntimeFault::RuntimeError {
-                detail: failure.message,
-            }),
-            other => Err(RuntimeFault::RuntimeError {
-                detail: format!("unexpected reply for `{source}`: {other:?}"),
-            }),
-        }
     }
 }
 

@@ -516,7 +516,7 @@ mod unrouted;
 fn covered_text_reads_follow_current_inputs_and_refuse_a_retained_read() {
     for seed in ["", "covered-read"] {
         let mut running = Running::launch("");
-        let mut reference = exact_session_host_interim::Interim::launch(
+        let mut reference = exact_session_host_engine::Interim::launch(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes"),
             &running.scratch.path().join("reference"),
         )

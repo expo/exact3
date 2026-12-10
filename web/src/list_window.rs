@@ -604,6 +604,35 @@ pub(crate) struct Selection {
 }
 
 impl Selection {
+    pub(crate) fn merge_from(&mut self, other: &Self) {
+        self.document |= other.document;
+        self.element |= other.element;
+        self.proven |= other.proven;
+        self.estimated |= other.estimated;
+        self.measured_document |= other.measured_document;
+        self.measured_element |= other.measured_element;
+        self.pins |= other.pins;
+        self.unpinned |= other.unpinned;
+        self.reach |= other.reach;
+        self.measured_reach |= other.measured_reach;
+        self.measured_end |= other.measured_end;
+        self.start |= other.start;
+        self.end |= other.end;
+        self.scroll |= other.scroll;
+        self.fragments |= other.fragments;
+        self.patch_items |= other.patch_items;
+        self.literal_items |= other.literal_items;
+        self.fragment_children |= other.fragment_children;
+        self.edge_margin |= other.edge_margin;
+        if self.margin.is_none() {
+            self.margin = other.margin;
+        }
+        self.no_edge_margin |= other.no_edge_margin;
+        self.lazy |= other.lazy;
+        self.recycle |= other.recycle;
+        self.no_recycle |= other.no_recycle;
+    }
+
     pub(crate) fn include(&mut self, window: Window) {
         self.document |= window.document;
         self.element |= !window.document;

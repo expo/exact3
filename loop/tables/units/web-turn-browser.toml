@@ -8,6 +8,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/turn", "engine", "runner", "plan", "tools/browser/launch.mjs"]
+paths = ["web", "apps/web-fixture/turn", "engine", "plan", "tools/browser/launch.mjs"]
 
 reason = "Real Chrome inputs count derive evaluations, binding visits, DOM mutations, number parses and turns across 0, 64, 256 and 1024 retained rows, with timing beside counts and retained behavioral seeds."

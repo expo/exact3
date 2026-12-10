@@ -7,6 +7,6 @@ gate = false
 
 package = "exact-web-routes-check"
 
-paths = ["web", "apps/web-fixture/routes", "apps/web-fixture/tabs", "apps/notes", "location", "route", "engine", "runner", "apple/tool/tests/simulator/notes.rs"]
+paths = ["web", "apps/web-fixture/routes", "apps/web-fixture/tabs", "apps/notes", "location", "route", "engine", "apple/tool/tests/simulator/notes.rs"]
 
 reason = "Optimized route generators, named refusals, tabs movements and emitted seeds retain every blocking assertion; complete history products and browser comparisons run hourly."

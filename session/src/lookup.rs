@@ -66,7 +66,7 @@ pub fn provenance(request: &Request) -> Outcome {
     run(request, |r, client| {
         let subject = selection::subject(r, client)?;
         subject.check_source(&r.cwd)?;
-        let (nodes, table) = development(r, None)?;
+        let (nodes, table) = development(r, None, None)?;
         let mut parts = subject.address.rsplitn(3, ':');
         let parsed = (|| {
             Some((
@@ -109,19 +109,30 @@ pub fn provenance(request: &Request) -> Outcome {
 fn development(
     r: &Request,
     sources: Option<&crate::authored::Sources>,
+    session: Option<&mut contract::CompileSession>,
 ) -> Result<(usize, contract::DevelopmentTable), Diagnostic> {
     let entry = sources
         .map_or(r.cwd.as_path(), |sources| sources.root())
         .join("app.contract");
+    let mut own;
+    let session = match session {
+        Some(session) => session,
+        None => {
+            own = contract::CompileSession::new();
+            &mut own
+        }
+    };
     let (plan, map) = if r.host == Some("web") {
-        contract::compile_path_mapped_with_omissions(&entry, true).map_err(|errors| {
-            errors
-                .into_iter()
-                .next()
-                .expect("compiler refused with a diagnostic")
-        })
+        session
+            .compile_path_mapped_with_omissions(&entry, true)
+            .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .next()
+                    .expect("compiler refused with a diagnostic")
+            })
     } else {
-        contract::compile_path_mapped(&entry)
+        session.compile_path_mapped(&entry)
     }
     .map_err(|error| {
         failure(match sources {
@@ -168,17 +179,16 @@ fn web_lookup(
                     "give a position in the page's authored source",
                 )
             })?;
-        let texts = sources
-            .contracts()
-            .filter_map(|(_, path, text)| Some((path.to_owned(), text?.to_owned())))
-            .collect();
-        let (_, table) = contract::with_contract_texts(texts, || {
-            let compile = || development(r, Some(&sources));
-            match sources.app_design().map_err(failure)? {
-                Some((path, text)) => contract::with_design_text(path, text.to_owned(), compile),
-                None => compile(),
+        let mut session = contract::CompileSession::new();
+        for (_, path, text) in sources.contracts() {
+            if let Some(text) = text {
+                session.set_contract_overlay(path.to_owned(), text);
             }
-        })?;
+        }
+        if let Some((path, text)) = sources.app_design().map_err(failure)? {
+            session.set_design_overlay(Some((path.to_owned(), text.into())));
+        }
+        let (_, table) = development(r, Some(&sources), Some(&mut session))?;
         if sources.revision() != revision()?.revision() {
             return Err(failure(
                 "the app's source changed during lookup; reopen the page and retry",

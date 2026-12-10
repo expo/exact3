@@ -443,7 +443,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn handler(&self, target: SlotId, kind: EventKind) -> Option<ActionsId> {
         let site = self
             .occurrence(target)
-            .map(|(id, _)| exact_plan::NodesId(*id));
+            .map(|(id, _)| exact_plan::NodesId(*id))
+            .or_else(|| self.core.declaration(target).map(exact_plan::NodesId));
         self.mounted
             .handler(&self.plan, target, site, kind)
             .ok()
@@ -558,11 +559,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .ok_or(ActionError::Event(EventError::UnknownTarget(target)))?;
         let changes = BTreeMap::new();
         let mut snapshot = Image::<DATA>::new(state, &changes);
-        let site = self.occurrence(target).map(|(id, f)| {
-            snapshot.context = f.clone();
-            exact_plan::NodesId(*id)
-        });
-        let (action, args) = self
+        let site = self
+            .occurrence(target)
+            .map(|(id, f)| {
+                snapshot.context = f.clone();
+                exact_plan::NodesId(*id)
+            })
+            .or_else(|| self.core.declaration(target).map(exact_plan::NodesId));
+        let (mut action, mut args) = self
             .mounted
             .invocation(
                 &self.plan,
@@ -574,6 +578,47 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state.run,
             )
             .map_err(ActionError::Event)?;
+        // Resolve framed component action-prop placeholders (`LLP 1243.002` D1/D2):
+        // walk outward through enclosing `component_use_frames`, evaluating any curried
+        // arguments in the caller's lexical context and prepending them to `args`.
+        let mut depth = 0usize;
+        while let Some((def_id, prop_idx)) = self.plan.component_action_prop(action) {
+            if depth >= 16 {
+                return Err(ActionError::Event(EventError::Argument(Trap::CallDepth {
+                    pc: 0,
+                })));
+            }
+            depth += 1;
+            let Some((use_id, caller_context)) = snapshot.context.enclosing_component_use() else {
+                return Err(ActionError::UnknownAction(action));
+            };
+            let u = self.plan.component_use(exact_plan::ComponentUsesId(use_id));
+            if u.def != def_id {
+                snapshot.context = caller_context;
+                continue;
+            }
+            let Some(uf) = self.plan.use_frame(exact_plan::ComponentUsesId(use_id)) else {
+                return Err(ActionError::UnknownAction(action));
+            };
+            let Some(ua_id) = uf.action_args.iter().nth(prop_idx as usize) else {
+                return Err(ActionError::UnknownAction(action));
+            };
+            let ua = self.plan.component_use_action(ua_id);
+            snapshot.context = caller_context;
+            let mut combined = Vec::with_capacity(ua.curried.len as usize + args.len());
+            for arg_id in ua.curried.iter() {
+                let code = self.plan.code(self.plan.arg(arg_id).expr);
+                let steps = exact_core_eval::lower(code).map_err(|_| {
+                    ActionError::Event(EventError::Argument(Trap::Malformed { pc: 0 }))
+                })?;
+                let val = eval(state.run, &steps, &self.plan, &mut snapshot)
+                    .map_err(|t| ActionError::Event(EventError::Argument(t)))?;
+                combined.push(val);
+            }
+            combined.extend(args);
+            args = combined;
+            action = ua.target;
+        }
         Ok((action, args, snapshot.context))
     }
 
@@ -989,6 +1034,15 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)
     }
+    fn component_prop(
+        &mut self,
+        _plan: &Plan,
+        derive: u32,
+        _pc: usize,
+        _depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        Ok(self.context.component_prop(derive).cloned())
+    }
     fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
         if !DATA {
             return Ok(Value::Bool(false));
@@ -1345,84 +1399,43 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         split_geom: exact_core_eval::routes::ViewportGeometry,
         host_facts: Option<exact_core_data::host_facts::HostFacts>,
     ) -> Result<Session<DATA, SELECT>, String> {
-        let (p, links, used) = (&*self.plan, self.links, &self.used);
-        launchable(now_ms, links)?;
-        #[allow(unused_mut)]
-        let mut inputs = id.into();
-        #[cfg(exact_tier2_text)]
-        let (override_driver, shaper_hook) =
-            (inputs.driver_instance.take(), inputs.shaper_attach.take());
-        #[cfg(not(exact_tier2_text))]
-        let override_driver: Option<Box<dyn exact_core::layout_seam::LayoutDriver>> = None;
-        let points = inputs
-            .viewport_points
-            .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
-        let insets = inputs.insets;
-        let mut session = Session {
-            plan: self.plan.clone(),
-            now_ms,
-            journal: Vec::new(),
-            core: inputs.with_links(
-                if SELECT & crate::BORDERS != 0 {
-                    links.styles.and_then(|s| s.borders)
-                } else {
-                    None
-                },
-                links.styles.and_then(|s| s.named),
-            ),
-            styles: None,
-            state: MountedState::default(),
-            mounted: Sites::default(),
-        };
-        let core = &mut session.core;
-        if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
-            enable(core, insets);
-        }
-        let driver = selection::build_layout_driver(
-            p,
-            links,
-            override_driver,
-            #[cfg(exact_tier2_text)]
-            shaper_hook,
-        )?;
-        core.set_layout_driver(driver);
-        let (order, marker) = translate::schedule(p, links.regions);
-        let stateful = needs_session(p, used, links.opcodes);
-        if SELECT & crate::MOUNTED_STYLE != 0 {
-            session.styles = crate::baked::mount_operands(&session.plan, links, stateful);
-        }
-        let layout = translate::scene::<SELECT>(
-            p,
+        self.boot_with_kept(
+            id,
             space,
-            links.lookup::<SELECT>(),
-            &mut Default::default(),
-            links,
-            stateful,
-            &order,
-        )?;
-        if SELECT & crate::STATEFUL == 0 || !stateful {
-            session.mounted.names = core
-                .boot_named(&layout, |i| {
-                    p.node(order[i])
-                        .bindings
-                        .iter()
-                        .any(|b| p.binding(b).kind == exact_plan::BindingKind::Prop)
-                })
-                .map_err(crate::boot_refused)?;
-            return Ok(session);
-        }
-        mount::stateful(
-            session,
-            used,
-            &order,
-            marker,
-            &layout,
             location,
-            points,
-            links,
+            now_ms,
             launch_rooted,
             split_geom,
             host_facts,
+            None,
+        )
+    }
+
+    /// Boot the admitted plan with optional commit-0 kept answers (`LLP 1240.002` D4).
+    #[allow(clippy::too_many_arguments)]
+    pub fn boot_with_kept(
+        &self,
+        id: impl Into<exact_core::layout_seam::SessionInputs>,
+        space: Constraints,
+        location: &str,
+        now_ms: f64,
+        launch_rooted: Option<crate::LaunchRoute>,
+        split_geom: exact_core_eval::routes::ViewportGeometry,
+        host_facts: Option<exact_core_data::host_facts::HostFacts>,
+        kept_seed: Option<&exact_core_data::kept::KeptImage>,
+    ) -> Result<Session<DATA, SELECT>, String> {
+        mount::boot_admitted(
+            &self.plan,
+            self.links,
+            &self.used,
+            id.into(),
+            space,
+            location,
+            now_ms,
+            launch_rooted,
+            split_geom,
+            host_facts,
+            kept_seed,
         )
     }
 }

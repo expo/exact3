@@ -77,6 +77,14 @@ impl WindowState {
     }
 }
 
+/// Opt-in kept-answers state for plans declaring `keep` resources (`LLP 1240.002` D4).
+/// Boxed lazily inside `CoreEngine` so non-`keep` plans allocate zero bytes (`P9`).
+#[derive(Default)]
+pub(super) struct KeptStore {
+    pub(super) image: exact_core_plan::kept::KeptImage,
+    pub(super) dirty: bool,
+}
+
 /// Host measurement, layout driver hooks, style column, and host-supplied facts.
 pub(super) struct HostConfig {
     pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
@@ -351,7 +359,6 @@ impl CallMetrics {
 #[cfg(not(exact_core_no_std))]
 #[derive(Default)]
 pub(super) struct InspectionState {
-    pub(super) origin: Option<uses::PlanOrigin>,
     pub(super) sites: Option<sites::DevelopmentSites>,
     #[cfg(all(feature = "development", not(exact_core_product)))]
     pub(super) dev: Option<Box<development::DevState>>,

@@ -9,7 +9,8 @@
 # Mounted row content publishes in the accepted event task.
 # A key change also places the accepted mounted band in that task.
 # The page resource preserves its original commit refusal after settlement.
-raw = 26139
-brotli = 7777
-script = 25534
-script_brotli = 7624
+# Streaming 64 MiB fetch response body ceiling in request-transport.js adds 470 raw / 165 Brotli bytes (LLP 1241 Wave 1).
+raw = 26609
+brotli = 7942
+script = 26004
+script_brotli = 7792

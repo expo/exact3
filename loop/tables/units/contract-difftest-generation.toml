@@ -6,6 +6,6 @@ gate = true
 
 package = "contract-difftest"
 
-paths = ["contract", "semantics/difftest/src/gen", "engine/host", "location", "plan", "runner", "semantics/corpus", "tools/browser/cargo.rs"]
+paths = ["contract", "semantics/difftest/src/gen", "engine/host", "location", "plan", "semantics/corpus", "tools/browser/cargo.rs"]
 
 reason = "The declared rows' generated programs compile: the first 100 of random, lowering and types (seed 1), seed 7, and expansion's size, with none refused. A language change that refuses what the generator writes fails here instead of starving the random halves; the generator seeded to read after writing is refused."

@@ -2,9 +2,9 @@
 //! row reads `-exact-clock(Name)`, its animations stay on the clock, and two
 //! declarations of one name meet as a refusal, never as one shared phase.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Kernel, StyleId};
 use exact_plan::{Plan, Value as PlanValue};
-use exact_runner::{DataError, DataSource, Runner};
 use std::path::PathBuf;
 
 struct NoData;

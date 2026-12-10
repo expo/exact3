@@ -13,7 +13,7 @@ use super::super::engine::{
     CoreSession,
 };
 use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
-use exact_kernel::{BorderStyle as B, Color, ColorValue, StyleProps};
+use exact_kernel_style::{BorderStyle as B, Color, ColorValue, StyleProps};
 
 /// Each side's painted width in points as bits and its light and dark colour, as a host
 /// paints them, `None` where nothing is painted, or the refusal of a side whose colour is a

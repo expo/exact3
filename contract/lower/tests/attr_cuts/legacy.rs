@@ -1,5 +1,5 @@
 use super::{compile, digest, lower, refused, sha, svg};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::BindingKind;
 
 #[test]

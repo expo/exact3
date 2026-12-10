@@ -21,13 +21,15 @@ mod refused;
 mod static_data;
 pub(crate) use static_data::check_text_data_decls;
 mod tail;
+pub(crate) use tail::graph_base_from_compiled;
 mod uses;
 pub use tail::GraphBase;
 pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, UseLine};
 
 pub(crate) use refused::Refused;
 
-use crate::resolve::{resolve_reading, Origin, Unreadable};
+use crate::cx::CompileCx;
+use crate::resolve::{resolve_reading_in, Origin, Unreadable};
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope};
 use contract_syntax::{File, NameSpans, Span, UseDecl};
@@ -183,15 +185,26 @@ pub(crate) fn load(
     src: &str,
     app_root: &Path,
 ) -> Result<(File, Sources), Vec<CompileError>> {
+    let mut cx = CompileCx::empty();
+    load_in(&mut cx, path, src, app_root)
+}
+
+pub(crate) fn load_in(
+    cx: &mut CompileCx<'_>,
+    path: &Path,
+    src: &str,
+    app_root: &Path,
+) -> Result<(File, Sources), Vec<CompileError>> {
     let mut refused = Refused::default();
-    let loaded = load_partial(path, src, app_root, &mut refused);
+    let loaded = load_partial_in(cx, path, src, app_root, &mut refused);
     refused.join(loaded)
 }
 
 /// [`load`], going on past a file's syntax refusals to check what parsed:
 /// those refusals and what they hid are in `refused`, and the program is
 /// returned only to be checked, never to be compiled into a plan.
-pub(crate) fn load_partial(
+pub(crate) fn load_partial_in(
+    cx: &mut CompileCx<'_>,
     path: &Path,
     src: &str,
     app_root: &Path,
@@ -207,7 +220,7 @@ pub(crate) fn load_partial(
             .map(|name| parent.join(name))
             .unwrap_or(parent)
     });
-    let mut loader = Loader::new(app_root, path, path.to_path_buf(), src, &root_key);
+    let mut loader = Loader::new(cx, app_root, path, path.to_path_buf(), src, &root_key);
     let authored = loader.load_source(&root_key, src, 0);
     let loaded = loader.finish(path, authored);
     *refused = std::mem::take(&mut loader.refused);
@@ -217,15 +230,20 @@ pub(crate) fn load_partial(
 /// Every source [`load_partial`] would read, read on past a `use` or
 /// `members` line that refuses, and none of them scoped: what navigation
 /// reads file by file when the program does not load.
-pub(crate) fn read_all(path: &Path, src: &str, app_root: &Path) -> Sources {
+pub(crate) fn read_all_in(
+    cx: &mut CompileCx<'_>,
+    path: &Path,
+    src: &str,
+    app_root: &Path,
+) -> Sources {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut loader = Loader::new(app_root, path, path.to_path_buf(), src, &root_key);
+    let mut loader = Loader::new(cx, app_root, path, path.to_path_buf(), src, &root_key);
     loader.keep_going = true;
     let _ = loader.load_source(&root_key, src, 0);
     loader.sources
 }
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     fn check_collection_count<'b>(
         &self,
         units: impl Iterator<Item = &'b Unit>,
@@ -302,9 +320,10 @@ impl Loader<'_> {
             || code_beside(path),
             |manifest| code_beside_manifest(path, &manifest.json),
         );
-        let design = design(path, &mut self.sources, bindable).map_err(|e| vec![e])?;
+        let design = design(self.cx, path, &mut self.sources, bindable).map_err(|e| vec![e])?;
         let package_designs =
-            packages::designs(&mut self.sources, bindable).map_err(|e| vec![e])?;
+            packages::designs(self.cx.policy.as_mut(), &mut self.sources, bindable)
+                .map_err(|e| vec![e])?;
         // The design's components that aren't Contract, and its packages'
         // designs' (stage 12 B1), named and checked as Contract params are
         // (D15).
@@ -329,17 +348,15 @@ impl Loader<'_> {
             .iter()
             .flat_map(|u| contract_lower::params::identities(&u.file))
             .collect();
-        self.motion = contract_lower::motion::tokens(
+        let (motion, vars) = contract_lower::motion::tokens_and_var_tokens(
             design.as_ref().map(|d| d.text.as_str()),
             &package_designs,
             &params,
             &identities,
-        );
-        self.vars = Some(contract_lower::var_tokens::Tokens::of(
-            design.as_ref().map(|d| d.text.as_str()),
-            &package_designs,
             self.units.first().and_then(|u| u.file.theme.as_ref()),
-        ));
+        );
+        self.motion = motion;
+        self.vars = Some(vars);
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {
             Ok((mut file, mut scopes)) => {
@@ -375,9 +392,14 @@ fn unnamed(package: &str) -> String {
 /// Where the app's design is (LLP 1121 D2): the file `app.json`'s
 /// `"forma"` names, else `app.forma` beside the app's `app.contract`.
 pub fn design_path(root: &Path) -> Option<PathBuf> {
+    let cx = CompileCx::empty();
+    design_path_in(&cx, root)
+}
+
+pub(crate) fn design_path_in(cx: &CompileCx<'_>, root: &Path) -> Option<PathBuf> {
     let dir = root.parent()?;
     let manifest = read_design_manifest(dir);
-    design_path_from(root, manifest.as_ref())
+    design_path_from(cx, root, manifest.as_ref())
 }
 
 fn read_design_manifest(dir: &Path) -> Option<serde_json::Value> {
@@ -386,169 +408,43 @@ fn read_design_manifest(dir: &Path) -> Option<serde_json::Value> {
         .and_then(|text| serde_json::from_str(&text).ok())
 }
 
-fn design_path_from(root: &Path, manifest: Option<&serde_json::Value>) -> Option<PathBuf> {
+fn design_path_from(
+    cx: &CompileCx<'_>,
+    root: &Path,
+    manifest: Option<&serde_json::Value>,
+) -> Option<PathBuf> {
     let dir = root.parent()?;
     let named = manifest.and_then(|app| app.get("forma")?.as_str().map(|p| dir.join(p)));
     named.or_else(|| {
         let beside = dir.join("app.forma");
         (root.file_name()? == "app.contract"
-            && (beside.is_file()
-                || DESIGN_TEXT.with(|texts| {
-                    texts
-                        .borrow()
-                        .text
-                        .as_ref()
-                        .is_some_and(|(path, _)| *path == design_key(&beside))
-                })))
+            && (beside.is_file() || cx.has_design_overlay(&beside)))
         .then_some(beside)
     })
 }
 
-struct DesignOverlay {
-    text: Option<(PathBuf, String)>,
-    verification_entry: Option<PathBuf>,
-}
-
-std::thread_local! {
-    /// The staged design and compile context for the current edit.
-    static DESIGN_TEXT: std::cell::RefCell<DesignOverlay> = const {
-        std::cell::RefCell::new(DesignOverlay { text: None, verification_entry: None })
-    };
-}
-
-pub(super) fn with_verification_edit<R>(app: &Path, run: impl FnOnce() -> R) -> R {
-    struct Restore(Option<PathBuf>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            DESIGN_TEXT.with(|overlay| overlay.borrow_mut().verification_entry = self.0.take());
-        }
-    }
-    let previous = DESIGN_TEXT.with(|overlay| {
-        overlay
-            .borrow_mut()
-            .verification_entry
-            .replace(app.to_owned())
-    });
-    let _restore = Restore(previous);
-    run()
-}
-
-/// Run `run` as its caller's compile, outside any verification edit.
-pub(super) fn outside_verification_edit<R>(run: impl FnOnce() -> R) -> R {
-    struct Restore(Option<PathBuf>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            DESIGN_TEXT.with(|overlay| overlay.borrow_mut().verification_entry = self.0.take());
-        }
-    }
-    let _restore =
-        Restore(DESIGN_TEXT.with(|overlay| overlay.borrow_mut().verification_entry.take()));
-    run()
-}
-
-pub(super) fn is_verification_edit(app: &Path) -> bool {
-    DESIGN_TEXT.with(|overlay| overlay.borrow().verification_entry.as_deref() == Some(app))
-}
-
-std::thread_local! {
-    /// The design server's planned `.contract` texts (LLP 1121 stage 8 D),
-    /// compiled in place of the files' while [`with_contract_texts`] runs.
-    static CONTRACT_TEXT: std::cell::RefCell<Vec<(PathBuf, String)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Run `f` with each `(path, text)` read as that Contract source, written
-/// to no file: a write the server checks before it commits.
-pub fn with_contract_texts<R>(texts: Vec<(PathBuf, String)>, f: impl FnOnce() -> R) -> R {
-    /// Puts the texts before back however `f` ends, a panic included.
-    struct Restore(Vec<(PathBuf, String)>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let before = std::mem::take(&mut self.0);
-            CONTRACT_TEXT.with(|t| *t.borrow_mut() = before);
-        }
-    }
-    let keyed = texts
-        .into_iter()
-        .map(|(p, t)| (p.canonicalize().unwrap_or(p), t))
-        .collect();
-    let _restore = Restore(CONTRACT_TEXT.with(|t| t.replace(keyed)));
-    f()
-}
-
-/// The text the server planned for Contract source `path`, if any.
-pub(crate) fn contract_text(path: &Path) -> Option<String> {
-    let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    entry_file::held_contract_text(&key)
-}
-
-/// Run `f` with `text` read as the design at `path`, written to no file: a scrub's preview,
-/// which the dev loop compiles and never publishes.
-pub fn with_design_text<R>(path: &Path, text: String, f: impl FnOnce() -> R) -> R {
-    /// Puts the text before back however `f` ends, a panic included.
-    struct Restore(Option<(PathBuf, String)>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let before = self.0.take();
-            DESIGN_TEXT.with(|t| t.borrow_mut().text = before);
-        }
-    }
-    let key = design_key(path);
-    let _restore = Restore(DESIGN_TEXT.with(|t| t.borrow_mut().text.replace((key, text))));
-    f()
-}
-
-fn design_key(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| {
-        path.parent()
-            .zip(path.file_name())
-            .and_then(|(dir, name)| dir.canonicalize().ok().map(|dir| dir.join(name)))
-            .unwrap_or_else(|| path.to_owned())
-    })
-}
-
-pub(crate) fn design_text(path: &Path) -> Option<String> {
-    let key = design_key(path);
-    DESIGN_TEXT.with(|texts| {
-        let texts = texts.borrow();
-        let (held, text) = texts.text.as_ref()?;
-        (*held == key).then(|| text.clone())
-    })
-}
-
-pub(crate) fn advance_design_text(path: &Path, text: String) {
-    let key = design_key(path);
-    DESIGN_TEXT.with(|current| {
-        let mut current = current.borrow_mut();
-        let (_, previous) = current
-            .text
-            .as_mut()
-            .filter(|(path, _)| *path == key)
-            .expect("replay holds the current design text");
-        *previous = text;
-    });
-}
-
-fn read_design(path: &Path) -> std::io::Result<String> {
-    design_text(path).map_or_else(|| std::fs::read_to_string(path), Ok)
+fn read_design(cx: &CompileCx<'_>, path: &Path) -> std::io::Result<String> {
+    cx.design_text(path)
+        .map_or_else(|| std::fs::read_to_string(path), Ok)
 }
 
 /// The app's design, read (LLP 1121 D2), and a source of its own, so a
 /// refusal in it names it.
 fn design(
+    cx: &CompileCx<'_>,
     root: &Path,
     sources: &mut Sources,
     bindable: bool,
 ) -> Result<Option<contract_syntax::DesignSource>, CompileError> {
     let path = sources.manifest.as_ref().map_or_else(
-        || design_path(root),
-        |manifest| design_path_from(root, Some(&manifest.json)),
+        || design_path_in(cx, root),
+        |manifest| design_path_from(cx, root, Some(&manifest.json)),
     );
     let Some(path) = path else {
         return Ok(None);
     };
     let key = path.canonicalize().unwrap_or_else(|_| path.clone());
-    let text = read_design(&path).map_err(|e| CompileError {
+    let text = read_design(cx, &path).map_err(|e| CompileError {
         pass: "use",
         id: "forma-unreadable".into(),
         message: format!("the app's design `{}`: {e}", path.display()),
@@ -660,9 +556,14 @@ pub struct SourceGraph {
 
 /// [`graph`]'s Contract half: every source loaded and scoped, which reads no design file (the design server's walk keeps
 /// it across a design-only edit and re-runs [`GraphBase::tail`] alone: the third hands-on pass's latency).
-pub(crate) fn graph_base(path: &Path, src: &str, app_root: &Path) -> GraphBase {
+pub(crate) fn graph_base_in(
+    cx: &mut CompileCx<'_>,
+    path: &Path,
+    src: &str,
+    app_root: &Path,
+) -> GraphBase {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut loader = Loader::new(app_root, path, root_key.clone(), src, &root_key);
+    let mut loader = Loader::new(cx, app_root, path, root_key.clone(), src, &root_key);
     let loaded = loader
         .load_source(&root_key, src, 0)
         .and_then(|()| loader.load_static_data());
@@ -731,12 +632,14 @@ pub(crate) fn graph_base(path: &Path, src: &str, app_root: &Path) -> GraphBase {
 /// One loaded file and, for each of its `use` lines, the file it names.
 struct Unit {
     file: File,
+    summary: Option<Arc<contract_syntax::scope::FileRefSummary>>,
     targets: Vec<usize>,
     /// What its components' `members` lines loaded (LLP 1091.002).
     parts: Vec<members::Part>,
 }
 
-struct Loader<'a> {
+struct Loader<'a, 'b> {
+    cx: &'a mut CompileCx<'b>,
     app_root: &'a Path,
     /// The root file as it was named: one linked into the app's tree is
     /// named where the link sits ([`linked_home`]).
@@ -775,10 +678,18 @@ struct Loader<'a> {
     imports: Option<uses::ImportScopes>,
     package_paths: HashMap<usize, (usize, crate::module_targets::PackageStep)>,
 }
-impl<'a> Loader<'a> {
+impl<'a, 'b> Loader<'a, 'b> {
     /// A loader of the root `src`, the file `first` names, canonically `root_key`.
-    fn new(app_root: &'a Path, path: &Path, first: PathBuf, src: &str, root_key: &Path) -> Self {
+    fn new(
+        cx: &'a mut CompileCx<'b>,
+        app_root: &'a Path,
+        path: &Path,
+        first: PathBuf,
+        src: &str,
+        root_key: &Path,
+    ) -> Self {
         Loader {
+            cx,
             app_root,
             root_given: path.to_path_buf(),
             sources: Sources {
@@ -840,6 +751,7 @@ impl<'a> Loader<'a> {
             while self.units.len() < self.sources.paths.len() {
                 self.units.push(Unit {
                     file: File::default(),
+                    summary: None,
                     targets: Vec::new(),
                     parts: Vec::new(),
                 });
@@ -849,7 +761,7 @@ impl<'a> Loader<'a> {
         linked
     }
 }
-impl Loader<'_> {
+impl Loader<'_, '_> {
     /// Parse `src` as unit `source_id`, then every file its uses name, depth
     /// first: the order today's merge put declarations in.
     fn load_source(
@@ -861,22 +773,40 @@ impl Loader<'_> {
         // Every syntax refusal in this file, not only its first; what parsed
         // is still loaded and checked, unless the file's declarations
         // cannot be told apart.
-        let mut file = match contract_syntax::parse_source_partial_raw(src, source_id) {
-            Ok(file) => file,
-            Err(partial) => {
+        let cached_parse = self.cx.try_parse_cached(path, src, source_id);
+        let (mut file, cached_summary) = match cached_parse {
+            Some(Ok((file, summary))) => (file, Some(summary)),
+            Some(Err(partial)) => {
                 let sources = &self.sources;
                 let errors = partial.errors.into_iter();
                 (self.refused.errors).extend(errors.map(|e| sources.resolve(e.into())));
                 let hidden = partial.hidden.into_iter();
                 self.refused.hidden.extend(hidden.map(|h| (source_id, h)));
                 match partial.file {
-                    Some(file) => *file,
+                    Some(file) => (*file, None),
                     None => {
                         self.refused.whole = true;
                         return Err(Vec::new());
                     }
                 }
             }
+            None => match contract_syntax::parse_source_partial_raw(src, source_id) {
+                Ok(file) => (file, None),
+                Err(partial) => {
+                    let sources = &self.sources;
+                    let errors = partial.errors.into_iter();
+                    (self.refused.errors).extend(errors.map(|e| sources.resolve(e.into())));
+                    let hidden = partial.hidden.into_iter();
+                    self.refused.hidden.extend(hidden.map(|h| (source_id, h)));
+                    match partial.file {
+                        Some(file) => (*file, None),
+                        None => {
+                            self.refused.whole = true;
+                            return Err(Vec::new());
+                        }
+                    }
+                }
+            },
         };
         // Each component's identity, its file relative to its root and its
         // name (LLP 1121 D15): what its params are named by.
@@ -925,6 +855,7 @@ impl Loader<'_> {
         }
         self.units.push(Unit {
             file,
+            summary: cached_summary,
             targets: Vec::new(),
             parts: Vec::new(),
         });
@@ -957,7 +888,8 @@ impl Loader<'_> {
     ) -> Result<(), Vec<CompileError>> {
         let (root, consulted, mut unreadable) = (self.app_root, &mut self.sources.consulted, None);
         let bounded = self.declaration_files.boundary.is_some();
-        let resolved = resolve_reading(
+        let resolved = resolve_reading_in(
+            self.cx.policy.as_mut(),
             &u.path,
             dir,
             from,
@@ -1046,7 +978,8 @@ impl Loader<'_> {
         if self.units.len() == 1 {
             let mut file = self.units.pop().unwrap().file;
             self.vars(&mut file);
-            self.sources.motion = contract_lower::motion::substitute(&mut file, &self.motion);
+            self.sources.motion =
+                contract_lower::motion::substitute(&mut file, &self.motion, self.vars.as_ref());
             contract_syntax::resolve_clock_timelines(&mut file).map_err(|e| vec![e.into()])?;
             file.uses.clear();
             return Ok((file, vec![Scope::default()]));
@@ -1145,7 +1078,8 @@ impl Loader<'_> {
         let mut units = std::mem::take(&mut self.units);
         for unit in units.iter_mut() {
             self.vars(&mut unit.file);
-            let sites = contract_lower::motion::substitute(&mut unit.file, &motion);
+            let sites =
+                contract_lower::motion::substitute(&mut unit.file, &motion, self.vars.as_ref());
             self.sources.motion.extend(sites);
         }
         self.units = units;
@@ -1243,8 +1177,26 @@ impl Loader<'_> {
     /// `{name}__{file stem}`, numbered until unique. One file's two
     /// declarations of a name keep it, so the passes that refuse that refuse it.
     fn unique_names(&self) -> Vec<HashMap<(Kind, String), String>> {
+        // Note: `self.vars()` may rewrite `var(...)` in place before `unique_names()`, so
+        // use the cached raw summary when no var/motion rewrites occurred, otherwise compute
+        // directly from `&unit.file` (single read-only pass, zero File clones).
+        let use_cached = self.vars.is_none() && self.motion.is_empty();
+        let summaries: Vec<std::borrow::Cow<'_, contract_syntax::scope::FileRefSummary>> = self
+            .units
+            .iter()
+            .map(|unit| {
+                if use_cached {
+                    if let Some(s) = &unit.summary {
+                        return std::borrow::Cow::Borrowed(s.as_ref());
+                    }
+                }
+                std::borrow::Cow::Owned(contract_syntax::scope::summary(&unit.file))
+            })
+            .collect();
+        let owned_summaries: Vec<contract_syntax::scope::FileRefSummary> =
+            summaries.iter().map(|s| s.as_ref().clone()).collect();
         let mut taken: HashSet<(Kind, String)> = self
-            .data_sources()
+            .data_sources_from(&owned_summaries)
             .into_iter()
             .map(|name| (Kind::Call, name))
             .collect();
@@ -1252,23 +1204,19 @@ impl Loader<'_> {
         // these names is renamed, or the binding's calls would reach it. A
         // members block's are its listing file's (LLP 1091.002 D4).
         let listed = self.listed_by();
-        let (bound, in_blocks) = self.bindings_by_file();
+        let (bound, in_blocks) = self.bindings_by_file_from(&owned_summaries);
         // Collision checks need only the files that bind this spelling.
-        let by_name = |files: &[HashSet<String>]| {
+        let by_name = |files: &[&HashSet<String>]| {
             let mut by: HashMap<String, Vec<usize>> = HashMap::new();
             for (file, names) in files.iter().enumerate() {
-                for name in names {
+                for name in *names {
                     by.entry(name.clone()).or_default().push(file);
                 }
             }
             by
         };
         let (bound_by, in_blocks_by) = (by_name(&bound), by_name(&in_blocks));
-        let called: Vec<HashSet<String>> = self
-            .units
-            .iter()
-            .map(|unit| contract_syntax::scope::calls(&mut unit.file.clone()))
-            .collect();
+        let called: Vec<&HashSet<String>> = owned_summaries.iter().map(|s| &s.called).collect();
         self.units
             .iter()
             .enumerate()

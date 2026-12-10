@@ -19,8 +19,11 @@
 
 use std::collections::BTreeSet;
 mod local;
+pub mod policy;
 mod presence;
 pub mod process;
+pub mod sha256;
+pub mod subsumes;
 mod windows_path;
 pub use local::{is_cloud_metadata, is_local_network, is_service_type, DEVELOPMENT, LOCAL_NETWORK};
 pub use presence::{
@@ -149,6 +152,92 @@ impl std::fmt::Display for PathPrefix {
     }
 }
 
+/// HTTP methods supported as an optional `net.fetch` request conjunct (`Ibex design record 0013` §3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HttpMethod {
+    Get,
+    Head,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Options,
+}
+
+impl HttpMethod {
+    /// All supported HTTP methods in canonical order.
+    pub const ALL: [HttpMethod; 7] = [
+        HttpMethod::Get,
+        HttpMethod::Head,
+        HttpMethod::Post,
+        HttpMethod::Put,
+        HttpMethod::Patch,
+        HttpMethod::Delete,
+        HttpMethod::Options,
+    ];
+
+    /// Parse an HTTP method token (exact uppercase or ASCII case-insensitive).
+    pub fn parse(token: &str) -> Option<Self> {
+        match token.to_ascii_uppercase().as_str() {
+            "GET" => Some(Self::Get),
+            "HEAD" => Some(Self::Head),
+            "POST" => Some(Self::Post),
+            "PUT" => Some(Self::Put),
+            "PATCH" => Some(Self::Patch),
+            "DELETE" => Some(Self::Delete),
+            "OPTIONS" => Some(Self::Options),
+            _ => None,
+        }
+    }
+
+    /// Canonical uppercase token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Head => "HEAD",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+            Self::Options => "OPTIONS",
+        }
+    }
+}
+
+impl std::fmt::Display for HttpMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Target predicate for a `net.fetch` grant (`Ibex design record 0013` §3.1).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FetchTarget {
+    Origin(Origin),
+    Subdomains(Origin),
+    Scheme(String),
+    LocalNetwork { loopback: bool },
+}
+
+impl FetchTarget {
+    /// True when `origin` matches this `net.fetch` target predicate.
+    pub fn admits_origin(&self, origin: &Origin) -> bool {
+        match self {
+            Self::Origin(granted) => granted == origin,
+            Self::Subdomains(suffix) => {
+                origin.scheme == suffix.scheme
+                    && origin.port == suffix.port
+                    && subsumes::host_strictly_under(&origin.host, &suffix.host)
+            }
+            Self::Scheme(scheme) => origin.scheme == *scheme,
+            Self::LocalNetwork { loopback } => {
+                matches!(origin.scheme.as_str(), "http" | "https")
+                    && is_local_network(&origin.host, *loopback)
+            }
+        }
+    }
+}
+
 /// One operation the boundary is asked to admit.
 ///
 /// Every variant carries the parameter its grant is scoped by. There is no
@@ -156,8 +245,10 @@ impl std::fmt::Display for PathPrefix {
 /// per-prefix stopped meaning anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
-    /// `fetch` to an origin. Capability `net.fetch`.
+    /// `fetch` to an origin (method-agnostic legacy path). Capability `net.fetch`.
     Fetch { origin: Origin },
+    /// `fetch` to an origin with an explicit HTTP method (`Ibex design record 0013` §3.1).
+    FetchMethod { origin: Origin, method: HttpMethod },
     /// A WebSocket to an origin. Capability `net.websocket`.
     WebSocket { origin: Origin },
     /// Read a path. Capability `fs.read`.
@@ -175,6 +266,8 @@ pub enum Operation {
     /// Capability `storage.kv` (Ibex's design record 0070 §1): keys are free within the
     /// scope, and the scope is the grant.
     StorageKv { scope: String },
+    /// Invoke a named operation on a native module (`exact:mod/<name>`).
+    NativeModule { module: String, op: String },
 }
 
 /// One grant. The parameter is the scope, and there is always a scope.
@@ -205,36 +298,54 @@ pub enum Grant {
     WebSocketLocalNetwork {
         loopback: bool,
     },
+    /// `net.fetch` restricted to a non-empty allowlist of HTTP methods (`Ibex design record 0013` §3.1).
+    FetchMethods {
+        target: FetchTarget,
+        methods: BTreeSet<HttpMethod>,
+    },
     FsRead(PathPrefix),
     FsWrite(PathPrefix),
     EnvRead(String),
     SqliteOpen(PathPrefix),
     SecretKeep(String),
     StorageKv(String),
+    /// `native.module` grant targeting `exact:mod/<module>` with optional allowlisted `ops`.
+    NativeModule {
+        module: String,
+        ops: Option<BTreeSet<String>>,
+    },
 }
 
 impl Grant {
     fn admits(&self, operation: &Operation) -> bool {
         match (self, operation) {
-            (Grant::Fetch(granted), Operation::Fetch { origin }) => granted == origin,
+            (Grant::Fetch(granted), Operation::Fetch { origin })
+            | (Grant::Fetch(granted), Operation::FetchMethod { origin, .. }) => granted == origin,
             (Grant::FetchSubdomains(suffix), Operation::Fetch { origin })
+            | (Grant::FetchSubdomains(suffix), Operation::FetchMethod { origin, .. })
             | (Grant::WebSocketSubdomains(suffix), Operation::WebSocket { origin }) => {
                 origin.scheme == suffix.scheme
                     && origin.port == suffix.port
-                    && origin
-                        .host
-                        .strip_suffix(suffix.host.as_str())
-                        .is_some_and(|head| head.len() > 1 && head.ends_with('.'))
+                    && subsumes::host_strictly_under(&origin.host, &suffix.host)
             }
-            (Grant::FetchScheme(scheme), Operation::Fetch { origin }) => origin.scheme == *scheme,
+            (Grant::FetchScheme(scheme), Operation::Fetch { origin })
+            | (Grant::FetchScheme(scheme), Operation::FetchMethod { origin, .. }) => {
+                origin.scheme == *scheme
+            }
             (Grant::WebSocket(granted), Operation::WebSocket { origin }) => granted == origin,
             (Grant::WebSocketScheme(scheme), Operation::WebSocket { origin }) => {
                 origin.scheme == *scheme
             }
-            (Grant::FetchLocalNetwork { loopback }, Operation::Fetch { origin }) => {
+            (Grant::FetchLocalNetwork { loopback }, Operation::Fetch { origin })
+            | (Grant::FetchLocalNetwork { loopback }, Operation::FetchMethod { origin, .. }) => {
                 matches!(origin.scheme.as_str(), "http" | "https")
                     && is_local_network(&origin.host, *loopback)
             }
+            // Method-restricted fetch grants fail closed for methodless `Operation::Fetch`.
+            (
+                Grant::FetchMethods { target, methods },
+                Operation::FetchMethod { origin, method },
+            ) => target.admits_origin(origin) && methods.contains(method),
             (Grant::WebSocketLocalNetwork { loopback }, Operation::WebSocket { origin }) => {
                 matches!(origin.scheme.as_str(), "ws" | "wss")
                     && is_local_network(&origin.host, *loopback)
@@ -245,11 +356,45 @@ impl Grant {
             (Grant::SqliteOpen(prefix), Operation::SqliteOpen { path }) => prefix.covers(path),
             (Grant::SecretKeep(granted), Operation::SecretKeep { name }) => granted == name,
             (Grant::StorageKv(granted), Operation::StorageKv { scope }) => granted == scope,
+            (
+                Grant::NativeModule { module, ops },
+                Operation::NativeModule {
+                    module: req_mod,
+                    op,
+                },
+            ) => {
+                module == req_mod
+                    && ops
+                        .as_ref()
+                        .is_none_or(|allowed| allowed.contains(op.as_str()))
+            }
             // Cross-kind pairs are not merely false, they are the whole point:
             // an `fs.read` grant admits no network operation, and the match
             // above is exhaustive over kinds so a new capability cannot be
             // added without deciding what admits it.
             _ => false,
+        }
+    }
+
+    /// Capability family string (`net.fetch`, `fs.read`, `native.module:<name>`, etc.).
+    pub fn family_name(&self) -> &'static str {
+        match self {
+            Grant::Fetch(_)
+            | Grant::FetchSubdomains(_)
+            | Grant::FetchScheme(_)
+            | Grant::FetchLocalNetwork { .. }
+            | Grant::FetchMethods { .. } => "net.fetch",
+            Grant::WebSocket(_)
+            | Grant::WebSocketSubdomains(_)
+            | Grant::WebSocketScheme(_)
+            | Grant::WebSocketLocalNetwork { .. } => "net.websocket",
+            Grant::FsRead(_) => "fs.read",
+            Grant::FsWrite(_) => "fs.write",
+            Grant::EnvRead(_) => "env.read",
+            Grant::SqliteOpen(_) => "sqlite.open",
+            Grant::SecretKeep(_) => "secret.keep",
+            Grant::StorageKv(_) => "storage.kv",
+            Grant::NativeModule { .. } => "native.module",
         }
     }
 }
@@ -361,6 +506,54 @@ impl GrantSet {
     /// another runtime match these typed values instead of parsing source text.
     pub fn iter(&self) -> impl Iterator<Item = &Grant> {
         self.grants.iter()
+    }
+
+    /// True when every operation admitted by `narrower` is also admitted by `self`.
+    pub fn subsumes(&self, narrower: &GrantSet) -> bool {
+        subsumes::grant_set_subsumes(self, narrower)
+    }
+
+    /// Canonical virtual capability specifiers (`exact:http`, `exact:ws`, `exact:fs`,
+    /// `exact:sqlite`, `exact:kv`, `exact:secret`, `exact:env`, `exact:mod/<name>`)
+    /// enabled by this grant set.
+    pub fn capability_specifiers(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for grant in &self.grants {
+            match grant {
+                Grant::Fetch(_)
+                | Grant::FetchSubdomains(_)
+                | Grant::FetchScheme(_)
+                | Grant::FetchLocalNetwork { .. }
+                | Grant::FetchMethods { .. } => {
+                    out.insert("exact:http".into());
+                }
+                Grant::WebSocket(_)
+                | Grant::WebSocketSubdomains(_)
+                | Grant::WebSocketScheme(_)
+                | Grant::WebSocketLocalNetwork { .. } => {
+                    out.insert("exact:ws".into());
+                }
+                Grant::FsRead(_) | Grant::FsWrite(_) => {
+                    out.insert("exact:fs".into());
+                }
+                Grant::SqliteOpen(_) => {
+                    out.insert("exact:sqlite".into());
+                }
+                Grant::StorageKv(_) => {
+                    out.insert("exact:kv".into());
+                }
+                Grant::SecretKeep(_) => {
+                    out.insert("exact:secret".into());
+                }
+                Grant::EnvRead(_) => {
+                    out.insert("exact:env".into());
+                }
+                Grant::NativeModule { module, .. } => {
+                    out.insert(format!("exact:mod/{module}"));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -579,7 +772,7 @@ pub fn namespace_refusal(capability: &str, prefix: &PathPrefix) -> Result<(), St
 
 /// A CSP scheme source ([CSP3 `scheme-source`](https://www.w3.org/TR/CSP3/#grammardef-scheme-source)):
 /// a scheme and its colon, nothing else.
-fn is_scheme_source(target: &str) -> bool {
+pub(crate) fn is_scheme_source(target: &str) -> bool {
     target.strip_suffix(':').is_some_and(|scheme| {
         let mut chars = scheme.chars();
         chars.next().is_some_and(|c| c.is_ascii_alphabetic())
@@ -597,7 +790,7 @@ pub fn origin_of(url: &str) -> Result<Origin, String> {
 /// the whole leftmost label and appears nowhere else, the suffix is a domain
 /// of two labels or more (`*.com` would be every site), and nothing follows
 /// the origin.
-fn subdomains(target: &str) -> Result<Origin, String> {
+pub(crate) fn subdomains(target: &str) -> Result<Origin, String> {
     let (scheme, rest) = target
         .split_once("://*.")
         .ok_or("expected `scheme://*.domain`")?;
@@ -610,7 +803,7 @@ fn subdomains(target: &str) -> Result<Origin, String> {
 // Native uses url's WHATWG parser; wasm asks its browser executor for the
 // same normalization. ICU tables belong to that executor, not each app.
 #[cfg(not(target_arch = "wasm32"))]
-fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
+pub(crate) fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
     let url = url::Url::parse(target).map_err(|e| e.to_string())?;
     let host = url.host_str().ok_or("origin has no host")?;
     if wildcard {
@@ -633,7 +826,7 @@ fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
+pub(crate) fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
     #[link(wasm_import_module = "exact_grants")]
     unsafe extern "C" {
         fn origin(

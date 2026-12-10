@@ -32,6 +32,11 @@ pub(crate) struct Selection {
     pub(crate) scheme: bool,
     pub window: bool,
     pub(crate) open_window: bool,
+    /// True only when a synchronous user-input handler reaches a command requiring
+    /// transient user activation (e.g. `openWindow` / `focus`), which a held,
+    /// asynchronously replayed click under `data_split` cannot satisfy (`LLP 1243.001` D4).
+    activation_gated_handler: bool,
+    pub(crate) post_message: bool,
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -40,6 +45,12 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 }
 pub(crate) fn browser(plan: &Plan) -> bool {
     selected(plan).browser
+}
+/// Whether a synchronous handler reaches an activation-requiring browser command
+/// (`openWindow` / `focus`). `showModal` requires no transient user activation under the
+/// HTML Living Standard and async reply turns (`mutation.then`) run without user activation.
+pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
+    selected(plan).activation_gated_handler
 }
 
 #[derive(Clone)]
@@ -91,6 +102,11 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             plan.view_handlers()
                 .map(|h| plan.action(h.action).body)
                 .chain(
+                    plan.component_use_actions
+                        .iter()
+                        .map(|ua| plan.action(ua.target).body),
+                )
+                .chain(
                     plan.mutations
                         .iter()
                         .filter_map(|m| m.then.map(|a| plan.action(a).body)),
@@ -103,6 +119,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
                 "openWindow" => seen.open_window = true,
+                "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
+                _ if plan.facts.modules.has_operation(name) => {}
                 _ => {
                     seen.browser = true;
                     seen.dialog |= name == "showModal";
@@ -111,6 +129,27 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 }
             }
         }
+        let sync_handler_codes: Vec<Code> = plan
+            .view_handlers()
+            .filter(|h| {
+                matches!(
+                    h.event,
+                    exact_plan::EventKind::Press | exact_plan::EventKind::Submit
+                )
+            })
+            .map(|h| plan.action(h.action).body)
+            .chain(
+                plan.component_use_actions
+                    .iter()
+                    .map(|ua| plan.action(ua.target).body),
+            )
+            .collect();
+        seen.activation_gated_handler = reached(plan, sync_handler_codes).any(|name| {
+            !matches!(
+                name,
+                "setMode" | "setScheme" | "showModal" | "close" | "blur"
+            )
+        });
         seen
     })
 }
@@ -210,6 +249,20 @@ pub(crate) fn lower(
             [url, reuse] => Ok(format!("routeOpenWindow({url},{reuse});")),
             _ => Err("openWindow needs a url and optional reuse flag".into()),
         };
+    }
+    if name == "postMessage" && plan.facts.worlds.enabled() {
+        let [text, target] = args else {
+            return Err("postMessage needs a command string and a surface target".into());
+        };
+        return Ok(format!("worldPost({text},{target});"));
+    }
+    if let Some((ext, op)) = plan.facts.modules.operation(name) {
+        return Ok(format!(
+            "moduleCommand({},{},[{}]);",
+            crate::resource::quote(ext),
+            crate::resource::quote(op),
+            args.join(",")
+        ));
     }
     match (name, args) {
         ("focus", [id]) => {

@@ -5,7 +5,7 @@
 use exact_session_host::Through;
 use exact_session_host::{About, Answer, Answered, Applied, CapabilityInfo, Host, Record, Verdict};
 use exact_session_host_conformance::{conform, conform_with, Refusal, Report, Unreached};
-use exact_session_host_interim::Interim;
+use exact_session_host_engine::Interim;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

@@ -211,7 +211,7 @@ impl Lowerer<'_> {
     /// The declared families a node's `font-family` can name, for the face
     /// checks ([`font_use`]).
     pub(super) fn font_use(&self, attrs: &[Attr]) -> Result<Vec<FontUse>, LowerError> {
-        let uses = font_use(&self.declared_fonts, attrs)?;
+        let uses = font_use(&self.cx, &self.declared_fonts, attrs)?;
         debug_assert!(uses
             .iter()
             .all(|u| self
@@ -342,15 +342,20 @@ impl Lowerer<'_> {
 /// per declared arm for a choice, each tuple's for a token. The design
 /// server's write check calls this too (`theme::rows`).
 pub(crate) fn font_use(
+    cx: &crate::cx::LowerCx,
     declared: &BTreeMap<String, DeclaredFont>,
     attrs: &[Attr],
 ) -> Result<Vec<FontUse>, LowerError> {
-    font_uses(attrs, crate::theme::measure_values, |name| {
-        declared
-            .iter()
-            .find(|(declared, _)| declared.eq_ignore_ascii_case(name))
-            .map(|(_, font)| font.clone())
-    })
+    font_uses(
+        attrs,
+        |name| crate::theme::measure_values(cx, name),
+        |name| {
+            declared
+                .iter()
+                .find(|(declared, _)| declared.eq_ignore_ascii_case(name))
+                .map(|(_, font)| font.clone())
+        },
+    )
 }
 
 pub(super) fn font_uses<F>(

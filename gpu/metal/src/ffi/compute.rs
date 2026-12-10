@@ -109,6 +109,56 @@ pub(crate) fn dispatch(
     );
 }
 
+pub(crate) fn load_clamp_pipeline(
+    device: &ProtocolObject<dyn MTLDevice>,
+    metallib: &[u8],
+    function_name: &str,
+) -> Result<Obj<dyn MTLComputePipelineState>, String> {
+    let data = dispatch2::DispatchData::from_bytes(metallib);
+    let library = device
+        .newLibraryWithData_error(&data)
+        .map_err(|e| format!("Metal indirect clamp library: {}", error_text(Some(&e))))?;
+    let name = shader_name(function_name)?;
+    let function = library
+        .newFunctionWithName(&name)
+        .ok_or("missing indirect clamp function in Metal library")?;
+    compute_pipeline(device, &function)
+}
+
+pub(crate) fn private_buffer(
+    device: &ProtocolObject<dyn MTLDevice>,
+    bytes: usize,
+) -> Result<Obj<dyn MTLBuffer>, String> {
+    if bytes > device.maxBufferLength() {
+        return Err("indirect scratch exceeds Metal buffer limit".into());
+    }
+    device
+        .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModePrivate)
+        .ok_or_else(|| "Metal indirect scratch allocation failed".into())
+}
+
+pub(crate) fn compute_set_buffer(
+    enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+    slot: usize,
+    buffer: &ProtocolObject<dyn MTLBuffer>,
+    offset: usize,
+) {
+    // SAFETY: slot and offset are validated against the prebaked clamp kernel ABI.
+    unsafe { enc.setBuffer_offset_atIndex(Some(buffer), offset, slot) };
+}
+
+pub(crate) fn compute_set_bytes<T: Copy>(
+    enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+    slot: usize,
+    value: &T,
+) {
+    let bytes = std::mem::size_of::<T>();
+    assert!(bytes > 0 && bytes <= 4096);
+    let ptr = NonNull::from(value).cast();
+    // SAFETY: Metal copies `bytes` immediately from the live `value` reference.
+    unsafe { enc.setBytes_length_atIndex(ptr, bytes, slot) };
+}
+
 pub(crate) fn dispatch_indirect(
     enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
     buffer: &ProtocolObject<dyn MTLBuffer>,

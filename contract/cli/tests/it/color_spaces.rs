@@ -1,8 +1,8 @@
 //! LLP 1100: `dynamic-range-limit` and `color-profile`.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 struct NoData;
 

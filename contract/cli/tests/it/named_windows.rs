@@ -3,9 +3,9 @@
 //! is not a keyword, and `window-<n>`, the agent's label for a window without
 //! a name, are refused. D2: the page's `name` is the window's from the first
 //! settle, and a window opened at a route launches rooted there.
+use crate::exact_runner::time::{launching_with, Launch};
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::Kernel;
-use exact_runner::time::{launching_with, Launch};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {

@@ -21,6 +21,9 @@ use exact_layout::*;
 const SPACING: f32 = 2.0;
 /// HTML UA default padding on `th` and `td`: `1px` on each unsaid side.
 const CELL_PADDING: f32 = 1.0;
+/// Maximum explicit column tracks generated for a formed HTML table grid,
+/// matching `exact_layout_grid::MAX_GRID_TRACKS`.
+const MAX_TABLE_COLUMNS: u32 = exact_layout_grid::MAX_GRID_TRACKS as u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
@@ -709,7 +712,11 @@ impl CoreLayoutDriver {
                     grid: 0,
                 });
             }
-            let mut taken: Vec<Vec<bool>> = alloc::vec![Vec::new(); rows.len()];
+            // Active downward-growing cells from earlier rows: `(start_col, end_col, end_row)`,
+            // sorted by `start_col`.
+            let mut downward: Vec<(u32, u32, usize)> = Vec::new();
+            let mut min_end_row = usize::MAX;
+            let mut next: Vec<(u32, u32, usize)> = Vec::new();
             for (r, &row) in rows.iter().enumerate() {
                 if row != table {
                     out.push(Item {
@@ -719,15 +726,25 @@ impl CoreLayoutDriver {
                         grid: 0,
                     });
                 }
+                if r >= min_end_row {
+                    downward.retain(|span| span.2 > r);
+                    min_end_row = downward
+                        .iter()
+                        .map(|span| span.2)
+                        .min()
+                        .unwrap_or(usize::MAX);
+                }
                 let mut x = 0u32;
+                let mut cursor = 0usize;
                 let cells = if row == table {
                     children.to_vec()
                 } else {
                     self.dom_children_of(row)
                 };
                 for cell in cells.into_iter().filter(|&c| of(c, Part::Cell)) {
-                    while taken[r].get(x as usize).copied().unwrap_or(false) {
-                        x += 1;
+                    while cursor < downward.len() && downward[cursor].0 <= x {
+                        x = x.max(downward[cursor].1);
+                        cursor += 1;
                     }
                     let (colspan, rowspan) = self.cell_spans(cell);
                     let left = (rows.len() - r) as u32;
@@ -736,12 +753,9 @@ impl CoreLayoutDriver {
                     } else {
                         rowspan.min(left)
                     };
-                    let end = (x + colspan) as usize;
-                    for slots in taken.iter_mut().skip(r).take(covers as usize) {
-                        if slots.len() < end {
-                            slots.resize(end, false);
-                        }
-                        slots[x as usize..end].fill(true);
+                    let end = x.saturating_add(colspan);
+                    if covers > 1 {
+                        next.push((x, end, r + covers as usize));
                     }
                     out.push(Item {
                         slot: cell,
@@ -754,8 +768,32 @@ impl CoreLayoutDriver {
                         spans: (colspan, rowspan),
                         grid: 0,
                     });
-                    x += colspan;
-                    columns = columns.max(x);
+                    x = end;
+                    columns = columns.max(x).min(MAX_TABLE_COLUMNS);
+                }
+                if !next.is_empty() {
+                    for &span in &next {
+                        min_end_row = min_end_row.min(span.2);
+                    }
+                    downward.append(&mut next);
+                    downward.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+                    let mut write = 0usize;
+                    for read in 0..downward.len() {
+                        let cur = downward[read];
+                        if write > 0 {
+                            let prev = &mut downward[write - 1];
+                            if prev.1 >= cur.1 && prev.2 >= cur.2 {
+                                continue;
+                            }
+                            if prev.2 == cur.2 && prev.1 >= cur.0 {
+                                prev.1 = prev.1.max(cur.1);
+                                continue;
+                            }
+                        }
+                        downward[write] = cur;
+                        write += 1;
+                    }
+                    downward.truncate(write);
                 }
                 y += 1;
             }
@@ -1056,7 +1094,8 @@ impl CoreLayoutDriver {
             self.add_px(out.padding[3], across),
         ];
         out.gap = [LengthValue::Px(across), LengthValue::Px(down)];
-        out.grid.columns = alloc::vec![GridTrackSize::Auto; columns as usize];
+        let count = columns.min(MAX_TABLE_COLUMNS) as usize;
+        out.grid.columns = alloc::vec![GridTrackSize::Auto; count];
         if let Some(floor) = self.floor_length(out.size[1], out.min_size[1]) {
             out.min_size[1] = floor;
             out.size[1] = LengthValue::Auto;
@@ -1234,7 +1273,7 @@ fn tracks_dom_children(kind: LayoutKind) -> bool {
 }
 
 fn place(area: Area, grid_cols: u32, out: &mut BoxStyle) {
-    let at = |n: u32| GridLine::Line(i32::try_from(n + 1).unwrap_or(i16::MAX as i32));
+    let at = |n: u32| GridLine::Line(i32::try_from(n.saturating_add(1)).unwrap_or(i16::MAX as i32));
     let cover = |n: u32| GridLine::Span(n.max(1));
     let row = [at(area.row), cover(area.rows)];
     let col = if area.columns == 0 {
@@ -1244,7 +1283,10 @@ fn place(area: Area, grid_cols: u32, out: &mut BoxStyle) {
             [GridLine::Line(1), GridLine::Line(-1)]
         }
     } else {
-        [at(area.column), cover(area.columns)]
+        let cap = MAX_TABLE_COLUMNS;
+        let start = area.column.min(cap.saturating_sub(1));
+        let span = area.columns.max(1).min(cap - start);
+        [at(start), cover(span)]
     };
     out.grid_item.placement = [col, row];
     if area.rows == 0 {
@@ -1264,7 +1306,7 @@ fn anonymous_style(columns: u32, writing: Writing, (across, down): (f32, f32)) -
         ],
         gap: [LengthValue::Px(across), LengthValue::Px(down)],
         grid: GridStyle {
-            columns: alloc::vec![GridTrackSize::Auto; columns as usize],
+            columns: alloc::vec![GridTrackSize::Auto; columns.min(MAX_TABLE_COLUMNS) as usize],
             rows: Vec::new(),
         },
         ..Default::default()

@@ -8,6 +8,6 @@ builds = "The native field cases compile the selected core, drawing and image ca
 exclusive = ["build-directory"]
 gate = false
 package = "exact-engine-api"
-paths = ["engine/api", "scene", "llp/1172.015-accessibility-and-input-at-full-speed.rfc.md", "apps/caltrain", "apps/hello/app.contract", "apps/navigation-forms/app.contract", "contract/cli/src/map.rs", "contract/corpus/records.contract", "engine/carrier", "engine/slice", "logic/abi", "plan/src/collection.rs", "runner/src/runner/canvas2d", "runner/src/runner/canvas2d.rs", "runner/src/runner/commit.rs", "runner/src/runner/held.rs", "runner/src/runner/kept_declared.rs", "runner/src/runner/modules/retirement_tests.rs", "runner/src/runner/origin"]
+paths = ["engine/api", "scene", "llp/1172.015-accessibility-and-input-at-full-speed.rfc.md", "apps/caltrain", "apps/hello/app.contract", "apps/navigation-forms/app.contract", "contract/cli/src/map.rs", "contract/corpus/records.contract", "engine/carrier", "engine/slice", "logic/abi", "plan/src/collection.rs"]
 
 reason = "Native Return follows earlier text, checks the displayed mount and dispatches the compiled handler. The queued-edit query follows every text entry and visits at most one record per FIFO position."

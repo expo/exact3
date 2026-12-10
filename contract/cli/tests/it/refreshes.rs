@@ -2,10 +2,10 @@
 //! keeps the identical request already in flight. A send asks nothing; its
 //! write shows through the source's overlay (`overlay.rs`).
 
-use exact_kernel::{Kernel, PropId};
-use exact_runner::{
+use crate::exact_runner::{
     Answer, DataError, DataSource, Outcome, Overlaid, Request, Response, Runner, Value, Write,
 };
+use exact_kernel::{Kernel, PropId};
 
 const SRC: &str = r#"
 shape Msg
@@ -69,7 +69,7 @@ impl DataSource for Chat {
     }
     fn answer(
         &mut self,
-        _: &mut exact_runner::Store,
+        _: &mut crate::exact_runner::Store,
         source: &str,
         args: &[Value],
     ) -> Result<Answer, DataError> {
@@ -93,7 +93,7 @@ impl DataSource for Chat {
     }
     fn parse(
         &mut self,
-        _: &mut exact_runner::Store,
+        _: &mut crate::exact_runner::Store,
         source: &str,
         args: &[Value],
         _: Outcome,

@@ -305,6 +305,30 @@ pub unsafe extern "C" fn Java_exact_android_Native_launchUrls(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_launchRequests(
+    env: JNIEnv,
+    _class: JClass,
+    plan_bytes: JByteArray,
+    url: JString,
+) -> JByteArray {
+    let Some(bytes) = read_byte_array(env, plan_bytes) else {
+        return ptr::null_mut();
+    };
+    let url = read_jstring(env, url);
+    let reqs = crate::launch_requests(&bytes, &url);
+    if reqs.is_empty() {
+        return ptr::null_mut();
+    }
+    match crate::encode_http_requests(&reqs) {
+        Ok(frame) => new_byte_array(env, &frame),
+        Err(refusal) => {
+            throw_refusal(env, &refusal);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_create(
     env: JNIEnv,
     _class: JClass,
@@ -343,6 +367,64 @@ pub unsafe extern "C" fn Java_exact_android_Native_create(
     #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]
     let booted = Session::boot(&plan, 1, viewport, insets, measure);
     match booted {
+        Ok(session) => Box::into_raw(Box::new(session)) as JLong,
+        Err(refusal) => {
+            throw_refusal(env, &format!("the session refused the plan: {refusal}"));
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_takeKept(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JByteArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &mut *(handle as *mut Session);
+    match session.take_kept() {
+        Some(bytes) => new_byte_array(env, &bytes),
+        None => ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_createWithKept(
+    env: JNIEnv,
+    _class: JClass,
+    plan_bytes: JByteArray,
+    kept_bytes: JByteArray,
+    width: JFloat,
+    height: JFloat,
+    font: JFloat,
+    inset_top: JFloat,
+    inset_right: JFloat,
+    inset_bottom: JFloat,
+    inset_left: JFloat,
+    measurer: JObject,
+) -> JLong {
+    let Some(plan) = read_byte_array(env, plan_bytes) else {
+        return 0;
+    };
+    let kept = read_byte_array(env, kept_bytes);
+    let Some(measure) = JniMeasure::new(env, measurer) else {
+        return 0;
+    };
+    let viewport = Viewport {
+        width,
+        height,
+        font,
+    };
+    let insets = SafeAreaInsets {
+        top: inset_top,
+        right: inset_right,
+        bottom: inset_bottom,
+        left: inset_left,
+    };
+    match Session::boot_with_kept(&plan, 1, viewport, insets, measure, kept.as_deref()) {
         Ok(session) => Box::into_raw(Box::new(session)) as JLong,
         Err(refusal) => {
             throw_refusal(env, &format!("the session refused the plan: {refusal}"));
@@ -404,12 +486,35 @@ pub unsafe extern "C" fn Java_exact_android_Native_takeHttpRequests(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_takeAbortedHttp(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JByteArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &mut *(handle as *mut Session);
+    let aborted = session.take_aborted_http();
+    if aborted.is_empty() {
+        return ptr::null_mut();
+    }
+    let mut frame = Vec::with_capacity(4 + aborted.len() * 8);
+    frame.extend_from_slice(&(aborted.len() as u32).to_le_bytes());
+    for id in aborted {
+        frame.extend_from_slice(&id.to_le_bytes());
+    }
+    new_byte_array(env, &frame)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_completeHttp(
     env: JNIEnv,
     _class: JClass,
     handle: JLong,
     id: JLong,
     status: JInt,
+    headers_frame: JByteArray,
     body: JByteArray,
     now_ms: JLong,
 ) -> JBoolean {
@@ -420,10 +525,20 @@ pub unsafe extern "C" fn Java_exact_android_Native_completeHttp(
     let Some(bytes) = read_byte_array(env, body) else {
         return 0;
     };
+    let headers = match read_byte_array(env, headers_frame) {
+        Some(hbytes) => match crate::decode_http_headers(&hbytes) {
+            Ok(h) => h,
+            Err(refusal) => {
+                throw_refusal(env, &refusal);
+                return 0;
+            }
+        },
+        None => Vec::new(),
+    };
     u8::from(session.complete_http(
         id as u64,
         status as u16,
-        vec![("content-type".into(), "application/json".into())],
+        headers,
         bytes,
         now_ms.max(0) as u64,
     ))
@@ -431,17 +546,29 @@ pub unsafe extern "C" fn Java_exact_android_Native_completeHttp(
 
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_failHttp(
-    _env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
     handle: JLong,
     id: JLong,
+    kind: JInt,
+    message: JString,
     now_ms: JLong,
 ) -> JBoolean {
     if handle == 0 {
         return 0;
     }
     let session = &mut *(handle as *mut Session);
-    u8::from(session.fail_http(id as u64, now_ms.max(0) as u64))
+    let msg = if message.is_null() {
+        "network error".to_owned()
+    } else {
+        read_jstring(env, message)
+    };
+    u8::from(session.fail_http_with(
+        id as u64,
+        crate::failure_kind_from_wire(kind.max(0) as u32),
+        msg,
+        now_ms.max(0) as u64,
+    ))
 }
 
 #[no_mangle]

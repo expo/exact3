@@ -1,7 +1,6 @@
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser,
-    ParserInput, ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser,
-    StyleSheetParser, Token,
+    ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
 };
 use regex::Regex;
 use scraper::{ElementRef, Selector};
@@ -15,10 +14,21 @@ pub fn space(c: char) -> bool {
 
 type Specificity = (usize, usize, usize);
 
-pub struct Selectors(Vec<(Selector, Specificity)>);
+pub struct Selectors {
+    normal: Vec<(Selector, Specificity)>,
+    before: Vec<(Selector, Specificity)>,
+}
 
 impl Selectors {
     pub fn parse(source: &str) -> Result<Self, String> {
+        Self::parse_inner(source, false)
+    }
+
+    pub fn parse_sheet(source: &str) -> Result<Self, String> {
+        Self::parse_inner(source, true)
+    }
+
+    fn parse_inner(source: &str, allow_before: bool) -> Result<Self, String> {
         const IDENT: &str = r"-?[_a-zA-Z][-_a-zA-Z0-9]*";
         const ATTR_VALUE: &str = r#"(?:'[-_a-zA-Z0-9 ]+'|"[-_a-zA-Z0-9 ]+"|[-_a-zA-Z0-9]+)"#;
         static SELECTOR: LazyLock<Regex> = LazyLock::new(|| {
@@ -32,14 +42,27 @@ impl Selectors {
             LazyLock::new(|| Regex::new(r"\[[^\]]*\]|\([^)]*\)").unwrap());
         static TYPE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(&format!(r"(?:^|[\s>+~]){IDENT}")).unwrap());
-        let mut selectors = Vec::new();
+        let mut normal = Vec::new();
+        let mut before = Vec::new();
         for part in source.split(',').map(|s| s.trim_matches(space)) {
-            if !part.is_ascii() || part.contains('\x0b') || !SELECTOR.is_match(part) {
+            if !part.is_ascii() || part.contains('\x0b') {
+                return Err(format!("selector {part}"));
+            }
+            let (base, is_before) = if allow_before {
+                if let Some(stripped) = part.strip_suffix("::before") {
+                    (stripped, true)
+                } else {
+                    (part, false)
+                }
+            } else {
+                (part, false)
+            };
+            if !SELECTOR.is_match(base) {
                 return Err(format!("selector {part}"));
             }
             let structure =
                 CONTENT.replace_all(
-                    part,
+                    base,
                     |c: &regex::Captures<'_>| {
                         if c[0].starts_with('[') {
                             "[]"
@@ -52,14 +75,16 @@ impl Selectors {
             let specificity = (
                 count(b'#'),
                 count(b'.') + count(b'[') + count(b':'),
-                TYPE.find_iter(&structure).count(),
+                TYPE.find_iter(&structure).count() + usize::from(is_before),
             );
-            selectors.push((
-                Selector::parse(part).map_err(|_| format!("selector {part}"))?,
-                specificity,
-            ));
+            let parsed = Selector::parse(base).map_err(|_| format!("selector {part}"))?;
+            if is_before {
+                before.push((parsed, specificity));
+            } else {
+                normal.push((parsed, specificity));
+            }
         }
-        Ok(Self(selectors))
+        Ok(Self { normal, before })
     }
 
     pub fn matches(&self, element: ElementRef<'_>) -> bool {
@@ -67,7 +92,14 @@ impl Selectors {
     }
 
     fn specificity(&self, element: ElementRef<'_>) -> Option<Specificity> {
-        self.0
+        self.normal
+            .iter()
+            .filter_map(|(selector, weight)| selector.matches(&element).then_some(*weight))
+            .max()
+    }
+
+    fn before_specificity(&self, element: ElementRef<'_>) -> Option<Specificity> {
+        self.before
             .iter()
             .filter_map(|(selector, weight)| selector.matches(&element).then_some(*weight))
             .max()
@@ -85,12 +117,12 @@ impl<'i> DeclarationParser<'i> for Declarations {
     type Declaration = RawDeclaration;
     type Error = String;
 
-    fn parse_value<'t>(
+    fn parse_value(
         &mut self,
         name: CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
+        input: &mut Parser<'i>,
         _: &ParserState,
-    ) -> Result<RawDeclaration, ParseError<'i, String>> {
+    ) -> Result<RawDeclaration, ParseError<String>> {
         let value = input.parse_until_before(Delimiter::Bang, |input| Ok(raw(input)))?;
         let important = !input.is_exhausted();
         if important {
@@ -98,7 +130,7 @@ impl<'i> DeclarationParser<'i> for Declarations {
         }
         Ok(RawDeclaration {
             expanded: values::expand(&name.to_ascii_lowercase(), value.trim_matches(space))
-                .map_err(|reason| input.new_custom_error(reason))?,
+                .map_err(ParseError::custom)?,
             important,
         })
     }
@@ -122,16 +154,16 @@ impl<'i> RuleBodyItemParser<'i, RawDeclaration, String> for Declarations {
     }
 }
 
-fn raw<'i>(input: &mut Parser<'i, '_>) -> &'i str {
+fn raw<'i>(input: &mut Parser<'i>) -> &'i str {
     let start = input.position();
     while input.next_including_whitespace_and_comments().is_ok() {}
     input.slice_from(start)
 }
 
-fn declarations(input: &mut Parser<'_, '_>) -> Result<Vec<RawDeclaration>, String> {
+fn declarations(input: &mut Parser<'_>) -> Result<Vec<RawDeclaration>, String> {
     RuleBodyParser::new(input, &mut Declarations)
         .map(|result| {
-            result.map_err(|(error, source)| match error.kind {
+            result.map_err(|(error, source, _)| match error.kind {
                 cssparser::ParseErrorKind::Custom(reason) => reason,
                 _ => format!(
                     "declaration {}",
@@ -154,34 +186,29 @@ impl<'i> QualifiedRuleParser<'i> for Rules {
     type QualifiedRule = Rule;
     type Error = String;
 
-    fn parse_prelude<'t>(
-        &mut self,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Selectors, ParseError<'i, String>> {
-        Selectors::parse(raw(input)).map_err(|reason| input.new_custom_error(reason))
+    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Selectors, ParseError<String>> {
+        Selectors::parse_sheet(raw(input)).map_err(ParseError::custom)
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         selectors: Selectors,
         _: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Rule, ParseError<'i, String>> {
+        input: &mut Parser<'i>,
+    ) -> Result<Rule, ParseError<String>> {
         // Finish the block even when declaration collection stops at its first error.
         let source = raw(input);
-        let mut input = ParserInput::new(source);
-        Ok(Rule(selectors, declarations(&mut Parser::new(&mut input))))
+        Ok(Rule(selectors, declarations(&mut Parser::new(source))))
     }
 }
 
 pub fn sheet(source: &str) -> Result<(bool, Vec<Rule>), String> {
-    let mut input = ParserInput::new(source);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(source);
     let mut ahem = false;
     while parser
         .try_parse(|p| match p.next()?.clone() {
             Token::AtKeyword(name) if name.eq_ignore_ascii_case("import") => Ok(()),
-            token => Err(p.new_unexpected_token_error::<()>(token)),
+            _ => Err(ParseError::<()>::unexpected_token()),
         })
         .is_ok()
     {
@@ -195,7 +222,7 @@ pub fn sheet(source: &str) -> Result<(bool, Vec<Rule>), String> {
     }
     let rules = StyleSheetParser::new(&mut parser, &mut Rules)
         .map(|result| {
-            result.map_err(|(error, source)| match error.kind {
+            result.map_err(|(error, source, _)| match error.kind {
                 cssparser::ParseErrorKind::Custom(reason) => reason,
                 _ => format!(
                     "stylesheet rule {}",
@@ -234,11 +261,41 @@ impl Cascade {
             }
         }
         if let Some(style) = element.attr("style") {
-            let mut input = ParserInput::new(style);
-            let inline = declarations(&mut Parser::new(&mut input))?;
+            let inline = declarations(&mut Parser::new(style))?;
             cascade.add(&inline, true, (0, 0, 0));
         }
         Ok(cascade)
+    }
+
+    pub fn for_before(element: ElementRef<'_>, rules: &[Rule]) -> Result<Option<Self>, String> {
+        let mut cascade = Self::default();
+        let mut matched = false;
+        for Rule(selectors, declarations) in rules {
+            if let Some(specificity) = selectors.before_specificity(element) {
+                matched = true;
+                cascade.add(
+                    declarations.as_ref().map_err(Clone::clone)?,
+                    false,
+                    specificity,
+                );
+            }
+        }
+        Ok(matched.then_some(cascade))
+    }
+
+    pub fn apply_inline_overrides(
+        &mut self,
+        overrides: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        for (prop, value) in overrides {
+            let expanded = values::expand(prop, value)?;
+            let decl = RawDeclaration {
+                important: false,
+                expanded,
+            };
+            self.add(&[decl], true, (0, 0, 0));
+        }
+        Ok(())
     }
 
     fn add(&mut self, declarations: &[RawDeclaration], inline: bool, specificity: Specificity) {
@@ -271,10 +328,10 @@ impl Cascade {
         self.winners.get(name).map(|(_, s)| s.as_str())
     }
 
-    pub fn physical(self, rtl: bool) -> BTreeMap<String, String> {
+    pub fn physical(self, writing: exact_layout::Writing) -> BTreeMap<String, String> {
         let mut physical = BTreeMap::new();
         for (name, (priority, value)) in self.winners {
-            let name = values::physical(&name, rtl).unwrap_or(name);
+            let name = values::physical(&name, writing).unwrap_or(name);
             Self::insert(&mut physical, name, value, priority);
         }
         physical

@@ -7,6 +7,6 @@ platform = "macos"
 
 package = "exact-core-cost"
 
-paths = ["engine/core-cost", "engine/cost", "engine/core", "engine/core-data", "engine/core-engine", "engine/core-eval", "engine/core-fetch", "engine/core-http", "engine/core-layout", "engine/core-link", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/api", "engine/host", "apps/hello", "apps/notes", "contract", "plan", "kernel", "runner", "scene", "layout/api", "layout/block", "layout/flex", "layout/unit", "text/engine", "text/tables", "tools/browser/cargo.rs"]
+paths = ["engine/core-cost", "engine/cost", "engine/core", "engine/core-data", "engine/core-engine", "engine/core-eval", "engine/core-fetch", "engine/core-http", "engine/core-layout", "engine/core-link", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/api", "engine/host", "apps/hello", "apps/notes", "contract", "plan", "kernel", "scene", "layout/api", "layout/block", "layout/flex", "layout/unit", "text/engine", "text/tables", "tools/browser/cargo.rs"]
 
 reason = "Check which measured plans the core admits, Notes whole among them, run Notes' schedules on both engines, and refuse each seeded difference in the comparison every reading passes."

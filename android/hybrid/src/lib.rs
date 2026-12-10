@@ -7,30 +7,29 @@
 #[cfg(exact_native)]
 use exact_engine_api::InsetViewport;
 use exact_engine_api::{
-    Acknowledgement, Engine, Event, FailureKind, Measurement, Metrics, Reply, SafeAreaInsets,
-    ScrollMotion, StyledPlatform, Verdict, Viewport,
+    Acknowledgement, Engine, Event, FailureKind, KeptAnswers, Measurement, Metrics, Reply,
+    SafeAreaInsets, ScrollMotion, StyledPlatform, Verdict, Viewport,
 };
-use exact_loader::{Exchange, Loader, Request, Transport};
-use exact_plan::launch_set::LaunchSet;
-use exact_plan::Plan;
+use exact_loader::Loader;
 use exact_scene::text::AxisOffer;
 #[cfg(exact_native)]
 use exact_scene::Gesture;
 use exact_scene::TextStyle;
 use exact_scene::{
-    flag, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot, Table, Target,
-    Text, TextColour,
+    flag, state, Authored, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot,
+    Table, Target, Text, TextColour,
 };
 #[cfg(exact_native)]
 use exact_scene::{Effect, FieldHints};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 mod core_engine;
 pub mod entries_delta;
 pub mod gestures;
+pub mod http;
 #[cfg(target_os = "android")]
 mod jni;
 #[cfg(exact_canvas_images)]
@@ -39,8 +38,14 @@ pub mod symbols;
 pub mod tier2_text;
 pub mod window;
 
-/// Maximum accepted HTTP response body size (16 MiB).
-pub const BODY_CEILING: usize = 16 * 1024 * 1024;
+pub(crate) use http::QueueTransport;
+pub use http::{
+    decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
+    launch_requests, launch_urls, preload_stands_in, PendingHttp,
+};
+
+/// Maximum accepted HTTP API response body size (1 MiB, aligned with Apple per `LLP 1172.000` E16 / `LLP 1240.001` D4).
+pub const BODY_CEILING: usize = 1_048_576;
 
 /// Maximum cached styled text measurement entries per session.
 const MEASURE_CACHE_CAP: usize = 4096;
@@ -166,121 +171,6 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
     }
 }
 
-/// Outbound HTTP request emitted by the engine loader for Android's transport, with the
-/// headers and body the source declares (a JSON body, an API's content type).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingHttp {
-    pub id: u64,
-    pub method: String,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-struct QueueTransport {
-    next_id: u64,
-    exchanges: BTreeMap<u64, Exchange>,
-    started: Vec<PendingHttp>,
-    aborted: Vec<u64>,
-}
-
-impl QueueTransport {
-    fn new() -> Self {
-        Self {
-            next_id: 1,
-            exchanges: BTreeMap::new(),
-            started: Vec::new(),
-            aborted: Vec::new(),
-        }
-    }
-}
-
-impl Transport for QueueTransport {
-    fn start(&mut self, exchange: Exchange, request: &Request) {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.exchanges.insert(id, exchange);
-        self.started.push(PendingHttp {
-            id,
-            method: request.method.clone(),
-            url: request.url.clone(),
-            headers: request.headers.clone(),
-            body: request.body.clone(),
-        });
-    }
-
-    fn abort(&mut self, exchange: &Exchange) {
-        let ticket = exchange.info().ticket;
-        if let Some((&id, _)) = self
-            .exchanges
-            .iter()
-            .find(|(_, ex)| ex.info().ticket == ticket)
-        {
-            self.exchanges.remove(&id);
-            self.aborted.push(id);
-        }
-    }
-}
-
-/// Frame requests for the Android transport in one buffer `ExactActivity` reads: a count,
-/// then per request its id, method, URL, headers and body, little-endian, strings and the
-/// body each prefixed with their byte length. A count or length past `u32` is refused by
-/// name, never truncated.
-pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String> {
-    fn framed(buf: &mut Vec<u8>, what: &str, len: usize) -> Result<(), String> {
-        let n = u32::try_from(len).map_err(|_| format!("http.frame-overflow: {what} is {len}"))?;
-        push_u32(buf, n);
-        Ok(())
-    }
-    let mut buf = Vec::new();
-    framed(&mut buf, "the request count", requests.len())?;
-    for r in requests {
-        push_u64(&mut buf, r.id);
-        for (what, text) in [("a method", &r.method), ("a URL", &r.url)] {
-            framed(&mut buf, what, text.len())?;
-            buf.extend_from_slice(text.as_bytes());
-        }
-        framed(&mut buf, "a header count", r.headers.len())?;
-        for (name, value) in &r.headers {
-            for text in [name, value] {
-                framed(&mut buf, "a header", text.len())?;
-                buf.extend_from_slice(text.as_bytes());
-            }
-        }
-        framed(&mut buf, "a body", r.body.len())?;
-        buf.extend_from_slice(&r.body);
-    }
-    Ok(buf)
-}
-
-/// Whether a bare preload stands in for a request: a GET whose only header is the
-/// `Accept: application/json` every Android request sends. `ExactActivity.dispatchHttp`
-/// reuses a preload under the same rule.
-pub fn preload_stands_in(method: &str, headers: &[(String, String)]) -> bool {
-    let accept = |(name, value): &(String, String)| {
-        name.eq_ignore_ascii_case("accept") && value == "application/json"
-    };
-    method.eq_ignore_ascii_case("GET") && headers.iter().all(accept)
-}
-
-/// Derive unconditional launch `GET` URLs directly from a compiled plan before boot. A
-/// request that declares other headers is left to the session, which sends it with them.
-pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
-    let Ok(plan) = Plan::decode(plan_bytes) else {
-        return Vec::new();
-    };
-    let set = LaunchSet::derive(&plan);
-    let mut out = Vec::new();
-    for row in &set.rows {
-        if let Some(req) = exact_loader::launch::resolve(&plan, row, url) {
-            if preload_stands_in(&req.method, &req.headers) && !out.contains(&req.url) {
-                out.push(req.url);
-            }
-        }
-    }
-    out
-}
-
 const MASK_GEOM: u8 = 1 << 0;
 const MASK_PAINT: u8 = 1 << 1;
 const MASK_TEXT_STYLE: u8 = 1 << 2;
@@ -347,13 +237,25 @@ impl Session {
         insets: SafeAreaInsets,
         measure: M,
     ) -> Result<Self, String> {
+        Self::boot_with_kept(plan, session_id, viewport, insets, measure, None)
+    }
+
+    /// Boot a compiled plan with an optional persisted `EXKP` kept-answers image (`LLP 1240.002` D4).
+    pub fn boot_with_kept<M: AndroidMeasure>(
+        plan: &[u8],
+        session_id: u64,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        kept: Option<&[u8]>,
+    ) -> Result<Self, String> {
         let engine = core_engine::boot(
             plan,
             session_id,
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
-        Self::finish_boot(engine, viewport, insets)
+        Self::finish_boot(engine, viewport, insets, kept)
     }
 
     /// Boot a compiled plan with an explicit Tier-2 Android shaper bridge (`LLP 1186` Q6).
@@ -376,7 +278,7 @@ impl Session {
             viewport,
         )?;
         tier2_text::install_with_bridge(&mut engine, bridge);
-        Self::finish_boot(engine, viewport, insets)
+        Self::finish_boot(engine, viewport, insets, None)
     }
 
     /// Boot a compiled plan installing the live JNI `Tier2Shaper` bridge on Android.
@@ -399,7 +301,7 @@ impl Session {
         if !tier2_text::install_jni(&mut engine, vm, env) {
             return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
         }
-        Self::finish_boot(engine, viewport, insets)
+        Self::finish_boot(engine, viewport, insets, None)
     }
 
     /// Invalidate Tier-2 Android shaping caches and bump `EnvRevision`.
@@ -412,6 +314,7 @@ impl Session {
         mut engine: core_engine::CoreEngine,
         viewport: Viewport,
         insets: SafeAreaInsets,
+        kept: Option<&[u8]>,
     ) -> Result<Self, String> {
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
@@ -419,9 +322,14 @@ impl Session {
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
-        engine
-            .open("/")
-            .map_err(|error| format!("open /: {error:?}"))?;
+        match kept.filter(|b| !b.is_empty()) {
+            Some(bytes) => engine
+                .open_kept("/", bytes)
+                .map_err(|error| format!("open_kept /: {error:?}"))?,
+            None => engine
+                .open("/")
+                .map_err(|error| format!("open /: {error:?}"))?,
+        };
         let mut out = Self {
             engine,
             loader: Loader::new(BODY_CEILING),
@@ -495,6 +403,17 @@ impl Session {
         std::mem::take(&mut self.transport.started)
     }
 
+    /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).
+    pub fn take_aborted_http(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.transport.aborted)
+    }
+
+    /// Take the updated `EXKP` kept-answers image when a committed turn changed a `keep` resource
+    /// (`LLP 1240.002` D4); returns `None` on unrelated turns.
+    pub fn take_kept(&mut self) -> Option<Vec<u8>> {
+        self.engine.take_kept()
+    }
+
     /// Deliver an HTTP response for a previously issued request.
     pub fn complete_http(
         &mut self,
@@ -522,17 +441,24 @@ impl Session {
 
     /// Deliver an HTTP transport failure for a previously issued request.
     pub fn fail_http(&mut self, id: u64, now_ms: u64) -> bool {
+        self.fail_http_with(id, FailureKind::Network, "network error".into(), now_ms)
+    }
+
+    /// Deliver a typed HTTP transport failure (`Network`, `Refused`, or `Timeout`) with detail
+    /// (`LLP 1240.001` D4).
+    pub fn fail_http_with(
+        &mut self,
+        id: u64,
+        kind: FailureKind,
+        message: String,
+        now_ms: u64,
+    ) -> bool {
         let Some(exchange) = self.transport.exchanges.remove(&id) else {
             return false;
         };
-        let verdict = self.loader.complete(
-            &exchange,
-            Reply::Failed {
-                kind: FailureKind::Network,
-                message: "network error".into(),
-            },
-            now_ms,
-        );
+        let verdict = self
+            .loader
+            .complete(&exchange, Reply::Failed { kind, message }, now_ms);
         self.pump_loader(now_ms);
         matches!(verdict, Verdict::Queued | Verdict::Accepted)
     }
@@ -827,9 +753,13 @@ impl Session {
                 now_inert.insert(entry.node);
             }
         }
+        let snapshot = &self.snapshot;
         let mut masks: HashMap<u32, u8> = HashMap::with_capacity(rev.nodes.len() + 16);
         let mut order: Vec<u32> = Vec::with_capacity(rev.nodes.len() + 16);
         let mut add_mask = |id: u32, bit: u8| {
+            if snapshot.item(id).is_none() {
+                return;
+            }
             let entry = masks.entry(id).or_insert_with(|| {
                 order.push(id);
                 0
@@ -839,14 +769,10 @@ impl Session {
 
         if !whole {
             for &id in self.prev_inert.symmetric_difference(&now_inert) {
-                if self.snapshot.item(id).is_some() {
-                    add_mask(id, MASK_GEOM);
-                }
+                add_mask(id, MASK_GEOM);
             }
             for &id in renewed {
-                if self.snapshot.item(id).is_some() {
-                    add_mask(id, MASK_ALL);
-                }
+                add_mask(id, MASK_ALL);
             }
             // Only re-encode scrollables whose descendants changed, after removals, or when quiet
             // intervals shifted; avoids walking unchanged subtrees on unrelated single-node edits.
@@ -855,12 +781,12 @@ impl Session {
                 for n in &rev.nodes {
                     let mut cur = n.node;
                     for _ in 0..64 {
-                        if let Some(item) = self.snapshot.item(cur) {
+                        if let Some(item) = snapshot.item(cur) {
                             if item.node.flags & flag::SCROLLS != 0 {
                                 touched_scrolls.insert(cur);
                             }
                         }
-                        let Some(p) = self.snapshot.parent(cur) else {
+                        let Some(p) = snapshot.parent(cur) else {
                             break;
                         };
                         if p == 0 {
@@ -872,7 +798,7 @@ impl Session {
             }
             let scrollable_ids: Vec<u32> = self.scrollables.iter().copied().collect();
             for id in scrollable_ids {
-                if self.snapshot.item(id).is_some() {
+                if snapshot.item(id).is_some() {
                     let q = self
                         .quiet_interval(id)
                         .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
@@ -884,80 +810,55 @@ impl Session {
                 }
             }
             for n in &rev.nodes {
-                if self.snapshot.item(n.node).is_some() {
-                    add_mask(n.node, MASK_GEOM | MASK_CHILDREN);
-                }
+                add_mask(n.node, MASK_GEOM | MASK_CHILDREN);
+            }
+            for row in &rev.roles {
+                add_mask(row.node, MASK_GEOM);
             }
             for row in &rev.paints {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_PAINT);
-                }
+                add_mask(row.node, MASK_PAINT);
             }
             for row in &rev.colours {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             for row in &rev.fonts {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             for row in &rev.headings {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             for row in &rev.typography {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             #[cfg(exact_native)]
             for row in &rev.effects {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             #[cfg(exact_canvas_images)]
             for row in &rev.images {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_META_STR);
-                }
+                add_mask(row.node, MASK_META_STR);
             }
             for row in &rev.clips {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_CLIP);
-                }
+                add_mask(row.node, MASK_CLIP);
             }
             for row in &rev.texts {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STR);
-                }
+                add_mask(row.node, MASK_TEXT_STR);
             }
             for row in &rev.labels {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_META_STR);
-                }
+                add_mask(row.node, MASK_META_STR);
             }
             #[cfg(exact_native)]
             for row in &rev.fields {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_META_STR);
-                }
+                add_mask(row.node, MASK_META_STR);
             }
             #[cfg(exact_canvas_images)]
             for row in &rev.imagery {
-                if self.snapshot.item(row.node).is_some() {
-                    add_mask(row.node, MASK_TEXT_STYLE);
-                }
+                add_mask(row.node, MASK_TEXT_STYLE);
             }
             for r in &rev.removals {
                 let id = r.key as u32;
-                if self.snapshot.item(id).is_none() {
-                    continue;
-                }
                 let bit = match r.table {
+                    t if t == Table::Authored as u32 => MASK_GEOM,
                     t if t == Table::Paint as u32 => MASK_PAINT,
                     t if t == Table::TextColour as u32
                         || t == Table::Font as u32
@@ -1142,10 +1043,20 @@ impl Session {
             if mask & MASK_GEOM != 0 {
                 let role = self.snapshot.role(id).unwrap_or(Role::None) as u8;
                 let parent = self.snapshot.parent(id).unwrap_or(0);
+                let ax = self
+                    .snapshot
+                    .row::<Authored>(id)
+                    .map_or(0, |(a, _)| a.state);
+                let wire_flags = n.flags
+                    | (u32::from(ax & state::SELECTED != 0) << 20)
+                    | (u32::from(ax & state::CHECKED != 0) << 21)
+                    | (u32::from(ax & state::PRESSED != 0) << 22)
+                    | (u32::from(ax & state::EXPANDED != 0) << 23)
+                    | (u32::from(ax & state::HIDDEN != 0) << 24);
                 push_u32(&mut buf, n.generation);
                 buf.push(n.kind as u8);
                 buf.push(role);
-                push_u32(&mut buf, n.flags);
+                push_u32(&mut buf, wire_flags);
                 push_u32(&mut buf, parent);
                 push_f32(&mut buf, n.x);
                 push_f32(&mut buf, n.y);

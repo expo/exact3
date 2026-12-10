@@ -313,7 +313,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             125,
         ),
         (
-            &["copied/contract.toml#copy[10]"],
+            &["copied/contract.toml#copy[9]"],
             "cargo test --help --locked --config profile.dev.package.exact-forma.opt-level=3",
             0,
         ),
@@ -333,17 +333,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             0,
         ),
         (
-            &["copied/web.toml#copy[0]", "copied/web.toml#copy[11]", "copied/web.toml#copy[12]", "copied/web.toml#copy[14]", "copied/web.toml#copy[15]", "copied/web.toml#copy[17]", "copied/web.toml#copy[21]", "copied/web.toml#copy[24]", "copied/web.toml#copy[25]", "copied/web.toml#copy[26]"],
-            r#"CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/web-js-modules/target-motion" cargo build --help --manifest-path "$fixture/Cargo.toml" --config 'target.wasm32-unknown-unknown.rustflags=["--remap-path-prefix=.=exact3"]'"#,
-            0,
-        ),
-        (
-            &["copied/web.toml#copy[0]", "copied/web.toml#copy[11]", "copied/web.toml#copy[21]"],
-            r#"CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/web-js-modules/target" cargo build --help --manifest-path "$fixture/Cargo.toml" --config 'target.wasm32-unknown-unknown.rustflags=["--remap-path-prefix=.=exact3"]'"#,
-            0,
-        ),
-        (
-            &["tools", "copied/web.toml#copy[11]"],
+            &["tools"],
             "cargo build --help --target-dir target/exact-filesystem-tool",
             0,
         ),

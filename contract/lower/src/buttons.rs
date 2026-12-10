@@ -1,7 +1,7 @@
 //! Buttons native by default, with one static admission rule (LLP 1104 D1, D2).
 //! Reuse the explicit native check; a default refusal becomes a bare box.
 
-use crate::{err, tags::AttrTarget, ButtonSite, LowerError, Lowerer};
+use crate::{err, ButtonSite, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel_style::StyleId;
 
@@ -80,7 +80,7 @@ impl Lowerer<'_> {
         }
         let face = crate::grouped::unsheet(children);
         let children = face.as_deref().unwrap_or(children);
-        let timed = crate::motion::attrs(&attrs, &crate::theme::motion_tokens());
+        let timed = crate::motion::attrs(&attrs, crate::theme::motion_tokens(&self.cx));
         let timed = timed.as_deref().unwrap_or(&attrs);
         let composed = self.compose_animation(timed)?;
         let checked = composed.as_deref().unwrap_or(timed);
@@ -89,13 +89,9 @@ impl Lowerer<'_> {
                 .into_iter()
                 .find(|id| crate::fields::disables(*id))
                 .map(|id| {
-                    let longhand = crate::vocab::attrs()
-                        .into_iter()
-                        .find_map(|(name, target)| {
-                            matches!(target, AttrTarget::Styles(ids) if ids == [id])
-                                .then_some(name.to_string())
-                        })
-                        .expect("a disabling row has a CSS longhand");
+                    let longhand = crate::vocab::style_longhand(id)
+                        .expect("a disabling row has a CSS longhand")
+                        .to_string();
                     // The reason names the longhand; the edit, what the author wrote.
                     (longhand, a.name.clone())
                 })

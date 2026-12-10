@@ -56,7 +56,7 @@ struct Lease<'a, L> {
 impl<L: CredentialLease> CredentialLease for Lease<'_, L> {
     fn read_credential(&self, name: &str) -> Result<Option<String>, SecretError> {
         let spent = |n: usize| n.checked_sub(1);
-        if name == SESSION && self.corrupt.fetch_update(SeqCst, SeqCst, spent).is_ok() {
+        if name == SESSION && self.corrupt.try_update(SeqCst, SeqCst, spent).is_ok() {
             return Ok(Some("not a record".into()));
         }
         self.inner.read_credential(name)
@@ -94,7 +94,7 @@ impl LeasedBackend for Store {
     fn lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
         if self
             .busy
-            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
             .is_ok()
         {
             return Err(SecretError::Busy);

@@ -753,7 +753,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.writing,
             QuestionKind::Intrinsic(input) => input.writing,
         };
-        if writing.mode != WritingMode::HorizontalTb {
+        if writing.mode.is_unsupported() {
             return Err(LayoutRefusal::UnsupportedWritingMode);
         }
         self.tree.check_subtree(q.node)?;

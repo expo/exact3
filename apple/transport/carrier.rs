@@ -27,6 +27,7 @@ pub unsafe extern "C" fn exact_carrier_poll(
     abort: extern "C" fn(*mut c_void, u64),
 ) {
     let s = &mut *raw.cast::<Session>();
+    s.advance_live_clock();
     let e = s
         .engine()
         .expect("transport session did not boot; recreate it with a valid plan");
@@ -151,6 +152,7 @@ pub unsafe extern "C" fn exact_carrier_deliver(
     len: *mut usize,
 ) -> *const u8 {
     let s = &mut *raw.cast::<Session>();
+    s.advance_live_clock();
     let reply = *Box::from_raw(reply.cast::<Reply>());
     let value = match s.engine() {
         Ok(e) => format!(
@@ -163,9 +165,79 @@ pub unsafe extern "C" fn exact_carrier_deliver(
     *len = bytes.len();
     bytes.as_ptr()
 }
+/// Open `session` at `url` seeded with an optional persisted `EXKP` kept-answers image
+/// (`LLP 1240.002` D4). Falls back cleanly on corrupt/mismatched kept bytes.
+///
 /// # Safety
-/// `plan` and `url` are readable for their lengths; `emit` borrows each resolved GET URL
-/// and NUL-delimited header pairs (`name\0value\0...`) for the duration of the call.
+/// `raw` is an exclusive `Session`; `url` and `kept` are readable for their lengths when non-null.
+#[cfg(not(feature = "captured-carrier"))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_carrier_open_kept(
+    raw: *mut c_void,
+    url: *const u8,
+    url_len: usize,
+    kept: *const u8,
+    kept_len: usize,
+) -> bool {
+    let s = &mut *raw.cast::<Session>();
+    let Ok(original) = std::str::from_utf8(if url.is_null() || url_len == 0 {
+        b"/"
+    } else {
+        slice::from_raw_parts(url, url_len)
+    }) else {
+        return false;
+    };
+    let kept_slice = if kept.is_null() || kept_len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(kept, kept_len)
+    };
+    let settle = s.settler();
+    let stripped = original
+        .strip_prefix("exact3://")
+        .or_else(|| original.strip_prefix("exact://"))
+        .unwrap_or(original);
+    let result = s.engine().and_then(|e| {
+        e.open_kept(stripped, kept_slice)
+            .map_err(|err| format!("unknown location {original}: {err:?}; open exact3:///"))?;
+        settle(e);
+        Ok(())
+    });
+    s.record(result)
+}
+/// Drain the updated `EXKP` kept-answers image from `session` if a committed turn changed a
+/// `keep` resource (`LLP 1240.002` D4). Caller frees non-null result via `exact_carrier_free_bytes`.
+///
+/// # Safety
+/// `raw` is an exclusive `Session`; `len` is writable.
+#[cfg(not(feature = "captured-carrier"))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_carrier_take_kept(raw: *mut c_void, len: *mut usize) -> *const u8 {
+    let s = &mut *raw.cast::<Session>();
+    let Some(bytes) = s.engine().ok().and_then(|e| e.take_kept()) else {
+        *len = 0;
+        return ptr::null();
+    };
+    let mut boxed = bytes.into_boxed_slice();
+    *len = boxed.len();
+    let ptr = boxed.as_mut_ptr();
+    std::mem::forget(boxed);
+    ptr
+}
+/// Free an owned byte buffer returned by `exact_carrier_take_kept`.
+///
+/// # Safety
+/// `ptr` and `len` came from a prior `exact_carrier_take_kept` call and are freed once.
+#[no_mangle]
+pub unsafe extern "C" fn exact_carrier_free_bytes(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() && len > 0 {
+        let _ = Box::from_raw(ptr::slice_from_raw_parts_mut(ptr, len));
+    }
+}
+/// # Safety
+/// `plan` and `url` are readable for their lengths; `emit` borrows each resolved method, URL,
+/// NUL-delimited header pairs (`name\0value\0...`), and body bytes for the duration of the call
+/// (`LLP 1240.002` D2).
 #[no_mangle]
 pub unsafe extern "C" fn exact_carrier_launch_requests(
     plan: *const u8,
@@ -173,7 +245,17 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
     url: *const u8,
     url_len: usize,
     context: *mut c_void,
-    emit: extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize),
+    emit: extern "C" fn(
+        *mut c_void,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+    ),
 ) {
     if plan.is_null() || plan_len == 0 || url.is_null() {
         return;
@@ -183,7 +265,7 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
         return;
     };
     for req in exact_loader::launch::requests(bytes, location) {
-        if req.method != "GET" || !req.body.is_empty() {
+        if req.method != "GET" && req.method != "POST" {
             continue;
         }
         let mut headers = Vec::new();
@@ -195,10 +277,14 @@ pub unsafe extern "C" fn exact_carrier_launch_requests(
         }
         emit(
             context,
+            req.method.as_ptr(),
+            req.method.len(),
             req.url.as_ptr(),
             req.url.len(),
             headers.as_ptr(),
             headers.len(),
+            req.body.as_ptr(),
+            req.body.len(),
         );
     }
 }

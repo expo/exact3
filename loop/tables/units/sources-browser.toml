@@ -7,7 +7,7 @@ exclusive = ["build-directory", "browser"]
 gate = false
 platform = "linux"
 
-paths = ["web", "apps/web-fixture/sources", "apps/web-fixture/requests", "apps/web-fixture/src3-items", "apps/web-fixture/src3-constructors", "engine", "runner", "plan"]
+paths = ["web", "apps/web-fixture/sources", "apps/web-fixture/requests", "apps/web-fixture/src3-items", "apps/web-fixture/src3-constructors", "engine", "plan"]
 
 requires = ["command -v bun"]
 

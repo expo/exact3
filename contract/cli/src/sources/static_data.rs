@@ -11,7 +11,6 @@ use crate::workspace_policy::{read_static_data_bytes, StaticDataReadError};
 use crate::CompileError;
 use contract_syntax::ast::vnext::{LoadedDataFile, StaticDataFormat};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// Refuse `data ... from "..."` declarations when compiling raw source text without a file path.
 pub(crate) fn check_text_data_decls(file: &contract_syntax::File) -> Result<(), CompileError> {
@@ -34,7 +33,7 @@ pub(crate) fn check_text_data_decls(file: &contract_syntax::File) -> Result<(), 
 /// Maximum admitted byte size of a single build-time static data file (`16 MiB`, `LLP 1234` D2).
 pub(crate) const MAX_STATIC_DATA_BYTES: usize = 16 * 1024 * 1024;
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     /// Resolve, read, and attach all `data <name>: <Type> from "<path>"` files
     /// across every loaded unit, appending each distinct data file to `self.sources`
     /// after unit loading so `units[i]` indices stay aligned with `.contract` source IDs.
@@ -190,8 +189,13 @@ impl Loader<'_> {
         };
         debug_assert_eq!(format, canonical_format);
 
-        let bytes =
-            read_static_data_bytes(root, &key, MAX_STATIC_DATA_BYTES).map_err(|err| match err {
+        let bytes = read_static_data_bytes(
+            self.cx.policy.as_mut(),
+            root,
+            &key,
+            MAX_STATIC_DATA_BYTES,
+        )
+        .map_err(|err| match err {
                 StaticDataReadError::OutsidePolicyRoot => name_error(
                     "data-path-outside-root",
                     format!("`data {name} from \"{spec}\"` leaves the active workspace policy root"),
@@ -217,7 +221,7 @@ impl Loader<'_> {
                 ),
             })?;
 
-        let text = String::from_utf8(bytes).map_err(|e| {
+        let arc = self.cx.intern_cached_data_bytes(&key, bytes).map_err(|e| {
             name_error(
                 "data-invalid-utf8",
                 format!("`data {name} from \"{spec}\"` is not valid UTF-8: {e}"),
@@ -229,7 +233,6 @@ impl Loader<'_> {
             .filter(|p| crate::map::public_path(p))
             .unwrap_or_else(|| spec.to_owned());
 
-        let arc: Arc<str> = Arc::from(text);
         let digest = super::load::digest(&arc);
         if !self.sources.paths.iter().any(|p| p == &key) {
             self.sources.paths.push(key.clone());

@@ -2,12 +2,12 @@
 //! kernel as CSS, in a literal, a `style` and a conditional, and what the
 //! hosts do not draw is refused at compile time, by name.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::corner::{Corner, CornerShape};
 use exact_kernel::gradient::BackgroundImage;
 use exact_kernel::style::TextShadow;
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 #[derive(Default)]
 struct NoData;
@@ -198,12 +198,12 @@ fn a_vendor_prefixed_name_is_an_attribute_before_its_equals_and_a_negation_elsew
 /// capability, which links numeric text on Apple; one that does not, does not.
 #[test]
 fn a_rolling_number_uses_the_numerals_capability() {
-    use exact_runner::Capability;
+    use crate::exact_runner::Capability;
     let rolls = contract::compile(
         "component A\n  view\n    text \"1,234\" -exact-content-transition=\"numeric\"\n",
     )
     .unwrap();
-    assert!(exact_runner::uses(&rolls).has(Capability::Numerals));
+    assert!(crate::exact_runner::uses(&rolls).has(Capability::Numerals));
     let still = contract::compile("component A\n  view\n    text \"1,234\"\n").unwrap();
-    assert!(!exact_runner::uses(&still).has(Capability::Numerals));
+    assert!(!crate::exact_runner::uses(&still).has(Capability::Numerals));
 }

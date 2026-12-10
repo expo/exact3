@@ -298,8 +298,21 @@ pub(crate) fn admission(
     svgs: &[(PathBuf, &str, Option<PathBuf>)],
     app: Option<PathBuf>,
 ) -> Result<Vec<(Option<PathBuf>, u32, u32, String, String)>, String> {
-    if let Some(app) = app {
-        return Ok(match contract::compile_path_all(&app, false) {
+    admission_with_overlay(src, svgs, app.map(|a| (a, PathBuf::new())))
+}
+
+#[allow(clippy::type_complexity)]
+pub(crate) fn admission_with_overlay(
+    src: &str,
+    svgs: &[(PathBuf, &str, Option<PathBuf>)],
+    app: Option<(PathBuf, PathBuf)>,
+) -> Result<Vec<(Option<PathBuf>, u32, u32, String, String)>, String> {
+    if let Some((app, design_path)) = app {
+        let mut session = contract::CompileSession::new();
+        if !design_path.as_os_str().is_empty() {
+            session.set_design_overlay(Some((design_path, src.into())));
+        }
+        return Ok(match session.compile_path_all(&app, false) {
             Ok(_) => Vec::new(),
             Err(all) => all
                 .into_iter()

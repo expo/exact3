@@ -25,6 +25,8 @@ pub(crate) struct Rows<'a, L> {
     pub(crate) accounts: bool,
     /// Plan declares `routes`, admitting routed commands like `openWindow` (`LLP 1212.000` D3).
     pub(crate) routed: bool,
+    /// Opt-in hostless/SSR/difftest admission (`CONTROLS` bit).
+    pub(crate) hostless: bool,
 }
 
 impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
@@ -43,6 +45,22 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                             "resource.exactViewport" | "completion.exactViewport"
                         ))
                     || (self.routed && key == "command.openWindow")
+                    || (self.hostless
+                        && (key.starts_with("style.")
+                            || key.starts_with("value.style.")
+                            || key.starts_with("style-binding.")
+                            || key.starts_with("handlers.event.")
+                            || key.starts_with("node.")
+                            || key.starts_with("nodes.")
+                            || key.starts_with("prop.")
+                            || key.starts_with("value.prop.")
+                            || key.starts_with("regions.")
+                            || key.starts_with("timers.")
+                            || key.starts_with("completion.timers.")
+                            || key.starts_with("list.")
+                            || key.starts_with("resources.")
+                            || key.starts_with("table.")
+                            || key.starts_with("theme.")))
                     || (self.terminal_surface
                         && matches!(
                             key.as_str(),

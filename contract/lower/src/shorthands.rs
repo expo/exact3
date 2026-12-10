@@ -283,7 +283,7 @@ fn border(name: &str, text: &str, span: Span) -> Result<[String; 3], LowerError>
                 // token is a length, which the refusal below names.
                 use exact_kernel_style::style::{scale, theme};
                 let length = scale::is_base(word)
-                    || crate::theme::measure_named(word) == Some(exact_forma::Kind::Length);
+                    || theme::measure(word, |k, _| k == theme::Kind::Length).is_some();
                 if crate::theme::scan::dotted_name(word)
                     && theme::bound()
                     && !theme::names(word)
@@ -574,6 +574,7 @@ impl Lowerer<'_> {
                 };
                 let (code, ty) = self.typed_code(&clear.value, scope, locals)?;
                 values::check_style_value(
+                    &self.cx,
                     &clear,
                     FONT_LONGHANDS,
                     &ty,
@@ -595,7 +596,15 @@ impl Lowerer<'_> {
             let value = component(&a.value, &a.name, index)?;
             let component = Attr { value, ..a.clone() };
             let (code, ty) = self.typed_code(&component.value, scope, locals)?;
-            values::check_style_value(&component, &[row], &ty, font, scope, &self.types.shapes)?;
+            values::check_style_value(
+                &self.cx,
+                &component,
+                &[row],
+                &ty,
+                font,
+                scope,
+                &self.types.shapes,
+            )?;
             bindings.push(crate::style_row(row, code, a.written));
         }
         if a.name == "font" {

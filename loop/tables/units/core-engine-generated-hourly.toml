@@ -46,7 +46,6 @@ paths = [
     "num",
     "plan",
     "route",
-    "runner",
     "scene",
     "semantics/difftest",
     "svg-filter",

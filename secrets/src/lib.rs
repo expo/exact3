@@ -1,26 +1,20 @@
-//! Platform credential backends implementing `exact_data::secrets::Backend` (LLP 1198 D2;
+//! Platform credential backends (`TypedBackend` and `LeasedBackend`, LLP 1198 D2;
 //! LLP 1172.009 E5, E11).
 //!
-//! - Single trait: implements `exact_data::secrets::Backend` (no duplicate secret trait, P11),
-//!   with typed `SecretError` distinguishing `UnavailableBeforeFirstUnlock` from `NotFound`
+//! - Typed errors (`SecretError`) distinguish `UnavailableBeforeFirstUnlock` from `NotFound`
 //!   (`Ok(None)`) and generic `Io`.
 //! - Apple: the Keychain store is its own link unit, `exact-apple-auth` (`apple/auth`), linked
 //!   only by an app that signs in (P9).
 //! - Windows: Windows Credential Manager (`CredReadW`/`CredWriteW`/`CredDeleteW`).
 //! - Android: Keystore-wrapped backend hook + backup exclusion rule verifier.
 //! - Linux: Secret Service hook + explicitly logged `0600` file fallback.
-//! - Session-scoped `SessionSecretBroker` replacing `data/src/secrets.rs:432–585` `BROKER`.
 
-#[cfg(feature = "broker")]
-pub mod broker;
 #[cfg(feature = "desktop")]
 pub mod desktop;
 mod file;
 #[cfg(windows)]
 pub mod windows;
 
-#[cfg(feature = "broker")]
-pub use broker::{SessionSecretBroker, MAX_LEASES_PER_SESSION};
 #[cfg(feature = "desktop")]
 pub use desktop::{
     DesktopPlatform, DesktopSecretStore, OsCredentialBackend, OsStoreProbe, SecretScope,
@@ -28,8 +22,6 @@ pub use desktop::{
 };
 pub use file::{LoggedFileBackend, OAuthFileStore};
 
-#[cfg(feature = "broker")]
-use exact_data::secrets::Backend;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
@@ -152,26 +144,6 @@ pub trait CredentialLease {
     ) -> Result<bool, SecretError>;
     fn confirm_durability(&self) -> Result<(), SecretError>;
 }
-
-macro_rules! impl_exact_backend {
-    ($ty:ty) => {
-        #[cfg(feature = "broker")]
-        impl $crate::Backend for $ty {
-            fn read(&self, name: &str) -> Result<Option<String>, String> {
-                <Self as $crate::TypedBackend>::read_typed(self, name).map_err(|e| e.to_string())
-            }
-            fn write(&self, name: &str, value: Option<&str>) -> Result<(), String> {
-                <Self as $crate::TypedBackend>::write_typed(self, name, value)
-                    .map_err(|e| e.to_string())
-            }
-        }
-    };
-}
-#[cfg(windows)]
-pub(crate) use impl_exact_backend;
-
-impl_exact_backend!(MemoryBackend);
-impl_exact_backend!(LoggedFileBackend);
 
 /// Validate secret names using the single `exact_grants::valid_name` rule (`[a-z0-9._-]{1,64}`).
 pub fn check_name(name: &str) -> Result<(), SecretError> {

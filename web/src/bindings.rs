@@ -12,7 +12,7 @@ pub(crate) mod stops;
 pub(crate) mod styles;
 
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
-    use crate::projection::styles::{Disposition, Printer, disposition};
+    use crate::projection::styles::{disposition, Disposition, Printer};
     binding.kind == exact_plan::BindingKind::Style
         && exact_kernel::StyleId::from_bit(binding.id.into())
             .is_some_and(|id| disposition(id) == Disposition::Print(Printer::Length))
@@ -217,7 +217,7 @@ pub(crate) const RUNTIME: &str = include_str!("bindings.js");
 // Evaluate a binding proved independent of page inputs. Some plans keep derives
 // in settled slots, so their pure bodies are pulled from the same VM on demand.
 pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {
-    use exact_core_eval::{Scope, Step, Trap, lower, run};
+    use exact_core_eval::{lower, run, Scope, Step, Trap};
     use exact_plan::SlotsId;
 
     struct Derives<'a> {
@@ -359,7 +359,7 @@ pub(crate) fn value(
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
-    if !is_dynamic(plan, code) {
+    if !is_dynamic(plan, code) || scope.component_def.is_some() {
         return Ok(value);
     }
     let value = if census.development {
@@ -566,7 +566,8 @@ pub(crate) fn codes(
     parent: Option<NodesId>,
     arm: Option<ArmsId>,
 ) -> (Vec<Code>, bool) {
-    codes_where(plan, parent, arm, &|_| true)
+    let mut visited_defs = BTreeSet::new();
+    codes_where(plan, parent, arm, &|_| true, &mut visited_defs)
 }
 
 fn codes_where(
@@ -574,6 +575,7 @@ fn codes_where(
     parent: Option<NodesId>,
     arm: Option<ArmsId>,
     selected: &impl Fn(ArmsId) -> bool,
+    visited_defs: &mut BTreeSet<u32>,
 ) -> (Vec<Code>, bool) {
     let mut all = vec![];
     let mut navigation = false;
@@ -587,7 +589,7 @@ fn codes_where(
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == exact_kernel::PropId::NavigationKey as u16
         });
-        let (child, nav) = codes_where(plan, Some(NodesId(id as u32)), arm, selected);
+        let (child, nav) = codes_where(plan, Some(NodesId(id as u32)), arm, selected, visited_defs);
         all.extend(child);
         navigation |= nav;
     }
@@ -597,7 +599,30 @@ fn codes_where(
     {
         all.extend([r.subject, r.key]);
         for arm in r.arms.iter().filter(|arm| selected(*arm)) {
-            let (child, nav) = codes_where(plan, None, Some(arm), selected);
+            let (child, nav) = codes_where(plan, None, Some(arm), selected, visited_defs);
+            all.extend(child);
+            navigation |= nav;
+        }
+    }
+    for (use_idx, u) in plan.uses_at(parent, arm) {
+        for arg_id in u.args.iter() {
+            all.push(plan.arg(arg_id).expr);
+        }
+        if let Some(uf) = plan.use_frame(exact_plan::ComponentUsesId(use_idx as u32)) {
+            for act_id in uf.action_args.iter() {
+                for curried in plan.component_use_action(act_id).curried.iter() {
+                    all.push(plan.arg(curried).expr);
+                }
+            }
+            if let Some(slot_arm) = uf.slot_arm {
+                let (child, nav) = codes_where(plan, None, Some(slot_arm), selected, visited_defs);
+                all.extend(child);
+                navigation |= nav;
+            }
+        }
+        if visited_defs.insert(u.def.0) {
+            let def = plan.component_def(u.def);
+            let (child, nav) = codes_where(plan, None, Some(def.arm), selected, visited_defs);
             all.extend(child);
             navigation |= nav;
         }
@@ -1463,32 +1488,5 @@ fn viewport_members(source: &str) -> Result<String, String> {
 mod membership_tests;
 
 #[cfg(test)]
-mod length_tests {
-    use super::*;
-
-    #[test]
-    fn a_windowed_row_reaches_live_length_selection() {
-        for virtualized in [false, true] {
-            let compiled = contract::compile(&format!(
-                r#"component Dimensions
-  state wide = false
-  action toggle
-    wide = not wide
-  view
-    column
-      button press=toggle
-        text "Toggle"
-      list virtualized={virtualized} height=64
-        for row in [0] key=row
-          box width=(wide ? "60px" : "30px") height=32
-"#
-            ))
-            .expect("the length is the row's only live style");
-            let plan = Plan::new(&compiled);
-            assert!(
-                reachable_length(&plan),
-                "virtualized={virtualized}: a mounted row's bound length must select live style"
-            );
-        }
-    }
-}
+#[path = "binding_length_tests.rs"]
+mod length_tests;

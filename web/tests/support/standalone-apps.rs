@@ -1,6 +1,5 @@
-use super::{drive_browser, observe_text, read_case, Case};
+use super::{drive_browser, observe_text, read_case, Case, Event};
 use exact_plan::{Opcode, SlotsId, Stdlib};
-use exact_runner::Event;
 use serde_json::json;
 
 const SEED: u64 = 0x6a09e667f3bcc909;
@@ -1258,7 +1257,7 @@ fn standalone_action_range_validation_follows_written_slots() {
     }
     let source = format!(
         "component App\n  state n = 1\n  derive limit = range(n).length\n  action run\n    n = n == 1 ? {} : 1\n  view\n    main\n      button \"Run\" press=run testId=\"run\"\n      text n.toString() testId=\"out\"\n",
-        u64::from(exact_runner::vm::MAX_LIST_STEPS) + 1
+        u64::from(exact_plan::bytecode::MAX_LIST_STEPS) + 1
     );
     records.push(read_case(
         root.path(),

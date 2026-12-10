@@ -289,6 +289,9 @@ pub(crate) fn project_plan<'p>(
     census.observe_routes(&mut plan);
     plan.facts.development = census.development;
     plan.facts.drawings = census.drawings.clone();
+    plan.facts.worlds = census.worlds.clone();
+    plan.facts.modules = census.modules.clone();
+    plan.facts.motion = census.motion.clone();
     plan.facts
         .authored_tab_keys
         .clone_from(&census.authored_tab_keys);
@@ -453,13 +456,14 @@ pub(crate) fn project_plan<'p>(
         if !context.census.emitted_live || context.census.refusals.is_empty() {
             context.census.emitted_live = true;
             if auth.is_none() {
-                let result = crate::resource::script(plan, &mut page, context.census);
+                let result =
+                    crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
                 context.census.take("plan:script", result, ());
             }
         }
         page.root_height |= context.census.root_height;
         page.paired_paint |= context.census.paired_paint;
-        if context.census.refusals.is_empty() {
+        if context.census.refusals.is_empty() && !page.activation.is_empty() {
             page.activation =
                 crate::viewport_list::finish(plan, std::mem::take(&mut page.activation))
                     .map_err(unsupported)?;
@@ -740,7 +744,8 @@ fn emit_checked(
         return Ok(());
     }
     let drawing = plan.facts.drawings.admits(plan, &plan.node(site));
-    let kind = if drawing {
+    let world = plan.facts.worlds.admits(plan, &plan.node(site));
+    let kind = if drawing || world {
         NodeType::View
     } else {
         node.node_type
@@ -1199,6 +1204,14 @@ fn emit_checked(
     page.html.push('>');
     if let Some(href) = region_link.filter(|_| collect_links) {
         record_region_link(&mut page.region_links, &href);
+    }
+    if world {
+        page.html.push_str(&crate::world::cold_canvas_html(
+            plan,
+            &plan.node(site),
+            site.0 as usize,
+            *live,
+        ));
     }
     if tag == "select" {
         page.html.push_str(&format!(

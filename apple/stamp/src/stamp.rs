@@ -1,0 +1,466 @@
+//! Portable checkout-free unsigned iOS development-host stamper (`LLP 1242` D3, D6).
+
+use crate::classify::{classify_and_compile, ClassifyRequest, PlanClassification};
+use crate::fs_confined::{
+    clean_relative, copy_dir_confined, dir_bytes, join_confined, read_no_follow, write_file_mode,
+};
+use crate::host_manifest::{HostPackManifest, HostPartPin};
+use crate::plist::{
+    derive_plan_grants, options_from_manifest, render_entitlements_plist, render_info_plist,
+    render_privacy_manifest, sanitize_bundle_stem,
+};
+use crate::{Flavor, SdkTarget, StampError, StepEvent};
+use exact_session_host::{BuildPublication, BuildRecord, BuildStatus, BuildStep};
+use exact_toolchain_api::{HostEnvironment, Target};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+pub struct StampRequest<'a> {
+    pub app_dir: &'a Path,
+    pub host_pack_dir: &'a Path,
+    pub out_dir: &'a Path,
+    pub sdk: SdkTarget,
+    pub host_target: Target,
+    pub host_env: HostEnvironment,
+    pub expected_commit: Option<&'a str>,
+    pub allow_unpinned_host_pack: bool,
+    pub bundle_id_override: Option<&'a str>,
+    pub version_override: Option<&'a str>,
+    pub build_number_override: Option<&'a str>,
+    pub part_pin: Option<&'a HostPartPin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CohortStamp {
+    pub flavor: String,
+    pub distributable: bool,
+    pub bundle_id: String,
+    pub version: String,
+    pub build_number: String,
+    pub sdk: SdkTarget,
+    pub host_id: String,
+    pub engine: String,
+    pub style_column: String,
+    pub commit: String,
+    pub executable_sha256: String,
+    pub plan_digest: String,
+    pub unpinned_host_pack: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StampedProduct {
+    pub bundle: PathBuf,
+    pub executable: PathBuf,
+    pub identifier: String,
+    pub version: String,
+    pub build_number: String,
+    pub flavor: String,
+    pub distributable: bool,
+    pub signed: bool,
+    pub unpinned_host_pack: bool,
+    pub executable_bytes: u64,
+    pub bundle_bytes: u64,
+    pub ledger: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StampResult {
+    pub bundle_path: PathBuf,
+    pub executable_path: PathBuf,
+    pub entitlements_path: PathBuf,
+    pub cohort_path: PathBuf,
+    pub product_path: PathBuf,
+    pub build_record_path: PathBuf,
+    pub product: StampedProduct,
+    pub cohort: CohortStamp,
+    pub classification: PlanClassification,
+    pub build_record: BuildRecord,
+}
+
+fn record_step(
+    steps: &mut Vec<BuildStep>,
+    on_step: &mut impl FnMut(StepEvent),
+    name: &str,
+    status: BuildStatus,
+    reason: impl Into<String>,
+    started: Instant,
+) {
+    let ms = started.elapsed().as_millis() as u64;
+    let status_tag = if status == BuildStatus::Reused {
+        "reused"
+    } else {
+        "rebuilt"
+    };
+    on_step(StepEvent::done(name, status_tag, ms));
+    steps.push(BuildStep {
+        name: name.into(),
+        status,
+        reason: Some(reason.into()),
+        inputs: Vec::new(),
+        #[cfg(not(target_os = "ios"))]
+        elapsed_ms: Some(ms),
+    });
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<Vec<u8>, StampError> {
+    let bytes = serde_json::to_vec_pretty(value)
+        .map_err(|e| StampError::new("stamp.json", e.to_string()))?;
+    write_file_mode(path, &bytes, false)?;
+    Ok(bytes)
+}
+
+pub fn stamp(
+    req: &StampRequest<'_>,
+    on_step: impl FnMut(StepEvent),
+) -> Result<StampResult, StampError> {
+    stamp_with_signer(req, on_step, None)
+}
+
+pub type SignBundle<'a> = dyn Fn(&Path, &Path) -> Result<(), StampError> + 'a;
+
+pub fn stamp_with_signer(
+    req: &StampRequest<'_>,
+    mut on_step: impl FnMut(StepEvent),
+    signer: Option<&SignBundle<'_>>,
+) -> Result<StampResult, StampError> {
+    let mut steps = Vec::with_capacity(4);
+
+    on_step(StepEvent::start("verify-host"));
+    let t0 = Instant::now();
+    let verified = HostPackManifest::load_and_verify(
+        req.host_pack_dir,
+        req.expected_commit,
+        req.allow_unpinned_host_pack,
+        req.sdk,
+    )?;
+    record_step(
+        &mut steps,
+        &mut on_step,
+        "verify-host",
+        BuildStatus::Reused,
+        format!(
+            "verified prebuilt host `{}` ({})",
+            verified.template.id, verified.manifest.target
+        ),
+        t0,
+    );
+
+    on_step(StepEvent::start("compile"));
+    let t1 = Instant::now();
+    let compiled = classify_and_compile(&ClassifyRequest {
+        app_dir: req.app_dir,
+        flavor: Flavor::Development,
+        sdk: req.sdk,
+        host_target: req.host_target,
+        host_env: req.host_env,
+        host_manifest: &verified.manifest,
+        part_pin: req.part_pin,
+    })?;
+    if !compiled.classification.stampable {
+        let summary = compiled
+            .classification
+            .native_reasons
+            .iter()
+            .map(|r| format!("{}: {}", r.kind, r.detail))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(StampError::new(
+            "stamp.not-stampable",
+            format!("app requires a per-app native build: {summary}"),
+        ));
+    }
+    record_step(
+        &mut steps,
+        &mut on_step,
+        "compile",
+        BuildStatus::Rebuilt,
+        "compiled app.contract and admitted plan",
+        t1,
+    );
+
+    on_step(StepEvent::start("vectors"));
+    let t2 = Instant::now();
+    let has_svg = compiled
+        .plan
+        .nodes
+        .iter()
+        .any(|n| n.node_type == exact_schema::NodeType::Svg as u8);
+    let vector_data = if has_svg {
+        exact_vector::bake(&compiled.plan).map_err(|e| {
+            StampError::new("stamp.svg-bake-failed", format!("SVG bake failed: {e}"))
+        })?
+    } else if verified.template.engine == "interim" {
+        // An empty baked vector catalogue has a 4-byte LE count = 0 header (`apple/vectors/Host.swift`).
+        0u32.to_le_bytes().to_vec()
+    } else {
+        Vec::new()
+    };
+    record_step(
+        &mut steps,
+        &mut on_step,
+        "vectors",
+        if has_svg {
+            BuildStatus::Rebuilt
+        } else {
+            BuildStatus::Reused
+        },
+        if has_svg {
+            "baked SVG vectors.bin"
+        } else {
+            "no SVG nodes in plan"
+        },
+        t2,
+    );
+
+    on_step(StepEvent::start("bundle-assembly"));
+    let t3 = Instant::now();
+    let output = crate::publication::Staged::new(req.out_dir)?;
+    let stem = sanitize_bundle_stem(&compiled.manifest.name);
+    let bundle_name = format!("{stem}.app");
+    let bundle_path = output.path().join(&bundle_name);
+    copy_dir_confined(&verified.bundle_dir, &bundle_path, true)?;
+    let icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
+    let (plist_opts, ent_opts) = options_from_manifest(
+        &compiled.manifest,
+        req.bundle_id_override,
+        req.version_override,
+        req.build_number_override,
+        &verified.template.executable_name,
+        Some(verified.manifest.sdk.clone()),
+        icon_files,
+    )?;
+    let grants: Vec<String> = derive_plan_grants(&compiled.plan).into_iter().collect();
+    let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
+    let privacy = render_privacy_manifest(&grant_refs, &verified.template.required_privacy_apis);
+
+    write_file_mode(
+        &bundle_path.join("Info.plist"),
+        render_info_plist(&plist_opts).as_bytes(),
+        false,
+    )?;
+    write_file_mode(
+        &bundle_path.join("PrivacyInfo.xcprivacy"),
+        privacy.as_bytes(),
+        false,
+    )?;
+    write_file_mode(&bundle_path.join("hello.plan"), &compiled.plan_bytes, false)?;
+    if !vector_data.is_empty() || verified.template.engine == "interim" {
+        write_file_mode(&bundle_path.join("vectors.bin"), &vector_data, false)?;
+    }
+    let sites = compiled
+        .map
+        .development_table(&compiled.plan_bytes, req.app_dir)
+        .map_err(|e| StampError::new("stamp.sites-failed", e))?;
+    write_file_mode(&bundle_path.join("hello.sites"), &sites, false)?;
+    if verified.template.engine == "interim" {
+        let sel = compiled
+            .map
+            .selection_table(&compiled.plan_bytes, req.app_dir)
+            .map_err(|e| StampError::new("stamp.selections-failed", e))?;
+        write_file_mode(&bundle_path.join("hello.selections"), &sel, false)?;
+    }
+    if req.app_dir.join("assets").is_dir() {
+        copy_dir_confined(
+            &req.app_dir.join("assets"),
+            &bundle_path.join("assets"),
+            false,
+        )?;
+    }
+    copy_ios_resources(req.app_dir, &compiled.manifest, &bundle_path)?;
+
+    let cohort = CohortStamp {
+        flavor: "development".into(),
+        distributable: false,
+        bundle_id: plist_opts.bundle_id.clone(),
+        version: plist_opts.short_version.clone(),
+        build_number: plist_opts.build_version.clone(),
+        sdk: req.sdk,
+        host_id: verified.template.id.clone(),
+        engine: verified.template.engine.clone(),
+        style_column: verified.template.style_column.clone(),
+        commit: verified.manifest.commit.clone(),
+        executable_sha256: verified.template.executable_sha256.clone(),
+        plan_digest: compiled.classification.plan_digest.clone(),
+        unpinned_host_pack: verified.unpinned_host_pack,
+    };
+    let cohort_bytes = write_json(&bundle_path.join("exact-cohort.json"), &cohort)?;
+    let cohort_path = output.path().join("exact-cohort.json");
+    write_file_mode(&cohort_path, &cohort_bytes, false)?;
+    let entitlements_path = output.path().join("entitlements.plist");
+    write_file_mode(
+        &entitlements_path,
+        render_entitlements_plist(&ent_opts).as_bytes(),
+        false,
+    )?;
+
+    record_step(
+        &mut steps,
+        &mut on_step,
+        "bundle-assembly",
+        BuildStatus::Rebuilt,
+        format!("stamped unsigned `{stem}.app`"),
+        t3,
+    );
+    if let Some(sign) = signer {
+        on_step(StepEvent::start("signing"));
+        let started = Instant::now();
+        sign(&bundle_path, &entitlements_path)?;
+        record_step(
+            &mut steps,
+            &mut on_step,
+            "signing",
+            BuildStatus::Rebuilt,
+            "signed the development bundle with its generated entitlements",
+            started,
+        );
+    }
+    let executable_path = bundle_path.join(&verified.template.executable_name);
+    let executable_bytes = fs::metadata(&executable_path)
+        .map_err(|e| StampError::new("stamp.io", format!("stat executable: {e}")))?
+        .len();
+    let (bundle_bytes, bundle_files) = dir_bytes(&bundle_path)?;
+    let mut ledger = verified.ledger;
+    for (rel, bytes) in bundle_files {
+        if rel != verified.template.executable_name {
+            ledger.insert(format!("resource:{rel}"), bytes);
+        }
+    }
+    if signer.is_some() && executable_bytes > verified.template.host_bytes {
+        ledger.insert(
+            "code-signature".into(),
+            executable_bytes - verified.template.host_bytes,
+        );
+    }
+    let bundle_path = req.out_dir.join(bundle_name);
+    let executable_path = bundle_path.join(&verified.template.executable_name);
+    let product = StampedProduct {
+        bundle: bundle_path.clone(),
+        executable: executable_path.clone(),
+        identifier: plist_opts.bundle_id,
+        version: plist_opts.short_version,
+        build_number: plist_opts.build_version,
+        flavor: "development".into(),
+        distributable: false,
+        signed: signer.is_some(),
+        unpinned_host_pack: verified.unpinned_host_pack,
+        executable_bytes,
+        bundle_bytes,
+        ledger,
+    };
+    let product_path = req.out_dir.join("product.json");
+    write_json(&output.path().join("product.json"), &product)?;
+
+    let selection = BTreeMap::from([
+        ("flavor".into(), "development".into()),
+        ("distributable".into(), "false".into()),
+        ("sdk".into(), req.sdk.as_str().into()),
+        ("host_id".into(), verified.template.id),
+        ("engine".into(), verified.template.engine),
+        ("style_column".into(), verified.template.style_column),
+        (
+            "unpinned_host_pack".into(),
+            verified.unpinned_host_pack.to_string(),
+        ),
+    ]);
+    let build_record = BuildRecord {
+        target: format!("ios/{}", req.sdk.as_str()),
+        key: compiled.classification.plan_digest.clone(),
+        previous_key: None,
+        steps,
+        publication: Some(BuildPublication {
+            selection,
+            cache_key: verified.template.executable_sha256,
+            executable_bytes,
+            bundle_bytes,
+            open_reused: None,
+            reinstalled: false,
+            plan_replaced_in_place: None,
+            live_plan_revision: None,
+        }),
+    };
+    let build_record_path = req.out_dir.join("build-record.json");
+    write_json(&output.path().join("build-record.json"), &build_record)?;
+    output.publish(req.out_dir)?;
+    let cohort_path = req.out_dir.join("exact-cohort.json");
+    let entitlements_path = req.out_dir.join("entitlements.plist");
+
+    Ok(StampResult {
+        bundle_path,
+        executable_path,
+        entitlements_path,
+        cohort_path,
+        product_path,
+        build_record_path,
+        product,
+        cohort,
+        classification: compiled.classification,
+        build_record,
+    })
+}
+
+fn copy_dev_png_icons(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    bundle: &Path,
+) -> Result<Vec<String>, StampError> {
+    let Some(icons) = manifest.json.get("icons").and_then(|v| v.as_array()) else {
+        return Ok(Vec::new());
+    };
+    let mut names = Vec::new();
+    for (idx, icon) in icons.iter().enumerate() {
+        let Some(src) = icon.get("src").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if !src.to_ascii_lowercase().ends_with(".png") {
+            continue;
+        }
+        let path = join_confined(app_dir, &clean_relative(src)?)?;
+        if path.is_file() {
+            let name = format!("AppIcon{idx}.png");
+            write_file_mode(&bundle.join(&name), &read_no_follow(&path)?, false)?;
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+fn copy_ios_resources(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    bundle: &Path,
+) -> Result<(), StampError> {
+    let ios = manifest.host("ios");
+    let Some(res) = ios.get("resources") else {
+        return Ok(());
+    };
+    let mut pairs: Vec<(String, String)> = match res {
+        serde_json::Value::Array(arr) => arr
+            .iter()
+            .filter_map(|i| {
+                Some((
+                    i.get("from")?.as_str()?.into(),
+                    i.get("to")?.as_str()?.into(),
+                ))
+            })
+            .collect(),
+        serde_json::Value::Object(map) => map
+            .iter()
+            .filter_map(|(to, from)| Some((from.as_str()?.into(), to.clone())))
+            .collect(),
+        _ => Vec::new(),
+    };
+    pairs.sort();
+    for (from, to) in pairs {
+        let src = join_confined(app_dir, &clean_relative(&from)?)?;
+        let dst = join_confined(&bundle.join("Resources"), &clean_relative(&to)?)?;
+        if src.is_dir() {
+            copy_dir_confined(&src, &dst, false)?;
+        } else {
+            write_file_mode(&dst, &read_no_follow(&src)?, false)?;
+        }
+    }
+    Ok(())
+}

@@ -6,7 +6,7 @@ package = "exact-collection-host"
 # Release and development together measured 61.809 s in Chromium, 184.375 s in
 # Firefox and 141.502 s in WebKit. Preparation and checks took 389.15 s overall.
 hourly_seconds = 1100.0
-paths = ["store/collection-host", "store/collection", "store/collection-api", "store/web-host", "store/api", "store/files", "store/web", "host/web-js/typed-slab.js", "tools/browser/launch.mjs", "tools/browser/agent-playwright.mjs", "tools/browser/paths.mjs"]
+paths = ["store/collection-host", "store/collection", "store/collection-api", "store/web-host", "store/api", "store/files", "store/web", "tools/browser/launch.mjs", "tools/browser/agent-playwright.mjs", "tools/browser/paths.mjs"]
 builds = "Preparation builds the store-only Wasm on its own, so no collection dependency unifies its features, then the projected and canonical collection Wasm as link-time-optimized cdylibs with the web link arguments, their development builds and the native reference schedules. The browser serves the prepared store-only build and compares it with an independent stand-alone control."
 exclusive = ["browser", "build-directory", "bun-install"]
 reason = "The build seed refuses an invalid source binding before linking. Three browsers compare source and view answers with the native reference over OPFS, check grant, debt, credit and recovery in development and release, and enforce the delivered-byte ratchet."

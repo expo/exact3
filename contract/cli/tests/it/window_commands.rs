@@ -2,9 +2,9 @@
 //! holds leaves full screen and fades its window first. LLP 1133.025 D4: a
 //! utility that keeps running puts its window away.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::Kernel;
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 struct NoData;
 impl DataSource for NoData {

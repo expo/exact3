@@ -96,16 +96,22 @@ impl PublicationWork {
 
 #[derive(Default)]
 pub(crate) struct Census {
+    /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
+    pub(crate) compile_session: Option<contract::CompileSession>,
     pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
     pub(crate) address_refusals: Vec<exact_diag::Diagnostic>,
     pub(crate) agent_manifest: bool,
     pub(crate) drawings: crate::drawing::Drawings,
+    pub(crate) worlds: crate::world::Worlds,
+    pub(crate) modules: crate::modules::Modules,
+    pub(crate) motion: crate::motion::Motion,
     pub(crate) length_stops: crate::bindings::stops::Stops,
     pub(crate) authored_tab_keys: BTreeSet<u32>,
     pub layout_defaults: crate::projection::styles::LayoutDefaults,
     pub editable_button_layout: bool,
     pub input: bool,
     pub(crate) view_functions: crate::shapes::ViewFunctions,
+    pub(crate) emitted_component_defs: BTreeSet<u32>,
     pub(crate) member_tables: Option<String>,
     pub(crate) literal_regions: bool,
     pub(crate) region_view_code: String,
@@ -113,6 +119,8 @@ pub(crate) struct Census {
     pub(crate) row_tables: BTreeSet<u32>,
     pub events_multiple: bool,
     pub(crate) list_windows: crate::list_window::Selection,
+    pub(crate) activation_cache:
+        Option<std::rc::Rc<std::cell::RefCell<crate::activation_cache::ActivationCache>>>,
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
     /// Every document's activation runs as a route module its inline boot opens

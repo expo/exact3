@@ -25,7 +25,7 @@
 //! Cycles are refused (D4), and so is a body that grows past [`LIMIT`]
 //! statements, as soon as it does.
 
-use super::subst::{subst_stmts, Subst};
+use super::subst::{subst_expr, subst_outcome_subject, subst_stmts, Subst};
 use crate::ast::{Action, Component, Expr, File, ShapeDecl, Stmt};
 use crate::parser::SyntaxError;
 use crate::{Span, HOST_COMMANDS};
@@ -190,6 +190,15 @@ fn any_call(body: &[Stmt], want: &dyn Fn(&Stmt) -> bool) -> bool {
 /// The file with every same-component call expanded, each component's in
 /// its own scope, and what could not be. Running it again changes nothing.
 pub fn expand_file(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
+    let any_same_component_call = file.components.iter().any(|c| {
+        !c.actions.is_empty() && {
+            let own = |s: &Stmt| matches!(s, Stmt::Command { name, .. } if calls_own(c, name));
+            c.actions.iter().any(|a| any_call(&a.body, &own))
+        }
+    });
+    if !any_same_component_call {
+        return (Cow::Borrowed(file), Vec::new());
+    }
     let records = super::record_constructors(file);
     let writes = file
         .names
@@ -341,48 +350,113 @@ fn drawn(body: &[Stmt]) -> u32 {
 /// can write, its reads with it; a call's body is its own and is left as it
 /// is, its arguments and parameters' `let`s renamed with the rest.
 fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) -> Vec<Stmt> {
-    let mut out = Vec::new();
-    let mut rest = body.to_vec();
-    while !rest.is_empty() {
-        match rest.remove(0) {
+    apart_with(body, tag, records, fresh, &BTreeMap::new())
+}
+
+fn apart_with(
+    body: &[Stmt],
+    tag: char,
+    records: &BTreeSet<String>,
+    fresh: &mut u32,
+    outer_env: &BTreeMap<String, String>,
+) -> Vec<Stmt> {
+    let mut env = outer_env.clone();
+    let mut out = Vec::with_capacity(body.len());
+    for stmt in body {
+        let mut subst = Subst::values(&env, records);
+        match stmt {
             Stmt::Let { name, expr, span } => {
+                let expr = if env.is_empty() {
+                    expr.clone()
+                } else {
+                    subst_expr(expr, &mut subst)
+                };
                 *fresh += 1;
                 let renamed = format!("{name}@{tag}{fresh}");
-                let map = BTreeMap::from([(name, Expr::Ident(renamed.clone(), span))]);
-                rest = subst_stmts(&rest, &mut Subst::values(&map, records), &BTreeMap::new());
+                env.insert(name.clone(), renamed.clone());
                 out.push(Stmt::Let {
                     name: renamed,
                     expr,
-                    span,
+                    span: *span,
                 });
             }
+            Stmt::Assign { target, expr, span } => out.push(Stmt::Assign {
+                target: target.clone(),
+                expr: if env.is_empty() {
+                    expr.clone()
+                } else {
+                    subst_expr(expr, &mut subst)
+                },
+                span: *span,
+            }),
+            Stmt::Command { name, args, span } => out.push(Stmt::Command {
+                name: name.clone(),
+                args: if env.is_empty() {
+                    args.clone()
+                } else {
+                    args.iter().map(|a| subst_expr(a, &mut subst)).collect()
+                },
+                span: *span,
+            }),
+            Stmt::Send {
+                target,
+                source,
+                args,
+                span,
+            } => out.push(Stmt::Send {
+                target: target.clone(),
+                source: source.clone(),
+                args: if env.is_empty() {
+                    args.clone()
+                } else {
+                    args.iter().map(|a| subst_expr(a, &mut subst)).collect()
+                },
+                span: *span,
+            }),
+            Stmt::Refresh { target, span } => out.push(Stmt::Refresh {
+                target: env.get(target).cloned().unwrap_or_else(|| target.clone()),
+                span: *span,
+            }),
             Stmt::If {
                 cond,
                 then,
                 otherwise,
                 span,
-            } => out.push(Stmt::If {
-                cond,
-                then: apart(&then, tag, records, fresh),
-                otherwise: apart(&otherwise, tag, records, fresh),
-                span,
-            }),
+            } => {
+                let cond = if env.is_empty() {
+                    cond.clone()
+                } else {
+                    subst_expr(cond, &mut subst)
+                };
+                out.push(Stmt::If {
+                    cond,
+                    then: apart_with(then, tag, records, fresh, &env),
+                    otherwise: apart_with(otherwise, tag, records, fresh, &env),
+                    span: *span,
+                });
+            }
             Stmt::Match {
                 subject,
                 some,
                 none,
                 span,
             } => {
+                let subject = if env.is_empty() {
+                    subject.clone()
+                } else {
+                    subst_expr(subject, &mut subst)
+                };
                 *fresh += 1;
                 let renamed = format!("{}@{tag}{fresh}", some.0);
-                let map = BTreeMap::from([(some.0.clone(), Expr::Ident(renamed.clone(), span))]);
-                let body =
-                    subst_stmts(&some.1, &mut Subst::values(&map, records), &BTreeMap::new());
+                let mut some_env = env.clone();
+                some_env.insert(some.0.clone(), renamed.clone());
+                let some_body = apart_with(&some.1, tag, records, fresh, &some_env);
+                let none_body = apart_with(none, tag, records, fresh, &env);
                 out.push(Stmt::Match {
                     subject,
-                    some: (renamed, apart(&body, tag, records, fresh)),
-                    none: apart(&none, tag, records, fresh),
-                    span,
+                    some: (renamed, some_body),
+                    none: none_body,
+                    span: *span,
                 });
             }
             Stmt::MatchArms {
@@ -391,46 +465,49 @@ fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) 
                 arms,
                 span,
             } => {
+                let subject = if env.is_empty() {
+                    subject.clone()
+                } else {
+                    subst_expr(subject, &mut subst)
+                };
+                let outcome = outcome.as_ref().map(|o| {
+                    if env.is_empty() {
+                        o.clone()
+                    } else {
+                        subst_outcome_subject(o, &mut subst)
+                    }
+                });
                 let arms = arms
-                    .into_iter()
+                    .iter()
                     .map(|arm| {
-                        let mut map = BTreeMap::new();
-                        let pattern = match arm.pattern {
+                        let mut arm_env = env.clone();
+                        let pattern = match &arm.pattern {
                             crate::ast::MatchPattern::Variant {
                                 qualifier,
                                 variant,
                                 bindings,
                             } => crate::ast::MatchPattern::Variant {
-                                qualifier,
-                                variant,
+                                qualifier: qualifier.clone(),
+                                variant: variant.clone(),
                                 bindings: bindings
-                                    .into_iter()
+                                    .iter()
                                     .map(|b| {
                                         if b == "_" {
-                                            b
+                                            b.clone()
                                         } else {
                                             *fresh += 1;
                                             let renamed = format!("{b}@{tag}{fresh}");
-                                            map.insert(b, Expr::Ident(renamed.clone(), arm.span));
+                                            arm_env.insert(b.clone(), renamed.clone());
                                             renamed
                                         }
                                     })
                                     .collect(),
                             },
-                            other => other,
-                        };
-                        let body = if map.is_empty() {
-                            arm.body
-                        } else {
-                            subst_stmts(
-                                &arm.body,
-                                &mut Subst::values(&map, records),
-                                &BTreeMap::new(),
-                            )
+                            other => other.clone(),
                         };
                         crate::ast::StmtMatchArm {
                             pattern,
-                            body: apart(&body, tag, records, fresh),
+                            body: apart_with(&arm.body, tag, records, fresh, &arm_env),
                             span: arm.span,
                         }
                     })
@@ -439,10 +516,50 @@ fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) 
                     subject,
                     outcome,
                     arms,
-                    span,
+                    span: *span,
                 });
             }
-            other => out.push(other),
+            Stmt::Call {
+                action,
+                args,
+                body,
+                authored,
+                curried,
+                binding,
+                span,
+            } => {
+                let params = args.len().min(body.len());
+                let inner: Vec<Stmt> = if env.is_empty() {
+                    body.clone()
+                } else {
+                    let mut v: Vec<Stmt> = body[..params]
+                        .iter()
+                        .map(|st| match st {
+                            Stmt::Let { name, expr, span } => Stmt::Let {
+                                name: name.clone(),
+                                expr: subst_expr(expr, &mut subst),
+                                span: *span,
+                            },
+                            other => other.clone(),
+                        })
+                        .collect();
+                    v.extend(body[params..].iter().cloned());
+                    v
+                };
+                out.push(Stmt::Call {
+                    action: action.clone(),
+                    args: if env.is_empty() {
+                        args.clone()
+                    } else {
+                        args.iter().map(|a| subst_expr(a, &mut subst)).collect()
+                    },
+                    body: inner,
+                    authored: *authored,
+                    curried: *curried,
+                    binding: *binding,
+                    span: *span,
+                });
+            }
         }
     }
     out

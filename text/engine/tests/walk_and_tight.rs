@@ -6,7 +6,7 @@ use exact_text::{
     lines::{BreakFilter, LineOffer, Prepared, Settings, TightWidthNeedsShaper, WalkOutcome},
 };
 
-const CAPTURES: &str = include_str!("../../../textflow/tests/corpus/breaks.txt");
+const CAPTURES: &str = include_str!("breaks.txt");
 
 fn px(v: f64) -> LayoutUnit {
     LayoutUnit::from_f64(v, Rounding::Trunc).unwrap()

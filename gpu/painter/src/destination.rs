@@ -265,6 +265,8 @@ pub(crate) fn batches(
         constant: None,
         copies: vec![],
         group: None,
+        glyphs: None,
+        blur_tiles: None,
     };
     let shaded = matches!(ink, Ink::Shaded(_));
     let Some(extent) = extent else {

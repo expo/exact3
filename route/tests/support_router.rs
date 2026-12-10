@@ -1,10 +1,10 @@
 //! Builder fixture for the VM seam, shared with the leaf crate's corpus runner.
 //! @ref LLP 1038 D3/D9 — mirrors exactly the shapes chunk (c) will declare.
-use exact_kernel::NodeType;
 use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, Plan, Stdlib, TypeKind};
+use exact_schema::NodeType;
 
 pub fn builder(table: &exact_route::Table) -> PlanBuilder {
-    let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut b = PlanBuilder::new(exact_schema::SCHEMA_DIGEST, 1);
     let string = b.primitive(TypeKind::String);
     let number = b.primitive(TypeKind::Number);
     // Unrelated types before and between the shapes rule out hardcoded type ids.

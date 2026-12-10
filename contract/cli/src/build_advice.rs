@@ -33,7 +33,8 @@ pub fn compile_path_advised(
     mapped: bool,
     profile: contract_lower::Profile,
 ) -> Advised {
-    compile(path, mapped, profile, None).expect("advice has no admission diagnostics")
+    let mut cx = crate::cx::CompileCx::empty();
+    compile_in(&mut cx, path, mapped, profile, None).expect("advice has no admission diagnostics")
 }
 
 /// Run offline package preflight on the same source graph the build compiles.
@@ -42,10 +43,12 @@ pub fn compile_path_for_build(
     profile: contract_lower::Profile,
     target: Option<&str>,
 ) -> Result<Advised, Vec<PreflightDiagnostic>> {
-    compile(path, true, profile, Some(target))
+    let mut cx = crate::cx::CompileCx::empty();
+    compile_in(&mut cx, path, true, profile, Some(target))
 }
 
-fn compile(
+pub(crate) fn compile_in(
+    cx: &mut crate::cx::CompileCx<'_>,
     path: &Path,
     mapped: bool,
     profile: contract_lower::Profile,
@@ -55,8 +58,9 @@ fn compile(
     let loaded = match app_root(path) {
         Ok(root) => {
             let loaded = match publication {
-                Some(target) => match sources::read_entry_source(&root, path) {
+                Some(target) => match sources::read_entry_source(cx, &root, path) {
                     Ok(source) => sources::load_admitted(
+                        cx,
                         path,
                         &source,
                         &root,
@@ -68,9 +72,11 @@ fn compile(
                     )?,
                     Err(error) => Err(vec![error]),
                 },
-                None => read_source(path)
+                None => crate::read_source_in(cx, path)
                     .map_err(|error| vec![error])
-                    .and_then(|text| sources::load_partial(path, &text, &root, &mut refused)),
+                    .and_then(|text| {
+                        sources::load_partial_in(cx, path, &text, &root, &mut refused)
+                    }),
             };
             loaded.map(|(file, sources)| (root, file, sources))
         }
@@ -112,16 +118,22 @@ fn compile(
             ..sources.resolve(e)
         }));
     }
-    let compiled = crate::lowered::compile_loaded(
+    let compiled = crate::lowered::compile_loaded_lowered(
+        cx,
         path,
         &root,
         file,
         sources,
-        mapped.into(),
-        false,
-        profile,
+        (
+            mapped.into(),
+            false,
+            profile,
+            false,
+            contract_lower::ComponentTier::Defs,
+        ),
         Some(&mut warnings),
-    );
+    )
+    .map(crate::lowered::ordinary);
     if !refused.errors.is_empty() {
         warnings.clear();
     }

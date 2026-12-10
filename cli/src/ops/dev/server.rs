@@ -47,6 +47,7 @@ pub struct DevServer {
     port: u16,
     generation: u64,
     retained: Vec<PathBuf>,
+    session: contract::CompileSession,
     state: Arc<RwLock<ActiveState>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -95,6 +96,7 @@ impl DevServer {
             port,
             generation: 0,
             retained: Vec::new(),
+            session: contract::CompileSession::new(),
             state,
             stop,
             worker: Some(worker),
@@ -119,12 +121,16 @@ impl DevServer {
         let gen = self.generation;
         let revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let envelope = exact_static_web::build(&exact_static_web::Build {
-            app: self.app.clone(),
-            out: out.clone(),
-            development: true,
-            fragment: None,
-        });
+        let envelope = exact_static_web::build_in_session(
+            &exact_static_web::Build {
+                app: self.app.clone(),
+                out: out.clone(),
+                development: true,
+                fragment: None,
+            },
+            &mut self.session,
+            exact_static_web::Measure::RawOnly,
+        );
         if envelope.verdict == Verdict::Pass {
             let routes = read_routes(&out);
             let warnings = envelope

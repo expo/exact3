@@ -877,17 +877,12 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
             draft.replace(" DATA_ATTRIBUTE", ""),
         ),
     ];
-    use exact_runner::{Event, Runner};
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
+    use core_engine::{TestEvent as Event, TestRunner as Runner};
 
     let plan = contract::compile(SNAPSHOT_CONSTANT).unwrap();
-    let mut runner = Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let mut runner = Runner::boot(plan, (), Default::default(), "/").unwrap();
     let button = runner
         .kernel()
         .node_by_key(runner.kernel().find_by_test_id("change")[0])
@@ -918,8 +913,8 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
     )
     .unwrap();
 
+    use exact_core_eval::native_props::serialize as native_props;
     use exact_plan::Value;
-    use exact_runner::stdlib::native_props;
 
     let one = [Value::str("value"), Value::str("")];
     let many = [
@@ -935,7 +930,7 @@ fn publish_data_browser_fixtures(root: &Path, development: bool) {
         Value::str(""),
     ];
     let budgets = serde_json::json!({
-        "limit": exact_runner::vm::MAX_STRING,
+        "limit": exact_plan::bytecode::MAX_STRING,
         "aggregate-single": native_props(&one).unwrap().len(),
         "aggregate-many": native_props(&many).unwrap().len(),
     });
@@ -1003,7 +998,24 @@ const AGGREGATE: &str = r#"component App
 
 #[test]
 fn runner_refuses_two_individually_valid_strings_in_one_dataset() {
-    use exact_runner::vm;
+    use exact_core_eval::{lower, run, Scope, Step, Trap};
+    use exact_plan::{SlotsId, Value};
+    use std::rc::Rc;
+    struct Slots<'a>(&'a [Value]);
+    impl Scope for Slots<'_> {
+        fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
+            self.0
+                .get(id.0 as usize)
+                .cloned()
+                .ok_or(Trap::Malformed { pc })
+        }
+        fn executable(&self, _: u32) -> Option<Rc<[Step]>> {
+            None
+        }
+        fn cut(&self, _: Option<u32>) -> Option<u16> {
+            None
+        }
+    }
     let plan = contract::compile(AGGREGATE).unwrap();
     let code = plan
         .bindings
@@ -1014,34 +1026,13 @@ fn runner_refuses_two_individually_valid_strings_in_one_dataset() {
         .unwrap()
         .expr;
     let size = 34 * 1024 * 1024;
-    assert!(size < vm::MAX_STRING);
-    let slots = [exact_plan::Value::str(&"x".repeat(size))];
-    let env = vm::Env {
-        plan: &plan,
-        strings: &vm::intern(&plan),
-        slots: &slots,
-        router: None,
-        lists: None,
-        format: None,
-        geometry: None,
-        demand: None,
-        derives: &[],
-        resources: (&[][..]).into(),
-        params: &[],
-        frames: &[],
-        now_ms: 0.,
-        pending_resources: (&[][..]).into(),
-        current_resources: (&[][..]).into(),
-        failed_resources: (&[][..]).into(),
-        failed_why: (&[][..]).into(),
-        pending_mutations: &[],
-        failed_mutations: &[],
-        store_dependent_derives: &[],
-        store_dependent_resources: (&[][..]).into(),
-    };
+    assert!(size < exact_plan::bytecode::MAX_STRING);
+    let slots = [Value::str(&"x".repeat(size))];
+    let steps = lower(plan.code(code)).unwrap();
+    let mut scope = Slots(&slots);
     assert!(matches!(
-        vm::eval(plan.code(code), &env, &[]),
-        Err(vm::Trap::StringTooLong { .. })
+        run(&steps, &plan, &mut scope),
+        Err(Trap::StringTooLong { .. })
     ));
 }
 

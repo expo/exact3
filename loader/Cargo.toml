@@ -24,4 +24,5 @@ exact-core-eval = { path = "../engine/core-eval" }
 exact-core-link = { path = "../engine/core-link" }
 exact-core-plan = { path = "../engine/core-plan" }
 contract = { path = "../contract/cli" }
-exact-kernel = { path = "../kernel" }
+exact-kernel-style = { path = "../kernel/style" }
+exact-schema = { path = "../kernel/schema" }

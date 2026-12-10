@@ -59,7 +59,13 @@ pub(super) fn check_compiler_inputs(
         let package = manifests
             .get(text(message, "package_id")?)
             .ok_or("Cargo build script lacks its package manifest")?;
-        let record = Path::new(text(message, "out_dir")?).with_file_name("output");
+        let out_dir = Path::new(text(message, "out_dir")?);
+        let run_stdout = out_dir.with_file_name("run").join("stdout");
+        let record = if run_stdout.is_file() {
+            run_stdout
+        } else {
+            out_dir.with_file_name("output")
+        };
         if !records.insert(record.clone()) {
             continue;
         }
@@ -137,7 +143,7 @@ fn dependency_record(file: &Path) -> Result<PathBuf> {
             .1;
         return Ok(parent.join(format!("build_script_build-{hash}.d")));
     }
-    if parent.ends_with("deps") {
+    if parent.ends_with("deps") || parent.ends_with("out") {
         let stem = file
             .file_stem()
             .and_then(|name| name.to_str())

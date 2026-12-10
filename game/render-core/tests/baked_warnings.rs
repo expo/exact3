@@ -516,11 +516,26 @@ fn main() {{
     check_link_map(&map).expect("link map clean of naga and wgpu");
 
     // 4. Scan all .o members inside all 9 library .rlib archives AND linked probe binary.
-    let deps_dir = target_dir.join("release").join("deps");
-    let entries: Vec<PathBuf> = fs::read_dir(&deps_dir)
-        .expect("read release/deps")
+    let release_dir = target_dir.join("release");
+    let deps_dir = release_dir.join("deps");
+    let mut entries: Vec<PathBuf> = fs::read_dir(&deps_dir)
+        .into_iter()
+        .flatten()
         .filter_map(|e| e.ok().map(|e| e.path()))
         .collect();
+    if let Ok(pkgs) = fs::read_dir(release_dir.join("build")) {
+        for pkg in pkgs.flatten() {
+            for unit in fs::read_dir(pkg.path()).into_iter().flatten().flatten() {
+                for entry in fs::read_dir(unit.path().join("out"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    entries.push(entry.path());
+                }
+            }
+        }
+    }
     for prefix in NINE_CRATE_RLIB_PREFIXES {
         let mut matched: Vec<&PathBuf> = entries
             .iter()

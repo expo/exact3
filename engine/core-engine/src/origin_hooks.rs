@@ -30,7 +30,7 @@ impl CoreEngine {
         accounts: bool,
     ) -> Result<Self, String> {
         use exact_core_plan::{tabs, IMAGES, TABS};
-        let (plan, origin) = uses::expand(plan.into_plan());
+        let plan = plan.into_plan();
         let base = exact_core_link::dynamic(host.column);
         static ACCOUNT_SOURCES: exact_core_plan::SourceLinks = exact_core_plan::SOURCES
             .with_viewport()
@@ -48,9 +48,7 @@ impl CoreEngine {
             property_mask,
             ..base
         };
-        let mut engine = Self::selected(plan, id, host, links)?;
-        engine.inspect.origin = origin;
-        Ok(engine)
+        Self::selected(plan, id, host, links)
     }
 
     /// Whether `plan` declares any app source rows needing a call carrier.
@@ -74,12 +72,9 @@ where
         self.session.is_some()
     }
 
-    /// The decoded plan this engine runs (authored plan when shared components were expanded).
+    /// The decoded plan this engine runs.
     pub fn plan(&self) -> &Plan {
-        self.inspect
-            .origin
-            .as_ref()
-            .map_or(&self.plan, |o| &o.authored)
+        &self.plan
     }
 
     /// Names of app sources declared on this plan that need a host call carrier.

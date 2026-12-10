@@ -104,10 +104,9 @@ impl Drop for Serve {
 fn rows(dir: &std::path::Path, text: &str) -> Vec<(String, String, Vec<String>)> {
     let root = dir.join("app.contract");
     let path = contract::design_path(&root).unwrap();
-    let (plan, _) = contract::with_design_text(&path, text.to_string(), || {
-        contract::compile_path_all(&root, false)
-    })
-    .unwrap_or_else(|e| {
+    let mut session = contract::CompileSession::new();
+    session.set_design_overlay(Some((path, text.into())));
+    let (plan, _) = session.compile_path_all(&root, false).unwrap_or_else(|e| {
         panic!(
             "{}",
             e.iter()

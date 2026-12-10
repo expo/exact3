@@ -411,18 +411,18 @@ mod schema_parity_tests {
 
     #[test]
     fn generated_button_and_inset_constants_match_kernel() {
-        let (w, h) = exact_kernel::ControlKind::Button.default_size(16.);
+        let (w, h) = exact_schema::metrics::BUTTON_DEFAULT_SIZE;
         assert_eq!(BUTTON_SIZE, [(w * 64.) as i32, (h * 64.) as i32]);
-        let mut inset = exact_kernel::StyleProps::default();
-        inset.border_style_top = exact_kernel::BorderStyle::Inset;
-        inset.border_style_right = exact_kernel::BorderStyle::Inset;
-        inset.border_style_bottom = exact_kernel::BorderStyle::Inset;
-        inset.border_style_left = exact_kernel::BorderStyle::Inset;
+        let mut inset = exact_kernel_style::StyleProps::default();
+        inset.border_style_top = exact_kernel_style::BorderStyle::Inset;
+        inset.border_style_right = exact_kernel_style::BorderStyle::Inset;
+        inset.border_style_bottom = exact_kernel_style::BorderStyle::Inset;
+        inset.border_style_left = exact_kernel_style::BorderStyle::Inset;
         let shades = inset
-            .border_colors(exact_kernel::ColorValue::Role(1))
+            .border_colors(exact_kernel_style::ColorValue::Role(1))
             .map(|c| match c {
-                exact_kernel::ColorValue::Fixed(c) => (c.0, c.0),
-                exact_kernel::ColorValue::LightDark(l, d) => (l.0, d.0),
+                exact_kernel_style::ColorValue::Fixed(c) => (c.0, c.0),
+                exact_kernel_style::ColorValue::LightDark(l, d) => (l.0, d.0),
                 _ => panic!("an inset side is shaded from a fixed colour"),
             });
         assert_eq!(INSET_SHADES, shades);

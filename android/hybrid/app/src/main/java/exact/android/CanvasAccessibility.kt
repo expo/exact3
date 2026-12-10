@@ -120,7 +120,7 @@ internal class CanvasAccessibility(
         clipB: Int,
         axParent: Int,
     ) {
-        if (node.inert || node.id == gestures.hiddenReorderRowId) return
+        if (node.inert || node.isAxHidden || node.id == gestures.hiddenReorderRowId) return
         val gt = gestures.transformFor(node.id)
         val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
         if (effAlpha <= 0f) return
@@ -165,7 +165,8 @@ internal class CanvasAccessibility(
                 node.isPressable ||
                 node.isScrollable ||
                 node.isReorderHandle ||
-                node.kind == KIND_TEXT
+                node.kind == KIND_TEXT ||
+                isSemanticRole(node.role)
             ) && !scene.coveredByLaterSibling(
                 node.id,
                 vl / density,
@@ -213,13 +214,7 @@ internal class CanvasAccessibility(
         }
     }
 
-    private fun classNameOf(node: SceneNode): String = when {
-        node.isPressable -> "android.widget.Button"
-        node.isScrollable -> "android.widget.ScrollView"
-        node.kind == KIND_TEXT -> "android.widget.TextView"
-        node.kind == KIND_IMAGE -> "android.widget.ImageView"
-        else -> "android.view.ViewGroup"
-    }
+    private fun classNameOf(node: SceneNode): String = Companion.classNameOf(node)
 
     override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
         if (virtualViewId == HOST_VIEW_ID) {
@@ -241,10 +236,7 @@ internal class CanvasAccessibility(
         info.setSource(view, virtualViewId)
         info.setBoundsInScreen(rect)
         info.isVisibleToUser = true
-        info.isEnabled = !node.isDisabled
-        info.isClickable = node.isPressable && !node.isDisabled
-        info.isScrollable = node.isScrollable
-        info.className = classNameOf(node)
+        applyNodeSemantics(info, node)
         val focused = axFocusedId == virtualViewId
         info.isAccessibilityFocused = focused
         info.addAction(
@@ -259,7 +251,7 @@ internal class CanvasAccessibility(
         }
         if (node.kind == KIND_TEXT) {
             info.text = node.text
-        } else if (node.isPressable) {
+        } else if (node.isPressable || isSemanticRole(node.role)) {
             val sb = StringBuilder()
             scene.descendantText(node, sb)
             if (sb.isNotEmpty()) info.text = sb.toString()
@@ -371,10 +363,79 @@ internal class CanvasAccessibility(
         return false
     }
 
-    private companion object {
+    internal companion object {
         const val EVENT_INTERVAL_MS = 100L
         const val AX_REORDER_UP = 0x1001
         const val AX_REORDER_DOWN = 0x1002
         const val AX_REORDER_LIST_BASE = 0x1100
+
+        fun isSemanticRole(role: Int): Boolean = when (role) {
+            ROLE_HEADING,
+            ROLE_BUTTON,
+            ROLE_TEXTBOX,
+            ROLE_CHECKBOX,
+            ROLE_COMBOBOX,
+            ROLE_LINK,
+            ROLE_MENUITEM_CHECKBOX,
+            ROLE_MENUITEM_RADIO,
+            ROLE_OPTION,
+            ROLE_PROGRESSBAR,
+            ROLE_RADIO,
+            ROLE_SEARCHBOX,
+            ROLE_SLIDER,
+            ROLE_SPINBUTTON,
+            ROLE_SWITCH,
+            ROLE_TAB,
+            -> true
+            else -> false
+        }
+
+        fun classNameOf(node: SceneNode): String = when (node.role) {
+            ROLE_BUTTON, ROLE_LINK -> "android.widget.Button"
+            ROLE_TEXTBOX, ROLE_SEARCHBOX -> "android.widget.EditText"
+            ROLE_CHECKBOX, ROLE_MENUITEM_CHECKBOX -> "android.widget.CheckBox"
+            ROLE_SWITCH -> "android.widget.Switch"
+            ROLE_RADIO, ROLE_MENUITEM_RADIO -> "android.widget.RadioButton"
+            ROLE_SLIDER -> "android.widget.SeekBar"
+            ROLE_PROGRESSBAR -> "android.widget.ProgressBar"
+            ROLE_COMBOBOX, ROLE_SPINBUTTON -> "android.widget.Spinner"
+            ROLE_TAB -> "android.widget.TabWidget"
+            ROLE_LIST, ROLE_LISTBOX -> "android.widget.ListView"
+            ROLE_IMAGE -> "android.widget.ImageView"
+            ROLE_HEADING, ROLE_TEXT -> "android.widget.TextView"
+            else -> when {
+                node.isEditable -> "android.widget.EditText"
+                node.isPressable -> "android.widget.Button"
+                node.isScrollable -> "android.widget.ScrollView"
+                node.kind == KIND_TEXT -> "android.widget.TextView"
+                node.kind == KIND_IMAGE -> "android.widget.ImageView"
+                else -> "android.view.ViewGroup"
+            }
+        }
+
+        fun isCheckableRole(role: Int): Boolean = when (role) {
+            ROLE_CHECKBOX,
+            ROLE_SWITCH,
+            ROLE_RADIO,
+            ROLE_MENUITEM_CHECKBOX,
+            ROLE_MENUITEM_RADIO,
+            -> true
+            else -> false
+        }
+
+        fun applyNodeSemantics(info: AccessibilityNodeInfo, node: SceneNode) {
+            info.isEnabled = !node.isDisabled
+            info.isClickable = node.isPressable && !node.isDisabled
+            info.isScrollable = node.isScrollable
+            info.className = classNameOf(node)
+            info.isHeading = node.role == ROLE_HEADING
+            info.isSelected = node.isAxSelected || node.isAxPressed
+            val checkable = isCheckableRole(node.role) || node.isAxChecked
+            info.isCheckable = checkable
+            if (checkable) {
+                @Suppress("DEPRECATION")
+                info.isChecked = node.isAxChecked
+            }
+        }
     }
 }

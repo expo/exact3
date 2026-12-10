@@ -12,6 +12,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps", "contract/corpus", "engine", "model", "runner"]
+paths = ["web", "apps", "contract/corpus", "engine", "model"]
 
 reason = "The complete serial web suite uses 36097 measured processor ms and exceeds the ordinary bound by itself; hostless library, route carriers and recorder checks block, and the full suite runs hourly."

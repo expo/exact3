@@ -3,8 +3,8 @@
 //! model, however its symbol is given: a literal, a template a prop names (a library row's)
 //! or an `if` that shows it. A row that says whether it is selected is a choice, never one.
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Accessory, ColorValue, GroupedRow, Kernel, Offer};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {
@@ -174,7 +174,8 @@ fn a_rows_symbol_a_prop_names_or_an_if_shows_is_the_leading_symbol_of_an_action_
         "split: the kernel takes the sheet's word"
     );
     let shown = id(&r, "shown");
-    r.dispatch(shown, exact_runner::Event::Press).unwrap();
+    r.dispatch(shown, crate::exact_runner::Event::Press)
+        .unwrap();
     layout(&mut r);
     for t in ["shown", "both"] {
         let model = row(&r, t);
@@ -239,7 +240,7 @@ fn a_row_that_says_it_is_selected_is_a_choice_not_an_action() {
     assert_eq!(colour(&r, "unsaid-title"), label);
     assert_eq!(colour(&r, "action-title"), colour(&r, "accent"));
     let off = id(&r, "off");
-    r.dispatch(off, exact_runner::Event::Press).unwrap();
+    r.dispatch(off, crate::exact_runner::Event::Press).unwrap();
     layout(&mut r);
     let picked = row(&r, "off");
     assert_eq!(

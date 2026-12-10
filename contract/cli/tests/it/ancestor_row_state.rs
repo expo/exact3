@@ -5,9 +5,9 @@
 //! Incremental evaluation answers what full evaluation does. The nested rows
 //! once failed; these are the shapes an app's port met it in.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel::{Kernel, PropValue};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Event, Runner};
 
 /// `items()` answers `a` and `b`, each with one tag.
 struct Items;

@@ -3,8 +3,8 @@
 //! dataset, not module props; a word a host writes, or one HTML does not
 //! spell, is refused; and a word `app.json` does not declare fails the bake.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use exact_kernel::{Kernel, NodeType, PropId};
-use exact_runner::{DataError, DataSource, Event, Runner, Value};
 use std::path::PathBuf;
 
 struct NoData;

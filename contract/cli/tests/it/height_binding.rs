@@ -1,8 +1,8 @@
 //! The sheet handle is an authored IDREF and a typed two-number release.
 
+use crate::exact_runner::{agent, DataError, DataSource, Runner};
 use exact_kernel::{Kernel, PropId};
 use exact_plan::{EventKind, Plan, Value};
-use exact_runner::{agent, DataError, DataSource, Runner};
 
 struct NoData;
 impl DataSource for NoData {

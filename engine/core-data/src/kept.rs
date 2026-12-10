@@ -1,0 +1,314 @@
+//! Declared-source `keep` identity, encoding, and `no-store` detection for `CoreEngine`
+//! (`LLP 1162.000` D2, `LLP 1240.002` D4).
+//!
+//! Pure `#![no_std]` with zero extra crate dependencies so `exact-core-data`, `exact-core-plan`,
+//! and `exact-core-engine` keep their strict dependency gate intact.
+
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+use alloc::collections::BTreeMap;
+use exact_plan::{Plan, Value};
+
+/// Magic header for `CoreEngine` kept-answer images (`LLP 1240.002` D4).
+const MAGIC: &[u8; 4] = b"EXKP";
+const VERSION: u16 = 1;
+/// Maximum encoded bytes for a single kept resource value (`LLP 1162.000` D2).
+pub const KEPT_ENTRY_BYTES: usize = 256 * 1024;
+/// Maximum encoded bytes for an entire kept image (`LLP 1162.000` D2).
+pub const KEPT_IMAGE_BYTES: usize = 512 * 1024;
+
+/// Whether resource `i` is a root declared-source resource eligible for `keep`.
+#[inline]
+pub fn kept_declared(plan: &Plan, i: usize) -> bool {
+    plan.resources.get(i).is_some_and(|row| {
+        row.keep
+            && !row.transient
+            && row.each.len == 0
+            && plan.fetch_named(plan.str(row.source)).is_some()
+    })
+}
+
+/// Whether `plan` declares any `keep` declared-source resource.
+#[inline]
+pub fn has_kept_declared(plan: &Plan) -> bool {
+    (0..plan.resources.len()).any(|i| kept_declared(plan, i))
+}
+
+/// Canonical SHA-256 identity key for a kept declared resource's request: covers every field
+/// of its `fetches` row, its parameter types, its answer type, and its evaluated arguments.
+pub fn request_key(plan: &Plan, i: usize, args: &[Value]) -> Option<[u8; 32]> {
+    let row = plan.resources.get(i)?;
+    let fetch = plan.fetch_named(plan.str(row.source))?;
+    let text = |s| Value::str(plan.str(s));
+    let mut places = vec![0u32; plan.types.len()];
+    let mut types = Vec::new();
+    for p in plan.sources[fetch.source.0 as usize].params.iter() {
+        type_print(
+            plan,
+            plan.source_params[p.0 as usize].ty,
+            &mut places,
+            &mut types,
+        )?;
+    }
+    type_print(plan, row.ty, &mut places, &mut types)?;
+    let pairs = |range| {
+        let parts = plan.fetch_parts(range);
+        Value::list(
+            parts
+                .flat_map(|(n, v)| [Value::str(n), Value::str(v)])
+                .collect(),
+        )
+    };
+    let declaration = Value::list(vec![
+        text(row.source),
+        text(fetch.method),
+        text(fetch.url),
+        text(fetch.origin),
+        pairs(fetch.params),
+        pairs(fetch.headers),
+        text(fetch.body),
+        text(fetch.document),
+        text(fetch.pointer),
+        Value::list(types),
+        Value::list(args.to_vec()),
+    ]);
+    let mut w = exact_plan::bytes::Writer::default();
+    declaration.encode(&mut w);
+    Some(sha256_bytes(&w.into_vec()))
+}
+
+fn type_print(
+    plan: &Plan,
+    ty: exact_plan::TypesId,
+    places: &mut [u32],
+    out: &mut Vec<Value>,
+) -> Option<()> {
+    let place = places.get_mut(ty.0 as usize)?;
+    if *place != 0 {
+        out.push(Value::Number(-f64::from(*place)));
+        return Some(());
+    }
+    *place = out.len() as u32 + 1;
+    let row = plan.type_(ty);
+    out.push(Value::Number(row.kind as u8 as f64));
+    out.push(Value::str(plan.str(row.name)));
+    let maximum = plan.list_maximum(ty).map_or(0, |m| m.get());
+    out.push(Value::Number(f64::from(maximum)));
+    out.push(Value::Bool(row.elem.is_some()));
+    if let Some(elem) = row.elem {
+        type_print(plan, elem, places, out)?;
+    }
+    out.push(Value::Number(row.fields.len as f64));
+    for f in row.fields.iter() {
+        let f = plan.field(f);
+        out.push(Value::str(plan.str(f.name)));
+        type_print(plan, f.ty, places, out)?;
+    }
+    Some(())
+}
+
+/// Decoded kept entries keyed by resource name: `(request_key_sha256, value)`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeptImage {
+    pub entries: BTreeMap<String, ([u8; 32], Value)>,
+}
+
+impl KeptImage {
+    /// Look up a kept value for resource `i` whose evaluated launch arguments match `args`.
+    pub fn match_resource(&self, plan: &Plan, i: usize, args: &[Value]) -> Option<Value> {
+        if !kept_declared(plan, i) {
+            return None;
+        }
+        let name = plan.str(plan.resources[i].name);
+        let (stored_key, val) = self.entries.get(name)?;
+        let expected_key = request_key(plan, i, args)?;
+        if stored_key == &expected_key && val.conforms(plan, plan.resources[i].ty) {
+            Some(val.clone())
+        } else {
+            None
+        }
+    }
+
+    /// Record or replace a kept answer for resource `i` with `request_key`.
+    /// Returns `true` iff the stored image changed (enabling zero-work `take_kept()` on unchanged turns).
+    pub fn record(&mut self, plan: &Plan, i: usize, key: [u8; 32], value: Value) -> bool {
+        if !kept_declared(plan, i) {
+            return false;
+        }
+        let encoded_len = value.to_bytes().len();
+        if encoded_len > KEPT_ENTRY_BYTES {
+            return false;
+        }
+        let name = plan.str(plan.resources[i].name).to_owned();
+        if let Some((prev_key, prev_val)) = self.entries.get(&name) {
+            if prev_key == &key && prev_val == &value {
+                return false;
+            }
+        }
+        self.entries.insert(name, (key, value));
+        true
+    }
+
+    /// Encode this image in the opaque length-prefixed `EXKP` v1 format, bounded by
+    /// `KEPT_IMAGE_BYTES`. Entries whose encoded value exceeds `KEPT_ENTRY_BYTES` or
+    /// would overflow `KEPT_IMAGE_BYTES` are skipped cleanly.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&VERSION.to_le_bytes());
+        let count_pos = out.len();
+        out.extend_from_slice(&0u16.to_le_bytes());
+        let mut written = 0u16;
+        for (name, (key, value)) in &self.entries {
+            let Ok(name_len) = u16::try_from(name.len()) else {
+                continue;
+            };
+            let val_bytes = value.to_bytes();
+            if val_bytes.len() > KEPT_ENTRY_BYTES {
+                continue;
+            }
+            let Ok(val_len) = u32::try_from(val_bytes.len()) else {
+                continue;
+            };
+            let entry_size = 2 + name.len() + 32 + 4 + val_bytes.len();
+            if out.len().saturating_add(entry_size) > KEPT_IMAGE_BYTES {
+                continue;
+            }
+            out.extend_from_slice(&name_len.to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(key);
+            out.extend_from_slice(&val_len.to_le_bytes());
+            out.extend_from_slice(&val_bytes);
+            written = written.saturating_add(1);
+        }
+        out[count_pos..count_pos + 2].copy_from_slice(&written.to_le_bytes());
+        out
+    }
+
+    /// Fail-closed decode of an `EXKP` v1 image against `plan`.
+    /// Returns `None` on any corruption, size violation, unknown resource name, or non-conforming value.
+    pub fn decode(plan: &Plan, bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < 8 || bytes.len() > KEPT_IMAGE_BYTES || &bytes[0..4] != MAGIC {
+            return None;
+        }
+        let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+        if version != VERSION {
+            return None;
+        }
+        let count = u16::from_le_bytes([bytes[6], bytes[7]]) as usize;
+        let mut pos = 8usize;
+        let mut entries = BTreeMap::new();
+        for _ in 0..count {
+            let nlen = u16::from_le_bytes(bytes.get(pos..pos + 2)?.try_into().ok()?) as usize;
+            pos += 2;
+            let name = core::str::from_utf8(bytes.get(pos..pos + nlen)?).ok()?;
+            pos += nlen;
+            let key: [u8; 32] = bytes.get(pos..pos + 32)?.try_into().ok()?;
+            pos += 32;
+            let vlen = u32::from_le_bytes(bytes.get(pos..pos + 4)?.try_into().ok()?) as usize;
+            pos += 4;
+            if vlen > KEPT_ENTRY_BYTES {
+                return None;
+            }
+            let vbytes = bytes.get(pos..pos + vlen)?;
+            pos += vlen;
+            let res_idx = (0..plan.resources.len())
+                .find(|&i| kept_declared(plan, i) && plan.str(plan.resources[i].name) == name)?;
+            let value = Value::from_bytes(vbytes).ok()?;
+            if !value.conforms(plan, plan.resources[res_idx].ty) {
+                return None;
+            }
+            if entries.insert(name.to_owned(), (key, value)).is_some() {
+                return None;
+            }
+        }
+        if pos != bytes.len() {
+            return None;
+        }
+        Some(Self { entries })
+    }
+}
+
+/// Returns `true` if any `Cache-Control` response header contains the `no-store` directive
+/// (RFC 9111 §5.2.2.5, case-insensitive).
+pub fn says_no_store(headers: &[(String, String)]) -> bool {
+    headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("cache-control")
+            && value.split(',').any(|part| {
+                let directive = part.trim().split('=').next().unwrap_or("").trim();
+                directive.eq_ignore_ascii_case("no-store")
+            })
+    })
+}
+
+/// Pure-Rust `#![no_std]` FIPS 180-4 SHA-256 (zero external crate dependencies).
+fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut padded = Vec::with_capacity(data.len() + 72);
+    padded.extend_from_slice(data);
+    padded.push(0x80);
+    while (padded.len() % 64) != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in padded.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for (i, word) in chunk.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *slot = slot.wrapping_add(delta);
+        }
+    }
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}

@@ -146,13 +146,10 @@ pub fn candidates() -> Vec<Scenario> {
             }
         }
     }
+    const QUEUE_BOUND: usize = 64;
     for mode in ["parallel", "queue"] {
         for separate in [false, true] {
-            for bound in [
-                exact_runner::runner::QUEUE_BOUND - 1,
-                exact_runner::runner::QUEUE_BOUND,
-                exact_runner::runner::QUEUE_BOUND + 1,
-            ] {
+            for bound in [QUEUE_BOUND - 1, QUEUE_BOUND, QUEUE_BOUND + 1] {
                 engine.push(Scenario {
                     mode: mode.into(),
                     bound,

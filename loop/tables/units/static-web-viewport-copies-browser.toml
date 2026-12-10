@@ -7,6 +7,6 @@ gate = false
 platform = "linux"
 
 package = "exact-static-web"
-paths = ["web", "runner/src/viewport.rs", "runner/src/viewport_reads.rs", "tools/browser/launch.mjs"]
+paths = ["web", "tools/browser/launch.mjs"]
 
 reason = "Chromium compares mounted and cold viewport readers, coalesced work and retirement in both modes."

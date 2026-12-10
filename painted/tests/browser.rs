@@ -8,11 +8,16 @@ fn padding_boxes_match_chromium() {
     let temp = tempfile::tempdir().unwrap();
     let mut cases = Vec::new();
     for style in ["solid"] {
-        let dir = temp.path().join(style);
-        fs::create_dir(&dir).unwrap();
+        let app = temp.path().join(format!("{style}-app"));
+        let out = temp.path().join(style);
+        fs::create_dir(&app).unwrap();
         let input = support::BORDERED;
-        let source = dir.join("app.contract");
-        fs::write(&source, input).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"dev.exact.painted","name":"Painted"}}"#,
+        )
+        .unwrap();
+        fs::write(app.join("app.contract"), input).unwrap();
         let runner = support::source(input);
         let s = support::snapshot(runner.kernel(), &[]);
         let tables = s.tables();
@@ -23,14 +28,18 @@ fn padding_boxes_match_chromium() {
             let id = n.props.str(exact_kernel::PropId::TestId).unwrap();
             clips.push(json!([id, [x + r.x, y + r.y, r.width, r.height]]));
         }
-        let status = Command::new("cargo")
-            .args(["run", "--quiet", "-p", "exact-web-js", "--", "js"])
-            .arg(source)
-            .arg("-o")
-            .arg(&dir)
-            .status()
-            .unwrap();
-        assert!(status.success(), "web fixture build failed");
+        let result = exact_static_web::build(&exact_static_web::Build {
+            app,
+            out,
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(
+            result.verdict,
+            exact_op::Verdict::Pass,
+            "web fixture build failed: {:?}",
+            result.findings
+        );
         cases.push(json!([style, clips]));
     }
     fs::write(

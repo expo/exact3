@@ -9,9 +9,9 @@ pub use cohort::{
     CohortRefusal, ManualStep, UpdatePlan,
 };
 pub use release_matrix::{
-    generate_privacy_manifest, plan_host_target, DistributionProfile, HostBuildMode,
-    HostEnvironment, OsSupportPolicy, ReleasePlatform, StabilityRow, StabilityStatus,
-    BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY,
+    generate_privacy_manifest, plan_host_target, plan_ios_build_mode, DistributionProfile,
+    HostBuildMode, HostEnvironment, OsSupportPolicy, ReleasePlatform, StabilityRow,
+    StabilityStatus, BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,45 @@ impl Target {
                     format!("unknown target {tag:?}"),
                 )
             })
+    }
+}
+
+/// Artifact target recorded inside a component archive manifest (LLP 1242 D1).
+/// Developer-host binaries use `Host(Target)`; target-neutral mobile and shared
+/// parts use their own platform triple or `"any"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArtifactTarget {
+    Host(Target),
+    IosArm64,
+    IosSimArm64,
+    AndroidArm64,
+    Any,
+}
+impl ArtifactTarget {
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::Host(target) => target.tag(),
+            Self::IosArm64 => "aarch64-apple-ios",
+            Self::IosSimArm64 => "aarch64-apple-ios-sim",
+            Self::AndroidArm64 => "aarch64-linux-android",
+            Self::Any => "any",
+        }
+    }
+
+    pub fn parse(tag: &str) -> Result<Self> {
+        if let Ok(host) = Target::parse(tag) {
+            return Ok(Self::Host(host));
+        }
+        match tag {
+            "aarch64-apple-ios" => Ok(Self::IosArm64),
+            "aarch64-apple-ios-sim" => Ok(Self::IosSimArm64),
+            "aarch64-linux-android" => Ok(Self::AndroidArm64),
+            "any" => Ok(Self::Any),
+            _ => Err(Refusal::new(
+                "toolchain.manifest-mismatch",
+                format!("unknown target {tag:?}"),
+            )),
+        }
     }
 }
 
@@ -88,10 +127,76 @@ pub enum Component {
     Javascript,
     Browser,
     IosHost,
+    IosDevHost,
+    IosSimHost,
     AndroidHost,
     GameEngine,
     ManagedRust,
     DebugSymbols,
+}
+impl Component {
+    pub fn from_part_name(name: &str) -> Option<Self> {
+        match name {
+            "core" => Some(Self::Core),
+            "javascript" => Some(Self::Javascript),
+            "browser" => Some(Self::Browser),
+            "ios-host" => Some(Self::IosHost),
+            "ios-dev-host" => Some(Self::IosDevHost),
+            "ios-sim-host" => Some(Self::IosSimHost),
+            "android-host" => Some(Self::AndroidHost),
+            "game-engine" => Some(Self::GameEngine),
+            "managed-rust" => Some(Self::ManagedRust),
+            "debug-symbols" => Some(Self::DebugSymbols),
+            _ => None,
+        }
+    }
+
+    pub fn validate_pack_target(self, target: &str) -> Result<ArtifactTarget> {
+        let parsed = ArtifactTarget::parse(target)?;
+        let valid = match self {
+            Self::Core | Self::Javascript | Self::ManagedRust => {
+                matches!(parsed, ArtifactTarget::Host(_))
+            }
+            Self::IosHost | Self::IosDevHost => parsed == ArtifactTarget::IosArm64,
+            Self::IosSimHost => parsed == ArtifactTarget::IosSimArm64,
+            Self::AndroidHost => parsed == ArtifactTarget::AndroidArm64,
+            Self::GameEngine | Self::DebugSymbols => parsed == ArtifactTarget::Any,
+            Self::Browser => matches!(parsed, ArtifactTarget::Any | ArtifactTarget::Host(_)),
+        };
+        if !valid {
+            return Err(Refusal::with_remedy(
+                "toolchain.manifest-mismatch",
+                format!("component {self:?} does not admit target {target:?}"),
+                "pack each component with its declared developer-host or platform target",
+            ));
+        }
+        Ok(parsed)
+    }
+
+    pub fn accepts_host_target(self, archive_target: &str, host_target: &str) -> Result<()> {
+        let host = Target::parse(host_target)?;
+        let parsed = self.validate_pack_target(archive_target)?;
+        let allowed = match self {
+            Self::Core | Self::Javascript | Self::ManagedRust => {
+                parsed == ArtifactTarget::Host(host)
+            }
+            Self::Browser => parsed == ArtifactTarget::Any || parsed == ArtifactTarget::Host(host),
+            Self::IosHost | Self::IosDevHost => parsed == ArtifactTarget::IosArm64,
+            Self::IosSimHost => parsed == ArtifactTarget::IosSimArm64,
+            Self::AndroidHost => parsed == ArtifactTarget::AndroidArm64,
+            Self::GameEngine | Self::DebugSymbols => parsed == ArtifactTarget::Any,
+        };
+        if !allowed {
+            return Err(Refusal::with_remedy(
+                "toolchain.manifest-mismatch",
+                format!(
+                    "archive target {archive_target} differs from bootstrap target {host_target}"
+                ),
+                "run the bootstrap built for the pack's target or pin a pack built for this host",
+            ));
+        }
+        Ok(())
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -104,6 +209,8 @@ pub enum Use {
     Hostless,
     WebBuild,
     Browser,
+    IosDeviceStamp,
+    IosSimStamp,
 }
 #[derive(Clone, Debug)]
 pub struct Pack {

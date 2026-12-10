@@ -17,6 +17,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps", "contract/corpus", "engine", "model", "runner", "toolchain/web-bake"]
+paths = ["web", "apps", "contract/corpus", "engine", "model", "toolchain/web-bake"]
 
 reason = "Corpus accounting, complete node/style/expression matrices, resource wire and lifetime products, derive and routed publication comparisons exceed the blocking processor allowance. Browser fixture writers and the manual census keep their separate invocations."

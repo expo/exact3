@@ -14,6 +14,65 @@ pub fn run(request: &Request) -> Outcome {
     let unset = "set EXACT_TOOLCHAIN_ORIGIN to an HTTPS URL, or run \
                  exact-bootstrap APP DIRECTORY CACHE --airgapped-origin -- update [--check]";
     let check = request.flag("check");
+    let releases = request.flag("releases");
+    let all_pages = request.flag("all-pages");
+    let trust_root_arg = request.path("trust-root");
+    if all_pages && !releases {
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::CLI_UNEXPECTED_ARGUMENT,
+            "--all-pages requires --releases",
+        )
+        .lost("No catalog or pin was checked.")
+        .fix(Fix::command(
+            "Pass --check --releases --all-pages",
+            Applicability::None,
+            ["exact", "update", "--check", "--releases", "--all-pages"],
+        ))]);
+    }
+    if trust_root_arg.is_some() && !releases {
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::CLI_UNEXPECTED_ARGUMENT,
+            "--trust-root requires --releases",
+        )
+        .lost("No catalog or pin was checked.")
+        .fix(Fix::command(
+            "Pass --check --releases --trust-root <path>",
+            Applicability::None,
+            ["exact", "update", "--check", "--releases"],
+        ))]);
+    }
+    if releases {
+        if !check {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CLI_MISSING_ARGUMENT,
+                "--releases is read-only and requires --check",
+            )
+            .lost("No catalog was read and app.json was not changed.")
+            .fix(Fix::command(
+                "List verified releases read-only",
+                Applicability::None,
+                ["exact", "update", "--check", "--releases", "--json"],
+            ))]);
+        }
+        let anchor = trust_root_arg
+            .or_else(|| {
+                std::env::var_os("EXACT_TOOLCHAIN_TRUST_ROOT")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+            })
+            .unwrap_or_else(|| request.cwd.clone());
+        let result = std::env::var_os("EXACT_TOOLCHAIN_ORIGIN")
+            .filter(|origin| !origin.is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| Refusal::new("toolchain.offline", unset))
+            .and_then(|origin| {
+                exact_toolchain::catalog::list_releases(&origin, &anchor, all_pages, false)
+            });
+        return match result {
+            Ok(catalog) => Outcome::new(serde_json::json!(catalog), catalog.text()),
+            Err(error) => Outcome::refused(vec![finding(error)]),
+        };
+    }
     let result = std::env::var_os("EXACT_TOOLCHAIN_ORIGIN")
         .filter(|origin| !origin.is_empty())
         .map(PathBuf::from)

@@ -13,9 +13,9 @@ impl StyledPlatform for Measure {
         let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
         let size = r.runs[0].style.font_size;
         let width = match r.width {
-            exact_kernel::AxisOffer::Definite(w) => (len as f32 * size * 0.5).min(w),
-            exact_kernel::AxisOffer::MinContent => 0.,
-            exact_kernel::AxisOffer::MaxContent => len as f32 * size * 0.5,
+            exact_schema::AxisOffer::Definite(w) => (len as f32 * size * 0.5).min(w),
+            exact_schema::AxisOffer::MinContent => 0.,
+            exact_schema::AxisOffer::MaxContent => len as f32 * size * 0.5,
         };
         Metrics {
             width,
@@ -37,7 +37,7 @@ fn selected(source: &str) -> Lifecycle<CoreEngine> {
                 font: 17.,
             },
             platform: Box::new(Measure),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .unwrap();

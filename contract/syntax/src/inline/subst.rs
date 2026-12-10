@@ -205,6 +205,18 @@ pub(super) fn renamed_locals(e: &Expr, map: &BTreeMap<String, String>) -> Expr {
     subst_expr(e, &mut s)
 }
 
+/// Substitute value identifiers in `e` using `map` (never rewriting call heads or
+/// shadowed binders). Used for derive-hygiene template substitution in `a11y-merge`.
+pub fn subst_values(e: &Expr, map: &BTreeMap<String, Expr>) -> Expr {
+    if map.is_empty() {
+        return e.clone();
+    }
+    let none = BTreeSet::new();
+    let mut s = Subst::new(map, &none);
+    s.calls = false;
+    subst_expr(e, &mut s)
+}
+
 /// `e` with `map` substituted, for a one-off substitution; a call naming one
 /// of `records` keeps its head.
 #[cfg(test)]

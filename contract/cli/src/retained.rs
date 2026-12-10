@@ -1,12 +1,13 @@
 //! The design server's retention build: the pipeline as any build runs it, stopped once the
-//! design's retention and synthetic tokens are known (`contract_lower::retention_only`), and,
-//! on a build whose Contract the design cannot have moved, the types and expansion of the
+//! design's retention and synthetic tokens are known (`contract_lower::StopMode::RetentionOnly`),
+//! and, on a build whose Contract the design cannot have moved, the types and expansion of the
 //! last one kept ([`Kept`]) in place of checking them again.
 
+use crate::cx::CompileCx;
+use contract_lower::{LowerCapture, StopMode};
 use contract_syntax::{Expanded, File};
 use contract_types::{strings::Strings, Types};
-use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What a build's types and expansion are computed from, and them: the
@@ -42,7 +43,7 @@ pub struct Retained {
     /// write check judges again (`contract_lower::rows`).
     pub rows: Vec<contract_lower::rows::Row>,
     /// Each source's path, by source id: where a row is.
-    pub paths: Vec<std::path::PathBuf>,
+    pub paths: Vec<PathBuf>,
     /// What those rows leave to the build.
     pub left: contract_lower::rows::Left,
 }
@@ -57,58 +58,103 @@ pub enum Stop {
     Refusal,
 }
 
-#[derive(Default)]
-struct Program {
-    /// Offered for reuse to this thread's next check.
-    offered: Option<Kept>,
-    /// Keep the next check's.
-    keep: bool,
-    kept: Option<Kept>,
-    reused: bool,
-    stale: bool,
-    paths: Vec<std::path::PathBuf>,
+/// Per-build retention state carried explicitly on [`CompileCx`] (`LLP 1243.003` D1, `P12`).
+pub(crate) struct RetentionState {
+    pub(crate) offered: Option<Kept>,
+    pub(crate) keep: bool,
+    pub(crate) kept: Option<Kept>,
+    pub(crate) reused: bool,
+    pub(crate) stale: bool,
+    pub(crate) paths: Vec<PathBuf>,
+    pub(crate) stop: StopMode,
+    pub(crate) offered_scan: Option<contract_lower::DesignScan>,
+    pub(crate) capture: LowerCapture,
 }
 
-thread_local! {
-    static PROGRAM: RefCell<Program> = RefCell::new(Program::default());
-}
-
-/// Restore the compiler's thread state even when a caller catches a panic.
-struct Scope(Option<Program>, bool, bool, bool);
-
-impl Drop for Scope {
-    fn drop(&mut self) {
-        contract_lower::retention_only(self.1);
-        contract_lower::first_refusal(self.2);
-        contract_lower::before_view(self.3);
-        let outer = self.0.take().unwrap_or_default();
-        PROGRAM.with(|p| *p.borrow_mut() = outer);
+impl RetentionState {
+    pub(crate) fn new(offered: Option<Kept>, stop: StopMode) -> Self {
+        Self {
+            offered,
+            keep: true,
+            kept: None,
+            reused: false,
+            stale: false,
+            paths: Vec::new(),
+            stop,
+            offered_scan: None,
+            capture: LowerCapture::default(),
+        }
     }
-}
 
-/// Run `run` on this thread's compiler with `offered` to reuse: stopped at
-/// the design's retention (`None`) or as `stop` says.
-fn scoped<R>(offered: Option<Kept>, stop: Option<Stop>, run: impl FnOnce() -> R) -> (R, Program) {
-    let outer = PROGRAM.with(|p| {
-        std::mem::replace(
-            &mut *p.borrow_mut(),
-            Program {
-                offered,
-                keep: true,
-                ..Program::default()
-            },
-        )
-    });
-    let scope = Scope(
-        Some(outer),
-        contract_lower::retention_only(stop.is_none()),
-        contract_lower::first_refusal(stop.is_some()),
-        contract_lower::before_view(stop == Some(Stop::View)),
-    );
-    let result = contract_lower::with_design_scan(run);
-    let program = PROGRAM.with(|p| std::mem::take(&mut *p.borrow_mut()));
-    drop(scope);
-    (result, program)
+    pub(crate) fn reuse(
+        &mut self,
+        file: &File,
+        strings: &Option<Arc<Strings>>,
+        mapped: bool,
+    ) -> Option<(Types, Expanded)> {
+        let offered = self.offered.take()?;
+        // A design that doesn't parse is a doubt, whatever the loader made of
+        // it: checked again (condition (c)).
+        let parses = file
+            .design
+            .iter()
+            .chain(&file.package_designs)
+            .all(|d| exact_forma::parse(&d.text).is_ok());
+        let same = parses
+            && offered.mapped == mapped
+            && offered.strings == *strings
+            && offered.file == cleared(file);
+        if !same {
+            // Declined, it stays offered: a write check keeps it.
+            self.offered = Some(offered);
+            return None;
+        }
+        self.reused = true;
+        self.offered_scan = offered.scan;
+        Some((offered.types, offered.expanded))
+    }
+
+    pub(crate) fn keep(
+        &mut self,
+        file: &File,
+        strings: &Option<Arc<Strings>>,
+        mapped: bool,
+        checked: contract_types::Checked<'_>,
+    ) {
+        if self.keep {
+            self.kept = Some(Kept {
+                file: cleared(file),
+                strings: strings.clone(),
+                mapped,
+                types: checked.types,
+                expanded: checked.expanded,
+                scan: self.capture.design_scan.take(),
+            });
+        }
+    }
+
+    pub(crate) fn verify(
+        &mut self,
+        fresh: (&Types, &Expanded),
+        reused: (&Types, &Expanded),
+    ) -> bool {
+        let same = format!("{:?}", fresh.0) == format!("{:?}", reused.0) && fresh.1 == reused.1;
+        if !same {
+            self.stale = true;
+            self.offered_scan = None;
+        }
+        same
+    }
+
+    pub(crate) fn refused_fresh(&mut self) {
+        self.stale = true;
+    }
+
+    pub(crate) fn keep_paths(&mut self, paths: &[PathBuf]) {
+        if self.keep {
+            self.paths = paths.to_vec();
+        }
+    }
 }
 
 /// `file` as types and expansion read it: the designs, which only lowering
@@ -125,23 +171,32 @@ fn cleared(file: &File) -> File {
 /// Build the app at `path` as far as its design's retention, reusing
 /// `offered`'s types and expansion where the loaded program, its strings
 /// and how it is checked are what they were computed from; else checking
-/// them as any build does. Pure but for the files read and this thread's
-/// lowering state.
+/// them as any build does.
 pub fn retention_build(path: &Path, offered: Option<Kept>) -> Retained {
-    let _ = contract_lower::synthetic_candidates();
-    let _ = contract_lower::retention();
-    let _ = contract_lower::rows::rows();
-    let _ = contract_lower::rows::left();
-    let (_, program) = scoped(offered, None, || crate::compile_path_all(path, false));
+    let mut cx = CompileCx::empty();
+    retention_build_in(&mut cx, path, offered)
+}
+
+pub(crate) fn retention_build_in(
+    cx: &mut CompileCx<'_>,
+    path: &Path,
+    offered: Option<Kept>,
+) -> Retained {
+    let prev = cx
+        .retention
+        .replace(RetentionState::new(offered, StopMode::RetentionOnly));
+    let _ = crate::compile_path_all_in(cx, path, false);
+    let state = cx.retention.take().expect("retention state set for build");
+    cx.retention = prev;
     Retained {
-        retention: contract_lower::retention(),
-        candidates: contract_lower::synthetic_candidates(),
-        kept: program.kept,
-        reused: program.reused,
-        stale: program.stale,
-        rows: contract_lower::rows::rows(),
-        paths: program.paths,
-        left: contract_lower::rows::left(),
+        retention: state.capture.retention,
+        candidates: state.capture.synthetic_candidates,
+        kept: state.kept,
+        reused: state.reused,
+        stale: state.stale,
+        rows: state.capture.rows,
+        paths: state.paths,
+        left: state.capture.left,
     }
 }
 
@@ -160,72 +215,45 @@ pub struct Check {
 /// writes other motion values into it is checked again). `kept` is left
 /// holding that program's work.
 pub fn check_path_reusing(path: &Path, kept: &mut Option<Kept>, stop: Stop) -> Check {
-    let build = || {
-        let src = crate::read_source(path).map_err(|e| vec![e])?;
-        let surfaces = stop == Stop::Refusal;
-        crate::compile_path_checked(path, &src, false, surfaces, contract_lower::Profile::Web)
+    let mut cx = CompileCx::empty();
+    check_path_reusing_in(&mut cx, path, kept, stop)
+}
+
+pub(crate) fn check_path_reusing_in(
+    cx: &mut CompileCx<'_>,
+    path: &Path,
+    kept: &mut Option<Kept>,
+    stop: Stop,
+) -> Check {
+    let stop_mode = match stop {
+        Stop::View => StopMode::BeforeView,
+        Stop::Refusal => StopMode::FirstRefusal,
     };
-    let (result, program) = scoped(kept.take(), Some(stop), build);
-    *kept = match program.reused {
-        true => program.kept,
-        false => program.offered,
+    let prev = cx
+        .retention
+        .replace(RetentionState::new(kept.take(), stop_mode));
+    let result = (|| {
+        let src = crate::read_source_in(cx, path).map_err(|e| vec![e])?;
+        let surfaces = stop == Stop::Refusal;
+        crate::compile_path_checked_in(
+            cx,
+            path,
+            &src,
+            false,
+            surfaces,
+            contract_lower::Profile::Web,
+        )
+    })();
+    let state = cx.retention.take().expect("retention state set for check");
+    cx.retention = prev;
+    *kept = match state.reused {
+        true => state.kept,
+        false => state.offered,
     };
     Check {
         first: result.err().and_then(|all| all.into_iter().next()),
-        reused: program.reused,
+        reused: state.reused,
     }
-}
-
-/// The offered types and expansion, when `file`, `strings` and `mapped`
-/// are what they were computed from; none otherwise, or when nothing is
-/// offered (any build but the design server's).
-pub(crate) fn reuse(
-    file: &File,
-    strings: &Option<Arc<Strings>>,
-    mapped: bool,
-) -> Option<(Types, Expanded)> {
-    let offered = PROGRAM.with(|p| p.borrow_mut().offered.take())?;
-    // A design that doesn't parse is a doubt, whatever the loader made of
-    // it: checked again (condition (c)).
-    let parses = file
-        .design
-        .iter()
-        .chain(&file.package_designs)
-        .all(|d| exact_forma::parse(&d.text).is_ok());
-    let same = parses
-        && offered.mapped == mapped
-        && offered.strings == *strings
-        && offered.file == cleared(file);
-    if !same {
-        // Declined, it stays offered: a write check keeps it.
-        PROGRAM.with(|p| p.borrow_mut().offered = Some(offered));
-        return None;
-    }
-    PROGRAM.with(|p| p.borrow_mut().reused = true);
-    contract_lower::offer_design_scan(offered.scan);
-    Some((offered.types, offered.expanded))
-}
-
-/// Keep what `file` checked to, when the design server asked.
-pub(crate) fn keep(
-    file: &File,
-    strings: &Option<Arc<Strings>>,
-    mapped: bool,
-    checked: contract_types::Checked<'_>,
-) {
-    PROGRAM.with(|p| {
-        let mut p = p.borrow_mut();
-        if p.keep {
-            p.kept = Some(Kept {
-                file: cleared(file),
-                strings: strings.clone(),
-                mapped,
-                types: checked.types,
-                expanded: checked.expanded,
-                scan: contract_lower::take_design_scan(),
-            });
-        }
-    })
 }
 
 /// Whether reused types and expansion are to be checked against fresh ones
@@ -233,32 +261,4 @@ pub(crate) fn keep(
 /// read the design fails a test instead of going stale.
 pub(crate) fn verifying() -> bool {
     std::env::var_os("EXACT_FORMA_RETENTION_VERIFY").is_some()
-}
-
-/// Whether the `reused` types and expansion are the `fresh` ones; a
-/// mismatch is said ([`Retained::stale`]).
-pub(crate) fn verify(fresh: (&Types, &Expanded), reused: (&Types, &Expanded)) -> bool {
-    let same = format!("{:?}", fresh.0) == format!("{:?}", reused.0) && fresh.1 == reused.1;
-    if !same {
-        PROGRAM.with(|p| p.borrow_mut().stale = true);
-        contract_lower::offer_design_scan(None);
-    }
-    same
-}
-
-/// Checking again refused what reuse would have taken (condition (b)): said
-/// as [`Retained::stale`].
-pub(crate) fn refused_fresh() {
-    PROGRAM.with(|p| p.borrow_mut().stale = true);
-}
-
-/// Keep each source's path, when the design server asked: where its rows
-/// are.
-pub(crate) fn keep_paths(paths: &[std::path::PathBuf]) {
-    PROGRAM.with(|p| {
-        let mut p = p.borrow_mut();
-        if p.keep {
-            p.paths = paths.to_vec();
-        }
-    })
 }

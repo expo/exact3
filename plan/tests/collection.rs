@@ -441,9 +441,25 @@ fn collection_key_excludes_string_enums() {
 
 #[test]
 fn collection_region_inherits_its_list_arm() {
-    assert_refused(Refusal::Region, |plan, decl| {
-        plan.regions[decl.region.0 as usize].arm = Some(ArmsId(0));
-    });
+    // A site with a parent is refused at plan validation if its arm disagrees with its parent's.
+    let (mut plan, decl) = notes(false);
+    plan.regions[decl.region.0 as usize].arm = Some(ArmsId(0));
+    assert_eq!(
+        plan.validate().err(),
+        Some(PlanError::BadReference {
+            table: "regions",
+            row: decl.region.0,
+            field: "arm",
+        })
+    );
+    assert_eq!(
+        CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).err(),
+        Some(Error::Format(PlanError::BadReference {
+            table: "regions",
+            row: decl.region.0,
+            field: "arm",
+        }))
+    );
 }
 
 #[test]

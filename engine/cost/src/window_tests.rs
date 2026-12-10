@@ -566,12 +566,6 @@ pub(in crate::tests) fn window_blocking() -> Vec<String> {
     read_window(&SIZES[..2], Counter::Instructions)
 }
 
-pub(in crate::tests) fn window_hourly() -> Vec<String> {
-    let mut errors = read_window(&SIZES, Counter::Instructions);
-    errors.extend(state::window_move(Counter::Instructions));
-    errors
-}
-
 #[test]
 fn a_host_scroll_exchanges_one_row_with_one_or_two_spacers() {
     let bytes = wide_plan(true);

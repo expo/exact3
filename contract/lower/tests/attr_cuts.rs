@@ -4,7 +4,7 @@ mod legacy;
 mod press;
 
 use contract_lower::{LowerError, Profile, Sites};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 
@@ -306,7 +306,7 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
                 .map(|id| plan.binding(id))
                 .find(|row| {
                     row.kind == exact_plan::BindingKind::Prop
-                        && row.id == exact_kernel::PropId::ListStyle as u16
+                        && row.id == exact_kernel_style::PropId::ListStyle as u16
                 })
                 .unwrap();
             assert!(row.written, "{style}");
@@ -350,7 +350,7 @@ fn a_lists_projection_is_its_list_style() {
             .map(|id| plan.binding(id))
             .any(|row| {
                 row.kind == exact_plan::BindingKind::Prop
-                    && row.id == exact_kernel::PropId::ListRows as u16
+                    && row.id == exact_kernel_style::PropId::ListRows as u16
             })
     };
     let own = "list listStyle=\"none\" testId=\"feed\"\n      text \"Row\"\n      text \"Row\"";
@@ -403,17 +403,17 @@ fn a_lists_projection_is_its_list_style() {
 const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "press",
-        include_str!("../../../host/web-js/conformance/press.contract"),
+        include_str!("fixtures/press.contract"),
         "3c5a01abd188c2734d2b7f684c92a3a1f4e673aeda457eb523dfadd1a2b7d2e5",
     ),
     (
         "press-paint",
-        include_str!("../../../host/web-js/conformance/press-paint.contract"),
+        include_str!("fixtures/press-paint.contract"),
         "2a10301c1fe7f2f508f9ed15449da7fa634a4e455a7fdd4af6553338b9d79bc9",
     ),
     (
         "rowsmore",
-        include_str!("../../../host/web-js/conformance/rowsmore.contract"),
+        include_str!("fixtures/rowsmore.contract"),
         "7c63cfd1844f7dd7b3152bb681d6d16d183e4dd360f052cc65ab6a838a90bfa8",
     ),
     (

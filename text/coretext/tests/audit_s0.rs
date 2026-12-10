@@ -12,7 +12,7 @@ use std::{cell::RefCell, collections::BTreeMap, ops::Range, rc::Rc, time::Instan
 #[path = "support/textkit.rs"]
 mod textkit;
 
-const CAPTURES: &str = include_str!("../../../textflow/tests/corpus/breaks.txt");
+const CAPTURES: &str = include_str!("../../engine/tests/breaks.txt");
 const WRITTEN: &str = include_str!("corpus/paragraphs.tsv");
 
 #[derive(Clone)]

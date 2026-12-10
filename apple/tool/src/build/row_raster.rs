@@ -101,10 +101,35 @@ mod tests {
         SwiftHooks {
             row_recycle: true,
             row_raster: true,
+            images: true,
             ..SwiftHooks::default()
         }
         .emit(&mut opted_in);
         assert!(opted_in.contains("RowRasterHost.prepareApply("));
         assert!(opted_in.contains("RowRasterHost.detach(from: view)"));
+        assert!(opted_in.contains("coordinateImageDecodedBudget"));
+        assert!(opted_in.contains("trimImageDecodedCache"));
+    }
+
+    #[test]
+    fn launch_hooks_use_transport_app_delegate_and_delivery_hooks_transfer_single_open_1240_002() {
+        let release_transport = super::super::launch_hooks(false, false, true, false, false);
+        assert!(release_transport.contains("typealias LaunchAppDelegate = TransportAppDelegate"));
+        assert!(!release_transport.contains("class LaunchAppDelegate"));
+
+        let release_plain = super::super::launch_hooks(false, false, false, false, false);
+        assert!(release_plain.contains("typealias LaunchAppDelegate = UIResponder"));
+        assert!(!release_plain.contains("TransportAppDelegate"));
+
+        let mut deliv = String::new();
+        SwiftHooks {
+            delivery: super::super::DeliveryHooks::View,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut deliv);
+        assert!(
+            deliv.contains("func prepareScreenDeliveryPlan(_ screen: ScreenController) -> Data?")
+        );
+        assert!(deliv.contains("DeliveryHost.transfer(from: screen, to: view)"));
     }
 }

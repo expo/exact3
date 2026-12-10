@@ -2,9 +2,9 @@
 //! locals, lowered to `BindLocal`/`LoadLocal`/`DropLocal` and proven on the
 //! runner over `contract/corpus/let.contract`.
 
+use crate::exact_runner::{DataError, DataSource, Event, Runner};
 use exact_kernel::{Kernel, Offer, PropId};
 use exact_plan::{Opcode, Plan, Value};
-use exact_runner::{DataError, DataSource, Event, Runner};
 use std::path::Path;
 
 struct NoData;
@@ -45,7 +45,7 @@ fn ops(plan: &Plan, action: &str, op: Opcode) -> usize {
         .iter()
         .find(|a| plan.str(a.name) == action)
         .unwrap();
-    exact_runner::vm::instructions(plan.code(a.body))
+    crate::exact_runner::vm::instructions(plan.code(a.body))
         .map(Result::unwrap)
         .filter(|i| i.op == op)
         .count()

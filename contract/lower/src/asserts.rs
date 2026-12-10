@@ -104,6 +104,8 @@ pub fn compile_assert_plan(
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
         arm_scopes: BTreeMap::new(),
+        declaration_arms: Default::default(),
+        carried_rows: &[],
         font_stacks: BTreeMap::new(),
         declared_fonts: BTreeMap::new(),
         font_files: Vec::new(),
@@ -118,6 +120,7 @@ pub fn compile_assert_plan(
         part_names: Vec::new(),
         library_nodes: Vec::new(),
         components: components::Compiled::default(),
+        cx: crate::cx::LowerCx::default(),
     };
 
     if let Err(e) = l.declare_shapes(file) {
@@ -274,6 +277,8 @@ pub fn compile_route_pages_plan(
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
         arm_scopes: BTreeMap::new(),
+        declaration_arms: Default::default(),
+        carried_rows: &[],
         font_stacks: BTreeMap::new(),
         declared_fonts: BTreeMap::new(),
         font_files: Vec::new(),
@@ -288,6 +293,7 @@ pub fn compile_route_pages_plan(
         part_names: Vec::new(),
         library_nodes: Vec::new(),
         components: components::Compiled::default(),
+        cx: crate::cx::LowerCx::default(),
     };
 
     if let Err(e) = l.declare_shapes(file) {

@@ -28,20 +28,15 @@ fn modal_and_root_numeric_derive_publish() {
 }
 #[test]
 fn runner_refuses_the_derive_before_releasing_a_command() {
+    #[path = "support/core_engine.rs"]
+    mod core_engine;
     let plan = contract::compile(include_str!("fixtures/modal-derive/app.contract")).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let mut runner = core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
     let mut frames = vec![];
     for id in ["refuse", "reveal", "refuse"] {
         let key = runner.kernel().find_first_by_test_id(id).unwrap();
         let node = runner.kernel().node_by_key(key).unwrap().id;
-        let accepted = runner.dispatch(node, exact_runner::Event::Press).is_ok();
+        let accepted = runner.dispatch(node, core_engine::TestEvent::Press).is_ok();
         let commands = runner.take_commands().len();
         let key = runner.kernel().find_first_by_test_id("value").unwrap();
         let value = runner

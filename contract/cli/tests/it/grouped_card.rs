@@ -132,7 +132,7 @@ fn a_sections_shadow_follows_disabled_and_checked_states() {
             (Some("select"), Some(4.)),
         ] {
             if let Some(action) = action {
-                r.dispatch(id(&r, action), exact_runner::Event::Press)
+                r.dispatch(id(&r, action), crate::exact_runner::Event::Press)
                     .unwrap();
             }
             assert_eq!(

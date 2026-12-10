@@ -327,6 +327,7 @@ fn publish_walk(count: usize, distinct: bool, scan: bool, rebuild: Option<&str>)
         None,
         ColdEntries::Automatic,
         drawing::Transport::Worker,
+        crate::Measure::ExactBrotli,
         &mut census,
     );
     let elapsed = start.elapsed();

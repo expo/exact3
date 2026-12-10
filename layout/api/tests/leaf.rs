@@ -593,7 +593,7 @@ fn a_vertical_measured_leaf_refuses_before_reading_its_measurement() {
     assert_eq!(
         job.write(move |tree| {
             let mut style = tree.style(leaf).clone();
-            style.writing.mode = WritingMode::VerticalLr;
+            style.writing.mode = WritingMode::SidewaysLr;
             tree.set_style(leaf, style);
         }),
         WriteDisposition::Applied

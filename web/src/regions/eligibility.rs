@@ -99,10 +99,25 @@ pub(crate) fn data_eligible(plan: &Plan) -> bool {
     if plan.facts.publication_work.exclude_data_regions {
         return supports_deferred_regions(plan) && plan.router.is_some();
     }
+    let has_request_render = plan
+        .routes
+        .iter()
+        .any(|route| route.render == exact_plan::RenderPolicy::Request);
+    let has_static_pages = plan
+        .routes
+        .iter()
+        .any(|route| crate::static_pages::is_static_pages_route(plan, route));
+    // Admit zero-resource local-state apps only when they either have statically enumerated
+    // `pages="@static"` routes (Curve E2) or scale past 8 routes (Curve B1/C), so small
+    // 2-3 route local-state apps keep their existing inline HTML/JS layout (`route_tests`,
+    // `sensitive_fields`).
+    let authored_routes = plan.routes.iter().filter(|r| !r.notfound).count();
+    let local_state_share = plan.resources.is_empty()
+        && !has_request_render
+        && (has_static_pages || authored_routes >= 8);
     plan.router.is_some()
-        && (!plan.mutations.is_empty() || route_addressed(plan))
-        && !plan.routes.iter().any(|route| route.tab)
-        && !crate::commands::browser(plan)
+        && (!plan.mutations.is_empty() || route_addressed(plan) || local_state_share)
+        && !crate::commands::requires_sync_activation(plan)
         && !crate::window_mode::enabled(plan)
         && !crate::height_drag::releases(plan)
 }

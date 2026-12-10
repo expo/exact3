@@ -1,8 +1,13 @@
 use super::saves_product::{self, Scenario};
+use exact_data_seam::{FailureKind, Outcome, Response};
 use exact_kernel::{Kernel, PropId};
-use exact_runner::{FailureKind, Outcome, Response, Runner, Value};
+use exact_plan::Value;
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "core_engine.rs"]
+mod core_engine;
+use core_engine::TestRunner as Runner;
 
 #[allow(dead_code)]
 pub fn blocking(s: &Scenario) -> bool {
@@ -249,17 +254,12 @@ impl Trace {
             };
             // An automatic host advances as the reply lands, as the engine's
             // `deliver` does: a `then` it refuses is the delivery's verdict.
-            let mut refusal = None;
-            match self
-                .runner
-                .fulfill_reporting_refusal(ticket, outcome, &mut refusal)
-            {
-                Ok(_)
-                    if (self.automatic && self.runner.land_then().error.is_some())
-                        || refusal.is_some() =>
-                {
-                    "CommitRefused"
-                }
+            let res = if self.automatic {
+                self.runner.fulfill(ticket, outcome)
+            } else {
+                self.runner.fulfill_unlanded(ticket, outcome)
+            };
+            match res {
                 Ok(_) => "Accepted",
                 Err(_) => "CommitRefused",
             }
@@ -272,7 +272,7 @@ impl Trace {
         if self.automatic {
             return;
         }
-        let verdict = if !self.hidden && self.runner.land_then().error.is_some() {
+        let verdict = if !self.hidden && self.runner.land_then().is_err() {
             "CommitRefused"
         } else {
             "Accepted"
@@ -295,7 +295,7 @@ pub fn trace(s: &Scenario) -> Json {
     trace_with_plan(s, plan(s))
 }
 pub fn trace_with_plan(s: &Scenario, plan: exact_plan::Plan) -> Json {
-    let runner = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let runner = Runner::boot(plan, (), Default::default(), "/").unwrap();
     let mut ids: Vec<_> = [
         "heading",
         "help",
@@ -480,7 +480,7 @@ impl Trace {
         self.frame("Accepted", None);
     }
     fn clock(&mut self, ms: f64) {
-        self.runner.set_live_clock(Some(Box::new(move || ms)));
+        self.runner.set_live_clock(Box::new(move || ms));
         self.steps.push(json!({"action":"clock","ms":ms}));
         self.frame("Accepted", None);
     }

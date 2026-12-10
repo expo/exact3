@@ -72,6 +72,39 @@ fn operation(args: &[String]) -> Result<Outcome> {
             "The optimized host inputs pass input-check.",
         ));
     }
+    if let Some(verb @ ("pack-dev-sim" | "pack-dev-device")) = args.first().map(String::as_str) {
+        let Some(out) = args.get(1) else {
+            return Err(Failure::usage(
+                ids::CLI_MISSING_ARGUMENT,
+                format!("{verb} requires an output directory: exact-apple-tool {verb} <out> [--commit <40-hex>]"),
+            ));
+        };
+        let commit = if args.get(2).map(String::as_str) == Some("--commit") {
+            args.get(3).cloned().ok_or_else(|| {
+                Failure::usage(
+                    ids::CLI_MISSING_ARGUMENT,
+                    "--commit requires a 40-hex commit",
+                )
+            })?
+        } else {
+            exact_apple_tool::run("git", &exact_apple_tool::strings(&["rev-parse", "HEAD"]))?
+                .trim()
+                .to_string()
+        };
+        let manifest = if verb == "pack-dev-sim" {
+            build::dev_host::pack_dev_sim(std::path::Path::new(out), &commit)?
+        } else {
+            build::dev_host::pack_dev_device(std::path::Path::new(out), &commit)?
+        };
+        return Ok(Outcome::new(
+            serde_json::json!({ "manifest": manifest.display().to_string(), "commit": commit }),
+            format!(
+                "Packed unsigned {} host at {}",
+                &verb[5..],
+                manifest.display()
+            ),
+        ));
+    }
     let simulator = match args.get(1).map(String::as_str) {
         Some("simulator") => true,
         Some("device") => false,

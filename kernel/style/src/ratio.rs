@@ -100,6 +100,7 @@ impl AspectRatio {
 }
 
 fn number(token: &str) -> Option<f32> {
+    crate::style::parse_css_number(token)?;
     let n = exact_num::parse_f32(token).ok()?;
     (n.is_finite() && n >= 0.0).then_some(n)
 }

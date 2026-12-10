@@ -12,7 +12,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod motion;
+mod summary;
 use motion::{literal_roles, split_top, Part};
+pub use summary::{summary, FileRefSummary};
 
 /// Status intrinsics resolve their target before looking up a function.
 pub const STATUS_CALLS: &[&str] = &["pending", "failed", "failure", "current"];

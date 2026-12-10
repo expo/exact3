@@ -201,6 +201,9 @@ fi
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi
+cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-android-tool --bin exact-android-tool -- \
+    gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" >/dev/null
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
 cat > "$stage/jni.map" <<'MAP'
@@ -310,6 +313,12 @@ if [ -n "$world_game" ]; then
                 --contract vulkan "$stage/assets/$world_game.shaders" \
                 --meta "$stage/bake.meta" --assets "$stage/assets/$world_game.assets"
             ;;
+        exact-game-vector-swarm)
+            cargo run --offline --manifest-path "$root/game/Cargo.toml" \
+                -p exact-game-vector-swarm --example bake_shaders -- \
+                --contract vulkan "$stage/assets/$world_game.shaders" \
+                --meta "$stage/bake.meta"
+            ;;
         exact-game-drift|exact-game-greybox)
             cargo run --offline --manifest-path "$root/game/Cargo.toml" \
                 -p exact-game-android --example bake_shaders -- \
@@ -361,6 +370,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_images" = "1" ] && [ "$base" = "ExactSymbolStub.kt" ]; then
         continue
     fi
+    if [ "$has_images" = "1" ] && [ "$base" = "ImageStoreStub.kt" ]; then
+        continue
+    fi
     if [ "$has_tier2" = "1" ] && [ "$base" = "Tier2HostStub.kt" ]; then
         continue
     fi
@@ -371,6 +383,9 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
 done
 if [ "$has_images" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
+    for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
+        kt_sources="$kt_sources $imf"
+    done
 fi
 if [ "$has_tier2" = "1" ]; then
     for tf in "$root"/android/hybrid/app/src/main/java/exact/android/tier2/*.kt; do
@@ -379,7 +394,8 @@ if [ "$has_tier2" = "1" ]; then
 fi
 if [ -n "$world_game" ]; then
     javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" \
-        "$root/android/shell/java/dev/exact/shell/ExactWorldSurface.java"
+        "$root/android/shell/java/dev/exact/shell/ExactWorldSurface.java" \
+        "$root/android/shell/java/dev/exact/shell/ExactWorldGlyphs.java"
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/world/ExactWorldHost.kt"
 fi
 compile_cp="$android_jar:$kotlin_stdlib:$stage/classes"
@@ -437,13 +453,37 @@ if [ "$allow_cleartext" = "1" ]; then
     python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); s=p.read_text(); p.write_text(s.replace("android:extractNativeLibs=\"false\"", "android:extractNativeLibs=\"false\"\n        android:usesCleartextTraffic=\"true\"", 1))' "$stage/AndroidManifest.xml"
 fi
 
+if [ "$has_images" = "1" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
+    python3 - "$app_dir/assets" "$stage/assets/app_assets" <<'PYEOF'
+import os, shutil, sys
+src_root, dst_root = sys.argv[1], sys.argv[2]
+ALLOWED_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif"}
+for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+    dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not os.path.islink(os.path.join(dirpath, d)))
+    for fn in sorted(filenames):
+        if fn.startswith("."):
+            continue
+        full = os.path.join(dirpath, fn)
+        if os.path.islink(full) or not os.path.isfile(full):
+            continue
+        if os.path.splitext(fn)[1].lower() not in ALLOWED_EXT:
+            continue
+        rel = os.path.relpath(full, src_root)
+        dest = os.path.join(dst_root, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(full, dest)
+PYEOF
+fi
+
 "$build_tools/aapt2" link \
     -I "$android_jar" \
     --manifest "$stage/AndroidManifest.xml" \
     -A "$stage/assets" \
+    -0 .plan \
     -0 .shaders \
     -0 .assets \
     -0 .name \
+    -0 .exls \
     -o "$stage/unsigned.apk"
 
 (

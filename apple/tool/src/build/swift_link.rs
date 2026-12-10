@@ -378,7 +378,10 @@ fn select_piece(ctx: &SwiftLinkInputs<'_>) -> &'static str {
     } else if ctx.input_catalogue {
         if !ctx.clock {
             "shown"
-        } else if ctx.typography && !ctx.native_hints && !ctx.own.is_core() {
+        } else if ctx.typography
+            && !ctx.native_hints
+            && !(ctx.own.is_core() || ctx.own.is_dynamic_core())
+        {
             "images"
         } else {
             "inputs"

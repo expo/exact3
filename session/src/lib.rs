@@ -156,6 +156,27 @@ pub trait Carries: Engine {
     fn fixed(&self) -> Option<&'static str> {
         None
     }
+    /// Construct a fresh replay engine from `app` with explicit session overlays, preserving the
+    /// engine's session id, when supported.
+    fn from_session(
+        &self,
+        _session: &mut contract::CompileSession,
+        _app: &Path,
+    ) -> Option<Result<Self, String>>
+    where
+        Self: Sized,
+    {
+        None
+    }
+    /// Replay a `SetToken` design edit inside an explicit [`contract::CompileSession`].
+    fn replay_design_token(
+        &mut self,
+        _session: &mut contract::CompileSession,
+        _name: &str,
+        _value: &str,
+    ) -> Option<Result<Vec<String>, Verdict>> {
+        None
+    }
     /// End the engine's outside work before the session answers its close: what it left
     /// of the edits the app took; nothing, at once, for an engine with no origin
     /// collection.
@@ -184,6 +205,28 @@ impl Carries for CoreEngine {
 
     fn finish_journal_replay(&mut self) -> bool {
         CoreEngine::finish_journal_replay(self)
+    }
+
+    fn from_session(
+        &self,
+        session: &mut contract::CompileSession,
+        app: &Path,
+    ) -> Option<Result<Self, String>> {
+        let entry = crate::test_driver::entry(app);
+        let id = self.session();
+        Some(
+            exact_core_engine::Compiled::with_session(session, &entry)
+                .and_then(|compiled| exact_core_engine::CoreEngine::compiled(&compiled, id)),
+        )
+    }
+
+    fn replay_design_token(
+        &mut self,
+        session: &mut contract::CompileSession,
+        name: &str,
+        value: &str,
+    ) -> Option<Result<Vec<String>, Verdict>> {
+        Some(CoreEngine::replay_design_token(self, session, name, value))
     }
 
     fn scene_generation(&self) -> Option<u32> {

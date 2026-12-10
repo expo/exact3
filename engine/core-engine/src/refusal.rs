@@ -6,6 +6,7 @@ use crate::no_std_prelude::*;
 use exact_core_plan::{ActionError, ReadSite, Trap};
 use exact_plan::{ActionsId, Plan};
 
+#[derive(Debug)]
 pub struct ActionRefusal {
     pub action: Option<ActionsId>,
     pub error: ActionError,
@@ -66,6 +67,7 @@ impl ActionRefusal {
     }
 }
 
+#[derive(Debug)]
 pub(super) enum Reason {
     Named(&'static str),
     Message(#[cfg_attr(not(feature = "development"), allow(dead_code))] String),

@@ -527,3 +527,33 @@ component App
         launched.html
     );
 }
+
+#[test]
+fn apps_shop_emits_web_launch_script_and_preconnect_while_hello_emits_zero() {
+    let shop = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/shop/app.contract");
+    let (compiled, _) = contract::compile_path_mapped(std::path::Path::new(shop)).unwrap();
+    let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/").unwrap();
+    let set = LaunchSet::<String>::derive(&compiled);
+    let launched = document(&Plan::new(&compiled), &runner, &set).unwrap();
+    assert!(
+        launched.html.contains("data-exact-route-requests")
+            && launched.html.contains("https://shop.example/api")
+            && launched.html.contains("$headers")
+            && launched.html.contains("start("),
+        "apps/shop must emit an inline launch script for shopApi.home: {}",
+        launched.html
+    );
+    assert_eq!(
+        launched.preconnect, r#"<link rel="preconnect" href="https://shop.example" crossorigin>"#,
+        "apps/shop must emit origin preconnect hint"
+    );
+
+    // P9 zero-cost check: hello emits zero launch script and zero preconnect links.
+    let hello = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/hello/app.contract");
+    let (hello_plan, _) = contract::compile_path_mapped(std::path::Path::new(hello)).unwrap();
+    let hello_runner = crate::projection::boot(exact_plan::Plan::clone(&hello_plan), "/").unwrap();
+    let hello_set = LaunchSet::<String>::derive(&hello_plan);
+    let hello_launch = document(&Plan::new(&hello_plan), &hello_runner, &hello_set).unwrap();
+    assert!(hello_launch.html.is_empty());
+    assert!(hello_launch.preconnect.is_empty());
+}

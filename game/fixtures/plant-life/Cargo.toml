@@ -24,6 +24,8 @@ exact-game-post = { workspace = true }
 exact-game-render-core = { workspace = true }
 exact-game-session = { workspace = true }
 exact-game-web = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 exact-game-web-sound = { path = "../../web/sound" }
 exact-game-web-store = { path = "../../web/store" }
 

@@ -40,7 +40,7 @@ pub(crate) struct UseFix {
     pub(crate) error: CompileError,
 }
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     /// The module name for data code alone (`"contract": false`, LLP
     /// 1133.011 D12) that a `use` would bring, if one of `found` is.
     pub(super) fn data_only(
@@ -305,7 +305,9 @@ impl Loader<'_> {
             .ok()?
             .parent()?
             .to_path_buf();
-        let resolved = crate::resolve::resolve(
+        let mut policy = self.cx.policy.clone();
+        let resolved = crate::resolve::resolve_in(
+            policy.as_mut(),
             &spec,
             &dir,
             &self.sources.origins[from],
@@ -427,8 +429,14 @@ pub(crate) fn apply(src: &str, lines: &[UseLine]) -> String {
 }
 
 /// A loader holding the root at `root_key` alone, `src` its text.
-fn root_loader<'a>(app_root: &'a Path, root: &Path, root_key: &Path, src: &str) -> Loader<'a> {
-    Loader::new(app_root, root, root_key.to_path_buf(), src, root_key)
+fn root_loader<'a, 'b>(
+    cx: &'a mut crate::cx::CompileCx<'b>,
+    app_root: &'a Path,
+    root: &Path,
+    root_key: &Path,
+    src: &str,
+) -> Loader<'a, 'b> {
+    Loader::new(cx, app_root, root, root_key.to_path_buf(), src, root_key)
 }
 
 /// The `use` lines each file of the program rooted at `path` lacks (LLP
@@ -441,6 +449,7 @@ fn root_loader<'a>(app_root: &'a Path, root: &Path, root_key: &Path, src: &str) 
 /// neighbour (another entry, a broken fixture) is never written; one whose
 /// own refusal stops the program is left out and the rest tried again.
 pub(crate) fn use_fixes(
+    cx: &mut crate::cx::CompileCx<'_>,
     path: &Path,
     src: &str,
     app_root: &Path,
@@ -448,7 +457,7 @@ pub(crate) fn use_fixes(
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut left_out: HashSet<PathBuf> = HashSet::new();
     loop {
-        let mut loader = root_loader(app_root, path, &root_key, src);
+        let mut loader = root_loader(cx, app_root, path, &root_key, src);
         let resolve = |sources: &Sources, all: Vec<CompileError>| {
             all.into_iter()
                 .map(|e| sources.resolve(e))
@@ -507,7 +516,7 @@ pub(crate) fn use_fixes(
     }
 }
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     fn check_collection_ports<'a>(
         &self,
         units: impl Iterator<Item = &'a super::Unit> + Clone,
@@ -529,8 +538,13 @@ impl Loader<'_> {
         left_out: &HashSet<PathBuf>,
     ) -> Vec<(PathBuf, std::ops::Range<usize>)> {
         let mut beside = Vec::new();
-        for key in unreached(root_key, |key| self.cache.contains_key(key)) {
-            let Some(text) = crate::workspace_policy::read_for_diagnostics(&key) else {
+        let policy_root = self.cx.policy_root().map(Path::to_path_buf);
+        for key in unreached(root_key, policy_root.as_deref(), |key| {
+            self.cache.contains_key(key)
+        }) {
+            let Some(text) =
+                crate::workspace_policy::read_for_diagnostics(self.cx.policy.as_mut(), &key)
+            else {
                 continue;
             };
             if left_out.contains(&key) || self.cache.contains_key(&key) {
@@ -593,17 +607,18 @@ impl Loader<'_> {
 /// The `.contract` files beside `root` (not its tests, nor `root`) that
 /// `reached` says no `use` reaches, sorted; a link to a file outside
 /// `root`'s directory is not one of them.
-pub(crate) fn unreached(root: &Path, reached: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+pub(crate) fn unreached(
+    root: &Path,
+    policy_root: Option<&Path>,
+    reached: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
     let dir = root.parent().unwrap_or(Path::new("."));
-    let policy_root = crate::workspace_policy::active_root();
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.ok()?.path().canonicalize().ok())
         .filter(|p| {
-            p.starts_with(dir)
-                && policy_root.as_deref().is_none_or(|pr| p.starts_with(pr))
-                && p.is_file()
+            p.starts_with(dir) && policy_root.is_none_or(|pr| p.starts_with(pr)) && p.is_file()
         })
         .filter(|p| p.extension().is_some_and(|e| e == "contract"))
         .filter(|p| !p.to_string_lossy().ends_with(".test.contract"))
@@ -616,7 +631,7 @@ pub(crate) fn unreached(root: &Path, reached: impl Fn(&Path) -> bool) -> Vec<Pat
 type UniqueNames = Vec<HashMap<(Kind, String), String>>;
 pub(super) type ImportScopes = (UniqueNames, Vec<Scope>);
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     pub(super) fn import_scopes(&mut self) -> Result<ImportScopes, Vec<CompileError>> {
         let unique = self.unique_names();
         let mut scopes: Vec<Option<Scope>> = (0..self.units.len()).map(|_| None).collect();
@@ -636,7 +651,7 @@ impl Loader<'_> {
     }
 }
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     /// A unit's scope: its own declarations and the names its uses bring.
     /// A used file's scope is what can be named from it, its uses included,
     /// so a file can gather a library's names for others (LLP 1091 D3).
@@ -800,7 +815,7 @@ impl Loader<'_> {
     }
 }
 
-impl Loader<'_> {
+impl Loader<'_, '_> {
     pub(super) fn declaration_shapes(
         &self,
         from: usize,

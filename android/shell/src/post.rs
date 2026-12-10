@@ -12,6 +12,20 @@ pub const MAX_POST_BYTES: usize = 64 * 1024;
 /// Callback invoked on the frame thread whenever a newer HUD JSON record is ready.
 pub type RecordSink = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Callback shaping one UTF-8 line at `size_px` (`bold`) into packed `"EXSL"` bytes.
+pub type ShapeLineFn = Arc<dyn Fn(&str, f32, bool) -> Option<Vec<u8>> + Send + Sync>;
+
+/// Callback rasterizing one `(face_index, gid, size_px)` glyph into packed `"EXOG"` bytes.
+pub type RasterizeGlyphFn = Arc<dyn Fn(u32, u16, f32) -> Option<Vec<u8>> + Send + Sync>;
+
+/// Session-scoped Android OS text shaping & glyph rasterization callbacks (`P12`: owned per
+/// `ExactWorldSurface`, zero process-wide state).
+#[derive(Clone)]
+pub struct OsTextCallbacks {
+    pub shape_line: ShapeLineFn,
+    pub rasterize_glyph: RasterizeGlyphFn,
+}
+
 /// Maximum pending haptic cues buffered before Android drains them over JNI (`LLP 1226.002 D3`).
 pub const MAX_PENDING_HAPTICS: usize = 32;
 
@@ -322,5 +336,34 @@ mod tests {
         inbox.close();
         assert_eq!(inbox.try_push(3, "after-close".into()), PostStatus::Closed);
         assert_eq!(inbox.occupied(), 0);
+    }
+
+    /// Regression (LLP 1239): only the `close(...)` lifecycle adapter (`nativeDestroy`)
+    /// may close `activity.posts`; `stamp(...)` (`nativeStart`/`nativeResume`/`nativeWindowFocus`)
+    /// must never close `activity.posts` on startup or focus changes.
+    #[test]
+    fn android_stamp_adapter_never_closes_post_inbox() {
+        let src = include_str!("android.rs");
+        let stamp_start = src
+            .find("($name:ident, stamp(")
+            .expect("stamp macro arm in android.rs");
+        let close_start = src
+            .find("($name:ident, close(")
+            .expect("close macro arm in android.rs");
+        assert!(stamp_start < close_start);
+        let stamp_arm = &src[stamp_start..close_start];
+        assert!(
+            !stamp_arm.contains("posts.close()"),
+            "stamp(...) lifecycle arm must not close PostInbox; only close(...) / nativeDestroy may"
+        );
+        let close_end = src[close_start..]
+            .find("($name:ident, event(")
+            .map(|rel| close_start + rel)
+            .unwrap_or(src.len());
+        let close_arm = &src[close_start..close_end];
+        assert!(
+            close_arm.contains("posts.close()"),
+            "close(...) / nativeDestroy arm must close PostInbox"
+        );
     }
 }

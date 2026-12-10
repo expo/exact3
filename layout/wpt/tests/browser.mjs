@@ -40,6 +40,9 @@ const types = {
   ".css": "text/css",
   ".js": "text/javascript; charset=utf-8",
   ".ttf": "font/ttf",
+  ".png": "image/png",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
 };
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -165,8 +168,8 @@ try {
 
   // A declaration the browser drops is one the reading states and the browser does not use.
   const DROPPED = `[...document.querySelectorAll("*")].flatMap((element) =>
-    (element.getAttribute("style") ?? "").split(";").filter(Boolean)
-      .map((declaration) => declaration.slice(0, declaration.indexOf(":")))
+    (element.getAttribute("style") ?? "").split(";").map((s) => s.trim()).filter(Boolean)
+      .map((declaration) => declaration.slice(0, declaration.indexOf(":")).trim())
       .filter((name) => element.style.getPropertyValue(name) === "")
       .map((name) => element.localName + " " + name))`;
 

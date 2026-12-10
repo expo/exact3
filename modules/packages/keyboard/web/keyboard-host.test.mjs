@@ -1,35 +1,32 @@
-// `@exact/keyboard` made by the web host itself: two sessions in one document, each
-// started as an emitted app starts (`const $mounted=$modules(…)`, then
-// `mount($R=>{$mounted($R);…})`, host/web-js/src/facts.rs and emit.rs), dismiss only
-// the input focused inside the element their own mount built into (LLP 1172.008 E12).
-import { expect, mock, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+// `@exact/keyboard` made by `exact-static-web`'s module host (`web/src/modules.js`):
+// two sessions in one document, each started by calling `$mounted(root)`, dismiss only
+// the input focused inside the element their own mount built into (LLP 1172.008 E12, LLP 1241 D3).
+import { expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const HOST = new URL("../../../../host/web-js/", import.meta.url);
-const at = (name) => fileURLToPath(new URL(name, HOST));
-const rel = (name) => `../../../../host/web-js/${name}`;
-
-// The host files a page build generates, as the host's own module tests stand them in.
-mock.module(rel("navigation.js"), () => import(rel("../web/navigation.js")));
-for (const name of ["prompt-glue", "alert-message", "menu-rows"]) mock.module(rel(`${name}.js`), () => ({}));
-mock.module(rel("wakelock-glue.js"), () => ({ displayed: () => true }));
-mock.module(rel("names.js"), () => ({ sourceTypes: {} }));
-globalThis.location ??= new URL("http://fixture.invalid/");
-const rt = await import(rel("rt.js"));
+const MODULES_FILE = fileURLToPath(new URL("../../../../web/src/modules.js", import.meta.url));
 
 let seeds = 0;
 
-/** `modules.js` with each edit applied, its relative imports pointed at the host's files. */
+/** `web/src/modules.js` with each edit applied, loaded as a fresh ES module. */
 async function hostWith(...edits) {
-  let source = readFileSync(at("modules.js"), "utf8");
+  let source = readFileSync(MODULES_FILE, "utf8");
   for (const [anchor, replacement] of edits) {
     expect(source.split(anchor).length - 1).toBe(1);
     source = source.replace(anchor, replacement);
   }
-  source = source.replace(/from "(\.\.?\/[^"]+)"/g, (_, path) => `from "${new URL(path, HOST).href}"`);
   seeds += 1;
-  return import(`data:text/javascript;base64,${Buffer.from(`${source}\n// seed ${seeds}\n`).toString("base64")}`);
+  const dir = mkdtempSync(join(tmpdir(), "exact-keyboard-host-seed-"));
+  const file = join(dir, `modules-seed-${seeds}.mjs`);
+  try {
+    writeFileSync(file, source);
+    return await import(pathToFileURL(file).href);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function element(name, parent, document) {
@@ -45,7 +42,6 @@ function element(name, parent, document) {
     blur() {
       el.blurred += 1;
     },
-    // What `mount` asks of the element it builds into.
     dataset: {},
     firstElementChild: null,
     addEventListener() {},
@@ -58,7 +54,7 @@ function element(name, parent, document) {
 
 /** One page holding two mount elements, each with one input; `#exact-root` stays stably
  * bound to `rootA` across every boot so two sessions can only isolate focus through the
- * owning root passed into `mount(f, $root)`. */
+ * owning root passed into `$mounted(root)`. */
 function page() {
   const document = { activeElement: null };
   document.querySelector = () => null;
@@ -73,8 +69,7 @@ function page() {
   return { document, rootA, rootB, inputA, inputB };
 }
 
-/** A keyboard session started as the emitted app starts one (`export default function($root)`
- * passing `$root` to `mount($R => { $mounted($R); ... }, $root)`). */
+/** A keyboard session started as `exact-static-web` starts one (`const $mounted = modules(...); $mounted(root)`). */
 async function hostSession(host, p, root) {
   let made;
   const keyboard = async () => {
@@ -86,9 +81,8 @@ async function hostSession(host, p, root) {
   globalThis.document = p.document;
   try {
     const $mounted = host.modules(rows, { keyboard }, {}, {});
-    rt.mount(($R) => {
-      $mounted($R);
-    }, root);
+    $mounted(root);
+    await $mounted.ready?.();
   } finally {
     globalThis.document = before;
   }
@@ -118,7 +112,7 @@ async function hostSessionsOwnTheirFocus(host) {
 }
 
 test("sessions the web host makes dismiss only their own root's focused input", async () => {
-  const host = await import(at("modules.js"));
+  const host = await import(MODULES_FILE);
   expect(await hostSessionsOwnTheirFocus(host)).toEqual({ bOnA: 0, aOnA: 1, aOnB: 0, bOnB: 1 });
 });
 
@@ -135,8 +129,15 @@ test("seeded: a host context rooted at the document element blurs the other sess
   expect(await hostSessionsOwnTheirFocus(host)).toEqual({ bOnA: 1, aOnA: 1, aOnB: 1, bOnB: 1 });
 });
 
-test("seeded: a mount that never calls `$mounted` leaves every session without a root", async () => {
-  const host = await import(at("modules.js"));
-  const unmounted = { modules: (...args) => (host.modules(...args), () => {}) };
+test("seeded: a mount that never passes its root leaves every session without a root", async () => {
+  const host = await import(MODULES_FILE);
+  const unmounted = {
+    modules: (...args) => {
+      const m = host.modules(...args);
+      const noop = () => m(null);
+      noop.ready = () => m.ready();
+      return noop;
+    },
+  };
   expect(await hostSessionsOwnTheirFocus(unmounted)).toEqual({ bOnA: 0, aOnA: 0, aOnB: 0, bOnB: 0 });
 });

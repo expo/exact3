@@ -104,11 +104,15 @@ fn lower(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
 }
 
 fn word(key: &Entry) -> Checked<String> {
-    key.value
+    let raw = key
+        .value
         .as_ref()
         .and_then(Value::as_str)
-        .ok_or("dataset needs a declared data word".into())
-        .and_then(crate::projection::props::data_name)
+        .ok_or_else(|| "dataset needs a declared data word".to_string())?;
+    if raw == "exact-gesture" {
+        return Ok("data-exact-gesture".into());
+    }
+    crate::projection::props::data_name(raw)
 }
 
 fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {

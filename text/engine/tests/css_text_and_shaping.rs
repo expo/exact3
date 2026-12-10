@@ -63,7 +63,7 @@ fn space_modes_and_source_map() {
 }
 #[test]
 fn browser_corpus() {
-    let corpus = include_str!("../../../textflow/tests/corpus/breaks.txt");
+    let corpus = include_str!("breaks.txt");
     let key = corpus
         .lines()
         .find_map(|s| s.strip_prefix("# engine "))

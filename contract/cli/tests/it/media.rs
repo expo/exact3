@@ -2,7 +2,7 @@
 //! `fastSeek(id, seconds)` reaches the host every time it runs, even to the
 //! same time twice (the bound `currentTime` seeks only on a changed value),
 //! and `load(id)` loads the source again.
-use exact_runner::{DataError, DataSource, Runner, Value};
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 
 const APP: &str = r#"component App
   state hush = true

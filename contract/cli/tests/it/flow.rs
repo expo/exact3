@@ -1,7 +1,7 @@
 //! @ref LLP 1043.000 §3 D1–D4 — authoring and state-to-layout commits.
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{FlowShape, Kernel, Offer, WrapFlow};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 struct NoData;
 impl DataSource for NoData {
     fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -146,7 +146,7 @@ fn every_new_row_and_offsets_update_through_one_commit() {
         r.kernel().node_by_key(ball).unwrap().style.wrap_flow,
         WrapFlow::Both
     );
-    let json = exact_runner::agent::node(&r, r.kernel().node_by_key(leaf).unwrap().id);
+    let json = crate::exact_runner::agent::node(&r, r.kernel().node_by_key(leaf).unwrap().id);
     assert!(
         json.contains("\"flow_shapes\":[{\"kind\":\"Circle\",\"cx\":260,\"cy\":150,\"r\":68}]"),
         "{json}"

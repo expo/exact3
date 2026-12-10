@@ -26,6 +26,12 @@ pub const CAPABILITIES: exact_gpu_device::Capabilities = exact_gpu_device::Capab
 
 /// Optional GPU capabilities negotiated at Apple device creation with clean
 /// fallback to [`CAPABILITIES`] when the hardware refuses them (LLP 1226.001 D1, Z3).
+#[cfg(not(target_abi = "sim"))]
+pub const OPTIONAL_CAPABILITIES: exact_gpu_device::Capabilities = exact_gpu_device::Capabilities(
+    exact_gpu_device::Capabilities::TEXTURE_COMPRESSION_ASTC.0
+        | exact_gpu_device::Capabilities::INDIRECT_FIRST_INSTANCE.0,
+);
+#[cfg(target_abi = "sim")]
 pub const OPTIONAL_CAPABILITIES: exact_gpu_device::Capabilities =
     exact_gpu_device::Capabilities::TEXTURE_COMPRESSION_ASTC;
 

@@ -36,10 +36,10 @@ fn role_of(source: &str) -> Option<(&str, &'static str)> {
 /// token (by name, or `sf/<name>` by its `sf`) as its source form (LLP 1121 D10).
 /// An icon whose `sf` a source's SF Symbol is comes before the role whose Apple name it is, as a
 /// host resolves a computed one.
-fn literal(source: &str) -> Option<String> {
+fn literal(cx: &mut crate::cx::LowerCx, source: &str) -> Option<String> {
     let name = source.strip_prefix("symbol:")?;
-    if let Some(icon) = crate::icons::named(name) {
-        crate::icons::used(&icon.name);
+    if let Some(icon) = crate::icons::named(cx, name) {
+        crate::icons::used(cx, &icon.name);
         return Some(format!("symbol:{}", icon.form()));
     }
     role_of(source).map(|(_, role)| format!("symbol:{role}"))
@@ -48,11 +48,11 @@ fn literal(source: &str) -> Option<String> {
 /// `e` with each literal source (at the top and in every arm of a choice) written as the plan
 /// holds it, or `None` when none changes. A source computed otherwise may name any icon, so
 /// the plan keeps every one.
-pub(crate) fn roles(e: &Expr) -> Option<Expr> {
+pub(crate) fn roles(cx: &mut crate::cx::LowerCx, e: &Expr) -> Option<Expr> {
     match e {
-        Expr::Str(s, span) => literal(s).map(|s| Expr::Str(s, *span)),
+        Expr::Str(s, span) => literal(cx, s).map(|s| Expr::Str(s, *span)),
         Expr::Ternary(cond, a, b, span) => {
-            let (na, nb) = (roles(a), roles(b));
+            let (na, nb) = (roles(cx, a), roles(cx, b));
             if na.is_none() && nb.is_none() {
                 return None;
             }
@@ -64,7 +64,7 @@ pub(crate) fn roles(e: &Expr) -> Option<Expr> {
         // it folds to.
         Expr::Template(parts, span) if constant(parts).is_some() => {
             let text = constant(parts)?;
-            literal(&text).map(|s| Expr::Str(s, *span))
+            literal(cx, &text).map(|s| Expr::Str(s, *span))
         }
         // A template that starts with other text (`https://…`) names no icon;
         // one that starts with a part of `symbol:` may.
@@ -75,7 +75,7 @@ pub(crate) fn roles(e: &Expr) -> Option<Expr> {
             None
         }
         _ => {
-            crate::icons::computed();
+            crate::icons::computed(cx);
             None
         }
     }
@@ -96,8 +96,12 @@ pub(crate) fn constant(parts: &[TemplatePart]) -> Option<String> {
 
 /// An image source's warnings: a symbol by another spelling (`aliases`). An SVG file draws
 /// as a picture on every host (LLP 1011.001), so none names one.
-pub(crate) fn image_source(e: &Expr, platform: &mut Vec<LowerError>) -> Vec<LowerError> {
-    aliases(e, platform)
+pub(crate) fn image_source(
+    cx: &crate::cx::LowerCx,
+    e: &Expr,
+    platform: &mut Vec<LowerError>,
+) -> Vec<LowerError> {
+    aliases(cx, e, platform)
 }
 
 /// `lower-symbol-alias`: a literal source that names a role by another spelling builds
@@ -107,10 +111,15 @@ pub(crate) fn image_source(e: &Expr, platform: &mut Vec<LowerError>) -> Vec<Lowe
 /// use of a build says the whole advice and each later one is a line pointing at it;
 /// the caller keeps the group whole and out of [`crate::MAX_WARNINGS`], so repeated
 /// symbol advice cannot exhaust the cap and hide later warnings.
-pub(crate) fn aliases(e: &Expr, platform: &mut Vec<LowerError>) -> Vec<LowerError> {
+pub(crate) fn aliases(
+    cx: &crate::cx::LowerCx,
+    e: &Expr,
+    platform: &mut Vec<LowerError>,
+) -> Vec<LowerError> {
     match e {
         // A template of literals is linted as the literal it folds to.
         Expr::Template(parts, span) if constant(parts).is_some() => aliases(
+            cx,
             &Expr::Str(constant(parts).unwrap_or_default(), *span),
             platform,
         ),
@@ -122,7 +131,7 @@ pub(crate) fn aliases(e: &Expr, platform: &mut Vec<LowerError>) -> Vec<LowerErro
             };
             // @ref LLP 1121 D10 — an SF Symbol an icon token names, or one no host but Apple's draws.
             if let Some(sf) = s.strip_prefix("symbol:sf/") {
-                if let Some(icon) = crate::icons::named(&format!("sf/{sf}")) {
+                if let Some(icon) = crate::icons::named(cx, &format!("sf/{sf}")) {
                     return vec![alias(format!(
                         "symbol `sf/{sf}` is the icon `{}`: write `symbol:{}`",
                         icon.name, icon.name
@@ -137,7 +146,7 @@ pub(crate) fn aliases(e: &Expr, platform: &mut Vec<LowerError>) -> Vec<LowerErro
             let Some(sf) = s.strip_prefix("symbol:sf/") else {
                 return Vec::new();
             };
-            let targets = crate::icons::non_apple_targets();
+            let targets = crate::icons::non_apple_targets(cx);
             if sf.is_empty() || targets.is_empty() {
                 return Vec::new();
             }
@@ -185,8 +194,8 @@ pub(crate) fn aliases(e: &Expr, platform: &mut Vec<LowerError>) -> Vec<LowerErro
             Vec::new()
         }
         Expr::Ternary(_, a, b, _) => {
-            let mut out = aliases(a, platform);
-            out.extend(aliases(b, platform));
+            let mut out = aliases(cx, a, platform);
+            out.extend(aliases(cx, b, platform));
             out
         }
         _ => Vec::new(),
@@ -205,14 +214,18 @@ pub(crate) fn literals(e: &Expr) -> Vec<&str> {
 /// A source that is not a role (or `sf/` and a name) is refused, naming the role one spelling
 /// edit away and where the roles are listed (LLP 1116.021 D3), so a refusal does
 /// not repeat the full list. `e` is already written with roles (see [`roles`]).
-pub(crate) fn check(e: &Expr, span: Span) -> Result<(), LowerError> {
+pub(crate) fn check(cx: &crate::cx::LowerCx, e: &Expr, span: Span) -> Result<(), LowerError> {
     // A template of literals is checked as the literal it folds to, in
     // either arm of a choice too.
     match e {
         Expr::Template(parts, at) if constant(parts).is_some() => {
-            return check(&Expr::Str(constant(parts).unwrap_or_default(), *at), span);
+            return check(
+                cx,
+                &Expr::Str(constant(parts).unwrap_or_default(), *at),
+                span,
+            );
         }
-        Expr::Ternary(_, a, b, _) => return check(a, span).and_then(|()| check(b, span)),
+        Expr::Ternary(_, a, b, _) => return check(cx, a, span).and_then(|()| check(cx, b, span)),
         _ => {}
     }
     for source in literals(e) {
@@ -226,7 +239,7 @@ pub(crate) fn check(e: &Expr, span: Span) -> Result<(), LowerError> {
             && !role.starts_with("sf/")
             && !role.starts_with("icon|")
             && symbol_role(role).is_none()
-            && !crate::icons::is_refused(role)
+            && !crate::icons::is_refused(cx, role)
         {
             let near = contract_syntax::suggestion(role, SYMBOL_ROLES.iter().copied())
                 .map(|r| format!("did you mean `symbol:{r}`? "))

@@ -5,6 +5,7 @@ use exact_data_crypto::{self as crypto, AgentStream, Sha};
 use ibex_heap::{ArrayBufferCell, CellHeader, CellKind, TypedArrayCell, FLAG_TA_AUTO_LEN};
 use ibex_value::Value as JsValue;
 use ibex_vm::cap_table::{CapCallback, CapSlot};
+use ibex_vm::es2024_ops::prototype_of;
 use ibex_vm::host::HostRng;
 use ibex_vm::json_stringify::json_stringify;
 use ibex_vm::object::{alloc_object_with_proto, get_prop_by_atom, put_own_prop_unchecked};
@@ -146,6 +147,44 @@ mod tests {
             assert_refill_law(count);
         }
     }
+
+    #[test]
+    fn console_formats_error_objects_with_name_and_message() {
+        use exact_js_api::{CallSignature, EngineConfig, JsEngine};
+        use exact_js_ibex_compile::compile_module;
+        use exact_js_value::Shape;
+
+        let module = compile_module(
+            "console_err.ts",
+            r#"
+            export function run(): number {
+                console.log(new Error("disk full"));
+                console.error(new TypeError("bad arg"));
+                console.warn(new Error());
+                console.log({ ok: true });
+                return 1;
+            }
+            "#,
+        )
+        .unwrap();
+        let sig = CallSignature {
+            args: vec![],
+            result: Some(Shape::Number),
+        };
+        let mut engine = crate::IbexEngine::new(EngineConfig::default()).unwrap();
+        let out = engine
+            .call_stateless(&module, "run", &[], Some(&sig))
+            .unwrap();
+        assert_eq!(
+            out.console_lines,
+            vec![
+                "[log] Error: disk full",
+                "[error] TypeError: bad arg",
+                "[warn] Error",
+                r#"[log] {"ok":true}"#,
+            ]
+        );
+    }
 }
 
 /// Per-turn mutable host state attached to the 7 static prelude `HostCap` slots
@@ -228,6 +267,20 @@ impl CallHostState {
 /// `[log, info, warn, error, getRandomValues, randomUUID, subtle.digest]`.
 pub(crate) const PRELUDE_CAP_COUNT: usize = 7;
 
+fn is_error_object(vm: &Vm, val: JsValue) -> bool {
+    let error_proto = vm.roots.intrinsics.error_proto;
+    let mut proto = prototype_of(vm, val);
+    let mut hops = 0;
+    while !proto.is_null() && hops < 16 {
+        if proto == error_proto {
+            return true;
+        }
+        hops += 1;
+        proto = prototype_of(vm, JsValue::from_object(proto));
+    }
+    false
+}
+
 fn format_console_arg(vm: &mut Vm, val: JsValue) -> String {
     if val.is_string() {
         if let Some(p) = val.as_ptr() {
@@ -241,6 +294,9 @@ fn format_console_arg(vm: &mut Vm, val: JsValue) -> String {
         return "undefined".into();
     }
     if val.is_object() {
+        if is_error_object(vm, val) {
+            return vm.format_value(val);
+        }
         let saved = vm.push_root(val);
         let res = json_stringify(vm, val);
         let v_live = vm.root_at(saved);

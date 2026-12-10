@@ -1,8 +1,8 @@
 //! LLP 1017 P5: `fn` in Contract, expanded inline, proven on the runner.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Kernel, PropValue};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 use std::path::Path;
 
 #[derive(Default)]
@@ -98,7 +98,7 @@ component Row
     for id in ["direct", "prop"] {
         let key = r.kernel().find_by_test_id(id)[0];
         let view = r.kernel().node_by_key(key).unwrap().id;
-        r.dispatch(view, exact_runner::Event::Press).unwrap();
+        r.dispatch(view, crate::exact_runner::Event::Press).unwrap();
         assert_eq!(r.slot("selected"), Some(&Value::str(id)));
     }
 }

@@ -3,9 +3,9 @@
 //!
 //! Stage 1 audits private unstripped `.so` copies via demangled `llvm-nm` (`no_driver` plus zero
 //! `naga::`/`4naga`/`libnaga` symbols on embedded world libraries). Stage 2 validates the staged
-//! signed APK before atomic publication: ZIP32 layout (`4..=16` allowlisted entries), stored
-//! uncompressed 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs,
-//! zero WGSL payload bytes, `EXGSKEY1`+`EXVKMNF1` shader bundle framing + manifest/SPIR-V decode,
+//! signed APK before atomic publication: ZIP32 layout (at most 16 non-image entries plus up to
+//! 496 allowlisted `assets/app_assets/` bundled image assets, `4..=512` total), stored uncompressed
+//! 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs, zero WGSL payload
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
@@ -25,10 +25,20 @@ const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 const HYBRID_PLAN: &str = "assets/app.plan";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
+const HYBRID_LAUNCH_EXLS: &str = "assets/launch.exls";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
+const BUNDLED_ASSET_PREFIX: &str = "assets/app_assets/";
+/// Maximum non-image entries (manifest, resources, dex, libraries, plan, world/shader assets).
+const HYBRID_MAX_CORE_ENTRIES: usize = 16;
+/// Maximum total ZIP entries in a hybrid APK (core entries plus bounded bundled image assets).
+const HYBRID_MAX_ENTRIES: usize = 512;
+const BUNDLED_IMAGE_EXTS: [&str; 8] = [
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
+];
 /// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
 const ORIGIN_ASSET: &str = "assets/exact-origin.txt";
 const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
+const WORLD_GLYPHS_CLASS: &str = "dev.exact.shell.ExactWorldGlyphs";
 const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
 const HYBRID_MIN_SDK: u32 = 29;
 const WORLD_MIN_SDK: u32 = 33;
@@ -133,7 +143,12 @@ impl HybridTools for LiveTools<'_> {
         assets: Option<(&str, &[u8])>,
     ) -> Result<()> {
         let path = self.extract(entry_name, bytes)?;
-        if world == "plant-life" {
+        if matches!(world, "plant-life" | "vector-swarm") {
+            let pkg = if world == "plant-life" {
+                "exact-game-plant-life"
+            } else {
+                "exact-game-vector-swarm"
+            };
             let assets_path = match assets {
                 Some((aname, abytes)) => Some(self.extract(aname, abytes)?),
                 None => None,
@@ -147,7 +162,7 @@ impl HybridTools for LiveTools<'_> {
                     "--manifest-path",
                     GAME_MANIFEST,
                     "-p",
-                    "exact-game-plant-life",
+                    pkg,
                     "--example",
                     "bake_shaders",
                     "--",
@@ -160,7 +175,7 @@ impl HybridTools for LiveTools<'_> {
             }
             run(
                 &mut cmd,
-                "verify plant-life Vulkan shader bundle and SPIR-V modules",
+                &format!("verify {world} Vulkan shader bundle and SPIR-V modules"),
             )?;
             Ok(())
         } else {
@@ -398,6 +413,23 @@ fn is_dex_entry(name: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn is_bundled_image_asset(name: &str) -> bool {
+    let Some(rel) = name.strip_prefix(BUNDLED_ASSET_PREFIX) else {
+        return false;
+    };
+    if rel.is_empty()
+        || rel.starts_with('/')
+        || rel.contains('\\')
+        || rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+    {
+        return false;
+    }
+    let lower = rel.to_ascii_lowercase();
+    BUNDLED_IMAGE_EXTS.iter().any(|ext| lower.ends_with(ext))
+}
+
 /// Verify a hybrid or embedded-world APK end to end using live SDK tools.
 pub fn verify_hybrid_apk(options: &HybridVerifyOptions) -> Result<HybridSizes> {
     let workspace = crate::workspace()?;
@@ -442,12 +474,14 @@ pub(crate) fn verify_hybrid_with(
 
     // Stage 2: staged signed APK ZIP/ELF/DEX/shader/manifest/signature verification.
     let invalid = "hybrid APK ZIP directory is malformed; rebuild the APK";
-    let (directory, mut index, count) = directory_in_range(bytes, 4, 16).ok_or(invalid)?;
+    let (directory, mut index, count) =
+        directory_in_range(bytes, 4, HYBRID_MAX_ENTRIES).ok_or(invalid)?;
     let block = signature(bytes, index)
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
     let payload_end = index - block;
 
     let mut seen = HashSet::with_capacity(count);
+    let mut core_entries = 0usize;
     let mut sizes = HybridSizes {
         apk: bytes.len() as u64,
         signature: block as u64,
@@ -456,6 +490,8 @@ pub(crate) fn verify_hybrid_with(
     let mut android_lib: Option<&[u8]> = None;
     let mut surface_lib: Option<&[u8]> = None;
     let mut dex_entries: Vec<&[u8]> = Vec::new();
+    let mut plan_bytes: Option<&[u8]> = None;
+    let mut launch_exls_bytes: Option<&[u8]> = None;
     let mut world_name_bytes: Option<&[u8]> = None;
     let mut shader_entry: Option<(&str, &[u8])> = None;
     let mut asset_entry: Option<(&str, &[u8])> = None;
@@ -497,9 +533,22 @@ pub(crate) fn verify_hybrid_with(
                 if item.data.is_empty() {
                     return Err("assets/app.plan is empty".into());
                 }
+                plan_bytes = (item.method == 0).then_some(item.data);
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
+            HYBRID_LAUNCH_EXLS => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{HYBRID_LAUNCH_EXLS} must be stored uncompressed (aapt2 -0 .exls)"
+                    ));
+                }
+                if item.data.is_empty() {
+                    return Err(format!("{HYBRID_LAUNCH_EXLS} is empty (violates P9)"));
+                }
+                launch_exls_bytes = Some(item.data);
+                sizes.plan += len;
+            }
             ORIGIN_ASSET => {
                 if !expected.allow_cleartext {
                     return Err(format!(
@@ -581,11 +630,24 @@ pub(crate) fn verify_hybrid_with(
                     expected_asset_path
                 ));
             }
+            name if is_bundled_image_asset(name) => {
+                if item.data.is_empty() || item.uncompressed_len == 0 {
+                    return Err(format!("bundled image asset {name} is empty"));
+                }
+                sizes.resources += len;
+                continue;
+            }
             name => {
                 return Err(format!(
                     "unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets"
                 ));
             }
+        }
+        core_entries += 1;
+        if core_entries > HYBRID_MAX_CORE_ENTRIES {
+            return Err(format!(
+                "hybrid APK has more than {HYBRID_MAX_CORE_ENTRIES} non-image entries; rebuild the APK"
+            ));
         }
     }
     if index != directory {
@@ -600,6 +662,17 @@ pub(crate) fn verify_hybrid_with(
         return Err("required hybrid APK entries are missing".into());
     }
 
+    // Fail-closed EXLS v1 validation & P9 zero-launch enforcement (`LLP 1240.002` D3).
+    if let Some(exls) = launch_exls_bytes {
+        let manifest = exact_loader::exls::decode(exls, plan_bytes, expected.allow_cleartext)
+            .map_err(|e| format!("{HYBRID_LAUNCH_EXLS} validation failed: {e}"))?;
+        if manifest.pre_url_rows.is_empty() && !manifest.has_route_dependent() {
+            return Err(format!(
+                "{HYBRID_LAUNCH_EXLS} has zero launch rows (violates P9 zero-cost isolation)"
+            ));
+        }
+    }
+
     // Dynamic NEEDED checks on stored ELF libraries.
     let android_dyn = tools.needed(HYBRID_LIB, android_lib.unwrap())?;
     check_platform_needed(HYBRID_LIB, &android_dyn)?;
@@ -608,6 +681,9 @@ pub(crate) fn verify_hybrid_with(
     let has_world_surface_class = dex_entries
         .iter()
         .any(|dex| game::defines(dex, WORLD_SURFACE_CLASS).is_ok());
+    let has_world_glyphs_class = dex_entries
+        .iter()
+        .any(|dex| game::defines(dex, WORLD_GLYPHS_CLASS).is_ok());
 
     if let Some(world) = &expected.world {
         let surf =
@@ -639,6 +715,10 @@ pub(crate) fn verify_hybrid_with(
     } else if has_world_surface_class {
         return Err(format!(
             "non-world APK DEX leaked {WORLD_SURFACE_CLASS} (violates P9 zero-world isolation)"
+        ));
+    } else if has_world_glyphs_class {
+        return Err(format!(
+            "non-world APK DEX leaked {WORLD_GLYPHS_CLASS} (violates P9 zero-world isolation)"
         ));
     }
 

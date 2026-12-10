@@ -10,17 +10,31 @@ import kotlin.math.roundToInt
  * `androidx.window.extensions.WindowExtensionsProvider` / `WindowLayoutComponent`
  * (`LLP 1212.003` D3).
  *
- * Emits `(dualScreen, hingeXDp, hingeWDp)` relative to the Activity window whenever a
- * vertical separating or half-opened `FoldingFeature` is reported; clean no-op on phones
- * and devices without Window Extensions (0 B external Jetpack AARs).
+ * Evaluates separating folds (physical hinge, half-opened book/tabletop posture, or flat
+ * separating fold) and emits `(dualScreen, hingeXDp, hingeWDp)` relative to the Activity window
+ * for vertical splits while reporting tabletop/horizontal folds without dropping them; clean
+ * no-op on phones and devices without Window Extensions (0 B external Jetpack AARs).
  */
 class ExactFoldBridge(
     private val activity: Activity,
     private val onFoldChanged: (dualScreen: Boolean, hingeXDp: Int, hingeWDp: Int) -> Unit,
 ) {
+    /** Decoded foldable posture geometry emitted from a WindowLayoutInfo update. */
+    data class FoldGeometry(
+        val dualScreen: Boolean,
+        val hingeXDp: Int,
+        val hingeWDp: Int,
+        val horizontal: Boolean = false,
+        val hingeYDp: Int = 0,
+        val hingeHDp: Int = 0,
+    )
+
     private var layoutComponent: Any? = null
     private var listenerProxy: Any? = null
     private var removeMethod: java.lang.reflect.Method? = null
+    @Volatile
+    var latestGeometry: FoldGeometry = FoldGeometry(false, 0, 0)
+        private set
 
     fun start() {
         try {
@@ -91,30 +105,84 @@ class ExactFoldBridge(
             val features = info.javaClass.getMethod("getDisplayFeatures").invoke(info) as? List<*>
                 ?: return
             val density = activity.resources.displayMetrics.density.coerceAtLeast(1f)
-            var dual = false
-            var hingeX = 0
-            var hingeW = 0
+            val geom = resolveFeatures(features, density)
+            latestGeometry = geom
+            onFoldChanged(geom.dualScreen, geom.hingeXDp, geom.hingeWDp)
+        } catch (_: Throwable) {
+        }
+    }
+
+    internal companion object {
+        private const val TYPE_FOLD = 1
+        private const val TYPE_HINGE = 2
+        private const val STATE_FLAT = 1
+        private const val STATE_HALF_OPENED = 2
+
+        /**
+         * Resolve WindowExtensions display features into [FoldGeometry].
+         *
+         * Handles:
+         * - Vertical physical hinges (`TYPE_HINGE`), half-opened book folds (`STATE_HALF_OPENED`),
+         *   and flat separating folds (`TYPE_FOLD` + `STATE_FLAT` with non-zero seam width or
+         *   `isSeparating == true`).
+         * - Horizontal tabletop folds (`bounds.width() > bounds.height()`): marks `dualScreen = true`
+         *   with `horizontal = true`, preserving `(hingeYDp, hingeHDp)` while keeping `(hingeXDp,
+         *   hingeWDp) = (0, 0)` so vertical column-split math normalizes safely.
+         */
+        fun resolveFeatures(features: List<*>, density: Float): FoldGeometry {
+            val d = density.coerceAtLeast(1f)
+            var fallbackHorizontal: FoldGeometry? = null
             for (feature in features) {
                 if (feature == null) continue
                 val cls = feature.javaClass
                 val bounds = runCatching { cls.getMethod("getBounds").invoke(feature) as? Rect }
                     .getOrNull() ?: continue
-                // Only vertical folds (height > width) split horizontal side-by-side columns.
-                if (bounds.height() <= bounds.width()) continue
-                // `FoldingFeature.STATE_HALF_OPENED == 2` or physical hinge (`TYPE_HINGE == 2`).
+                val bw = bounds.width()
+                val bh = bounds.height()
+                if (bw <= 0 && bh <= 0) continue
+
                 val type = runCatching { cls.getMethod("getType").invoke(feature) as? Int }
                     .getOrNull() ?: 0
                 val state = runCatching { cls.getMethod("getState").invoke(feature) as? Int }
                     .getOrNull() ?: 0
-                if (type == 2 || state == 2) {
-                    dual = true
-                    hingeX = (bounds.left / density).roundToInt().coerceAtLeast(0)
-                    hingeW = (bounds.width() / density).roundToInt().coerceAtLeast(0)
-                    break
+                val explicitSeparating = runCatching {
+                    cls.getMethod("isSeparating").invoke(feature) as? Boolean
+                }.getOrNull()
+
+                val isVertical = bh > bw
+                val isHorizontal = bw > bh
+                if (!isVertical && !isHorizontal) continue
+
+                val isSeparating = explicitSeparating ?: when {
+                    type == TYPE_HINGE -> true
+                    state == STATE_HALF_OPENED -> true
+                    // Flat fold (`TYPE_FOLD` + `STATE_FLAT`) separates only when it carries a
+                    // physical seam thickness across its minor axis (or explicit `isSeparating`).
+                    type == TYPE_FOLD && state == STATE_FLAT -> if (isVertical) bw > 0 else bh > 0
+                    else -> false
+                }
+                if (!isSeparating) continue
+
+                if (isVertical) {
+                    return FoldGeometry(
+                        dualScreen = true,
+                        hingeXDp = (bounds.left / d).roundToInt().coerceAtLeast(0),
+                        hingeWDp = (bw / d).roundToInt().coerceAtLeast(0),
+                        horizontal = false,
+                    )
+                }
+                if (fallbackHorizontal == null) {
+                    fallbackHorizontal = FoldGeometry(
+                        dualScreen = true,
+                        hingeXDp = 0,
+                        hingeWDp = 0,
+                        horizontal = true,
+                        hingeYDp = (bounds.top / d).roundToInt().coerceAtLeast(0),
+                        hingeHDp = (bh / d).roundToInt().coerceAtLeast(0),
+                    )
                 }
             }
-            onFoldChanged(dual, hingeX, hingeW)
-        } catch (_: Throwable) {
+            return fallbackHorizontal ?: FoldGeometry(false, 0, 0)
         }
     }
 }

@@ -4,7 +4,7 @@ use crate::boundary::{
     handlers::{extent_entry, fingerprint, Surface},
 };
 mod world_surface;
-use crate::post::{HapticInbox, PostInbox, RecordSink};
+use crate::post::{HapticInbox, OsTextCallbacks, PostInbox, RecordSink};
 use crate::status::report_to;
 use crate::thermal::{start_frame, Thermal};
 use crate::view_reports::insets_entry;
@@ -42,6 +42,9 @@ pub struct Boot {
     pub record: Option<RecordSink>,
     /// Optional bounded haptic queue drained by `ExactWorldSurface` (`LLP 1226.002 D3`).
     pub haptics: Option<HapticInbox>,
+    /// Optional session-scoped OS text shaping & glyph rasterization callbacks
+    /// backed by `ExactWorldSurface` (`TextRunShaper` + `Canvas.drawGlyphs`).
+    pub os_text: Option<OsTextCallbacks>,
 }
 
 impl Boot {
@@ -130,6 +133,7 @@ macro_rules! adapt {
                     posts: PostInbox::new(),
                     record: None,
                     haptics: None,
+                    os_text: None,
                 };
                 let (start, _) = start_frame(frame, move |frame| P::run(boot, frame), report)?;
                 Ok(start)
@@ -171,7 +175,6 @@ macro_rules! adapt {
     ($name:ident, stamp($handler:ident, $edge:expr $(, $arg:ident: $ty:ty)?)) => {
         entry!($name(_env, activity $(, $arg: $ty)?) -> () {
             let (wall, input) = activity.clock.stamps();
-            activity.posts.close();
             activity.surface.main.$handler($edge, wall, input);
             Ok(())
         });
@@ -180,6 +183,7 @@ macro_rules! adapt {
         entry!($name(_env, handle: jlong) -> jlong {
             let mut activity = unsafe { Box::from_raw(handle as *mut Activity) };
             let (wall, input) = activity.clock.stamps();
+            activity.posts.close();
             activity.surface.main.$handler($edge, wall, input);
             drop(activity.thermal.take());
             // The holder may call back after onDestroy returns.

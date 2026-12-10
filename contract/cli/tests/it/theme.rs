@@ -3,9 +3,9 @@
 //! table, and a colour string naming an entry reads its colour, in the
 //! compiler and when the runner sets the row.
 
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_kernel::{Color, ColorValue, Kernel, RowValue, StyleId};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource, Runner};
 
 struct NoData;
 

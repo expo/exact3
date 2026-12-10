@@ -7,6 +7,6 @@ readings_ms = [503, 495, 513, 489, 518]
 
 gate = true
 
-paths = ["web", "tools/browser", "apps/web-fixture/events", "plan", "runner", "kernel", "contract", "engine"]
+paths = ["web", "tools/browser", "apps/web-fixture/events", "plan", "kernel", "contract", "engine"]
 
 reason = "The exhaustive event table, accepted-kind floor, runner trace, attachment-hook refusals, carried-value and per-frame mutations, and event helper byte ceilings block. The development surface blocks on hello's and the counter's pages. The recorded app census, all-publication byte comparison and every app's development surface (45 pages, each compressed at quality 11) run hourly."

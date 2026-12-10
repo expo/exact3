@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Accepted in direction. Steps 1, 2, 3a, 3b, and 5 are implemented; Step 4's macOS arm64 real-SDK matrix and iOS arm64 static-link deltas are recorded in `LLP 1198.000` §5. LLP 1208 D4 supersedes D5 and governs native JavaScript carrier selection.
-**Governs:** `fs/`, `js/api/`, `js/intl/`, `js/intl-collator/`, `js/intl-pack/`, `js/prelude/`, `secrets/`, `store/raw-sqlite/`
+**Governs:** `fs/`, `js/api/`, `js/intl/`, `js/intl-collator/`, `js/intl-pack/`, `js/prelude/`, `secrets/`
 **Systems:** `vendor/ibex/`, `grants/`, `data/`, `data/host/`, `js/`, `store/`, `loader/`, `contract/cli/`, `runner/`, `apple/tool/`, `loop/`
 **Related:** LLP 1198.000 (empirical audit and carrier trial), LLP 1172 (P1, P2, P3, P9, P11, P12, P13, P14, P16), LLP 1172.000, LLP 1172.003, LLP 1172.004, LLP 1172.005 (E4, E7, E8, E11, E12, E13, E14, E17, E19, E20, step 9), LLP 1172.006 (E1, E4, E8, E9, E10, E12, step 13), LLP 1172.009 (E1, E4, E5, E7, E11, E13, E14), LLP 1172.010, LLP 1172.011, LLP 1172.013, LLP 1172.014, LLP 1172.017, LLP 1172.024, LLP 1172.025, LLP 1172.026 (§3.1), LLP 1172.026.004, LLP 1177, LLP 1177.002, LLP 1177.010 (W1–W10), LLP 1177.023, LLP 1185, LLP 1185.002 (D1, D4, §4 Q3), LLP 1027, LLP 1027.001, LLP 1027.002, LLP 1029, LLP 1030.002, LLP 1047.001, LLP 1069.010.000, LLP 1115, LLP 1156.006
 
@@ -61,13 +61,13 @@ Each extracted crate has one narrow responsibility, zero dependency on any JS en
 2. **`process/` (`exact-process`, ceiling ≤ 1,700 lines, extracted from exact2 `9c0431fd5`):**
    - Carries desktop process supervision (`posix_spawn`, `PR_SET_PDEATHSIG`, `waitid(WNOWAIT)`, `pidfd`, Windows Job Objects) gated behind `grants/` process grants. Linked only on desktop hosts whose plan declares process execution.
 3. **`secrets/` (`exact-secrets`, ceiling ≤ 1,500 lines):**
-   - **Implements `exact_data::secrets::Backend`** (no second trait or second lease implementation, honoring P11). Extends `Backend` with a typed `SecretError` enum distinguishing `UnavailableBeforeFirstUnlock` from `NotFound` and `Io` (`LLP 1172.009` E5, E11).
+   - Owns `TypedBackend` and `LeasedBackend` directly (the legacy `exact_data::secrets::Backend` bridge and `broker` feature were retired with copied `exact-data`), with a typed `SecretError` enum distinguishing `UnavailableBeforeFirstUnlock` from `NotFound` and `Io` (`LLP 1172.009` E5, E11).
    - **Apple:** the Keychain store is its own link unit, `apple/auth/` (`exact-apple-auth`), linked only by an app whose manifest signs in (P9). It implements `TypedBackend` and `LeasedBackend` over Security's item calls with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`; only `errSecItemNotFound` is absent, and `errSecInteractionNotAllowed` is `UnavailableBeforeFirstUnlock`.
    - **Android:** Keystore-wrapped encrypted storage excluded from `fullBackupContent` and `dataExtractionRules`.
    - **Windows:** Windows Credential Manager (`CredReadW` / `CredWriteW` / `CredDeleteW`), replacing Ibex's unencrypted `FileStore`.
    - **Linux:** Secret Service over D-Bus where present, else a `0600` file explicitly logged in the journal (`LLP 1172.009` E5).
-4. **Opt-in raw SQL (`store/raw-sqlite/`, ceiling ≤ 1,000 lines):**
-   - Replaces `ibex2-sqlite` directly over `rusqlite` (keeping `store/sqlite/` strictly as `LLP 1172.026.004`'s KV byte store). Carries `held.rs` and the SQL authorizer so existing `runner/src/uses.rs:128,279` and `contract/cli/src/logic.rs:89–235` pay-for-use SQLite linking keeps passing the gate without touching `js/runtime/` by default. Reactive app data still belongs in `LLP 1172.026` collections.
+4. **Opt-in raw SQL (`store/raw-sqlite/`, retired per `rules/DEFERRED.md`):**
+   - Extracted from `ibex2-sqlite` over `rusqlite` and later retired with zero workspace consumers while SQLite in apps stays deferred (last commit holding `store/raw-sqlite/`: `72d12feec`). Reactive app data uses `LLP 1172.026` collections; `store/sqlite/` remains the KV byte-store yardstick.
 5. **Process-wide static disposition table across Ibex and touched `data/` seams (P12 / `LLP 1172.009` E7):**
 
 | Existing static | Disposition in `exact3` |

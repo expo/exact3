@@ -324,14 +324,14 @@ impl<'a> Sources<'a> {
         // The compiler resolves authored calls before inlining them. Read that
         // edge so imported aliases and argument calls cannot be mistaken for the writer.
         let callees = self.callees.get_or_init(|| {
-            let text = self
+            let text: Vec<(std::path::PathBuf, String)> = self
                 .text
                 .iter()
-                .map(|(&p, &s)| (p.into(), s.into()))
+                .map(|(&p, &s)| (p.to_path_buf(), s.to_owned()))
                 .collect();
-            let symbols =
-                contract::with_contract_texts(text, || contract::symbols_json(self.entry, None))
-                    .ok()?;
+            let mut session = contract::CompileSession::new();
+            session.set_contract_overlays(text);
+            let symbols = session.symbols_json(self.entry, None).ok()?;
             let Symbols {
                 definitions,
                 references,

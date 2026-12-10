@@ -118,7 +118,7 @@ test('constant Markdown rows match the existing browser reader without a parser 
     expect(await child.exited).toBe(0);data=JSON.parse(readFileSync(path,'utf8'));
     server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:req=>{
       const path=new URL(req.url).pathname;
-      if(path==='/reference.js'||path==='/urls.js')return new Response(Bun.file(resolve(root,'host/web/navigation',path==='/reference.js'?'markup.js':'urls.js')),{headers:{'content-type':'text/javascript'}});
+      if(path==='/reference.js'||path==='/urls.js')return new Response(Bun.file(resolve(root,'web/tests/fixtures',path==='/reference.js'?'reference-markup.js':'urls.js')),{headers:{'content-type':'text/javascript'}});
       return new Response(html,{headers:{'content-type':'text/html'}});
     }});browser=await cdpBrowser();
     async function compare(source){

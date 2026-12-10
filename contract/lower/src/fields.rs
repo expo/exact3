@@ -167,15 +167,9 @@ impl Lowerer<'_> {
             .filter(|&id| disables(id))
             .collect();
         if matches!(explicit, Some("auto" | "textfield")) {
-            let names = crate::vocab::attrs();
             for row in &rows {
-                let name = names
-                    .iter()
-                    .find_map(|(name, target)| {
-                        matches!(target, crate::tags::AttrTarget::Styles(ids) if *ids == [*row])
-                            .then_some(*name)
-                    })
-                    .expect("a disabling row has a CSS longhand");
+                let name =
+                    crate::vocab::style_longhand(*row).expect("a disabling row has a CSS longhand");
                 self.errors.push(LowerError {
                     id: "lower-appearance",
                     message: format!("`{}`: a native field draws its own background, border and corners; to draw your own, write `appearance=\"none\"`", name),

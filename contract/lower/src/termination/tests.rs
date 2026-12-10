@@ -359,6 +359,10 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("looks", "node state bindings"),
         ("component_defs", "name arm props"),
         ("component_uses", "def parent arm order args"),
+        ("component_def_frames", "def slots action_props"),
+        ("component_use_actions", "target curried"),
+        ("component_use_frames", "use_id action_args slot_arm"),
+        ("component_slots", "def parent arm order"),
         // Declarations and literal data.
         ("types", "kind elem fields name"),
         ("list_maxima", "maximum"),

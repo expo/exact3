@@ -197,17 +197,40 @@ fn side_name(property: &str, side: &str) -> String {
     }
 }
 
-pub fn physical(name: &str, rtl: bool) -> Option<String> {
-    let (start, end) = if rtl {
-        ("right", "left")
-    } else {
-        ("left", "right")
+pub fn physical(name: &str, writing: exact_layout::Writing) -> Option<String> {
+    use exact_layout::{Direction, WritingMode};
+    let rtl = writing.direction == Direction::Rtl;
+    let (inline_start, inline_end, block_start, block_end) = match writing.mode {
+        WritingMode::HorizontalTb => (
+            if rtl { "right" } else { "left" },
+            if rtl { "left" } else { "right" },
+            "top",
+            "bottom",
+        ),
+        WritingMode::VerticalRl | WritingMode::SidewaysRl => (
+            if rtl { "bottom" } else { "top" },
+            if rtl { "top" } else { "bottom" },
+            "right",
+            "left",
+        ),
+        WritingMode::VerticalLr => (
+            if rtl { "bottom" } else { "top" },
+            if rtl { "top" } else { "bottom" },
+            "left",
+            "right",
+        ),
+        WritingMode::SidewaysLr => (
+            if rtl { "top" } else { "bottom" },
+            if rtl { "bottom" } else { "top" },
+            "left",
+            "right",
+        ),
     };
     for (logical, physical) in [
-        ("block-start", "top"),
-        ("block-end", "bottom"),
-        ("inline-start", start),
-        ("inline-end", end),
+        ("block-start", block_start),
+        ("block-end", block_end),
+        ("inline-start", inline_start),
+        ("inline-end", inline_end),
     ] {
         for property in ["margin", "padding", "inset"] {
             if name == format!("{property}-{logical}") {
@@ -220,13 +243,19 @@ pub fn physical(name: &str, rtl: bool) -> Option<String> {
             }
         }
     }
+    let vertical = writing.mode.is_vertical();
+    let (inline_dim, block_dim) = if vertical {
+        ("height", "width")
+    } else {
+        ("width", "height")
+    };
     let (prefix, physical) = match name {
-        "inline-size" => ("", "width"),
-        "min-inline-size" => ("min-", "width"),
-        "max-inline-size" => ("max-", "width"),
-        "block-size" => ("", "height"),
-        "min-block-size" => ("min-", "height"),
-        "max-block-size" => ("max-", "height"),
+        "inline-size" => ("", inline_dim),
+        "min-inline-size" => ("min-", inline_dim),
+        "max-inline-size" => ("max-", inline_dim),
+        "block-size" => ("", block_dim),
+        "min-block-size" => ("min-", block_dim),
+        "max-block-size" => ("max-", block_dim),
         _ => return None,
     };
     Some(format!("{prefix}{physical}"))
@@ -245,16 +274,31 @@ fn valid_grid_ident(name: &str) -> bool {
 
 fn grid_line(value: &str) -> bool {
     let max = exact_layout_grid::MAX_GRID_TRACKS as u32;
-    value == "auto"
-        || valid_grid_ident(value)
-        || value.strip_prefix("span ").map_or_else(
-            || {
-                value
-                    .parse::<i32>()
+    let parts = words(value);
+    match parts.as_slice() {
+        ["auto"] => true,
+        [w] => {
+            valid_grid_ident(w)
+                || w.parse::<i32>()
                     .is_ok_and(|n| (1..=max).contains(&n.unsigned_abs()))
-            },
-            |span| span.parse::<u32>().is_ok_and(|n| (1..=max).contains(&n)),
-        )
+        }
+        ["span", a] | [a, "span"] => {
+            valid_grid_ident(a) || a.parse::<u32>().is_ok_and(|n| (1..=max).contains(&n))
+        }
+        ["span", a, b] | [a, b, "span"] => {
+            (a.parse::<u32>().is_ok_and(|n| (1..=max).contains(&n)) && valid_grid_ident(b))
+                || (valid_grid_ident(a) && b.parse::<u32>().is_ok_and(|n| (1..=max).contains(&n)))
+        }
+        [a, b] => {
+            (a.parse::<i32>()
+                .is_ok_and(|n| (1..=max).contains(&n.unsigned_abs()))
+                && valid_grid_ident(b))
+                || (valid_grid_ident(a)
+                    && b.parse::<i32>()
+                        .is_ok_and(|n| (1..=max).contains(&n.unsigned_abs())))
+        }
+        _ => false,
+    }
 }
 
 pub fn parse_grid_template_areas(value: &str) -> Option<Vec<String>> {
@@ -347,6 +391,29 @@ pub fn expand(name: &str, value: &str) -> Result<Declarations, String> {
             let (a, b) = pair(&seq).ok_or_else(bad)?;
             put(&format!("{name}-start"), a);
             put(&format!("{name}-end"), b);
+        }
+        "border-block-start" | "border-block-end" | "border-inline-start" | "border-inline-end" => {
+            let (width, style) = border(value).ok_or_else(bad)?;
+            put(&format!("{name}-width"), width);
+            put(&format!("{name}-style"), style);
+        }
+        "border-block" | "border-inline" => {
+            let (width, style) = border(value).ok_or_else(bad)?;
+            for edge in ["start", "end"] {
+                put(&format!("{name}-{edge}-width"), width);
+                put(&format!("{name}-{edge}-style"), style);
+            }
+        }
+        "border-block-width"
+        | "border-inline-width"
+        | "border-block-style"
+        | "border-inline-style"
+        | "border-block-color"
+        | "border-inline-color" => {
+            let (prefix, kind) = name.rsplit_once('-').unwrap();
+            let (a, b) = pair(&seq).ok_or_else(bad)?;
+            put(&format!("{prefix}-start-{kind}"), a);
+            put(&format!("{prefix}-end-{kind}"), b);
         }
         "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => {
             let (width, style) = border(value).ok_or_else(bad)?;
@@ -499,7 +566,8 @@ pub fn expand(name: &str, value: &str) -> Result<Declarations, String> {
         _ => put(name, value),
     }
     for (name, value) in &mut out {
-        let physical_name = physical(name, false).unwrap_or_else(|| name.clone());
+        let physical_name =
+            physical(name, exact_layout::Writing::default()).unwrap_or_else(|| name.clone());
         validate(&physical_name, value).map_err(|e| {
             if name == &physical_name {
                 e
@@ -526,6 +594,9 @@ const ALIGN: &str = "start end center flex-start flex-end";
 fn alignment(value: &str, position: &str, keywords: &str) -> bool {
     let normalized = value.strip_prefix("first ").filter(|v| *v == "baseline");
     let value = normalized.unwrap_or(value);
+    if value == "last baseline" {
+        return one_of("baseline", keywords);
+    }
     let prefixed = value
         .strip_prefix("safe ")
         .or_else(|| value.strip_prefix("unsafe "));
@@ -541,11 +612,11 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
     let valid = match name {
         "display" => one_of(
             value,
-            "none block inline inline-block flex inline-flex grid inline-grid contents",
+            "none block flow-root inline inline-block flex inline-flex grid inline-grid contents",
         ),
         "position" => one_of(value, "static relative absolute fixed"),
         "writing-mode" => {
-            if value != "horizontal-tb" {
+            if !matches!(value, "horizontal-tb" | "vertical-rl" | "vertical-lr") {
                 return Err("writing mode".into());
             }
             true
@@ -554,11 +625,18 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "direction" => one_of(value, "ltr rtl"),
         "float" => one_of(value, "none left right inline-start inline-end"),
         "clear" => one_of(value, "none left right both inline-start inline-end"),
-        "width" | "height" | "flex-basis" => {
+        "width" | "height" | "min-width" | "min-height" => {
+            length(value, true, false)
+                || one_of(value, "min-content max-content fit-content stretch")
+        }
+        "flex-basis" => {
             length(value, true, false) || one_of(value, "min-content max-content fit-content")
         }
-        "min-width" | "min-height" => length(value, true, false),
-        "max-width" | "max-height" => value == "none" || length(value, false, false),
+        "max-width" | "max-height" => {
+            value == "none"
+                || length(value, false, false)
+                || one_of(value, "min-content max-content fit-content stretch")
+        }
         "top" | "right" | "bottom" | "left" => length(value, true, true),
         "aspect-ratio" => {
             // `auto` alone, or a ratio with an optional `auto` before it.
@@ -622,6 +700,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "overflow-wrap" => one_of(value, "normal anywhere break-word"),
         "text-align" => one_of(value, "start end left right center justify"),
         "background" | "background-color" | "color" => color(value),
+        "content" => matches!(value, "''" | "\"\"" | "none" | "normal"),
         "outline" => border(value).is_some(),
         "outline-offset" => dim(value, true),
         _ if SIDES.iter().any(|side| name == format!("margin-{side}")) => length(value, true, true),
@@ -679,6 +758,11 @@ fn track_breadth(value: &str, flex: bool) -> bool {
 fn single_track(value: &str) -> bool {
     if let Some((min, max)) = track_function(value, "minmax") {
         track_breadth(min, false) && track_breadth(max, true)
+    } else if let Some(inner) = value
+        .strip_prefix("fit-content(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        length(inner.trim_matches(space), false, false)
     } else {
         track_breadth(value, true)
     }
@@ -860,6 +944,14 @@ impl Units {
                 self.translate(min)?,
                 self.translate(max)?
             ))
+        } else if let Some(inner) = track
+            .strip_prefix("fit-content(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            Ok(format!(
+                "fit-content({})",
+                self.translate(inner.trim_matches(space))?
+            ))
         } else if let Some((count, list)) = track_function(track, "repeat") {
             Ok(format!("repeat({count}, {})", self.tracks(list)?))
         } else {
@@ -910,4 +1002,147 @@ impl LineHeight {
         };
         Ok(format!("{}px", bounded(px)?))
     }
+}
+
+pub fn parse_grid_alignment(value: &str) -> Result<exact_layout::GridAlignment, String> {
+    use exact_layout::{AlignSelf, GridAlignment};
+    let safe = value.starts_with("safe ");
+    let value = value
+        .strip_prefix("safe ")
+        .or_else(|| value.strip_prefix("unsafe "))
+        .unwrap_or(value);
+    let align = match value {
+        "self-start" => return Ok(GridAlignment::SelfStart { safe }),
+        "self-end" => return Ok(GridAlignment::SelfEnd { safe }),
+        "left" => return Ok(GridAlignment::Left { safe }),
+        "right" => return Ok(GridAlignment::Right { safe }),
+        "auto" => AlignSelf::Auto,
+        "normal" => AlignSelf::Normal,
+        "stretch" => AlignSelf::Stretch,
+        "start" => AlignSelf::Start,
+        "end" => AlignSelf::End,
+        "flex-start" => AlignSelf::FlexStart,
+        "flex-end" => AlignSelf::FlexEnd,
+        "center" => AlignSelf::Center,
+        "baseline" | "first baseline" => AlignSelf::Baseline,
+        "last baseline" => AlignSelf::LastBaseline,
+        _ => return Err("style adapter alignment-keyword".into()),
+    };
+    Ok(if safe {
+        GridAlignment::Safe(align)
+    } else {
+        GridAlignment::Standard(align)
+    })
+}
+
+pub fn parse_fit_content_tracks(
+    value: &str,
+    calc: &mut exact_layout::CalcTable,
+    mut auto_repeat: Option<&mut Option<exact_layout::GridAutoRepeat>>,
+) -> Result<Vec<exact_layout::GridTrackSize>, String> {
+    use exact_layout::{GridAutoRepeat, GridTrackSize, LengthValue};
+    let value = value.trim();
+    if value == "none" {
+        return Ok(Vec::new());
+    }
+    let parse_len = |s: &str, calc: &mut exact_layout::CalcTable| -> Result<LengthValue, String> {
+        let s = s.trim();
+        if s == "auto" {
+            Ok(LengthValue::Auto)
+        } else if let Some(p) = s.strip_suffix('%') {
+            Ok(LengthValue::AuthoredPercent(
+                p.parse().map_err(|_| "style adapter length".to_owned())?,
+            ))
+        } else if let Ok(px) = s.trim_end_matches("px").parse::<f32>() {
+            Ok(LengthValue::Px(px))
+        } else {
+            let dummy = crate::parity::compute(&format!("width:{s};"), None, calc)
+                .map_err(|e| format!("style adapter {e}"))?;
+            Ok(dummy.style.size[0])
+        }
+    };
+    fn parse_track(
+        w: &str,
+        calc: &mut exact_layout::CalcTable,
+        parse_len: &impl Fn(&str, &mut exact_layout::CalcTable) -> Result<LengthValue, String>,
+    ) -> Result<GridTrackSize, String> {
+        Ok(match w {
+            "auto" => GridTrackSize::Auto,
+            "min-content" => GridTrackSize::MinContent,
+            "max-content" => GridTrackSize::MaxContent,
+            _ if w.starts_with("fit-content(") && w.ends_with(')') => {
+                GridTrackSize::FitContent(parse_len(&w[12..w.len() - 1], calc)?)
+            }
+            _ if w.starts_with("minmax(") && w.ends_with(')') => {
+                let inner = &w[7..w.len() - 1];
+                let mut depth = 0usize;
+                let mut split = None;
+                for (i, ch) in inner.char_indices() {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => depth = depth.saturating_sub(1),
+                        ',' if depth == 0 => {
+                            split = Some(i);
+                            break;
+                        }
+                        _ => (),
+                    }
+                }
+                let i = split.ok_or_else(|| "style adapter grid-track".to_owned())?;
+                GridTrackSize::MinMax(Box::new((
+                    parse_track(inner[..i].trim(), calc, parse_len)?,
+                    parse_track(inner[i + 1..].trim(), calc, parse_len)?,
+                )))
+            }
+            _ if w.ends_with("fr") => GridTrackSize::Fr(
+                w.trim_end_matches("fr")
+                    .parse::<f32>()
+                    .map_err(|_| "style adapter grid-track".to_owned())?,
+            ),
+            _ => GridTrackSize::Length(parse_len(w, calc)?),
+        })
+    }
+    let mut out = Vec::new();
+    for word in words(value) {
+        if let Some(body) = word
+            .strip_prefix("repeat(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let (count, list) = body
+                .split_once(',')
+                .ok_or_else(|| "style adapter grid-auto-repeat".to_owned())?;
+            let repeated = parse_fit_content_tracks(list.trim(), calc, None)?;
+            let count = count.trim();
+            if matches!(count, "auto-fill" | "auto-fit") {
+                let slot = auto_repeat
+                    .as_deref_mut()
+                    .ok_or_else(|| "style adapter grid-auto-repeat".to_owned())?;
+                if slot.is_some() || repeated.is_empty() {
+                    return Err("style adapter grid-auto-repeat".into());
+                }
+                *slot = Some(GridAutoRepeat {
+                    at: out.len(),
+                    tracks: repeated,
+                    fit: count == "auto-fit",
+                });
+                continue;
+            }
+            let count = count
+                .parse::<usize>()
+                .map_err(|_| "style adapter grid-auto-repeat".to_owned())?;
+            if repeated.len().saturating_mul(count) > exact_layout_grid::MAX_GRID_TRACKS - out.len()
+            {
+                return Err("style adapter grid-track-limit".into());
+            }
+            for _ in 0..count {
+                out.extend_from_slice(&repeated);
+            }
+        } else {
+            if out.len() == exact_layout_grid::MAX_GRID_TRACKS {
+                return Err("style adapter grid-track-limit".into());
+            }
+            out.push(parse_track(word, calc, &parse_len)?);
+        }
+    }
+    Ok(out)
 }

@@ -104,9 +104,12 @@ impl Web {
             .find(|(source, _)| *source == path)
             .expect("the publication holds the edited source");
         text.1.clone_from(&after);
-        let compiled = self.design.with_held_design(|| {
-            exact_session::edit::mapped_source(&app.join("app.contract"), path, overlays)
-        });
+        let compiled = exact_session::edit::mapped_source_with_design(
+            &app.join("app.contract"),
+            path,
+            overlays,
+            self.design.selected_design(),
+        );
         let compiled = match compiled {
             Ok(compiled) => compiled,
             Err(error) => {

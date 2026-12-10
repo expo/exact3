@@ -66,6 +66,12 @@ pub(super) fn link_if_selected(
         "GameController",
         "-framework",
         "AVFoundation",
+        "-framework",
+        "CoreText",
+        "-framework",
+        "CoreGraphics",
+        "-framework",
+        "CoreFoundation",
     ]));
     Ok(())
 }
@@ -374,6 +380,23 @@ fn table_crate_with_dirs(
         .get("package")
         .and_then(|p| p.get("name"))
         .and_then(|n| n.as_str());
+    let game_member_dir = |package: &str| -> Option<PathBuf> {
+        let members = game_ws.get("workspace")?.get("members")?.as_array()?;
+        for rel in members.iter().filter_map(|v| v.as_str()) {
+            let candidate = game_dir.join(rel);
+            let manifest_path = candidate.join("Cargo.toml");
+            let text = fs::read_to_string(&manifest_path).ok()?;
+            let doc: toml::Value = toml::from_str(&text).ok()?;
+            let name = doc
+                .get("package")
+                .and_then(|p| p.get("name"))
+                .and_then(|n| n.as_str());
+            if name == Some(package) {
+                return Some(candidate);
+            }
+        }
+        None
+    };
     for (surface, package) in worlds {
         if package == TABLE_PACKAGE || package == "exact-apple-world" {
             return Err(format!(
@@ -394,6 +417,7 @@ fn table_crate_with_dirs(
                         .and_then(|d| d.get(package))
                         .and_then(|d| path_of(d, &game_dir))
                 })
+                .or_else(|| game_member_dir(package))
                 .ok_or_else(|| {
                     format!(
                         "worlds.{surface} names {package}, which neither {} nor game/Cargo.toml lists as a path dependency; fix: add {package} with its path to the app's [dependencies] or game/Cargo.toml",

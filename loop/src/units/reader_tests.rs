@@ -16,7 +16,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "engine/cost",
             "engine/host",
             "kernel",
-            "runner",
             "scene",
         ],
     ),
@@ -30,14 +29,7 @@ const RETAINED: &[(&str, &[&str])] = &[
     ("collection-reading", &["store/api", "store/collection-api", "store/memory", "store/sqlite"]),
     (
         "contract-difftest-generation",
-        &[
-            "engine/host",
-            "location",
-            "plan",
-            "runner",
-            "semantics/corpus",
-            "tools/browser/cargo.rs",
-        ],
+        &["engine/host", "location", "plan", "semantics/corpus", "tools/browser/cargo.rs"],
     ),
     (
         "contract-it",
@@ -52,10 +44,8 @@ const RETAINED: &[(&str, &[&str])] = &[
             "diag/fixtures/lower-termination-bound",
             "forma/tests/fmt/bluesky-clone.forma",
             "forma/tests/import/shadcn-neutral.css",
-            "host/web-js/conformance/list-items.contract",
             "kernel/tables/schema.json",
             "route/tests/corpus.json",
-            "runner/src/runner/activities.rs",
             "semantics/corpus",
             "session/src/observed_tests.rs",
             "web/src/list_maximum.rs",
@@ -73,20 +63,18 @@ const RETAINED: &[(&str, &[&str])] = &[
             "diag/fixtures/lower-termination-bound",
             "forma/tests/fmt/bluesky-clone.forma",
             "kernel/tables/schema.json",
-            "runner/src/runner/activities.rs",
             "session/src/observed_tests.rs",
             "web/src/list_maximum.rs",
             "web/src/output_tests.rs",
         ],
     ),
     (
-        "copied/contract.toml#copy[13]",
+        "copied/contract.toml#copy[11]",
         &[
             "contract/cli/tests/fixtures/read-after-write",
             "diag/fixtures/analyze-read-after-assign",
         ],
     ),
-    ("copied/web.toml#copy[1]", &["kernel/src/bars.rs", "tools/browser/launch.mjs"]),
     ("core-engine-generated", &["apps/caltrain", "engine/cost/fixtures/rows.contract"]),
     (
         "duo-lab-publication",
@@ -101,22 +89,11 @@ const RETAINED: &[(&str, &[&str])] = &[
             "package.json",
             "plan",
             "route",
-            "runner",
             "tools/browser",
         ],
     ),
-    (
-        "engine-api",
-        &[
-            "engine/carrier",
-            "logic/abi",
-            "runner/src/runner/canvas2d",
-            "runner/src/runner/canvas2d.rs",
-            "runner/src/runner/commit.rs",
-            "runner/src/runner/held.rs",
-        ],
-    ),
-    ("engine-carrier", &["apps/caltrain/data", "runner"]),
+    ("engine-api", &["engine/carrier", "logic/abi"]),
+    ("engine-carrier", &["apps/caltrain/data"]),
     (
         "engine-field-input",
         &[
@@ -129,13 +106,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "engine/slice",
             "logic/abi",
             "plan/src/collection.rs",
-            "runner/src/runner/canvas2d",
-            "runner/src/runner/canvas2d.rs",
-            "runner/src/runner/commit.rs",
-            "runner/src/runner/held.rs",
-            "runner/src/runner/kept_declared.rs",
-            "runner/src/runner/modules/retirement_tests.rs",
-            "runner/src/runner/origin",
         ],
     ),
     (
@@ -274,9 +244,10 @@ fn blocking_rows_retain_their_inputs_from_the_pooled_selection() {
     let parser = "piece-table/src/lib.rs";
     let selection = units.select(&[parser.into()].into(), |_| false, false, None);
     assert!(selection.widened.is_none());
-    assert!(
-        selection.gate.iter().any(|i| units.units[*i].check == "cargo test -p exact-piece-table")
-    );
+    assert!(selection
+        .gate
+        .iter()
+        .any(|i| units.units[*i].check == "cargo test -p exact-piece-table"));
 }
 
 #[test]

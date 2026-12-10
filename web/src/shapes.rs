@@ -49,6 +49,11 @@ impl ViewFunctions {
         name
     }
 
+    pub fn declare_named(&mut self, name: &str, params: &str, body: &str) {
+        self.bodies
+            .push(format!("function {name}({params}){{{body}}}"));
+    }
+
     pub fn callback(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
         self.compute(plan, scope, &format!("return {expr}"))
     }
@@ -97,6 +102,29 @@ impl ViewFunctions {
 }
 
 pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String> {
+    if let Some((_, _, len, _)) = scope.component_def {
+        let mut env = Vec::new();
+        if len > 0 {
+            env.push("$p".into());
+        }
+        if scope.component_def_has_actions {
+            env.push("$f".into());
+        }
+        if scope.component_def_has_slot {
+            env.push("$s".into());
+        }
+        if crate::routes::joined(plan) {
+            if scope.values_len() > 1 {
+                env.push("items".into());
+                if crate::expr::indexed(plan) {
+                    env.push("indices".into());
+                }
+            }
+        } else {
+            env.extend(scope.values(plan));
+        }
+        return env;
+    }
     if crate::routes::joined(plan) {
         if crate::expr::indexed(plan) {
             vec!["items".into(), "indices".into()]

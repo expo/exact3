@@ -6,6 +6,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps", "contract/corpus", "engine", "model", "runner"]
+paths = ["web", "apps", "contract/corpus", "engine", "model"]
 
 reason = "One-shot timer publication, runner traces, named refusals and unused-page byte equality use 509 processor ms (five readings: 508, 504, 505, 509, 495). Blocking would raise web from 17413 to 17922 ms but apps/notes from 29924 to 30433 ms, over 30000 ms; the complete acceptance remains hourly."

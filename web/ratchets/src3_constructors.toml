@@ -1,8 +1,9 @@
 # The document includes the root observation script and its bound delivery at activation.
 # Local constructor instructions initialize fresh arrays per activation.
 # Own-property validation in field() adds 10 raw / 6 Brotli bytes.
+# Streaming 64 MiB response body ceiling in request-transport.js adds 508 raw / 175 Brotli bytes (LLP 1241 / I027).
 [src3_constructors]
 # Replies check the connected mount before the ticket changes.
-raw = 12150
+raw = 12658
 # +53 brotli for the observation and delivery code selected for this publication.
-brotli = 3962
+brotli = 4137

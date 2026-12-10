@@ -222,8 +222,10 @@ fn rasterize(fills: &[Fill], width: u32, height: u32, scale: f32) -> Pixmap {
 /// The centres, in points, of the pixels where the fills differ from exact2's image.
 fn differing(fills: &[Fill], name: &str, scale: u32) -> Vec<(f32, f32)> {
     let file = std::fs::File::open(directory().join(format!("{name}-{scale}x.png"))).unwrap();
-    let mut reader = png::Decoder::new(file).read_info().unwrap();
-    let mut expected = vec![0; reader.output_buffer_size()];
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .unwrap();
+    let mut expected = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut expected).unwrap();
     assert_eq!(
         (info.color_type, info.bit_depth),

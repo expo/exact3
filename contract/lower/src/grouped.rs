@@ -33,8 +33,25 @@ pub(crate) use native::{margins_said, native_rows};
 use value::{grows, sized};
 
 use crate::{err, swipe_rows, tags, LowerError};
-use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
+use contract_syntax::{Attr, Expanded, Expr, Node, Owner, Span, TemplatePart};
 use exact_kernel_style::StyleId;
+use std::collections::HashSet;
+
+/// Every `(tag, arm)` that owns a lifted state, resource or mutation, each
+/// lowered in its arm's scope (`arm_scopes`).
+pub(crate) fn declaration_arms(ex: &Expanded) -> HashSet<(u32, u8)> {
+    let mut out = HashSet::new();
+    for owner in ex
+        .owners
+        .iter()
+        .chain(ex.requests.values().map(|(owner, _)| owner))
+    {
+        if let Owner::Arm { tag, arm } = *owner {
+            out.insert((tag, arm));
+        }
+    }
+    out
+}
 
 /// `listStyle`'s names (D2), UIKit's three list appearances.
 pub(crate) const STYLES: &[&str] = &["inset-grouped", "grouped", "plain"];
@@ -238,6 +255,7 @@ type ResolveClassRows<'a> = dyn Fn(&[Attr]) -> Result<Option<(String, Vec<Attr>)
 pub(crate) struct ClassRows<'a> {
     pub(crate) rows: &'a ResolveClassRows<'a>,
     pub(crate) without_inherited: &'a dyn Fn(&[Attr]) -> Option<Vec<Attr>>,
+    pub(crate) cx: Option<&'a crate::cx::LowerCx>,
 }
 
 impl ClassRows<'_> {
@@ -261,6 +279,7 @@ pub(crate) fn sections(
     style: &'static str,
     children: &[Node],
     class: ClassRows<'_>,
+    declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Vec<Node>, LowerError> {
     children
         .iter()
@@ -269,7 +288,9 @@ pub(crate) fn sections(
             // Only a section written first: one under control flow may
             // share its body with others, or come after nothing.
             let first = i == 0 && matches!(child, Node::Element { .. });
-            over(child, &mut |node| section(style, node, first, class))
+            over(child, &mut |node| {
+                section(style, node, first, class, declaration_arms)
+            })
         })
         .collect()
 }
@@ -300,6 +321,7 @@ fn section(
     node: &Node,
     first: bool,
     class: ClassRows<'_>,
+    declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Node, LowerError> {
     let Node::Element {
         tag,
@@ -323,7 +345,7 @@ fn section(
     // LLP 1116.017 D3, before the label's check: copied only when one folds.
     let fold = |c: &Node| {
         (is(c, "header") || is(c, "footer"))
-            .then(|| messages::fold_label(c))
+            .then(|| messages::fold_label(c, declaration_arms))
             .flatten()
     };
     let folded: Option<Vec<Node>> = children.iter().any(|c| fold(c).is_some()).then(|| {
@@ -366,7 +388,7 @@ fn section(
             ..
         } = label
         {
-            if !matches!(children.as_slice(), [only] if is(only, "text")) {
+            if !messages::text_label(children) {
                 let message = messages::label(tag, children);
                 return err("lower-grouped-list", message, *span);
             }
@@ -631,7 +653,7 @@ const NAMED_SYMBOL: &str = "symbol";
 
 /// A `symbol:` image source's Apple name, as the kernel names it; a source
 /// a template writes (`symbol:${name}`) is [`NAMED_SYMBOL`].
-fn symbol(node: &Node) -> Option<&str> {
+fn symbol<'a>(cx: Option<&crate::cx::LowerCx>, node: &'a Node) -> Option<&'a str> {
     let Node::Element {
         tag, positional, ..
     } = node
@@ -642,7 +664,11 @@ fn symbol(node: &Node) -> Option<&str> {
         ("image", Some(Expr::Str(src, _))) => {
             let role = src.strip_prefix("symbol:")?;
             // @ref LLP 1116.007 D3.1, LLP 1121 D10 — whichever way the role is spelled, or an icon.
-            let role = crate::icons::role_or_accessory(role).unwrap_or(role);
+            let role = match cx {
+                Some(cx) => crate::icons::role_or_accessory(cx, role),
+                None => exact_kernel_style::generated::symbol_role(role),
+            }
+            .unwrap_or(role);
             Some(match role {
                 "forward-chevron" => "chevron.forward",
                 "checkmark" => "checkmark",
@@ -832,7 +858,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     // reads the same shape (`GroupedRow::action`). A row that says whether it is selected is
     // a choice, whose mark comes and goes: never one.
     let choice = attrs.iter().any(|a| a.name == "aria-selected");
-    let acting = tag == "button" && !choice && action_cell(children);
+    let acting = tag == "button" && !choice && action_cell(class.cx, children);
     let ink = if acting {
         mv("action-color", span)
     } else {
@@ -902,7 +928,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
             instance: *instance,
         };
     }
-    let stack = text_stack(children);
+    let stack = text_stack(class.cx, children);
     // A stack of lines in the row (an author's `column` that is not the
     // subtitle cell) keeps the cell's margins, as a hand-built cell pins its
     // content to its content view's: the subtitle cell's space above and
@@ -946,7 +972,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     // The standard cell's labels hyphenate (UIListContentConfiguration's text has a
     // hyphenationFactor of 1, iOS 27: "Guest Ander-son"). An author's own content is a custom
     // cell's, whose UILabel's factor is 0: CSS's `manual`.
-    if standard(children) {
+    if standard(class.cx, children) {
         sheet.push(s("hyphens", "auto", span));
     }
     if field.is_some() {
@@ -1014,7 +1040,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     let shown: Vec<&Node> = children.iter().filter(|c| !hidden(c)).collect();
     let last = shown.len().saturating_sub(1);
     let mut at_shown = 0;
-    let titled = title_button(children);
+    let titled = title_button(class.cx, children);
     let mut parts = Vec::with_capacity(children.len());
     let mut counts = Vec::with_capacity(children.len());
     for (k, child) in children.iter().enumerate() {
@@ -1058,7 +1084,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         tag: tag.clone(),
         positional: positional.clone(),
         attrs: rows,
-        children: parts.iter().map(disclosure).collect(),
+        children: parts.iter().map(|n| disclosure(class.cx, n)).collect(),
         span: *span,
         instance: *instance,
     }
@@ -1175,7 +1201,7 @@ fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         return child.clone();
     };
     let at = *at;
-    match (tag.as_str(), symbol(child)) {
+    match (tag.as_str(), symbol(class.cx, child)) {
         // LLP 1116.021 D4: the button that holds the title is the title.
         _ if titled => {
             *texts = Count::Known(1);
@@ -1284,7 +1310,7 @@ fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         ("button", _)
             if i == last
                 && matches!(child, Node::Element { children, .. }
-            if matches!(children.as_slice(), [only] if symbol(only).is_some_and(|s| s == "info.circle" || s == "info.circle.fill"))) =>
+            if matches!(children.as_slice(), [only] if symbol(class.cx, only).is_some_and(|s| s == "info.circle" || s == "info.circle.fill"))) =>
         {
             with(
                 child,

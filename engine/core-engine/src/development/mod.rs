@@ -102,6 +102,17 @@ impl Compiled {
         Self::from_map(app, plan, &map)
     }
 
+    /// Compile `app` (`app.contract`) inside an explicit [`contract::CompileSession`].
+    pub fn with_session(
+        session: &mut contract::CompileSession,
+        app: &Path,
+    ) -> Result<Self, String> {
+        let (plan, map) = session
+            .compile_path_mapped(app)
+            .map_err(|e| e.to_string())?;
+        Self::from_map(app, plan, &map)
+    }
+
     /// Keep declaration provenance for checks, without recording caller locations.
     pub fn for_verification(app: &Path) -> Result<Self, String> {
         Self::verification_with_refusal(app, |error| error.to_string())
@@ -356,13 +367,8 @@ where
         if declaration == exact_core_plan::lists::VIEW {
             return None;
         }
-        let (orig_declaration, use_id) = match self.inspect.origin.as_ref() {
-            Some(origin) => {
-                let (n, u) = origin.node(declaration);
-                (n.0, u)
-            }
-            None => (declaration, None),
-        };
+        let orig_declaration = declaration;
+        let use_id = use_id_for(session.core(), id);
         #[cfg(debug_assertions)]
         if !self.plan().component_uses.is_empty() {
             if let Some(dev) = self.inspect.dev.as_ref() {
@@ -530,12 +536,7 @@ where
             };
             let action = (raw >> 32) as u32;
             let offset = raw & 0xffff_ffff;
-            let orig_action = self
-                .inspect
-                .origin
-                .as_ref()
-                .map_or(action, |o| o.action(action));
-            let key = (u64::from(orig_action) << 32) | offset;
+            let key = (u64::from(action) << 32) | offset;
             if let Some(site) = dev.locations.table.get(1, key) {
                 write.source = Some(intern_location(
                     Path::new(&site.path),
@@ -834,13 +835,7 @@ where
             if let Some((_, site)) = self.view.sites.site(core, id) {
                 if site.declaration != exact_core_plan::lists::VIEW {
                     let node = self.view.numbers.held(id).or_else(|| reader.number(id));
-                    let (site_id, use_id) = match self.inspect.origin.as_ref() {
-                        Some(origin) => {
-                            let (orig, u) = origin.node(site.declaration);
-                            (u64::from(orig.0), u)
-                        }
-                        None => (u64::from(site.declaration), None),
-                    };
+                    let (site_id, use_id) = (u64::from(site.declaration), use_id_for(core, id));
                     if keep(site_id) {
                         let keys = row_keys_for(core, id);
                         let test_id = row.properties.owned(StringProperty::TestId).ok().flatten();
@@ -947,11 +942,21 @@ fn row_keys_for(core: &exact_core::CoreSession, id: exact_core::SlotId) -> Vec<S
     let Some(exact_core::keyed::Scalar::Utf8(address)) = row.fields().first() else {
         return Vec::new();
     };
-    parse_core_row_keys(address).unwrap_or_default()
+    parse_core_row_keys(address)
+        .map(|(keys, _)| keys)
+        .unwrap_or_default()
 }
 
-fn parse_core_row_keys(address: &str) -> Option<Vec<String>> {
-    let (mut rest, mut keys) = (address, Vec::new());
+fn use_id_for(core: &exact_core::CoreSession, id: exact_core::SlotId) -> Option<u32> {
+    let row = core.repeated_row(id)?;
+    let exact_core::keyed::Scalar::Utf8(address) = row.fields().first()? else {
+        return None;
+    };
+    parse_core_row_keys(address)?.1
+}
+
+fn parse_core_row_keys(address: &str) -> Option<(Vec<String>, Option<u32>)> {
+    let (mut rest, mut keys, mut use_id) = (address, Vec::new(), None);
     let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
     while !rest.is_empty() {
         if let Some(position) = rest.strip_prefix('/') {
@@ -966,12 +971,19 @@ fn parse_core_row_keys(address: &str) -> Option<Vec<String>> {
         let length: usize = length.parse().ok()?;
         let (identity, after) = (identity.get(..length)?, identity.get(length..)?);
         rest = after;
+        if let Some(u) = identity
+            .strip_prefix('u')
+            .filter(|u| !u.is_empty() && digits(u) == u.len())
+        {
+            use_id = u.parse::<u32>().ok();
+            continue;
+        }
         if digits(identity) == identity.len() {
             continue;
         }
         keys.push(format_core_key(identity));
     }
-    Some(keys)
+    Some((keys, use_id))
 }
 
 fn format_core_key(identity: &str) -> String {
@@ -1005,7 +1017,7 @@ where
     /// and mounted node identities. Refuses any structural plan change.
     pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
         let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
-        let (shared, origin) = uses::expand(exact_core_plan::PlanRef::new(plan));
+        let shared = exact_core_plan::PlanRef::new(plan);
         let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
         let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
         sites.roots = core::mem::take(&mut self.view.sites.roots);
@@ -1019,7 +1031,6 @@ where
             session.replace_design_plan(shared.clone(), self.links, &sites.roots)?;
         }
         self.plan = shared;
-        self.inspect.origin = origin;
         self.admitted = admitted;
         self.view.sites = sites;
         self.view.last = None;
@@ -1061,6 +1072,41 @@ where
         }
         .map_err(|_| Verdict::AppRefused)?;
         Ok(Answered::Texts(edit.changed_lines()))
+    }
+
+    /// Replay a design token edit against an explicit [`contract::CompileSession`] (for
+    /// staged-overlay replay with no disk mutation).
+    pub fn replay_design_token(
+        &mut self,
+        session: &mut contract::CompileSession,
+        name: &str,
+        value: &str,
+    ) -> Result<Vec<String>, Verdict> {
+        let Some(dev) = self.inspect.dev.as_ref() else {
+            return Err(Verdict::AppRefused);
+        };
+        let entry = dev.directory.join("app.contract");
+        let publish = |plan: Plan, map: SourceMap| -> Result<(), String> {
+            let bytes = plan.encode();
+            let (table_bytes, uses) = if map.captures_callers() {
+                (
+                    map.development_table_with_uses(&bytes, false)?,
+                    Some(map.component_locations()?),
+                )
+            } else {
+                (map.verification_table(&bytes)?, None)
+            };
+            let table = SourceMap::read_development_table(&table_bytes, &bytes)?;
+            self.replace_design_plan(&bytes)?;
+            if let Some(dev) = self.inspect.dev.as_mut() {
+                dev.locations = Rc::new(Locations { table, uses });
+            }
+            Ok(())
+        };
+        let edit = session
+            .edit_design_token(&entry, name, value, publish)
+            .map_err(|_| Verdict::AppRefused)?;
+        Ok(edit.changed_lines())
     }
 
     /// Observe whether any visible host node in `visible` evaluates `FailedResource`/

@@ -5,18 +5,18 @@ import { parseAst } from 'rolldown/parseAst';
 import { RingDevice, webGpuDeviceDescriptor } from '../ring.mjs';
 import { encodeFrame } from './frame-codec.mjs';
 import { decodeReplies } from '../../web/shared/replies.mjs';
-import { bundleJs, stripRingFixture, withoutTimestamps } from '../../../game/web/build.mjs';
+import { bundleJs, resolveTimestamps, stripRingFixture, withoutTimestamps } from '../../../game/web/build.mjs';
 
 globalThis.GPUTextureUsage ??= { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 };
 
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const handle = (index, generation = 1) => ({ index, generation });
 
-function mockGpu(featureNames = [], { delayMap = false, ticksByPass = null } = {}) {
+function mockGpu(featureNames = [], { delayMap = false, delayWorkDone = false, ticksByPass = null, throwOnCreateBufferAt = 0, throwOnResolve = false } = {}) {
   const features = new Set(featureNames);
   let lose; const lost = new Promise(r => lose = r);
-  const querySets = [], buffers = [], passDescs = [], order = [], maps = [];
-  let destroyed = false;
+  const querySets = [], buffers = [], passDescs = [], order = [], maps = [], workDone = [];
+  let destroyed = false, createBufferCalls = 0;
   const raw = {
     features,
     adapterInfo: { vendor: 'test', architecture: 'test', device: 'test', description: 'test', isFallbackAdapter: false },
@@ -31,6 +31,8 @@ function mockGpu(featureNames = [], { delayMap = false, ticksByPass = null } = {
       return qs;
     },
     createBuffer(desc) {
+      createBufferCalls++;
+      if (throwOnCreateBufferAt && createBufferCalls === throwOnCreateBufferAt) throw Error('simulated createBuffer failure');
       const data = new ArrayBuffer(desc.size);
       const buf = {
         desc, size: desc.size, data, mapped: false, unmappedCount: 0, destroyed: false,
@@ -69,8 +71,10 @@ function mockGpu(featureNames = [], { delayMap = false, ticksByPass = null } = {
           return { end() {} };
         },
         resolveQuerySet(qs, first, count, dst, dstOffset) {
+          if (throwOnResolve) throw Error('simulated resolveQuerySet failure');
           assert.equal(first, 0);
           assert.equal(dstOffset, 0);
+          assert.equal(dstOffset % 256, 0, 'resolveQuerySet destination offset must be 256-byte aligned');
           assert(count <= qs.desc.count, 'resolveQuerySet stays within querySet count');
           order.push('resolveQuerySet');
           const out = new BigUint64Array(dst.data, 0, count);
@@ -88,12 +92,16 @@ function mockGpu(featureNames = [], { delayMap = false, ticksByPass = null } = {
       };
     },
     queue: {
+      writeBuffer() { order.push('writeBuffer'); },
       submit(cmds) { assert(cmds.length === 1 && cmds[0].submitted); order.push('submit'); },
-      onSubmittedWorkDone: () => Promise.resolve(),
+      onSubmittedWorkDone() {
+        if (delayWorkDone) { const d = deferred(); workDone.push(d); return d.promise; }
+        return Promise.resolve();
+      },
     },
     destroy() { destroyed = true; lose({ reason: 'destroyed', message: 'lost' }); },
   };
-  return { raw, querySets, buffers, passDescs, order, maps, isDestroyed: () => destroyed };
+  return { raw, querySets, buffers, passDescs, order, maps, workDone, isDestroyed: () => destroyed };
 }
 
 function makePassFrame(generation, passCount, createTargets = true) {
@@ -252,6 +260,230 @@ test('TimestampQueries allocate zero resources without timestamp-query and reuse
   const afterLoss = decodeReplies(d.poll());
   assert(!afterLoss.some(r => r.body.name === 'PassTime'), 'late mapAsync after loss emits no PassTime');
   d.free();
+});
+
+test('TimestampQueries cap live slots at 8, answer untimed beyond cap, and reuse returned slots', async () => {
+  const g = mockGpu(['timestamp-query'], { delayMap: true });
+  const d = new RingDevice(g.raw);
+  try {
+    // 10 backed-up frames in flight: only 8 query sets are created; frames 9 and 10 answer untimed.
+    const replies = [];
+    for (let i = 1; i <= 10; i++) {
+      d.submit_bytes(BigInt(i), makePassFrame(1, 1, i === 1));
+      for (let t = 0; t < 4; t++) { replies.push(...decodeReplies(d.poll())); await Promise.resolve(); }
+    }
+    assert.equal(g.querySets.length, 8, 'live timestamp slots must be capped at 8');
+    assert.equal(g.maps.length, 8, 'only the first 8 backed-up frames acquire readback slots');
+    for (const sub of [9n, 10n]) {
+      assert(
+        replies.some(r => r.submission === sub && r.body.name === 'PassTime' && r.body.pass === 1 && r.body.nanos === null),
+        `backed-up submission ${sub} must answer PassTime { nanos: null }`,
+      );
+    }
+
+    // Returning one slot lets frame 11 reuse it without creating a 9th query set.
+    g.maps[0].resolve();
+    for (let t = 0; t < 4; t++) { replies.push(...decodeReplies(d.poll())); await Promise.resolve(); }
+    assert(replies.some(r => r.submission === 1n && r.body.name === 'PassTime' && r.body.nanos === 250n));
+
+    d.submit_bytes(11n, makePassFrame(1, 1, false));
+    for (let t = 0; t < 4; t++) { replies.push(...decodeReplies(d.poll())); await Promise.resolve(); }
+    assert.equal(g.querySets.length, 8, 'returned slot must be reused instead of allocating a 9th query set');
+    assert.equal(g.maps.length, 9, 'reused slot starts readback for frame 11');
+  } finally {
+    d.free();
+  }
+});
+
+test('TimestampQueries use one query set across mid-frame flushes and resolve once at frame end', async () => {
+  const g = mockGpu(['timestamp-query'], {
+    ticksByPass: i => i === 0 ? [1000n, 1500n] : [2000n, 2700n],
+  });
+  const d = new RingDevice(g.raw);
+  try {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const frame = encodeFrame({
+      commands: [
+        { name: 'CreateTexture', handle: handle(1), desc: { size: { width: 4, height: 4 }, format: { tag: 0, name: 'Rgba8Unorm' }, usage: 8, samples: { tag: 1, name: 'One' }, layers: 0 } },
+        { name: 'CreateTextureView', handle: handle(2), texture: handle(1) },
+        { name: 'CreateBuffer', handle: handle(3), desc: { size: 16n, usage: 2 } },
+        { name: 'BeginRenderPass', desc: { pass: 1, colors: [{ view: handle(2), resolve: null, load: { tag: 1, name: 'Clear', value: [0, 0, 0, 0] }, store: { tag: 0, name: 'Store' } }], depth: null, reads: [] } },
+        { name: 'EndRenderPass' },
+        { name: 'WriteBuffer', buffer: handle(3), offset: 0n, bytes: { offset: 0, length: 4 } },
+        { name: 'BeginRenderPass', desc: { pass: 2, colors: [{ view: handle(2), resolve: null, load: { tag: 1, name: 'Clear', value: [0, 0, 0, 0] }, store: { tag: 0, name: 'Store' } }], depth: null, reads: [] } },
+        { name: 'EndRenderPass' },
+      ],
+      bytes,
+    });
+    d.submit_bytes(1n, frame);
+    const replies = await drain(d);
+    const passTimes = replies.filter(r => r.body.name === 'PassTime').map(r => ({ pass: r.body.pass, nanos: r.body.nanos }));
+    assert.deepEqual(passTimes, [
+      { pass: 1, nanos: 500n },
+      { pass: 2, nanos: 700n },
+    ]);
+    assert.equal(g.querySets.length, 1, 'mid-frame flush must keep one query set for the whole frame');
+    assert.equal(g.order.filter(op => op === 'resolveQuerySet').length, 1, 'queries resolve once at frame end');
+    assert.deepEqual(
+      g.order,
+      ['finish', 'submit', 'writeBuffer', 'resolveQuerySet', 'copyBufferToBuffer', 'finish', 'submit', 'mapAsync'],
+      'mid-frame WriteBuffer flushes pass 1 without resolving, and frame end resolves both passes once',
+    );
+    assert.deepEqual(
+      g.passDescs.map(p => [p.timestampWrites.beginningOfPassWriteIndex, p.timestampWrites.endOfPassWriteIndex]),
+      [[0, 1], [2, 3]],
+      'passes across mid-frame flush write contiguous query indices in the same query set',
+    );
+
+    // A frame whose final command is a mid-frame flush (WriteBuffer after a pass) still resolves at frame end.
+    g.order.length = 0;
+    const trailingWrite = encodeFrame({
+      commands: [
+        { name: 'BeginRenderPass', desc: { pass: 3, colors: [{ view: handle(2), resolve: null, load: { tag: 1, name: 'Clear', value: [0, 0, 0, 0] }, store: { tag: 0, name: 'Store' } }], depth: null, reads: [] } },
+        { name: 'EndRenderPass' },
+        { name: 'WriteBuffer', buffer: handle(3), offset: 0n, bytes: { offset: 0, length: 4 } },
+      ],
+      bytes,
+    });
+    d.submit_bytes(2n, trailingWrite);
+    const trailingReplies = await drain(d);
+    assert.deepEqual(
+      trailingReplies.filter(r => r.body.name === 'PassTime').map(r => ({ pass: r.body.pass, nanos: r.body.nanos })),
+      [{ pass: 3, nanos: 500n }],
+    );
+    assert.equal(g.querySets.length, 1, 'trailing-flush frame reuses the single query set');
+    assert.equal(g.order.filter(op => op === 'resolveQuerySet').length, 1, 'trailing-flush frame still resolves once at frame end');
+  } finally {
+    d.free();
+  }
+});
+
+test('resolveTimestamps defaults on in development, off in release, and honors opt-out, last-flag-wins, and dev substitution', async () => {
+  assert.equal(resolveTimestamps({}, true, []), true);
+  assert.equal(resolveTimestamps({}, false, []), false);
+  assert.equal(resolveTimestamps({ timestamps: false }, true, []), false);
+  assert.equal(resolveTimestamps({ timestamps: true }, false, []), true);
+  assert.equal(resolveTimestamps({ timestamps: false }, true, ['--timestamps']), true);
+  assert.equal(resolveTimestamps({ timestamps: true }, true, ['--no-timestamps']), false);
+  assert.equal(resolveTimestamps({}, true, ['--no-timestamps']), false);
+  assert.equal(resolveTimestamps({}, true, ['--no-timestamps', '--timestamps']), true);
+  assert.equal(resolveTimestamps({}, false, ['--timestamps', '--no-timestamps']), false);
+
+  // Verify the development branch in game/web/build.mjs actually substitutes EXACT_GPU_TIMESTAMPS into ring.mjs.
+  const buildSource = await readFile('game/web/build.mjs', 'utf8');
+  const devBlock = buildSource.match(/if \(development\) \{[\s\S]*?await mkdir\(`\$\{dist\}\/ring\/shared`/)?.[0] ?? '';
+  assert(
+    devBlock.includes("baseSources['./ring/ring.mjs'] = baseSources['./ring/ring.mjs'].replaceAll('EXACT_GPU_TIMESTAMPS', String(timestamps))"),
+    'development build branch must substitute EXACT_GPU_TIMESTAMPS into ring.mjs',
+  );
+  const devRing = (await readFile('gpu/ring/ring.mjs', 'utf8')).replaceAll('EXACT_GPU_TIMESTAMPS', String(resolveTimestamps({ timestamps: false }, true, [])));
+  const decl = devRing.match(/export const gpuTimestamps=([^;]+);/)?.[1];
+  assert(decl, 'gpuTimestamps export declaration exists');
+  assert.equal(new Function(`return (${decl});`)(), false, 'development opt-out evaluates gpuTimestamps to false');
+});
+
+test('TimestampQueries do not recycle an in-flight slot after mid-frame flush fault and do not leak on resolve/alloc throw', async () => {
+  // 1. Mid-frame flush followed by synchronous fault waits for onSubmittedWorkDone before releasing the slot.
+  const g1 = mockGpu(['timestamp-query'], { delayWorkDone: true });
+  const d1 = new RingDevice(g1.raw);
+  try {
+    const setup = encodeFrame({
+      commands: [
+        { name: 'CreateTexture', handle: handle(1), desc: { size: { width: 4, height: 4 }, format: { tag: 0, name: 'Rgba8Unorm' }, usage: 8, samples: { tag: 1, name: 'One' }, layers: 0 } },
+        { name: 'CreateTextureView', handle: handle(2), texture: handle(1) },
+        { name: 'CreateBuffer', handle: handle(3), desc: { size: 4n, usage: 2 } },
+      ],
+      bytes: new Uint8Array(),
+    });
+    d1.submit_bytes(1n, setup);
+    await drain(d1);
+
+    // Pass 1 writes into slot 0, WriteBuffer flushes pass 1 to the queue, then fails buffer range check (8 bytes > 4 byte buffer).
+    const badFrame = encodeFrame({
+      commands: [
+        { name: 'BeginRenderPass', desc: { pass: 1, colors: [{ view: handle(2), resolve: null, load: { tag: 1, name: 'Clear', value: [0, 0, 0, 0] }, store: { tag: 0, name: 'Store' } }], depth: null, reads: [] } },
+        { name: 'EndRenderPass' },
+        { name: 'WriteBuffer', buffer: handle(3), offset: 0n, bytes: { offset: 0, length: 8 } },
+      ],
+      bytes: new Uint8Array(8),
+    });
+    d1.submit_bytes(2n, badFrame);
+    const faultReplies = [];
+    for (let t = 0; t < 4; t++) { faultReplies.push(...decodeReplies(d1.poll())); await Promise.resolve(); }
+    assert(faultReplies.some(r => r.submission === 2n && r.body.name === 'Fault'), 'oversized WriteBuffer faults');
+    assert.equal(g1.querySets.length, 1);
+    assert.equal(g1.workDone.length, 1, 'abandoned flushed slot waits on onSubmittedWorkDone');
+
+    // Before onSubmittedWorkDone resolves, the next frame must allocate a second slot rather than aliasing the in-flight querySet.
+    d1.submit_bytes(3n, makePassFrame(1, 1, false));
+    await drain(d1);
+    assert.equal(g1.querySets.length, 2, 'in-flight flushed slot must not be recycled before onSubmittedWorkDone');
+
+    // Once onSubmittedWorkDone resolves, slot 0 returns to the free pool (reused without creating a 3rd slot).
+    g1.workDone[0].resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    d1.submit_bytes(4n, makePassFrame(1, 1, false));
+    await drain(d1);
+    assert.equal(g1.querySets.length, 2, 'slot returns to pool after onSubmittedWorkDone');
+  } finally {
+    d1.free();
+  }
+
+  // 2. Synchronous throw during resolveQuerySet at frame end returns/retires the slot instead of leaking live capacity.
+  const g2 = mockGpu(['timestamp-query'], { throwOnResolve: true });
+  const d2 = new RingDevice(g2.raw);
+  try {
+    d2.submit_bytes(1n, makePassFrame(1, 1, true));
+    for (let t = 0; t < 4; t++) { decodeReplies(d2.poll()); await Promise.resolve(); }
+    for (let i = 2; i <= 10; i++) {
+      d2.submit_bytes(BigInt(i), makePassFrame(1, 1, false));
+      for (let t = 0; t < 4; t++) { decodeReplies(d2.poll()); await Promise.resolve(); }
+    }
+    assert.equal(g2.querySets.length, 1, 'synchronous resolveQuerySet throw reuses/releases the unsubmitted slot without leaking 8 slots');
+  } finally {
+    d2.free();
+  }
+
+  // 3. Partial allocation failure in tsAcquire destroys already-allocated querySet/resolve buffers.
+  const g3 = mockGpu(['timestamp-query'], { throwOnCreateBufferAt: 2 });
+  const d3 = new RingDevice(g3.raw);
+  try {
+    d3.submit_bytes(1n, makePassFrame(1, 1, true));
+    const replies = [];
+    for (let t = 0; t < 4; t++) { replies.push(...decodeReplies(d3.poll())); await Promise.resolve(); }
+    assert(replies.some(r => r.body.name === 'Fault'));
+    assert.equal(g3.querySets.length, 1);
+    assert(g3.querySets[0].destroyed, 'partial querySet destroyed on staging createBuffer throw');
+    assert.equal(g3.buffers.length, 1);
+    assert(g3.buffers[0].destroyed, 'partial resolve buffer destroyed on staging createBuffer throw');
+  } finally {
+    d3.free();
+  }
+});
+
+test('TimestampQueries charge overlapping passes from the previous end and hidden passes 0 ns', async () => {
+  const intervals = [
+    [1000n, 5000n], // pass 1 alone: 4000 ns
+    [2000n, 6000n], // pass 2 overlaps pass 1: 6000 - 5000 = 1000 ns
+    [7000n, 7500n], // pass 3 after a gap: 7500 - 7000 = 500 ns
+    [7100n, 7400n], // pass 4 hidden inside pass 3: 0 ns
+  ];
+  const g = mockGpu(['timestamp-query'], { ticksByPass: i => intervals[i] });
+  const d = new RingDevice(g.raw);
+  try {
+    d.submit_bytes(1n, makePassFrame(1, 4, true));
+    const replies = await drain(d);
+    const passTimes = replies.filter(r => r.body.name === 'PassTime').map(r => ({ pass: r.body.pass, nanos: r.body.nanos }));
+    assert.deepEqual(passTimes, [
+      { pass: 1, nanos: 4000n },
+      { pass: 2, nanos: 1000n },
+      { pass: 3, nanos: 500n },
+      { pass: 4, nanos: 0n },
+    ]);
+  } finally {
+    d.free();
+  }
 });
 
 test('TimestampQueries cap at 2048 passes per frame and emit null beyond cap without panic', async () => {

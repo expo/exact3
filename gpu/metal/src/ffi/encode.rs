@@ -240,6 +240,7 @@ pub(crate) fn draw(
     primitive: MTLPrimitiveType,
     c: &Command,
     index: Option<(&ProtocolObject<dyn MTLBuffer>, IndexFormat, usize)>,
+    indirect_clamped: Option<(&ProtocolObject<dyn MTLBuffer>, usize)>,
     resources: &Resources,
 ) {
     // SAFETY: D2 validates direct index spans and indirect argument ranges; the baked vertex fetch checks effective lengths.
@@ -304,6 +305,20 @@ pub(crate) fn draw(
                 resources.buffer(h.index),
                 *o as usize,
             ),
+            Command::DrawIndexedIndirect(h, o) => {
+                let (idx_buf, f, idx_off) = index.expect("validated index buffer");
+                let ty = match f {
+                    IndexFormat::Uint16 => MTLIndexType::UInt16,
+                    IndexFormat::Uint32 => MTLIndexType::UInt32,
+                };
+                let (ind_buf, ind_off) = match indirect_clamped {
+                    Some((buf, off)) => (buf, off),
+                    None => (&**resources.buffer(h.index), *o as usize),
+                };
+                enc.drawIndexedPrimitives_indexType_indexBuffer_indexBufferOffset_indirectBuffer_indirectBufferOffset(
+                    primitive, ty, idx_buf, idx_off, ind_buf, ind_off,
+                );
+            }
             _ => unreachable!("validated draw"),
         }
     }

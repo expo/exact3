@@ -929,7 +929,12 @@ pub(super) fn compile_file(
         &file,
         (root, manifest.map(|manifest| &manifest.json)),
         strings,
-        (capture, contract_lower::Profile::Web, false, false),
+        (
+            capture,
+            contract_lower::Profile::Web,
+            false,
+            contract_lower::ComponentTier::Defs,
+        ),
         None,
         None,
     )

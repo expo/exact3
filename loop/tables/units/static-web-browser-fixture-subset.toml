@@ -10,6 +10,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps", "contract/corpus", "engine", "model", "runner"]
+paths = ["web", "apps", "contract/corpus", "engine", "model"]
 
 reason = "apps/notes selects 42.7 s before dependency relief. This complete hostless partition remains selected hourly; the web library and binaries block."

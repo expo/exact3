@@ -1,5 +1,5 @@
 mod support;
-use exact_kernel::PropId;
+use exact_schema::PropId;
 use support::*;
 
 #[test]

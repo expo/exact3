@@ -2,8 +2,8 @@
 //! the platform's insets as its padding, and the separator under it is
 //! decoration the kernel places (`Kernel::grouped_separator`).
 
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use exact_kernel::{Kernel, Offer};
-use exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {

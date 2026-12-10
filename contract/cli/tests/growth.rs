@@ -283,3 +283,43 @@ fn parsing_providers_grows_with_the_section() {
         "4x the providers took {ratio:.2}x the CPU time"
     );
 }
+
+/// Curve B2 (`LLP 1243.000` `1243.000/linear-composed-build`): composed stateful
+/// interactive components with computed prop expressions and shared derives at
+/// 160 vs 1,280 uses (8× scale). Previously O(U^2 log U) in `sharing.rs`.
+fn composed_b2(uses: usize) -> String {
+    let mut source = String::from(
+        "shape Item\n  id: number\n  label: string\n  price: number\n\ncomponent App\n  state base = 10\n  state tax = 2\n  view\n    column\n",
+    );
+    for i in 0..uses {
+        source.push_str(&format!(
+            "      ProductRow(title=\"Item {i}\", amount=base + {i}, extra=tax)\n"
+        ));
+    }
+    source.push_str(
+        "\ncomponent ProductRow\n  props\n    title: string\n    amount: number\n    extra: number\n  state qty = 1\n  derive subtotal = (amount + extra) * qty\n  derive badge = subtotal > 50 ? \"bulk\" : \"std\"\n  action inc\n    qty = qty + 1\n  view\n    row\n      text title\n      text `${subtotal}`\n      text badge\n      button press=inc appearance=\"none\"\n        text `${qty}`\n",
+    );
+    source
+}
+
+#[test]
+fn composed_stateful_uses_scale_linearly_curve_b2() {
+    let dir = std::env::temp_dir().join(format!("contract-b2-growth-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let small_path = dir.join("small.contract");
+    let large_path = dir.join("large.contract");
+    std::fs::write(&small_path, composed_b2(160)).unwrap();
+    std::fs::write(&large_path, composed_b2(1280)).unwrap();
+    let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+    for _ in 0..3 {
+        small = small.min(timed(&small_path).0);
+        large = large.min(timed(&large_path).0);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    let ratio = large.as_secs_f64() / small.as_secs_f64();
+    eprintln!("curve B2 (160 -> 1280 uses, 8x): {small:?} -> {large:?}, ratio={ratio:.2}x");
+    assert!(
+        ratio <= 9.2,
+        "8x composed uses took {ratio:.2}x CPU time ({small:?} -> {large:?}), exceeding 9.2x linear ceiling"
+    );
+}

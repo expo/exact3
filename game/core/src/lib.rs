@@ -319,24 +319,104 @@ struct Readme;
 mod release_tool_contract {
     #[test]
     fn development_items_have_no_release_exports() {
-        use std::{fs, process::Command};
+        use std::{collections::BTreeSet, fs, path::PathBuf, process::Command};
         let deps = std::env::current_exe()
             .unwrap()
             .parent()
             .unwrap()
             .to_path_buf();
-        let library = fs::read_dir(&deps)
-            .unwrap()
-            .map(|e| e.unwrap().path())
+        let fine = deps.ends_with("out")
+            && deps
+                .ancestors()
+                .nth(3)
+                .is_some_and(|p| p.ends_with("build"));
+        let rlibs: Vec<PathBuf> = if fine {
+            fs::read_dir(deps.parent().unwrap().parent().unwrap())
+                .unwrap()
+                .flatten()
+                .flat_map(|u| {
+                    fs::read_dir(u.path().join("out"))
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                })
+                .map(|e| e.path())
+                .collect()
+        } else {
+            fs::read_dir(&deps)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect()
+        };
+        let library = rlibs
+            .into_iter()
             .filter(|p| {
                 p.file_name()
                     .unwrap()
                     .to_string_lossy()
                     .starts_with("libexact_game_core-")
+                    && p.extension().is_some_and(|e| e == "rlib")
             })
-            .filter(|p| p.extension().is_some_and(|e| e == "rlib"))
             .max_by_key(|p| p.metadata().unwrap().modified().unwrap())
             .unwrap();
+        let mut dep_dirs = BTreeSet::from([library.parent().unwrap().to_path_buf()]);
+        if fine {
+            let build = deps.ancestors().nth(3).unwrap();
+            let mut queue = vec![(
+                library.parent().unwrap().parent().unwrap().to_path_buf(),
+                "exact_game_core".to_string(),
+            )];
+            let mut seen = BTreeSet::from([queue[0].0.clone()]);
+            while let Some((cur, name)) = queue.pop() {
+                let Ok(json) =
+                    fs::read_to_string(cur.join("fingerprint").join(format!("lib-{name}.json")))
+                else {
+                    continue;
+                };
+                let Some(body) = json
+                    .split("\"deps\":[")
+                    .nth(1)
+                    .and_then(|r| r.split("],\"local\"").next())
+                else {
+                    continue;
+                };
+                for item in body.split("],[") {
+                    let parts: Vec<&str> = item
+                        .trim_matches(|c| c == '[' || c == ']')
+                        .split(',')
+                        .collect();
+                    let (Some(dep), Some(Ok(hash))) =
+                        (parts.get(1), parts.get(3).map(|s| s.trim().parse::<u64>()))
+                    else {
+                        continue;
+                    };
+                    let dep = dep.trim().trim_matches('"');
+                    let wanted: String = hash
+                        .to_le_bytes()
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
+                    let pkg = build.join(dep.replace('_', "-"));
+                    if let Some(unit) =
+                        fs::read_dir(pkg)
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .find_map(|e| {
+                                let u = e.path();
+                                fs::read_to_string(u.join("fingerprint").join(format!("lib-{dep}")))
+                                    .is_ok_and(|h| h.trim() == wanted)
+                                    .then_some(u)
+                            })
+                    {
+                        dep_dirs.insert(unit.join("out"));
+                        if seen.insert(unit.clone()) {
+                            queue.push((unit, dep.to_string()));
+                        }
+                    }
+                }
+            }
+        }
         let source = deps.join("release_tools_check.rs");
         for item in [
             "Sim",
@@ -354,17 +434,20 @@ mod release_tool_contract {
             "first_order_dependence",
         ] {
             fs::write(&source, format!("use exact_game_core::{item};")).unwrap();
-            let output = Command::new("rustc")
+            let mut command = Command::new("rustc");
+            command
                 .args(["--crate-type=lib", "--edition=2021", "--emit=metadata"])
                 .arg(&source)
                 .arg("--out-dir")
                 .arg(&deps)
-                .arg("-L")
-                .arg(format!("dependency={}", deps.display()))
                 .arg("--extern")
-                .arg(format!("exact_game_core={}", library.display()))
-                .output()
-                .unwrap();
+                .arg(format!("exact_game_core={}", library.display()));
+            for dir in &dep_dirs {
+                command
+                    .arg("-L")
+                    .arg(format!("dependency={}", dir.display()));
+            }
+            let output = command.output().unwrap();
             if item == "Sim" {
                 assert!(output.status.success());
             } else {

@@ -75,6 +75,14 @@ impl Site<'_> {
             .iter()
             .any(|(s, ..)| *s as u16 == b.id)
         {
+            if plan.facts.motion.enabled() {
+                if let Some(css_expr) =
+                    crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
+                {
+                    live_styles.push(css_expr);
+                    return Ok(());
+                }
+            }
             if let Some(name) =
                 StyleId::from_bit(b.id.into()).and_then(crate::projection::styles::local_inset_name)
             {
@@ -118,6 +126,20 @@ impl Site<'_> {
         } else {
             None
         };
+        if plan.facts.motion.enabled()
+            && matches!(
+                StyleId::from_bit(b.id.into()),
+                Some(StyleId::Scale | StyleId::Opacity | StyleId::Height)
+            )
+            && crate::active::reads_state(plan, b.expr)
+        {
+            if let Some(css_expr) =
+                crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
+            {
+                live_styles.push(css_expr);
+                return Ok(());
+            }
+        }
         let mut leaf = |value: &exact_plan::Value| {
             let (css, themed) = crate::mode::leaf(plan, b, value, tuples, census)?;
             census.root_height |= document_root && css.root_height;
@@ -134,7 +156,11 @@ impl Site<'_> {
             };
             Ok(quote(&css))
         };
-        let css = if let Some(stops) = stops {
+        let css = if let Some(dyn_css) =
+            crate::component_factories::dynamic_numeric_style(plan, b, scope)?
+        {
+            dyn_css
+        } else if let Some(stops) = stops {
             super::stops::print(plan, b.expr, &color_scope, &stops, &mut leaf)?
         } else {
             crate::expr::finite(plan, b.expr, &color_scope, &mut leaf)?.0

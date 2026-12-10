@@ -8,6 +8,7 @@ mod placement;
 mod queue;
 mod record;
 mod scale;
+mod text;
 mod view;
 const ROUNDING_BIAS: f32 = 0.5;
 pub use anchors::{project_world_anchor, AnchorTable, WorldAnchor};
@@ -24,6 +25,7 @@ pub use scale::{
     HAPTIC_IMPACT_LIGHT, HAPTIC_IMPACT_MEDIUM, HAPTIC_NOTIFY_ERROR, HAPTIC_NOTIFY_SUCCESS,
     HAPTIC_NOTIFY_WARNING, HAPTIC_SELECTION, MAX_PENDING_HAPTICS,
 };
+pub use text::OsTextBridge;
 pub use view::ViewFacts;
 
 /// Monotonic nanoseconds for inputs and frames. Absence uses the host's wall clock.

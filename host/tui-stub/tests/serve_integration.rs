@@ -322,3 +322,140 @@ export function getInfo() {
         "expected port {port} to be released cleanly after shutdown"
     );
 }
+
+#[test]
+fn ibex_serve_streaming_text_decoder_stream_keep_alive_and_unicode_di() {
+    let contract_src = r#"
+shape CompatReport
+  status: string
+  sseText: string
+  pooledCount: number
+  diStrip: string
+
+component App
+  resource report = getReport() as shape CompatReport
+
+  view
+    column width="100%" height="100%"
+      text `status=${report.status} sse=${report.sseText} pooled=${report.pooledCount} di=${report.diStrip}`
+"#;
+
+    let tmp_contract = std::env::temp_dir().join(format!(
+        "exact-tui-compat-it-{}.contract",
+        std::process::id()
+    ));
+    std::fs::write(&tmp_contract, contract_src).expect("write temp contract");
+    let plan = contract::compile_path_terminal(&tmp_contract)
+        .unwrap_or_else(|e| panic!("compile contract failed: {e:?}"));
+    let _ = std::fs::remove_file(&tmp_contract);
+
+    let js_src = r#"
+let report = { status: "init", sseText: "", pooledCount: 0, diStrip: "" };
+let ran = false;
+
+async function runCompat() {
+  const srv = Ibex.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/sse") {
+        const enc = new TextEncoder();
+        const chunks = [
+          enc.encode("data: tok-"),
+          new Uint8Array([0xc3, 0xa9]),
+          enc.encode("\n\ndata: end\n\n"),
+        ];
+        let i = 0;
+        return new Response(
+          new ReadableStream({
+            pull(c) {
+              if (i >= chunks.length) {
+                c.close();
+                return;
+              }
+              c.enqueue(chunks[i++]);
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (url.pathname === "/ping") {
+        return new Response("ok");
+      }
+      return new Response("missing", { status: 404 });
+    },
+  });
+
+  try {
+    // 1. Streaming fetch piped through WHATWG TextDecoderStream.
+    const resp = await fetch(srv.url + "sse");
+    const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+    let full = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      full += value;
+    }
+    report.sseText = full.includes("tok-\u00e9") && full.includes("data: end") ? "ok" : "bad";
+
+    // 2. Repeated keep-alive fetches to the same origin.
+    let okCount = 0;
+    for (let i = 0; i < 4; i++) {
+      const r = await fetch(srv.url + "ping");
+      if ((await r.text()) === "ok") okCount++;
+    }
+    report.pooledCount = okCount;
+
+    // 3. ES2024 RegExp Default_Ignorable_Code_Point property escape.
+    report.diStrip = "a\u200bb\ufeffc".replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+    report.status = "done";
+  } finally {
+    await srv.stop(true);
+  }
+}
+
+export async function getReport() {
+  if (!ran) {
+    ran = true;
+    await runCompat();
+  }
+  return report;
+}
+"#;
+
+    let ibc_bytes = compile_source(
+        js_src,
+        &CompileOptions {
+            filename: "compat_test.js".into(),
+            return_module_namespace: true,
+            ..CompileOptions::default()
+        },
+    )
+    .expect("compile compat_test.js");
+
+    let bridge = TsWorkerBridge::spawn(WorkerConfig {
+        plan: plan.clone(),
+        ibc_bytes,
+        is_snapshot: false,
+        vfs: EmbeddedVfs::new(),
+        argv: vec!["compat_test".into()],
+        web_fetch: true,
+        lockdown: true,
+        allow_piped_stdin: false,
+        hot_reload_enabled: false,
+        aot: None,
+    })
+    .expect("spawn TsWorkerBridge");
+
+    let mut host = Host::boot(plan, "/", bridge, (), Mode::Fullscreen, 80, 10).expect("boot");
+    let mut vt = Vt::new(&host);
+    wait_for_async_settle(&mut host, Duration::from_secs(5)).expect("compat settle");
+    vt.render(&mut host);
+
+    let screen = vt.text(false);
+    assert!(
+        screen.contains("status=done sse=ok pooled=4 di=abc"),
+        "expected compat report on screen:\n{screen}"
+    );
+}

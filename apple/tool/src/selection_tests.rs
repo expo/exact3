@@ -1095,6 +1095,16 @@ fn unused_appearance_is_absent_from_hello_and_reached_by_notes() {
                 .0;
         assert_eq!(appearance(&plan), wanted, "{app}");
     }
+    let z_stacked = contract::compile(
+        "component App\n  view\n    box position=\"relative\" width=300 height=200\n      box position=\"absolute\" inset=0 width=300 height=200\n        text \"Back\"\n      column position=\"relative\" z-index=2 width=300 height=200\n        text \"Front\"\n",
+    )
+    .unwrap();
+    assert!(appearance(&z_stacked));
+    let static_only = contract::compile(
+        "component App\n  view\n    box position=\"static\" width=300 height=200\n      text \"Plain\"\n",
+    )
+    .unwrap();
+    assert!(!appearance(&static_only));
 }
 
 #[test]

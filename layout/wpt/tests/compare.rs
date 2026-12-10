@@ -46,18 +46,18 @@ const ATTRIBUTES: [(&str, Metric); 21] = {
     ]
 };
 
-enum Expected<'a> {
+enum Expected {
     Number(f64),
-    Text(&'a str),
+    Text(String),
 }
-struct Assertion<'a> {
+struct Assertion {
     attribute: &'static str,
     metric: Metric,
-    value: Expected<'a>,
+    value: Expected,
 }
 
-pub struct Checks<'a> {
-    by_element: Vec<(usize, Vec<Assertion<'a>>)>,
+pub struct Checks {
+    by_element: Vec<(usize, Vec<Assertion>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -133,12 +133,42 @@ fn integer_px(value: LengthValue) -> bool {
     matches!(value, LengthValue::Px(value) if value.fract() == 0.)
 }
 
-impl<'a> Checks<'a> {
-    pub fn new(doc: &'a Document<'_>, case: &Case) -> Result<Self, String> {
+impl Checks {
+    pub fn new(doc: &Document<'_>, case: &Case) -> Result<Self, String> {
+        let empty = std::collections::BTreeMap::new();
+        Self::from_visits_with_overrides(
+            doc,
+            case.tree(),
+            &case.nodes,
+            &case.hidden,
+            &doc.checked,
+            &empty,
+        )
+    }
+
+    pub fn from_visits_with_overrides(
+        doc: &Document<'_>,
+        tree: &SimpleTree,
+        nodes: &[NodeKey],
+        hidden: &[bool],
+        visit_lists: &[Vec<usize>],
+        attr_overrides: &std::collections::BTreeMap<
+            usize,
+            std::collections::BTreeMap<String, String>,
+        >,
+    ) -> Result<Self, String> {
         let mut by_element = Vec::new();
-        for visits in &doc.checked {
+        for visits in visit_lists {
             let before = by_element.len();
-            Self::visit(doc, case, visits, &mut by_element)?;
+            Self::visit(
+                doc,
+                tree,
+                nodes,
+                hidden,
+                visits,
+                attr_overrides,
+                &mut by_element,
+            )?;
             // The checker's subtest for this target asserts nothing.
             if by_element.len() == before {
                 return Err("unchecked target".into());
@@ -151,14 +181,26 @@ impl<'a> Checks<'a> {
     }
 
     fn visit(
-        doc: &'a Document<'_>,
-        case: &Case,
+        doc: &Document<'_>,
+        tree: &SimpleTree,
+        nodes: &[NodeKey],
+        hidden: &[bool],
         visits: &[usize],
-        by_element: &mut Vec<(usize, Vec<Assertion<'a>>)>,
+        attr_overrides: &std::collections::BTreeMap<
+            usize,
+            std::collections::BTreeMap<String, String>,
+        >,
+        by_element: &mut Vec<(usize, Vec<Assertion>)>,
     ) -> Result<(), String> {
         for &index in visits {
             let node = &doc.elements[index];
-            for name in node.attrs.keys().filter(|name| name.starts_with("data-")) {
+            let overrides = attr_overrides.get(&index);
+            for name in node
+                .attrs
+                .keys()
+                .chain(overrides.into_iter().flat_map(|m| m.keys()))
+                .filter(|name| name.starts_with("data-"))
+            {
                 if !name.starts_with("data-test")
                     && name != "data-anchor-polyfill"
                     && !ATTRIBUTES.iter().any(|(key, _)| key == name)
@@ -166,21 +208,25 @@ impl<'a> Checks<'a> {
                     return Err(format!("expectation {name}"));
                 }
             }
-            let style = case.tree().style(case.nodes[index]);
+            let style = tree.style(nodes[index]);
             let mut assertions = Vec::new();
             for (attribute, metric) in ATTRIBUTES {
-                let Some(value) = node.attrs.get(attribute).filter(|value| !value.is_empty())
-                else {
+                let raw = overrides
+                    .and_then(|m| m.get(attribute))
+                    .or_else(|| node.attrs.get(attribute))
+                    .filter(|value| !value.is_empty());
+                let Some(value) = raw else {
                     continue;
                 };
                 let value = match metric {
                     Metric::Display | Metric::Padding(_) | Metric::Margin(_) => {
-                        Expected::Text(value)
+                        Expected::Text(value.clone())
                     }
                     _ => Expected::Number(js_number(value)),
                 };
                 if style.display == Display::Inline
-                    && !case.hidden[index]
+                    && !style.leaf_sizing.is_replaced()
+                    && !hidden[index]
                     && !matches!(metric, Metric::Display | Metric::Client(_))
                 {
                     return Err("inline CSSOM geometry".into());
@@ -191,12 +237,12 @@ impl<'a> Checks<'a> {
                 if matches!(metric, Metric::Padding(side) if !integer_px(style.padding[side])) {
                     return Err("padding serialization".into());
                 }
-                if matches!(metric, Metric::Scroll) && (!case.hidden[index] || index == 0) {
+                if matches!(metric, Metric::Scroll) && (!hidden[index] || index == 0) {
                     return Err("scrolling area".into());
                 }
                 if matches!(metric, Metric::Offset(_) | Metric::Total(_))
                     && ancestors(doc, index).any(|parent| {
-                        let s = case.tree().style(case.nodes[parent]);
+                        let s = tree.style(nodes[parent]);
                         s.display == Display::Inline && s.position != Position::Static
                     })
                 {
@@ -243,14 +289,14 @@ impl<'a> Checks<'a> {
                 let actual = observe(doc, nodes, hidden, laid, &frames, index, check.metric);
                 count_element = true;
                 reading.expectations += 1;
-                let (equal, expected) = match check.value {
+                let (equal, expected) = match &check.value {
                     Expected::Number(expected) => (
-                        matches!(actual, Actual::Number(number) if number == expected || (number - expected).abs() < 1.),
+                        matches!(actual, Actual::Number(number) if number == *expected || (number - *expected).abs() < 1.),
                         expected.to_string(),
                     ),
                     Expected::Text(expected) => (
                         matches!(&actual, Actual::Text(text) if text == expected),
-                        expected.into(),
+                        expected.clone(),
                     ),
                 };
                 if !equal && reading.difference.is_none() {
@@ -437,7 +483,10 @@ fn observe(
             return Actual::Number(f64::from(crate::VIEWPORT[axis]));
         }
     }
-    if matches!(metric, Metric::Client(_) | Metric::Scroll) && style.display == Display::Inline {
+    if matches!(metric, Metric::Client(_) | Metric::Scroll)
+        && style.display == Display::Inline
+        && !style.leaf_sizing.is_replaced()
+    {
         // A client box excludes inlines. Non-client inline geometry is refused at admission.
         return Actual::Number(0.);
     }
@@ -481,7 +530,10 @@ fn observe(
         Some(round(frame.origin[axis] - origin))
     };
     let value = match metric {
-        Metric::OffsetSize(axis) => snap(size[axis], frame.offset_in_parent[axis]),
+        // Blink computes `offsetWidth` / `offsetHeight` as `LayoutUnit::Round()` of the
+        // border-box size (`round(size)`), matching `Element::offsetWidth` on subpixel
+        // vertical-rl boxes (e.g., `x = 37.5, width = 12.5 -> offsetWidth = 13`).
+        Metric::OffsetSize(axis) => round(size[axis]),
         Metric::Offset(axis) | Metric::Total(axis) => {
             let Some(offset) = offset(axis) else {
                 return Actual::Missing;

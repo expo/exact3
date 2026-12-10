@@ -65,7 +65,7 @@ fn requests_number_product_matches_declared_engine_requests() {
         ]),
         exact_plan::Value::Number(1.),
     ];
-    let expected = exact_runner::runner::declared_request(&plan, "write", &args, |_| None).unwrap();
+    let expected = exact_data_seam::declared_request(&plan, "write", &args, |_| None).unwrap();
     let mut child=std::process::Command::new("bun").args(["-e","const {code,args}=JSON.parse(await Bun.stdin.text());console.log(JSON.stringify(Function('return '+code)()(args)))"])
             .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
     let input = serde_json::json!({"code":format!("(()=>{{{REQUEST_HELPERS}return {}}})()",request(&crate::plan::Plan::new(&plan),&plan.fetches[1]).unwrap()),"args":["a{alpha} !'()*é",["nested",numbers,null,"yes"],1.]});

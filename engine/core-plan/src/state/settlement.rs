@@ -494,7 +494,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             Some(t) => value.map(|v| (t.themed)(&self.plan, field, v)),
                             None => value,
                         };
-                        crate::field::publish::<SELECT>(
+                        if let Err(err) = crate::field::publish::<SELECT>(
                             state.columns::<SELECT>(),
                             field,
                             turn,
@@ -502,7 +502,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             node,
                             value.as_ref(),
                             Some(&mut journal),
-                        )?;
+                        ) {
+                            if !(SELECT & crate::CONTROLS != 0
+                                && matches!(err, CoreFault::MalformedStyle))
+                            {
+                                return Err(err);
+                            }
+                        }
                     }
                     Destination::Style(..) if SELECT & crate::BOUND_STYLE == 0 => {
                         return Err(CoreFault::InvalidPlan);

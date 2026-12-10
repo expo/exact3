@@ -31,7 +31,7 @@ impl Lowerer<'_> {
         // never reads: a package of such names alone (`@exact/clipboard`, LLP
         // 1133.006) is used once an explicit `use` reads its declaration. So does a
         // package the app's TypeScript imports or its expanded view places.
-        let views = crate::native_typed::used_extensions(view);
+        let views = crate::native_typed::used_extensions(&self.cx, view);
         let declaration = |m: &contract_syntax::ModuleDecl| {
             let sub: serde_json::Value = serde_json::from_str(&m.substitute).unwrap_or_default();
             (

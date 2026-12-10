@@ -22,9 +22,9 @@ impl StyledPlatform for Mono {
         let text_len: usize = r.runs.iter().map(|run| run.text.len()).sum();
         let size = r.runs[0].style.font_size;
         let width = match r.width {
-            exact_kernel::AxisOffer::Definite(w) => (text_len as f32 * size * 0.6).min(w),
-            exact_kernel::AxisOffer::MinContent => 0.,
-            exact_kernel::AxisOffer::MaxContent => text_len as f32 * size * 0.6,
+            exact_schema::AxisOffer::Definite(w) => (text_len as f32 * size * 0.6).min(w),
+            exact_schema::AxisOffer::MinContent => 0.,
+            exact_schema::AxisOffer::MaxContent => text_len as f32 * size * 0.6,
         };
         Metrics {
             width,
@@ -35,7 +35,7 @@ impl StyledPlatform for Mono {
 }
 
 fn core_engine(plan: &Plan) -> Result<CoreEngine, String> {
-    let column = exact_kernel::style::metrics::column();
+    let column = exact_kernel_style::style::metrics::column();
     let mut links = exact_core_link::dynamic(column);
     links.property_mask = (links.property_mask & !exact_core_plan::TABS)
         | exact_core_plan::tabs(plan)
@@ -394,7 +394,10 @@ fn compare<'a>(
             table
                 .lines
                 .push((name.clone(), url.clone(), real.len(), ours.len()));
-            for r in ours.iter().filter(|r| r.3 != "GET") {
+            for r in ours
+                .iter()
+                .filter(|r| r.3 != "GET" && !(r.3 == "POST" && !r.5.is_empty()))
+            {
                 table.not_get.push((url.clone(), r.clone()));
             }
             let mut unmatched = real;
@@ -689,6 +692,7 @@ fn row_for(plan: &Plan, resource: &str, args: Vec<Launch>) -> LaunchRow {
         url: plan.str(f.url).into(),
         origin: plan.str(f.origin).into(),
         headers: vec![("Accept".into(), "application/json".into())],
+        body: exact_plan::launch_set::LaunchBody::Empty,
         gate: Launch::Literal(Value::Bool(true)),
         args: names.zip(args).collect(),
     }

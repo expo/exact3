@@ -73,14 +73,7 @@ fn fixture_root_publishes_against_its_bar() {
         "/missing",
         "/products/absent?category=storage",
     ] {
-        let runner = exact_runner::Runner::boot(
-            plan.clone(),
-            (),
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            url,
-        )
-        .unwrap();
+        let runner = exact_core_engine::project_static_snapshot_at(&plan, url, None, &[]).unwrap();
         let head = runner.head();
         let row = document_for(table.as_array().unwrap(), url);
         let html = std::fs::read_to_string(out.join(row["document"].as_str().unwrap())).unwrap();

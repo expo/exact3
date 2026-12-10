@@ -422,7 +422,7 @@ impl HostSession {
             manifest: meta.manifest.as_bytes(),
         };
         let id = self.store.stage_update(update, self.schema_version)?;
-        let missing = self.store.missing_blobs(id)?;
+        let missing = self.store.missing_blobs_importing_embedded(id)?;
         Ok((id, missing))
     }
 
@@ -468,7 +468,7 @@ impl HostSession {
                 return Err(Error::UnexpectedBlob);
             }
         }
-        let missing = self.store.missing_blobs(id)?;
+        let missing = self.store.missing_blobs_importing_embedded(id)?;
         for blob in missing {
             let bytes = blobs.get(&blob.sha256).ok_or(Error::MissingBlobs)?;
             self.store.stage_blob(id, blob.sha256, bytes.as_slice())?;

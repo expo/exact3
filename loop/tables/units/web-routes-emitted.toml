@@ -4,6 +4,6 @@ gate = false
 
 package = "exact-web-routes-check"
 
-paths = ["web", "apps/web-fixture/routes", "apps/web-fixture/tabs", "apps/notes", "location", "route", "engine", "runner", "apple/tool/tests/simulator/notes.rs"]
+paths = ["web", "apps/web-fixture/routes", "apps/web-fixture/tabs", "apps/notes", "location", "route", "engine", "apple/tool/tests/simulator/notes.rs"]
 
 reason = "Chrome compares routes, placeholders, notes and tabs with the engine across painted text, history, focus and cancellation, samples 1,024 route histories and 64 tab histories, and checks document-owned and visit-owned state through native Back, Forward, reload and entry disposal with three state seeds."

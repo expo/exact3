@@ -10,7 +10,7 @@ builds = "Preparation supplies the marked CLI artifact to the check, which build
 
 gate = false
 
-paths = ["web", "apps/hello/app.json", "contract", "cli", "plan", "runner", "kernel", "tools/browser", "package.json", "bun.lock"]
+paths = ["web", "apps/hello/app.json", "contract", "cli", "plan", "kernel", "tools/browser", "package.json", "bun.lock"]
 
 requires = ["command -v bun"]
 

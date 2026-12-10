@@ -113,12 +113,12 @@ keywords! {
     DecorationBreak { Slice => "slice", Clone => "clone" }
     ColumnSpan { None => "none", All => "all" }
     Display {
-        Inline => "inline", None => "none", Block => "block", InlineBlock => "inline-block",
+        Inline => "inline", None => "none", Block => "block", FlowRoot => "flow-root", InlineBlock => "inline-block",
         Flex => "flex", InlineFlex => "inline-flex", Grid => "grid", InlineGrid => "inline-grid", GridLanes => "grid-lanes", InlineGridLanes => "inline-grid-lanes",
         Table => "table", TableRow => "table-row", TableCell => "table-cell", Contents => "contents",
     }
     Position { Static => "static", Relative => "relative", Absolute => "absolute", Fixed => "fixed", Sticky => "sticky" }
-    WritingMode { HorizontalTb => "horizontal-tb", VerticalRl => "vertical-rl", VerticalLr => "vertical-lr" }
+    WritingMode { HorizontalTb => "horizontal-tb", VerticalRl => "vertical-rl", VerticalLr => "vertical-lr", SidewaysRl => "sideways-rl", SidewaysLr => "sideways-lr" }
     Direction { Ltr => "ltr", Rtl => "rtl" }
     BoxSizing { ContentBox => "content-box", BorderBox => "border-box" }
     Overflow { Visible => "visible", Hidden => "hidden", Clip => "clip", Scroll => "scroll", Auto => "auto" }
@@ -133,16 +133,16 @@ keywords! {
     }
     AlignItems {
         Normal => "normal", Stretch => "stretch", Start => "start", End => "end", FlexStart => "flex-start",
-        FlexEnd => "flex-end", Center => "center", Baseline => "baseline",
+        FlexEnd => "flex-end", Center => "center", Baseline => "baseline", LastBaseline => "last baseline",
     }
     AlignSelf {
         Auto => "auto", Normal => "normal", Stretch => "stretch", Start => "start", End => "end",
-        FlexStart => "flex-start", FlexEnd => "flex-end", Center => "center", Baseline => "baseline",
+        FlexStart => "flex-start", FlexEnd => "flex-end", Center => "center", Baseline => "baseline", LastBaseline => "last baseline",
     }
     AlignContent {
         Normal => "normal", Stretch => "stretch", Start => "start", End => "end", FlexStart => "flex-start",
         FlexEnd => "flex-end", Center => "center", SpaceBetween => "space-between", SpaceAround => "space-around",
-        SpaceEvenly => "space-evenly", Baseline => "baseline",
+        SpaceEvenly => "space-evenly", Baseline => "baseline", LastBaseline => "last baseline",
     }
     WhiteSpace {
         Normal => "normal", Nowrap => "nowrap", Pre => "pre", PreWrap => "pre-wrap",
@@ -270,11 +270,13 @@ macro_rules! quantity {
 
 quantity!(
     /// A signed length or `auto`: margins and insets.
-    Length(i16), Auto
+    Length(i16),
+    Auto
 );
 quantity!(
     /// A non-negative length or `auto`: preferred and minimum sizes and flex bases.
-    Size(u16), Auto
+    Size(u16),
+    Auto
 );
 quantity!(
     /// A non-negative length: padding, gaps and track breadths.
@@ -818,6 +820,7 @@ fn item_alignment(align: AlignItems) -> AlignSelf {
         AlignItems::FlexEnd => AlignSelf::FlexEnd,
         AlignItems::Center => AlignSelf::Center,
         AlignItems::Baseline => AlignSelf::Baseline,
+        AlignItems::LastBaseline => AlignSelf::LastBaseline,
     }
 }
 

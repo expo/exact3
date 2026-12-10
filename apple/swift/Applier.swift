@@ -99,7 +99,7 @@ final class SessionView: UIView {
     let dialogWitness = argument("--dialog-command-witness")
   #endif
   #if AUTHORED_INERT && RESIDENT && !CANVAS
-    let authoredInert = Bundle.main.object(forInfoDictionaryKey: "ExactAuthoredInert") as? Bool
+    var authoredInert: Bool?
   #endif
   #if FIELD
     var fieldValues: [UInt32: String] = [:], dirtyFields: [UInt32: String?] = [:]
@@ -227,23 +227,6 @@ final class SessionView: UIView {
     #if !CANVAS
       if defersAppSession(SessionView.self) { return }
       do {
-        #if AUTHORED_INERT && RESIDENT
-          guard authoredInert != nil else {
-            throw NSError(
-              domain: "missing authored inert selection; restamp the development bundle", code: 1)
-          }
-        #endif
-        #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS)
-          guard
-            let features = Bundle.main.object(forInfoDictionaryKey: "ExactDialogFeatures") as? Int,
-            (0...7).contains(features)
-          else {
-            throw NSError(
-              domain: "missing or invalid dialog selection; restamp the development bundle", code: 1
-            )
-          }
-          dialogFeatures = features
-        #endif
         prepareDeliveryHost(self)
         #if RESIDENT
           let identity = UInt64.random(in: 1...UInt64.max)
@@ -258,6 +241,18 @@ final class SessionView: UIView {
           raw = inAppRaw
         } else {
           let bytes = try loadDeliveryPlan(self) ?? loadBundledPlan()
+          #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS || AUTHORED_INERT)
+            let flags = bytes.withUnsafeBytes {
+              exact_session_plan_flags($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+            }
+            #if DIALOG_COMMANDS || BACK_GUARDS
+              let features = Int(flags & 7)
+              dialogFeatures = features
+            #endif
+            #if AUTHORED_INERT
+              authoredInert = flags & 8 != 0
+            #endif
+          #endif
           raw = bytes.withUnsafeBytes({
             createAppSession(
               $0.bindMemory(to: UInt8.self).baseAddress, $0.count, identity,
@@ -496,10 +491,7 @@ final class SessionView: UIView {
         wake.live = true
       }
     #endif
-    let bytes = Array(location.utf8)
-    let opened = bytes.withUnsafeBufferPointer {
-      exact_session_open(session, $0.baseAddress, $0.count)
-    }
+    let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
     if let refusal {
       if launching {
@@ -549,6 +541,7 @@ final class SessionView: UIView {
     #endif
     #if REPORTS
       reports.cancel()
+      rowArchetypePool.removeAll()
     #endif
     #if TRANSPORT
       transport?.close()
@@ -561,9 +554,10 @@ final class SessionView: UIView {
     #if IMAGES
       for view in views.values { (view as? SceneImageView)?.cancelImage() }
       pendingImageSizes.removeAll()
+      imageSizePosted = false
     #endif
     #if ALERTS
-      dialogues.resetRequests()
+      dialogues.dispose()
     #endif
     // The open sign-in sheet ends while the session it answers still exists.
     closeAuthHost(self)
@@ -572,13 +566,25 @@ final class SessionView: UIView {
     closeDeliveryHost(self)
     closeRowRasterHost(self)
     #if FIELD
-      for (id, view) in views { if let field = view as? UITextField { retireField(id, field) } }
+      for (id, view) in views {
+        if let field = view as? UITextField {
+          field.delegate = nil
+          retireField(id, field)
+        }
+      }
+      fieldValues.removeAll()
+      dirtyFields.removeAll()
+      composingFields.removeAll()
       postedRuns = 0
     #endif
     detachAllGestureBridges()
+    disposeAccess(self)
     views.values.forEach { $0.removeFromSuperview() }
     (views, bodyFont, typographyCache, recyclePool, inkCache) = ([:], nil, nil, nil, [:])
-    (mountedRoots, accessCustom, containerAccess, paintOrderNodes) = ([], [], [], [])
+    (mountedRoots, entryByNode, accessCustom, containerAccess, paintOrderNodes) = (
+      [], [:], [], [], []
+    )
+    (orderIndex, orderKeeps) = (nil, [:])
     #if SCROLL && VIEWPORT
       scrollInsets = ViewportScrollInsets()
     #endif
@@ -591,7 +597,11 @@ final class SessionView: UIView {
     #endif
     #if NAVIGATION
       disposeSplitHost()
+      modals.retire(keeping: [])
+      routeDetents.removeAll()
+      windowHost = nil
       navigation.values.forEach {
+        $0.delegate = nil
         $0.willMove(toParent: nil)
         $0.view.removeFromSuperview()
         $0.removeFromParent()
@@ -623,3 +633,7 @@ private func closeAuthHost<T: UIView>(_: T) {}
 // Off-main list-row raster teardown for an app that does not opt in (LLP 1238.000 D4).
 @inline(__always)
 private func closeRowRasterHost<T: UIView>(_: T) {}
+
+// Accessibility cache teardown for an app that does not link `Accessibility.swift`.
+@inline(__always)
+private func disposeAccess<T: UIView>(_: T) {}

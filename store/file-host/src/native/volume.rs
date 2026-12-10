@@ -403,7 +403,7 @@ impl Volume {
         const ORDER: std::sync::atomic::Ordering = std::sync::atomic::Ordering::Relaxed;
         #[cfg(any(test, feature = "observe"))]
         if (self.exhausted)
-            .fetch_update(ORDER, ORDER, |left| left.checked_sub(1))
+            .try_update(ORDER, ORDER, |left| left.checked_sub(1))
             .is_ok()
         {
             return Err(Refusal::Full);

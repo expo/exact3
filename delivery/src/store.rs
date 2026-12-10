@@ -996,7 +996,7 @@ impl Delivery {
     }
 
     fn read_quarantine(&self, entry: u64) -> Result<QuarantinedRelease> {
-        record::read(&self.quarantine_path(entry))?.ok_or(Error::LaunchRecord)
+        record::read_quarantine(&self.quarantine_path(entry))?.ok_or(Error::LaunchRecord)
     }
 
     pub(crate) fn quarantine_path(&self, entry: u64) -> PathBuf {
@@ -1028,6 +1028,27 @@ impl Delivery {
             return Err(Error::StaleRelease);
         }
         Ok(Generation::installed(&self.root, manifest.assets, pin))
+    }
+
+    pub(crate) fn missing_blobs_importing_embedded(&mut self, id: ReleaseId) -> Result<Vec<Blob>> {
+        let missing = self.missing_blobs(id)?;
+        let mut remaining = Vec::with_capacity(missing.len());
+        let embedded = Generation::embedded(
+            self.embedded_assets.clone(),
+            self.embedded_directory.clone(),
+        );
+        for blob in missing {
+            let asset = self
+                .embedded_assets
+                .entries()
+                .find(|(_, candidate)| *candidate == blob)
+                .map(|(name, _)| name.to_owned())
+                .and_then(|name| embedded.open_asset(&name).ok());
+            if !asset.is_some_and(|asset| self.import_embedded_blob(blob.sha256, asset).is_ok()) {
+                remaining.push(blob);
+            }
+        }
+        Ok(remaining)
     }
 }
 

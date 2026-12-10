@@ -6,6 +6,15 @@
 //! to centre form)
 //!
 //! Quadratics and arcs become cubics here, so a painter needs four verbs.
+//!
+//! Every coordinate of a parsed path is finite. A coordinate `f32` cannot
+//! hold (a relative sum, a reflected control point, an arc's cubic) is an
+//! error, as a number it cannot hold is, and ends the path there (§9.5.4).
+//! A scaled arc whose cubics leave ±2^24 and reach beyond its endpoints plus
+//! 2^24 draws a straight line (§B.2.5 step 1; LLP 1003.003 D2).
+
+/// The moving-path coordinate range (`±2^24`, LLP 1003.003 D2).
+pub const SCALED_ARC_LIMIT: f64 = 16_777_216.0;
 
 /// One authored SVG path command made absolute for motion interpolation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +36,18 @@ pub enum Seg {
     Cubic(f32, f32, f32, f32, f32, f32),
     /// Close the subpath back to its start.
     Close,
+}
+
+impl Seg {
+    /// Whether every coordinate is a finite number inside ±`range`.
+    fn within(&self, range: f32) -> bool {
+        let inside = |coordinates: &[f32]| coordinates.iter().all(|v| v.abs() <= range);
+        match *self {
+            Seg::Move(x, y) | Seg::Line(x, y) => inside(&[x, y]),
+            Seg::Cubic(x1, y1, x2, y2, x, y) => inside(&[x1, y1, x2, y2, x, y]),
+            Seg::Close => true,
+        }
+    }
 }
 
 /// An absolute path.
@@ -236,7 +257,7 @@ fn parse(d: &str) -> (Path, Vec<usize>, bool, Vec<AuthoredCommand>) {
                     (num!() + ox, num!() + oy)
                 } else {
                     match last_ctrl {
-                        Some((b'C', px, py)) => (2.0 * cx - px, 2.0 * cy - py),
+                        Some((b'C', px, py)) => (reflect(cx, px), reflect(cy, py)),
                         _ => (cx, cy),
                     }
                 };
@@ -255,7 +276,7 @@ fn parse(d: &str) -> (Path, Vec<usize>, bool, Vec<AuthoredCommand>) {
                     (num!() + ox, num!() + oy)
                 } else {
                     match last_ctrl {
-                        Some((b'Q', px, py)) => (2.0 * cx - px, 2.0 * cy - py),
+                        Some((b'Q', px, py)) => (reflect(cx, px), reflect(cy, py)),
                         _ => (cx, cy),
                     }
                 };
@@ -281,6 +302,13 @@ fn parse(d: &str) -> (Path, Vec<usize>, bool, Vec<AuthoredCommand>) {
             }
             _ => break,
         }
+        // A coordinate `f32` cannot hold is an error.
+        if !out[whole_len(&ends)..]
+            .iter()
+            .all(|seg| seg.within(f32::MAX))
+        {
+            break;
+        }
         debug_assert!(lx.i > start, "a path command must consume input");
         last_ctrl = ctrl;
         cmd = Some(c);
@@ -290,16 +318,34 @@ fn parse(d: &str) -> (Path, Vec<usize>, bool, Vec<AuthoredCommand>) {
         });
         ends.push(out.len());
     }
+    // An error leaves nothing of its command.
+    out.truncate(whole_len(&ends));
     let whole = clean && lx.i == lx.s.len() && !d.trim_end().ends_with(',');
     (Path(out), ends, whole, commands)
 }
 
+/// How many segments the commands read whole have drawn.
+fn whole_len(ends: &[usize]) -> usize {
+    ends.last().map_or(0, |end| *end)
+}
+
+/// `p` reflected in `c`. In `f64`: twice `c` can be past `f32` where the
+/// point is not.
+fn reflect(c: f32, p: f32) -> f32 {
+    (2.0 * f64::from(c) - f64::from(p)) as f32
+}
+
+/// A quadratic as the cubic that draws it. In `f64`: each control point
+/// lies between two of the quadratic's points, whose difference can be past
+/// `f32`.
 fn quad(x0: f32, y0: f32, qx: f32, qy: f32, x: f32, y: f32) -> Seg {
+    let raise =
+        |end: f32, q: f32| (f64::from(end) + 2.0 / 3.0 * (f64::from(q) - f64::from(end))) as f32;
     Seg::Cubic(
-        x0 + 2.0 / 3.0 * (qx - x0),
-        y0 + 2.0 / 3.0 * (qy - y0),
-        x + 2.0 / 3.0 * (qx - x),
-        y + 2.0 / 3.0 * (qy - y),
+        raise(x0, qx),
+        raise(y0, qy),
+        raise(x, qx),
+        raise(y, qy),
         x,
         y,
     )
@@ -333,10 +379,15 @@ fn arc(
     let x1p = cos * dx + sin * dy;
     let y1p = -sin * dx + cos * dy;
     let lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+    let mut far = false;
     if lambda > 1.0 {
         let s = lambda.sqrt();
         rx *= s;
         ry *= s;
+        let from_origin = [x1d, y1d, x2d, y2d]
+            .iter()
+            .fold(0.0, |m: f64, v| m.max(v.abs()));
+        far = rx.max(ry) > dx.hypot(dy) + from_origin + SCALED_ARC_LIMIT;
     }
     let num = (rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p).max(0.0);
     let den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
@@ -383,6 +434,7 @@ fn arc(
         let (s, c) = t.sin_cos();
         (-rx * s * cos - ry * c * sin, -rx * s * sin + ry * c * cos)
     };
+    let first = out.len();
     let mut t = theta1;
     for i in 0..pieces {
         let t2 = t + step;
@@ -398,6 +450,11 @@ fn arc(
             end.1 as f32,
         ));
         t = t2;
+    }
+    let limit = SCALED_ARC_LIMIT as f32;
+    if far && !out[first..].iter().all(|seg| seg.within(limit)) {
+        out.truncate(first);
+        out.push(Seg::Line(x2, y2));
     }
 }
 

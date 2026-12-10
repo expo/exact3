@@ -27,6 +27,8 @@ impl Capability {
 /// product without sources answers each with nothing, so it links none of them.
 pub trait DataPath {
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict;
+    #[cfg(feature = "ssr")]
+    fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict;
     fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict>;
     #[cfg(not(exact_core_no_std))]
     fn replay_delivered(
@@ -55,6 +57,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     for CoreEngine<false, EDITS, ROUTES, SELECT>
 {
     fn deliver_reply(&mut self, _: &Capability, _: Reply) -> Verdict {
+        Verdict::UnknownCapability
+    }
+    #[cfg(feature = "ssr")]
+    fn deliver_reply_unlanded(&mut self, _: &Capability, _: Reply) -> Verdict {
         Verdict::UnknownCapability
     }
     fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
@@ -119,6 +125,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
 {
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         CoreEngine::deliver_reply(self, cap, reply)
+    }
+    #[cfg(feature = "ssr")]
+    fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict {
+        CoreEngine::deliver_reply_with_land(self, cap, reply, false)
     }
     fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
         CoreEngine::check_reply_admitted_data(self, cap)
@@ -336,162 +346,162 @@ where
             Vec<Option<u64>>,
         )> = Vec::new();
         let webpage_origin = self.window.webpage_origin.clone();
-        let completed =
-            self.session
-                .as_mut()
-                .unwrap()
-                .visit_due_bounded(cutoff, live, |session, at, due| {
-                    let index = self.log.forgotten + self.log.turns.len() as u64;
-                    #[cfg(all(
-                        feature = "development",
-                        not(exact_core_no_std),
-                        not(exact_core_product)
-                    ))]
-                    let (old_slots, handler_name) = if self.inspect.dev.is_some() {
-                        let old = self
-                            .plan
-                            .slots
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, s)| s.owner.is_none())
-                            .filter_map(|(i, s)| {
-                                let val = session.slot(exact_plan::SlotsId(i as u32))?;
-                                let mut text = String::new();
-                                exact_core_plan::untyped(val, &mut text);
-                                Some((self.plan.str(s.name).to_string(), text))
+        // Bound total commits across timestamps on `Event::Clock` seeks as well as live advances,
+        // while keeping armed `post_deadline` seeks resumable up to their existing per-timestamp cap.
+        let limit_total = live || armed.is_none();
+        let completed = self.session.as_mut().unwrap().visit_due_bounded(
+            cutoff,
+            limit_total,
+            |session, at, due| {
+                let index = self.log.forgotten + self.log.turns.len() as u64;
+                #[cfg(all(
+                    feature = "development",
+                    not(exact_core_no_std),
+                    not(exact_core_product)
+                ))]
+                let (old_slots, handler_name) = if self.inspect.dev.is_some() {
+                    let old = self
+                        .plan
+                        .slots
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, s)| s.owner.is_none())
+                        .filter_map(|(i, s)| {
+                            let val = session.slot(exact_plan::SlotsId(i as u32))?;
+                            let mut text = String::new();
+                            exact_core_plan::untyped(val, &mut text);
+                            Some((self.plan.str(s.name).to_string(), text))
+                        })
+                        .collect();
+                    let handler = match due {
+                        exact_core_plan::Due::Timer(i) => {
+                            let a = self.plan.timers[i].action;
+                            Some(self.plan.str(self.plan.action(a).name).to_owned())
+                        }
+                        exact_core_plan::Due::Then(i) => self.plan.mutations[i]
+                            .then
+                            .map(|a| self.plan.str(self.plan.action(a).name).to_owned()),
+                        _ => None,
+                    };
+                    (old, handler)
+                } else {
+                    (Vec::new(), None)
+                };
+                #[cfg(not(exact_core_no_std))]
+                session.clear_last_write_pcs();
+                let by = (at - session.now()).max(0.);
+                let target_now = live_start.unwrap_or(at);
+                let advance_by = (target_now - session.now()).max(0.);
+                session
+                    .advance(advance_by)
+                    .expect("validated clock interval");
+                #[cfg(all(
+                    feature = "development",
+                    not(exact_core_no_std),
+                    not(exact_core_product)
+                ))]
+                let mut write_pcs = Vec::new();
+                let (verdict, writes) = match session.run_due_at(live, cutoff) {
+                    Ok(slots) => {
+                        let routed = ROUTES && self.plan.router.is_some_and(|s| slots.contains(&s));
+                        if routed {
+                            any_routed = true;
+                            routing::reproject::<DATA, ROUTES, SELECT>(
+                                &self.plan,
+                                session,
+                                self.window.split_geometry(),
+                                &mut self.url,
+                                &mut self.view.entries,
+                                &self.view.covered,
+                            );
+                        }
+                        let (did_reset, opened) =
+                            Self::collect_window_commit(session, webpage_origin.as_deref());
+                        any_reset |= did_reset;
+                        due_opened.extend(opened);
+                        self.view.status.changed(routed);
+                        let writes = slots
+                            .into_iter()
+                            .map(|id| {
+                                #[cfg(all(
+                                    feature = "development",
+                                    not(exact_core_no_std),
+                                    not(exact_core_product)
+                                ))]
+                                write_pcs.push(session.last_write_pc(id));
+                                journal::write(
+                                    &self.plan,
+                                    id,
+                                    session.slot(id).expect("committed slot"),
+                                )
                             })
                             .collect();
-                        let handler = match due {
+                        (Verdict::Accepted, writes)
+                    }
+                    Err(error) => {
+                        let action = match due {
+                            exact_core_plan::Due::Then(i) => self.plan.mutations[i].then,
+                            exact_core_plan::Due::Queue(_) => None,
                             exact_core_plan::Due::Timer(i) => {
-                                let a = self.plan.timers[i].action;
-                                Some(self.plan.str(self.plan.action(a).name).to_owned())
+                                timer_refused = true;
+                                Some(self.plan.timers[i].action)
                             }
-                            exact_core_plan::Due::Then(i) => self.plan.mutations[i]
-                                .then
-                                .map(|a| self.plan.str(self.plan.action(a).name).to_owned()),
-                            _ => None,
+                            exact_core_plan::Due::Poll(_) | exact_core_plan::Due::LiveTime => None,
                         };
-                        (old, handler)
-                    } else {
-                        (Vec::new(), None)
-                    };
-                    #[cfg(not(exact_core_no_std))]
-                    session.clear_last_write_pcs();
-                    let by = (at - session.now()).max(0.);
-                    let target_now = live_start.unwrap_or(at);
-                    let advance_by = (target_now - session.now()).max(0.);
-                    session
-                        .advance(advance_by)
-                        .expect("validated clock interval");
-                    #[cfg(all(
-                        feature = "development",
-                        not(exact_core_no_std),
-                        not(exact_core_product)
-                    ))]
-                    let mut write_pcs = Vec::new();
-                    let (verdict, writes) = match session.run_due_at(live, cutoff) {
-                        Ok(slots) => {
-                            let routed =
-                                ROUTES && self.plan.router.is_some_and(|s| slots.contains(&s));
-                            if routed {
-                                any_routed = true;
-                                routing::reproject::<DATA, ROUTES, SELECT>(
-                                    &self.plan,
-                                    session,
-                                    self.window.split_geometry(),
-                                    &mut self.url,
-                                    &mut self.view.entries,
-                                    &self.view.covered,
-                                );
-                            }
-                            let (did_reset, opened) =
-                                Self::collect_window_commit(session, webpage_origin.as_deref());
-                            any_reset |= did_reset;
-                            due_opened.extend(opened);
-                            self.view.status.changed(routed);
-                            let writes = slots
-                                .into_iter()
-                                .map(|id| {
-                                    #[cfg(all(
-                                        feature = "development",
-                                        not(exact_core_no_std),
-                                        not(exact_core_product)
-                                    ))]
-                                    write_pcs.push(session.last_write_pc(id));
-                                    journal::write(
-                                        &self.plan,
-                                        id,
-                                        session.slot(id).expect("committed slot"),
-                                    )
-                                })
-                                .collect();
-                            (Verdict::Accepted, writes)
+                        let (reason, verdict) = refusal::Reason::delivery(action, error);
+                        self.log.refused.push((index, reason));
+                        if result == Verdict::Accepted {
+                            result = verdict;
                         }
-                        Err(error) => {
-                            let action = match due {
-                                exact_core_plan::Due::Then(i) => self.plan.mutations[i].then,
-                                exact_core_plan::Due::Queue(_) => None,
-                                exact_core_plan::Due::Timer(i) => {
-                                    timer_refused = true;
-                                    Some(self.plan.timers[i].action)
-                                }
-                                exact_core_plan::Due::Poll(_) | exact_core_plan::Due::LiveTime => {
-                                    None
-                                }
-                            };
-                            let (reason, verdict) = refusal::Reason::delivery(action, error);
-                            self.log.refused.push((index, reason));
-                            if result == Verdict::Accepted {
-                                result = verdict;
-                            }
-                            (verdict, Vec::new())
-                        }
-                    };
-                    let (cause, arrival) = match armed {
-                        Some((arm, arrival)) => (
-                            Cause::ClockFired(Box::new(ClockFiring {
-                                arm: *arm,
-                                now_ms: target_now,
-                                step: Some(ClockStep {
-                                    scheduled_ms: Some(at),
-                                    by_ms: by,
-                                }),
-                                live: live_start.map(|s| exact_engine_api::LiveClockStep {
-                                    cutoff_ms: cutoff,
-                                    samples: vec![s],
-                                }),
-                                arrival,
-                            })),
+                        (verdict, Vec::new())
+                    }
+                };
+                let (cause, arrival) = match armed {
+                    Some((arm, arrival)) => (
+                        Cause::ClockFired(Box::new(ClockFiring {
+                            arm: *arm,
+                            now_ms: target_now,
+                            step: Some(ClockStep {
+                                scheduled_ms: Some(at),
+                                by_ms: by,
+                            }),
+                            live: live_start.map(|s| exact_engine_api::LiveClockStep {
+                                cutoff_ms: cutoff,
+                                samples: vec![s],
+                            }),
                             arrival,
-                        ),
-                        None => (Cause::Event(Event::Clock { by_ms: Some(by) }), None),
-                    };
-                    let turn_pos = self.log.turns.len();
-                    journal::record_with_arrival(
-                        &mut self.log.turns,
-                        index,
-                        &self.url,
-                        cause,
-                        verdict,
-                        writes,
-                        session.take_work_events(),
+                        })),
                         arrival,
-                    );
-                    #[cfg(all(
-                        feature = "development",
-                        not(exact_core_no_std),
-                        not(exact_core_product)
-                    ))]
-                    if self.inspect.dev.is_some() {
-                        dev_turns.push((turn_pos, index, handler_name, old_slots, write_pcs));
-                    }
-                    #[cfg(not(exact_core_no_std))]
-                    self.timing.arm.commit_arrival(arrival);
-                    if live && verdict == Verdict::Accepted {
-                        live_fired.push((turn_pos, due, at));
-                    }
-                    verdict == Verdict::Accepted
-                });
+                    ),
+                    None => (Cause::Event(Event::Clock { by_ms: Some(by) }), None),
+                };
+                let turn_pos = self.log.turns.len();
+                journal::record_with_arrival(
+                    &mut self.log.turns,
+                    index,
+                    &self.url,
+                    cause,
+                    verdict,
+                    writes,
+                    session.take_work_events(),
+                    arrival,
+                );
+                #[cfg(all(
+                    feature = "development",
+                    not(exact_core_no_std),
+                    not(exact_core_product)
+                ))]
+                if self.inspect.dev.is_some() {
+                    dev_turns.push((turn_pos, index, handler_name, old_slots, write_pcs));
+                }
+                #[cfg(not(exact_core_no_std))]
+                self.timing.arm.commit_arrival(arrival);
+                if live && verdict == Verdict::Accepted {
+                    live_fired.push((turn_pos, due, at));
+                }
+                verdict == Verdict::Accepted
+            },
+        );
         #[cfg(not(exact_core_no_std))]
         if live && !live_fired.is_empty() {
             let done = match pre_sampled_live {
@@ -839,6 +849,19 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
+    #[cfg(feature = "ssr")]
+    pub(super) fn deliver_reply_with_land(
+        &mut self,
+        cap: &Capability,
+        reply: Reply,
+        auto_land: bool,
+    ) -> Verdict {
+        let ticket = cap.record.ticket();
+        let (verdict, writes) = self.land_reply_mode(cap, reply, None, auto_land);
+        self.record(Cause::Deliver(ticket), verdict, writes);
+        verdict
+    }
+
     pub(super) fn released_http(&mut self) -> Vec<Work<Capability>> {
         let work = self
             .session
@@ -862,6 +885,16 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         cap: &Capability,
         reply: Reply,
         sampled_now: Option<f64>,
+    ) -> (Verdict, Vec<Write>) {
+        self.land_reply_mode(cap, reply, sampled_now, true)
+    }
+
+    fn land_reply_mode(
+        &mut self,
+        cap: &Capability,
+        reply: Reply,
+        sampled_now: Option<f64>,
+        auto_land: bool,
     ) -> (Verdict, Vec<Write>) {
         let mut writes = Vec::new();
         let empty = |verdict| (verdict, Vec::new());
@@ -908,6 +941,17 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.clear_last_write_pcs();
         let mut invalid = false;
         let mut invalid_cause: Option<String> = None;
+        let no_store = match &reply {
+            Reply::Response { headers, .. } => exact_core_plan::kept::says_no_store(headers),
+            _ => false,
+        };
+        let asked_for_kept = if http && !no_store {
+            resource
+                .filter(|&i| exact_core_plan::kept::kept_declared(&self.plan, i))
+                .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())))
+        } else {
+            None
+        };
         let answer = match (http, reply) {
             (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => session
                 .decode_http(cap.record, &body)
@@ -974,7 +1018,11 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let value = answer.as_ref().ok().cloned();
         let now = sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
-        let receipt = match session.deliver_answer_at(cap.record, answer, now) {
+        let receipt = match if auto_land {
+            session.deliver_answer_at(cap.record, answer, now)
+        } else {
+            session.deliver_answer_unlanded(cap.record, answer, now)
+        } {
             Ok(receipt) => receipt,
             Err(error) if matches!(session.work_state(cap.record), TicketState::Live) => {
                 return empty(match error {
@@ -1015,6 +1063,18 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ));
             #[cfg(feature = "development")]
             pcs.push(session.last_write_pc(slot));
+        }
+        if let Some(answer) = value.as_ref().filter(|_| http && receipt.answer_committed) {
+            if let Some((res_idx, args)) = asked_for_kept {
+                if let Some(key) = exact_core_plan::kept::request_key(&self.plan, res_idx, &args) {
+                    let store = self
+                        .kept
+                        .get_or_insert_with(|| Box::new(KeptStore::default()));
+                    if store.image.record(&self.plan, res_idx, key, answer.clone()) {
+                        store.dirty = true;
+                    }
+                }
+            }
         }
         if let Some(answer) = value.as_ref().filter(|_| !http && receipt.answer_committed) {
             let landed = match target {

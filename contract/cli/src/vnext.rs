@@ -301,25 +301,25 @@ pub fn why_path_json(path: &Path, query: &str, stdin_src: Option<&str>) -> serde
         Vec::new()
     };
 
-    let run = || {
-        let mut refused = crate::sources::Refused::default();
-        match crate::sources::load_partial(path, &src, &app_root, &mut refused) {
-            Ok((mut file, srcs)) => {
-                let _ = contract_syntax::normalize_merged(&mut file);
-                let mut errors: Vec<serde_json::Value> = refused
-                    .errors
-                    .iter()
-                    .map(|e| {
-                        serde_json::from_str(&e.to_json())
-                            .unwrap_or_else(|_| serde_json::json!({ "message": e.to_string() }))
-                    })
-                    .collect();
-                let checked = match contract_types::check_all(
-                    &file,
-                    false,
-                    contract_lower::tags::style,
-                    None,
-                ) {
+    let mut cx = crate::cx::CompileCx::empty();
+    for (p, t) in overlays {
+        cx.contract_overlays
+            .insert(p, std::sync::Arc::<str>::from(t));
+    }
+    let mut refused = crate::sources::Refused::default();
+    match crate::sources::load_partial_in(&mut cx, path, &src, &app_root, &mut refused) {
+        Ok((mut file, srcs)) => {
+            let _ = contract_syntax::normalize_merged(&mut file);
+            let mut errors: Vec<serde_json::Value> = refused
+                .errors
+                .iter()
+                .map(|e| {
+                    serde_json::from_str(&e.to_json())
+                        .unwrap_or_else(|_| serde_json::json!({ "message": e.to_string() }))
+                })
+                .collect();
+            let checked =
+                match contract_types::check_all(&file, false, contract_lower::tags::style, None) {
                     Ok(c) => Some(c),
                     Err(te) => {
                         for err in te {
@@ -331,66 +331,58 @@ pub fn why_path_json(path: &Path, query: &str, stdin_src: Option<&str>) -> serde
                         None
                     }
                 };
-                let prov = ProvenanceCtx {
-                    sources: &srcs,
-                    app_root: &app_root,
-                };
-                let matches = collect_why_matches(
-                    &file,
-                    checked.as_ref().map(|c| &c.types),
-                    Some(&prov),
-                    query,
-                );
-                let partial = !errors.is_empty();
-                let mut out = serde_json::json!({
-                    "query": query,
-                    "matches": matches,
-                });
-                if partial {
-                    out["partial"] = serde_json::Value::Bool(true);
-                    out["errors"] = serde_json::Value::Array(errors);
-                }
-                out
+            let prov = ProvenanceCtx {
+                sources: &srcs,
+                app_root: &app_root,
+            };
+            let matches = collect_why_matches(
+                &file,
+                checked.as_ref().map(|c| &c.types),
+                Some(&prov),
+                query,
+            );
+            let partial = !errors.is_empty();
+            let mut out = serde_json::json!({
+                "query": query,
+                "matches": matches,
+            });
+            if partial {
+                out["partial"] = serde_json::Value::Bool(true);
+                out["errors"] = serde_json::Value::Array(errors);
             }
-            Err(load_errs) => {
-                let errors: Vec<serde_json::Value> = load_errs
-                    .iter()
-                    .map(|e| {
-                        serde_json::from_str(&e.to_json())
-                            .unwrap_or_else(|_| serde_json::json!({ "message": e.to_string() }))
-                    })
-                    .collect();
-                let srcs = crate::sources::read_all(path, &src, &app_root);
-                let prov = ProvenanceCtx {
-                    sources: &srcs,
-                    app_root: &app_root,
-                };
-                let mut matches = Vec::new();
-                for (unit_idx, text) in srcs.texts.iter().enumerate() {
-                    let parsed = match contract_syntax::parse_source_partial(text, unit_idx as u32)
-                    {
-                        Ok(f) => Some(f),
-                        Err(p) => p.file.map(|b| *b),
-                    };
-                    if let Some(mut f) = parsed {
-                        let _ = contract_syntax::normalize_merged(&mut f);
-                        matches.extend(collect_why_matches(&f, None, Some(&prov), query));
-                    }
-                }
-                serde_json::json!({
-                    "query": query,
-                    "partial": true,
-                    "matches": matches,
-                    "errors": errors,
-                })
-            }
+            out
         }
-    };
-
-    if overlays.is_empty() {
-        run()
-    } else {
-        crate::sources::with_contract_texts(overlays, run)
+        Err(load_errs) => {
+            let errors: Vec<serde_json::Value> = load_errs
+                .iter()
+                .map(|e| {
+                    serde_json::from_str(&e.to_json())
+                        .unwrap_or_else(|_| serde_json::json!({ "message": e.to_string() }))
+                })
+                .collect();
+            let srcs = crate::sources::read_all_in(&mut cx, path, &src, &app_root);
+            let prov = ProvenanceCtx {
+                sources: &srcs,
+                app_root: &app_root,
+            };
+            let mut matches = Vec::new();
+            for (unit_idx, text) in srcs.texts.iter().enumerate() {
+                let parsed = match contract_syntax::parse_source_partial(text, unit_idx as u32) {
+                    Ok(f) => Some(f),
+                    Err(p) => p.file.map(|b| *b),
+                };
+                if let Some(mut f) = parsed {
+                    let _ = contract_syntax::normalize_merged(&mut f);
+                    matches.extend(collect_why_matches(&f, None, Some(&prov), query));
+                }
+            }
+            serde_json::json!({
+                "query": query,
+                "partial": true,
+                "matches": matches,
+                "errors": errors,
+            })
+        }
     }
 }
 

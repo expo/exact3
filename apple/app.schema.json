@@ -1,10 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Apple build fields in app.json",
+  "title": "Apple build fields in app.json (reconciled in tools/browser/app.schema.json)",
   "type": "object",
   "properties": {
     "apple": {
       "type": "object",
+      "x-ios-impact": "native-binary",
       "properties": {
         "launchLink": {
           "type": "boolean",
@@ -19,6 +20,7 @@
     },
     "worlds": {
       "type": "object",
+      "x-ios-impact": "native-binary",
       "description": "Named 3D game world surfaces mounted through the iOS UIKit World Host link unit (LLP 1187.000): maps each Contract canvas surface name to its Rust world crate.",
       "additionalProperties": {
         "type": "string",

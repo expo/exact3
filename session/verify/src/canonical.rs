@@ -100,37 +100,17 @@ pub enum StaticClass {
 }
 
 /// Closed inventory of every non-test `static` and `thread_local!` item across
-/// the Core runtime crates, `runner/src`, `engine/host/src`, `scene/src`, and `kernel/src`.
+/// the Core runtime crates, `engine/host/src`, `scene/src`, and `kernel/src`.
 pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     // engine/core-*
     ("engine/core-engine/src/origin_hooks.rs", "ACCOUNT_SOURCES", StaticClass::Fixed),
     ("engine/core-link/src/math.rs", "SEGMENTS_LINKED", StaticClass::Fixed),
     ("engine/core-link/src/math.rs", "TABLE", StaticClass::InternTable),
     ("engine/core-engine/src/routing.rs", "LAST_ROUTER_REFUSAL", StaticClass::Diagnostic),
-    // runner/src
+    // plan/kernel-helpers
     ("plan/kernel-helpers/src/bridge.rs", "EDITS", StaticClass::Diagnostic),
     ("plan/kernel-helpers/src/bridge.rs", "THEME_TABLE", StaticClass::Diagnostic),
     ("plan/kernel-helpers/src/bridge.rs", "TUPLE", StaticClass::Diagnostic),
-    ("runner/src/frame_health.rs", "COLLECTORS", StaticClass::Diagnostic),
-    ("runner/src/geometry.rs", "KERNEL", StaticClass::Fixed),
-    ("runner/src/instance.rs", "LISTS", StaticClass::Fixed),
-    ("runner/src/instance.rs", "LISTS_WITHOUT_SEEK", StaticClass::Fixed),
-    ("runner/src/instance/collection/mod.rs", "BOOTSTRAP_EXTENT", StaticClass::Fixed),
-    ("runner/src/instance/collection/mod.rs", "LEAD_SCALE", StaticClass::Fixed),
-    ("runner/src/instance/collection/nest.rs", "PIN_EPOCH", StaticClass::CrossSessionCounter),
-    ("runner/src/instance/collection/rekey.rs", "FULL_REKEY", StaticClass::Diagnostic),
-    ("runner/src/instance/component.rs", "COMPONENTS", StaticClass::Fixed),
-    ("runner/src/runner/canvas2d.rs", "LIFETIMES", StaticClass::CrossSessionCounter),
-    ("runner/src/runner/modules.rs", "SUBSTITUTE_PARSES", StaticClass::Diagnostic),
-    ("runner/src/runner/modules/processes.rs", "NAMES", StaticClass::Fixed),
-    ("runner/src/runner/reorder.rs", "SERIAL", StaticClass::CrossSessionCounter),
-    ("runner/src/runner/router.rs", "DECODES", StaticClass::Diagnostic),
-    ("runner/src/stdlib.rs", "SCRATCH", StaticClass::Diagnostic),
-    ("runner/src/stream_timing.rs", "ON", StaticClass::Diagnostic),
-    ("runner/src/stream_timing.rs", "TABLE", StaticClass::Diagnostic),
-    ("runner/src/time.rs", "LAUNCH", StaticClass::Fixed),
-    ("runner/src/vm.rs", "LOGGED", StaticClass::Fixed),
-    ("runner/src/vm.rs", "MEASURED", StaticClass::Diagnostic),
     // kernel/src
     ("kernel/src/arena/alert.rs", "ACTIONS", StaticClass::Fixed),
     ("kernel/src/arena/alert.rs", "ACTIONS_FIRST", StaticClass::Fixed),
@@ -260,8 +240,7 @@ pub fn scan_rust_statics_in_source(rel_path: &str, source: &str) -> Vec<(String,
 /// Verify that every non-test `static` and `thread_local!` item in the runtime crates
 /// is present in [`CLOSED_STATICS`]. Returns `Err(unlisted)` if any item is missing.
 pub fn verify_closed_statics_inventory(repo_root: &Path) -> Result<usize, Vec<String>> {
-    const ROOTS: [&str; 14] = [
-        "runner/src",
+    const ROOTS: [&str; 13] = [
         "engine/core/src",
         "engine/core-eval/src",
         "engine/core-data/src",
