@@ -2186,7 +2186,6 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-schema",
- "exact-svg-filter",
  "exact-svg-parse",
  "serde",
  "serde_json",
