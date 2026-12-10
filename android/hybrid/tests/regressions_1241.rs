@@ -103,7 +103,10 @@ fn authored_aria_roles_and_states_project_over_hybrid_wire_and_refuse_seed() {
     let mut session =
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
     let mut mirror = Mirror::default();
-    let initial = session.take_delta().expect("initial delta").to_vec();
+    let initial = session
+        .take_and_acknowledge_delta()
+        .expect("initial delta")
+        .to_vec();
     mirror.apply(&initial);
 
     let hdr = mirror.by_test_id("hdr").expect("heading node");
@@ -127,7 +130,10 @@ fn authored_aria_roles_and_states_project_over_hybrid_wire_and_refuse_seed() {
     for (id, t) in [(chk, 10), (toggle, 20), (disclosure, 30), (tab_home, 40)] {
         let gen = mirror.nodes[&id].generation;
         assert!(session.press(mirror.revision, id, gen, t));
-        let delta = session.take_delta().expect("incremental delta").to_vec();
+        let delta = session
+            .take_and_acknowledge_delta()
+            .expect("incremental delta")
+            .to_vec();
         let applied = mirror.apply(&delta);
         assert!(!applied.whole, "state flip must emit incremental delta");
     }
@@ -193,7 +199,10 @@ component NotFound
     };
 
     // At root `/`: predictive_back_enabled MUST be false so pre-API 33 onBackPressed delegates to super.
-    let root_delta = session.take_delta().expect("root delta").to_vec();
+    let root_delta = session
+        .take_and_acknowledge_delta()
+        .expect("root delta")
+        .to_vec();
     let root_entries = extract_tail(&root_delta);
     assert!(
         !predictive_back_enabled(&root_entries),
@@ -202,7 +211,10 @@ component NotFound
 
     // Push `/item/7`: depth == 2 -> Back MUST intercept and pop back to root.
     assert!(session.open_url_at("/item/7", 10));
-    let detail_delta = session.take_delta().expect("detail delta").to_vec();
+    let detail_delta = session
+        .take_and_acknowledge_delta()
+        .expect("detail delta")
+        .to_vec();
     let detail_entries = extract_tail(&detail_delta);
     assert!(
         predictive_back_enabled(&detail_entries),
@@ -211,7 +223,10 @@ component NotFound
 
     // Popping returns to root where Back again delegates to super.
     assert!(session.back(20));
-    let popped_delta = session.take_delta().expect("popped delta").to_vec();
+    let popped_delta = session
+        .take_and_acknowledge_delta()
+        .expect("popped delta")
+        .to_vec();
     let popped_entries = extract_tail(&popped_delta);
     assert!(
         !predictive_back_enabled(&popped_entries),
@@ -245,7 +260,10 @@ component App
     let mut session =
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
     let mut mirror = Mirror::default();
-    let delta = session.take_delta().expect("initial delta").to_vec();
+    let delta = session
+        .take_and_acknowledge_delta()
+        .expect("initial delta")
+        .to_vec();
     mirror.apply(&delta);
 
     let carousel = mirror.by_test_id("carousel").expect("carousel node");
@@ -336,7 +354,10 @@ component NotFound
         m.nodes[&id].text.clone()
     };
 
-    let init_delta = session.take_delta().expect("initial delta").to_vec();
+    let init_delta = session
+        .take_and_acknowledge_delta()
+        .expect("initial delta")
+        .to_vec();
     mirror.apply(&init_delta);
     assert_eq!(grid_text(&mirror), "continuous:1x1");
 
@@ -344,7 +365,7 @@ component NotFound
     //    `exactViewport()`, and splits columns cleanly at x=400 instead of falling back to 240dp.
     session.set_viewport_fold(true, false, 400, 0, 0, 0);
     let crease_delta = session
-        .take_delta()
+        .take_and_acknowledge_delta()
         .expect("vertical crease delta")
         .to_vec();
     mirror.apply(&crease_delta);
@@ -373,10 +394,10 @@ component NotFound
         SafeAreaInsets::default(),
         10,
     ));
-    let _ = session.take_delta();
+    let _ = session.take_and_acknowledge_delta();
     session.set_viewport_fold(true, true, 0, 0, 400, 24);
     let tabletop_delta = session
-        .take_delta()
+        .take_and_acknowledge_delta()
         .expect("horizontal tabletop delta")
         .to_vec();
     mirror.apply(&tabletop_delta);
@@ -395,7 +416,7 @@ component NotFound
     // vertical-only `set_fold_geometry`) erroneously opens a 2x1 vertical split below minWidth.
     session.set_fold_geometry(true, 0, 0);
     let seeded_delta = session
-        .take_delta()
+        .take_and_acknowledge_delta()
         .expect("seeded vertical fallback delta")
         .to_vec();
     mirror.apply(&seeded_delta);
@@ -408,7 +429,10 @@ component NotFound
 
     // Returning to flat continuous restores 1x1 continuous posture.
     session.set_viewport_fold(false, false, 0, 0, 0, 0);
-    let flat_delta = session.take_delta().expect("flat delta").to_vec();
+    let flat_delta = session
+        .take_and_acknowledge_delta()
+        .expect("flat delta")
+        .to_vec();
     mirror.apply(&flat_delta);
     assert_eq!(grid_text(&mirror), "continuous:1x1");
 }
@@ -440,7 +464,10 @@ component App
     let mut session =
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
     let mut mirror = Mirror::default();
-    let initial = session.take_delta().expect("initial delta").to_vec();
+    let initial = session
+        .take_and_acknowledge_delta()
+        .expect("initial delta")
+        .to_vec();
     mirror.apply(&initial);
 
     let title_id = mirror.by_test_id("title-input").expect("title input");
@@ -468,7 +495,10 @@ component App
     // Multiline text edit with newlines round-trips over Android hybrid session.
     let gen = mirror.nodes[&body_id].generation;
     assert!(session.text(mirror.revision, body_id, gen, "a\nb\nc".into(), 10));
-    let delta = session.take_delta().expect("multiline edit delta").to_vec();
+    let delta = session
+        .take_and_acknowledge_delta()
+        .expect("multiline edit delta")
+        .to_vec();
     mirror.apply(&delta);
     assert_eq!(mirror.nodes[&body_id].text, "a\nb\nc");
     check(&mirror).unwrap();

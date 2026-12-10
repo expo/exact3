@@ -53,6 +53,7 @@ type JNIEnv = *const *const *const c_void;
 type JavaVM = *const *const *const c_void;
 
 // Standard JNI function table indices from Android NDK jni.h.
+const FN_EXCEPTION_CLEAR: usize = 17;
 const FN_NEW_GLOBAL_REF: usize = 21;
 const FN_DELETE_GLOBAL_REF: usize = 22;
 const FN_DELETE_LOCAL_REF: usize = 23;
@@ -90,6 +91,11 @@ unsafe fn env_fn(env: JNIEnv, index: usize) -> *const c_void {
 #[inline]
 unsafe fn vm_fn(vm: JavaVM, index: usize) -> *const c_void {
     *(*vm).add(index)
+}
+
+unsafe fn clear_exception(env: JNIEnv) {
+    let f: extern "C" fn(JNIEnv) = std::mem::transmute(env_fn(env, FN_EXCEPTION_CLEAR));
+    f(env);
 }
 
 unsafe fn new_global_ref(env: JNIEnv, obj: JObject) -> JObject {
@@ -266,39 +272,84 @@ impl AndroidMeasure for JniMeasure {
         tabular_nums: bool,
         max_width: f32,
     ) -> Metrics {
+        struct LiveJniMeasureOps<'a> {
+            env: JNIEnv,
+            owner: &'a JniMeasure,
+        }
+        impl crate::jni_measure::MeasureOps for LiveJniMeasureOps<'_> {
+            type JString = JString;
+            fn new_string(&mut self, text: &str) -> Option<JString> {
+                let s = unsafe { new_string_utf(self.env, text) };
+                if s.is_null() {
+                    None
+                } else {
+                    Some(s)
+                }
+            }
+            fn invoke_measure(
+                &mut self,
+                jtext: &JString,
+                font_size: f32,
+                font_weight: u16,
+                line_height: f32,
+                tabular_nums: bool,
+                max_width: f32,
+            ) {
+                let args = [
+                    JValue { l: *jtext },
+                    JValue { f: font_size },
+                    JValue {
+                        i: i32::from(font_weight),
+                    },
+                    JValue { f: line_height },
+                    JValue {
+                        z: u8::from(tabular_nums),
+                    },
+                    JValue { f: max_width },
+                    JValue {
+                        l: self.owner.out_arr,
+                    },
+                ];
+                unsafe {
+                    call_void_method_a(
+                        self.env,
+                        self.owner.measurer,
+                        self.owner.method,
+                        args.as_ptr(),
+                    );
+                }
+            }
+            fn delete_local_ref(&mut self, jtext: JString) {
+                unsafe { delete_local_ref(self.env, jtext) };
+            }
+            fn exception_pending(&mut self) -> bool {
+                unsafe { raw::exception_pending(self.env) }
+            }
+            fn clear_exception(&mut self) {
+                unsafe { clear_exception(self.env) };
+            }
+            fn read_out_array(&mut self, out: &mut [f32; 3]) {
+                unsafe {
+                    let read: extern "C" fn(JNIEnv, JFloatArray, JSize, JSize, *mut JFloat) =
+                        std::mem::transmute(env_fn(self.env, FN_GET_FLOAT_ARRAY_REGION));
+                    read(self.env, self.owner.out_arr, 0, 3, out.as_mut_ptr());
+                }
+            }
+        }
         unsafe {
             let Some(env) = current_env(self.vm) else {
-                return Metrics {
-                    width: 0.0,
-                    height: font_size * 1.25,
-                    baseline: font_size,
-                };
+                return crate::jni_measure::fallback_metrics(font_size);
             };
-            let jtext = new_string_utf(env, text);
-            let args = [
-                JValue { l: jtext },
-                JValue { f: font_size },
-                JValue {
-                    i: i32::from(font_weight),
-                },
-                JValue { f: line_height },
-                JValue {
-                    z: u8::from(tabular_nums),
-                },
-                JValue { f: max_width },
-                JValue { l: self.out_arr },
-            ];
-            call_void_method_a(env, self.measurer, self.method, args.as_ptr());
-            delete_local_ref(env, jtext);
-            let mut out = [0.0f32; 3];
-            let read: extern "C" fn(JNIEnv, JFloatArray, JSize, JSize, *mut JFloat) =
-                std::mem::transmute(env_fn(env, FN_GET_FLOAT_ARRAY_REGION));
-            read(env, self.out_arr, 0, 3, out.as_mut_ptr());
-            Metrics {
-                width: out[0],
-                height: out[1],
-                baseline: out[2],
-            }
+            let mut ops = LiveJniMeasureOps { env, owner: self };
+            crate::jni_measure::guarded_measure(
+                &mut ops,
+                text,
+                font_size,
+                font_weight,
+                line_height,
+                tabular_nums,
+                max_width,
+            )
         }
     }
 }
@@ -501,6 +552,64 @@ pub unsafe extern "C" fn Java_exact_android_Native_takeDelta(
         Some(bytes) => new_byte_array(env, bytes),
         None => ptr::null_mut(),
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_inFlightSeq(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JLong {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &*(handle as *const Session);
+    session.in_flight_seq() as JLong
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_hasPendingRevision(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &*(handle as *const Session);
+    u8::from(session.has_pending_revision())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_acknowledgeDelta(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    flight_seq: JLong,
+    revision: JLong,
+    generation: JInt,
+) -> JBoolean {
+    if handle == 0 || flight_seq <= 0 || revision < 0 || generation < 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    u8::from(session.acknowledge_delta(flight_seq as u64, revision as u64, generation as u32))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_refuseDelta(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    flight_seq: JLong,
+    revision: JLong,
+    generation: JInt,
+) -> JBoolean {
+    if handle == 0 || flight_seq <= 0 || revision < 0 || generation < 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut Session);
+    u8::from(session.refuse_delta(flight_seq as u64, revision as u64, generation as u32))
 }
 
 #[no_mangle]

@@ -50,6 +50,10 @@ object Native {
     @JvmStatic external fun takeKept(handle: Long): ByteArray?
 
     @JvmStatic external fun takeDelta(handle: Long): ByteArray?
+    @JvmStatic external fun inFlightSeq(handle: Long): Long
+    @JvmStatic external fun hasPendingRevision(handle: Long): Boolean
+    @JvmStatic external fun acknowledgeDelta(handle: Long, flightSeq: Long, revision: Long, generation: Int): Boolean
+    @JvmStatic external fun refuseDelta(handle: Long, flightSeq: Long, revision: Long, generation: Int): Boolean
     @JvmStatic external fun takeHttpRequests(handle: Long): ByteArray?
     @JvmStatic external fun takeAbortedHttp(handle: Long): ByteArray?
     @JvmStatic external fun viewportCover(handle: Long): Boolean

@@ -6,22 +6,19 @@ use crate::trust_publish::{
     check_metadata_monotonicity, verify_bundle_against_root_with_options, TARGETS_FILE,
     TIMESTAMP_FILE, TRUST_SUBDIR,
 };
-use crate::{io, refuse, Refusal, Result};
+use crate::{io, refuse, Result};
 use exact_trust::{
     parse_root, verify_root_chain, verify_root_self_signature, RingEd25519Verifier, TrustState,
     VerifierPolicy, ROOT_LIMIT, TARGETS_LIMIT, TIMESTAMP_LIMIT,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use rustix::{
-    fs::{
-        fstat, linkat, mkdirat, openat, renameat, statat, unlinkat, AtFlags, Dir, FileType, Mode,
-        OFlags,
-    },
+    fs::{fstat, linkat, mkdirat, openat, statat, unlinkat, AtFlags, Dir, FileType, Mode, OFlags},
     io::Errno,
 };
 use std::{fs::File, io::Write, path::Path};
 
-pub(super) fn create_stage_file(dir_fd: &File, bytes: &[u8]) -> Result<String> {
+pub(crate) fn create_stage_file(dir_fd: &File, bytes: &[u8]) -> Result<String> {
     let mut id = [0u8; 16];
     SystemRandom::new()
         .fill(&mut id)
@@ -44,6 +41,14 @@ pub(super) fn create_stage_file(dir_fd: &File, bytes: &[u8]) -> Result<String> {
 }
 
 fn sync_existing_file_and_dir(dir_fd: &File, name: &str) -> Result<()> {
+    sync_existing_file_and_dir_with(dir_fd, name, &mut sync_after_replace)
+}
+
+pub(crate) fn sync_existing_file_and_dir_with(
+    dir_fd: &File,
+    name: &str,
+    sync_fn: &mut impl FnMut(&File, &str) -> Result<()>,
+) -> Result<()> {
     let fd = openat(
         dir_fd,
         name,
@@ -60,7 +65,7 @@ fn sync_existing_file_and_dir(dir_fd: &File, name: &str) -> Result<()> {
     }
     let file = File::from(fd);
     file.sync_all().map_err(io)?;
-    sync_after_replace(dir_fd, name)
+    sync_fn(dir_fd, name)
 }
 
 fn install_immutable_stage(
@@ -69,6 +74,24 @@ fn install_immutable_stage(
     root_version: u64,
     root_bytes: &[u8],
     exposed: &mut bool,
+) -> Result<()> {
+    install_immutable_stage_with(
+        dir_fd,
+        temp_name,
+        root_version,
+        root_bytes,
+        exposed,
+        &mut sync_after_replace,
+    )
+}
+
+pub(crate) fn install_immutable_stage_with(
+    dir_fd: &File,
+    temp_name: &str,
+    root_version: u64,
+    root_bytes: &[u8],
+    exposed: &mut bool,
+    sync_fn: &mut impl FnMut(&File, &str) -> Result<()>,
 ) -> Result<()> {
     let root_name = format!("root.{root_version}.txt");
     match linkat(
@@ -83,12 +106,12 @@ fn install_immutable_stage(
             // Sync the new directory entry BEFORE unlinking the stage name so a crash can
             // never persist the unlink while dropping the only permanent link to the inode.
             *exposed = true;
-            sync_after_replace(dir_fd, &root_name)?;
+            sync_fn(dir_fd, &root_name)?;
             match unlinkat(dir_fd, temp_name, AtFlags::empty()) {
                 Ok(()) | Err(Errno::NOENT) => {}
                 Err(e) => return Err(io(e)),
             }
-            sync_after_replace(dir_fd, &root_name)
+            sync_fn(dir_fd, &root_name)
         }
         Err(Errno::EXIST) => {
             if !check_immutable_root_at(dir_fd, root_version, root_bytes)? {
@@ -103,7 +126,7 @@ fn install_immutable_stage(
                 Ok(()) | Err(Errno::NOENT) => {}
                 Err(e) => return Err(io(e)),
             }
-            sync_existing_file_and_dir(dir_fd, &root_name)
+            sync_existing_file_and_dir_with(dir_fd, &root_name, sync_fn)
         }
         Err(e) => {
             let _ = unlinkat(dir_fd, temp_name, AtFlags::empty());
@@ -151,7 +174,7 @@ impl Drop for StagedAt<'_> {
 
 /// Opens or creates `<parent>/trust` through the parent directory descriptor
 /// with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`.
-fn open_trust_subdir(origin_fd: &File) -> Result<File> {
+pub(crate) fn open_trust_subdir(origin_fd: &File) -> Result<File> {
     let name = Path::new(TRUST_SUBDIR);
     match mkdirat(origin_fd, name, Mode::from_bits_truncate(0o755)) {
         Ok(()) | Err(Errno::EXIST) => directory(origin_fd, name),
@@ -365,15 +388,15 @@ pub(super) const ACTIVE_MARKER_PREFIX: &str = ".trust-active.";
 pub(super) const PREV_TARGETS_PREFIX: &str = ".trust-prev-targets.";
 pub(super) const TS_TARGETS_PREFIX: &str = ".trust-ts-targets.";
 
-pub(super) fn active_marker_name(root_version: u64) -> String {
+pub(crate) fn active_marker_name(root_version: u64) -> String {
     format!("{ACTIVE_MARKER_PREFIX}{root_version}.txt")
 }
 
-pub(super) fn prev_targets_name(root_version: u64) -> String {
+pub(crate) fn prev_targets_name(root_version: u64) -> String {
     format!("{PREV_TARGETS_PREFIX}{root_version}.txt")
 }
 
-pub(super) fn ts_targets_name(root_version: u64) -> String {
+pub(crate) fn ts_targets_name(root_version: u64) -> String {
     format!("{TS_TARGETS_PREFIX}{root_version}.txt")
 }
 
@@ -658,10 +681,11 @@ pub(super) fn validate_origin_root_chain(
 #[path = "trust_publish_floor.rs"]
 mod floor;
 use floor::{
-    authenticated_root_dir_time_floor, cleanup_stale_stage_files, enforce_fresh_v1_signer_floor,
+    authenticated_root_dir_time_floor, enforce_fresh_v1_signer_floor,
     ensure_predecessor_migrated_for_root_exposure, load_authenticated_origin_floor,
-    read_active_checkpoint, validate_staged_timestamps_within_floor, write_atomic_witness_with,
+    read_active_checkpoint, validate_staged_timestamps_within_floor,
 };
+pub(crate) use floor::{cleanup_stale_stage_files, write_atomic_witness_with};
 pub use floor::{
     origin_has_trust_metadata, require_origin_trust_matches_head,
     require_origin_trust_matches_head_with_signer,
@@ -835,20 +859,20 @@ pub fn next_timestamp_floor(
 /// against the root and monotonic floors, and retains validated bytes in memory
 /// until the signer's ledger, `<key>.trust` floor, and backup are durable.
 pub struct PreparedOriginTrust {
-    trust_fd: Option<File>,
-    root_version: u64,
-    root_exists: bool,
-    root_bytes: Vec<u8>,
-    targets_bytes: Vec<u8>,
-    timestamp_bytes: Option<Vec<u8>>,
-    root_stage: Option<String>,
-    targets_stage: Option<String>,
-    prev_targets_to_write: Option<Vec<u8>>,
-    ts_targets_to_write: Option<Vec<u8>>,
-    timestamp_stage: Option<String>,
-    had_prev_timestamp: bool,
-    checkpoint: crate::trust_publish::OriginCheckpoint,
-    checkpoint_bytes: Vec<u8>,
+    pub(crate) trust_fd: Option<File>,
+    pub(crate) root_version: u64,
+    pub(crate) root_exists: bool,
+    pub(crate) root_bytes: Vec<u8>,
+    pub(crate) targets_bytes: Vec<u8>,
+    pub(crate) timestamp_bytes: Option<Vec<u8>>,
+    pub(crate) root_stage: Option<String>,
+    pub(crate) targets_stage: Option<String>,
+    pub(crate) prev_targets_to_write: Option<Vec<u8>>,
+    pub(crate) ts_targets_to_write: Option<Vec<u8>>,
+    pub(crate) timestamp_stage: Option<String>,
+    pub(crate) had_prev_timestamp: bool,
+    pub(crate) checkpoint: crate::trust_publish::OriginCheckpoint,
+    pub(crate) checkpoint_bytes: Vec<u8>,
 }
 
 impl PreparedOriginTrust {
@@ -1107,317 +1131,6 @@ impl PreparedOriginTrust {
             None,
             false,
         )
-    }
-
-    /// Root exposure or checkpoint advancement is irreversible: clients may
-    /// already have fetched the new root or the checkpoint has committed to the
-    /// candidate floor. Never retract the root or roll back metadata; instead,
-    /// disarm `Drop` on fsynced staged files so publication recovers forward on
-    /// retry.
-    fn preserve_for_forward_recovery(
-        &mut self,
-        cause: Refusal,
-        failed_targets: Option<String>,
-        failed_timestamp: Option<String>,
-        root_exposed: bool,
-    ) -> Refusal {
-        let mut preserved = Vec::new();
-        for name in [
-            failed_targets,
-            self.targets_stage.take(),
-            failed_timestamp,
-            self.timestamp_stage.take(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            preserved.push(name);
-        }
-        let anchor = if root_exposed {
-            format!("root.{}.txt is exposed and irreversible", self.root_version)
-        } else {
-            format!(
-                "trust checkpoint {} is committed and irreversible",
-                active_marker_name(self.root_version)
-            )
-        };
-        let detail = if preserved.is_empty() {
-            format!(
-                "{anchor}; retry publication or run --repair-head ... --trust-bridge with root v{} to complete forward recovery",
-                self.root_version
-            )
-        } else {
-            format!(
-                "{anchor}; preserved staged metadata [{}] for forward recovery (retry publication or run --repair-head ... --trust-bridge with root v{} to complete)",
-                preserved.join(", "),
-                self.root_version
-            )
-        };
-        refuse("toolchain.io", format!("{}; {detail}", cause.reason))
-    }
-
-    pub fn install(self, origin_fd: &File) -> Result<()> {
-        self.install_inner(origin_fd, sync_after_replace)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn install_with_sync_hook(
-        self,
-        origin_fd: &File,
-        sync_fn: impl FnMut(&File, &str) -> Result<()>,
-    ) -> Result<()> {
-        self.install_inner(origin_fd, sync_fn)
-    }
-
-    fn install_inner(
-        mut self,
-        origin_fd: &File,
-        mut sync_fn: impl FnMut(&File, &str) -> Result<()>,
-    ) -> Result<()> {
-        if self.trust_fd.is_none() {
-            let fd = open_trust_subdir(origin_fd)?;
-            fd.lock().map_err(io)?;
-            self.trust_fd = Some(fd);
-        }
-        {
-            let trust_fd = self.trust_fd.as_ref().expect("trust_fd opened above");
-            if !self.root_exists {
-                self.root_stage = Some(create_stage_file(trust_fd, &self.root_bytes)?);
-            }
-            self.targets_stage = Some(create_stage_file(trust_fd, &self.targets_bytes)?);
-            if let Some(ts) = self.timestamp_bytes.as_deref() {
-                self.timestamp_stage = Some(create_stage_file(trust_fd, ts)?);
-            }
-            trust_fd.sync_all().map_err(io)?;
-            origin_fd.sync_all().map_err(io)?;
-        }
-        let marker = active_marker_name(self.root_version);
-
-        // Fresh v1 origin (`root.1.txt` not yet exposed): persist `.trust-active.1.txt`,
-        // `targets.txt`, and optional `timestamp.txt` BEFORE linking `root.1.txt` so
-        // `root.1.txt` can never exist on disk without its signed checkpoint and metadata.
-        if self.root_version == 1 && self.root_stage.is_some() {
-            let mut checkpoint_replaced = false;
-            if let Err(err) = write_atomic_witness_with(
-                self.trust_fd.as_ref().unwrap(),
-                &marker,
-                &self.checkpoint_bytes,
-                &mut checkpoint_replaced,
-                &mut sync_fn,
-            ) {
-                return Err(if checkpoint_replaced {
-                    self.preserve_for_forward_recovery(err, None, None, false)
-                } else {
-                    err
-                });
-            }
-            if let Some(stage) = self.targets_stage.take() {
-                if let Err(e) = renameat(
-                    self.trust_fd.as_ref().unwrap(),
-                    stage.as_str(),
-                    self.trust_fd.as_ref().unwrap(),
-                    TARGETS_FILE,
-                ) {
-                    return Err(self.preserve_for_forward_recovery(
-                        io(e),
-                        Some(stage),
-                        None,
-                        false,
-                    ));
-                }
-                if let Err(err) = sync_fn(self.trust_fd.as_ref().unwrap(), TARGETS_FILE) {
-                    return Err(self.preserve_for_forward_recovery(err, None, None, false));
-                }
-            }
-            if let Some(stage) = self.timestamp_stage.take() {
-                if let Err(e) = renameat(
-                    self.trust_fd.as_ref().unwrap(),
-                    stage.as_str(),
-                    self.trust_fd.as_ref().unwrap(),
-                    TIMESTAMP_FILE,
-                ) {
-                    return Err(self.preserve_for_forward_recovery(
-                        io(e),
-                        None,
-                        Some(stage),
-                        false,
-                    ));
-                }
-                if let Err(err) = sync_fn(self.trust_fd.as_ref().unwrap(), TIMESTAMP_FILE) {
-                    return Err(self.preserve_for_forward_recovery(err, None, None, false));
-                }
-            }
-            let mut root_exposed = false;
-            if let Some(stage) = self.root_stage.take() {
-                if let Err(err) = install_immutable_stage(
-                    self.trust_fd.as_ref().unwrap(),
-                    &stage,
-                    self.root_version,
-                    &self.root_bytes,
-                    &mut root_exposed,
-                ) {
-                    return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-                }
-            }
-            if let Err(err) = sync_fn(origin_fd, TRUST_SUBDIR) {
-                return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-            }
-            if let Err(err) =
-                cleanup_stale_stage_files(self.trust_fd.as_ref().unwrap(), self.root_version)
-            {
-                return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-            }
-            return Ok(());
-        }
-
-        let mut root_exposed = self.root_exists;
-        if let Some(stage) = self.root_stage.take() {
-            if let Err(err) = install_immutable_stage(
-                self.trust_fd.as_ref().unwrap(),
-                &stage,
-                self.root_version,
-                &self.root_bytes,
-                &mut root_exposed,
-            ) {
-                return Err(if root_exposed {
-                    self.preserve_for_forward_recovery(err, None, None, true)
-                } else {
-                    err
-                });
-            }
-        } else {
-            let root_name = format!("root.{}.txt", self.root_version);
-            sync_existing_file_and_dir(self.trust_fd.as_ref().unwrap(), &root_name)?;
-        }
-        // By here `root.<v>.txt` is unconditionally linked and durable on disk
-        // (either pre-existing or newly exposed above), so any later failure
-        // preserves staged recovery artifacts for forward repair.
-        if let Some(snap_bytes) = self.ts_targets_to_write.take() {
-            let tt = ts_targets_name(self.root_version);
-            let mut ts_replaced = false;
-            if let Err(err) = write_atomic_witness_with(
-                self.trust_fd.as_ref().unwrap(),
-                &tt,
-                &snap_bytes,
-                &mut ts_replaced,
-                &mut sync_fn,
-            ) {
-                return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-            }
-        }
-        if let Some(prev_bytes) = self.prev_targets_to_write.take() {
-            let pt = prev_targets_name(self.root_version);
-            let mut prev_replaced = false;
-            if let Err(err) = write_atomic_witness_with(
-                self.trust_fd.as_ref().unwrap(),
-                &pt,
-                &prev_bytes,
-                &mut prev_replaced,
-                &mut sync_fn,
-            ) {
-                return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-            }
-        }
-
-        let mut checkpoint_replaced = false;
-        if let Err(err) = write_atomic_witness_with(
-            self.trust_fd.as_ref().unwrap(),
-            &marker,
-            &self.checkpoint_bytes,
-            &mut checkpoint_replaced,
-            &mut sync_fn,
-        ) {
-            return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-        }
-
-        if let Some(stage) = self.targets_stage.take() {
-            if let Err(e) = renameat(
-                self.trust_fd.as_ref().unwrap(),
-                stage.as_str(),
-                self.trust_fd.as_ref().unwrap(),
-                TARGETS_FILE,
-            ) {
-                return Err(self.preserve_for_forward_recovery(
-                    io(e),
-                    Some(stage),
-                    None,
-                    root_exposed,
-                ));
-            }
-            if let Err(err) = sync_fn(self.trust_fd.as_ref().unwrap(), TARGETS_FILE) {
-                return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-            }
-        }
-        if let Some(stage) = self.timestamp_stage.take() {
-            if let Err(e) = renameat(
-                self.trust_fd.as_ref().unwrap(),
-                stage.as_str(),
-                self.trust_fd.as_ref().unwrap(),
-                TIMESTAMP_FILE,
-            ) {
-                return Err(self.preserve_for_forward_recovery(
-                    io(e),
-                    None,
-                    Some(stage),
-                    root_exposed,
-                ));
-            }
-            if let Err(err) = sync_fn(self.trust_fd.as_ref().unwrap(), TIMESTAMP_FILE) {
-                return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-            }
-        } else if self.had_prev_timestamp {
-            match unlinkat(
-                self.trust_fd.as_ref().unwrap(),
-                TIMESTAMP_FILE,
-                AtFlags::empty(),
-            ) {
-                Ok(()) | Err(Errno::NOENT) => {
-                    if let Err(err) = self.trust_fd.as_ref().unwrap().sync_all().map_err(io) {
-                        return Err(self.preserve_for_forward_recovery(
-                            err,
-                            None,
-                            None,
-                            root_exposed,
-                        ));
-                    }
-                }
-                Err(e) => {
-                    return Err(self.preserve_for_forward_recovery(
-                        io(e),
-                        None,
-                        None,
-                        root_exposed,
-                    ));
-                }
-            }
-        }
-        if let Err(err) = sync_fn(origin_fd, TRUST_SUBDIR) {
-            return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-        }
-        if let Err(err) =
-            cleanup_stale_stage_files(self.trust_fd.as_ref().unwrap(), self.root_version)
-        {
-            return Err(self.preserve_for_forward_recovery(err, None, None, root_exposed));
-        }
-        Ok(())
-    }
-}
-
-impl Drop for PreparedOriginTrust {
-    fn drop(&mut self) {
-        let Some(trust_fd) = self.trust_fd.as_ref() else {
-            return;
-        };
-        for stage in [
-            self.root_stage.take(),
-            self.targets_stage.take(),
-            self.timestamp_stage.take(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let _ = unlinkat(trust_fd, stage.as_str(), AtFlags::empty());
-        }
     }
 }
 

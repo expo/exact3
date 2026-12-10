@@ -68,7 +68,7 @@ impl Phone {
     /// Apply every pending delta to the mirror.
     fn pump(&mut self) -> Vec<Applied> {
         let mut out = Vec::new();
-        while let Some(bytes) = self.session.take_delta() {
+        while let Some(bytes) = self.session.take_and_acknowledge_delta() {
             let bytes = bytes.to_vec();
             out.push(self.mirror.apply(&bytes));
         }
@@ -693,7 +693,7 @@ mod shop {
         )
         .expect("boot_tier2_with_bridge_and_kept");
         let kept_delta = kept_session
-            .take_delta()
+            .take_and_acknowledge_delta()
             .expect("kept initial delta")
             .to_vec();
         let mut kept_mirror = Mirror::default();
@@ -730,7 +730,7 @@ fn notes_takes_the_safe_area_and_a_cover_plan_the_window() {
     assert!(notes.resize(safe, SafeAreaInsets::default(), 0));
     let mut m = Mirror::default();
     let mut first = None;
-    while let Some(bytes) = notes.take_delta() {
+    while let Some(bytes) = notes.take_and_acknowledge_delta() {
         let bytes = bytes.to_vec();
         first.get_or_insert(m.apply(&bytes));
     }

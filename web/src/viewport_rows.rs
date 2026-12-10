@@ -386,7 +386,11 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.push_str("for(const [,list]of platformPointer)list.removeEventListener('change',platformChanged);");
     }
     topology.close(&mut runtime);
-    runtime.push_str(PLATFORM_LIFETIME);
+    runtime.push_str(if plan.facts.development {
+        PLATFORM_LIFETIME
+    } else {
+        PLATFORM_LIFETIME_RELEASE
+    });
     if !topology.is_empty() {
         runtime.push_str("true");
     }
@@ -552,6 +556,8 @@ const PLATFORM_CHANGED: &str = "function platformChanged(){if(!r.isConnected)pla
 const PLATFORM_RETIRE: &str = "
 function platformRetire(){if(platformEntry.status==='OwnerGone')return;hidden=true;platformEntry.status='OwnerGone';if(platformFrame!==null)cancelAnimationFrame(platformFrame);platformFrame=null;";
 const PLATFORM_LIFETIME: &str = r#"removeEventListener('pagehide',platformPageHide);removeEventListener('pageshow',platformPageShow);r.removeEventListener('exact-retire',platformRetire);if(wake!==null)clearTimeout(wake);wake=null;for(const entry of book.values())if(entry.status==='Pending'){entry.status='OwnerGone';entry.controller.abort();}}
+const platformPageHide=event=>{if(!event.persisted)platformRetire();},platformPageShow=event=>{if(event.persisted)platformChanged("#;
+const PLATFORM_LIFETIME_RELEASE: &str = r#"removeEventListener('pagehide',platformPageHide);removeEventListener('pageshow',platformPageShow);r.removeEventListener('exact-retire',platformRetire);if(wake!==null)clearTimeout(wake);wake=null;for(const entry of book.values())if(entry.status==='Pending'){book.delete(entry.capability);entry.controller.abort();}}
 const platformPageHide=event=>{if(!event.persisted)platformRetire();},platformPageShow=event=>{if(event.persisted)platformChanged("#;
 const PLATFORM_LIFETIME_END: &str = r#");};
 addEventListener('pagehide',platformPageHide);addEventListener('pageshow',platformPageShow);r.addEventListener('exact-retire',platformRetire);

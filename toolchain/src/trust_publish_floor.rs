@@ -23,7 +23,7 @@ use std::{fs::File, path::Path};
 /// replaces `dest`, marking `*replaced = true` immediately after `renameat`
 /// succeeds before calling `sync_fn` so callers never roll back after a
 /// post-rename sync failure.
-pub(super) fn write_atomic_witness_with(
+pub(crate) fn write_atomic_witness_with(
     trust_fd: &File,
     dest: &str,
     bytes: &[u8],
@@ -39,7 +39,7 @@ pub(super) fn write_atomic_witness_with(
     sync_fn(trust_fd, dest)
 }
 
-pub(super) fn cleanup_stale_stage_files(trust_fd: &File, active_root_version: u64) -> Result<()> {
+pub(crate) fn cleanup_stale_stage_files(trust_fd: &File, active_root_version: u64) -> Result<()> {
     let dir_fd = openat(
         trust_fd,
         ".",

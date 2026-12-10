@@ -39,9 +39,21 @@ class ExactActivity : Activity() {
         val bodyDigest: String,
     )
 
-    private val owner = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "ExactOwner").apply { priority = Thread.NORM_PRIORITY + 1 }
+    private enum class DrainOutcome {
+        IDLE,
+        WITHHELD,
+        DELTA,
     }
+
+    private data class DeferredUiCallback(
+        val targetSeq: Long,
+        val action: () -> Unit,
+    )
+
+    private val owner = OwnerGate("ExactOwner")
+    private val deferredUiCallbacks = ArrayDeque<DeferredUiCallback>(8)
+    private var consecutiveDecodeFailures: Int = 0
+    @Volatile private var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
     private val preloads = ConcurrentHashMap<PreloadKey, CompletableFuture<HttpReply>>()
     private val pendingHttp = AtomicInteger(0)
@@ -211,10 +223,12 @@ class ExactActivity : Activity() {
             exlsFuture.complete(manifest)
         }
 
-        owner.execute {
+        owner.post {
+            if (owner.isClosed()) return@post
             Native.ensureLoaded()
             val plan = assets.open("app.plan").use { it.readBytes() }
             val exlsManifest = try { exlsFuture.get() } catch (_: Throwable) { null }
+            if (owner.isClosed()) return@post
             if (exlsManifest == null || exlsManifest.hasRouteDependent) {
                 val launchFrame = try {
                     Native.launchRequests(plan, initialUrl)
@@ -281,6 +295,10 @@ class ExactActivity : Activity() {
                 }
             }
             if (h != 0L) {
+                if (owner.isClosed()) {
+                    Native.destroy(h)
+                    return@post
+                }
                 sized[0] = initW
                 sized[1] = initH
                 sized[2] = bootTop
@@ -339,11 +357,12 @@ class ExactActivity : Activity() {
                 }
             },
             onScrollReport = { nodeId, offsetY ->
-                owner.execute {
+                owner.post {
                     val h = sessionHandle
-                    if (h == 0L) return@execute
+                    if (h == 0L) return@post
                     Native.scroll(h, nodeId, offsetY, nowMs())
-                    val hadDelta = drainOwner()
+                    val outcome = drainOwner()
+                    val hadDelta = outcome != DrainOutcome.IDLE
                     val lo: Float
                     val hi: Float
                     if (!hadDelta && Native.quietInterval(h, nodeId, quietScratch)) {
@@ -354,7 +373,9 @@ class ExactActivity : Activity() {
                         hi = Float.NEGATIVE_INFINITY
                     }
                     runOnUiThread {
-                        canvasView.onScrollReportComplete(nodeId, hadDelta, lo, hi)
+                        if (!activityDestroyed) {
+                            canvasView.onScrollReportComplete(nodeId, hadDelta, lo, hi)
+                        }
                     }
                 }
             },
@@ -383,27 +404,43 @@ class ExactActivity : Activity() {
             scene = scene,
             canvasView = canvasView,
             onDispatchText = { nodeId, rev, gen, value, secure, onSettled ->
-                owner.execute {
+                owner.post {
                     val h = sessionHandle
                     var accepted = false
                     var queued = false
+                    var outcome = DrainOutcome.IDLE
+                    var waitSeq = 0L
                     if (h != 0L) {
                         accepted = Native.text(h, rev, nodeId, gen, value, secure, nowMs())
-                        drainOwner()
+                        outcome = drainOwner()
+                        if (outcome == DrainOutcome.WITHHELD) {
+                            waitSeq = Native.inFlightSeq(h) + 1L
+                        }
                         queued = try {
                             Native.fieldEditQueued(h, rev, nodeId, gen)
                         } catch (_: UnsatisfiedLinkError) {
                             false
                         }
                     }
-                    runOnUiThread { onSettled(gen, accepted, queued) }
+                    runOnUiThread {
+                        if (activityDestroyed) return@runOnUiThread
+                        if (outcome == DrainOutcome.WITHHELD && waitSeq > 0L) {
+                            deferredUiCallbacks.addLast(
+                                DeferredUiCallback(waitSeq) { onSettled(gen, accepted, queued) },
+                            )
+                        } else {
+                            onSettled(gen, accepted, queued)
+                        }
+                    }
                 }
             },
             onDispatchSubmit = { nodeId, rev, gen, flushText, secure, onSettled ->
-                owner.execute {
+                owner.post {
                     val h = sessionHandle
                     var accepted = false
                     var queued = false
+                    var outcome = DrainOutcome.IDLE
+                    var waitSeq = 0L
                     if (h != 0L) {
                         val flushOk = if (flushText != null) {
                             Native.text(h, rev, nodeId, gen, flushText, secure, nowMs())
@@ -417,14 +454,26 @@ class ExactActivity : Activity() {
                                 false
                             }
                         }
-                        drainOwner()
+                        outcome = drainOwner()
+                        if (outcome == DrainOutcome.WITHHELD) {
+                            waitSeq = Native.inFlightSeq(h) + 1L
+                        }
                         queued = try {
                             Native.fieldEditQueued(h, rev, nodeId, gen)
                         } catch (_: UnsatisfiedLinkError) {
                             false
                         }
                     }
-                    runOnUiThread { onSettled(gen, accepted, queued) }
+                    runOnUiThread {
+                        if (activityDestroyed) return@runOnUiThread
+                        if (outcome == DrainOutcome.WITHHELD && waitSeq > 0L) {
+                            deferredUiCallbacks.addLast(
+                                DeferredUiCallback(waitSeq) { onSettled(gen, accepted, queued) },
+                            )
+                        } else {
+                            onSettled(gen, accepted, queued)
+                        }
+                    }
                 }
             },
             onDispatchFocus = { nodeId, rev, gen, hasFocus ->
@@ -603,13 +652,15 @@ class ExactActivity : Activity() {
         val h = sessionHandle
         if (h != 0L) {
             try {
-                val bytes = owner.submit<ByteArray?> {
+                val bytes = owner.submitSync<ByteArray?> {
+                    val cur = sessionHandle
+                    if (cur == 0L) return@submitSync null
                     try {
-                        Native.exportNav(h)
+                        Native.exportNav(cur)
                     } catch (_: UnsatisfiedLinkError) {
                         null
                     }
-                }.get()
+                }
                 if (bytes != null && bytes.isNotEmpty()) {
                     outState.putByteArray("exact_nav", bytes)
                 }
@@ -878,10 +929,17 @@ class ExactActivity : Activity() {
         }
     }
 
-    private fun drainOwner(): Boolean {
+    private fun flushDeferredUiCallbacksThrough(seq: Long) {
+        while (deferredUiCallbacks.isNotEmpty() && deferredUiCallbacks.first().targetSeq <= seq) {
+            deferredUiCallbacks.removeFirst().action()
+        }
+    }
+
+    private fun drainOwner(settledFlightSeq: Long = 0L): DrainOutcome {
         val h = sessionHandle
-        if (h == 0L) return false
+        if (h == 0L) return DrainOutcome.IDLE
         val delta = Native.takeDelta(h)
+        val flightSeq = if (delta != null) Native.inFlightSeq(h) else 0L
         val err = Native.lastError(h)
         if (err.isNotEmpty()) {
             android.util.Log.w("Exact", "session error: $err")
@@ -984,42 +1042,91 @@ class ExactActivity : Activity() {
                 }
             }
         }
-        if (delta != null && syncViewportFit(h)) owner.execute { drainOwner() }
+        if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
         val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
         if (delta != null) {
+            val headerBuf = ByteBuffer.wrap(delta).order(ByteOrder.LITTLE_ENDIAN)
+            val rev = if (delta.size >= 13) headerBuf.long else 0L
+            val gen = if (delta.size >= 13) headerBuf.int else 0
+            val whole = if (delta.size >= 13) headerBuf.get().toInt() != 0 else true
             runOnUiThread {
-                scene.applyDelta(delta)
-                syncSceneImages()
-                if (scene.entriesChanged) {
-                    scene.entriesChanged = false
-                    syncBackCallback()
+                if (activityDestroyed) return@runOnUiThread
+                val applied = try {
+                    scene.applyDelta(delta)
+                    true
+                } catch (e: Throwable) {
+                    android.util.Log.e("Exact", "scene applyDelta failed seq=$flightSeq rev=$rev gen=$gen whole=$whole", e)
+                    scene.resetOnDecodeFailure()
+                    if (whole || consecutiveDecodeFailures >= 1) {
+                        throw e
+                    }
+                    consecutiveDecodeFailures++
+                    false
                 }
-                if (scene.editableChanged) {
-                    syncNativeFields()
-                }
-                if (!windowBgCleared && scene.roots.isNotEmpty()) {
-                    windowBgCleared = true
-                    window.setBackgroundDrawable(null)
-                }
-                canvasView.onSceneUpdated()
-                if (!reportedFullyDrawn && settled && scene.roots.isNotEmpty()) {
-                    reportedFullyDrawn = true
-                    canvasView.postOnAnimation {
-                        try {
-                            reportFullyDrawn()
-                        } catch (_: Throwable) {
+                if (applied) {
+                    consecutiveDecodeFailures = 0
+                    syncSceneImages()
+                    if (scene.entriesChanged) {
+                        scene.entriesChanged = false
+                        syncBackCallback()
+                    }
+                    if (scene.editableChanged) {
+                        syncNativeFields()
+                    }
+                    if (!windowBgCleared && scene.roots.isNotEmpty()) {
+                        windowBgCleared = true
+                        window.setBackgroundDrawable(null)
+                    }
+                    canvasView.onSceneUpdated()
+                    flushDeferredUiCallbacksThrough(flightSeq)
+                    if (!reportedFullyDrawn && settled && scene.roots.isNotEmpty()) {
+                        reportedFullyDrawn = true
+                        canvasView.postOnAnimation {
+                            if (activityDestroyed) return@postOnAnimation
+                            try {
+                                reportFullyDrawn()
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                    owner.post {
+                        val cur = sessionHandle
+                        if (cur != 0L) {
+                            val ok = Native.acknowledgeDelta(cur, flightSeq, rev, gen)
+                            check(ok) { "failed to acknowledge live flight $flightSeq rev=$rev gen=$gen" }
+                            drainOwner(settledFlightSeq = flightSeq)
+                        }
+                    }
+                } else {
+                    owner.post {
+                        val cur = sessionHandle
+                        if (cur != 0L) {
+                            val ok = Native.refuseDelta(cur, flightSeq, rev, gen)
+                            check(ok) { "failed to refuse live flight $flightSeq rev=$rev gen=$gen" }
+                            drainOwner(settledFlightSeq = flightSeq)
                         }
                     }
                 }
             }
-            return true
-        } else if (settled && !reportedFullyDrawn) {
+            return DrainOutcome.DELTA
+        }
+        val withheld = Native.hasPendingRevision(h)
+        if (!withheld && settledFlightSeq > 0L) {
+            val releaseSeq = settledFlightSeq + 1L
+            runOnUiThread {
+                if (!activityDestroyed) {
+                    flushDeferredUiCallbacksThrough(releaseSeq)
+                }
+            }
+        }
+        if (!withheld && settled && !reportedFullyDrawn) {
             // Kept commit-0 hydrated scene may match the live refresh identically (no scene delta
             // on refresh); still reportFullyDrawn() once initial HTTP finishes (`LLP 1240.002` D4).
             runOnUiThread {
-                if (!reportedFullyDrawn && scene.roots.isNotEmpty()) {
+                if (!activityDestroyed && !reportedFullyDrawn && scene.roots.isNotEmpty()) {
                     reportedFullyDrawn = true
                     canvasView.postOnAnimation {
+                        if (activityDestroyed) return@postOnAnimation
                         try {
                             reportFullyDrawn()
                         } catch (_: Throwable) {
@@ -1028,7 +1135,7 @@ class ExactActivity : Activity() {
                 }
             }
         }
-        return false
+        return if (withheld) DrainOutcome.WITHHELD else DrainOutcome.IDLE
     }
 
     // A build given `--origin FROM=TO` carries the asset; other builds read nothing.
@@ -1224,11 +1331,13 @@ class ExactActivity : Activity() {
         if (windowSessionId != 0L) {
             (application as? ExactAppHost)?.unregisterActivity(windowSessionId)
         }
+        activityDestroyed = true
         canvasView.destroyGestures()
-        val h = sessionHandle
-        sessionHandle = 0L
-        if (h != 0L) owner.execute { Native.destroy(h) }
-        owner.shutdown()
+        owner.close {
+            val h = sessionHandle
+            sessionHandle = 0L
+            if (h != 0L) Native.destroy(h)
+        }
         keptIo.shutdown()
         if (::httpTransport.isInitialized) httpTransport.shutdown()
         if (::images.isInitialized) images.shutdown()

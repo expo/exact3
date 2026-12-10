@@ -7,8 +7,8 @@
 #[cfg(exact_native)]
 use exact_engine_api::InsetViewport;
 use exact_engine_api::{
-    Acknowledgement, Engine, Event, FailureKind, KeptAnswers, Measurement, Metrics, Reply,
-    SafeAreaInsets, ScrollMotion, StyledPlatform, Verdict, Viewport,
+    Engine, Event, FailureKind, KeptAnswers, Measurement, Metrics, Reply, SafeAreaInsets,
+    ScrollMotion, StyledPlatform, Verdict, Viewport,
 };
 use exact_loader::Loader;
 use exact_scene::text::AxisOffer;
@@ -29,16 +29,19 @@ use std::collections::{BTreeSet, HashMap};
 mod core_engine;
 pub mod entries_delta;
 pub mod fields;
+pub mod flight;
 pub mod gestures;
 pub mod http;
 #[cfg(target_os = "android")]
 mod jni;
+mod jni_measure;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub mod tier2_text;
 pub mod window;
 
+pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
 pub use http::{
     decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
@@ -186,34 +189,39 @@ type ActiveEngine = core_engine::CoreEngine;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
-    engine: core_engine::CoreEngine,
+    pub(crate) engine: core_engine::CoreEngine,
     #[cfg(exact_native)]
     shown_identity: exact_engine_api::ShownIdentity,
     loader: Loader<<ActiveEngine as Engine>::Capability>,
     transport: QueueTransport,
-    snapshot: Snapshot,
-    roots: Vec<u32>,
-    prev_inert: BTreeSet<u32>,
-    prev_quiet: HashMap<u32, (u32, u32)>,
-    sent_nodes: HashMap<u32, u32>,
-    sent_children: HashMap<u32, Vec<u32>>,
-    gesture_nodes: BTreeSet<u32>,
-    prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
-    test_id_cursor: Option<(u64, u64)>,
-    test_ids: HashMap<u32, String>,
+    pub(crate) snapshot: Snapshot,
+    pub(crate) roots: Vec<u32>,
+    pub(crate) prev_inert: BTreeSet<u32>,
+    pub(crate) prev_quiet: HashMap<u32, (u32, u32)>,
+    pub(crate) sent_nodes: HashMap<u32, u32>,
+    pub(crate) sent_children: HashMap<u32, Vec<u32>>,
+    pub(crate) gesture_nodes: BTreeSet<u32>,
+    pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
+    pub(crate) test_id_cursor: Option<(u64, u64)>,
+    pub(crate) test_ids: HashMap<u32, String>,
     scrollables: BTreeSet<u32>,
-    delta_buf: Vec<u8>,
+    pub(crate) delta_buf: Vec<u8>,
     dark: bool,
-    pending_theme_refresh: bool,
-    error: String,
+    pub(crate) pending_theme_refresh: bool,
+    pub(crate) flight: FlightState,
+    pub(crate) next_flight_seq: u64,
+    pub(crate) need_whole_delta: bool,
+    pub(crate) error: String,
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    tier2_delta: tier2_text::Tier2DeltaState,
+    pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
     seed_ignore_dark: bool,
     #[cfg(test)]
     seed_force_full_delta: bool,
+    pub(crate) seed_eager_ack: bool,
+    pub(crate) seed_skip_encoder_reset_on_refuse: bool,
 }
 
 impl Session {
@@ -223,7 +231,7 @@ impl Session {
     }
 
     #[inline]
-    fn engine_mut(&mut self) -> &mut ActiveEngine {
+    pub(crate) fn engine_mut(&mut self) -> &mut ActiveEngine {
         &mut self.engine
     }
 
@@ -321,6 +329,9 @@ impl Session {
             delta_buf: Vec::with_capacity(16 * 1024),
             dark: false,
             pending_theme_refresh: false,
+            flight: FlightState::Idle,
+            next_flight_seq: 0,
+            need_whole_delta: false,
             error: String::new(),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),
@@ -330,6 +341,8 @@ impl Session {
             seed_ignore_dark: false,
             #[cfg(test)]
             seed_force_full_delta: false,
+            seed_eager_ack: false,
+            seed_skip_encoder_reset_on_refuse: false,
         }
     }
 
@@ -676,61 +689,7 @@ impl Session {
             .map(|msg| (msg.target, msg.text))
     }
 
-    /// Take the next pending scene revision, apply it in place, acknowledge it, and encode the
-    /// incremental binary delta for Android's HWUI canvas renderer.
-    pub fn take_delta(&mut self) -> Option<&[u8]> {
-        let rev = match self.engine.take_revision() {
-            Ok(Some(rev)) => rev,
-            Ok(None) => {
-                if self.pending_theme_refresh && !self.roots.is_empty() {
-                    self.pending_theme_refresh = false;
-                    let hdr = self.snapshot.header;
-                    self.encode_whole_from_snapshot(hdr.revision, hdr.generation);
-                    return Some(&self.delta_buf);
-                }
-                return None;
-            }
-            Err(err) => {
-                self.error = err;
-                return None;
-            }
-        };
-        if let Err(err) = self.snapshot.apply(&rev) {
-            self.error = err;
-            let ack = Acknowledgement::new(
-                rev.header.session,
-                rev.header.revision,
-                rev.header.generation,
-            );
-            let _ = self.engine.refuse(ack);
-            return None;
-        }
-        let ack = Acknowledgement::new(
-            rev.header.session,
-            rev.header.revision,
-            rev.header.generation,
-        );
-        let _ = self.engine.acknowledge(ack);
-        {
-            let mut fresh = HashMap::new();
-            let next = self
-                .engine
-                .test_identifiers(self.test_id_cursor, |_, id, name| {
-                    fresh.insert(id, name.to_owned());
-                });
-            if let Some(cursor) = next {
-                self.test_id_cursor = Some(cursor);
-                self.test_ids = fresh;
-            }
-        }
-        let renewed = self.engine_mut().take_renewed_views();
-        let force_whole = self.pending_theme_refresh;
-        self.pending_theme_refresh = false;
-        self.encode_delta(&rev, &renewed, force_whole);
-        Some(&self.delta_buf)
-    }
-
-    fn encode_whole_from_snapshot(&mut self, revision: u64, generation: u32) {
+    pub(crate) fn encode_whole_from_snapshot(&mut self, revision: u64, generation: u32) {
         self.sent_nodes.clear();
         self.sent_children.clear();
         let mut node_ids: Vec<(u32, u8)> = Vec::new();
@@ -769,7 +728,7 @@ impl Session {
         );
     }
 
-    fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
+    pub(crate) fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
         let whole = rev.header.whole != 0 || force_whole;
         let removed: Vec<u32> = rev
             .removals

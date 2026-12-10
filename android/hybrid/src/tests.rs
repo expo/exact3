@@ -40,7 +40,7 @@ component App
     };
     let mut session =
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
-    let _ = session.take_delta();
+    let _ = session.take_and_acknowledge_delta();
     let reqs = session.take_http_requests();
     let rows: Vec<String> = (1..=100)
         .map(|i| format!(r#"{{"id":"r-{i}","title":"Item #{i}"}}"#))
@@ -53,7 +53,7 @@ component App
         body,
         10,
     ));
-    let _ = session.take_delta();
+    let _ = session.take_and_acknowledge_delta();
     let list_id = session
         .roots()
         .iter()
@@ -61,7 +61,7 @@ component App
         .find_map(|root| find_scroll(session.snapshot(), root))
         .expect("list node");
     assert!(session.scroll(list_id, 1.0, 15));
-    let _ = session.take_delta();
+    let _ = session.take_and_acknowledge_delta();
     assert!(session.quiet_interval(list_id).is_some());
     session.seed_drop_quiet_interval = true;
     assert!(session.quiet_interval(list_id).is_none());
@@ -83,11 +83,14 @@ component App
     };
     let mut session =
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
-    let light_delta = session.take_delta().expect("initial light delta").to_vec();
+    let light_delta = session
+        .take_and_acknowledge_delta()
+        .expect("initial light delta")
+        .to_vec();
     assert_eq!(light_delta[12], 1);
     assert!(session.set_dark(true), "dark toggle registers change");
     let dark_delta = session
-        .take_delta()
+        .take_and_acknowledge_delta()
         .expect("dark theme refresh delta")
         .to_vec();
     assert_eq!(dark_delta[12], 1, "theme flip emits whole refresh delta");
@@ -96,7 +99,7 @@ component App
         "dark theme encodes distinct palette colors"
     );
     assert!(!session.set_dark(true), "same scheme is a no-op");
-    assert!(session.take_delta().is_none());
+    assert!(session.take_and_acknowledge_delta().is_none());
 
     session.seed_ignore_dark = true;
     assert!(
@@ -125,7 +128,7 @@ component App
     };
     let mut session =
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
-    let _ = session.take_delta().expect("initial whole");
+    let _ = session.take_and_acknowledge_delta().expect("initial whole");
     fn find_pressable(snap: &Snapshot, id: u32) -> Option<(u32, u32)> {
         let item = snap.item(id)?;
         if item.node.flags & flag::PRESSABLE != 0 {
@@ -141,13 +144,19 @@ component App
         .expect("pressable button");
     let rev = session.snapshot().header.revision;
     assert!(session.press(rev, btn.0, btn.1, 10));
-    let compact = session.take_delta().expect("compact delta").to_vec();
+    let compact = session
+        .take_and_acknowledge_delta()
+        .expect("compact delta")
+        .to_vec();
     assert_eq!(compact[12], 0, "incremental delta");
 
     session.seed_force_full_delta = true;
     let rev2 = session.snapshot().header.revision;
     assert!(session.press(rev2, btn.0, btn.1, 20));
-    let full = session.take_delta().expect("seeded full delta").to_vec();
+    let full = session
+        .take_and_acknowledge_delta()
+        .expect("seeded full delta")
+        .to_vec();
     assert!(
         compact.len() < full.len(),
         "compact bitmask delta ({}) must be smaller than seeded full delta ({})",
@@ -174,7 +183,10 @@ component App
     };
     let mut session =
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
-    let delta = session.take_delta().expect("initial delta").to_vec();
+    let delta = session
+        .take_and_acknowledge_delta()
+        .expect("initial delta")
+        .to_vec();
     let needle = b"swipe(both, knee=64, commit=110)";
     assert!(
         delta.windows(needle.len()).any(|w| w == needle),
@@ -196,12 +208,14 @@ fn plant_life_contract_hud_surface_record_and_post_message_round_trip() {
     };
     let mut session =
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
-    let _ = session.take_delta().expect("initial plant-life delta");
+    let _ = session
+        .take_and_acknowledge_delta()
+        .expect("initial plant-life delta");
 
     // Seeded check: an unknown surface target must not emit HUD state changes.
     let _ = session.set_surface_record("other", r#"{"coins":999}"#);
     assert!(
-        session.take_delta().is_none(),
+        session.take_and_acknowledge_delta().is_none(),
         "unknown surface target must emit no HUD delta"
     );
     assert!(session.take_surface_message().is_none());
@@ -210,7 +224,7 @@ fn plant_life_contract_hud_surface_record_and_post_message_round_trip() {
     let hud_json = r#"{"coins":77,"heldName":"Tulip","heldCount":3,"water":2,"waterMax":3,"food":1,"foodMax":3,"bag":0,"bagValue":0,"timeLabel":"04:15","sky":"Clear","lookName":"Art pass","overview":false,"closeup":false,"note":"","promptTitle":"Plant Tulip","promptHint":"Tap Act","actLabel":"Act (E)","actReady":true,"waterLabel":"Water (R)","feedLabel":"Feed (F)","harvestLabel":"Harvest All","harvestReady":false,"shop":[],"bagItems":[],"market":[],"garden":[],"restockS":45}"#;
     assert!(session.set_surface_record("world", hud_json));
     let delta = session
-        .take_delta()
+        .take_and_acknowledge_delta()
         .expect("delta after surface record")
         .to_vec();
     assert!(
@@ -315,7 +329,10 @@ fn tier2_android_session_emits_exgl_v3_tail_and_invalidates_env() {
         MockBridge,
     )
     .expect("boot tier2 android session");
-    let delta = session.take_delta().expect("initial tier2 delta").to_vec();
+    let delta = session
+        .take_and_acknowledge_delta()
+        .expect("initial tier2 delta")
+        .to_vec();
     let magic = crate::tier2_text::GLYPH_TAIL_MAGIC.to_le_bytes();
     let pos = delta
         .windows(4)

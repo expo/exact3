@@ -120,6 +120,8 @@ grow = [
   [11, "Assert apps/shop Slice B admits all 6 repeated components (BackIcon, ErrorState, Price$a11y, ProductCard, Skeleton, Spinner) with framed action props (LLP 1243.002 D4)."],
   [618, "Cache tx_split activation scripts across folded constant derives with exact css_sheet use-delta replay, memoize route-shape tab_keys/list_hint/tx facts and plan-invariant OnceCells across multi-page projections, deduplicate heavily shared multi-page lazy boot scripts via parameterized router initializers, and update standalone-actions turn assertions to CoreEngine refusal strings."],
   [275, "Add content-hashed immutable local assets with SHA-256 verification in serve.mjs, shared fetchpriority=high -> loading=eager default + head image preloads, and opt-in localStorage Web keep hydration with coldPatch/tx_lazy support and Bun runtime tests (LLP 1240.006 D1-D3)."],
+  [245, "Reconcile web ceiling after LLP 1240 Wave 2 (9a17e7483) added web_keep.rs/props/assets lines past its recorded growth."],
+  [23, "Retire completed, cancelled, startup-cancelled, and pagehide/platformRetire request entries out of book in release web builds so book.size and release() scans stay O(live) while shrinking Brotli bytes (LLP 1247.002)."],
 ]
 
 [[piece]]
@@ -736,6 +738,7 @@ grow = [
   [919, "Add WireGroup in-flight GET coalescing with independent leases, bounded RFC 9111 cache (ETag/304, Age, no-cache, Vary: *, stale-while-revalidate, must-revalidate, byte LRU), live Loaded::set_now clock, route-guard Hold suppression, and byte-exact query-only GraphQL POST launch resolution (LLP 1240.001 D1-D3, 1240.002 D1-D2)."],
   [485, "Add pure no_std EXLS v1 fail-closed launch manifest encoder/decoder with FIPS 180-4 SHA-256 plan binding and KeptAnswers forwarding on Loaded (LLP 1240.002 D3-D4)."],
   [61, "Add read-only GraphQL POST caching/coalescing under method+body-SHA256 CanonicalKey, strip conditional headers from CanonicalKey, guard caller-conditional 304 replies, and keep mutation POST invalidation (LLP 1240.004 D1)."],
+  [209, "Fix Loaded::forget_turns monotonic refusal history leak with O(1) two-offset keep-newest pruning, make WireGroup phases explicit via GroupPhase with debug/test paired invariants, and add 16-seed deterministic fault simulation (LLP 1247.001)."],
 ]
 
 [[piece]]
@@ -763,6 +766,7 @@ grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust fl
   [13, "Add HostBuildMode::LocalStampPrebuiltHost and plan_ios_build_mode (LLP 1242 D1)."],
   [1331, "Add immutable per-head hash-chained signed release catalog, publish/withdraw derivation, exact-bootstrap --releases, cohort resolution, and W1 seeded tests (LLP 1242 D5)."],
   [2, "Migrate toolchain/web-bake contract overlay compilation onto explicit contract::CompileSession (P12, LLP 1243.003 D1)."],
+  [238, "Extract PreparedOriginTrust::install into toolchain/src/trust_publish_install.rs (bringing trust_publish_origin.rs under 1,500 lines) with a test-only durable-operation observer and two-axis crash-image/error-return cut matrix (LLP 1247.003)."],
 ]
 
 [[piece]]
@@ -1199,6 +1203,7 @@ grow = [
   [18, "Add ButtonFrame::with_clamped_labels opt-in in layout/block so Tier-2 card buttons admit line-clamp text labels without altering default parity refusals."],
   [140, "Add native absolute_clearance/inset_credit, optional grid track_limit override, O(1) definite placement and duplicate span coalescing, measured block alignment factory, fixed-size flex scrollbar-gutter handling, and receipt remaining-budget guard for exact-kernel's layout bridge."],
   [12, "Add block_factory_with_measured_leaves_and_alignment_exporting_oof so MulticolFlowFrame positions absolute children against the widened multicol outer box."],
+  [10, "Reconcile layout ceiling after 9b2f365c2 relocated layout/parity fixtures and world_gen.rs onto exact-layout."],
 ]
 
 [[piece]]
@@ -1374,6 +1379,7 @@ grow = [
   [4, "Decode Android CoreEngine plans through LINKS.component_decoder() for compiled-once component plans (LLP 1243.002 D2)."],
   [454, "Add android/hybrid/src/fields.rs self-framing FieldHints wire projection, captured ShownInputs::post_shown migration for text/native_event/submit with UI-captured secure flag, field_edit_queued, lossless UTF-16 JNI decoding, and ExactFieldHost.kt E9 fencing (LLP 1246.000 D2-D4)."],
   [32, "Wire Tier-2 JNI boot with kept answers (boot_tier2_jni_with_kept / boot_tier2_with_bridge_and_kept) into Native.createWithKept in android/hybrid."],
+  [483, "Replace eager scene acknowledgement in android/hybrid with explicit FlightState loan (flight_seq), UI-boundary settlement, single-retry whole-snapshot recovery, epoch-tagged three-way drain, bidirectional teardown-safe OwnerGate, and host-testable JniMeasure exception guard (LLP 1247.000)."],
 ]
 
 [[piece]]

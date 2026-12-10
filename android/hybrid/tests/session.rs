@@ -60,7 +60,7 @@ fn boots_preloads_delivers_and_publishes_incremental_deltas() {
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
 
     let whole = session
-        .take_delta()
+        .take_and_acknowledge_delta()
         .expect("initial whole snapshot")
         .to_vec();
     let mut off = 0;
@@ -86,7 +86,7 @@ fn boots_preloads_delivers_and_publishes_incremental_deltas() {
     ));
 
     let after_http = session
-        .take_delta()
+        .take_and_acknowledge_delta()
         .expect("delta after HTTP reply")
         .to_vec();
     let mut off = 0;
@@ -102,7 +102,7 @@ fn boots_preloads_delivers_and_publishes_incremental_deltas() {
         .find_map(|root| find_scroll(session.snapshot(), root))
         .expect("virtualized list mounted");
     assert!(session.scroll(list_id, 1.0, 15));
-    let _ = session.take_delta();
+    let _ = session.take_and_acknowledge_delta();
     let quiet = session.quiet_interval(list_id);
     assert!(
         quiet.is_some_and(|(lo, hi)| lo < hi),
@@ -111,7 +111,7 @@ fn boots_preloads_delivers_and_publishes_incremental_deltas() {
 
     assert!(session.scroll(list_id, 1200.0, 20));
     let scrolled = session
-        .take_delta()
+        .take_and_acknowledge_delta()
         .expect("delta after scroll beyond quiet interval");
     assert_eq!(scrolled[12], 0, "scroll produces incremental delta");
 }
@@ -208,7 +208,7 @@ fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
         Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
 
     let whole = session
-        .take_delta()
+        .take_and_acknowledge_delta()
         .expect("initial whole snapshot")
         .to_vec();
     let mut off = 0;
@@ -231,7 +231,10 @@ fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
         .node
         .generation;
     assert!(session.press(rev, compose_btn, compose_gen, 10));
-    let modal_delta = session.take_delta().expect("modal push delta").to_vec();
+    let modal_delta = session
+        .take_and_acknowledge_delta()
+        .expect("modal push delta")
+        .to_vec();
     assert_eq!(modal_delta[12], 0, "modal push publishes incremental delta");
     assert!(
         find_text_node(&session, "Compose Modal").is_some(),
@@ -240,7 +243,10 @@ fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
 
     // Back dismisses the modal back to Notes Home.
     assert!(session.back(20), "back failed: {:?}", session.last_error());
-    let back_delta = session.take_delta().expect("modal back delta").to_vec();
+    let back_delta = session
+        .take_and_acknowledge_delta()
+        .expect("modal back delta")
+        .to_vec();
     let mut off = 0;
     let rev = read_u64(&back_delta, &mut off);
     assert_eq!(back_delta[12], 0, "back publishes incremental delta");
@@ -261,7 +267,10 @@ fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
         .expect("open button parent");
     let open_gen = session.snapshot().item(open_btn).unwrap().node.generation;
     assert!(session.press(rev, open_btn, open_gen, 30));
-    let detail_delta = session.take_delta().expect("detail push delta").to_vec();
+    let detail_delta = session
+        .take_and_acknowledge_delta()
+        .expect("detail push delta")
+        .to_vec();
     let mut off = 0;
     let rev = read_u64(&detail_delta, &mut off);
     assert!(
@@ -276,7 +285,7 @@ fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
         .expect("reset button parent");
     let reset_gen = session.snapshot().item(reset_btn).unwrap().node.generation;
     assert!(session.press(rev, reset_btn, reset_gen, 40));
-    let _ = session.take_delta().expect("reset delta");
+    let _ = session.take_and_acknowledge_delta().expect("reset delta");
     assert!(
         find_text_node(&session, "Note 7").is_none(),
         "reset removes detail route"

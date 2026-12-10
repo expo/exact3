@@ -254,8 +254,8 @@ fn seeded_item_resource_comparison_refuses_identity_and_lifetime_defects() {
     for (name, from, to) in [
         (
             "late reply reaches returned row",
-            "if(entry.status!=='Pending')return entry.status;",
-            "if(entry.status!=='Pending'&&entry.status!=='Cancelled')return entry.status;",
+            "if(entry.status==='Pending'&&!wanted.includes(entry)){book.delete(entry.capability);",
+            "if(entry.status==='Pending'&&!wanted.includes(entry)){",
         ),
         (
             "shared request",

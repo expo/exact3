@@ -172,8 +172,8 @@ fn plant_life_symbols_and_forma_icons_encode_to_tinted_android_vectors() {
     };
     let mut session = Session::boot(&bytes, 1, viewport, SafeAreaInsets::default(), FixedMeasure)
         .expect("boot plant-life hybrid session");
-    let delta = session.take_delta().expect("initial delta");
-    let images = decode_images_from_delta(delta);
+    let delta = session.take_and_acknowledge_delta().expect("initial delta");
+    let images = decode_images_from_delta(&delta);
     assert!(
         images.len() >= 8,
         "expected at least 8 plant-life HUD image nodes, got {}",

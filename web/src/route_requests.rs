@@ -454,6 +454,12 @@ const STARTUP_ACCEPTS: &str = concat!(
     "entry.status='Cancelled';cancelled.push(entry.capability.ticket);entry.controller?.abort();return false;}",
 );
 
+const STARTUP_ACCEPTS_RELEASE: &str = concat!(
+    "function startupAccepts(entry){if(!book.has(entry.capability))return false;",
+    "const row=resources[entry.resource];if(row?.active===entry&&row.enabled)return true;",
+    "book.delete(entry.capability);entry.controller?.abort();return false;}",
+);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn startup_activation(
     js: &mut String,
@@ -573,7 +579,13 @@ pub(crate) fn startup_activation(
     js.push_str("})();</script>");
 }
 
-fn startup_carrier(sender: &str, launch: bool, mutations: bool, keyed: bool) -> String {
+fn startup_carrier(
+    sender: &str,
+    launch: bool,
+    development: bool,
+    mutations: bool,
+    keyed: bool,
+) -> String {
     // A replacement keeps the entry's key: `take` adopts only at the URL the launch read.
     let take = if keyed {
         LAUNCH_TAKE_KEYED
@@ -591,8 +603,13 @@ fn startup_carrier(sender: &str, launch: bool, mutations: bool, keyed: bool) -> 
     } else {
         ""
     };
+    let accepts = if development {
+        STARTUP_ACCEPTS
+    } else {
+        STARTUP_ACCEPTS_RELEASE
+    };
     format!(
-        "{STARTUP_ACCEPTS}{sender}function carry(entry){{{claim}\
+        "{accepts}{sender}function carry(entry){{{claim}\
          if(!cold{mutation})return sendRequest(entry,undefined{held});\
          const referrer=location.href;cold.then(()=>{{if(!startupAccepts(entry))return;\
          try{{sendRequest(entry,referrer{held});}}catch(error){{complete(entry.capability,{{kind:'Network',message:error.message}});}}}});}}"
@@ -622,12 +639,14 @@ pub(crate) fn wire_transport(
         (Some(startup), true) => startup_carrier(
             "function sendRequest(entry,referrer,held){const {capability,request,forced=false}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)).then(reply=>complete(capability,reply));}",
             true,
+            startup.development,
             startup.mutations,
             keyed,
         ),
         (Some(startup), false) => startup_carrier(
             &transport_with_headers(template, false, normalized, true, keep_headers)?,
             false,
+            startup.development,
             startup.mutations,
             keyed,
         ),

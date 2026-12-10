@@ -89,4 +89,6 @@ pub mod launch;
 #[cfg(test)]
 mod rfc1240_tests;
 #[cfg(test)]
+mod sim_tests;
+#[cfg(test)]
 mod tests;

@@ -14,6 +14,7 @@ mod payload_tests;
 pub mod release;
 pub mod trust_bridge;
 pub mod trust_publish;
+mod trust_publish_install;
 mod trust_publish_origin;
 mod update;
 use flate2::{read::MultiGzDecoder, Compression, GzBuilder};

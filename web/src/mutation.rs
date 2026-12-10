@@ -592,7 +592,20 @@ pub(crate) fn script(
             .replace("work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});", "")
             .replace("deliveries.push({ticket:capability.ticket,kind:reply.kind||'Response',verdict:result});", "")
             .replace("function complete(capability,reply){const result=deliver(capability,reply);return result;}", "const complete=deliver;")
-            .replace("defer=false,", "").replace("defer?'Accepted':", "").replace("hidden||defer||pumping", "hidden||pumping")
+            .replace("defer=false,", "")
+            .replace("defer?'Accepted':", "")
+            .replace("hidden||defer||pumping", "hidden||pumping")
+            // Retire entries out of `book` immediately in release builds so `book.size` and
+            // `release()` scans stay O(live) instead of O(lifetime requests) (`LLP 1247.002` D1).
+            .replace(
+                "for(const entry of book.values())if(entry.status==='Pending'&&!wanted.includes(entry)){entry.status='Cancelled';",
+                "for(const entry of book.values())if(entry.status==='Pending'&&!wanted.includes(entry)){book.delete(entry.capability);",
+            )
+            .replace("entry.status='Consumed';", "book.delete(capability);")
+            .replace(
+                "for(const entry of book.values())if(entry.status==='Pending'){entry.status='OwnerGone';",
+                "for(const entry of book.values())if(entry.status==='Pending'){book.delete(entry.capability);",
+            )
     };
     let numeric = plan.fetches.iter().any(|f| {
         plan.sources[f.source.0 as usize]

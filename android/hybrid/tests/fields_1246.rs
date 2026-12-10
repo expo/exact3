@@ -161,7 +161,7 @@ component App
     )
     .unwrap();
     let mut mirror = Mirror::default();
-    mirror.apply(session.take_delta().expect("initial delta"));
+    mirror.apply(&session.take_and_acknowledge_delta().expect("initial delta"));
 
     let pw_id = mirror.by_test_id("pw").expect("password field mounted");
     let gen0 = mirror.nodes[&pw_id].generation;
@@ -181,7 +181,11 @@ component App
     let toggle_id = mirror.by_test_id("toggle").expect("toggle button");
     let toggle_gen = mirror.nodes[&toggle_id].generation;
     assert!(session.press(mirror.revision, toggle_id, toggle_gen, 10));
-    mirror.apply(session.take_delta().expect("delta after reveal"));
+    mirror.apply(
+        &session
+            .take_and_acknowledge_delta()
+            .expect("delta after reveal"),
+    );
 
     let pw_after = mirror.by_test_id("pw").expect("field stays mounted");
     assert_eq!(pw_after, pw_id, "Reveal preserves field node ID");
@@ -197,7 +201,11 @@ component App
 
     // Toggle back to concealed password.
     assert!(session.press(mirror.revision, toggle_id, toggle_gen, 20));
-    mirror.apply(session.take_delta().expect("delta after conceal"));
+    mirror.apply(
+        &session
+            .take_and_acknowledge_delta()
+            .expect("delta after conceal"),
+    );
     let hints2 = mirror.nodes[&pw_id]
         .field_hints
         .expect("FieldHints after conceal");
@@ -206,7 +214,11 @@ component App
     // Passing capture-time secure=true through text_with_capture succeeds and drains cleanly.
     assert!(session.text_with_capture(mirror.revision, pw_id, gen0, "hunter2".into(), true, 30));
     assert!(!session.field_edit_queued(mirror.revision, pw_id, gen0));
-    mirror.apply(session.take_delta().expect("delta after text"));
+    mirror.apply(
+        &session
+            .take_and_acknowledge_delta()
+            .expect("delta after text"),
+    );
     assert_eq!(mirror.nodes[&pw_id].text, "hunter2");
 }
 
@@ -236,7 +248,7 @@ component App
     )
     .unwrap();
     let mut mirror = Mirror::default();
-    mirror.apply(session.take_delta().expect("initial delta"));
+    mirror.apply(&session.take_and_acknowledge_delta().expect("initial delta"));
 
     let search = mirror.by_test_id("search").expect("search field");
     let sh = mirror.nodes[&search].field_hints.expect("search hints");
@@ -311,7 +323,7 @@ component App
     // Verify on BOTH Session::boot and Session::new_in_app.
     let run_case = |mut session: Session| {
         let mut mirror = Mirror::default();
-        mirror.apply(session.take_delta().expect("initial delta"));
+        mirror.apply(&session.take_and_acknowledge_delta().expect("initial delta"));
 
         let field = mirror.by_test_id("field").expect("submit field");
         let plain = mirror.by_test_id("plain-field").expect("plain field");
@@ -342,11 +354,19 @@ component App
         // 2. Typing + submitting delivers the updated draft to the submit handler.
         assert!(session.text_with_capture(rev, field, fgen, "jacket".into(), false, 4));
         assert!(!session.field_edit_queued(rev, field, fgen));
-        mirror.apply(session.take_delta().expect("delta after text"));
+        mirror.apply(
+            &session
+                .take_and_acknowledge_delta()
+                .expect("delta after text"),
+        );
 
         let rev_after_text = mirror.revision;
         assert!(session.submit(rev_after_text, field, fgen, 5));
-        mirror.apply(session.take_delta().expect("delta after submit"));
+        mirror.apply(
+            &session
+                .take_and_acknowledge_delta()
+                .expect("delta after submit"),
+        );
         let saved = mirror.by_test_id("saved").expect("saved label");
         assert_eq!(mirror.nodes[&saved].text, "Saved:jacket");
 
@@ -363,14 +383,22 @@ component App
             ),
             "gesture native_event must coexist with captured submit"
         );
-        mirror.apply(session.take_delta().expect("delta after swipe"));
+        mirror.apply(
+            &session
+                .take_and_acknowledge_delta()
+                .expect("delta after swipe"),
+        );
         let swiped = mirror.by_test_id("swiped-count").expect("swiped count");
         assert_eq!(mirror.nodes[&swiped].text, "Swiped 1");
 
         // 4. Disabling the field causes submit to be refused without running `save`.
         let lgen = mirror.nodes[&lock_btn].generation;
         assert!(session.press(mirror.revision, lock_btn, lgen, 7));
-        mirror.apply(session.take_delta().expect("delta after lock"));
+        mirror.apply(
+            &session
+                .take_and_acknowledge_delta()
+                .expect("delta after lock"),
+        );
         assert!(!session.submit(mirror.revision, field, fgen, 8));
     };
 
@@ -417,7 +445,11 @@ fn shop_search_input_projects_exact_field_hints_over_android_wire() {
     )
     .unwrap();
     let mut mirror = Mirror::default();
-    mirror.apply(session.take_delta().expect("shop boot delta"));
+    mirror.apply(
+        &session
+            .take_and_acknowledge_delta()
+            .expect("shop boot delta"),
+    );
 
     // Navigate to Search tab via the search tab control if search-input is not on Home.
     if mirror.by_test_id("search-input").is_none() {
@@ -426,8 +458,8 @@ fn shop_search_input_projects_exact_field_hints_over_android_wire() {
             .expect("shop search tab control");
         let tab_gen = mirror.nodes[&search_tab].generation;
         assert!(session.press(mirror.revision, search_tab, tab_gen, 10));
-        if let Some(d) = session.take_delta() {
-            mirror.apply(d);
+        if let Some(d) = session.take_and_acknowledge_delta() {
+            mirror.apply(&d);
         }
     }
     let search_id = mirror
