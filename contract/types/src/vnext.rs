@@ -131,8 +131,9 @@ pub(crate) fn check_root(
         uses::check_uses(&c.view, &types.component_scope(c, ct), types, file, sink);
     }
     let independent = sink.errors.len();
+    let expansion = component::Expansion::checked(expanded, file, types);
     types.components[0] =
-        component::check_component(&expanded.root, types, Some(&expanded.owners), sink);
+        component::check_component_expanded(&expanded.root, types, &expansion, &[], sink);
     let scope = types.component_scope(&expanded.root, &types.components[0]);
     // @ref LLP 1048.000 D2, LLP 1235 D1 — each route's `pages=` (pure expression or external source).
     for row in file.routes.iter().flat_map(|r| &r.rows) {

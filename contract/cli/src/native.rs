@@ -386,9 +386,9 @@ pub fn android_write_permissions(
     out
 }
 
-/// The app's source that can call a module name: its `.contract` and
-/// TypeScript files, and its data crate's Rust, where the generated binding
-/// names it in snake case.
+/// The app's source that can call a module name: its `.contract`,
+/// TypeScript/JavaScript files, and its data crate's Rust, where the generated
+/// binding names it in snake case.
 pub fn app_text(app_root: &Path) -> String {
     fn walk(dir: &Path, out: &mut String) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -396,10 +396,14 @@ pub fn app_text(app_root: &Path) -> String {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if path.is_dir() {
-                if !(name.starts_with('.') || name == "node_modules" || name == "target") {
+                if !(name.starts_with('.')
+                    || name == "node_modules"
+                    || name == "target"
+                    || name == "dist")
+                {
                     walk(&path, out);
                 }
-            } else if [".contract", ".ts", ".rs"]
+            } else if [".contract", ".ts", ".mjs", ".js", ".rs"]
                 .iter()
                 .any(|e| name.ends_with(e))
             {

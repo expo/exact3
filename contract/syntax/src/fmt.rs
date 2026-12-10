@@ -529,6 +529,15 @@ impl<'a> Layout<'a> {
             let Some(start) = self.position(step.span()) else {
                 continue;
             };
+            if matches!(step, crate::Step::Clock { .. }) {
+                if let Some(sign) = self
+                    .tokens
+                    .get(start + 1)
+                    .filter(|t| t.kind == TokenKind::Punct("+"))
+                {
+                    self.prefixes.insert(sign.span);
+                }
+            }
             let line = self.tokens[start..]
                 .iter()
                 .take_while(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof));
@@ -1016,6 +1025,14 @@ impl<'a> Layout<'a> {
                     .position(previous.span)
                     .and_then(|i| i.checked_sub(1))
                     .is_some_and(|i| self.tokens[i].kind == TokenKind::Punct("@"));
+            // Keep `.` tight after a numeric path index (`tabs.0.stack`, `rows.1.0`): a number
+            // after `.` is digits only (`lex_raw.rs`), so the next index stays its own.
+            let indexed_dot = b == "."
+                && matches!(previous.kind, TokenKind::Number(_))
+                && self
+                    .position(previous.span)
+                    .and_then(|i| self.tokens[..i].iter().rfind(|t| ordinary(t)))
+                    .is_some_and(|t| t.kind == TokenKind::Punct("."));
             let tight = attr_equals
                 || after_attr_equals
                 || self.type_angles.contains(&token.span)
@@ -1028,6 +1045,7 @@ impl<'a> Layout<'a> {
                 || (self.prefixes.contains(&previous.span) && !(a == "-" && b == "-"))
                 || a == "."
                 || (b == "." && !matches!(previous.kind, TokenKind::Number(_)))
+                || indexed_dot
                 || (b == "("
                     && !after_at_media
                     && (self.paren_args_opens.contains(&token.span)

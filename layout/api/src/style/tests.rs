@@ -206,6 +206,112 @@ fn authored_lengths_resolve_with_one_rounding_rule() {
 }
 
 #[test]
+fn calculated_edges_without_basis_keep_fixed_lengths_at_zero_basis() {
+    let mut calc = CalcTable::default();
+    let plus = LengthValue::Calc(calc.insert(CalcExpression {
+        px: 8.,
+        percent: "10".parse().unwrap(),
+        ..Default::default()
+    }));
+    let minus = LengthValue::Calc(calc.insert(CalcExpression {
+        px: -8.,
+        percent: "10".parse().unwrap(),
+        ..Default::default()
+    }));
+    let max_cmp = LengthValue::Calc(
+        calc.insert_value(
+            crate::CalcValue::compare(
+                crate::CalcFunction::Max,
+                vec![
+                    CalcExpression {
+                        percent: "10".parse().unwrap(),
+                        ..Default::default()
+                    }
+                    .into(),
+                    CalcExpression {
+                        px: 8.,
+                        ..Default::default()
+                    }
+                    .into(),
+                ],
+            )
+            .unwrap(),
+        ),
+    );
+    let min_cmp = LengthValue::Calc(
+        calc.insert_value(
+            crate::CalcValue::compare(
+                crate::CalcFunction::Min,
+                vec![
+                    CalcExpression {
+                        percent: "10".parse().unwrap(),
+                        ..Default::default()
+                    }
+                    .into(),
+                    CalcExpression {
+                        px: 8.,
+                        ..Default::default()
+                    }
+                    .into(),
+                ],
+            )
+            .unwrap(),
+        ),
+    );
+    let nan_calc = LengthValue::Calc(calc.insert(CalcExpression {
+        fraction: f64::NAN,
+        ..Default::default()
+    }));
+    let eight = LayoutUnit::from_raw(8 * 64);
+    let neg_eight = LayoutUnit::from_raw(-8 * 64);
+    let zero = LayoutUnit::ZERO;
+
+    // `resolve_length` still reports indefinite (`None`) for sizes and insets with no basis.
+    assert_eq!(resolve_length(plus, None, &calc), Ok(None));
+    assert_eq!(resolve_length(max_cmp, None, &calc), Ok(None));
+
+    // Edge resolvers (`resolve_nonneg_edges` for padding, `resolve_signed_edges` for margin)
+    // evaluate cyclic percentages against 0 during intrinsic sizing (CSS Box Sizing 3 §5.2.1).
+    let edges = [plus, minus, max_cmp, min_cmp];
+    assert_eq!(
+        resolve_nonneg_edges(&edges, None, &calc),
+        Ok([eight, zero, eight, zero])
+    );
+    assert_eq!(
+        resolve_signed_edges(&edges, None, &calc),
+        Ok([eight, neg_eight, eight, zero])
+    );
+
+    // Non-finite calculations still fail closed.
+    assert_eq!(
+        resolve_nonneg_edges(
+            &[
+                nan_calc,
+                LengthValue::Px(0.),
+                LengthValue::Px(0.),
+                LengthValue::Px(0.)
+            ],
+            None,
+            &calc
+        ),
+        Err(UnitDiagnostic::NanInput)
+    );
+    assert_eq!(
+        resolve_signed_edges(
+            &[
+                nan_calc,
+                LengthValue::Px(0.),
+                LengthValue::Px(0.),
+                LengthValue::Px(0.)
+            ],
+            None,
+            &calc
+        ),
+        Err(UnitDiagnostic::NanInput)
+    );
+}
+
+#[test]
 fn whole_tree_state_detects_a_missing_refusing_child_bit_and_local_refusal() {
     let mut tree = SimpleTree::default();
     let parent = tree.insert(None, BoxStyle::default());

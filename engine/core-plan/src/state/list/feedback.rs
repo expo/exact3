@@ -71,11 +71,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Seek a virtualized list window named by `id="list_id"` to the logical row matching `key`.
+    /// When multiple sibling or nested windows share `list_id`, resolves `(list_id, key)` together
+    /// before moving any window so an unrelated sibling is never scrolled or misrouted.
     pub fn seek_window_by_id(&mut self, list_id: &str, key: &Value) -> Result<bool, ActionError> {
         if const { SELECT & crate::WINDOWS == 0 } {
             return Ok(false);
         }
-        let target_slot = {
+        let ident = match key {
+            Value::Number(n) if n.is_finite() => {
+                let n = if *n == 0. { 0. } else { *n };
+                format!("n:{}", exact_num::Shortest(n))
+            }
+            Value::Bool(b) => format!("b:{b}"),
+            v if v.is_str() => format!("s:{}", v.text()),
+            _ => return Ok(false),
+        };
+        let resolved = {
             let Some(region) = self.state.as_ref().and_then(|s| s.region.as_ref()) else {
                 return Ok(false);
             };
@@ -90,42 +101,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         == Some(list_id)
                 })
             };
+            let resolve_slot = |slot: SlotId| -> Option<(SlotId, f64)> {
+                if !matches_id(slot) {
+                    return None;
+                }
+                let (list, _) = window(self.state.as_ref(), slot)?;
+                let index = list.index.borrow();
+                let pos = index.position(&ident)?;
+                let top = index.prefix(pos)?;
+                let height = self
+                    .core
+                    .scroll_port(slot)
+                    .map_or(0.0, |p| f64::from(p.height));
+                let max_offset = (index.total_height() - height).max(0.0);
+                if !top.is_finite() || !max_offset.is_finite() {
+                    return None;
+                }
+                Some((slot, top.clamp(0.0, max_offset)))
+            };
             if let Some(windows) = region.windows() {
-                windows.slots().find(|&slot| matches_id(slot))
+                windows.slots().find_map(resolve_slot)
             } else {
-                let slot = region.position.parent;
-                matches_id(slot).then_some(slot)
+                resolve_slot(region.position.parent)
             }
         };
-        let Some(slot) = target_slot else {
+        let Some((slot, target_offset)) = resolved else {
             return Ok(false);
-        };
-        let ident = match key {
-            Value::Number(n) if n.is_finite() => {
-                let n = if *n == 0. { 0. } else { *n };
-                format!("n:{}", exact_num::Shortest(n))
-            }
-            Value::Bool(b) => format!("b:{b}"),
-            v if v.is_str() => format!("s:{}", v.text()),
-            _ => return Ok(false),
-        };
-        let target_offset = {
-            let Some((list, _)) = window(self.state.as_ref(), slot) else {
-                return Ok(false);
-            };
-            let index = list.index.borrow();
-            let Some(pos) = index.position(&ident) else {
-                return Ok(false);
-            };
-            let Some(top) = index.prefix(pos) else {
-                return Ok(false);
-            };
-            let height = self
-                .core
-                .scroll_port(slot)
-                .map_or(0.0, |p| f64::from(p.height));
-            let max_offset = (index.total_height() - height).max(0.0);
-            top.clamp(0.0, max_offset)
         };
         let _ = self.report_window(slot, target_offset)?;
         Ok(true)

@@ -2,6 +2,7 @@ package exact.android
 
 import android.app.Activity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.widget.FrameLayout
 
 /**
@@ -33,4 +34,5 @@ internal class ExactWorldHost {
     fun onWindowFocusChanged(hasFocus: Boolean) {}
     fun onTrimMemory(level: Int) {}
     fun dispatchKeyEvent(event: KeyEvent): Boolean = false
+    fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = false
 }

@@ -6,6 +6,7 @@ import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.os.Build
+import android.os.SystemClock
 import android.util.LruCache
 import exact.android.FIT_NONE
 import exact.android.HTTP_PRIORITY_HIGH
@@ -60,6 +61,7 @@ class ImageStore(
     private val diskCache = ImageDiskCache(context.cacheDir)
     private val deliveredInSession = ConcurrentHashMap.newKeySet<String>()
     private val failedAssets = ConcurrentHashMap.newKeySet<String>()
+    private val failedHttp = ConcurrentHashMap<String, HttpFailureBackoff>()
     private val pendingUrls = ConcurrentLinkedQueue<String>()
     private val notifyScheduled = AtomicBoolean(false)
     private val seqGen = AtomicLong(0L)
@@ -165,6 +167,10 @@ class ImageStore(
         val key = cacheKey(url, reqWidthPx, reqHeightPx, fit)
         if (cache.get(key) != null) return
         if (assetPath != null && failedAssets.contains(url)) return
+        if (assetPath == null) {
+            val backoff = failedHttp[url]
+            if (backoff != null && isHttpRetrySuppressed(backoff, SystemClock.uptimeMillis())) return
+        }
 
         val existing = flights[url]
         if (existing != null && !existing.cancelled) {
@@ -272,6 +278,7 @@ class ImageStore(
             }
             val bytes = reply.body
             if (!reply.ok || bytes == null || bytes.isEmpty() || reply.status !in 200..299) {
+                recordHttpFailure(flight.url, reply.status, SystemClock.uptimeMillis())
                 flights.remove(flight.url, flight)
                 return@execute
             }
@@ -336,6 +343,7 @@ class ImageStore(
             }
         }
         if (anyDecoded) {
+            failedHttp.remove(flight.url)
             if (deliveredInSession.size < 1024) {
                 deliveredInSession.add(flight.url)
             }
@@ -348,6 +356,8 @@ class ImageStore(
             }
         } else if (assetPath != null && failedAssets.size < 1024) {
             failedAssets.add(flight.url)
+        } else if (assetPath == null) {
+            recordHttpFailure(flight.url, 422, SystemClock.uptimeMillis())
         }
     }
 
@@ -415,6 +425,11 @@ class ImageStore(
         return "app_assets/$stripped"
     }
 
+    private fun recordHttpFailure(url: String, status: Int, nowMs: Long) {
+        if (failedHttp.size >= 1024 && !failedHttp.containsKey(url)) return
+        failedHttp.compute(url) { _, prev -> nextHttpFailureBackoff(prev, status, nowMs) }
+    }
+
     fun shutdown() {
         for (f in flights.values) {
             f.cancelled = true
@@ -426,6 +441,36 @@ class ImageStore(
         diskCache.shutdown()
         cache.evictAll()
         failedAssets.clear()
+        failedHttp.clear()
         deliveredInSession.clear()
+    }
+
+    internal data class HttpFailureBackoff(
+        val attempts: Int,
+        val retryAfterMs: Long,
+        val permanent: Boolean,
+    )
+
+    internal companion object {
+        const val HTTP_RETRY_BASE_MS = 5_000L
+        const val HTTP_RETRY_MAX_MS = 60_000L
+
+        /** Permanent 4xx client errors (excluding 408/429) stop retrying for the session; transient/5xx back off exponentially. */
+        fun nextHttpFailureBackoff(
+            prev: HttpFailureBackoff?,
+            status: Int,
+            nowMs: Long,
+        ): HttpFailureBackoff {
+            val permanent = status in 400..499 && status != 408 && status != 429
+            val attempts = ((prev?.attempts ?: 0) + 1).coerceAtMost(8)
+            if (permanent) {
+                return HttpFailureBackoff(attempts = attempts, retryAfterMs = Long.MAX_VALUE, permanent = true)
+            }
+            val delay = (HTTP_RETRY_BASE_MS shl (attempts - 1).coerceAtMost(4)).coerceAtMost(HTTP_RETRY_MAX_MS)
+            return HttpFailureBackoff(attempts = attempts, retryAfterMs = nowMs + delay, permanent = false)
+        }
+
+        fun isHttpRetrySuppressed(backoff: HttpFailureBackoff, nowMs: Long): Boolean =
+            backoff.permanent || nowMs < backoff.retryAfterMs
     }
 }

@@ -3,6 +3,7 @@ package exact.android
 import android.app.Activity
 import android.util.Log
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.widget.FrameLayout
 import dev.exact.shell.ExactWorldSurface
 
@@ -99,5 +100,9 @@ internal class ExactWorldHost {
 
     fun dispatchKeyEvent(event: KeyEvent): Boolean {
         return surface?.dispatchKeyEvent(event) ?: false
+    }
+
+    fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        return surface?.dispatchGenericMotionEvent(event) ?: false
     }
 }

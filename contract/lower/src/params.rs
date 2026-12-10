@@ -628,23 +628,21 @@ pub fn written_ranges(
             probe.params[*index].whens.clear();
         }
         // Each dial read once beside them, so a probe that clears the `when` lines reading
-        // one doesn't leave it moving no token (`forma-dial-inert` failed the batch, and each
-        // value folded alone again).
-        if at.len() > 1 {
-            for (k, d) in design.dials.iter().enumerate() {
-                let at = |value: String| exact_forma::At {
-                    value,
-                    line: u32::MAX - k as u32,
-                    col: 1,
-                };
-                probe.tokens.push(exact_forma::Token {
-                    name: at(format!("{stem}.dial{k}")),
-                    kind: None,
-                    value: at(d.name.value.clone()),
-                    whens: Vec::new(),
-                    meta: Vec::new(),
-                });
-            }
+        // one doesn't leave it moving no token (`forma-dial-inert` would fail the probe and
+        // drop range diagnostics even on single-entry probes).
+        for (k, d) in design.dials.iter().enumerate() {
+            let at = |value: String| exact_forma::At {
+                value,
+                line: u32::MAX - k as u32,
+                col: 1,
+            };
+            probe.tokens.push(exact_forma::Token {
+                name: at(format!("{stem}.dial{k}")),
+                kind: None,
+                value: at(d.name.value.clone()),
+                whens: Vec::new(),
+                meta: Vec::new(),
+            });
         }
         probe = exact_forma::params::laid(&probe, &folds);
         crate::theme::stand_in_profiles(&mut probe);

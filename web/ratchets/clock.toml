@@ -26,7 +26,8 @@
 raw = 29686
 # The routed deadline fixture releases failed traversal requests and consumes superseded receipts.
 # A guarded corrective receipt carries pending arrival work through one shared entry. +46 Brotli bytes.
-brotli = 9093
+# Caret-preserving controlled <input> writer (writeTextarea) adds 209 Brotli bytes (LLP 1245 Wave 2).
+brotli = 9302
 helper_lines = 4
 helper_raw = 595
 helper_brotli = 352

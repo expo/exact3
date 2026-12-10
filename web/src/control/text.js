@@ -1,6 +1,6 @@
 function controlRead(n){return {value:n.value}}
 function controlRepair(n){
-  if(/*control.replay*//*control.guard*/!n.composing/*control.hold*/&&n.value!==n.model){n._heard=undefined;/*control.repaint*/n.value=n.model;}
+  if(/*control.replay*//*control.guard*/!n.composing/*control.hold*/&&n.value!==n.model){n._heard=undefined;/*control.repaint*//*control.write*/}
 }
 function controlPublish(n,value){/*control.work*/n.model=value;controlRepair(n);}
 function controlRun(n,e,run,p){

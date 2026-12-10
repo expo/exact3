@@ -29,13 +29,15 @@ func cssCanTraverse(_ view: UIView) -> Bool {
     return view.isUserInteractionEnabled && view.alpha > 0.01
   }
   if view.isUserInteractionEnabled { return true }
+  guard let node = s.node(id) else { return false }
   let effect: ExactSceneEffect? = s.row(id, .effect)
-  return effect?.interactive == 0 && !s.inert(id) && s.node(id)!.flags & SceneFlag.disabled == 0
+  return effect?.interactive == 0 && !s.inert(id) && node.flags & SceneFlag.disabled == 0
 }
 func cssCanReceive(_ view: UIView) -> Bool {
   guard let (host, id) = cssPolicy(view), let s = host.snapshot else { return true }
+  guard let node = s.node(id) else { return false }
   let effect: ExactSceneEffect? = s.row(id, .effect)
-  return effect?.interactive != 0 && !s.inert(id) && s.node(id)!.flags & SceneFlag.disabled == 0
+  return effect?.interactive != 0 && !s.inert(id) && node.flags & SceneFlag.disabled == 0
 }
 extension SessionView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {

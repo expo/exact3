@@ -364,6 +364,19 @@ fn owner_scopes(
     (scopes, complete)
 }
 
+/// The scopes of the arms owning lifted bindings that evaluate inside regions.
+pub(super) fn owned_scopes(
+    c: &Component,
+    ct: &ComponentTypes,
+    types: &Types,
+    owners: &[Owner],
+) -> BTreeMap<(u32, u8), Scope> {
+    if !owners.iter().any(|o| matches!(o, Owner::Arm { .. })) {
+        return BTreeMap::new();
+    }
+    owner_scopes(c, ct, types).0
+}
+
 /// Infer each lifted child state's initializer where its instance is
 /// created: in its use site's scope, after derives and resources have
 /// types, so it may read them, a row's item, a `match` binding, and every
@@ -1363,12 +1376,13 @@ fn handler_action(
         _ => return None,
     };
     match scope.lookup(name) {
-        Some((Ref::Action(_) | Ref::Prop(_), Ty::Action(params))) => {
+        Some((target @ (Ref::Action(_) | Ref::Prop(_)), Ty::Action(params))) => {
             // A call with any count of arguments, `pick()` too: `infer`
             // would type it as the fn.
             if matches!(value, Expr::Call(..)) && shapes.fns.contains_key(name) {
                 let checked = super::component::action_call(
                     name,
+                    target,
                     params.as_deref(),
                     args,
                     span,

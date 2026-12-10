@@ -1,5 +1,6 @@
 # Slices 5-6 (LLP 1172.011.000 D1/D4/D8/D11/D12/C9): read-first activation hold/delivery,
 # unfocused lone-input delivery, retired-node guards, and retirement door on the mixed-controls fixture.
+# Caret-preserving controlled <input> writer (writeTextarea with selectable-type guard) adds 199 raw / 157 Brotli bytes (LLP 1245 Wave 2).
 [control_mixed]
-raw = 10542
-brotli = 3194
+raw = 10741
+brotli = 3351

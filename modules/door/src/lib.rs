@@ -50,8 +50,18 @@ pub enum Binding {
 pub enum CallOrigin {
     App,
     UserGesture,
+    Tool,
     SystemWake,
     Internal,
+}
+
+impl CallOrigin {
+    /// Whether this origin may carry genuine user activation for interactive prompts/auth UI.
+    /// Non-interactive origins (`Tool`, `SystemWake`, `Internal`) are never permitted to open
+    /// interactive sessions even if a caller passes `user_activation = true`.
+    pub const fn allows_interactive_auth(self) -> bool {
+        matches!(self, Self::App | Self::UserGesture)
+    }
 }
 
 /// Complete OS permission state machine checked by the door (LLP 1172.008 E7, E12).
@@ -786,8 +796,8 @@ impl ModuleDoor {
             self.grants.check_spec(g, args)?;
         }
 
-        // 3. User activation and foreground gating (E12).
-        if op.requires_user_activation && !user_activation {
+        // 3. User activation, interactive origin, and foreground gating (E12).
+        if op.requires_user_activation && (!user_activation || !origin.allows_interactive_auth()) {
             return Err(DoorError::UserActivationRequired {
                 operation: operation_name.into(),
             });

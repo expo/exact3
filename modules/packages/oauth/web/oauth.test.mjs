@@ -657,3 +657,233 @@ describe("@exact/oauth sign-in lifecycle", () => {
     s.destroy();
   });
 });
+
+describe("@exact/oauth signOut({ endSession: true }) RP-initiated logout", () => {
+  test("revokes tokens first then launches end_session_endpoint with id_token_hint, client_id, post_logout_redirect_uri, and state", async () => {
+    const events = [];
+    const b = fakeBrowser();
+    const fetchWithIdToken = (url, init) => {
+      events.push(`fetch:${url}`);
+      b.calls.push({ url: String(url), init });
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            access_token: "acc-1",
+            refresh_token: "rt-1",
+            id_token: "hdr.eyJzdWIiOiJhbGljZSJ9.sig",
+            expires_in: 60,
+          };
+        },
+      });
+    };
+    const win = {
+      ...b.win,
+      open(url) {
+        events.push(`open:${url}`);
+        b.opened.push(url);
+        const popup = { closed: false, close() { this.closed = true; } };
+        b.popups.push(popup);
+        const parsed = new URL(url);
+        const state = parsed.searchParams.get("state");
+        if (parsed.pathname === "/authorize") {
+          queueMicrotask(() => b.win.deliver(`https://app.test/cb?code=c-1&state=${state}`));
+        } else if (parsed.pathname === "/logout") {
+          queueMicrotask(() => b.win.deliver(`https://app.test/cb?state=${state}`));
+        }
+        return popup;
+      },
+    };
+    const s = createOAuthSession({
+      window: win,
+      fetch: fetchWithIdToken,
+      BroadcastChannel: null,
+      grants: GRANTED,
+      config: {
+        clientId: "client-123",
+        redirectUri: "https://app.test/cb",
+        authorizationEndpoint: "https://idp.test/authorize",
+        tokenEndpoint: "https://idp.test/token",
+        revocationEndpoint: "https://idp.test/revoke",
+        endSessionEndpoint: "https://idp.test/logout",
+      },
+    });
+    await s.signIn({ issuer: "https://idp.test" });
+    events.length = 0;
+
+    const result = await s.signOut({ endSession: true });
+    expect(result?.endSession).toBe(true);
+    expect(events.length).toBe(2);
+    expect(events[0]).toBe("fetch:https://idp.test/revoke");
+    expect(events[1].startsWith("open:https://idp.test/logout")).toBe(true);
+    const logoutUrl = new URL(b.opened.at(-1));
+    expect(logoutUrl.searchParams.get("id_token_hint")).toBe("hdr.eyJzdWIiOiJhbGljZSJ9.sig");
+    expect(logoutUrl.searchParams.get("client_id")).toBe("client-123");
+    expect(logoutUrl.searchParams.get("post_logout_redirect_uri")).toBe("https://app.test/cb");
+    expect(logoutUrl.searchParams.get("state")?.length).toBe(43);
+    s.destroy();
+  });
+
+  test("seeded: untrusted cross-origin endSessionEndpoint is refused fail-closed without opening popup", async () => {
+    const b = fakeBrowser();
+    const s = defaultSession(b, { endSessionEndpoint: "https://evil.test/logout" });
+    await s.signIn({ issuer: "https://idp.test" });
+    const openedBefore = b.opened.length;
+    await expect(s.signOut({ endSession: true })).rejects.toMatchObject({
+      code: "UngrantedOrigin",
+    });
+    expect(b.opened.length).toBe(openedBefore);
+    s.destroy();
+  });
+
+  test("seeded: blocked logout popup still leaves local session signed out and reports code end_session", async () => {
+    const b = fakeBrowser();
+    const win = {
+      ...b.win,
+      open(url) {
+        if (new URL(url).pathname === "/logout") return null;
+        return b.win.open(url);
+      },
+    };
+    const s = createOAuthSession({
+      window: win,
+      fetch: b.fetch,
+      BroadcastChannel: null,
+      grants: GRANTED,
+      config: {
+        clientId: "client",
+        redirectUri: "https://app.test/cb",
+        authorizationEndpoint: "https://idp.test/authorize",
+        tokenEndpoint: "https://idp.test/token",
+        revocationEndpoint: "https://idp.test/revoke",
+        endSessionEndpoint: "https://idp.test/logout",
+      },
+    });
+    await s.signIn({ issuer: "https://idp.test" });
+    const res = await s.signOut({ endSession: true });
+    expect(res).toEqual({ ok: true, endSession: false, code: "end_session" });
+    await expect(s.refresh()).rejects.toMatchObject({ code: "NoRefreshToken" });
+    s.destroy();
+  });
+});
+
+describe("@exact/oauth account-switch 401 retry isolation", () => {
+  test("seeded: in-flight 401 from Account A after Account B signs in rejects with session_changed and never sends Account B's bearer", async () => {
+    let signInCount = 0;
+    const sentAuthHeaders = [];
+    let resolveAliceFirst = null;
+    const apiFetch = (url, init = {}) => {
+      const auth = init.headers?.Authorization ?? init.headers?.authorization ?? "";
+      sentAuthHeaders.push({ url: String(url), auth });
+      if (sentAuthHeaders.length === 1) {
+        return new Promise((r) => {
+          resolveAliceFirst = r;
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200 });
+    };
+    const s = createOAuthSession({
+      fetch: apiFetch,
+      grants: "net.fetch https://api.test",
+      transport: {
+        async signIn({ state }) {
+          signInCount += 1;
+          const who = signInCount === 1 ? "alice" : "bob";
+          return {
+            accessToken: `tok-${who}`,
+            refreshToken: `rt-${who}`,
+            expiresAtSecs: 1_900_000_000,
+            returnedState: state,
+          };
+        },
+        async refresh({ refreshToken }) {
+          return {
+            accessToken: `refreshed-${refreshToken}`,
+            refreshToken: `${refreshToken}-2`,
+            expiresAtSecs: 1_900_000_000,
+          };
+        },
+        async revoke() {},
+      },
+    });
+
+    await s.signIn({ issuer: "https://idp.test" });
+    const inFlight = s.authorizedFetch("https://api.test/delete-account", {
+      method: "POST",
+      body: "{}",
+    });
+    while (!resolveAliceFirst) await tick();
+    expect(sentAuthHeaders).toEqual([
+      { url: "https://api.test/delete-account", auth: "Bearer tok-alice" },
+    ]);
+
+    // Account A signs out and Account B signs in before Account A's 401 arrives.
+    await s.signOut();
+    await s.signIn({ issuer: "https://idp.test" });
+
+    // Now Account A's request returns 401: MUST reject with session_changed and NEVER retry as Bob.
+    resolveAliceFirst({ ok: false, status: 401 });
+    await expect(inFlight).rejects.toMatchObject({ code: "session_changed" });
+    expect(sentAuthHeaders).toEqual([
+      { url: "https://api.test/delete-account", auth: "Bearer tok-alice" },
+    ]);
+    expect(sentAuthHeaders.some((r) => r.auth.includes("tok-bob"))).toBe(false);
+    s.destroy();
+  });
+
+  test("in-flight 401 within the same login refreshes and retries once, while signOut alone rejects with signed_out", async () => {
+    let calls = 0;
+    const sentAuthHeaders = [];
+    let resolveSignedOutReq = null;
+    const apiFetch = (url, init = {}) => {
+      calls += 1;
+      const auth = init.headers?.Authorization ?? "";
+      sentAuthHeaders.push({ url: String(url), auth });
+      if (calls === 1) {
+        return Promise.resolve({ ok: false, status: 401 });
+      }
+      if (calls === 2) {
+        return Promise.resolve({ ok: true, status: 200 });
+      }
+      return new Promise((r) => {
+        resolveSignedOutReq = r;
+      });
+    };
+    const s = createOAuthSession({
+      fetch: apiFetch,
+      grants: "net.fetch https://api.test",
+      transport: {
+        async signIn({ state }) {
+          return {
+            accessToken: "tok-a1",
+            refreshToken: "rt-a1",
+            expiresAtSecs: 1_900_000_000,
+            returnedState: state,
+          };
+        },
+        async refresh() {
+          return {
+            accessToken: "tok-a2",
+            refreshToken: "rt-a2",
+            expiresAtSecs: 1_900_000_000,
+          };
+        },
+        async revoke() {},
+      },
+    });
+    await s.signIn({ issuer: "https://idp.test" });
+    const okResp = await s.authorizedFetch("https://api.test/me");
+    expect(okResp.status).toBe(200);
+    expect(sentAuthHeaders.map((r) => r.auth)).toEqual(["Bearer tok-a1", "Bearer tok-a2"]);
+
+    // In-flight request getting 401 after signOut (with nobody signed in) rejects with signed_out.
+    const held = s.authorizedFetch("https://api.test/me");
+    while (!resolveSignedOutReq) await tick();
+    await s.signOut();
+    resolveSignedOutReq({ ok: false, status: 401 });
+    await expect(held).rejects.toMatchObject({ code: "signed_out" });
+    expect(sentAuthHeaders.length).toBe(3);
+    s.destroy();
+  });
+});

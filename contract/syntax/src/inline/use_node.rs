@@ -400,13 +400,22 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 ("?".into(), Vec::new())
             }
         };
-        let binding = args
-            .iter()
-            .find(|a| a.name == prop.name)
-            .map_or(value.span(), |a| a.span);
+        let binding = args.iter().find(|a| a.name == prop.name);
+        let written = match binding.map(|a| &a.value) {
+            Some(Expr::Call(_, args, _)) => args.as_slice(),
+            _ => &[],
+        };
+        // Substitution prepends the arguments the action prop's value carries.
+        // Record only arguments written at this use whose span survived substitution.
+        let inherited = curried.len().saturating_sub(written.len());
         let mut held = Vec::new();
         for (j, arg) in curried.into_iter().enumerate() {
             let hidden = format!("@capture:{n}:a{pi}:{j}");
+            let written = j.checked_sub(inherited).and_then(|i| written.get(i));
+            if written.is_some_and(|e| e.span() == arg.span()) {
+                ctx.curried_args
+                    .insert(hidden.clone(), (arg.clone(), owner));
+            }
             held.push(Expr::Ident(hidden.clone(), prop.span));
             captures.push((
                 Param {
@@ -418,7 +427,10 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 String::new(),
             ));
         }
-        called.insert(prop.name.clone(), (target, held, binding));
+        called.insert(
+            prop.name.clone(),
+            (target, held, binding.map_or(value.span(), |a| a.span)),
+        );
     }
     for action in &c.actions {
         child_subst.insert(

@@ -1118,3 +1118,44 @@ fn seeded_a_request_its_engine_superseded_waits_on_a_refresh() {
     let steps = host.door.take_refresh().len();
     assert!(left_to_the_engine(verdict, steps).is_err());
 }
+
+#[test]
+fn seeded_in_flight_401_after_account_switch_never_retries_with_new_accounts_bearer() {
+    let world = World::new();
+    let (mut host, alice_work, alice_401) = refused_once(&world);
+    let alice_sent_count = host.sent.len();
+    assert_eq!(alice_sent_count, 1);
+
+    // Account A (Alice) signs out and Account B (Bob) signs in while Alice's 401 is in flight.
+    host.hold = false;
+    host.press("sign-out");
+    assert_eq!(host.account().0, "signed-out");
+    host.pick("bob");
+    host.press("sign-in");
+    assert_eq!(host.account().1, "bob");
+    assert_eq!(profiles(&mut host, 1), ["bob"]);
+    let sent_before_stale_401 = host.sent.len();
+    let refreshes_before = provider(&world).refreshes();
+
+    // Deliver Alice's stale 401 after Bob is signed in: MUST be refused with StaleGeneration,
+    // trigger zero refreshes, and NEVER retry Alice's request with Bob's bearer token.
+    let verdict = host
+        .door
+        .deliver(alice_work.capability(), alice_401.clone());
+    assert_eq!(verdict, Verdict::StaleGeneration);
+    host.settle();
+    assert_eq!(provider(&world).refreshes(), refreshes_before);
+    assert_eq!(
+        host.sent.len(),
+        sent_before_stale_401,
+        "Alice's 401 after switching to Bob must not resend any request"
+    );
+    assert_eq!(profiles(&mut host, 1), ["bob"]);
+
+    // W1 negative control (seed): delivering Alice's 401 before switching accounts WOULD park
+    // and trigger a refresh + retry.
+    let world_same = World::new();
+    let (mut host_same, same_work, same_401) = refused_once(&world_same);
+    let verdict_same = host_same.door.deliver(same_work.capability(), same_401);
+    assert_eq!(verdict_same, Verdict::Queued);
+}

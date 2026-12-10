@@ -107,6 +107,10 @@ pub struct Expanded {
     pub state_instances: Vec<u32>,
     /// For each of `root.actions`, the same.
     pub action_instances: Vec<u32>,
+    /// Each curried argument a body call reads that is still, as substituted,
+    /// at the span its calling use wrote (`Leaf(go=run("hello"))`), by the
+    /// hidden capture parameter carrying it, with that use's owner.
+    pub curried_args: BTreeMap<String, (Expr, Owner)>,
     /// Each region tag's declaring instance, for compile-time cost reports.
     pub region_instances: BTreeMap<u32, u32>,
     /// Each component-owned resource lifted into `root.resources` (LLP
@@ -189,6 +193,17 @@ pub struct Instance {
     pub parent: Option<u32>,
     /// The call in the parent's view, when caller locations are requested.
     pub span: Option<crate::Span>,
+}
+
+impl Expanded {
+    /// Each expanded action name and the instance that declared it, including the root.
+    pub fn component_actions(&self) -> impl Iterator<Item = (&Instance, &str)> {
+        self.root
+            .actions
+            .iter()
+            .zip(&self.action_instances)
+            .map(|(action, &instance)| (&self.instances[instance as usize], action.name.as_str()))
+    }
 }
 
 /// Expand the file's root: inline every use and lift every child's own
@@ -496,6 +511,7 @@ fn expand_prepared(
         thunks: Vec::new(),
         extra_states: Vec::new(),
         extra_actions: Vec::new(),
+        curried_args: BTreeMap::new(),
         extra_resources: Vec::new(),
         extra_mutations: Vec::new(),
         owned: Vec::new(),
@@ -555,7 +571,13 @@ fn expand_prepared(
     }
     root.resources.extend(ctx.extra_resources);
     root.mutations.extend(ctx.extra_mutations);
-    calls::resolve(&mut root.actions, &records, file, &mut ctx.errors);
+    calls::resolve(
+        &mut root.actions,
+        &records,
+        file,
+        &mut ctx.curried_args,
+        &mut ctx.errors,
+    );
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
@@ -566,6 +588,7 @@ fn expand_prepared(
         region_instances: ctx.region_instances,
         state_instances,
         action_instances,
+        curried_args: ctx.curried_args,
         owned: ctx.owned,
         requests: ctx.requests,
         early,
@@ -619,6 +642,7 @@ struct Ctx<'a> {
     thunks: Vec<Thunk>,
     /// The children's `action`s lifted into the root, with their instance.
     extra_actions: Vec<(Action, u32)>,
+    curried_args: BTreeMap<String, (Expr, Owner)>,
     /// Visit-keyed route-component `resource`s, and the component-owned
     /// ones (`owned`), lifted into the root.
     extra_resources: Vec<ResourceDecl>,

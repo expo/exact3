@@ -202,27 +202,40 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent(
     width: *mut f32,
     height: *mut f32,
 ) {
-    fn walk(scene: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
-        let mut mw = 0.0f32;
-        let mut mh = 0.0f32;
+    fn walk(scene: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32, f32, f32) {
+        let mut min_x = 0.0f32;
+        let mut min_y = 0.0f32;
+        let mut max_x = 0.0f32;
+        let mut max_y = 0.0f32;
         for &id in ids {
             let Some(item) = scene.item(id) else { continue };
             let x = ox + item.node.x;
             let y = oy + item.node.y;
-            mw = mw.max(x + item.node.width);
-            mh = mh.max(y + item.node.height);
+            let w = item.node.width;
+            let h = item.node.height;
+            if x.is_finite() && w.is_finite() {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x + w);
+            }
+            if y.is_finite() && h.is_finite() {
+                min_y = min_y.min(y);
+                max_y = max_y.max(y + h);
+            }
             if item.node.flags & exact_scene::flag::SCROLLS == 0 && !item.children.is_empty() {
-                let (iw, ih) = walk(scene, &item.children, x, y);
-                mw = mw.max(iw);
-                mh = mh.max(ih);
+                let (ix0, iy0, ix1, iy1) = walk(scene, &item.children, x, y);
+                min_x = min_x.min(ix0);
+                min_y = min_y.min(iy0);
+                max_x = max_x.max(ix1);
+                max_y = max_y.max(iy1);
             }
         }
-        (mw, mh)
+        (min_x, min_y, max_x, max_y)
     }
     let scene = &(*raw.cast::<Held>()).scene;
-    let (w, h) = scene
-        .item(scroll)
-        .map_or((0.0, 0.0), |item| walk(scene, &item.children, 0.0, 0.0));
+    let (w, h) = scene.item(scroll).map_or((0.0, 0.0), |item| {
+        let (min_x, min_y, max_x, max_y) = walk(scene, &item.children, 0.0, 0.0);
+        ((max_x - min_x).max(0.0), (max_y - min_y).max(0.0))
+    });
     *width = w;
     *height = h;
 }
