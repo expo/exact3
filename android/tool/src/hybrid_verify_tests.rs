@@ -400,6 +400,26 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
     )
     .is_err());
 
+    // 4b. Leaked ExactWorldGlyphs class in non-world DEX refused (P9).
+    let dex_glyphs = minimal_dex("Ldev/exact/shell/ExactWorldGlyphs;");
+    let leaked_glyphs_dex = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex_glyphs, 0),
+            ("assets/app.plan", b"EXACTPLAN", 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ],
+        true,
+    );
+    assert!(verify_hybrid_with(
+        &leaked_glyphs_dex,
+        &HybridVerifyOptions::default(),
+        &plain_exp,
+        &MockTools::plain("com.exact.hello", false)
+    )
+    .is_err());
+
     // 5. Stripped WGSL payload in libexact_surface.so refused.
     let wgsl_apk = build_zip(
         &[

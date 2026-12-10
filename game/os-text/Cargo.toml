@@ -1,0 +1,21 @@
+[package]
+name = "exact-game-os-text"
+description = "Session-scoped OS text shaping & glyph rasterization bridge for exact-gpu-painter (CoreText on Apple, Android TextRunShaper/Canvas over JNI, deterministic 5x7+badge fallback)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-game-host.workspace = true
+exact-gpu-painter.workspace = true
+
+[dev-dependencies]
+exact-gpu-bake = { path = "../../gpu/bake" }
+exact-gpu-device.workspace = true
+exact-gpu-wgpu.workspace = true
+pollster.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-gpu-manifest.workspace = true
+exact-gpu-metal = { path = "../../gpu/metal" }

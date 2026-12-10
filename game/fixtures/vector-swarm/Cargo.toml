@@ -19,6 +19,7 @@ exact-game-2d.workspace = true
 exact-game-render-core.workspace = true
 exact-game-host.workspace = true
 exact-game-hosted.workspace = true
+exact-game-os-text.workspace = true
 exact-game-session.workspace = true
 exact-gpu-device.workspace = true
 exact-gpu-painter.workspace = true

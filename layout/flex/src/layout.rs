@@ -22,6 +22,8 @@ struct Line {
     cross: U,
     ascent: Option<U>,
     descent: U,
+    last_ascent: Option<U>,
+    last_descent: U,
     main_used: i64,
     auto_margins: usize,
     has_baseline: bool,
@@ -257,9 +259,14 @@ impl Layout {
             && !s.leaf_sizing.is_replaced();
         let children_len = ctx.tree.children(node).len();
         let empty = children_len == 0;
+        let inline_kw = !space.ignore_own_size[0] && s.size[0].is_intrinsic_keyword();
+        let inline_bound_kw = !space.ignore_own_bounds[0]
+            && (s.min_size[0].is_intrinsic_keyword() || s.max_size[0].is_intrinsic_keyword());
         let skip_row_inline = !empty
             && c.main == 0
             && c.inner[0].is_none()
+            && !inline_kw
+            && !inline_bound_kw
             && !ratio_inline_floor
             && !intrinsic_ratio
             && s.flex_wrap == FlexWrap::Nowrap
@@ -268,7 +275,10 @@ impl Layout {
             && !s.gap[0].reads_basis(ctx.tree.calc_table())
             && Self::can_skip_row_inline(node, ctx);
         let inline_size = !skip_row_inline
-            && (ratio_inline_floor || (c.inner[0].is_none() && (c.main == 0 || intrinsic_ratio)));
+            && (ratio_inline_floor
+                || inline_kw
+                || inline_bound_kw
+                || (c.inner[0].is_none() && (c.main == 0 || intrinsic_ratio)));
         let independent = enable_fast && ctx.prior.is_some() && crate::resume::column(&c, s);
         let phase = if (empty || independent || resume.is_some())
             && children.has_raw_text(ctx.tree, node)
@@ -393,7 +403,9 @@ impl Layout {
         target.through = l.bases.grows;
         l.auto_margins += c.sides(a).iter().filter(|&&i| item.auto[i]).count();
         let [cb, ca] = c.sides(1 - a);
-        l.has_baseline |= item.align == AlignItems::Baseline && !item.auto[cb] && !item.auto[ca];
+        l.has_baseline |= matches!(item.align, AlignItems::Baseline | AlignItems::LastBaseline)
+            && !item.auto[cb]
+            && !item.auto[ca];
         self.targets.push(target);
     }
     #[inline(never)]
@@ -510,8 +522,7 @@ impl Layout {
         keep_new: bool,
         #[cfg(debug_assertions)] budget: &mut Budget,
     ) {
-        let (f_proof, f_size, f_first_baseline) =
-            ctx.arena.with(id, |f| (f.proof, f.size, f.baselines.first));
+        let (f_proof, f_size, f_baselines) = ctx.arena.with(id, |f| (f.proof, f.size, f.baselines));
         let c = &self.c;
         let b = 1 - c.main;
         let item = &mut self.items[self.i];
@@ -527,7 +538,7 @@ impl Layout {
                 budget.layout_work.flex_baseline_items += 1;
             }
             item.baseline = if c.main == 0 {
-                let baseline = f_first_baseline.unwrap_or(item.natural);
+                let baseline = f_baselines.first.unwrap_or(item.natural);
                 if c.flex_reverse[b] {
                     item.natural - baseline
                 } else {
@@ -542,6 +553,34 @@ impl Layout {
             let descent = item.natural - item.baseline + item.margin[after];
             l.descent = l.ascent.map_or(descent, |_| l.descent.max(descent));
             l.ascent = Some(l.ascent.map_or(ascent, |old| old.max(ascent)));
+        } else if item.align == AlignItems::LastBaseline && !item.auto[before] && !item.auto[after]
+        {
+            #[cfg(debug_assertions)]
+            {
+                budget.layout_work.flex_baseline_items += 1;
+            }
+            // Last-baseline alignment aligns items by their distance from the cross-end edge.
+            item.baseline = if c.main == 0 {
+                let baseline = f_baselines
+                    .last
+                    .or(f_baselines.first)
+                    .unwrap_or(item.natural);
+                if c.flex_reverse[b] {
+                    baseline
+                } else {
+                    item.natural - baseline
+                }
+            } else if c.reverse[b] {
+                ZERO
+            } else {
+                item.natural
+            };
+            let descent = item.baseline + item.margin[after];
+            let ascent = item.natural - item.baseline + item.margin[before];
+            l.last_descent = l
+                .last_ascent
+                .map_or(descent, |_| l.last_descent.max(descent));
+            l.last_ascent = Some(l.last_ascent.map_or(ascent, |old| old.max(ascent)));
         }
         l.main_used += i64::from(self.targets[self.i].size.raw());
         if keep_new {
@@ -659,6 +698,12 @@ impl Layout {
             }
         } else if item.align == AlignItems::Baseline {
             i64::from((l.ascent.unwrap_or(ZERO) - item.baseline - item.margin[before]).raw())
+        } else if item.align == AlignItems::LastBaseline {
+            // Distance from cross-end edge equals `l.last_descent`, so cross-start offset is:
+            // line_cross - l.last_descent - (natural - baseline_from_end) - margin_before.
+            i64::from(
+                (l.cross - l.last_descent - (size[b] - item.baseline) - item.margin[before]).raw(),
+            )
         } else {
             cross_offset(item.align, c.flex_reverse[b], free_cross)
         };
@@ -712,7 +757,13 @@ impl Layout {
             self.placed.push(ctx.arena, placed);
         }
         let aligned = item.align == AlignItems::Baseline && !item.auto[before] && !item.auto[after];
-        let block_start = flow_offset.y;
+        let block_start = match c.writing.mode {
+            WritingMode::HorizontalTb => flow_offset.y,
+            WritingMode::VerticalLr | WritingMode::SidewaysLr => flow_offset.x,
+            WritingMode::VerticalRl | WritingMode::SidewaysRl => {
+                self.border_size().width - flow_offset.x - f_size.width
+            }
+        };
         // With no aligned participant, a reversed row exports the
         // fallback of the item at its inline start, visited last.
         let reverse_row = c.main == 0 && c.flex_reverse[0];
@@ -1180,7 +1231,10 @@ impl Layout {
                     charge!();
                     let l = &mut self.lines[self.line];
                     if self.i == l.end {
-                        l.cross = l.cross.max(l.ascent.unwrap_or(ZERO) + l.descent);
+                        l.cross = l
+                            .cross
+                            .max(l.ascent.unwrap_or(ZERO) + l.descent)
+                            .max(l.last_ascent.unwrap_or(ZERO) + l.last_descent);
                         self.cross_sum += i64::from(l.cross.raw());
                         if self.line > 0 {
                             self.cross_sum += i64::from(self.c.gap[b].raw());

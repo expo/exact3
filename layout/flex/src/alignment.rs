@@ -38,6 +38,7 @@ impl Packing {
             AlignContent::SpaceBetween => Self::Between(reverse),
             AlignContent::SpaceAround => Self::Around(reverse),
             AlignContent::SpaceEvenly => Self::Evenly(reverse),
+            AlignContent::LastBaseline if !reverse => Self::End,
             _ => Self::Start,
         }
     }
@@ -121,6 +122,8 @@ pub(crate) fn cross_packing(a: AlignItems, reverse: bool) -> Packing {
         AlignItems::Start if reverse => Packing::End,
         AlignItems::End if !reverse => Packing::End,
         AlignItems::Center => Packing::Center(reverse),
+        AlignItems::LastBaseline if !reverse => Packing::End,
+        AlignItems::LastBaseline => Packing::Start,
         _ => Packing::Start,
     }
 }

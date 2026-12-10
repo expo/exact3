@@ -5,7 +5,9 @@
 //! `nativePostMessage`.
 
 use super::{Activity, Boot, Product};
-use crate::post::{HapticCue, HapticInbox, PostInbox, PostStatus, RecordSink, MAX_PENDING_HAPTICS};
+use crate::post::{
+    HapticCue, HapticInbox, OsTextCallbacks, PostInbox, PostStatus, RecordSink, MAX_PENDING_HAPTICS,
+};
 use crate::status::report_to;
 use crate::thermal::{start_frame, Thermal};
 use crate::{LaunchClock, ShellCrossing};
@@ -36,6 +38,74 @@ fn haptics_available_to(env: &Env<'_>, host: &JObject<'_>) -> Result<Arc<dyn Fn(
             Ok(())
         });
     }))
+}
+
+fn os_text_to(env: &Env<'_>, host: &JObject<'_>) -> Result<OsTextCallbacks> {
+    let vm_shape = env.get_java_vm()?;
+    let host_shape = env.new_weak_ref(host)?;
+    let shape_line: crate::post::ShapeLineFn =
+        Arc::new(move |text: &str, size_px: f32, bold: bool| {
+            vm_shape
+                .attach_current_thread_for_scope(|env| -> Result<Option<Vec<u8>>> {
+                    let Some(host) = host_shape.upgrade_local(env)? else {
+                        return Ok(None);
+                    };
+                    let jtext = env.new_string(text)?;
+                    let ret = env.call_method(
+                        &host,
+                        jni_str!("onNativeShapeLine"),
+                        jni_sig!("(Ljava/lang/String;FZ)[B"),
+                        &[
+                            JValue::Object(&jtext.into()),
+                            JValue::Float(size_px),
+                            JValue::Bool(bold),
+                        ],
+                    )?;
+                    let obj = ret.l()?;
+                    if obj.is_null() {
+                        return Ok(None);
+                    }
+                    let arr = JByteArray::cast_local(env, obj)?;
+                    Ok(Some(env.convert_byte_array(&arr)?))
+                })
+                .ok()
+                .flatten()
+        });
+
+    let vm_rast = env.get_java_vm()?;
+    let host_rast = env.new_weak_ref(host)?;
+    let rasterize_glyph: crate::post::RasterizeGlyphFn =
+        Arc::new(move |face_index: u32, gid: u16, size_px: f32| {
+            vm_rast
+                .attach_current_thread_for_scope(|env| -> Result<Option<Vec<u8>>> {
+                    let Some(host) = host_rast.upgrade_local(env)? else {
+                        return Ok(None);
+                    };
+                    let ret = env.call_method(
+                        &host,
+                        jni_str!("onNativeRasterizeGlyph"),
+                        jni_sig!("(IIF)[B"),
+                        &[
+                            JValue::Int(face_index as jint),
+                            JValue::Int(i32::from(gid)),
+                            JValue::Float(size_px),
+                        ],
+                    )?;
+                    let obj = ret.l()?;
+                    if obj.is_null() {
+                        return Ok(None);
+                    }
+                    let arr = JByteArray::cast_local(env, obj)?;
+                    Ok(Some(env.convert_byte_array(&arr)?))
+                })
+                .ok()
+                .flatten()
+        });
+
+    Ok(OsTextCallbacks {
+        shape_line,
+        rasterize_glyph,
+    })
 }
 
 fn record_to(env: &Env<'_>, host: &JObject<'_>) -> Result<RecordSink> {
@@ -70,6 +140,7 @@ unsafe extern "system" fn world_open<'local, P: Product>(
     env.with_env(|env| -> Result<jlong> {
         let record = record_to(env, &host)?;
         let haptics_notify = haptics_available_to(env, &host)?;
+        let os_text = os_text_to(env, &host)?;
         let report = report_to(env, host)?;
         let clock = LaunchClock::for_activity();
         let posts = PostInbox::new();
@@ -95,6 +166,7 @@ unsafe extern "system" fn world_open<'local, P: Product>(
                 posts: boot_posts,
                 record: Some(record),
                 haptics: Some(boot_haptics),
+                os_text: Some(os_text),
             };
             let (start, _) = start_frame(frame, move |frame| P::run(boot, frame), report)?;
             Ok(start)

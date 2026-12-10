@@ -1,0 +1,383 @@
+//! Incremental style-mutation execution via real `LayoutJob::txn_set_style`.
+//!
+//! Executes WPT documents with `support/style-change.js` or straight-line
+//! `.style.<prop> = "..."` mutations by re-resolving CSS declarations and
+//! committing genuine incremental `LayoutJob` transactions (`begin_txn` ->
+//! `txn_set_style` -> `commit_txn` -> `start`/`step`).
+
+use crate::{
+    ahem::Font,
+    compare::{Checks, Reading},
+    document::Document,
+    input::Files,
+    model::{self, LaidOut},
+    mutations::{ElementRef, ScriptAction},
+    Outcome,
+};
+use exact_layout::*;
+use std::collections::BTreeMap;
+
+/// Execute a scripted WPT document (with `doc.actions` non-empty) using real
+/// `LayoutJob` incremental transactions and return the combined `Outcome`,
+/// `Reading`, layout area, and reading HTML.
+pub fn evaluate_scripted(
+    doc: &Document<'_>,
+    path: &str,
+    files: &Files,
+    font: &Font<'_>,
+    select: impl Fn(&str) -> bool,
+) -> Result<(Outcome, Reading, &'static str, String), String> {
+    let mut inline_overrides: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
+    let mut attr_overrides: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
+
+    // Build initial model and start a persistent `LayoutSession`.
+    let initial_case = model::convert_with_overrides(doc, path, files, font, &inline_overrides)?;
+    let area = initial_case.area;
+    let html_reading =
+        crate::reading::html(doc, &initial_case.reading, &initial_case.before_reading);
+    let nodes = initial_case.nodes.clone();
+    let mut hidden = initial_case.hidden.clone();
+    let mut rtl = initial_case.rtl;
+    let mut auto_overflow = initial_case.auto_overflow.clone();
+    let mut shaper = initial_case.shaper.clone();
+
+    let (mut laid, mut prev_styles) = {
+        let styles_snapshot: Vec<BoxStyle> = nodes
+            .iter()
+            .map(|&k| initial_case.tree().style(k).clone())
+            .collect();
+        let laid = match initial_case.run() {
+            Ok(laid) => laid,
+            Err(LayoutRefusal::InvalidLength(_)) => return Err("length out of range".into()),
+            Err(reason) => {
+                return Ok((
+                    Outcome::Refused(format!("{reason:?}")),
+                    Reading::default(),
+                    area,
+                    html_reading,
+                ));
+            }
+        };
+        (laid, styles_snapshot)
+    };
+
+    // Precompute subtree sizes for checker visit lists.
+    let mut subtree = vec![1usize; doc.elements.len()];
+    for idx in (1..subtree.len()).rev() {
+        if let Some(parent) = doc.elements[idx].parent {
+            subtree[parent] += subtree[idx];
+        }
+    }
+
+    let resolve_target = |t: &ElementRef| -> Result<usize, String> {
+        match t {
+            ElementRef::Body => doc
+                .elements
+                .iter()
+                .position(|el| el.name == "body")
+                .ok_or_else(|| "script".to_owned()),
+            ElementRef::Id(id) => doc
+                .elements
+                .iter()
+                .position(|el| el.attrs.get("id").map(String::as_str) == Some(id.as_str()))
+                .ok_or_else(|| "script".to_owned()),
+        }
+    };
+
+    let mut dirty = false;
+    let mut total = Reading {
+        calls: doc.calls,
+        ..Reading::default()
+    };
+    let mut total_visits = 0usize;
+
+    fn relayout_now(
+        doc: &Document<'_>,
+        path: &str,
+        files: &Files,
+        font: &Font<'_>,
+        nodes: &[NodeKey],
+        laid: &mut LaidOut,
+        prev_styles: &mut [BoxStyle],
+        hidden: &mut Vec<bool>,
+        rtl: &mut bool,
+        auto_overflow: &mut Vec<(NodeKey, [bool; 2])>,
+        shaper: &mut crate::ahem::Ahem,
+        overrides: &BTreeMap<usize, BTreeMap<String, String>>,
+    ) -> Result<Result<(), LayoutRefusal>, String> {
+        let updated = model::convert_with_overrides(doc, path, files, font, overrides)?;
+        for (i, &key) in nodes.iter().enumerate() {
+            let new_key = updated.nodes[i];
+            if updated.tree().text_style(new_key) != laid.job.tree().text_style(key) {
+                return Err("script dynamic font".into());
+            }
+            if updated.tree().has_measured_leaf(new_key) != laid.job.tree().has_measured_leaf(key) {
+                return Err("script dynamic leaf".into());
+            }
+            let new_style = updated.tree().style(new_key);
+            if *new_style != prev_styles[i] {
+                let has_calc = new_style
+                    .size
+                    .iter()
+                    .chain(&new_style.min_size)
+                    .chain(&new_style.max_size)
+                    .chain(&new_style.margin)
+                    .chain(&new_style.padding)
+                    .chain(&new_style.inset)
+                    .chain(&new_style.gap)
+                    .chain([&new_style.flex_basis])
+                    .any(|v| matches!(v, LengthValue::Calc(_)));
+                if has_calc {
+                    return Err("script dynamic calc".into());
+                }
+            }
+        }
+        *shaper = updated.shaper.clone();
+        laid.job.set_shaper(Some(Box::new(shaper.clone())));
+        laid.job.begin_txn();
+        for (i, &key) in nodes.iter().enumerate() {
+            let new_key = updated.nodes[i];
+            let new_style = updated.tree().style(new_key).clone();
+            if new_style != prev_styles[i] {
+                laid.job.txn_set_style(key, new_style.clone());
+                prev_styles[i] = new_style;
+            }
+            let new_ts = updated.tree().text_style(new_key).clone();
+            if new_ts != *laid.job.tree().text_style(key) {
+                laid.job.txn_set_text_style(key, new_ts);
+            }
+        }
+        *hidden = updated.hidden;
+        *rtl = updated.rtl;
+        *auto_overflow = updated
+            .auto_overflow
+            .into_iter()
+            .filter_map(|(uk, axes)| {
+                updated
+                    .nodes
+                    .iter()
+                    .position(|&k| k == uk)
+                    .map(|i| (nodes[i], axes))
+            })
+            .collect();
+        let root_node = nodes[0];
+        let writing = laid.job.tree().style(root_node).writing;
+        let vp = if writing.mode.is_vertical() {
+            [crate::VIEWPORT[1], crate::VIEWPORT[0]]
+        } else {
+            crate::VIEWPORT
+        };
+        let mut space = ConstraintSpace::root(
+            vp.map(|px| Available::Definite(crate::parity::unit(px))),
+            EnvRevision(1),
+        );
+        space.writing = writing;
+        let solver = match laid.job.tree().style(root_node).display {
+            Display::Flex => Solver::Flex,
+            Display::Grid => Solver::Grid,
+            _ => Solver::Block,
+        };
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root_node, space, solver)];
+        let reval_res = {
+            let mut fut = laid.job.txn_revalidate_roots(&roots, &slices);
+            loop {
+                let mut budget = Budget::new(4096);
+                match slices.poll(fut.as_mut(), &mut budget) {
+                    std::task::Poll::Ready(res) => break res,
+                    std::task::Poll::Pending => (),
+                }
+            }
+        };
+        while !laid.job.commit_txn(&mut Budget::new(4096)) {}
+        match reval_res {
+            Ok(_) => {
+                // `txn_revalidate_roots` may have resolved a patched isolated boundary without
+                // changing the root fragment; when we need the fresh root + any patched descendants,
+                // start/step gives us the up-to-date root if accepted_root exists or use accepted_root.
+                laid.root = laid.job.accepted_root().unwrap_or(laid.root);
+                Ok(Ok(()))
+            }
+            Err(LayoutRefusal::InvalidLength(_)) => Err("length out of range".into()),
+            Err(reason) => Ok(Err(reason)),
+        }
+    }
+
+    for action in &doc.actions {
+        match action {
+            ScriptAction::SetStyle {
+                target,
+                prop,
+                value,
+            } => {
+                let idx = resolve_target(target)?;
+                inline_overrides
+                    .entry(idx)
+                    .or_default()
+                    .insert(prop.clone(), value.clone());
+                dirty = true;
+            }
+            ScriptAction::SetDataAttr {
+                target,
+                attr,
+                value,
+            } => {
+                let idx = resolve_target(target)?;
+                attr_overrides
+                    .entry(idx)
+                    .or_default()
+                    .insert(attr.clone(), value.clone());
+            }
+            ScriptAction::ForceLayout => {
+                if dirty {
+                    match relayout_now(
+                        doc,
+                        path,
+                        files,
+                        font,
+                        &nodes,
+                        &mut laid,
+                        &mut prev_styles,
+                        &mut hidden,
+                        &mut rtl,
+                        &mut auto_overflow,
+                        &mut shaper,
+                        &inline_overrides,
+                    )? {
+                        Ok(()) => dirty = false,
+                        Err(reason) => {
+                            return Ok((
+                                Outcome::Refused(format!("{reason:?}")),
+                                Reading::default(),
+                                area,
+                                html_reading,
+                            ));
+                        }
+                    }
+                }
+            }
+            ScriptAction::Check { selectors, .. } => {
+                if dirty {
+                    match relayout_now(
+                        doc,
+                        path,
+                        files,
+                        font,
+                        &nodes,
+                        &mut laid,
+                        &mut prev_styles,
+                        &mut hidden,
+                        &mut rtl,
+                        &mut auto_overflow,
+                        &mut shaper,
+                        &inline_overrides,
+                    )? {
+                        Ok(()) => dirty = false,
+                        Err(reason) => {
+                            return Ok((
+                                Outcome::Refused(format!("{reason:?}")),
+                                Reading::default(),
+                                area,
+                                html_reading,
+                            ));
+                        }
+                    }
+                }
+                let indices = doc.select_indices(selectors);
+                let mut visit_lists = Vec::with_capacity(indices.len());
+                for idx in indices {
+                    let parent = doc.elements[idx].parent;
+                    total_visits += usize::from(parent.is_some()) + subtree[idx];
+                    if total_visits > crate::document::MAX_VISITS {
+                        return Err("checker visits".into());
+                    }
+                    total.harness_tests += 1;
+                    visit_lists.push(parent.into_iter().chain(idx..idx + subtree[idx]).collect());
+                }
+                let checks = Checks::from_visits_with_overrides(
+                    doc,
+                    laid.job.tree(),
+                    &nodes,
+                    &hidden,
+                    &visit_lists,
+                    &attr_overrides,
+                )?;
+                let step =
+                    checks.compare(doc, &nodes, &hidden, rtl, &auto_overflow, &laid, &select)?;
+                total.elements += step.elements;
+                total.expectations += step.expectations;
+                if total.difference.is_none() {
+                    total.difference = step.difference;
+                }
+            }
+            ScriptAction::CheckTargets { targets } => {
+                if dirty {
+                    match relayout_now(
+                        doc,
+                        path,
+                        files,
+                        font,
+                        &nodes,
+                        &mut laid,
+                        &mut prev_styles,
+                        &mut hidden,
+                        &mut rtl,
+                        &mut auto_overflow,
+                        &mut shaper,
+                        &inline_overrides,
+                    )? {
+                        Ok(()) => dirty = false,
+                        Err(reason) => {
+                            return Ok((
+                                Outcome::Refused(format!("{reason:?}")),
+                                Reading::default(),
+                                area,
+                                html_reading,
+                            ));
+                        }
+                    }
+                }
+                // `support/style-change.js` assigns `.phase` class to each target and runs
+                // `checkLayout("." + phase, false)`, which selects those targets in document order.
+                let mut indices: Vec<usize> = targets.iter().map(resolve_target).collect::<Result<
+                    Vec<_>,
+                    _,
+                >>(
+                )?;
+                indices.sort_unstable();
+                indices.dedup();
+                let mut visit_lists = Vec::with_capacity(indices.len());
+                for idx in indices {
+                    let parent = doc.elements[idx].parent;
+                    total_visits += usize::from(parent.is_some()) + subtree[idx];
+                    if total_visits > crate::document::MAX_VISITS {
+                        return Err("checker visits".into());
+                    }
+                    total.harness_tests += 1;
+                    visit_lists.push(parent.into_iter().chain(idx..idx + subtree[idx]).collect());
+                }
+                let checks = Checks::from_visits_with_overrides(
+                    doc,
+                    laid.job.tree(),
+                    &nodes,
+                    &hidden,
+                    &visit_lists,
+                    &attr_overrides,
+                )?;
+                let step =
+                    checks.compare(doc, &nodes, &hidden, rtl, &auto_overflow, &laid, &select)?;
+                total.elements += step.elements;
+                total.expectations += step.expectations;
+                if total.difference.is_none() {
+                    total.difference = step.difference;
+                }
+            }
+        }
+    }
+
+    let outcome = total
+        .difference
+        .clone()
+        .map_or(Outcome::Matched, Outcome::Differs);
+    Ok((outcome, total, area, html_reading))
+}

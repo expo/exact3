@@ -37,5 +37,8 @@ pub use input::{
     strays_farther, Input, KeySample, PadAxisSample, PadButtonSample, Phase, PointerSample,
     INPUT_CAPACITY,
 };
-pub use post::{HapticCue, HapticInbox, PostInbox, RecordSink, MAX_PENDING_HAPTICS};
+pub use post::{
+    HapticCue, HapticInbox, OsTextCallbacks, PostInbox, RasterizeGlyphFn, RecordSink, ShapeLineFn,
+    MAX_PENDING_HAPTICS,
+};
 pub use view::{Insets, RawViewFacts, ViewFacts};

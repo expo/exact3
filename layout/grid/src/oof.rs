@@ -1,0 +1,274 @@
+//! Out-of-flow positioning and fragment publication helpers for `GridFrame`.
+use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::no_std_prelude::*;
+
+impl GridFrame {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn position_next(
+        &mut self,
+        ctx: &StepContext<'_>,
+    ) -> Result<Option<FrameStep>, UnitDiagnostic> {
+        let direct = self
+            .placement
+            .as_ref()
+            .unwrap()
+            .out_of_flow
+            .get(self.index)
+            .copied();
+        let (node, inherited) = if let Some(node) = direct {
+            self.index += 1;
+            (node, None)
+        } else if let Some(entry) = self.positioned.pop_front() {
+            (entry.node, Some(entry))
+        } else {
+            self.phase = Phase::Publish;
+            return Ok(None);
+        };
+        let geometry = self.geometry.as_ref().unwrap();
+        let size = self.logical_size();
+        let style = ctx.tree.style(node);
+        let root = matches!(&self.kind, QuestionKind::Layout(s) | QuestionKind::Measure(s) if s.layout_root);
+        // The grid area is the containing block only where the grid
+        // establishes it (CSS Grid 2 §10). A root grid also resolves a child
+        // nobody above it can, but a static one keeps the child's static
+        // position and its own padding box.
+        let establishes = inherited.is_some_and(|entry| entry.containing_block.is_some())
+            || (ctx.tree.style(ctx.node).position != Position::Static
+                && style.position != Position::Fixed);
+        let contains = establishes || root || ctx.tree.parent(ctx.node).is_none();
+        if !contains {
+            if let Some(entry) = inherited {
+                self.out_of_flow.push(entry);
+                return Ok(None);
+            }
+        }
+        let mut edges = [[None; 2]; 2];
+        if establishes
+            && style.position == Position::Absolute
+            && inherited.is_none_or(|entry| entry.containing_block.is_none())
+        {
+            let placement = self.placement.as_ref().unwrap();
+            edges = core::array::from_fn(|axis| {
+                let sizing = self.axes[axis].as_ref().unwrap();
+                let lines = placement.positioned_lines(axis, style.grid_item.placement[axis]);
+                core::array::from_fn(|side| {
+                    lines[side]
+                        .and_then(|line| sizing.positioned_edge(line, side == 0))
+                        .map(|edge| edge + geometry.start[axis])
+                })
+            });
+        }
+        let position = Positioned::new(ctx, geometry, size, node, inherited, establishes, edges)?;
+        if !contains {
+            self.out_of_flow.push(position.static_entry());
+            return Ok(None);
+        }
+        if position.needs_intrinsic(style) {
+            let sp = &position.space;
+            let step = Self::child_question(
+                ctx,
+                node,
+                QuestionKind::Intrinsic(IntrinsicInput {
+                    writing: sp.writing,
+                    epoch: ctx.tree.epoch(node),
+                    env: sp.env,
+                    percent_basis: sp.percent_basis,
+                    definite_block: sp.fixed[1].map(|(size, _)| size),
+                    ignore_preferred_inline_size: false,
+                    ignore_inline_bounds: false,
+                }),
+            );
+            self.pending = Some(Pending::PositionedIntrinsic(position));
+            return Ok(Some(step));
+        }
+        Ok(Some(self.ask_positioned(ctx, position)))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn ask_positioned(
+        &mut self,
+        ctx: &StepContext<'_>,
+        position: Positioned,
+    ) -> FrameStep {
+        let kind = if matches!(self.kind, QuestionKind::Measure(_)) {
+            QuestionKind::Measure(position.space.clone())
+        } else {
+            QuestionKind::Layout(position.space.clone())
+        };
+        let step = Self::child_question(ctx, position.node, kind);
+        self.pending = Some(Pending::PositionedLayout(position));
+        step
+    }
+
+    #[inline(never)]
+    pub(crate) fn place_child(
+        &mut self,
+        ctx: &StepContext<'_>,
+        index: usize,
+    ) -> Result<(), UnitDiagnostic> {
+        let item = self.item(index);
+        let style = ctx.tree.style(item.node);
+        let LaidOutItem { id, geometry } = &self.laid_out[index];
+        let id = *id;
+        let (f_size, f_baselines, f_overflow, has_oof) = ctx.arena.with(id, |f| {
+            (
+                f.size,
+                f.baselines,
+                f.overflow_for_parent(style),
+                !f.out_of_flow.is_empty(),
+            )
+        });
+        let writing = self.geometry.as_ref().unwrap().writing;
+        let orthogonal = writing.mode.is_vertical() != style.writing.mode.is_vertical();
+        let size = logical_size(writing, f_size);
+        let row = self.range(item, 1);
+        let column = self.range(item, 0).start;
+        let mut offset = core::array::from_fn(|axis| geometry.offset(axis, size[axis]));
+        for axis in 0..2 {
+            let aligns_on_axis = (axis == 1) != orthogonal;
+            if !aligns_on_axis
+                || !matches!(
+                    geometry.align[axis],
+                    AlignSelf::Baseline | AlignSelf::LastBaseline
+                )
+                || !geometry.margin[axis].iter().all(Option::is_some)
+            {
+                continue;
+            }
+            let track = self.range(item, axis);
+            let physical_axis = axis ^ usize::from(writing.mode.is_vertical());
+            let reversed_axis = writing.reversed_physical_axes()[physical_axis]
+                != style.writing.reversed_physical_axes()[physical_axis];
+            let sz = size[axis];
+            let raw_b = if geometry.align[axis] == AlignSelf::LastBaseline {
+                f_baselines.last.or(f_baselines.first).unwrap_or(sz)
+            } else {
+                f_baselines.first.unwrap_or(sz)
+            };
+            let b = if reversed_axis { sz - raw_b } else { raw_b };
+            let use_end = (geometry.align[axis] == AlignSelf::LastBaseline) ^ reversed_axis;
+            if !use_end {
+                if let Some(&shared) = self.baselines.shared[axis].get(&track.start) {
+                    offset[axis] = geometry.origin[axis] + shared - i64::from(b.raw());
+                }
+            } else {
+                let key = track.end.saturating_sub(1);
+                if let Some(&shared_descent) = self.baselines.shared_last[axis].get(&key) {
+                    offset[axis] = geometry.origin[axis] + i64::from(geometry.size[axis].raw())
+                        - shared_descent
+                        - i64::from(b.raw());
+                }
+            }
+        }
+        let first = (row.start, column);
+        let last = (row.end, column);
+        let own_baseline = |child: Option<LayoutUnit>| {
+            let b = if orthogonal {
+                size[1]
+            } else {
+                child.unwrap_or(size[1])
+            };
+            unit(offset[1] + i64::from(b.raw()))
+        };
+        if self.baselines.first.is_none_or(|(key, _)| first < key) {
+            self.baselines.first = Some((first, own_baseline(f_baselines.first)));
+        }
+        if self.baselines.last.is_none_or(|(key, _)| last >= key) {
+            self.baselines.last =
+                Some((last, own_baseline(f_baselines.last.or(f_baselines.first))));
+        }
+        let flow = physical_offset(writing, self.logical_size(), size, offset);
+        let mut offset = flow;
+        if style.position == Position::Relative {
+            let delta = relative_offset(
+                style.inset,
+                geometry.size.map(Some),
+                writing,
+                ctx.tree.calc_table(),
+            )?;
+            offset.x = offset.x + delta.x;
+            offset.y = offset.y + delta.y;
+        }
+        if let Some(scroll) = &mut self.scroll_content {
+            let axes = logical_edges(writing, [0, 1, 2, 3]);
+            let mut margin = [LayoutUnit::ZERO; 4];
+            for axis in 0..2 {
+                for side in 0..2 {
+                    margin[axes[axis][side]] = geometry.margin[axis][side].unwrap_or_default();
+                }
+            }
+            scroll.include_flow(
+                flow,
+                f_size,
+                sides(margin),
+                self.geometry.as_ref().unwrap().padding,
+                writing.reversed_physical_axes(),
+            );
+        }
+        self.place_fragment_with(ctx, id, offset, f_overflow, f_size, has_oof, true, true);
+        self.laid_out_held_from = index + 1;
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(crate) fn publish(&mut self, ctx: &StepContext<'_>) {
+        let geometry = self.geometry.as_ref().unwrap();
+        let proof = if geometry.definite_block
+            && geometry.basis[1] == Some(self.axes[1].as_ref().unwrap().inner)
+        {
+            HeightProof::Definite
+        } else if self.measured_block {
+            HeightProof::Measured
+        } else {
+            HeightProof::Unproved
+        };
+        let style = ctx.tree.style(ctx.node);
+        let size = physical_size(geometry.writing, self.logical_size());
+        let reverse = Self::scroll_axes(style);
+        let spans = [0, 1].map(|axis| self.axes[axis].as_ref().and_then(AxisSizing::track_span));
+        let container = self.logical_size();
+        if let (Some(scroll), [Some(inline), Some(block)]) = (&mut self.scroll_content, spans) {
+            let span = [inline, block];
+            let logical = span.map(|[start, end]| unit(end - start));
+            let offset =
+                core::array::from_fn(|axis| i64::from(geometry.start[axis].raw()) + span[axis][0]);
+            scroll.include_flow(
+                physical_offset(geometry.writing, container, logical, offset),
+                physical_size(geometry.writing, logical),
+                LayoutSides::default(),
+                geometry.padding,
+                geometry.writing.reversed_physical_axes(),
+            );
+        }
+        let scroll = self
+            .scroll_content
+            .and_then(|content| content.finish(style, size, reverse));
+        self.refs.root = Some(
+            ctx.arena.insert(Fragment {
+                node: ctx.node,
+                key: ctx.key.expect("grid layout has a space key"),
+                size,
+                children: core::mem::take(&mut self.children),
+                out_of_flow: core::mem::take(&mut self.out_of_flow).into_boxed_slice(),
+                baselines: Baselines {
+                    first: self.baselines.first.map(|(_, value)| value),
+                    last: self.baselines.last.map(|(_, value)| value),
+                },
+                padding: geometry.padding,
+                border: style.border,
+                overflow: scroll
+                    .as_deref()
+                    .map_or(self.overflow, |scroll| scroll.border_overflow(size)),
+                scroll,
+                proof,
+                provisional: ctx.provisional,
+                ..Default::default()
+            }),
+        );
+        self.phase = Phase::Release;
+    }
+}

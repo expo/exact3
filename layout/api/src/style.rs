@@ -30,15 +30,15 @@ macro_rules! keywords {
     };
 }
 keywords! {
-    Display { Inline, None, Block, InlineBlock, Flex, InlineFlex, Grid, InlineGrid, GridLanes, InlineGridLanes, Table, TableRow, TableCell, Contents };
+    Display { Inline, None, Block, FlowRoot, InlineBlock, Flex, InlineFlex, Grid, InlineGrid, GridLanes, InlineGridLanes, Table, TableRow, TableCell, Contents };
     BoxSizing { ContentBox, BorderBox };
     Position { Static, Relative, Absolute, Fixed, Sticky };
     FlexDirection { Row, RowReverse, Column, ColumnReverse };
     FlexWrap { Nowrap, Wrap, WrapReverse };
     JustifyContent { Normal, FlexStart, FlexEnd, Start, End, Center, SpaceBetween, SpaceAround, SpaceEvenly, Stretch };
-    AlignItems { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline };
-    AlignSelf { Auto, Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline };
-    AlignContent { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly, Baseline };
+    AlignItems { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline };
+    AlignSelf { Auto, Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline };
+    AlignContent { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly, Baseline, LastBaseline };
     Overflow { Visible, Hidden, Clip, Scroll, Auto };
     FloatSide { None, Left, Right, InlineStart, InlineEnd };
     ClearSide { None, Left, Right, Both, InlineStart, InlineEnd };
@@ -106,6 +106,29 @@ impl LengthValue {
     #[inline]
     pub fn is_non_basis(self) -> bool {
         matches!(self, Self::Auto | Self::Px(_) | Self::Keyword(_))
+    }
+    /// Whether this value is an intrinsic sizing keyword (`min-content`, `max-content`, `fit-content`).
+    #[inline]
+    pub fn is_intrinsic_keyword(self) -> bool {
+        matches!(self, Self::Keyword(k) if k.is_intrinsic())
+    }
+    /// Extract the intrinsic sizing keyword, if any.
+    #[inline]
+    pub fn intrinsic_keyword(self) -> Option<SizeKeyword> {
+        match self {
+            Self::Keyword(k) if k.is_intrinsic() => Some(k),
+            _ => None,
+        }
+    }
+    /// Whether this value is `SizeKeyword::Stretch`.
+    #[inline]
+    pub fn is_stretch(self) -> bool {
+        matches!(self, Self::Keyword(SizeKeyword::Stretch))
+    }
+    /// Whether this value is `Auto` or an intrinsic keyword (non-definite without intrinsic resolution).
+    #[inline]
+    pub fn is_auto_or_intrinsic(self) -> bool {
+        matches!(self, Self::Auto) || self.is_intrinsic_keyword()
     }
     /// Whether resolving this value needs the percentage basis.
     #[inline]
@@ -482,7 +505,10 @@ impl BoxStyle {
         self.columns
             .as_deref()
             .is_some_and(|c| c.count.is_some() || c.width.is_some())
-            && matches!(self.display, Display::Block | Display::InlineBlock)
+            && matches!(
+                self.display,
+                Display::Block | Display::FlowRoot | Display::InlineBlock
+            )
             && !self.leaf_sizing.is_replaced()
     }
 }
@@ -500,7 +526,7 @@ impl BoxStyle {
         let mut read = |axis, length| read_length_deps(&mut deps, calc, axis, length);
         for axis in 0..2 {
             for pair in [self.size, self.min_size, self.max_size, self.gap] {
-                read(axis, pair[axis])
+                read(axis, pair[axis]);
             }
         }
         // Insets are physical top, right, bottom, left. Percentage keys are logical.
@@ -568,7 +594,7 @@ impl BoxStyle {
 fn read_length_deps(deps: &mut SubtreeDeps, calc: &CalcTable, axis: usize, length: LengthValue) {
     deps.nan_lengths += u64::from(length.has_nan(calc));
     match length {
-        value if value.is_percentage() => deps.percentage[axis] += 1,
+        value if value.is_percentage() || value.is_stretch() => deps.percentage[axis] += 1,
         LengthValue::Calc(id) if calc.get(id).reads_basis() => deps.calc[axis] += 1,
         _ => (),
     }

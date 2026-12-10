@@ -110,6 +110,10 @@ pub trait FrameOverlay {
     fn wants_continuous_frames(&self) -> bool {
         false
     }
+
+    /// Installs an optional host-provided session-scoped OS text shaping and glyph
+    /// rasterization bridge (e.g. Android `TextRunShaper` + `Canvas.drawGlyphs` over JNI).
+    fn set_os_text_bridge(&mut self, _bridge: std::sync::Arc<dyn exact_game_host::OsTextBridge>) {}
 }
 
 /// A made session, bridged to a mount. Only the frame thread calls it.
@@ -143,6 +147,7 @@ pub struct HostedWorld {
     haptic_sink: Option<HapticSink>,
     sound_sink: Option<SoundSink>,
     frame_overlay: Option<Box<dyn FrameOverlay>>,
+    os_text_bridge: Option<std::sync::Arc<dyn exact_game_host::OsTextBridge>>,
     audio_output: Option<std::sync::Arc<dyn AudioPull>>,
     pending_haptics: VecDeque<WorldHaptic>,
     joined_pads: BTreeSet<u32>,
@@ -197,6 +202,7 @@ impl HostedWorld {
             haptic_sink: None,
             sound_sink: None,
             frame_overlay: None,
+            os_text_bridge: None,
             audio_output: None,
             pending_haptics: VecDeque::new(),
             joined_pads: BTreeSet::new(),
@@ -332,9 +338,24 @@ impl HostedWorld {
     /// Installs an opt-in frame-thread GPU overlay (`FrameOverlay`) invoked after
     /// `session.frame` renders into the mounted picture texture (`LLP 1239`, `P9`: 0 B
     /// when unused).
-    pub fn with_frame_overlay(mut self, overlay: impl FrameOverlay + 'static) -> Self {
+    pub fn with_frame_overlay(mut self, mut overlay: impl FrameOverlay + 'static) -> Self {
+        if let Some(bridge) = self.os_text_bridge.as_ref() {
+            overlay.set_os_text_bridge(std::sync::Arc::clone(bridge));
+        }
         self.frame_overlay = Some(Box::new(overlay));
         self
+    }
+
+    /// Installs a session-scoped host OS text shaping & glyph rasterization bridge
+    /// and forwards it to any configured [`FrameOverlay`].
+    pub fn set_os_text_bridge(
+        &mut self,
+        bridge: std::sync::Arc<dyn exact_game_host::OsTextBridge>,
+    ) {
+        if let Some(overlay) = self.frame_overlay.as_mut() {
+            overlay.set_os_text_bridge(std::sync::Arc::clone(&bridge));
+        }
+        self.os_text_bridge = Some(bridge);
     }
 
     /// Attaches an opt-in OS audio output pull handle (`LLP 1227 D1`, `P9`: zero

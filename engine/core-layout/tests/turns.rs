@@ -470,13 +470,13 @@ fn a_wide_refusal_follows_source_order_and_rollback_restores_it() {
             .collect();
         let (first, last) = (children[0], children[size - 1]);
         let mut vertical = block();
-        vertical.writing.mode = WritingMode::VerticalRl;
+        vertical.writing.mode = WritingMode::SidewaysRl;
         let mut keyword = block();
-        keyword.size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+        keyword.size[0] = LengthValue::Keyword(SizeKeyword::Content);
         tree.set_style(first, keyword);
         tree.set_style(last, vertical);
         let mut job = LayoutReleases::default().into_job(1, 1, tree, page::solvers());
-        let first_reason = LayoutRefusal::UnlinkedSolver(SizeKeyword::MinContent.name());
+        let first_reason = LayoutRefusal::UnlinkedSolver(SizeKeyword::Content.name());
         assert_eq!(
             job.start(root, space(390), Solver::Block),
             Err(first_reason)

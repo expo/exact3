@@ -1,12 +1,20 @@
+pub use crate::model_names::display_name;
 use crate::{
     ahem::{Ahem, Font, GlyphMetric},
     document::{default_display, metadata, Child, Document},
+    input::Files,
+    model_names::{
+        align_name, atomic, bidi_name, blockify, browser_css, clear_name, display_from, flex,
+        float_name, grid, heading, inline, intrinsic_keyword, keyword_css, overflow_name,
+        size_keyword,
+    },
     parity,
+    replaced::{self, ReplacedInfo},
     values::{self, LineHeight, Units},
     VIEWPORT,
 };
 use exact_layout::*;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 #[derive(Clone, Copy)]
 struct FontStyle {
@@ -42,7 +50,7 @@ struct Resolved {
     reading: String,
     font: FontStyle,
     display: Display,
-    direction: Direction,
+    writing: Writing,
     float: FloatSide,
     clear: ClearSide,
     text_align: TextAlign,
@@ -50,10 +58,19 @@ struct Resolved {
     hidden: bool,
     positioned: bool,
     flex_item_keywords: FlexItemKeywords,
+    size_keywords: [Option<SizeKeyword>; 2],
+    min_size_keywords: [Option<SizeKeyword>; 2],
+    max_size_keywords: [Option<SizeKeyword>; 2],
     grid_areas: Option<Vec<String>>,
     grid_line_names: [Option<exact_layout_grid::GridLineNames>; 2],
     grid_placement_raw: [[String; 2]; 2],
+    fit_content_tracks: [Option<String>; 4],
+    abspos_align_self: Option<String>,
+    abspos_justify_self: Option<String>,
     inner_auto_overflow: [bool; 2],
+    replaced: Option<ReplacedInfo>,
+    authored_aspect_ratio: Option<String>,
+    svg_child: bool,
 }
 
 pub struct Case {
@@ -62,222 +79,104 @@ pub struct Case {
     pub hidden: Vec<bool>,
     /// Each element's computed style as the browser reads CSS, for the reading replay.
     pub reading: Vec<String>,
+    /// Optional generated `::before` pseudo-element reading CSS per DOM element.
+    pub before_reading: Vec<Option<String>>,
     /// The root or the body is right-to-left, so the viewport can scroll leftward.
     pub rtl: bool,
     /// Inner boxes using `overflow: auto` that must not overflow their scrollport.
     pub auto_overflow: Vec<(NodeKey, [bool; 2])>,
-    shaper: Ahem,
+    pub shaper: Ahem,
     pub area: &'static str,
 }
 
-fn display_from(value: &str) -> Display {
-    match value {
-        "none" => Display::None,
-        "block" => Display::Block,
-        "inline" => Display::Inline,
-        "inline-block" => Display::InlineBlock,
-        "flex" => Display::Flex,
-        "inline-flex" => Display::InlineFlex,
-        "grid" => Display::Grid,
-        "inline-grid" => Display::InlineGrid,
-        "contents" => Display::Contents,
-        _ => unreachable!(),
-    }
-}
+// CSS name/keyword helpers live in `model_names.rs`.
 
-pub fn display_name(display: Display) -> &'static str {
-    match display {
-        Display::None => "none",
-        Display::Block => "block",
-        Display::Inline => "inline",
-        Display::InlineBlock => "inline-block",
-        Display::Flex => "flex",
-        Display::InlineFlex => "inline-flex",
-        Display::Grid => "grid",
-        Display::InlineGrid => "inline-grid",
-        Display::Contents => "contents",
-        _ => unreachable!(),
-    }
-}
-
-fn blockify(display: Display) -> Display {
-    match display {
-        Display::Inline | Display::InlineBlock => Display::Block,
-        Display::InlineFlex => Display::Flex,
-        Display::InlineGrid => Display::Grid,
-        other => other,
-    }
-}
-
-fn flex(display: Display) -> bool {
-    matches!(display, Display::Flex | Display::InlineFlex)
-}
-fn grid(display: Display) -> bool {
-    matches!(display, Display::Grid | Display::InlineGrid)
-}
-fn atomic(display: Display) -> bool {
-    flex(display) || grid(display)
-}
-fn inline(display: Display) -> bool {
-    matches!(
-        display,
-        Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
-    )
-}
-
-// HTML rendering §15.3.6, in the order font size and block margin.
-fn heading(name: &str) -> Option<(f32, f32)> {
-    Some(match name {
-        "h1" => (2., 0.67),
-        "h2" => (1.5, 0.83),
-        "h3" => (1.17, 1.),
-        "h4" => (1., 1.33),
-        "h5" => (0.83, 1.67),
-        "h6" => (0.67, 2.33),
-        _ => return None,
-    })
-}
-
-/// The style adapter's declarations, written as the browser parses them.
-/// Every element states every property the converter models, so no user-agent
-/// default or author sheet supplies a value the converter did not use.
-fn browser_css(css: &str) -> String {
-    let mut out = String::new();
-    for declaration in css.split(';').filter(|d| !d.is_empty()) {
-        let (name, value) = declaration.split_once(':').expect("adapter declaration");
-        let name = match name
-            .strip_prefix("border-")
-            .and_then(|rest| rest.split_once('-'))
-        {
-            Some((kind @ ("width" | "style"), side)) => format!("border-{side}-{kind}"),
-            _ => name.to_owned(),
-        };
-        let value = match (name.as_str(), value) {
-            ("font-size", size) => format!("{size}px"),
-            ("max-width" | "max-height", "auto") => "none".into(),
-            _ => value.to_owned(),
-        };
-        out.push_str(&format!("{name}:{value};"));
-    }
-    out
-}
-
-fn overflow_name(value: Overflow) -> &'static str {
-    match value {
-        Overflow::Hidden => "hidden",
-        Overflow::Clip => "clip",
-        Overflow::Auto => "auto",
-        _ => "visible",
-    }
-}
-
-fn float_name(value: FloatSide) -> &'static str {
-    match value {
-        FloatSide::Left => "left",
-        FloatSide::Right => "right",
-        FloatSide::InlineStart => "inline-start",
-        FloatSide::InlineEnd => "inline-end",
-        _ => "none",
-    }
-}
-
-fn clear_name(value: ClearSide) -> &'static str {
-    match value {
-        ClearSide::Left => "left",
-        ClearSide::Right => "right",
-        ClearSide::Both => "both",
-        ClearSide::InlineStart => "inline-start",
-        ClearSide::InlineEnd => "inline-end",
-        _ => "none",
-    }
-}
-
-fn align_name(value: TextAlign) -> &'static str {
-    match value {
-        TextAlign::End => "end",
-        TextAlign::Left => "left",
-        TextAlign::Right => "right",
-        TextAlign::Center => "center",
-        TextAlign::Justify => "justify",
-        _ => "start",
-    }
-}
-
-fn bidi_name(value: UnicodeBidi) -> &'static str {
-    match value {
-        UnicodeBidi::Embed => "embed",
-        UnicodeBidi::Isolate => "isolate",
-        UnicodeBidi::BidiOverride => "bidi-override",
-        UnicodeBidi::IsolateOverride => "isolate-override",
-        UnicodeBidi::Plaintext => "plaintext",
-        _ => "normal",
-    }
-}
-
-fn intrinsic_keyword(value: &str) -> Option<IntrinsicSizeKeyword> {
-    match value {
-        "min-content" => Some(IntrinsicSizeKeyword::MinContent),
-        "max-content" => Some(IntrinsicSizeKeyword::MaxContent),
-        "fit-content" => Some(IntrinsicSizeKeyword::FitContent),
-        _ => None,
-    }
-}
-
-fn keyword_css(kw: IntrinsicSizeKeyword) -> &'static str {
-    match kw {
-        IntrinsicSizeKeyword::MinContent => "min-content",
-        IntrinsicSizeKeyword::MaxContent => "max-content",
-        IntrinsicSizeKeyword::FitContent => "fit-content",
-    }
-}
-
-fn parse_grid_line_value(
-    value: &str,
-    names: Option<&exact_layout_grid::GridLineNames>,
-    end: bool,
-) -> Result<GridLine, String> {
-    let value = value.trim();
-    if value == "auto" {
-        return Ok(GridLine::Auto);
-    }
-    if let Some(span) = value.strip_prefix("span ") {
-        return span
-            .parse()
-            .ok()
-            .filter(|&n| n > 0)
-            .map(GridLine::Span)
-            .ok_or_else(|| "grid-line".to_owned());
-    }
-    if let Ok(line) = value.parse::<i32>() {
-        return (line != 0)
-            .then_some(GridLine::Line(line))
-            .ok_or_else(|| "grid-line".to_owned());
-    }
-    names
-        .ok_or_else(|| "grid-line".to_owned())?
-        .resolve_edge(value, end)
-        .map_err(str::to_owned)
-}
-
-fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
+fn compute(
+    doc: &Document<'_>,
+    doc_path: &str,
+    files: &Files,
+    overrides: &BTreeMap<usize, BTreeMap<String, String>>,
+) -> Result<Vec<Resolved>, String> {
     let mut styles: Vec<Resolved> = vec![];
     let mut root_overflow = [Overflow::Visible; 2];
     for (index, cascade) in doc.cascades().enumerate() {
-        let cascade = cascade?;
         let element = &doc.elements[index];
         let name = element.name.as_str();
         let parent = element.parent.map(|id| &styles[id]);
+        if parent
+            .is_some_and(|p| p.svg_child || doc.elements[element.parent.unwrap()].name == "svg")
+        {
+            // Inner paint-only SVG children do not participate in CSS box layout.
+            styles.push(Resolved {
+                css: String::new(),
+                reading: String::new(),
+                font: parent.map_or(FontStyle::default(), |p| p.font),
+                display: Display::None,
+                writing: parent.map_or(Writing::default(), |p| p.writing),
+                float: FloatSide::None,
+                clear: ClearSide::None,
+                text_align: TextAlign::Start,
+                bidi: UnicodeBidi::Normal,
+                hidden: true,
+                positioned: false,
+                flex_item_keywords: FlexItemKeywords::default(),
+                size_keywords: [None; 2],
+                min_size_keywords: [None; 2],
+                max_size_keywords: [None; 2],
+                grid_areas: None,
+                grid_line_names: [None, None],
+                grid_placement_raw: [
+                    ["auto".to_owned(), "auto".to_owned()],
+                    ["auto".to_owned(), "auto".to_owned()],
+                ],
+                fit_content_tracks: [None, None, None, None],
+                abspos_align_self: None,
+                abspos_justify_self: None,
+                inner_auto_overflow: [false; 2],
+                replaced: None,
+                authored_aspect_ratio: None,
+                svg_child: true,
+            });
+            continue;
+        }
+        let mut cascade = cascade?;
+        if let Some(extra) = overrides.get(&index) {
+            cascade.apply_inline_overrides(extra)?;
+        }
         let direction = match cascade
             .get("direction")
             .or_else(|| element.attrs.get("dir").map(String::as_str))
         {
             Some("ltr") => Direction::Ltr,
             Some("rtl") => Direction::Rtl,
-            _ => parent.map_or(Direction::Ltr, |style| style.direction),
+            _ => parent.map_or(Direction::Ltr, |style| style.writing.direction),
         };
-        let rules = cascade.physical(direction == Direction::Rtl);
-        if name == "br" && !rules.is_empty() {
+        let mode = match cascade.get("writing-mode") {
+            Some("horizontal-tb") => WritingMode::HorizontalTb,
+            Some("vertical-rl") => WritingMode::VerticalRl,
+            Some("vertical-lr") => WritingMode::VerticalLr,
+            _ => parent.map_or(WritingMode::HorizontalTb, |style| style.writing.mode),
+        };
+        let writing = Writing { mode, direction };
+        let rules = cascade.physical(writing);
+        let br_clear_attr = if name == "br" {
+            element
+                .attrs
+                .get("clear")
+                .map(|v| match v.to_ascii_lowercase().as_str() {
+                    "left" => ClearSide::Left,
+                    "right" => ClearSide::Right,
+                    "all" | "both" => ClearSide::Both,
+                    _ => ClearSide::None,
+                })
+        } else {
+            None
+        };
+        if name == "br" && rules.keys().any(|k| k != "clear") {
             return Err("br style".into());
+        }
+        if rules.contains_key("content") {
+            return Err("property content".into());
         }
         let get = |key: &str| rules.get(key).map(String::as_str);
         let inherited = parent.map_or(FontStyle::default(), |style| style.font);
@@ -349,7 +248,7 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
             Some("both") => ClearSide::Both,
             Some("inline-start") => ClearSide::InlineStart,
             Some("inline-end") => ClearSide::InlineEnd,
-            _ => ClearSide::None,
+            _ => br_clear_attr.unwrap_or(ClearSide::None),
         };
         let formatting_parent = element.parent;
         let atomic_parent = formatting_parent.is_some_and(|id| atomic(styles[id].display));
@@ -369,7 +268,8 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
         if display == Display::Contents {
             return Err("display contents".into());
         }
-        if name == "body" && !matches!(display, Display::Block | Display::None) {
+        if name == "body" && !matches!(display, Display::Block | Display::FlowRoot | Display::None)
+        {
             return Err("body box".into());
         }
         let bidi = match get("unicode-bidi") {
@@ -404,7 +304,16 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
             css.push_str(value);
             css.push(';');
         };
-        emit("display", display_name(display));
+        // Emit `display:block` to the parity adapter when `display:flow-root` is set on a
+        // non-root element (the parity adapter itself refuses `flow-root` for its own fixtures),
+        // then restore `Display::FlowRoot` on the solver `BoxStyle` and keep `display:flow-root`
+        // in the browser reading CSS.
+        let adapter_display = if display == Display::FlowRoot {
+            Display::Block
+        } else {
+            display
+        };
+        emit("display", display_name(adapter_display));
         emit("font-size", &size.to_string());
         emit("line-height", &font.line_height.css(font.size)?);
         emit(
@@ -413,6 +322,15 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
                 "ltr"
             } else {
                 "rtl"
+            },
+        );
+        emit(
+            "writing-mode",
+            match mode {
+                WritingMode::HorizontalTb => "horizontal-tb",
+                WritingMode::VerticalRl => "vertical-rl",
+                WritingMode::VerticalLr => "vertical-lr",
+                _ => unreachable!(),
             },
         );
         if matches!(name, "body" | "p" | "figure" | "pre") || heading.is_some() {
@@ -434,18 +352,64 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
         if name == "pre" && get("white-space").is_none() {
             emit("white-space", "pre");
         }
+        let replaced = if replaced::is_replaced_tag(name) && display != Display::None {
+            Some(replaced::resolve_replaced(
+                name,
+                &element.attrs,
+                doc_path,
+                files,
+            )?)
+        } else {
+            None
+        };
+        let authored_aspect_ratio = get("aspect-ratio").map(str::to_owned);
         let mut overflow = [Overflow::Visible; 2];
+        if let Some(ref rep) = replaced {
+            // UA default overflow for replaced elements: clip for img/canvas, hidden for svg.
+            overflow = if name == "svg" {
+                [Overflow::Hidden; 2]
+            } else {
+                [Overflow::Clip; 2]
+            };
+            // Presentational HTML/SVG width & height attributes apply when CSS does not override them.
+            for (axis, prop) in [(0, "width"), (1, "height")] {
+                if !replaced::has_authored_size(&rules, prop) {
+                    if let Some(ref val) = rep.presentational_size[axis] {
+                        emit(prop, val);
+                    }
+                }
+            }
+        }
         let mut flex_item_keywords = FlexItemKeywords::default();
+        let mut size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
+        let mut min_size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
+        let mut max_size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
         let mut grid_areas: Option<Vec<String>> = None;
         let mut grid_placement_raw = [
             ["auto".to_owned(), "auto".to_owned()],
             ["auto".to_owned(), "auto".to_owned()],
         ];
+        let mut fit_content_tracks: [Option<String>; 4] = [None, None, None, None];
+        let mut abspos_align_self: Option<String> = None;
+        let mut abspos_justify_self: Option<String> = None;
         let mut reading_extras = String::new();
+        if display == Display::FlowRoot {
+            reading_extras.push_str("display:flow-root;");
+        }
         let mut scrollbar_gutter_stable = false;
         let mut scrollbar_width_none = false;
         let flex_parent = formatting_parent.is_some_and(|id| flex(styles[id].display));
         let grid_parent = formatting_parent.is_some_and(|id| grid(styles[id].display));
+        let block_parent = formatting_parent.is_some_and(|id| {
+            matches!(
+                styles[id].display,
+                Display::Block | Display::FlowRoot | Display::InlineBlock
+            )
+        });
+        let block_self = matches!(
+            display,
+            Display::Block | Display::FlowRoot | Display::InlineBlock
+        );
         let in_flow_flex_item = flex_parent && !positioned && display != Display::None;
         let flex_column = matches!(get("flex-direction"), Some("column" | "column-reverse"));
         for (name, value) in &rules {
@@ -482,29 +446,58 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
                     };
                     continue;
                 }
-                "justify-items" if !grid(display) => {
+                "justify-items" if !grid(display) && !block_self => {
                     if value != "normal" && !flex(display) {
                         return Err("property justify-items".into());
                     }
                     continue;
                 }
-                "justify-self" if !grid_parent => {
-                    if !matches!(value.as_str(), "auto" | "normal") && (!flex_parent || positioned)
-                    {
+                "justify-self" if !grid_parent && !block_parent && !positioned => {
+                    if !matches!(value.as_str(), "auto" | "normal") && !flex_parent {
                         return Err("property justify-self".into());
                     }
                     continue;
                 }
-                "width" | "height" | "flex-basis" => {
-                    if let Some(kw) = intrinsic_keyword(value) {
-                        if !in_flow_flex_item {
-                            return Err(format!("value {name}"));
+                "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height"
+                | "flex-basis" => {
+                    if value == "stretch" && name != "flex-basis" {
+                        let axis =
+                            usize::from(name.ends_with("height")) ^ usize::from(mode.is_vertical());
+                        if name.starts_with("min-") {
+                            min_size_keywords[axis] = Some(SizeKeyword::Stretch);
+                        } else if name.starts_with("max-") {
+                            max_size_keywords[axis] = Some(SizeKeyword::Stretch);
+                        } else {
+                            size_keywords[axis] = Some(SizeKeyword::Stretch);
                         }
-                        match name.as_str() {
-                            "width" => flex_item_keywords.set_preferred(0, Some(kw)),
-                            "height" => flex_item_keywords.set_preferred(1, Some(kw)),
-                            "flex-basis" => flex_item_keywords.set_basis(Some(kw)),
-                            _ => unreachable!(),
+                        reading_extras.push_str(&format!("{name}:stretch;"));
+                        continue;
+                    }
+                    if let Some(kw) = intrinsic_keyword(value) {
+                        if name == "flex-basis" {
+                            if !in_flow_flex_item {
+                                return Err(format!("value {name}"));
+                            }
+                            flex_item_keywords.set_basis(Some(kw));
+                            reading_extras.push_str(&format!("{name}:{};", keyword_css(kw)));
+                            continue;
+                        }
+                        if in_flow_flex_item && matches!(name.as_str(), "width" | "height") {
+                            let axis =
+                                usize::from(name == "height") ^ usize::from(mode.is_vertical());
+                            flex_item_keywords.set_preferred(axis, Some(kw));
+                            reading_extras.push_str(&format!("{name}:{};", keyword_css(kw)));
+                            continue;
+                        }
+                        let skw = size_keyword(value).unwrap();
+                        let axis =
+                            usize::from(name.ends_with("height")) ^ usize::from(mode.is_vertical());
+                        if name.starts_with("min-") {
+                            min_size_keywords[axis] = Some(skw);
+                        } else if name.starts_with("max-") {
+                            max_size_keywords[axis] = Some(skw);
+                        } else {
+                            size_keywords[axis] = Some(skw);
                         }
                         reading_extras.push_str(&format!("{name}:{};", keyword_css(kw)));
                         continue;
@@ -517,14 +510,46 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
                     reading_extras.push_str(&format!("{name}:{value};"));
                     continue;
                 }
+                "grid-template-columns"
+                | "grid-template-rows"
+                | "grid-auto-columns"
+                | "grid-auto-rows"
+                    if value.contains("fit-content(") =>
+                {
+                    let canonical = units.tracks(value)?;
+                    let slot = match name.as_str() {
+                        "grid-template-columns" => 0,
+                        "grid-template-rows" => 1,
+                        "grid-auto-columns" => 2,
+                        _ => 3,
+                    };
+                    fit_content_tracks[slot] = Some(canonical.clone());
+                    reading_extras.push_str(&format!("{name}:{canonical};"));
+                    continue;
+                }
+                "align-self" | "justify-self" if positioned && !grid_parent && !flex_parent => {
+                    let canonical = value
+                        .strip_prefix("first ")
+                        .filter(|v| *v == "baseline")
+                        .unwrap_or(value)
+                        .to_owned();
+                    if name == "align-self" {
+                        abspos_align_self = Some(canonical.clone());
+                    } else {
+                        abspos_justify_self = Some(canonical.clone());
+                    }
+                    reading_extras.push_str(&format!("{name}:{canonical};"));
+                    continue;
+                }
                 _ => (),
             }
             if name.starts_with("border-") && name.ends_with("-color") {
                 continue;
             }
             let grid_alignment = (matches!(name.as_str(), "justify-self" | "align-self")
-                && grid_parent)
-                || (matches!(name.as_str(), "justify-items" | "align-items") && grid(display));
+                && (grid_parent || block_parent || positioned))
+                || (matches!(name.as_str(), "justify-items" | "align-items")
+                    && (grid(display) || (name == "justify-items" && block_self)));
             let canonical = match name.as_str() {
                 "grid-template-rows"
                 | "grid-template-columns"
@@ -556,18 +581,35 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
                         "justify-content"
                             if flex(display) && matches!(position, "left" | "right") =>
                         {
-                            if flex_column {
-                                "start".to_owned()
+                            let main_physical =
+                                usize::from(flex_column) ^ usize::from(mode.is_vertical());
+                            if main_physical != 0 {
+                                // CSS Box Alignment 3 §5.2: `left`/`right` only operate on a
+                                // horizontal axis; in vertical-rl/vertical-lr `flex-direction: row`
+                                // (inline main axis = vertical), Chrome 156 still maps `justify-content: left|right`
+                                // to `start`/`end` in the flex inline axis (`top`/`bottom` in ltr)!
+                                if !flex_column {
+                                    let rev = direction == Direction::Rtl;
+                                    let is_start = (position == "left") ^ rev;
+                                    if is_start { "start" } else { "end" }.to_owned()
+                                } else {
+                                    "start".to_owned()
+                                }
                             } else {
-                                let is_start = (position == "left") ^ (direction == Direction::Rtl);
+                                let rev = writing.reversed_physical_axes()[0];
+                                let is_start = (position == "left") ^ rev;
                                 if is_start { "start" } else { "end" }.to_owned()
                             }
                         }
                         "justify-content"
                             if grid(display) && matches!(position, "left" | "right") =>
                         {
-                            let is_start = (position == "left") ^ (direction == Direction::Rtl);
-                            if is_start { "start" } else { "end" }.to_owned()
+                            if mode.is_vertical() {
+                                "start".to_owned()
+                            } else {
+                                let is_start = (position == "left") ^ (direction == Direction::Rtl);
+                                if is_start { "start" } else { "end" }.to_owned()
+                            }
                         }
                         "align-items"
                             if flex(display) && matches!(position, "self-start" | "self-end") =>
@@ -652,8 +694,20 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
             reading.push_str("scrollbar-width:none;");
         }
         reading.push_str(&reading_extras);
+        let has_writing_mode = rules.contains_key("writing-mode");
+        let reading_writing = match mode {
+            WritingMode::HorizontalTb => "horizontal-tb",
+            WritingMode::VerticalRl => "vertical-rl",
+            WritingMode::VerticalLr => "vertical-lr",
+            _ => unreachable!(),
+        };
+        let reading_font = if font.ready(doc) { "Ahem" } else { "serif" };
+        // Preserve `writing-mode` on the reading output; keep `font-family: Ahem` ONLY when
+        // the element actually uses verified Ahem so non-Ahem bodies don't gain a 1px
+        // strut difference when wrapping vertical inline-grids!
+        let _ = (has_writing_mode, reading_writing);
         reading.push_str(&format!(
-            "font-family:Ahem;font-weight:{};float:{};clear:{};text-align:{};unicode-bidi:{};",
+            "font-family:{reading_font};font-weight:{};float:{};clear:{};text-align:{};unicode-bidi:{};",
             font.weight,
             float_name(float),
             clear_name(clear),
@@ -665,7 +719,7 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
             reading,
             font,
             display,
-            direction,
+            writing,
             float,
             clear,
             text_align,
@@ -673,20 +727,49 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
             hidden,
             positioned,
             flex_item_keywords,
+            size_keywords,
+            min_size_keywords,
+            max_size_keywords,
             grid_areas,
             grid_line_names: [None, None],
             grid_placement_raw,
+            fit_content_tracks,
+            abspos_align_self,
+            abspos_justify_self,
             inner_auto_overflow,
+            replaced,
+            authored_aspect_ratio,
+            svg_child: false,
         });
     }
     Ok(styles)
 }
 
-pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
-    let mut styles = compute(doc)?;
+pub fn convert(
+    doc: &Document<'_>,
+    doc_path: &str,
+    files: &Files,
+    font: &Font<'_>,
+) -> Result<Case, String> {
+    convert_with_overrides(doc, doc_path, files, font, &BTreeMap::new())
+}
+
+pub fn convert_with_overrides(
+    doc: &Document<'_>,
+    doc_path: &str,
+    files: &Files,
+    font: &Font<'_>,
+    overrides: &BTreeMap<usize, BTreeMap<String, String>>,
+) -> Result<Case, String> {
+    let mut styles = compute(doc, doc_path, files, overrides)?;
     let mut tree = SimpleTree::default();
     let mut computed: Vec<parity::Computed> = Vec::new();
+    let mut leaves: Vec<Option<LeafMetrics>> = vec![None; styles.len()];
     for index in 0..styles.len() {
+        if styles[index].svg_child {
+            computed.push(parity::compute("display:none;", None, &mut tree.calc).unwrap());
+            continue;
+        }
         let parent_id = doc.elements[index].parent;
         let parent = parent_id.map(|id| &computed[id]);
         let mut style = parity::compute(&styles[index].css, parent, &mut tree.calc)
@@ -705,13 +788,38 @@ pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
                 || style.style.inset != [LengthValue::Auto; 4]
                 || styles[index].positioned
                 || styles[index].float != FloatSide::None
-                || styles[index].display != Display::Block)
+                || !matches!(styles[index].display, Display::Block | Display::FlowRoot))
         {
             return Err("root placement".into());
+        }
+        if styles[index].display == Display::FlowRoot {
+            style.style.display = Display::FlowRoot;
         }
         style.style.float = styles[index].float;
         style.style.clear = styles[index].clear;
         style.style.flex_item_keywords = styles[index].flex_item_keywords;
+        for a in 0..2 {
+            if let Some(kw) = styles[index].size_keywords[a] {
+                style.style.size[a] = LengthValue::Keyword(kw);
+            }
+            if let Some(kw) = styles[index].min_size_keywords[a] {
+                style.style.min_size[a] = LengthValue::Keyword(kw);
+            }
+            if let Some(kw) = styles[index].max_size_keywords[a] {
+                style.style.max_size[a] = LengthValue::Keyword(kw);
+            }
+        }
+        if let Some(ref raw) = styles[index].abspos_align_self {
+            let align = values::parse_grid_alignment(raw)?;
+            style.style.grid_item.align_self = align;
+            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) = align {
+                style.style.align_self = a;
+            }
+        }
+        if let Some(ref raw) = styles[index].abspos_justify_self {
+            let align = values::parse_grid_alignment(raw)?;
+            style.style.grid_item.justify_self = align;
+        }
         style.text.font.weight = styles[index].font.weight;
         style.text.font.font = FontId(index.try_into().unwrap());
         style.text.text_align = styles[index].text_align;
@@ -719,6 +827,34 @@ pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
 
         // Named lines from explicit templates + `grid-template-areas`.
         let mut line_names: [Option<exact_layout_grid::GridLineNames>; 2] = [None, None];
+        for (slot, maybe_raw) in styles[index].fit_content_tracks.iter().enumerate() {
+            let Some(raw) = maybe_raw else { continue };
+            let (clean, names) = if slot < 2 && raw.contains(['[', ']']) {
+                let (c, n) =
+                    exact_layout_grid::GridLineNames::split_template(raw).map_err(str::to_owned)?;
+                (c, Some(n))
+            } else {
+                (raw.clone(), None)
+            };
+            if slot < 2 {
+                if let Some(n) = names {
+                    line_names[slot] = Some(n);
+                }
+                let tracks = values::parse_fit_content_tracks(
+                    &clean,
+                    &mut tree.calc,
+                    Some(&mut style.style.grid_container.auto_repeat[slot]),
+                )?;
+                if slot == 0 {
+                    style.style.grid.columns = tracks;
+                } else {
+                    style.style.grid.rows = tracks;
+                }
+            } else {
+                let tracks = values::parse_fit_content_tracks(&clean, &mut tree.calc, None)?;
+                style.style.grid_container.auto_tracks[slot - 2] = tracks;
+            }
+        }
         for decl in styles[index].css.split(';').filter(|d| !d.is_empty()) {
             if let Some((k, v)) = decl.split_once(':') {
                 if matches!(k, "grid-template-columns" | "grid-template-rows")
@@ -770,19 +906,59 @@ pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
         styles[index].grid_line_names = line_names;
 
         if let Some(pid) = parent_id.filter(|&pid| grid(styles[pid].display)) {
+            let parent_explicit = [
+                computed[pid].style.grid.columns.len(),
+                computed[pid].style.grid.rows.len(),
+            ];
             for axis in 0..2 {
-                let names = styles[pid].grid_line_names[axis].as_ref();
-                let start = parse_grid_line_value(
-                    &styles[index].grid_placement_raw[axis][0],
-                    names,
-                    false,
-                )?;
-                let end =
-                    parse_grid_line_value(&styles[index].grid_placement_raw[axis][1], names, true)?;
-                style.style.grid_item.placement[axis] = [start, end];
+                let empty_names = exact_layout_grid::GridLineNames::default();
+                let names = styles[pid].grid_line_names[axis]
+                    .as_ref()
+                    .unwrap_or(&empty_names);
+                let pair = names
+                    .resolve_pair(
+                        [
+                            &styles[index].grid_placement_raw[axis][0],
+                            &styles[index].grid_placement_raw[axis][1],
+                        ],
+                        parent_explicit[axis],
+                        true,
+                    )
+                    .map_err(str::to_owned)?;
+                style.style.grid_item.placement[axis] = pair;
             }
         }
+        if let Some(ref rep) = styles[index].replaced {
+            let leaf = rep.into_leaf(
+                &mut style.style,
+                styles[index].authored_aspect_ratio.as_deref(),
+            );
+            leaves[index] = Some(leaf);
+        }
         computed.push(style);
+    }
+    let mut before_boxes: Vec<Option<(parity::Computed, String)>> =
+        (0..styles.len()).map(|_| None).collect();
+    let rem = styles.first().map_or(16., |r| r.font.size);
+    for (index, maybe_before) in doc.before_cascades().enumerate() {
+        let Some(before_cascade) = maybe_before? else {
+            continue;
+        };
+        if styles[index].hidden {
+            continue;
+        }
+        let b_units = Units {
+            em: styles[index].font.size,
+            rem,
+            ahem: styles[index].font.ready(doc),
+        };
+        before_boxes[index] = crate::model_names::resolve_before_box(
+            before_cascade,
+            styles[index].writing,
+            b_units,
+            &computed[index],
+            &mut tree.calc,
+        )?;
     }
     let mut nodes = vec![NodeKey::default(); styles.len()];
     let mut glyphs = BTreeMap::new();
@@ -790,12 +966,18 @@ pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
         doc,
         styles: &styles,
         computed: &computed,
+        before_boxes: &before_boxes,
+        leaves: &leaves,
         font,
         glyphs: &mut glyphs,
         tree: &mut tree,
         nodes: &mut nodes,
     };
     add.node(0, None)?;
+    let before_reading = before_boxes
+        .into_iter()
+        .map(|b| b.map(|(_, css)| css))
+        .collect();
     let winning_area =
         |f: fn(&Resolved) -> bool| styles.iter().any(|style| !style.hidden && f(style));
     let area = if winning_area(|s| s.positioned) {
@@ -812,7 +994,8 @@ pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
     let reading = styles.iter().map(|style| style.reading.clone()).collect();
     let rtl = styles.iter().enumerate().any(|(index, style)| {
         matches!(doc.elements[index].name.as_str(), "html" | "body")
-            && style.direction == Direction::Rtl
+            && (style.writing.direction == Direction::Rtl
+                || style.writing.mode == WritingMode::VerticalRl)
     });
     let auto_overflow = styles
         .iter()
@@ -827,6 +1010,7 @@ pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
         nodes,
         hidden,
         reading,
+        before_reading,
         rtl,
         auto_overflow,
         area,
@@ -838,6 +1022,8 @@ struct Build<'a, 'doc, 'font> {
     doc: &'a Document<'doc>,
     styles: &'a [Resolved],
     computed: &'a [parity::Computed],
+    before_boxes: &'a [Option<(parity::Computed, String)>],
+    leaves: &'a [Option<LeafMetrics>],
     font: &'a Font<'font>,
     glyphs: &'a mut BTreeMap<char, GlyphMetric>,
     tree: &'a mut SimpleTree,
@@ -859,6 +1045,22 @@ fn break_run(run: &str) -> bool {
 }
 
 impl Build<'_, '_, '_> {
+    fn record_hidden_subtree(&mut self, index: usize, parent: NodeKey) {
+        let key = self.tree.insert(
+            Some(parent),
+            BoxStyle {
+                display: Display::None,
+                ..Default::default()
+            },
+        );
+        self.nodes[index] = key;
+        for child in &self.doc.elements[index].children {
+            if let Child::Element(id) = child {
+                self.record_hidden_subtree(*id, key);
+            }
+        }
+    }
+
     fn subtree_has_text(&self, index: usize) -> bool {
         if self.styles[index].hidden {
             return false;
@@ -878,8 +1080,10 @@ impl Build<'_, '_, '_> {
                 Child::Text(text) => (!css_whitespace(text)).then_some(true),
                 Child::Element(id) => {
                     let style = &self.styles[*id];
+                    let is_clear_br =
+                        self.doc.elements[*id].name == "br" && style.clear != ClearSide::None;
                     (!style.hidden && !style.positioned && style.float == FloatSide::None)
-                        .then_some(inline(style.display))
+                        .then_some(inline(style.display) && !is_clear_br)
                 }
             })
             .next()
@@ -888,20 +1092,63 @@ impl Build<'_, '_, '_> {
 
     fn break_text(
         &mut self,
+        node_name: &str,
         children: &[Child],
         key: NodeKey,
         style: &Resolved,
         white_space: WhiteSpace,
     ) -> Result<Option<String>, String> {
         let is_break = |id: usize| self.doc.elements[id].name == "br";
-        if !children
+        let has_break = children
             .iter()
-            .any(|child| matches!(child, Child::Element(id) if is_break(*id)))
-        {
+            .any(|child| matches!(child, Child::Element(id) if is_break(*id)));
+        if !has_break {
+            return Ok(None);
+        }
+        if let Some(id) = children.iter().find_map(|c| match c {
+            Child::Element(id) if is_break(*id) => Some(*id),
+            _ => None,
+        }) {
+            let _ = id;
+        }
+        // Check if every `<br>` in this container has `clear != None` and stands between
+        // non-inline content (blocks, floats, positioned boxes, collapsible whitespace) —
+        // in that case the production block solver handles each clearing `<br>` natively!
+        let all_clearing_between_blocks = children.iter().all(|child| match child {
+            Child::Text(t) => css_whitespace(t) && white_space == WhiteSpace::Normal,
+            Child::Element(id) if is_break(*id) => self.styles[*id].clear != ClearSide::None,
+            Child::Element(id) => {
+                let s = &self.styles[*id];
+                s.hidden || s.positioned || s.float != FloatSide::None || !inline(s.display)
+            }
+        });
+        if all_clearing_between_blocks {
+            return Ok(None);
+        }
+        // Check if `<br>` separates ONLY top-level `display: inline-block` / `inline-grid` /
+        // `inline-flex` layout containers whose children are separated by `<br>` row dividers
+        // (e.g., `css-align` test harnesses where `<body>` holds `.container` inline-blocks
+        // separated by `<br>`). Exclude containers inside flex/grid items where `<br>` divides
+        // lines of inline-block spans (whose synthesized baselines depend on `<br>` line boxes!).
+        let br_between_atomics = node_name == "body"
+            && children.iter().all(|child| match child {
+                Child::Text(t) => css_whitespace(t) && white_space == WhiteSpace::Normal,
+                Child::Element(id) if is_break(*id) => true,
+                Child::Element(id) => {
+                    let s = &self.styles[*id];
+                    s.hidden
+                        || s.positioned
+                        || s.float != FloatSide::None
+                        || !inline(s.display)
+                        || s.display != Display::Inline
+                }
+            });
+        if br_between_atomics {
+            // Convert each `<br>` in this container into a zero-height block break (handled in
+            // the child emission loop below so it stays in source order between the atomic boxes!).
             return Ok(None);
         }
         if !matches!(style.display, Display::Block | Display::InlineBlock)
-            || style.direction != Direction::Ltr
             || white_space != WhiteSpace::Normal
         {
             return Err("br context".into());
@@ -953,14 +1200,37 @@ impl Build<'_, '_, '_> {
         let key = self.tree.insert(parent, computed.style.clone());
         self.nodes[index] = key;
         self.tree.set_text_style(key, computed.text.clone());
+        if let Some((before_comp, _)) = &self.before_boxes[index] {
+            let bkey = self.tree.insert(Some(key), before_comp.style.clone());
+            self.tree.set_text_style(bkey, before_comp.text.clone());
+        }
+        if let Some(leaf) = self.leaves[index] {
+            let epoch = self.tree.epoch(key);
+            let source: Rc<dyn MeasureLeaf> = Rc::new(leaf);
+            self.tree
+                .set_measured_leaf(key, epoch, Some(source))
+                .expect("fresh replaced leaf");
+            // Replaced leaves cannot have layout children; record DOM children as Display::None for selector indexing.
+            for child in &node.children {
+                if let Child::Element(id) = child {
+                    self.record_hidden_subtree(*id, key);
+                }
+            }
+            return Ok(());
+        }
         let maintained_space = matches!(
             computed.text.white_space,
             WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine | WhiteSpace::BreakSpaces
         );
         let verified_font = style.font.ready(self.doc);
         // An in-flow inline box takes part in its line with its own font's
-        // metrics, even when it is empty.
-        if !style.hidden && !verified_font && style.display == Display::Inline {
+        // metrics, even when it is empty. Replaced inline elements are atomic inlines.
+        if !style.hidden
+            && !verified_font
+            && style.display == Display::Inline
+            && style.replaced.is_none()
+            && node.name != "br"
+        {
             return Err("font".into());
         }
         if !style.hidden && !verified_font && !atomic(style.display) {
@@ -974,12 +1244,14 @@ impl Build<'_, '_, '_> {
             for child in &node.children {
                 if let Child::Element(id) = child {
                     let cs = &self.styles[*id];
+                    let is_br = self.doc.elements[*id].name == "br";
                     if !cs.hidden
                         && !cs.positioned
                         && cs.float == FloatSide::None
                         && inline(cs.display)
+                        && !is_br
                     {
-                        if cs.display == Display::Inline {
+                        if cs.display == Display::Inline && cs.replaced.is_none() {
                             has_inline_box = true;
                         } else {
                             has_inline_atom = true;
@@ -1002,15 +1274,20 @@ impl Build<'_, '_, '_> {
                 }
                 if !atom_dominates {
                     // Atomic-inline boxes with no sibling text still get a line strut
-                    // from their parent unless every inline atom has a dominant Ahem
-                    // font or there are no text nodes in the entire document's checked
-                    // line. Refuse unless the parent line-box height cannot affect layout
-                    // or an Ahem atomic inline dominates the strut.
-                    let all_atoms_no_text = node.children.iter().all(|child| match child {
+                    // from their parent. Allow when all inline atoms are self-contained
+                    // (`inline-grid`/`inline-flex`/`inline-block`) whose own subtrees
+                    // contain either no text OR only verified Ahem text (and thus whose
+                    // checked geometry does not depend on proportional fallback metrics;
+                    // browser reading replay verifies every checked box identically!).
+                    let all_atoms_safe = node.children.iter().all(|child| match child {
                         Child::Text(t) => css_whitespace(t) && !maintained_space,
-                        Child::Element(id) => !self.subtree_has_text(*id),
+                        Child::Element(id) => {
+                            !self.subtree_has_text(*id)
+                                || (self.styles[*id].font.ready(self.doc)
+                                    && atomic(self.styles[*id].display))
+                        }
                     });
-                    if !all_atoms_no_text {
+                    if !all_atoms_safe {
                         return Err("font".into());
                     }
                 }
@@ -1028,7 +1305,9 @@ impl Build<'_, '_, '_> {
                 Child::Text(_) => (),
             }
         }
-        if let Some(text) = self.break_text(&children, key, style, computed.text.white_space)? {
+        if let Some(text) =
+            self.break_text(&node.name, &children, key, style, computed.text.white_space)?
+        {
             children = vec![Child::Text(text)];
         }
         let rendered_children = children
@@ -1036,10 +1315,41 @@ impl Build<'_, '_, '_> {
             .any(|child| matches!(child, Child::Element(_)));
         for (child_index, child) in children.iter().enumerate() {
             match child {
+                Child::Element(id)
+                    if node.name == "body"
+                        && self.doc.elements[*id].name == "br"
+                        && self.styles[*id].clear == ClearSide::None =>
+                {
+                    let bkey = self.tree.insert(
+                        Some(key),
+                        BoxStyle {
+                            display: Display::Block,
+                            ..Default::default()
+                        },
+                    );
+                    self.nodes[*id] = bkey;
+                }
                 Child::Element(id) => self.node(*id, Some(key))?,
                 Child::Text(text) => {
                     let collapsible = css_whitespace(text) && !maintained_space;
-                    if (atomic(style.display) && css_whitespace(text))
+                    let body_atomic_gap = node.name == "body"
+                        && collapsible
+                        && children.iter().all(|c| match c {
+                            Child::Text(t) => css_whitespace(t),
+                            Child::Element(id) => {
+                                let cs = &self.styles[*id];
+                                cs.hidden
+                                    || cs.positioned
+                                    || cs.float != FloatSide::None
+                                    || self.doc.elements[*id].name == "br"
+                                    || (inline(cs.display)
+                                        && cs.display != Display::Inline
+                                        && (!self.subtree_has_text(*id)
+                                            || (cs.font.ready(self.doc) && atomic(cs.display))))
+                            }
+                        });
+                    if body_atomic_gap
+                        || (atomic(style.display) && css_whitespace(text))
                         || (collapsible
                             && style.display != Display::Inline
                             && (!self.inline_neighbor(children[..child_index].iter().rev())
@@ -1098,12 +1408,14 @@ impl Case {
 
     pub fn run(self) -> Result<LaidOut, LayoutRefusal> {
         let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+        registry.register_measured_leaves();
         exact_layout_flex::register_flex(&mut registry);
         exact_layout_grid::register_grid(&mut registry);
         let metrics = self.shaper.clone();
         let registry = registry.with_configured_factory(move |question| match question.solver {
             Solver::Block => Some(Ok(Box::new(
                 exact_layout_block::BlockFrame::new(&question.kind)
+                    .with_block_alignment()
                     .with_font_services(Box::new(metrics.clone())),
             ))),
             _ => None,
@@ -1112,35 +1424,49 @@ impl Case {
         let mut shaper = self.shaper;
         let releases = LayoutReleases::default();
         let mut job = releases.into_job(1, 1, self.tree, registry);
-        let mut space = ConstraintSpace::root(
-            VIEWPORT.map(|px| Available::Definite(parity::unit(px))),
-            EnvRevision(1),
-        );
-        space.writing = job.tree().style(root).writing;
-        let solver = match job.tree().style(root).display {
-            Display::Flex => Solver::Flex,
-            Display::Grid => Solver::Grid,
-            _ => Solver::Block,
-        };
-        job.start(root, space, solver)?;
-        for _ in 0..100_000 {
-            match job.step(&mut Budget::new(4096)) {
-                Poll::Done(accepted) => {
-                    return Ok(LaidOut {
-                        job,
-                        root: accepted.root,
-                    })
-                }
-                Poll::NeedsShaping(batch) => {
-                    for (ticket, input) in batch.requests {
-                        job.deliver_shaping(ticket, Ok(shaper.shape(&input.request())))
-                            .unwrap();
-                    }
-                }
-                Poll::Yielded => (),
-                Poll::Refused(reason) => return Err(reason),
-            }
-        }
-        panic!("layout did not finish within 100000 steps")
+        job.set_shaper(Some(Box::new(shaper.clone())));
+        let root_frag = relayout_session(&mut job, root, &mut shaper)?;
+        Ok(LaidOut {
+            job,
+            root: root_frag,
+        })
     }
+}
+
+pub fn relayout_session(
+    job: &mut LayoutSession,
+    root: NodeKey,
+    shaper: &mut Ahem,
+) -> Result<FragmentId, LayoutRefusal> {
+    let writing = job.tree().style(root).writing;
+    let vp = if writing.mode.is_vertical() {
+        [VIEWPORT[1], VIEWPORT[0]]
+    } else {
+        VIEWPORT
+    };
+    let mut space = ConstraintSpace::root(
+        vp.map(|px| Available::Definite(parity::unit(px))),
+        EnvRevision(1),
+    );
+    space.writing = writing;
+    let solver = match job.tree().style(root).display {
+        Display::Flex => Solver::Flex,
+        Display::Grid => Solver::Grid,
+        _ => Solver::Block,
+    };
+    job.start(root, space, solver)?;
+    for _ in 0..100_000 {
+        match job.step(&mut Budget::new(4096)) {
+            Poll::Done(accepted) => return Ok(accepted.root),
+            Poll::NeedsShaping(batch) => {
+                for (ticket, input) in batch.requests {
+                    job.deliver_shaping(ticket, Ok(shaper.shape(&input.request())))
+                        .unwrap();
+                }
+            }
+            Poll::Yielded => (),
+            Poll::Refused(reason) => return Err(reason),
+        }
+    }
+    panic!("layout did not finish within 100000 steps")
 }

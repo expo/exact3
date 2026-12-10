@@ -1225,7 +1225,7 @@ fn an_absolute_grid_margin_absorbs_free_space_before_alignment() {
 
 #[test]
 fn a_vertical_grid_is_refused_at_dispatch() {
-    for mode in [WritingMode::VerticalRl, WritingMode::VerticalLr] {
+    for mode in [WritingMode::SidewaysRl, WritingMode::SidewaysLr] {
         let mut grid = source(vec![], vec![]);
         grid.writing.mode = mode;
         let (tree, root, _) = fixture(grid, 0);

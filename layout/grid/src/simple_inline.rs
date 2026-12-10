@@ -68,6 +68,9 @@ fn try_answer_cold_grid_inner(
         || s.aspect_ratio.is_some()
         || !non_scrolling_overflow(s)
         || s.columns.is_some()
+        || s.size[0].is_intrinsic_keyword()
+        || s.min_size[0].is_intrinsic_keyword()
+        || s.max_size[0].is_intrinsic_keyword()
         || info.has_text
         || info.has_leaf
         || tree.text_style(node).properties.is_some()
@@ -165,6 +168,9 @@ fn try_answer_cold_grid_inner(
             || cs.order != 0
             || cs.writing != Writing::default()
             || cs.columns.is_some()
+            || cs.size[0].is_intrinsic_keyword()
+            || cs.min_size[0].is_intrinsic_keyword()
+            || cs.max_size[0].is_intrinsic_keyword()
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
             || row_dependent_ratio(cs)
@@ -211,7 +217,9 @@ fn try_answer_cold_grid_inner(
         }
         let align_x = item_alignment(s, cs, 0).0;
         let align_y = item_alignment(s, cs, 1).0;
-        if align_x == AlignSelf::Baseline || align_y == AlignSelf::Baseline {
+        if matches!(align_x, AlignSelf::Baseline | AlignSelf::LastBaseline)
+            || matches!(align_y, AlignSelf::Baseline | AlignSelf::LastBaseline)
+        {
             return None;
         }
         let place =

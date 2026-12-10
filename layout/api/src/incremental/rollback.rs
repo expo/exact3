@@ -410,7 +410,7 @@ mod tests {
             leaf,
             BoxStyle {
                 writing: Writing {
-                    mode: WritingMode::VerticalRl,
+                    mode: WritingMode::SidewaysRl,
                     ..Default::default()
                 },
                 ..Default::default()
@@ -456,7 +456,7 @@ mod tests {
                 tip
             });
             let mut style = BoxStyle::default();
-            style.writing.mode = WritingMode::VerticalRl;
+            style.writing.mode = WritingMode::SidewaysRl;
             style.size[0] = LengthValue::Percent(0.5);
             style
                 .flex_item_keywords

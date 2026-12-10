@@ -741,30 +741,56 @@ fn answer(
     let [top, right, bottom, left] =
         resolve_nonneg_edges(&style.padding, space.percent_basis[0], calc)?;
     let border = style.padding_edge_inset();
-    let edges = [
-        left + right + border.left + border.right,
-        top + bottom + border.top + border.bottom,
-    ];
-    let content = |values| -> Result<_, UnitDiagnostic> {
-        let values = resolve_lengths(values, space.percent_basis, calc)?;
-        Ok([0, 1].map(|a| {
-            values[a].map(|v| match style.box_sizing {
-                BoxSizing::ContentBox => (v - style.gutter_extent(a)).max(ZERO),
-                BoxSizing::BorderBox => (v - edges[a]).max(ZERO),
-            })
-        }))
+    let vertical = style.writing.mode.is_vertical();
+    let edges = if vertical {
+        [
+            top + bottom + border.top + border.bottom,
+            left + right + border.left + border.right,
+        ]
+    } else {
+        [
+            left + right + border.left + border.right,
+            top + bottom + border.top + border.bottom,
+        ]
     };
+    let resolve_axis =
+        |values: [LengthValue; 2], default_val: U| -> Result<[Option<U>; 2], UnitDiagnostic> {
+            let mut out = [None; 2];
+            for a in 0..2 {
+                if values[a].is_stretch() {
+                    if let Some(border_sz) = resolve_stretch(
+                        style,
+                        a,
+                        space.percent_basis[a],
+                        space.percent_basis[0],
+                        edges[a],
+                        calc,
+                    )? {
+                        out[a] = Some((border_sz - edges[a]).max(ZERO));
+                    }
+                } else if values[a] != LengthValue::Auto {
+                    if let Some(v) = resolve_length(values[a], space.percent_basis[a], calc)? {
+                        out[a] = Some(match style.box_sizing {
+                            BoxSizing::ContentBox => (v - style.gutter_extent(a)).max(ZERO),
+                            BoxSizing::BorderBox => (v - edges[a]).max(ZERO),
+                        });
+                    }
+                }
+            }
+            let _ = default_val;
+            Ok(out)
+        };
     let specified = if style.size == [LengthValue::Auto; 2] {
         [None; 2]
     } else {
-        content(style.size)?
+        resolve_axis(style.size, ZERO)?
     };
     let mut min = if (style.min_size[0] == LengthValue::Auto || style.min_size[0].is_zero_px())
         && (style.min_size[1] == LengthValue::Auto || style.min_size[1].is_zero_px())
     {
         [ZERO; 2]
     } else {
-        content(style.min_size)?.map(Option::unwrap_or_default)
+        resolve_axis(style.min_size, ZERO)?.map(Option::unwrap_or_default)
     };
     if intrinsic_query && style.leaf_sizing.is_replaced() && space.percent_basis[0].is_none() {
         if let Some(v) = resolve_length(style.min_size[0], Some(ZERO), calc)? {
@@ -777,7 +803,7 @@ fn answer(
     let mut max = if style.max_size == [LengthValue::Auto; 2] {
         [U::MAX; 2]
     } else {
-        content(style.max_size)?.map(|v| v.unwrap_or(U::MAX))
+        resolve_axis(style.max_size, U::MAX)?.map(|v| v.unwrap_or(U::MAX))
     };
     for a in 0..2 {
         if space.ignore_own_bounds[a] {
@@ -796,9 +822,12 @@ fn answer(
             })
     });
     let positioned = matches!(style.position, Position::Absolute | Position::Fixed);
+    let inline_insets = if vertical { [0, 2] } else { [3, 1] };
     if positioned
         && !style.leaf_sizing.is_replaced()
-        && [3, 1].iter().all(|&i| style.inset[i] != LengthValue::Auto)
+        && inline_insets
+            .iter()
+            .all(|&i| style.inset[i] != LengthValue::Auto)
         && known[0].is_none()
         && (known[1].is_none() || style.aspect_ratio.is_none())
         && !intrinsic_query
@@ -820,7 +849,10 @@ fn answer(
     let simple = !style.leaf_sizing.is_replaced()
         && style.aspect_ratio.is_none()
         && answer.ratio.is_none()
-        && !style.is_scroll_container();
+        && !style.is_scroll_container()
+        && !style.size[0].is_intrinsic_keyword()
+        && !style.min_size[0].is_intrinsic_keyword()
+        && !style.max_size[0].is_intrinsic_keyword();
     if !simple {
         return answer_complex(
             source,
@@ -891,8 +923,17 @@ fn answer(
         )?
         .baseline
     };
-    let baseline = baseline.map(|b| b + top + border.top);
-    let [width, height] = size;
+    let block_start = match style.writing.mode {
+        WritingMode::HorizontalTb => top + border.top,
+        WritingMode::VerticalRl | WritingMode::SidewaysRl => right + border.right,
+        WritingMode::VerticalLr | WritingMode::SidewaysLr => left + border.left,
+    };
+    let baseline = baseline.map(|b| b + block_start);
+    let [width, height] = if style.writing.mode.is_vertical() {
+        [size[1], size[0]]
+    } else {
+        size
+    };
     Ok(FrameAnswer::Layout(ctx.arena.insert(Fragment {
         node: ctx.node,
         key: ctx.key.unwrap(),
@@ -951,7 +992,10 @@ fn answer_complex(
 ) -> Result<FrameAnswer, LayoutRefusal> {
     let [top, right, bottom, left] = padding;
     let calc = ctx.tree.calc_table();
-    let clamp = |a: usize, v: U| v.min(max[a]).max(min[a]);
+    let mut min = min;
+    let mut max = max;
+    let mut known = known;
+    let clamp_bounds = |a: usize, min: [U; 2], max: [U; 2], v: U| v.min(max[a]).max(min[a]);
     let available_inline = match space.available[0] {
         Available::Definite(v) => Some((v - edges[0]).max(ZERO)),
         _ => None,
@@ -993,13 +1037,92 @@ fn answer_complex(
     };
     let transfer = |axis: usize, value: U| -> Result<U, UnitDiagnostic> {
         let from = value + ratio_edges[axis];
+        let vertical = style.writing.mode.is_vertical();
+        let to_width = (axis == 1) ^ vertical;
         let to = match (natural, authored) {
             (Some(ratio), _) => transfer_natural(ratio, natural_components, axis, from)?,
-            (None, Some(ratio)) => ratio.transfer(from, axis == 1),
+            (None, Some(ratio)) => ratio.transfer(from, to_width),
             (None, None) => unreachable!("a ratio was selected"),
         };
         Ok((to - ratio_edges[1 - axis]).max(ZERO))
     };
+    // Resolve intrinsic sizing keywords (`min-content`, `max-content`, `fit-content`) on
+    // replaced/complex leaves (CSS Sizing 3 §5): natural content size (or transferred from
+    // a definite cross axis) fills in the keyword min/max/preferred bounds.
+    if style.leaf_sizing.is_replaced() {
+        // We need the raw content size without keyword-induced sizing suppression;
+        // evaluate min/max keywords first, then re-clamp `known` against updated bounds,
+        // and only THEN transfer definite cross sizes through aspect-ratio!
+        let nat = [answer.contributions[0], answer.contributions[1]];
+        let avail_content = [
+            available_inline,
+            match space.available[1] {
+                Available::Definite(v) => Some((v - edges[1]).max(ZERO)),
+                _ => None,
+            },
+        ];
+        // First pass: resolve block-axis min/max keywords from natural block size so
+        // `known[1]` gets clamped before transferring to inline axis.
+        if !space.ignore_own_bounds[1] {
+            if let Some(kw) = style.min_size[1].intrinsic_keyword() {
+                if let Some(v) = kw.evaluate(nat[1], avail_content[1]) {
+                    min[1] = min[1].max(v);
+                }
+            }
+            if let Some(kw) = style.max_size[1].intrinsic_keyword() {
+                if let Some(v) = kw.evaluate(nat[1], avail_content[1]) {
+                    max[1] = max[1].min(v);
+                }
+            }
+        }
+        if space.fixed[1].is_none() {
+            if let Some(v) = known[1] {
+                known[1] = Some(clamp_bounds(1, min, max, v));
+            } else if !space.ignore_own_size[1] {
+                if let Some(kw) = style.size[1].intrinsic_keyword() {
+                    if let Some(v) = kw.evaluate(nat[1], avail_content[1]) {
+                        known[1] = Some(clamp_bounds(1, min, max, v));
+                    }
+                }
+            }
+        }
+        // Second pass: compute inline intrinsic contribution (transferred from definite block
+        // if ratio present) and resolve inline-axis min/max/preferred keywords.
+        let mut nat0 = nat[0];
+        if has_ratio {
+            if let Some(h) = known[1] {
+                let w = transfer(1, h)?;
+                nat0 = MinMaxSizes {
+                    min_content: w,
+                    max_content: w,
+                };
+            }
+        }
+        if !space.ignore_own_bounds[0] {
+            if let Some(kw) = style.min_size[0].intrinsic_keyword() {
+                if let Some(v) = kw.evaluate(nat0, avail_content[0]) {
+                    min[0] = min[0].max(v);
+                }
+            }
+            if let Some(kw) = style.max_size[0].intrinsic_keyword() {
+                if let Some(v) = kw.evaluate(nat0, avail_content[0]) {
+                    max[0] = max[0].min(v);
+                }
+            }
+        }
+        if space.fixed[0].is_none() {
+            if let Some(v) = known[0] {
+                known[0] = Some(clamp_bounds(0, min, max, v));
+            } else if !space.ignore_own_size[0] {
+                if let Some(kw) = style.size[0].intrinsic_keyword() {
+                    if let Some(v) = kw.evaluate(nat0, avail_content[0]) {
+                        known[0] = Some(clamp_bounds(0, min, max, v));
+                    }
+                }
+            }
+        }
+    }
+    let clamp = |a: usize, v: U| clamp_bounds(a, min, max, v);
     let size_for = |inline: U, block: U| -> Result<[U; 2], LayoutRefusal> {
         let mut size = [known[0].unwrap_or(inline), known[1].unwrap_or(block)];
         if has_ratio {
@@ -1082,8 +1205,17 @@ fn answer_complex(
     } else {
         read(source, ctx, final_known)?.baseline
     };
-    let baseline = baseline.map(|b| b + top + border.top);
-    let [width, height] = size;
+    let block_start = match style.writing.mode {
+        WritingMode::HorizontalTb => top + border.top,
+        WritingMode::VerticalRl | WritingMode::SidewaysRl => right + border.right,
+        WritingMode::VerticalLr | WritingMode::SidewaysLr => left + border.left,
+    };
+    let baseline = baseline.map(|b| b + block_start);
+    let [width, height] = if style.writing.mode.is_vertical() {
+        [size[1], size[0]]
+    } else {
+        size
+    };
     Ok(FrameAnswer::Layout(ctx.arena.insert(Fragment {
         node: ctx.node,
         key: ctx.key.unwrap(),

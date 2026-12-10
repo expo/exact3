@@ -578,6 +578,9 @@ pub(super) fn container_is_simple(tree: &dyn LayoutTree, node: NodeKey, s: &BoxS
         && (s.aspect_ratio.is_none() || block_has_only_abs_children(tree, tree.children(node)))
         && non_scrolling_overflow(s)
         && s.columns.is_none()
+        && !s.size[0].is_intrinsic_keyword()
+        && !s.min_size[0].is_intrinsic_keyword()
+        && !s.max_size[0].is_intrinsic_keyword()
         && tree.text(node).is_empty()
 }
 
@@ -589,6 +592,9 @@ pub(super) fn root_container_is_simple(tree: &dyn LayoutTree, node: NodeKey, s: 
         && matches!(s.flex_direction, FlexDirection::Row | FlexDirection::Column)
         && non_scrolling_overflow(s)
         && s.columns.is_none()
+        && !s.size[0].is_intrinsic_keyword()
+        && !s.min_size[0].is_intrinsic_keyword()
+        && !s.max_size[0].is_intrinsic_keyword()
         && tree.text(node).is_empty()
 }
 
@@ -658,9 +664,15 @@ pub(super) fn child_is_simple_inner(
         || cs.writing != Writing::default()
         || cs.columns.is_some()
         || cs.flex_item_keywords != FlexItemKeywords::default()
+        || cs.size[0].is_intrinsic_keyword()
+        || cs.min_size[0].is_intrinsic_keyword()
+        || cs.max_size[0].is_intrinsic_keyword()
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
-        || (a == 1 && align(parent, cs) == AlignItems::Baseline)
+        || matches!(
+            align(parent, cs),
+            AlignItems::Baseline | AlignItems::LastBaseline
+        )
     {
         return SubtreeCheck::No;
     }

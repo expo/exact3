@@ -922,6 +922,7 @@ grow = [
     [-6663, "Extract game/asset-bake into its own pieces.toml row (LLP 1233.000 D3.2)."],
     [-5097, "Extract game/web into its own pieces.toml row (LLP 1233.000 D3.2)."],
     [8, "Import and evaluate game/web/bun-pin.mjs first in game/dev/control.mjs, game/dev/playtest.mjs, and game/scripts/determinism.mjs."],
+    [13, "LLP 1244 D1: add zero-dep OsTextBridge trait in game/host/src/text.rs."],
 ]
 
 [[piece]]
@@ -1010,6 +1011,7 @@ grow = [
     [88, "LLP 1226.003 D2 opt-in dev-observer Session::tape capsule exporter and bounded FrameTimingLog ring"],
     [16, "LLP 1227 D1: opt-in HostedWorld audio_output handle and lifecycle pause-bit propagation"],
     [65, "LLP 1239 D3: opt-in FrameOverlay hook and continuous-frame demand on HostedWorld for compute/indirect/painter composition"],
+    [15, "LLP 1244 D1: forward optional session-owned OsTextBridge from HostedWorld into FrameOverlay."],
 ]
 
 [[piece]]
@@ -1066,6 +1068,7 @@ grow = [
   [459, "LLP 1227 D3: audited NDK AAudio low-latency stereo driver in surface-ffi, hostless MobileAudioController with disconnect reconnect/backoff, and Pump/Library wiring"],
   [37, "LLP 1232.001 D2: replace hardcoded Vulkan capability constant with select_capabilities(supported) runtime negotiation in game/android."],
   [2, "LLP 1239 D1: admit optional Capabilities::INDIRECT_FIRST_INSTANCE in game/android/src/vulkan.rs select_capabilities."],
+  [17, "LLP 1244 D1: bridge Boot.os_text JNI callbacks into HostedWorld::set_os_text_bridge in game/android/src/product.rs."],
 ]
 
 [[piece]]
@@ -1184,6 +1187,7 @@ grow = [
   [2002, "Add chunk-shared incremental CSS Grid patching (Sparse row-height shifts and Dense in-place edits), TX Grid boundary cold-patch, FontInstance::generic, and abs-only aspect-ratio flex cards."],
   [182, "Synthesize CSS Box Alignment 3 §9.1 margin-box baselines for empty grid items in layout/grid and compute side-aware float-run max-content widths across floats, independent BFCs, normal blocks, and inline runs in layout/block (LLP 1236.001 D1)."],
   [12, "Add transactional LayoutJob::txn_set_paragraph_limit for Tier-2 line-clamp with undo rollback in layout/api/src/incremental.rs."],
+  [2108, "LLP 1244 D2: admit vertical writing modes (vertical-rl/vertical-lr), orthogonal block/flex/grid items, native non-flex intrinsic keywords (min-content/max-content/fit-content/stretch), LastBaseline alignment, clearing <br>, display: flow-root, multi-occurrence/unknown named grid lines, and abspos self-alignment across layout/{api,block,flex,grid,corpus} (49 -> 345 WPT matches, 0 differs)."],
 ]
 
 [[piece]]
@@ -1365,7 +1369,7 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
-grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"], [1, "Name libaaudio.so among the libraries the platform provides to the game package, which links it since AAudio landed (LLP 1183.014 N13)."], [2, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Android hybrid release binaries in android/tool/src/hybrid_verify.rs."], [10, "Widen Android hybrid_verify.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."], [50, "Allow hybrid APK verification to fall back from Android platform TARGET_SDK to the highest installed platforms/android-N (N >= TARGET_SDK) while preserving the strict pin for Hello and game builds."], [40, "Allow bundled local image assets under assets/app_assets/ in hybrid APK verification with preserved <=16 non-image entry bound, uncompressed-size empty check, and path traversal/extension validation."], [19, "LLP 1239 D3: support [package.metadata.exact.world] capabilities = true in android/tool/src/world_table.rs."], [7, "LLP 1239 D3: dispatch vector-swarm Vulkan shader bundle verification in android/tool/src/hybrid_verify.rs."], [37, "Add gen-launch-exls CLI and hybrid_verify.rs EXLS v1 allowlist, digest verification, and P9 zero-launch enforcement (LLP 1240.002 D3)."]]
+grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"], [1, "Name libaaudio.so among the libraries the platform provides to the game package, which links it since AAudio landed (LLP 1183.014 N13)."], [2, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Android hybrid release binaries in android/tool/src/hybrid_verify.rs."], [10, "Widen Android hybrid_verify.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."], [50, "Allow hybrid APK verification to fall back from Android platform TARGET_SDK to the highest installed platforms/android-N (N >= TARGET_SDK) while preserving the strict pin for Hello and game builds."], [40, "Allow bundled local image assets under assets/app_assets/ in hybrid APK verification with preserved <=16 non-image entry bound, uncompressed-size empty check, and path traversal/extension validation."], [19, "LLP 1239 D3: support [package.metadata.exact.world] capabilities = true in android/tool/src/world_table.rs."], [7, "LLP 1239 D3: dispatch vector-swarm Vulkan shader bundle verification in android/tool/src/hybrid_verify.rs."], [37, "Add gen-launch-exls CLI and hybrid_verify.rs EXLS v1 allowlist, digest verification, and P9 zero-launch enforcement (LLP 1240.002 D3)."], [7, "LLP 1244 D1: verify P9 zero-world DEX isolation for ExactWorldGlyphs in android/tool/src/hybrid_verify.rs."]]
 
 [[piece]]
 path = "android/hello"
@@ -1447,6 +1451,7 @@ grow = [
   [35, "Keep each contact's farthest pending move from where it went down beside its latest, so a run that strays and returns before a drain shows it strayed (LLP 1183.014 N6)."],
   [83, "Rank a contact's excursions in the world's sixty-fourths of a point without overflow, put a return move that finds no slot in place of the latest, and in a batch credit merged slots and give first moves their slots before return moves, with their seeds (LLP 1183.014 N6)."],
   [22, "Move PostInbox close out of stamp lifecycle macro into close/nativeDestroy with regression test (LLP 1239 D3)."],
+  [436, "LLP 1244 D1: add session-owned ExactWorldGlyphs API 31+ TextRunShaper/Canvas glyph rasterizer and JNI OsTextCallbacks in android/shell."],
 ]
 
 [[piece]]
@@ -1538,3 +1543,10 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-vector-swarm"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-vector-swarm seeded_"
 interface = "game/fixtures/vector-swarm/src/lib.rs"
 ceiling = 2000
+
+[[piece]]
+path = "game/os-text"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-os-text"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-os-text seeded_"
+interface = "game/os-text/src/lib.rs"
+ceiling = 1500

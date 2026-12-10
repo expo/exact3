@@ -163,6 +163,16 @@ Without one of the two, a reviewer refuses the change.
   per-app Mac catalogue linking), a thin Tier-1 + `URLSession` `dev-device` walking skeleton on
   `engine/core`, and an immutable per-head hash-chained signed release catalog (`trust/catalog.txt`)
   verified in `toolchain/src/catalog.rs`.
+- **Session-scoped OS-font `GlyphRasterizer` bridge (`exact-game-os-text`) and WPT CSS Layout `O4` solver expansion**
+  ([LLP 1244](../llp/1244-os-glyph-bridge-and-wpt-o4-layout-solvers.rfc.md) D1–D2; owner waiver
+  2026-12-09): adds zero-root-dep Apple CoreText/CoreGraphics and Android `TextRunShaper`/`Canvas`
+  OS glyph shaping & rasterization (`Alpha8` + premultiplied `Rgba8` color emoji) into
+  `gpu/painter` Slice 2 for `apps/vector-swarm` (`0 B` in `apps/hello` and non-text worlds, `P12`
+  session-scoped caches), and expands production `layout/{api,block,flex,grid}` solvers with
+  vertical writing modes (`vertical-rl`/`vertical-lr`), orthogonal items, native `min-content`/
+  `max-content`/`fit-content`/`stretch`, `LastBaseline`, clearing `<br>`, `display: flow-root`,
+  multi-occurrence/unknown named grid lines, and abspos self-alignment (`49 -> 345 / 1,056` WPT
+  matches, `0` differs against pinned `HeadlessChrome/156.0.8078.4`).
 
 ## Named debt carried past M2
 

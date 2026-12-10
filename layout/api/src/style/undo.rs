@@ -684,6 +684,12 @@ impl SimpleTree {
 
     pub(crate) fn style_hints(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDeps) -> SubtreeHints {
         let natural_ok = matches!(s.display, Display::Block | Display::Flex)
+            && !s.size[0].is_intrinsic_keyword()
+            && !s.min_size[0].is_intrinsic_keyword()
+            && !s.max_size[0].is_intrinsic_keyword()
+            && !s.size[1].is_intrinsic_keyword()
+            && !s.min_size[1].is_intrinsic_keyword()
+            && !s.max_size[1].is_intrinsic_keyword()
             && (s.display != Display::Flex
                 || s.flex_wrap == FlexWrap::Nowrap
                 || matches!(
