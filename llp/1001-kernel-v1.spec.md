@@ -2,7 +2,7 @@
 
 **Type:** Spec
 **Status:** Stub; public text pending
-**Governs:** `kernel/`, `textflow/`, `vendor/taffy/`, `color/`, `motion/`, `num/`, `svg-filter/`
+**Governs:** `kernel/`, `textflow/`, `color/`, `motion/`, `num/`, `svg-filter/`
 
 exact2's kernel as built: a binary command stream applied transactionally, layout by Taffy, and columnar exports. It names the web as layout's oracle and declares each place where the kernel deviates from CSS.
 

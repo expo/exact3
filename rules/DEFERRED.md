@@ -41,9 +41,10 @@ Without one of the two, a reviewer refuses the change.
 
 - **A second shipping UI engine.** One `Engine` implementation ships. Exact 3 ships `engine/core`
   (LLP 1190) and its coupled `layout/`/`text/` solvers (LLP 1186) as that single engine (LLP 1207
-  D2, Q1). `engine/interim`, `engine/calls`, `engine/images` (last commit: `3b1af2b9c~1`), and
-  copied `runner/` (`exact-runner`, last commit: `2f5908b85~1`, LLP 1230) are deleted; copied
-  `kernel/` and `vendor/taffy/` remain only until their final test and compiler cutovers finish.
+  D2, Q1). `engine/interim`, `engine/calls`, `engine/images` (last commit: `3b1af2b9c~1`),
+  copied `runner/` (`exact-runner`, last commit: `2f5908b85~1`, LLP 1230), and vendored
+  `vendor/taffy/` (last commit: `9478c5a93`) are deleted; copied `kernel/` (now backed directly by
+  `exact-layout`) remains only until its final test and compiler cutovers finish.
 - **A second shipping Web host.** `web/` (`exact-static-web`) is the single shipping Web compiler
   and runtime (`LLP 1241`). Last commit holding the retired copied exact2 web stack (`host/web-js/`,
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`

@@ -172,6 +172,7 @@ grow = [
   [5, "Re-export exact_schema::text measurement vocabulary in scene/src/text.rs when kernel feature is absent (LLP 1237.000 D2)."],
   [10, "Generate TIER2_VECTORS_HEADERS (-images-vectors*-tier2) and fix RFC 4648 base64 sextet 56 typo in scene/codegen_exgl.rs."],
   [4, "Raise isolating or non-level-0 PaintOrder nodes (rank != 1 || isolated != 0) to UIKit View tier in scene/build.rs."],
+  [8, "Compute overflow clipping directly from exact-kernel StyleProps in scene/src/walk.rs after retiring StyleTaffy."],
 ]
 
 [[piece]]
@@ -479,6 +480,7 @@ grow = [
   [-554, "Delete engine/core-engine/src/uses.rs (-997 lines, W5) and add native no_std Slice B framed component execution (local slots, curried action props, nested DAGs, and slot fills) across core, core-regions, core-plan, and core-engine (LLP 1243.002 D2)."],
   [37, "Replace dense O(rows * total_colspan) table grid matrix with sparse downward-span intervals in engine/core-layout, decouple navigationBack guard selection from dialog_commands_required, and bound Event::Clock seek timer fires (LLP 1245 Wave 1)."],
   [30, "Admit and carry dynamic TextInput PropId::Type bindings in engine/core-plan and resolve live FieldHints.secure and keyboard traits in engine/core-engine publication (LLP 1246.000 D1)."],
+  [4, "Allow empty [patch.crates-io] in engine/carrier/src/build.rs after retiring vendor/taffy."],
 ]
 
 [[piece]]
@@ -712,11 +714,6 @@ ceiling = 400
 path = "tools/browser"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/web.toml)."
-
-[[piece]]
-path = "vendor"
-exception = "vendored"
-reason = "Third-party sources retain their licences and project tests."
 
 [[piece]]
 path = "loader"
@@ -1186,7 +1183,7 @@ grow = [
   [182, "Synthesize CSS Box Alignment 3 §9.1 margin-box baselines for empty grid items in layout/grid and compute side-aware float-run max-content widths across floats, independent BFCs, normal blocks, and inline runs in layout/block (LLP 1236.001 D1)."],
   [12, "Add transactional LayoutJob::txn_set_paragraph_limit for Tier-2 line-clamp with undo rollback in layout/api/src/incremental.rs."],
   [2108, "LLP 1244 D2: admit vertical writing modes (vertical-rl/vertical-lr), orthogonal block/flex/grid items, native non-flex intrinsic keywords (min-content/max-content/fit-content/stretch), LastBaseline alignment, clearing <br>, display: flow-root, multi-occurrence/unknown named grid lines, and abspos self-alignment across layout/{api,block,flex,grid,corpus} (49 -> 345 WPT matches, 0 differs)."],
-  [135, "Add native absolute_clearance/inset_credit, optional grid track_limit override, measured block alignment factory, fixed-size flex scrollbar-gutter handling, and receipt remaining-budget guard for exact-kernel's layout bridge."],
+  [140, "Add native absolute_clearance/inset_credit, optional grid track_limit override, O(1) definite placement and duplicate span coalescing, measured block alignment factory, fixed-size flex scrollbar-gutter handling, and receipt remaining-budget guard for exact-kernel's layout bridge."],
 ]
 
 [[piece]]
