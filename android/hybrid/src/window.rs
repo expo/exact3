@@ -70,6 +70,37 @@ impl Session {
         measure: M,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        Self::new_in_app_with_kept(
+            app,
+            session_id,
+            is_primary,
+            rooted,
+            initial_url,
+            saved_nav,
+            None,
+            viewport,
+            insets,
+            measure,
+            wake,
+        )
+    }
+
+    /// Boot a multi-window session with an optional persisted `EXKP` kept-answers image
+    /// (`LLP 1240.002` D4). Secondary/rooted windows ignore kept images (`P12`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_in_app_with_kept<M: AndroidMeasure>(
+        app: &AndroidApp,
+        session_id: u64,
+        is_primary: bool,
+        rooted: bool,
+        initial_url: &str,
+        saved_nav: Option<&[u8]>,
+        kept: Option<&[u8]>,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         Self::new_in_app_with_hook(
             app,
             session_id,
@@ -77,6 +108,7 @@ impl Session {
             rooted,
             initial_url,
             saved_nav,
+            kept.filter(|_| is_primary && !rooted),
             viewport,
             insets,
             measure,
@@ -112,6 +144,7 @@ impl Session {
             rooted,
             initial_url,
             saved_nav,
+            None,
             viewport,
             insets,
             measure,
@@ -134,6 +167,7 @@ impl Session {
         rooted: bool,
         initial_url: &str,
         saved_nav: Option<&[u8]>,
+        kept: Option<&[u8]>,
         viewport: Viewport,
         insets: SafeAreaInsets,
         measure: M,
@@ -148,6 +182,7 @@ impl Session {
             rooted,
             initial_url,
             saved_nav,
+            kept.filter(|_| is_primary && !rooted),
             viewport,
             insets,
             measure,
@@ -169,6 +204,7 @@ impl Session {
         rooted: bool,
         initial_url: &str,
         saved_nav: Option<&[u8]>,
+        kept: Option<&[u8]>,
         viewport: Viewport,
         insets: SafeAreaInsets,
         measure: M,
@@ -198,7 +234,11 @@ impl Session {
         }
         #[cfg(not(exact_native))]
         let _ = insets;
-        engine.open(url).map_err(|r| {
+        let open_res = match kept.filter(|b| !b.is_empty()) {
+            Some(bytes) => exact_engine_api::KeptAnswers::open_kept(&mut engine, url, bytes),
+            None => engine.open(url),
+        };
+        open_res.map_err(|r| {
             format!(
                 "the window refused to open {}: {:?} ({})",
                 url_named(url),

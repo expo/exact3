@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 exact-delivery = { path = "../../delivery" }
+exact-loader = { path = "../../loader" }
 exact-module-schema = { path = "../../modules/schema" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

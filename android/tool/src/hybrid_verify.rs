@@ -25,6 +25,7 @@ const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 const HYBRID_PLAN: &str = "assets/app.plan";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
+const HYBRID_LAUNCH_EXLS: &str = "assets/launch.exls";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
 const BUNDLED_ASSET_PREFIX: &str = "assets/app_assets/";
 /// Maximum non-image entries (manifest, resources, dex, libraries, plan, world/shader assets).
@@ -488,6 +489,8 @@ pub(crate) fn verify_hybrid_with(
     let mut android_lib: Option<&[u8]> = None;
     let mut surface_lib: Option<&[u8]> = None;
     let mut dex_entries: Vec<&[u8]> = Vec::new();
+    let mut plan_bytes: Option<&[u8]> = None;
+    let mut launch_exls_bytes: Option<&[u8]> = None;
     let mut world_name_bytes: Option<&[u8]> = None;
     let mut shader_entry: Option<(&str, &[u8])> = None;
     let mut asset_entry: Option<(&str, &[u8])> = None;
@@ -529,9 +532,22 @@ pub(crate) fn verify_hybrid_with(
                 if item.data.is_empty() {
                     return Err("assets/app.plan is empty".into());
                 }
+                plan_bytes = Some(item.data);
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
+            HYBRID_LAUNCH_EXLS => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{HYBRID_LAUNCH_EXLS} must be stored uncompressed (aapt2 -0 .exls)"
+                    ));
+                }
+                if item.data.is_empty() {
+                    return Err(format!("{HYBRID_LAUNCH_EXLS} is empty (violates P9)"));
+                }
+                launch_exls_bytes = Some(item.data);
+                sizes.plan += len;
+            }
             ORIGIN_ASSET => {
                 if !expected.allow_cleartext {
                     return Err(format!(
@@ -643,6 +659,18 @@ pub(crate) fn verify_hybrid_with(
         || android_lib.is_none()
     {
         return Err("required hybrid APK entries are missing".into());
+    }
+
+    // Fail-closed EXLS v1 validation & P9 zero-launch enforcement (`LLP 1240.002` D3).
+    if let Some(exls) = launch_exls_bytes {
+        let plan = plan_bytes.ok_or("assets/app.plan missing beside assets/launch.exls")?;
+        let manifest = exact_loader::exls::decode(exls, Some(plan), expected.allow_cleartext)
+            .map_err(|e| format!("{HYBRID_LAUNCH_EXLS} validation failed: {e}"))?;
+        if manifest.pre_url_rows.is_empty() && !manifest.has_route_dependent() {
+            return Err(format!(
+                "{HYBRID_LAUNCH_EXLS} has zero launch rows (violates P9 zero-cost isolation)"
+            ));
+        }
     }
 
     // Dynamic NEEDED checks on stored ELF libraries.

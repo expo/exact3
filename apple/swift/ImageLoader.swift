@@ -37,9 +37,9 @@ final class ImageLoader {
   }
   let session: URLSession
   let diskCache: ImageDiskCache
-  private let delegate: ImageSessionDelegate
+  let delegate: ImageSessionDelegate
   let scheduler: ImageDecodeScheduler
-  private var flights: [URL: Flight] = [:]
+  var flights: [URL: Flight] = [:]
   private var delivered: NSMutableSet?
   private var decoded: [NSString: LoadedImage] = [:]
   private var decodedOrder: [NSString] = []
@@ -126,27 +126,6 @@ final class ImageLoader {
     }
     session.invalidateAndCancel()
   }
-  func prefetch(_ urls: [URL], priority: ImagePriority = .prefetch) {
-    dispatchPrecondition(condition: .onQueue(.main))
-    for url in urls {
-      if diskCache.cachedByteCount(for: url) != nil || flights[url] != nil { continue }
-      let task = session.dataTask(with: ImageDiskCache.makeRequest(url))
-      task.priority = priority.taskPriority
-      delegate.register(task) { [weak self] data, response, error in
-        guard let self, error == nil, let data, !data.isEmpty,
-          let http = response, (200..<300).contains(http.statusCode)
-        else { return }
-        self.scheduler.enqueue(priority: priority) {
-          if (try? Self.decode(data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
-            != nil
-          {
-            self.diskCache.store(url, response: http, data: data)
-          }
-        }
-      }
-      task.resume()
-    }
-  }
   @discardableResult func load(
     _ url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat = 1,
     priority: ImagePriority = .visible,
@@ -230,25 +209,6 @@ final class ImageLoader {
     }
     task.resume()
     return ticket
-  }
-  private func revalidateBackground(_ url: URL, existing: ImageDiskCache.CachedEntry) {
-    let task = session.dataTask(with: ImageDiskCache.makeRequest(url, revalidating: existing))
-    task.priority = ImagePriority.prefetch.taskPriority
-    delegate.register(task) { [weak self] data, response, error in
-      guard let self, error == nil, let http = response else { return }
-      if http.statusCode == 304 {
-        self.diskCache.refreshMetadata(url, existing: existing, response: http)
-      } else if (200..<300).contains(http.statusCode), let data, !data.isEmpty {
-        self.scheduler.enqueue(priority: .prefetch) {
-          if (try? Self.decode(data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
-            != nil
-          {
-            self.diskCache.store(url, response: http, data: data)
-          }
-        }
-      }
-    }
-    task.resume()
   }
   // One decode per key at a time: picks the highest-priority pending demand first (`LLP 1240.003` D1).
   private func decodeNext(_ url: URL, _ flight: Flight) {

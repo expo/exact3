@@ -77,6 +77,14 @@ impl WindowState {
     }
 }
 
+/// Opt-in kept-answers state for plans declaring `keep` resources (`LLP 1240.002` D4).
+/// Boxed lazily inside `CoreEngine` so non-`keep` plans allocate zero bytes (`P9`).
+#[derive(Default)]
+pub(super) struct KeptStore {
+    pub(super) image: exact_core_plan::kept::KeptImage,
+    pub(super) dirty: bool,
+}
+
 /// Host measurement, layout driver hooks, style column, and host-supplied facts.
 pub(super) struct HostConfig {
     pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,

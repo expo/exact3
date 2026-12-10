@@ -212,6 +212,7 @@ pub struct CoreEngine<
     log: TurnLog,
     timing: ClockState,
     view: PublicationState<SELECT>,
+    kept: Option<Box<KeptStore>>,
     #[cfg(not(exact_core_no_std))]
     calls: CallMetrics,
     #[cfg(not(exact_core_no_std))]
@@ -358,6 +359,7 @@ where
             log: TurnLog::default(),
             timing: ClockState::default(),
             view: PublicationState::new(scene, generation, sites),
+            kept: None,
             #[cfg(not(exact_core_no_std))]
             calls: CallMetrics::default(),
             #[cfg(not(exact_core_no_std))]
@@ -465,6 +467,141 @@ where
 
     fn record(&mut self, cause: Cause, verdict: Verdict, writes: Vec<Write>) {
         self.record_with_arrival(cause, verdict, writes, None);
+    }
+
+    fn open_with_seed(
+        &mut self,
+        url: &str,
+        kept_seed: Option<&exact_core_plan::kept::KeptImage>,
+    ) -> Result<String, Refusal> {
+        // Boot refuses a router the product does not link (`ROUTES` false), so such a
+        // product opens no route and links no route code.
+        let routed = ROUTES && self.plan.router.is_some();
+        let canonical = match (routed, url) {
+            (true, _) => exact_core_route::canonical_url(&self.plan, Some(url))?,
+            (false, "/") => url.into(),
+            _ => {
+                return Err(Refusal {
+                    reason: Reason::UnknownRoute,
+                    detail: url.into(),
+                    fix: "open / for a plan without routes",
+                })
+            }
+        };
+        if self.session.is_some() {
+            if routed {
+                let mut writes = Vec::new();
+                let root = self.view.sites.roots.first().copied();
+                let handler = root.and_then(|id| {
+                    let s = self.session.as_ref()?;
+                    let reader = s.reader();
+                    reader.ancestor(id, |i| {
+                        s.handler(i, exact_plan::EventKind::Navigate).is_some()
+                    })
+                });
+                let verdict = if let Some(id) = handler {
+                    self.deliver_action(
+                        id,
+                        exact_plan::EventKind::Navigate,
+                        Some(exact_plan::Value::str(canonical.as_str())),
+                        &mut writes,
+                    )
+                } else {
+                    self.go(&canonical, &mut writes)
+                };
+                self.record(Cause::Open(canonical), verdict, writes);
+                if verdict != Verdict::Accepted {
+                    return Err(Refusal {
+                        reason: Reason::Table,
+                        detail: format!("{verdict:?}"),
+                        fix: verdict.fix(),
+                    });
+                }
+            }
+            return Ok(self.url.clone());
+        }
+        let inputs = self
+            .host
+            .session_inputs(self.view.scene.session(), &self.window);
+        let launch_rooted =
+            (ROUTES && self.window.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
+        let split_geom = self.window.split_geometry();
+        #[cfg(not(exact_core_no_std))]
+        let boot_now = self
+            .timing
+            .arm
+            .before_open
+            .as_mut()
+            .map_or(self.timing.boot_clock, |clock| {
+                clock_arm::clamp_clock(clock(), self.timing.boot_clock)
+            });
+        #[cfg(exact_core_no_std)]
+        let boot_now = self.timing.boot_clock;
+        let opened = self.admitted.boot_with_kept(
+            inputs,
+            self.window.viewport,
+            &canonical,
+            boot_now,
+            launch_rooted,
+            split_geom,
+            self.host.facts.as_deref().cloned(),
+            kept_seed,
+        );
+        let mut session = opened.map_err(|detail| {
+            let cause = Cause::Open(canonical.clone());
+            self.record(cause, Verdict::CommitRefused, Vec::new());
+            match LayoutRefusalKey::named(&detail) {
+                Some(key) => layout_refusal(key),
+                None => Refusal {
+                    reason: Reason::Table,
+                    detail,
+                    fix: "repair the plan or launch URL, or regenerate its evaluator links",
+                },
+            }
+        })?;
+        // A launch the table spells is installed; one it refuses is refused before the
+        // session is, so a host is never told a URL the table did not give.
+        let Some((canonical, entries)) = routing::projection::<DATA, ROUTES, SELECT>(
+            &self.plan,
+            &session,
+            self.window.split_geometry(),
+        ) else {
+            // The refused session's layout is the closing host's to release in steps.
+            self.closed = after(self.closed.take(), session.take_layout_retirement());
+            self.record(
+                Cause::Open(canonical.clone()),
+                Verdict::CommitRefused,
+                Vec::new(),
+            );
+            return Err(Refusal {
+                reason: Reason::Table,
+                detail: format!("{canonical} launches at a location the table refuses"),
+                fix: "open a URL the routes table spells",
+            });
+        };
+        let writes = journal::initial_writes(&self.plan, &session);
+        // A product without a router holds no entry, so it has none to replace.
+        self.view.entries = entries;
+        if ROUTES {
+            self.view.covered.clear();
+            #[cfg(exact_native)]
+            self.view.covered_headers.clear();
+        }
+        self.session = Some(session);
+        #[cfg(not(exact_core_no_std))]
+        {
+            self.host.image_intrinsics.clear();
+            self.calls.reset();
+        }
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        self.sync_dialog_open();
+        #[cfg(not(exact_core_no_std))]
+        self.install_before_open_clock();
+        self.url = canonical.clone();
+        self.sync_window_target();
+        self.view.status.changed(false);
+        self.record(Cause::Open(canonical.clone()), Verdict::Accepted, writes);
+        Ok(canonical)
     }
 
     fn record_with_arrival(
@@ -831,133 +968,7 @@ where
     }
 
     fn open(&mut self, url: &str) -> Result<String, Refusal> {
-        // Boot refuses a router the product does not link (`ROUTES` false), so such a
-        // product opens no route and links no route code.
-        let routed = ROUTES && self.plan.router.is_some();
-        let canonical = match (routed, url) {
-            (true, _) => exact_core_route::canonical_url(&self.plan, Some(url))?,
-            (false, "/") => url.into(),
-            _ => {
-                return Err(Refusal {
-                    reason: Reason::UnknownRoute,
-                    detail: url.into(),
-                    fix: "open / for a plan without routes",
-                })
-            }
-        };
-        if self.session.is_some() {
-            if routed {
-                let mut writes = Vec::new();
-                let root = self.view.sites.roots.first().copied();
-                let handler = root.and_then(|id| {
-                    let s = self.session.as_ref()?;
-                    let reader = s.reader();
-                    reader.ancestor(id, |i| {
-                        s.handler(i, exact_plan::EventKind::Navigate).is_some()
-                    })
-                });
-                let verdict = if let Some(id) = handler {
-                    self.deliver_action(
-                        id,
-                        exact_plan::EventKind::Navigate,
-                        Some(exact_plan::Value::str(canonical.as_str())),
-                        &mut writes,
-                    )
-                } else {
-                    self.go(&canonical, &mut writes)
-                };
-                self.record(Cause::Open(canonical), verdict, writes);
-                if verdict != Verdict::Accepted {
-                    return Err(Refusal {
-                        reason: Reason::Table,
-                        detail: format!("{verdict:?}"),
-                        fix: verdict.fix(),
-                    });
-                }
-            }
-            return Ok(self.url.clone());
-        }
-        let inputs = self
-            .host
-            .session_inputs(self.view.scene.session(), &self.window);
-        let launch_rooted =
-            (ROUTES && self.window.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
-        let split_geom = self.window.split_geometry();
-        #[cfg(not(exact_core_no_std))]
-        let boot_now = self
-            .timing
-            .arm
-            .before_open
-            .as_mut()
-            .map_or(self.timing.boot_clock, |clock| {
-                clock_arm::clamp_clock(clock(), self.timing.boot_clock)
-            });
-        #[cfg(exact_core_no_std)]
-        let boot_now = self.timing.boot_clock;
-        let opened = self.admitted.boot_with_options(
-            inputs,
-            self.window.viewport,
-            &canonical,
-            boot_now,
-            launch_rooted,
-            split_geom,
-            self.host.facts.as_deref().cloned(),
-        );
-        let mut session = opened.map_err(|detail| {
-            let cause = Cause::Open(canonical.clone());
-            self.record(cause, Verdict::CommitRefused, Vec::new());
-            match LayoutRefusalKey::named(&detail) {
-                Some(key) => layout_refusal(key),
-                None => Refusal {
-                    reason: Reason::Table,
-                    detail,
-                    fix: "repair the plan or launch URL, or regenerate its evaluator links",
-                },
-            }
-        })?;
-        // A launch the table spells is installed; one it refuses is refused before the
-        // session is, so a host is never told a URL the table did not give.
-        let Some((canonical, entries)) = routing::projection::<DATA, ROUTES, SELECT>(
-            &self.plan,
-            &session,
-            self.window.split_geometry(),
-        ) else {
-            // The refused session's layout is the closing host's to release in steps.
-            self.closed = after(self.closed.take(), session.take_layout_retirement());
-            self.record(
-                Cause::Open(canonical.clone()),
-                Verdict::CommitRefused,
-                Vec::new(),
-            );
-            return Err(Refusal {
-                reason: Reason::Table,
-                detail: format!("{canonical} launches at a location the table refuses"),
-                fix: "open a URL the routes table spells",
-            });
-        };
-        let writes = journal::initial_writes(&self.plan, &session);
-        // A product without a router holds no entry, so it has none to replace.
-        self.view.entries = entries;
-        if ROUTES {
-            self.view.covered.clear();
-            #[cfg(exact_native)]
-            self.view.covered_headers.clear();
-        }
-        self.session = Some(session);
-        #[cfg(not(exact_core_no_std))]
-        {
-            self.host.image_intrinsics.clear();
-            self.calls.reset();
-        }
-        #[cfg(all(exact_native, not(exact_core_no_std)))]
-        self.sync_dialog_open();
-        #[cfg(not(exact_core_no_std))]
-        self.install_before_open_clock();
-        self.url = canonical.clone();
-        self.sync_window_target();
-        self.view.status.changed(false);
-        self.record(Cause::Open(canonical.clone()), Verdict::Accepted, writes);
-        Ok(canonical)
+        self.open_with_seed(url, None)
     }
 
     fn url(&self) -> String {
@@ -1054,6 +1065,52 @@ where
     }
 }
 
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> KeptAnswers
+    for CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal> {
+        if self.session.is_some() {
+            return Err(Refusal {
+                reason: Reason::Table,
+                detail: "session is already open".into(),
+                fix: "call open",
+            });
+        }
+        if !DATA || kept.is_empty() || !exact_core_plan::kept::has_kept_declared(&self.plan) {
+            return self.open_with_seed(url, None);
+        }
+        let Some(decoded) = exact_core_plan::kept::KeptImage::decode(&self.plan, kept) else {
+            return self.open_with_seed(url, None);
+        };
+        match self.open_with_seed(url, Some(&decoded)) {
+            Ok(canonical) => {
+                // Keep previously stored entries in memory so subsequent take_kept() preserves
+                // other kept resources when a single resource updates, without marking dirty now.
+                self.kept = Some(Box::new(KeptStore {
+                    image: decoded,
+                    dirty: false,
+                }));
+                Ok(canonical)
+            }
+            Err(_) => self.open_with_seed(url, None),
+        }
+    }
+
+    fn take_kept(&mut self) -> Option<Vec<u8>> {
+        if !DATA {
+            return None;
+        }
+        let store = self.kept.as_mut()?;
+        if !store.dirty {
+            return None;
+        }
+        store.dirty = false;
+        Some(store.image.encode())
+    }
+}
+
 #[cfg(test)]
 mod seed_tests;
 #[cfg(test)]
@@ -1065,6 +1122,8 @@ mod initial_tests;
 // The generated sequences seed the structural builder, which the native carrier lacks.
 #[cfg(all(test, not(exact_native)))]
 mod fuzz_tests;
+#[cfg(test)]
+mod kept_answers_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

@@ -197,3 +197,58 @@ final class ImageDecodeScheduler: @unchecked Sendable {
     }
   }
 }
+
+extension ImageLoader {
+  func prefetch(_ urls: [URL], priority: ImagePriority = .prefetch) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    for url in urls {
+      if diskCache.cachedByteCount(for: url) != nil || flights[url] != nil { continue }
+      let task = session.dataTask(with: ImageDiskCache.makeRequest(url))
+      task.priority = priority.taskPriority
+      delegate.register(task) { [weak self] data, response, error in
+        guard let self, error == nil, let data, !data.isEmpty,
+          let http = response, (200..<300).contains(http.statusCode)
+        else { return }
+        self.scheduler.enqueue(priority: priority) {
+          if (try? Self.decode(data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
+            != nil
+          {
+            self.diskCache.store(url, response: http, data: data)
+          }
+        }
+      }
+      task.resume()
+    }
+  }
+
+  func revalidateBackground(_ url: URL, existing: ImageDiskCache.CachedEntry) {
+    let task = session.dataTask(with: ImageDiskCache.makeRequest(url, revalidating: existing))
+    task.priority = ImagePriority.prefetch.taskPriority
+    delegate.register(task) { [weak self] data, response, error in
+      guard let self, error == nil, let http = response else { return }
+      if http.statusCode == 304 {
+        self.diskCache.refreshMetadata(url, existing: existing, response: http)
+      } else if (200..<300).contains(http.statusCode), let data, !data.isEmpty {
+        self.scheduler.enqueue(priority: .prefetch) {
+          if (try? Self.decode(data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
+            != nil
+          {
+            self.diskCache.store(url, response: http, data: data)
+          }
+        }
+      }
+    }
+    task.resume()
+  }
+
+  func updatePriority(_ url: URL, _ ticket: UUID, to priority: ImagePriority) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard let flight = flights[url], let demand = flight.demands[ticket],
+      demand.priority != priority
+    else { return }
+    flight.demands[ticket] = Demand(
+      pixels: demand.pixels, fit: demand.fit, scale: demand.scale, priority: priority,
+      done: demand.done)
+    flight.task?.priority = flight.effectivePriority.taskPriority
+  }
+}

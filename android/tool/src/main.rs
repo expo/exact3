@@ -5,7 +5,7 @@ use exact_android_tool::{
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext]";
 
 fn parse_verify_hybrid(rest: &[std::ffi::OsString]) -> Result<HybridVerifyOptions> {
     let Some(apk) = rest.first() else {
@@ -108,6 +108,17 @@ fn run() -> Result<()> {
                 None => {
                     println!("world_none=1");
                 }
+            }
+        }
+        [command, plan_file, out_file] if command == "gen-launch-exls" => {
+            let plan = std::fs::read(plan_file)
+                .map_err(|e| format!("read plan {}: {e}", Path::new(plan_file).display()))?;
+            if let Some(exls) = exact_loader::exls::encode_for_plan(&plan) {
+                std::fs::write(out_file, &exls)
+                    .map_err(|e| format!("write exls {}: {e}", Path::new(out_file).display()))?;
+                println!("exls_bytes={}", exls.len());
+            } else {
+                println!("exls_none=1");
             }
         }
         [command, rest @ ..] if command == "verify-hybrid" => {

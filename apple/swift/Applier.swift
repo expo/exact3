@@ -496,10 +496,7 @@ final class SessionView: UIView {
         wake.live = true
       }
     #endif
-    let bytes = Array(location.utf8)
-    let opened = bytes.withUnsafeBufferPointer {
-      exact_session_open(session, $0.baseAddress, $0.count)
-    }
+    let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
     if let refusal {
       if launching {

@@ -152,6 +152,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
     rooted: JBoolean,
     initial_url: JString,
     saved_nav: JByteArray,
+    kept_bytes: JByteArray,
     width: JFloat,
     height: JFloat,
     font: JFloat,
@@ -172,6 +173,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
     let Some(nav) = read_byte_array(env, saved_nav) else {
         return 0;
     };
+    let kept = read_byte_array(env, kept_bytes);
     let Some(measure) = JniMeasure::new(env, measurer) else {
         return 0;
     };
@@ -202,6 +204,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
             rooted != 0,
             &url,
             (!nav.is_empty()).then_some(nav.as_slice()),
+            kept.as_deref(),
             viewport,
             insets,
             measure,
@@ -211,13 +214,14 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
         )
     };
     #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]
-    let booted = Session::new_in_app(
+    let booted = Session::new_in_app_with_kept(
         app,
         session_id as u64,
         is_primary != 0,
         rooted != 0,
         &url,
         (!nav.is_empty()).then_some(nav.as_slice()),
+        kept.as_deref(),
         viewport,
         insets,
         measure,

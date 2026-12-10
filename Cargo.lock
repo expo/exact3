@@ -920,6 +920,7 @@ name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [
  "exact-delivery",
+ "exact-loader",
  "exact-module-schema",
  "exact-piece-table",
  "exact-pkg-notifications",

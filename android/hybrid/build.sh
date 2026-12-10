@@ -201,6 +201,9 @@ fi
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi
+cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-android-tool --bin exact-android-tool -- \
+    gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" >/dev/null
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
 cat > "$stage/jni.map" <<'MAP'
@@ -478,6 +481,7 @@ fi
     -0 .shaders \
     -0 .assets \
     -0 .name \
+    -0 .exls \
     -o "$stage/unsigned.apk"
 
 (
