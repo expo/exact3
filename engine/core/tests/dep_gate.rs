@@ -302,10 +302,19 @@ fn llp1230_shipping_product_graphs_are_runner_free() {
         !ws.join("scene/focus").exists(),
         "scene/focus/ directory must stay deleted"
     );
+    // Verify legacy `exact-kernel` crate is completely deleted while `kernel/{schema,style,tables}` remain.
+    assert!(
+        !ws.join("kernel/Cargo.toml").exists() && !ws.join("kernel/src").exists(),
+        "legacy exact-kernel crate must stay deleted"
+    );
     let root_lock = fs::read_to_string(ws.join("Cargo.lock")).unwrap();
     assert!(
         !root_lock.contains("name = \"taffy\""),
         "Cargo.lock must not resolve a `taffy` package"
+    );
+    assert!(
+        !root_lock.contains("name = \"exact-kernel\""),
+        "Cargo.lock must not resolve an `exact-kernel` package"
     );
 
     // Verify no raw `#[path]` / `include!` bridge into `runner/src/` remains in core crates.

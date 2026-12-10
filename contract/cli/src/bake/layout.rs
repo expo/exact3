@@ -178,11 +178,12 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         {
             LeafSizing::BlockText
         }
-        NodeType::Image | NodeType::Canvas | NodeType::Svg | NodeType::WebView => {
-            LeafSizing::Replaced {
-                ratio_from_host: true,
-            }
-        }
+        NodeType::Image | NodeType::Svg | NodeType::WebView => LeafSizing::Replaced {
+            ratio_from_host: true,
+        },
+        NodeType::Canvas if node.children().is_empty() => LeafSizing::Replaced {
+            ratio_from_host: true,
+        },
         _ => LeafSizing::Intrinsic,
     };
     let mut size = [
@@ -347,9 +348,9 @@ fn is_leaf_node(node: &StyleNodeRef<'_>) -> bool {
         NodeType::Text
         | NodeType::TextInput
         | NodeType::Image
-        | NodeType::Canvas
         | NodeType::Svg
         | NodeType::WebView => true,
+        NodeType::Canvas => node.children().is_empty(),
         NodeType::Control => {
             let kind = control_kind(node.node_type, node.props);
             kind != Some(ControlKind::Button) || node.style.appearance != Appearance::None

@@ -111,10 +111,7 @@ const RETAINED: &[(&str, &[&str])] = &[
         "layout-parity-evidence",
         &[
             "kernel/style/build.rs",
-            "kernel/src",
             "kernel/tables",
-            "kernel/tests/it/browser_flex.rs",
-            "kernel/tests/it/browser_position.rs",
             "layout/api",
             "layout/block",
             "layout/columns",

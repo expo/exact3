@@ -707,7 +707,7 @@ fn restored_blocking_checks_select_their_inputs() {
     let units = Units::load_blocking(root, None).unwrap_or_else(|error| panic!("{error}"));
     for (path, id) in [
         ("loop/src/gate.rs", "governs-pieces"),
-        ("kernel/src/lib.rs", "loop-blocking-table-checks"),
+        ("kernel/style/src/lib.rs", "loop-blocking-table-checks"),
         ("loop/src/queue.rs", "loop-queue-record-boundary"),
         ("loop/src/queue.rs", "loop-queue-ownership-refusal"),
         ("owners.toml", "loop-revision-deny-list"),
@@ -718,7 +718,7 @@ fn restored_blocking_checks_select_their_inputs() {
         ("semantics/gate/expectations.json", "semantic-recorded-gate"),
         ("semantics/difftest/tests/recorded_gate.rs", "semantic-recorded-gate"),
         ("tools/browser/cargo.rs", "semantic-recorded-gate"),
-        ("kernel/src/lib.rs", "semantic-recorded-gate"),
+        ("kernel/style/src/lib.rs", "semantic-recorded-gate"),
         ("contract/cli/src/main.rs", "semantic-recorded-gate"),
         ("contract/lib/content.contract", "semantic-recorded-gate"),
         ("contract/corpus/branch.contract", "semantic-recorded-gate"),

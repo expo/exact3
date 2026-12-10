@@ -65,14 +65,19 @@ fn check_root_isolation(meta: &serde_json::Value) -> Result<(), String> {
 ///   transitively) along resolved normal edges (`LLP 1233.000` D2.2).
 /// - No workspace member may depend on the deleted legacy crates
 ///   (`exact-textflow`, `exact-svg-filter`, `exact-engine-host`,
-///   `exact-scene-focus`, `exact-runner`, `taffy`).
-/// - No workspace member may have a direct normal dependency on `exact-kernel`.
+///   `exact-scene-focus`, `exact-runner`, `taffy`, `exact-kernel`).
 fn check_root_painter_allowlist(meta: &serde_json::Value) -> Result<(), String> {
     const PAINTER_TARGETS: &[&str] = &["exact-canvas-painter", "exact-gpu-painter"];
     const PAINTER_ALLOWLIST: &[&str] = &["exact-canvas-painter", "exact-canvas-painter-dash"];
-    const RETIRED_CRATES: &[&str] =
-        &["exact-textflow", "exact-svg-filter", "exact-engine-host", "exact-scene-focus", "exact-runner", "taffy"];
-    const DIRECT_KERNEL_ALLOWLIST: &[&str] = &[];
+    const RETIRED_CRATES: &[&str] = &[
+        "exact-textflow",
+        "exact-svg-filter",
+        "exact-engine-host",
+        "exact-scene-focus",
+        "exact-runner",
+        "taffy",
+        "exact-kernel",
+    ];
 
     let mut id_to_name: BTreeMap<&str, &str> = BTreeMap::new();
     for pkg in meta["packages"].as_array().expect("packages") {
@@ -106,9 +111,6 @@ fn check_root_painter_allowlist(meta: &serde_json::Value) -> Result<(), String> 
                 let dep_name = id_to_name.get(dep_id).copied().unwrap_or(dep_id);
                 if RETIRED_CRATES.contains(&dep_name) {
                     return Err(format!("{member_name} has a direct normal dependency on retired crate {dep_name}"));
-                }
-                if dep_name == "exact-kernel" && !DIRECT_KERNEL_ALLOWLIST.contains(&member_name) {
-                    return Err(format!("{member_name} has an unexpected direct normal dependency on exact-kernel"));
                 }
             }
         }
@@ -165,6 +167,10 @@ fn llp_1221_workspace_boundaries_and_retirements_hold() {
     assert!(normal_naga.is_empty(), "render-core normal naga deps: {normal_naga:?}");
 
     assert!(!root.join("game/native-ui").exists(), "game/native-ui must stay retired");
+    assert!(!root.join("kernel/Cargo.toml").exists(), "exact-kernel crate must stay retired");
+    assert!(!root.join("kernel/src").exists(), "kernel/src must stay retired");
+    assert!(root.join("kernel/schema/Cargo.toml").is_file());
+    assert!(root.join("kernel/style/Cargo.toml").is_file());
     assert!(root.join("game/fixtures/chronobounce/Cargo.toml").is_file());
     assert!(root.join("apps/chronobounce/app.contract").is_file());
 }
