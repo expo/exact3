@@ -13,8 +13,8 @@ use exact_js_ibex::capsec_carriers::{
     HttpTransport, NativeModuleDispatcher,
 };
 use ibex_compile::{
-    compile_with_resolver, CompileOptions, ModuleFormat, ModuleResolver, PackagePolicy,
-    ResolveError, ResolveRequest, ResolvedModule,
+    CompileOptions, ModuleFormat, ModuleResolver, PackagePolicy, ResolveError, ResolveRequest,
+    ResolvedModule, compile_with_resolver,
 };
 use ibex_value::Value as JsValue;
 use ibex_vm::{Vm, VmConfig};
@@ -315,11 +315,17 @@ fn three_gate_lifecycle_live_env_narrowing_and_coordinated_revocation() {
 
     // Gate 3: while narrowed to empty `{}`, already-bound closures fail with frozen CAP_DENIED!
     let check_app = export_fn(&mut vm, "checkDeniedApp");
+    let check_app_root = vm.push_root(check_app);
     let check_sdk = export_fn(&mut vm, "checkDeniedSdk");
-    let app_res = vm.call_value(check_app, JsValue::UNDEFINED, &[]).unwrap();
+    let check_sdk_root = vm.push_root(check_sdk);
+    let app_res = vm
+        .call_value(vm.root_at(check_app_root), JsValue::UNDEFINED, &[])
+        .unwrap();
     let app_str =
         unsafe { ibex_vm::string::heap_string_to_rust(&vm.heap, app_res.as_ptr().unwrap()) };
-    let sdk_res = vm.call_value(check_sdk, JsValue::UNDEFINED, &[]).unwrap();
+    let sdk_res = vm
+        .call_value(vm.root_at(check_sdk_root), JsValue::UNDEFINED, &[])
+        .unwrap();
     let sdk_str =
         unsafe { ibex_vm::string::heap_string_to_rust(&vm.heap, sdk_res.as_ptr().unwrap()) };
     assert_eq!(app_str, "CAP_DENIED:outside_grant:true");
@@ -330,27 +336,37 @@ fn three_gate_lifecycle_live_env_narrowing_and_coordinated_revocation() {
         .set_session_grant(policy.policy().app.clone())
         .unwrap();
     let read_app = export_fn(&mut vm, "readAppMode");
+    let read_app_root = vm.push_root(read_app);
     let read_sdk = export_fn(&mut vm, "readSdkMode");
+    let read_sdk_root = vm.push_root(read_sdk);
     let run_impact = export_fn(&mut vm, "runImpact");
+    let run_impact_root = vm.push_root(run_impact);
     let run_forbid = export_fn(&mut vm, "runForbiddenOp");
+    let run_forbid_root = vm.push_root(run_forbid);
 
-    let v_app = vm.call_value(read_app, JsValue::UNDEFINED, &[]).unwrap();
-    let v_sdk = vm.call_value(read_sdk, JsValue::UNDEFINED, &[]).unwrap();
-    let v_imp = vm.call_value(run_impact, JsValue::UNDEFINED, &[]).unwrap();
-    assert_eq!(
-        unsafe { ibex_vm::string::heap_string_to_rust(&vm.heap, v_app.as_ptr().unwrap()) },
-        "production"
-    );
-    assert_eq!(
-        unsafe { ibex_vm::string::heap_string_to_rust(&vm.heap, v_sdk.as_ptr().unwrap()) },
-        "production"
-    );
-    assert_eq!(
-        unsafe { ibex_vm::string::heap_string_to_rust(&vm.heap, v_imp.as_ptr().unwrap()) },
-        "haptics:impact:light"
-    );
+    let v_app = vm
+        .call_value(vm.root_at(read_app_root), JsValue::UNDEFINED, &[])
+        .unwrap();
+    let v_app_str =
+        unsafe { ibex_vm::string::heap_string_to_rust(&vm.heap, v_app.as_ptr().unwrap()) };
+    let v_sdk = vm
+        .call_value(vm.root_at(read_sdk_root), JsValue::UNDEFINED, &[])
+        .unwrap();
+    let v_sdk_str =
+        unsafe { ibex_vm::string::heap_string_to_rust(&vm.heap, v_sdk.as_ptr().unwrap()) };
+    let v_imp = vm
+        .call_value(vm.root_at(run_impact_root), JsValue::UNDEFINED, &[])
+        .unwrap();
+    let v_imp_str =
+        unsafe { ibex_vm::string::heap_string_to_rust(&vm.heap, v_imp.as_ptr().unwrap()) };
+    assert_eq!(v_app_str, "production");
+    assert_eq!(v_sdk_str, "production");
+    assert_eq!(v_imp_str, "haptics:impact:light");
     // Disallowed native module op ("vibrate") fails closed at Gate 3!
-    assert!(vm.call_value(run_forbid, JsValue::UNDEFINED, &[]).is_err());
+    assert!(
+        vm.call_value(vm.root_at(run_forbid_root), JsValue::UNDEFINED, &[])
+            .is_err()
+    );
 
     // Coordinated revocation advances LiveSessionState + Vm::revoke_all_caps + transport teardown!
     let torn_down = Arc::new(AtomicBool::new(false));
@@ -361,7 +377,10 @@ fn three_gate_lifecycle_live_env_narrowing_and_coordinated_revocation() {
     assert!(torn_down.load(Ordering::SeqCst));
     assert!(report.session_epoch >= 2);
     // Previously minted HostCap closures now fail at the VM CapTable epoch check!
-    assert!(vm.call_value(read_app, JsValue::UNDEFINED, &[]).is_err());
+    assert!(
+        vm.call_value(vm.root_at(read_app_root), JsValue::UNDEFINED, &[])
+            .is_err()
+    );
     // Direct carrier authorization also refuses with Revoked!
     let rev_err = session
         .authorize_op(
