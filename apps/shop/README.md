@@ -1,1 +1,1 @@
-Alder & Spindle is a shop with a home page, paginated collections, search, product pages and a cart over declared sources with invented replies, and `cargo test --locked -p exact-engine-interim --test shop_slice` runs its slice.
+Alder & Spindle is a shop with a home page, paginated collections, search, product pages and a cart over declared sources with invented replies, exercised on `CoreEngine` by `cargo test --offline -p exact-core-engine` and `cargo test --offline -p exact-android --test apps`.
