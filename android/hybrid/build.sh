@@ -67,8 +67,10 @@ pkg=$(printf '%s' "${pkg:-org.exact.app}" | tr '-' '_')
 app_name="${app_name:-Exact}"
 out_apk="${out_apk:-$root/target/android/$pkg.apk}"
 
-out_dir=$(dirname "$out_apk")
+out_dir=$(dirname -- "$out_apk")
 mkdir -p "$out_dir" "$root/target/android"
+out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd)
+out_apk="$out_dir/$(basename -- "$out_apk")"
 stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
@@ -401,9 +403,8 @@ else
 fi
 
 echo "[4/6] Packaging DEX & APK..."
-class_files=$(find "$stage/classes" -name '*.class' | sort)
+(cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 if [ -f "$r8_jar" ]; then
-    (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
     java -cp "$r8_jar" com.android.tools.r8.R8 \
         --release \
         --min-api "$api_level" \
@@ -413,13 +414,12 @@ if [ -f "$r8_jar" ]; then
         "$stage/app-classes.jar" \
         "$kotlin_stdlib"
 else
-    # shellcheck disable=SC2086
     "$build_tools/d8" \
         --release \
         --min-api "$api_level" \
         --lib "$android_jar" \
         --output "$stage/dex" \
-        $class_files \
+        "$stage/app-classes.jar" \
         "$kotlin_stdlib"
 fi
 

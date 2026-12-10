@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 mod census;
 mod git;
@@ -333,6 +333,40 @@ fn defects_census_ignores_imports_in_strings_comments_and_blocks() {
     fixture.write(
         "web/tests/entry.test.mjs",
         "export { linked } from './imported.test.mjs';\n// A standalone call can use automatic semicolon insertion.\nawait import ('./orphan.test.mjs')\n",
+    );
+    fixture.refuses(&[]);
+}
+
+#[test]
+fn defects_census_follows_listed_intermediate_src_modules() {
+    let fixture = Fixture::new();
+    fixture.write("shipping/src/lib.rs", "mod middle;\n");
+    fixture
+        .write("shipping/src/middle.rs", "#[path = \"../tests/unit_case.rs\"]\nmod unit_case;\n");
+    fixture.write("shipping/tests/unit_case.rs", "#[test]\n#[ignore]\nfn through_middle() {}\n");
+    fixture.write(
+        "loop/tables/units/lib_unit.toml",
+        "check = 'cargo test -p shipping --lib -- --ignored middle::unit_case::through_middle'\npaths = ['shipping/tests']\ngate = false\n",
+    );
+    fixture.write(
+        "loop/tables/units/defects-census.toml",
+        "check = 'true'\npaths = ['shipping/src/lib.rs', 'shipping/src/middle.rs', 'shipping/tests', 'web/tests']\ngate = false\n",
+    );
+    fixture.refuses(&[]);
+}
+
+#[test]
+fn defects_census_visits_a_shared_path_under_each_module_scope() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "shipping/tests/shared.rs",
+        "#[path = \"shared/body.rs\"]\nmod first_scope;\n#[path = \"shared/body.rs\"]\nmod second_scope;\n",
+    );
+    fixture
+        .write("shipping/tests/shared/body.rs", "#[test]\n#[ignore]\nfn runs_under_first() {}\n");
+    fixture.write(
+        "loop/tables/units/shared.toml",
+        "check = 'cargo test -p shipping --test shared -- --ignored first_scope'\npaths = ['shipping/tests']\ngate = false\n",
     );
     fixture.refuses(&[]);
 }

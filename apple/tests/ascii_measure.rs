@@ -226,3 +226,29 @@ fn ascii_fast_path_matches_nsstring_bit_exact_and_rejects_kerning() {
         "seeded advance mutation must fail the test"
     );
 }
+
+#[test]
+fn apple_text_measurement_clamps_baseline_to_height_across_all_paths() {
+    let applier = include_str!("../swift/Applier.swift");
+    let label = include_str!("../swift/TextMeasureLabel.swift");
+    let typo = include_str!("../swift/TextMeasureTypography.swift");
+    assert!(
+        applier.contains("func clampBaseline(_ baseline: CGFloat, height: Float) -> Float"),
+        "Applier.swift must define shared clampBaseline"
+    );
+    assert_eq!(
+        applier.matches("clampBaseline(").count(),
+        3,
+        "Applier.swift must define and invoke clampBaseline in both CoreText and UILabel paths"
+    );
+    assert_eq!(
+        label.matches("clampBaseline(").count(),
+        1,
+        "TextMeasureLabel.swift must clamp baseline to measured height"
+    );
+    assert_eq!(
+        typo.matches("clampBaseline(").count(),
+        3,
+        "TextMeasureTypography.swift must clamp baseline across fast, boundingRect, and TypographyLabel paths"
+    );
+}

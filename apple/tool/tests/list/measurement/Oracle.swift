@@ -44,9 +44,11 @@ func referenceStyledText(
     label.attributedText = content
     let measured = label.sizeThatFits(
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
+    let h = Float(ceil(measured.height))
+    let b = Float(baseline)
     output.pointee = ExactSceneMetrics(
-      width: Float(ceil(measured.width)), height: Float(ceil(measured.height)),
-      baseline: Float(baseline))
+      width: Float(ceil(measured.width)), height: h,
+      baseline: b.isFinite && h.isFinite && h > 0 ? min(max(0, b), h) : 0)
   #endif
 }
 
@@ -114,7 +116,10 @@ func referenceStyledText(
     label.attributedText = paragraphText(content, p.whitespace)
     let measured = label.sizeThatFits(
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
+    let mh = Float(measured.height)
+    let b = Float(baseline)
     output.pointee = ExactSceneMetrics(
-      width: Float(ceil(measured.width)), height: Float(measured.height), baseline: Float(baseline))
+      width: Float(ceil(measured.width)), height: mh,
+      baseline: b.isFinite && mh.isFinite && mh > 0 ? min(max(0, b), mh) : 0)
   }
 #endif

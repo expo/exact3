@@ -235,17 +235,8 @@ impl Directory {
         self.file(leaf, libc::O_RDONLY)?.read_to_end(&mut bytes)?;
         Ok(bytes)
     }
-    pub fn read_capped(&self, leaf: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
-        let file = self.file(leaf, libc::O_RDONLY)?;
-        let mut bytes = Vec::new();
-        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > limit {
-            return Ok(None);
-        }
-        Ok(Some(bytes))
-    }
     /// Reads a regular file via this directory handle, failing closed if it exceeds `max_bytes`
-    /// without allocating more than `max_bytes + 1` bytes (`LLP 1238.001` D3).
+    /// without allocating more than `max_bytes + 1` bytes (`LLP 1234` D2, `LLP 1238.001` D3).
     pub fn read_bounded(&self, leaf: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let file = self.file(leaf, libc::O_RDONLY)?;
         let limit = (max_bytes as u64).saturating_add(1);

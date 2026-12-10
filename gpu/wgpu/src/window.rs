@@ -839,7 +839,7 @@ mod tests {
             offered
                 .iter()
                 .copied()
-                .find(|f| !f.is_srgb())
+                .find(|f| !f.has_srgb_suffix())
                 .ok_or_else(String::new)
         };
         let error = check(first).expect_err("the seeded failure was not refused");

@@ -7,9 +7,9 @@
 
 use super::{home, name_error, Loader};
 use crate::resolve::{lexical, Origin};
+use crate::workspace_policy::{read_static_data_bytes, StaticDataReadError};
 use crate::CompileError;
 use contract_syntax::ast::vnext::{LoadedDataFile, StaticDataFormat};
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -190,20 +190,32 @@ impl Loader<'_> {
         };
         debug_assert_eq!(format, canonical_format);
 
-        let bytes = read_under_capped(root, &key, MAX_STATIC_DATA_BYTES).map_err(|err| match err {
-            CappedReadError::TooLarge => name_error(
-                "data-file-too-large",
-                format!(
-                    "`data {name} from \"{spec}\"` exceeds the 16 MiB ({MAX_STATIC_DATA_BYTES} bytes) static data file limit"
+        let bytes =
+            read_static_data_bytes(root, &key, MAX_STATIC_DATA_BYTES).map_err(|err| match err {
+                StaticDataReadError::OutsidePolicyRoot => name_error(
+                    "data-path-outside-root",
+                    format!("`data {name} from \"{spec}\"` leaves the active workspace policy root"),
+                    span,
                 ),
-                span,
-            ),
-            CappedReadError::Io(e) => name_error(
-                "data-unreadable",
-                format!("`data {name} from \"{spec}\"`: {e}"),
-                span,
-            ),
-        })?;
+                StaticDataReadError::TooLarge { limit } => name_error(
+                    "data-file-too-large",
+                    if limit < MAX_STATIC_DATA_BYTES {
+                        format!(
+                            "`data {name} from \"{spec}\"` exceeds the active workspace read limit ({limit} bytes)"
+                        )
+                    } else {
+                        format!(
+                            "`data {name} from \"{spec}\"` exceeds the 16 MiB ({MAX_STATIC_DATA_BYTES} bytes) static data file limit"
+                        )
+                    },
+                    span,
+                ),
+                StaticDataReadError::Io(e) => name_error(
+                    "data-unreadable",
+                    format!("`data {name} from \"{spec}\"`: {e}"),
+                    span,
+                ),
+            })?;
 
         let text = String::from_utf8(bytes).map_err(|e| {
             name_error(
@@ -240,49 +252,4 @@ impl Loader<'_> {
         cache.insert(key, loaded.clone());
         Ok(loaded)
     }
-}
-
-enum CappedReadError {
-    TooLarge,
-    Io(io::Error),
-}
-
-/// Read `key` (already verified inside `root`) through owned directory handles
-/// (`exact_filesystem::Directory`), refusing symlinks/special files and capping
-/// reads at `limit` bytes without buffering unbounded files.
-fn read_under_capped(root: &Path, key: &Path, limit: usize) -> Result<Vec<u8>, CappedReadError> {
-    let root_name = root.to_str().ok_or_else(|| {
-        CappedReadError::Io(exact_filesystem::refuse("source root must be UTF-8"))
-    })?;
-    let relative = key.strip_prefix(root).map_err(|_| {
-        CappedReadError::Io(exact_filesystem::refuse(
-            "source leaves its authorized root",
-        ))
-    })?;
-    let mut directory =
-        exact_filesystem::Directory::root(root_name, false).map_err(CappedReadError::Io)?;
-    let mut parts = relative.components().peekable();
-    while let Some(part) = parts.next() {
-        let std::path::Component::Normal(part) = part else {
-            return Err(CappedReadError::Io(exact_filesystem::refuse(
-                "source path must be relative to its root",
-            )));
-        };
-        let leaf = Path::new(part)
-            .to_str()
-            .ok_or_else(|| CappedReadError::Io(exact_filesystem::refuse("path must be UTF-8")))?;
-        if parts.peek().is_none() {
-            return match directory
-                .read_capped(leaf, limit)
-                .map_err(CappedReadError::Io)?
-            {
-                Some(bytes) => Ok(bytes),
-                None => Err(CappedReadError::TooLarge),
-            };
-        }
-        directory = directory.child(leaf, false).map_err(CappedReadError::Io)?;
-    }
-    Err(CappedReadError::Io(exact_filesystem::refuse(
-        "data path must name a regular file",
-    )))
 }

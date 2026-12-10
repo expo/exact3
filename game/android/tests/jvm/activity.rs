@@ -105,7 +105,7 @@ impl Fixture {
         let (_, module) = module_path!().split_once("::").unwrap();
         Command::new(std::env::current_exe().unwrap())
             .arg(format!("{module}::run_fixture_jvm"))
-            .args(["--exact", "--ignored", "--nocapture", "--quiet"])
+            .args(["--exact", "--nocapture", "--quiet"])
             .env(ACTIVITIES, &self.classes.0)
             .env(SCHEDULE, case)
             .env(BAD_CLASS, if bad_class { "1" } else { "0" })
@@ -149,9 +149,11 @@ impl Fixture {
 
 // Invoked in a separate process because each schedule loads its own Activity.
 #[test]
-#[ignore = "launched by the holder fixture"]
 fn run_fixture_jvm() {
-    let classes = PathBuf::from(std::env::var_os(ACTIVITIES).unwrap());
+    let Some(activities) = std::env::var_os(ACTIVITIES) else {
+        return;
+    };
+    let classes = PathBuf::from(activities);
     let library = CString::new(classes.join(native_library()).as_os_str().as_bytes()).unwrap();
     // Keep the double loaded for the JVM's lifetime. Its JNI_OnLoad is called
     // by the Activity's System.loadLibrary through the usual class loader.

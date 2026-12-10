@@ -357,9 +357,10 @@ fn crashed(fault: Fault) -> Result<(Capsule, String), String> {
 
 /// Replays the capsule `CRASH_CAPSULE` holds, in a process of its own.
 #[test]
-#[ignore = "run by a_panic_leaves_a_capsule_that_replays_to_it in a fresh process"]
 fn crash_replayed_in_a_fresh_process() {
-    let hex = std::env::var("CRASH_CAPSULE").unwrap();
+    let Ok(hex) = std::env::var("CRASH_CAPSULE") else {
+        return;
+    };
     let byte = |i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
     let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(byte).collect();
     let capsule = Capsule::decode(&bytes).unwrap();
@@ -382,7 +383,7 @@ fn panic_replayed(fault: Fault) -> Result<(), String> {
             "--exact",
             "history_checks::crash_replayed_in_a_fresh_process",
         ])
-        .args(["--ignored", "--nocapture", "--test-threads", "1"])
+        .args(["--nocapture", "--test-threads", "1"])
         .env("CRASH_CAPSULE", hex)
         .output()
         .unwrap();

@@ -41,7 +41,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 exact-gpu-bake = { path = "../bake" }
 exact-gpu-wgpu = { path = "../wgpu" }
 exact-gpu-web-fixture = { path = "../web/fixture" }
-pollster = "0.4"
+pollster = "1"
 exact-gpu-ring-fixture = { path = "../ring/fixture" }
 
 [target.'cfg(any(target_os = "macos", target_env = "sim"))'.dev-dependencies]

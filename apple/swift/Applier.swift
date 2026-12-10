@@ -8,6 +8,11 @@ func loadBundledPlan() throws -> Data {
   }
   return try Data(contentsOf: url)
 }
+func clampBaseline(_ baseline: CGFloat, height: Float) -> Float {
+  let b = Float(baseline)
+  guard b.isFinite, height.isFinite, height > 0 else { return 0 }
+  return min(max(0, b), height)
+}
 func measureSingleLineCoreText(
   _ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont, _ width: Float
 ) -> ExactSceneMetrics? {
@@ -16,9 +21,10 @@ func measureSingleLineCoreText(
   let line = CTLineCreateWithAttributedString(
     NSAttributedString(string: String(decoding: raw, as: UTF8.self), attributes: [.font: font]))
   let w = CTLineGetTypographicBounds(line, nil, nil, nil)
+  let h = Float(ceil(font.lineHeight))
   return !width.isFinite || ceil(w) + 1 <= CGFloat(width)
     ? ExactSceneMetrics(
-      width: Float(ceil(w)), height: Float(ceil(font.lineHeight)), baseline: Float(font.ascender))
+      width: Float(ceil(w)), height: h, baseline: clampBaseline(font.ascender, height: h))
     : nil
 }
 func measureText(
@@ -37,8 +43,9 @@ func measureText(
   let label = UILabel()
   (label.font, label.numberOfLines, label.text) = (font, 0, String(decoding: raw, as: UTF8.self))
   let m = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
+  let h = Float(ceil(m.height))
   output.pointee = ExactSceneMetrics(
-    width: Float(ceil(m.width)), height: Float(ceil(m.height)), baseline: Float(font.ascender))
+    width: Float(ceil(m.width)), height: h, baseline: clampBaseline(font.ascender, height: h))
 }
 final class SessionView: UIView {
   let identity: UInt64

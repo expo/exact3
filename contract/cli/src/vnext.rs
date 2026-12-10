@@ -550,6 +550,21 @@ fn collect_why_matches(
         }
     }
 
+    // Top-level build-time static `data` (`LLP 1234`).
+    for d in file.data_decls() {
+        if d.name == query {
+            let mut item = serde_json::json!({
+                "kind": "data",
+                "name": d.name,
+                "type": d.ty.to_string(),
+                "path": d.path,
+                "readBy": find_symbol_callers(file, &d.name),
+            });
+            attach_span(&mut item, d.span, prov);
+            matches.push(item);
+        }
+    }
+
     // Top-level `source` / `api` endpoints.
     let api_aliases = file.vnext().map(|v| &v.api_aliases);
     let mut matched_sources = BTreeSet::new();
@@ -838,6 +853,15 @@ fn find_symbol_callers(file: &File, target: &str) -> Vec<String> {
             callers.insert(format!("fn:{}", f.name));
         }
     }
+    if let Some(router) = &file.routes {
+        for r in &router.rows {
+            if let Some(pages) = r.fields.iter().find(|f| f.name == "pages") {
+                if collect_ident_refs(&pages.value).iter().any(|n| n == target) {
+                    callers.insert(format!("route:{}.{}.pages", router.slot, r.name));
+                }
+            }
+        }
+    }
     for c in &file.components {
         for r in component_readers(c, target) {
             callers.insert(format!("{}.{r}", c.name));
@@ -888,6 +912,11 @@ fn find_type_users(file: &File, target: &str) -> Vec<String> {
             || collect_ident_refs(&f.body).iter().any(|n| n == target)
         {
             users.insert(format!("fn:{}", f.name));
+        }
+    }
+    for d in file.data_decls() {
+        if uses_ty(&d.ty, target) {
+            users.insert(format!("data:{}", d.name));
         }
     }
     for src in &file.sources {

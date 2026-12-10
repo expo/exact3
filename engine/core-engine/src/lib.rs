@@ -883,11 +883,22 @@ where
         let launch_rooted =
             (ROUTES && self.window.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
         let split_geom = self.window.split_geometry();
+        #[cfg(not(exact_core_no_std))]
+        let boot_now = self
+            .timing
+            .arm
+            .before_open
+            .as_mut()
+            .map_or(self.timing.boot_clock, |clock| {
+                clock_arm::clamp_clock(clock(), self.timing.boot_clock)
+            });
+        #[cfg(exact_core_no_std)]
+        let boot_now = self.timing.boot_clock;
         let opened = self.admitted.boot_with_options(
             inputs,
             self.window.viewport,
             &canonical,
-            self.timing.boot_clock,
+            boot_now,
             launch_rooted,
             split_geom,
             self.host.facts.as_deref().cloned(),

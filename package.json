@@ -4,10 +4,10 @@
     "bun": ">=1.4.2"
   },
   "devDependencies": {
-    "@sqlite.org/sqlite-wasm": "3.53.4-build1",
-    "fflate": "0.8.3",
-    "playwright-core": "1.64.1",
-    "rolldown": "1.2.9"
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
+    "fflate": "0.8.4",
+    "playwright-core": "1.65.2",
+    "rolldown": "1.4.0"
   },
   "name": "exact3",
   "private": true
